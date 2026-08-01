@@ -1,3 +1,4 @@
+import '../../core/util/name_order.dart';
 import 'label_entry.dart';
 
 /// The account's whole label set, as one immutable value with synchronous
@@ -13,10 +14,11 @@ import 'label_entry.dart';
 /// instead of an await inside a list builder.
 ///
 /// **Every list of labels this returns is already in display order** -- by
-/// name, case-insensitively, per [_byName]. No caller sorts, and no caller
-/// should: label order is one rule, and a rule re-decided at each list is a
-/// rule that drifts. The drawer, the labels page, a note's card and the
-/// editor all read from here, which is why none of them mentions ordering.
+/// name, folding case and accents (`core/util/name_order.dart`). No caller
+/// sorts, and no caller should: label order is one rule, and a rule
+/// re-decided at each list is a rule that drifts. The drawer, the labels
+/// page, a note's card and the editor all read from here, which is why none
+/// of them mentions ordering.
 class LabelIndex {
   LabelIndex(Map<String, LabelEntry> entries)
     : _entries = Map.unmodifiable(entries);
@@ -114,13 +116,10 @@ class LabelIndex {
 
   /// The single definition of how labels are ordered on screen.
   ///
-  /// Case-insensitive, so "Work" and "work" sort together rather than in two
-  /// blocks. It compares UTF-16 code units, which puts "Ärzte" after "Zoo"
-  /// -- wrong in German, and the fix is a locale collator rather than
-  /// another comparator somewhere else.
-  static int _byName(LabelEntry a, LabelEntry b) => (a.displayName ?? '')
-      .toLowerCase()
-      .compareTo((b.displayName ?? '').toLowerCase());
+  /// By name, through [compareNames], which folds case and accents -- so
+  /// "Ärzte" sorts with "Arzt" rather than after "Zoo".
+  static int _byName(LabelEntry a, LabelEntry b) =>
+      compareNames(a.displayName ?? '', b.displayName ?? '');
 
   List<T> _inDisplayOrder<T extends LabelEntry>(List<T> labels) =>
       List.unmodifiable(labels..sort(_byName));

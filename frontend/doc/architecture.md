@@ -156,7 +156,15 @@ A note's labels are a **set**: nothing stores an order, because label order
 is a display rule rather than data. `LabelIndex` applies it — every list of
 labels it hands out is already sorted by name, so the drawer, the labels
 page, a note's card and the editor all say nothing about ordering and cannot
-disagree about it. What a snapshot encodes is sorted by id, so a note whose labels
+disagree about it.
+
+That sort goes through `core/util/name_order.dart`, which folds case **and
+accents** before comparing. Dart's `compareTo` works on UTF-16 code units, so
+every accented letter lands after `z` — "Ärzte" past "Zoo", which is wrong in
+German and obvious on screen. Folding gives DIN 5007-1 order (ä as a, ß as
+ss). It is not locale-aware: Swedish sorts ä after z deliberately, and this
+gets that wrong. Proper collation needs ICU, which Dart's `intl` does not
+ship. What a snapshot encodes is sorted by id, so a note whose labels
 did not change encodes identically every time and no history diff shows an
 edit nobody made. An id always resolves —
 through an alias for merged labels, to a marker for purged ones — so every
@@ -278,6 +286,12 @@ Worth knowing if you're setting this up fresh:
   and a part sees only what its parent imports — so the analyzer stays happy
   while the compiler fails with "'LabelState' isn't a type" from a file you
   did not write.
+- **`String.compareTo` sorts by UTF-16 code unit, so "Ärzte" comes after
+  "Zoo".** Anywhere a list of user-typed text is shown alphabetically, sort
+  through `core/util/name_order.dart` rather than directly. Note that
+  `NoteSortOrder.title` still does not — it orders in SQL, where a Dart
+  comparator cannot reach, so it needs either a folded sort column or the
+  list sorted in Dart.
 - **A `pull` whose cursor does not advance is an infinite loop.** The loop
   ends on an empty page, so a server handing back rows beyond the cursor it
   returns spins forever. `SyncEngine` now breaks and warns instead; it was a

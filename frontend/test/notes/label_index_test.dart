@@ -114,6 +114,26 @@ void main() {
     ).deepEquals(['Apple', 'mango', 'zebra']);
   });
 
+  test('an accented label sorts with its base letter', () {
+    // Checked here and not only on the comparator, because this is the
+    // boundary every screen actually reads.
+    final index = indexOf([
+      ActiveLabel(id: '1', updatedAt: time, name: 'Zoo'),
+      ActiveLabel(id: '2', updatedAt: time, name: 'Ärzte'),
+      ActiveLabel(id: '3', updatedAt: time, name: 'Apfel'),
+      TrashedLabel(id: '4', updatedAt: time, name: 'Übel'),
+      TrashedLabel(id: '5', updatedAt: time, name: 'Uhr'),
+    ]);
+
+    check(
+      index.active.map((e) => e.name),
+    ).deepEquals(['Apfel', 'Ärzte', 'Zoo']);
+    check(index.trashed.map((e) => e.name)).deepEquals(['Übel', 'Uhr']);
+    check(
+      index.activeOf(['1', '2', '3']).map((e) => e.name),
+    ).deepEquals(['Apfel', 'Ärzte', 'Zoo']);
+  });
+
   test('case does not split labels into two blocks', () {
     final index = indexOf([
       ActiveLabel(id: '1', updatedAt: time, name: 'Work'),
