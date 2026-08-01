@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/labels_snapshot.dart';
@@ -139,11 +140,20 @@ class SnapshotQueue {
       _db.documents,
     )..where((t) => t.noteId.equals(noteId))).getSingleOrNull();
 
+    // Sorted, so a note whose labels did not change encodes byte for byte
+    // the same on every device. An unordered set would otherwise show up as
+    // an edit nobody made in a history diff.
+    final labels =
+        await (_db.select(_db.noteLabels)
+              ..where((t) => t.noteId.equals(noteId))
+              ..orderBy([(t) => OrderingTerm.asc(t.labelId)]))
+            .get();
+
     return NoteSnapshot(
       title: note.title,
       pinned: note.pinned,
       archived: note.archived,
-      labelIds: (jsonDecode(note.labelIdsJson) as List).cast<String>(),
+      labelIds: labels.map((row) => row.labelId).toList(growable: false),
       createdAt: note.createdAt,
       updatedAt: note.updatedAt,
       rank: note.rank,

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -222,24 +220,24 @@ class LabelRepository {
   /// Removes [labelIds] from every note carrying any of them, queueing each
   /// note it touched.
   ///
-  /// Done in Dart rather than SQL because the column is a JSON array: a
-  /// `LIKE` would match one id inside another and quietly corrupt notes.
+  /// The affected notes are asked for rather than searched for: `note_labels`
+  /// is indexed by label, so this costs what it changes instead of a pass
+  /// over every note in the account.
   Future<void> _stripFromNotes(Set<String> labelIds) async {
-    final rows = await _db.select(_db.notes).get();
-    for (final row in rows) {
-      final current = (jsonDecode(row.labelIdsJson) as List).cast<String>();
-      final remaining = current
-          .where((id) => !labelIds.contains(id))
-          .toList(growable: false);
-      if (remaining.length == current.length) continue;
+    final affected = await (_db.select(
+      _db.noteLabels,
+    )..where((t) => t.labelId.isIn(labelIds))).get();
+    if (affected.isEmpty) return;
 
-      await (_db.update(_db.notes)..where((t) => t.id.equals(row.id))).write(
-        NotesCompanion(
-          labelIdsJson: Value(jsonEncode(remaining)),
-          updatedAt: Value(DateTime.now()),
-        ),
+    await (_db.delete(
+      _db.noteLabels,
+    )..where((t) => t.labelId.isIn(labelIds))).go();
+
+    for (final noteId in affected.map((row) => row.noteId).toSet()) {
+      await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
+        NotesCompanion(updatedAt: Value(DateTime.now())),
       );
-      _snapshots.scheduleNote(row.id);
+      _snapshots.scheduleNote(noteId);
     }
   }
 

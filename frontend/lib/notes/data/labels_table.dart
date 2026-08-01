@@ -4,8 +4,8 @@ import '../domain/label_entry.dart';
 
 /// The account's labels, keyed by a stable id.
 ///
-/// The id is the identity, not the name: a note stores label *ids*
-/// (`notes.labelIdsJson`), so renaming a label is one small write rather than
+/// The id is the identity, not the name: a note references label *ids*
+/// (`note_labels`), so renaming a label is one small write rather than
 /// a rewrite of every note carrying it
 /// (`doc/adr/0018-records-on-the-wire.md`).
 ///

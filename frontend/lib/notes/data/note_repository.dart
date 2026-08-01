@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -27,44 +25,79 @@ class NoteRepository {
 
   /// The notes list, ordered as the UI is showing it.
   ///
-  /// Label filtering is deliberately **not** here: a note carries raw label
-  /// ids, and deciding whether one of them means the label being filtered on
-  /// needs the label set to resolve aliases against. That join happens where
-  /// both are available, over `LabelIndex.carriesLabel`.
+  /// Label filtering is deliberately **not** here: a note references raw
+  /// label ids, and deciding whether one of them means the label being
+  /// filtered on needs the label set to resolve aliases against. That join
+  /// happens where both are available, over `LabelIndex.carriesLabel`.
   Stream<List<Note>> watchNotes({
     required bool archived,
     NoteSortOrder order = NoteSortOrder.lastEdited,
   }) {
-    final query = _db.select(_db.notes)
-      ..where((t) => t.archived.equals(archived) & t.trashed.equals(false))
-      ..orderBy([
-        // Pinned first always: pinning exists to override the ordering.
-        (t) => OrderingTerm.desc(t.pinned),
-        switch (order) {
-          NoteSortOrder.lastEdited => (t) => OrderingTerm.desc(t.updatedAt),
-          NoteSortOrder.dateCreated => (t) => OrderingTerm.desc(t.createdAt),
-          NoteSortOrder.title => (t) => OrderingTerm.asc(t.title),
-        },
-      ]);
-    return query.watch().map(
-      (rows) => rows.map(_rowToNote).toList(growable: false),
-    );
+    return _withLabels(
+      _db.select(_db.notes)
+        ..where((t) => t.archived.equals(archived) & t.trashed.equals(false))
+        ..orderBy([
+          // Pinned first always: pinning exists to override the ordering.
+          (t) => OrderingTerm.desc(t.pinned),
+          switch (order) {
+            NoteSortOrder.lastEdited => (t) => OrderingTerm.desc(t.updatedAt),
+            NoteSortOrder.dateCreated => (t) => OrderingTerm.desc(t.createdAt),
+            NoteSortOrder.title => (t) => OrderingTerm.asc(t.title),
+          },
+        ]),
+    ).watch().map(_groupByNote);
   }
 
   Stream<List<Note>> watchTrash() {
-    final query = _db.select(_db.notes)
-      ..where((t) => t.trashed.equals(true))
-      ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
-    return query.watch().map(
-      (rows) => rows.map(_rowToNote).toList(growable: false),
-    );
+    return _withLabels(
+      _db.select(_db.notes)
+        ..where((t) => t.trashed.equals(true))
+        ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]),
+    ).watch().map(_groupByNote);
   }
 
   Future<Note?> getNote(String id) async {
-    final row = await (_db.select(
-      _db.notes,
-    )..where((t) => t.id.equals(id))).getSingleOrNull();
-    return row == null ? null : _rowToNote(row);
+    final rows = await _withLabels(
+      _db.select(_db.notes)..where((t) => t.id.equals(id)),
+    ).get();
+    final notes = _groupByNote(rows);
+    return notes.isEmpty ? null : notes.single;
+  }
+
+  /// Joins each note to the labels it carries.
+  ///
+  /// A left join, so a note with no labels is still a row -- an inner join
+  /// would silently drop every unlabelled note, which is most of them.
+  /// Watching it re-runs when either table changes, so adding a label to a
+  /// note updates the list without anything having to say so.
+  JoinedSelectStatement<HasResultSet, dynamic> _withLabels(
+    SimpleSelectStatement<$NotesTable, NoteRow> notes,
+  ) {
+    return notes.join([
+      leftOuterJoin(
+        _db.noteLabels,
+        _db.noteLabels.noteId.equalsExp(_db.notes.id),
+      ),
+    ]);
+  }
+
+  /// Collapses the joined rows back into one [Note] each, keeping the order
+  /// the query returned them in.
+  List<Note> _groupByNote(List<TypedResult> rows) {
+    final notes = <String, NoteRow>{};
+    final labelIds = <String, List<String>>{};
+    for (final row in rows) {
+      final note = row.readTable(_db.notes);
+      notes[note.id] = note;
+      final labelId = row.readTableOrNull(_db.noteLabels)?.labelId;
+      if (labelId != null) {
+        labelIds.putIfAbsent(note.id, () => []).add(labelId);
+      }
+    }
+    return [
+      for (final note in notes.values)
+        _toNote(note, labelIds[note.id] ?? const []),
+    ];
   }
 
   Future<Note> createNote() async {
@@ -128,22 +161,21 @@ class NoteRepository {
   /// it -- normalising here would show label edits nobody made in a note's
   /// retained history (`doc/adr/0018-records-on-the-wire.md`).
   Future<void> addLabel(String noteId, String labelId) async {
-    final note = await getNote(noteId);
-    if (note == null || note.labelIds.contains(labelId)) return;
-    await _writeLabelIds(noteId, [...note.labelIds, labelId]);
+    final inserted = await _db
+        .into(_db.noteLabels)
+        .insert(
+          NoteLabelsCompanion.insert(noteId: noteId, labelId: labelId),
+          mode: InsertMode.insertOrIgnore,
+        );
+    if (inserted > 0) await _touch(noteId);
   }
 
   Future<void> removeLabel(String noteId, String labelId) async {
-    final note = await getNote(noteId);
-    if (note == null) return;
-    await _writeLabelIds(
-      noteId,
-      note.labelIds.where((id) => id != labelId).toList(),
-    );
+    final removed = await (_db.delete(
+      _db.noteLabels,
+    )..where((t) => t.noteId.equals(noteId) & t.labelId.equals(labelId))).go();
+    if (removed > 0) await _touch(noteId);
   }
-
-  Future<void> _writeLabelIds(String noteId, List<String> labelIds) =>
-      _write(noteId, NotesCompanion(labelIdsJson: Value(jsonEncode(labelIds))));
 
   /// Applies one field change, stamps `updatedAt`, and queues the note.
   ///
@@ -157,13 +189,17 @@ class NoteRepository {
     if (updated > 0) _snapshots.scheduleNote(noteId);
   }
 
-  Note _rowToNote(NoteRow row) {
+  /// Records that something about the note changed even though no column of
+  /// its own did -- a label came or went, which lives in another table.
+  Future<void> _touch(String noteId) => _write(noteId, const NotesCompanion());
+
+  Note _toNote(NoteRow row, List<String> labelIds) {
     return Note(
       id: row.id,
       title: row.title,
       pinned: row.pinned,
       archived: row.archived,
-      labelIds: (jsonDecode(row.labelIdsJson) as List).cast<String>(),
+      labelIds: labelIds,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     );

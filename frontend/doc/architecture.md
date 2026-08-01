@@ -112,9 +112,10 @@ Two things fall out of this almost for free:
 
 | Table | Purpose |
 |---|---|
-| `notes` | materialized Note-domain state, holding label **ids** |
+| `notes` | materialized Note-domain state |
 | `documents` | materialized Document-domain state (one row per note) |
 | `labels` | the account's labels: one row per entry, four states |
+| `note_labels` | which labels a note carries, one row per pair |
 | `settings` | one row; today, where the labels record lives |
 | `record_snapshots` | the outgoing sync queue, for records of every kind |
 | `record_versions` | server-side versions waiting to be purged |
@@ -143,8 +144,18 @@ sync layer, where the server must not understand anything
 ([ADR-0018](../../doc/adr/0018-records-on-the-wire.md)). A note syncs as one
 record; the whole label set syncs as another.
 
-Notes reference labels **by id**, so renaming one is a single small write
-rather than a rewrite of every note carrying it. An id always resolves —
+Notes reference labels **by id**, through `note_labels`, so renaming one is a
+single small write rather than a rewrite of every note carrying it. The array
+a snapshot carries is a wire format and stops there: locally the relation is
+a relation, which is what makes "every note carrying this label" an indexed
+query rather than a pass over every note decoding JSON. SQLite can query a
+JSON array — `json_each` is a table-valued function — but it cannot index
+one, so the column version was a scan with no way out of it.
+
+A note's labels are a **set**: nothing stores an order, because the UI sorts
+them by name. What a snapshot encodes is sorted by id, so a note whose labels
+did not change encodes identically every time and no history diff shows an
+edit nobody made. An id always resolves —
 through an alias for merged labels, to a marker for purged ones — so every
 label comparison goes through `LabelIndex`, an immutable snapshot of the
 label set with synchronous `resolve()`. Skipping it does not crash; it

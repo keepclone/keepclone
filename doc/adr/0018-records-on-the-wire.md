@@ -263,3 +263,25 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   snapshot that caches terminal entries within itself — which is the path
   compression this decision asked for — and is rebuilt whenever the label
   set changes.
+
+  **A note's labels are a relation locally, not an array.** They first landed
+  as a JSON column mirroring the payload, which was the wire format leaking
+  one step inland and contradicted this decision's own counterweight — that
+  the client keeps real semantic tables with real columns. `note_labels`
+  replaced it, indexed by label, so "every note carrying this" is a query
+  costing what it changes rather than a pass over every note in the account.
+
+  SQLite *can* query a JSON array — `json_each` is a table-valued function —
+  but it cannot index one; there is no `jsonb`/GIN equivalent, and an
+  expression index only covers a fixed path, never array membership. So the
+  column version was a scan with no way out of it.
+
+  Note what normalising does **not** buy, since it is the obvious
+  expectation: you still cannot join on `label_id = ?`. Stored ids are raw by
+  design, so a filter is resolved to its alias set first and the query asks
+  for `label_id in (…)`. The gain is an indexed lookup, not queryability.
+
+  No order column. Labels are shown sorted by name, so a note's labels are a
+  set; what a snapshot encodes is sorted by id, so a note whose labels did not
+  change encodes identically every time rather than showing up as an edit
+  nobody made.

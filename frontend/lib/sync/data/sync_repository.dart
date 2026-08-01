@@ -134,13 +134,24 @@ class SyncRepository {
               title: Value(snapshot.title),
               pinned: Value(snapshot.pinned),
               archived: Value(snapshot.archived),
-              labelIdsJson: Value(jsonEncode(snapshot.labelIds)),
               rank: Value(snapshot.rank),
               trashed: Value(snapshot.trashed),
               createdAt: snapshot.createdAt,
               updatedAt: snapshot.updatedAt,
             ),
           );
+
+      // Replaced wholesale rather than diffed: a snapshot is the whole note,
+      // so the labels it names are the complete set as of that version.
+      await (_db.delete(
+        _db.noteLabels,
+      )..where((t) => t.noteId.equals(noteId))).go();
+      await _db.batch((batch) {
+        batch.insertAll(_db.noteLabels, [
+          for (final labelId in snapshot.labelIds)
+            NoteLabelsCompanion.insert(noteId: noteId, labelId: labelId),
+        ], mode: InsertMode.insertOrIgnore);
+      });
 
       final document = snapshot.document;
       if (document != null) {
@@ -244,6 +255,9 @@ class SyncRepository {
       await (_db.delete(_db.notes)..where((t) => t.id.equals(noteId))).go();
       await (_db.delete(
         _db.documents,
+      )..where((t) => t.noteId.equals(noteId))).go();
+      await (_db.delete(
+        _db.noteLabels,
       )..where((t) => t.noteId.equals(noteId))).go();
       // Pending pushes for a note that no longer exists would resurrect it.
       await (_db.delete(

@@ -59,10 +59,13 @@ class LabelIndex {
     return entry is ActiveLabel ? entry.name : null;
   }
 
-  /// The labels to render for a note, from the raw ids it carries.
+  /// The labels to render for a note, from the raw ids it references, by
+  /// name.
   ///
-  /// Aliases collapse, so a note holding two ids that resolve to the same
-  /// entry shows one chip.
+  /// Sorted here rather than by the caller because a note's labels are a set
+  /// — nothing stores an order for them — so name order is the only order
+  /// there is. Aliases collapse, so a note holding two ids that resolve to
+  /// the same entry shows one chip.
   List<ActiveLabel> activeOf(Iterable<String> labelIds) {
     final seen = <String>{};
     final result = <ActiveLabel>[];
@@ -70,6 +73,7 @@ class LabelIndex {
       final entry = resolve(id);
       if (entry is ActiveLabel && seen.add(entry.id)) result.add(entry);
     }
+    result.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return List.unmodifiable(result);
   }
 

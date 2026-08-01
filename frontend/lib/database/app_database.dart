@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../notes/data/documents_table.dart';
 import '../notes/data/labels_table.dart';
+import '../notes/data/note_labels_table.dart';
 // The enums behind `textEnum` columns. Imported here rather than only in the
 // table files because the generated code is a `part` of this library, and a
 // part sees only what its parent imports.
@@ -28,6 +29,7 @@ part '../_gen/database/app_database.g.dart';
     Notes,
     Documents,
     Labels,
+    NoteLabels,
     Settings,
     RecordSnapshots,
     RecordVersions,

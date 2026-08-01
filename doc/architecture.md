@@ -55,9 +55,11 @@ record. The server has **one** concept — an opaque id and an opaque blob —
 and the *kind lives inside the encrypted payload*, so it cannot tell them
 apart ([ADR-0018](adr/0018-records-on-the-wire.md)).
 
-The client is not so abstract: it keeps real `notes`, `documents`, `labels`
-and `settings` tables. The record view exists only at the wire boundary,
-which is the only place that must not understand anything.
+The client is not so abstract: it keeps real `notes`, `documents`, `labels`,
+`note_labels` and `settings` tables, with a note's labels as an ordinary
+relation. The record view exists only at the wire boundary, which is the only
+place that must not understand anything — a note's labels are an array inside
+its payload there, and nowhere else.
 
 ### The log
 
