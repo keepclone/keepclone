@@ -88,10 +88,42 @@ account before it could render anything. Two pieces fix that:
 - **`POST /sync/records:fetch`** takes a list of ids. Blind, and it is what
   makes prioritised bootstrap possible at all — a well-known id is useless
   without random access.
-- **The settings record id is derived**: `HKDF(master_key, "settings")`. Any
+- **The settings record id is derived**: `HKDF(master_key, "settings")`, its
+  16 bytes rendered as a **version-4 UUID** — version and variant bits pinned
+  per RFC 9562 §4.4, exactly as any v4 generator treats its randomness. Any
   client with the key computes it; nothing is stored and nothing is looked
   up, so a device joining years later derives the same id as the one that
   created it.
+
+  The v4 shape is load-bearing rather than decorative. Every other record id
+  is a random v4, so a derived id of any other form is a landmark by shape
+  even though its value is unpredictable — and a landmark by shape defeats
+  this decision as thoroughly as the constant it rejected. Because the format
+  is a cross-client contract, it is written out in `record_ids.dart` rather
+  than delegated to a UUID library, so a client in another language can
+  reproduce it byte for byte.
+
+**A record id on the wire is a lowercase v4 UUID.** That is part of the
+contract, not an implementation accident, and both sides enforce it: the
+client asserts it at `SnapshotQueue`, the single point every record passes
+through, and the server rejects a non-conforming `recordId` on push. A v4
+carries 122 bits of payload, which is room for any id scheme this project
+could later want — including derived or encrypted ids, which are 16 bytes
+formatted the same way — so pinning the shape costs no future flexibility.
+Changing it later is a versioned wire change, deliberately.
+
+Enforcement is on **push only**. Reads and purges stay permissive, because a
+record already stored under some other id has to remain fetchable and, above
+all, removable; validating those paths would strand exactly the rows the rule
+exists to keep out.
+
+What this enforcement is *not* is a defence against a hostile client. It is
+syntactic, so a client set on marking a record can push a constant that
+satisfies it perfectly; and the only client that can write to an account is
+one already holding that account's token. It catches the accident — our own
+future bug — loudly instead of storing it silently. The guarantee itself is
+built client-side, where the ids are generated. See
+[`doc/security.md`](../security.md).
 
 Bootstrap becomes: derive the settings id → fetch it → read the labels record
 id from inside it → fetch that → render the shell → stream the rest.

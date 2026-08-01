@@ -55,6 +55,13 @@ record. The server has **one** concept — an opaque id and an opaque blob —
 and the *kind lives inside the encrypted payload*, so it cannot tell them
 apart ([ADR-0018](adr/0018-records-on-the-wire.md)).
 
+Opaque, but not shapeless: a record id is a lowercase v4 UUID, so that no id
+stands out from the rest. The client asserts it where records enter the sync
+queue and the server rejects a non-conforming id on push — reads and purges
+stay permissive, so nothing already stored can become unreachable. It is a
+tripwire against our own bugs rather than a defence against a hostile client;
+[`doc/security.md`](security.md) says why.
+
 The client is not so abstract: it keeps real `notes`, `documents`, `labels`,
 `note_labels` and `settings` tables, with a note's labels as an ordinary
 relation. The record view exists only at the wire boundary, which is the only
@@ -100,7 +107,8 @@ project is paying for a *blind server*, not yet for encryption.
 `pull` is a cursor scan, so a fresh device would otherwise decrypt a whole
 account before rendering anything. `POST /sync/records:fetch` takes a list of
 ids, and the settings record's id is **derived** — `HKDF(master_key,
-"settings")` — so any client computes it without a lookup.
+"settings")`, rendered as a version-4 UUID — so any client computes it
+without a lookup, and it is shaped like every other id in the account.
 
 Bootstrap: derive the settings id → fetch it → read the labels record id from
 inside it → fetch that → render the shell → stream the rest. The labels
@@ -286,3 +294,9 @@ architecture docs.
   higher sequence first would advance its cursor past a change it never
   received. The advisory lock plus a counter column is the fix; both halves
   matter.
+- **An unpredictable id is not an anonymous one.** The derived settings id
+  was rendered as bare hex while every other record id was a v4 UUID, so a
+  host with a dump could pick it out of any account with `where record_id
+  not like '%-%'` — the value gave nothing away, the shape gave everything.
+  It now derives into a v4. Any future derived identifier has to be
+  indistinguishable in *form* from the ones around it, not just in value.

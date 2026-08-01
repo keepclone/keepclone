@@ -48,7 +48,7 @@ class LabelRepository {
     final existing = (await index()).findByName(trimmed);
     return switch (existing) {
       ActiveLabel() => null,
-      TrashedLabel(:final id) => await _restoreAs(id, trimmed),
+      TrashedLabel(:final id) => await _restoreAs(id: id, name: trimmed),
       _ => await _insert(trimmed),
     };
   }
@@ -60,7 +60,7 @@ class LabelRepository {
     final existing = (await index()).findByName(trimmed);
     return switch (existing) {
       ActiveLabel(:final id) => id,
-      TrashedLabel(:final id) => await _restoreAs(id, trimmed),
+      TrashedLabel(:final id) => await _restoreAs(id: id, name: trimmed),
       _ => await _insert(trimmed),
     };
   }
@@ -68,7 +68,7 @@ class LabelRepository {
   /// Renames a label. One write: notes reference it by id.
   ///
   /// Returns false when another label already answers to the new name.
-  Future<bool> rename(String id, String name) async {
+  Future<bool> rename({required String id, required String name}) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return false;
 
@@ -201,7 +201,7 @@ class LabelRepository {
     return id;
   }
 
-  Future<String> _restoreAs(String id, String name) async {
+  Future<String> _restoreAs({required String id, required String name}) async {
     await _write(ActiveLabel(id: id, updatedAt: DateTime.now(), name: name));
     return id;
   }

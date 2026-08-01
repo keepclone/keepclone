@@ -361,6 +361,42 @@ class SyncApiTest(
     }
 
     @Test
+    fun `a push whose record id is not a v4 uuid is rejected`() {
+        // Uniformity, not tidiness: every record id looks alike so that none
+        // of them is a landmark in a dump. A bare-hex id -- what the derived
+        // settings id used to be -- is the case this guards.
+        val bareHex = UUID.randomUUID().toString().replace("-", "")
+
+        val result = api.push(deviceA, pushBody(bareHex))
+
+        assertThat(result.response.status)
+            .isEqualTo(HttpStatus.BAD_REQUEST.value())
+    }
+
+    @Test
+    fun `a record id carrying the wrong uuid version is rejected`() {
+        // A v1 uuid parses fine and is the right length, so only the version
+        // nibble separates it from every other id on the account.
+        val versionOne = "0e2b1c9a-5f3d-1a4b-8c7e-6d5f4a3b2c1d"
+
+        val result = api.push(deviceA, pushBody(versionOne))
+
+        assertThat(result.response.status)
+            .isEqualTo(HttpStatus.BAD_REQUEST.value())
+    }
+
+    @Test
+    fun `a purge still reaches a record id the push rule would refuse`() {
+        // Reads and purges stay permissive on purpose. A record already in a
+        // log under a legacy id has to remain removable, or the rule would
+        // strand exactly the rows it exists to keep out.
+        val result = api.purgeRecord(deviceA, "legacy-id-shape")
+
+        assertThat(result.response.status)
+            .isNotEqualTo(HttpStatus.BAD_REQUEST.value())
+    }
+
+    @Test
     fun `sync requires a token`() {
         val result = api.postJson("/sync/pull", """{"cursor":{"value":null}}""", token = null)
 

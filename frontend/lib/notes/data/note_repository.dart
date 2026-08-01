@@ -160,7 +160,10 @@ class NoteRepository {
   /// reference, and stores the id exactly as given rather than canonicalising
   /// it -- normalising here would show label edits nobody made in a note's
   /// retained history (`doc/adr/0018-records-on-the-wire.md`).
-  Future<void> addLabel(String noteId, String labelId) async {
+  Future<void> addLabel({
+    required String noteId,
+    required String labelId,
+  }) async {
     final inserted = await _db
         .into(_db.noteLabels)
         .insert(
@@ -170,7 +173,10 @@ class NoteRepository {
     if (inserted > 0) await _touch(noteId);
   }
 
-  Future<void> removeLabel(String noteId, String labelId) async {
+  Future<void> removeLabel({
+    required String noteId,
+    required String labelId,
+  }) async {
     final removed = await (_db.delete(
       _db.noteLabels,
     )..where((t) => t.noteId.equals(noteId) & t.labelId.equals(labelId))).go();

@@ -3,8 +3,30 @@ package com.keepclone.backend.sync.dto
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
-import jakarta.validation.constraints.Size
+import jakarta.validation.constraints.Pattern
 import java.util.UUID
+
+/**
+ * The shape every record id has on the wire: a lowercase version-4 UUID.
+ *
+ * Stated as a rule rather than left to convention because it is a
+ * **uniformity** requirement, not a parsing convenience. Clients derive some
+ * record ids and mint the rest, and an id shaped unlike its neighbours is a
+ * landmark a host could pick out of a database dump without decrypting
+ * anything -- which is exactly what deriving those ids exists to prevent
+ * (`doc/adr/0018-records-on-the-wire.md`).
+ *
+ * **A schema tripwire, not a security control.** It refuses a malformed id
+ * loudly instead of storing it, and that is all: a client set on marking a
+ * record can push a constant that satisfies this pattern perfectly. The
+ * guarantee is built client-side, where the ids are generated; this only
+ * stops the accident. See `doc/security.md`.
+ *
+ * Applied to pushes alone. Reads and purges stay permissive so that anything
+ * already in a log remains fetchable and, more importantly, removable.
+ */
+private const val RECORD_ID_PATTERN =
+    "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 
 /**
  * One whole-note snapshot: metadata and document content together, in a
@@ -18,7 +40,12 @@ import java.util.UUID
  */
 data class SnapshotDto(
     val clientChangeId: UUID,
-    @field:NotBlank @field:Size(max = 64) val recordId: String,
+    @field:NotBlank
+    @field:Pattern(
+        regexp = RECORD_ID_PATTERN,
+        message = "recordId must be a lowercase v4 UUID",
+    )
+    val recordId: String,
     @field:NotBlank val contentJson: String,
 )
 

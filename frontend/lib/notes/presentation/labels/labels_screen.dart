@@ -113,12 +113,12 @@ class _LabelsScreenState extends State<LabelsScreen> {
     final notes = context.read<NoteRepository>();
 
     if (selected) {
-      await notes.addLabel(noteId, labelId);
+      await notes.addLabel(noteId: noteId, labelId: labelId);
     } else {
       // Both sides of a merge have to go, or the label resolves back onto
       // the note the moment the screen redraws.
       for (final id in index.idsResolvingTo(_noteLabelIds, labelId)) {
-        await notes.removeLabel(noteId, id);
+        await notes.removeLabel(noteId: noteId, labelId: id);
       }
     }
 
@@ -241,7 +241,10 @@ class _LabelsScreenState extends State<LabelsScreen> {
                       // Captured before the await: the messenger must not be
                       // looked up from a context that may be gone by then.
                       final messenger = ScaffoldMessenger.of(context);
-                      final ok = await labels.rename(label.id, renamed);
+                      final ok = await labels.rename(
+                        id: label.id,
+                        name: renamed,
+                      );
                       if (!mounted) return;
                       if (!ok && renamed.trim() != label.name) {
                         messenger.showSnackBar(

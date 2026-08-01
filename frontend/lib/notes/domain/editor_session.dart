@@ -124,13 +124,13 @@ class EditorSession extends ChangeNotifier {
     if (trimmed.isEmpty) return;
     final labelId = await _labelRepository.idForName(trimmed);
     if (_note.labelIds.contains(labelId)) return;
-    await _noteRepository.addLabel(_note.id, labelId);
+    await _noteRepository.addLabel(noteId: _note.id, labelId: labelId);
     _note = _note.copyWith(labelIds: [..._note.labelIds, labelId]);
     await _refreshLabels();
   }
 
   Future<void> removeLabel(String labelId) async {
-    await _noteRepository.removeLabel(_note.id, labelId);
+    await _noteRepository.removeLabel(noteId: _note.id, labelId: labelId);
     _note = _note.copyWith(
       labelIds: _note.labelIds.where((id) => id != labelId).toList(),
     );

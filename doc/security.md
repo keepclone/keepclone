@@ -75,6 +75,27 @@ observing host identifies it by watching which record every client fetches
 first. The exposure is small: settings is a near-constant-size pointer
 record that every account has.
 
+That the dump reveals nothing rests on the derived id being **shaped like
+every other record id**, which for a while it was not: the derivation
+rendered its 16 bytes as bare hex while every other id was a v4 UUID, so
+`where record_id not like '%-%'` picked the settings record out of any
+account without observing a single request. The derivation now pins the
+version and variant bits and formats as a v4 (`record_ids.dart`), which is
+what the paragraph above has always assumed. Worth stating because the trap
+generalises: a derived id is only unremarkable if it is **indistinguishable
+in form** from the ids around it, not merely unpredictable in value.
+
+Both sides now hold the client to that shape — an assert at `SnapshotQueue`,
+and a rejection on push at the server. Read as a **schema tripwire, not a
+security control**: it is syntactic, so a client set on marking a record can
+push a landmark constant that satisfies it exactly; and the only client able
+to write to an account already holds that account's token, which is an
+adversary this model does not otherwise entertain. Nor can a client verify
+the server ran the check at all. What it buys is that our own future bug
+fails loudly instead of quietly marking a user's account. The property itself
+is established client-side, where ids are generated, and holds there
+regardless of what the server does.
+
 **Until key management lands, that derivation offers no confidentiality at
 all.** There is no master key yet ([ADR-0005](adr/0005-opt-in-end-to-end-encryption.md)),
 so the client derives from a named constant and **every account computes the

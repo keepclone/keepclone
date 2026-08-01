@@ -87,7 +87,7 @@ void main() {
     final harness = TestHarness();
     final note = await harness.noteRepository.createNote();
     final labelId = (await harness.labelRepository.create('work'))!;
-    await harness.noteRepository.addLabel(note.id, labelId);
+    await harness.noteRepository.addLabel(noteId: note.id, labelId: labelId);
 
     await harness.labelRepository.trash(labelId);
     await harness.labelRepository.restore(labelId);

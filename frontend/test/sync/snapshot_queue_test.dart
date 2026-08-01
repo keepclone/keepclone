@@ -10,6 +10,15 @@ import 'package:keepclone/sync/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 
+// Record ids are v4 UUIDs and `SnapshotQueue` asserts it, because an id
+// shaped unlike its neighbours is a landmark on the server
+// (`doc/security.md`). Named constants keep the tests readable without
+// pretending an id can be spelled 'note-1'.
+const noteOne = '1b4e28ba-2fa1-4d3b-a3f5-cc2b7f9e1a01';
+const noteTwo = '2c5f39cb-3fb2-4e4c-b4a6-dd3c8a0f2b02';
+const labelsRecord = '3d6a4adc-4ac3-4f5d-8b57-ee4d9b1a3c03';
+const missingNote = '4e7b5bed-5bd4-4a6e-9c68-ff5eac2b4d04';
+
 void main() {
   late AppDatabase database;
   late SnapshotQueue queue;
@@ -64,9 +73,9 @@ void main() {
   }
 
   test('rapid edits coalesce into one snapshot', () async {
-    await givenNote('note-1');
+    await givenNote(noteOne);
     for (var i = 0; i < 4; i++) {
-      queue.scheduleNote('note-1');
+      queue.scheduleNote(noteOne);
     }
     await Future<void>.delayed(debounce * 3);
 
@@ -76,9 +85,9 @@ void main() {
   test('a snapshot carries metadata and content together', () async {
     // The two domains stay separate locally but travel as one payload, so
     // whichever side triggered the queue, both must be in what goes out.
-    await givenNote('note-1', title: 'Groceries', body: 'milk');
-    queue.scheduleNote('note-1');
-    await queue.flush('note-1');
+    await givenNote(noteOne, title: 'Groceries', body: 'milk');
+    queue.scheduleNote(noteOne);
+    await queue.flush(noteOne);
 
     final snapshot = await queuedNote();
     check(snapshot.title).equals('Groceries');
@@ -88,9 +97,9 @@ void main() {
   test(
     'the payload is assembled at flush time, not at schedule time',
     () async {
-      await givenNote('note-1', title: 'draft');
-      queue.scheduleNote('note-1');
-      await givenNote('note-1', title: 'final');
+      await givenNote(noteOne, title: 'draft');
+      queue.scheduleNote(noteOne);
+      await givenNote(noteOne, title: 'final');
       await Future<void>.delayed(debounce * 3);
 
       // Otherwise a title edit scheduled before a body edit would ship a stale
@@ -100,23 +109,23 @@ void main() {
   );
 
   test('edits to different notes queue separately', () async {
-    await givenNote('note-1');
-    await givenNote('note-2');
-    queue.scheduleNote('note-1');
-    queue.scheduleNote('note-2');
+    await givenNote(noteOne);
+    await givenNote(noteTwo);
+    queue.scheduleNote(noteOne);
+    queue.scheduleNote(noteTwo);
     await Future<void>.delayed(debounce * 3);
 
     check(
       (await queued()).map((r) => r.recordId).toSet(),
-    ).deepEquals({'note-1', 'note-2'});
+    ).deepEquals({noteOne, noteTwo});
   });
 
   test('each snapshot gets its own client change id', () async {
-    await givenNote('note-1');
-    queue.scheduleNote('note-1');
-    await queue.flush('note-1');
-    queue.scheduleNote('note-1');
-    await queue.flush('note-1');
+    await givenNote(noteOne);
+    queue.scheduleNote(noteOne);
+    await queue.flush(noteOne);
+    queue.scheduleNote(noteOne);
+    await queue.flush(noteOne);
 
     // The server keys idempotency on this, so a repeat would silently drop
     // the second version.
@@ -125,7 +134,7 @@ void main() {
   });
 
   test('a note deleted before the flush queues nothing', () async {
-    queue.scheduleNote('gone');
+    queue.scheduleNote(missingNote);
     await Future<void>.delayed(debounce * 3);
 
     check(await queued()).isEmpty();
@@ -134,9 +143,9 @@ void main() {
   test('flushing a note with nothing outstanding queues nothing', () async {
     // Opening and closing a note without touching it must not deposit a
     // version identical to the one before it.
-    await givenNote('note-1', title: 'untouched');
+    await givenNote(noteOne, title: 'untouched');
 
-    await queue.flush('note-1');
+    await queue.flush(noteOne);
 
     check(await queued()).isEmpty();
   });
@@ -144,11 +153,11 @@ void main() {
   test('a queued record says which kind it is', () async {
     // Nothing on the wire says what a record holds, so the kind is carried
     // locally too: the push path needs it to know which predecessors go.
-    await givenNote('note-1');
-    queue.scheduleNote('note-1');
-    await queue.flush('note-1');
-    queue.scheduleLabels('labels-record');
-    await queue.flush('labels-record');
+    await givenNote(noteOne);
+    queue.scheduleNote(noteOne);
+    await queue.flush(noteOne);
+    queue.scheduleLabels(labelsRecord);
+    await queue.flush(labelsRecord);
 
     check(
       (await queued()).map((r) => r.kind),
@@ -156,8 +165,8 @@ void main() {
   });
 
   test('dispose drops pending work without writing it', () async {
-    await givenNote('note-1');
-    queue.scheduleNote('note-1');
+    await givenNote(noteOne);
+    queue.scheduleNote(noteOne);
     queue.dispose();
     await Future<void>.delayed(debounce * 3);
 

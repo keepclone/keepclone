@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../../core/crypto/hkdf.dart';
 
@@ -39,16 +40,60 @@ class RecordIds {
   /// The account's settings record: the one id every client can compute.
   String get settings => _derive('settings');
 
-  /// One derived id, as lowercase hex.
+  /// One derived id, shaped as a version-4 UUID.
   ///
-  /// 16 bytes: far more than enough to be unique within an account, and well
-  /// under the 64-character limit the API validates.
-  String _derive(String info) {
-    final bytes = hkdfSha256(
+  /// 16 bytes, which is a UUID exactly, so the derivation feeds the format
+  /// with nothing padded or truncated.
+  String _derive(String info) => _asUuidV4(
+    hkdfSha256(
       inputKeyMaterial: _masterKey,
       info: utf8.encode(info),
       length: 16,
-    );
-    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-  }
+    ),
+  );
+}
+
+/// Whether [id] is shaped the way every record id on the wire must be.
+///
+/// The client's half of the rule the server enforces on push (`SyncDtos.kt`),
+/// kept beside the derivation because both answer one question: what a record
+/// id looks like. Every id an account stores -- notes, the labels record,
+/// settings -- has to be indistinguishable from the rest, or the odd one out
+/// names itself to anyone holding a dump.
+///
+/// Checks **form only**. `00000000-0000-4000-8000-000000000001` passes and is
+/// a perfect landmark; uniformity is a property of how ids are generated, and
+/// this catches the accident rather than the intent.
+bool isRecordIdShape(String id) => _recordIdShape.hasMatch(id);
+
+final RegExp _recordIdShape = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}'
+  r'-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+
+/// Renders 16 uniformly-random bytes as a version-4 UUID.
+///
+/// **The shape is a security property, not cosmetics.** Every other record id
+/// in an account is a `Uuid().v4()`, so an id shaped any other way is a
+/// landmark: a host holding a database dump could pick the settings record
+/// out of every account with `where record_id not like '%-%'`, which is
+/// exactly what deriving the id is meant to prevent. See the settings
+/// residual in `doc/security.md`.
+///
+/// Pinning the version and variant bits is what RFC 9562 4.4 requires, and
+/// what every v4 generator does to its randomness. It spends 6 of the 128
+/// bits; the remaining 122 are precisely what a random v4 carries.
+///
+/// Written out rather than delegated to `package:uuid` because a client in
+/// another language has to reproduce this byte for byte -- the derivation is
+/// a cross-client contract (`doc/adr/0018-records-on-the-wire.md`), so it is
+/// specified here rather than inside a dependency.
+String _asUuidV4(Uint8List bytes) {
+  final pinned = Uint8List.fromList(bytes)
+    ..[6] = (bytes[6] & 0x0f) | 0x40
+    ..[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex = pinned.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}'
+      '-${hex.substring(12, 16)}-${hex.substring(16, 20)}'
+      '-${hex.substring(20)}';
 }

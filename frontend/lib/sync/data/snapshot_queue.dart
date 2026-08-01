@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../domain/labels_snapshot.dart';
 import '../domain/note_snapshot.dart';
+import '../domain/record_ids.dart';
 import '../domain/record_kind.dart';
 import '../domain/settings_snapshot.dart';
 import '../../database/app_database.dart';
@@ -120,6 +121,11 @@ class SnapshotQueue {
     RecordKind kind,
     Future<String?> Function() assemble,
   ) {
+    assert(
+      isRecordIdShape(recordId),
+      'record id "$recordId" is not a v4 UUID; an id shaped unlike its '
+      'neighbours is a landmark in a dump (doc/security.md)',
+    );
     final pending = _pending.putIfAbsent(
       recordId,
       () => _Pending(kind: kind, assemble: assemble),

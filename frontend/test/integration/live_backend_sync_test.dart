@@ -343,12 +343,12 @@ void main() {
 
     final labelId = (await deviceA.labels.create('erands'))!;
     final note = await deviceA.notes.createNote();
-    await deviceA.notes.addLabel(note.id, labelId);
+    await deviceA.notes.addLabel(noteId: note.id, labelId: labelId);
     await deviceA.snapshots.flushAll();
     await deviceA.flush();
     await deviceB.flush();
 
-    await deviceA.labels.rename(labelId, 'errands');
+    await deviceA.labels.rename(id: labelId, name: 'errands');
     await deviceA.snapshots.flushAll();
     await deviceA.flush();
     await deviceB.flush();
