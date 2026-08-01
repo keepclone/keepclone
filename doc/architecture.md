@@ -233,10 +233,10 @@ it closes quietly.
   `trashed` and `rank` and the sync layer honours them, but no screen
   surfaces a trash view, drag-to-reorder, version history or search. Search
   in particular needs a local index, since the server never sees plaintext.
-- **A wire format for labels.** Labels are entities on the client, but an
-  empty one has nowhere to live on the wire
-  ([ADR-0017](adr/0017-labels-are-entities.md)); labels in use travel inside
-  the notes carrying them.
+- **The client half of the record model.** The wire and the server are done
+  ([ADR-0018](adr/0018-records-on-the-wire.md)); the client still stores
+  labels as names in a table that never syncs, and there is no settings
+  record. Brief: [`doc/kickoff-records.md`](kickoff-records.md).
 - **The blind storage-metrics endpoint** the history UI and cleanup job need.
 
 The client work is tracked in
