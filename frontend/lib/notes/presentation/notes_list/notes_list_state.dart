@@ -1,14 +1,34 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../domain/note.dart';
+import '../../domain/note_sort_order.dart';
 
 part '../../../_gen/notes/presentation/notes_list/notes_list_state.freezed.dart';
+
+/// Which slice of the notes the list is showing.
+///
+/// Mutually exclusive by construction: you are in the archive, or filtered
+/// to one label, or looking at everything -- never a combination, which is
+/// how Keep's drawer behaves.
+enum NotesView { active, archived, label }
 
 @freezed
 abstract class NotesListState with _$NotesListState {
   const factory NotesListState({
     required List<Note> notes,
-    required bool showArchived,
+    required NotesView view,
+    required String? labelFilter,
+    required int columnCount,
+    required NoteSortOrder sortOrder,
     required int pendingSyncCount,
   }) = _NotesListState;
+
+  const NotesListState._();
+
+  /// What the current slice is called, for the empty state and the drawer.
+  String get viewTitle => switch (view) {
+    NotesView.active => 'Notes',
+    NotesView.archived => 'Archive',
+    NotesView.label => labelFilter ?? 'Label',
+  };
 }

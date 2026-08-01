@@ -2,10 +2,11 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../data/note_repository.dart';
 import '../../../sync/data/sync_repository.dart';
-import '../../domain/note.dart';
 import '../../../sync/domain/sync_engine.dart';
+import '../../data/note_repository.dart';
+import '../../domain/note.dart';
+import '../../domain/note_sort_order.dart';
 import 'notes_list_state.dart';
 
 class NotesListCubit extends Cubit<NotesListState> {
@@ -19,7 +20,10 @@ class NotesListCubit extends Cubit<NotesListState> {
        super(
          const NotesListState(
            notes: [],
-           showArchived: false,
+           view: NotesView.active,
+           labelFilter: null,
+           columnCount: 2,
+           sortOrder: NoteSortOrder.lastEdited,
            pendingSyncCount: 0,
          ),
        ) {
@@ -35,19 +39,43 @@ class NotesListCubit extends Cubit<NotesListState> {
   void _subscribeToNotes() {
     unawaited(_notesSubscription?.cancel());
     _notesSubscription = _noteRepository
-        .watchNotes(archived: state.showArchived)
+        .watchNotes(
+          archived: state.view == NotesView.archived,
+          label: state.view == NotesView.label ? state.labelFilter : null,
+          order: state.sortOrder,
+        )
         .listen((notes) => emit(state.copyWith(notes: notes)));
   }
 
-  void showActiveNotes() {
-    if (!state.showArchived) return;
-    emit(state.copyWith(showArchived: false, notes: const []));
+  /// Switches the visible slice, clearing the list first so the previous
+  /// view's notes do not linger for the frame before the query re-runs.
+  void _switchTo(NotesView view, {String? label}) {
+    if (state.view == view && state.labelFilter == label) return;
+    emit(state.copyWith(view: view, labelFilter: label, notes: const []));
     _subscribeToNotes();
   }
 
-  void showArchivedNotes() {
-    if (state.showArchived) return;
-    emit(state.copyWith(showArchived: true, notes: const []));
+  void showActiveNotes() => _switchTo(NotesView.active);
+
+  void showArchivedNotes() => _switchTo(NotesView.archived);
+
+  void showLabel(String label) => _switchTo(NotesView.label, label: label);
+
+  /// Drops back to all notes when the label being shown no longer exists.
+  void forgetLabel(String label) {
+    if (state.view == NotesView.label && state.labelFilter == label) {
+      showActiveNotes();
+    }
+  }
+
+  void setColumnCount(int columns) {
+    if (state.columnCount == columns) return;
+    emit(state.copyWith(columnCount: columns));
+  }
+
+  void setSortOrder(NoteSortOrder order) {
+    if (state.sortOrder == order) return;
+    emit(state.copyWith(sortOrder: order));
     _subscribeToNotes();
   }
 

@@ -5,6 +5,7 @@ import 'auth/data/session_store.dart';
 import 'core/logging/app_logger.dart';
 import 'database/app_database.dart';
 import 'notes/data/document_repository.dart';
+import 'notes/data/label_repository.dart';
 import 'notes/data/note_repository.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/data/sync_repository.dart';
@@ -22,6 +23,7 @@ Future<void> main() async {
   // there is exactly one place that decides when one is worth taking.
   final snapshotQueue = SnapshotQueue(database);
   final noteRepository = NoteRepository(database, snapshotQueue);
+  final labelRepository = LabelRepository(database, snapshotQueue);
   final documentRepository = DocumentRepository(database, snapshotQueue);
   final syncRepository = SyncRepository(database, deviceId: deviceId);
 
@@ -37,6 +39,7 @@ Future<void> main() async {
   runApp(
     App(
       noteRepository: noteRepository,
+      labelRepository: labelRepository,
       documentRepository: documentRepository,
       syncRepository: syncRepository,
       authService: authService,

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/data/session_store.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
@@ -37,6 +38,7 @@ void main() {
         debounce: const Duration(milliseconds: 20),
       );
       final noteRepository = NoteRepository(database, snapshotQueue);
+      final labelRepository = LabelRepository(database, snapshotQueue);
       final documentRepository = DocumentRepository(database, snapshotQueue);
       final syncRepository = SyncRepository(database, deviceId: 'device-1');
       final authService = AuthService(
@@ -51,6 +53,7 @@ void main() {
       await tester.pumpWidget(
         App(
           noteRepository: noteRepository,
+          labelRepository: labelRepository,
           documentRepository: documentRepository,
           syncRepository: syncRepository,
           authService: authService,

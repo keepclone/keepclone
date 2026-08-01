@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
@@ -42,6 +43,7 @@ class TestHarness {
       debounce: const Duration(milliseconds: 20),
     );
     final noteRepository = NoteRepository(database, snapshotQueue);
+    final labelRepository = LabelRepository(database, snapshotQueue);
     final documentRepository = DocumentRepository(database, snapshotQueue);
     final syncRepository = SyncRepository(database, deviceId: 'test-device');
     final syncEngine = SyncEngine(
@@ -51,6 +53,7 @@ class TestHarness {
     return TestHarness._(
       database: database,
       noteRepository: noteRepository,
+      labelRepository: labelRepository,
       documentRepository: documentRepository,
       syncRepository: syncRepository,
       syncEngine: syncEngine,
@@ -60,6 +63,7 @@ class TestHarness {
   TestHarness._({
     required this.database,
     required this.noteRepository,
+    required this.labelRepository,
     required this.documentRepository,
     required this.syncRepository,
     required this.syncEngine,
@@ -67,6 +71,7 @@ class TestHarness {
 
   final AppDatabase database;
   final NoteRepository noteRepository;
+  final LabelRepository labelRepository;
   final DocumentRepository documentRepository;
   final SyncRepository syncRepository;
   final SyncEngine syncEngine;
@@ -75,6 +80,7 @@ class TestHarness {
     return MultiProvider(
       providers: [
         Provider<NoteRepository>.value(value: noteRepository),
+        Provider<LabelRepository>.value(value: labelRepository),
         Provider<DocumentRepository>.value(value: documentRepository),
         Provider<SyncRepository>.value(value: syncRepository),
         Provider<SyncEngine>.value(value: syncEngine),

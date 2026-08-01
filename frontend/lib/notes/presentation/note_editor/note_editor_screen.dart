@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../data/document_repository.dart';
 import '../../data/note_repository.dart';
 import '../../domain/editor_session.dart';
+import '../labels/labels_screen.dart';
 import 'note_editor_style.dart';
 import 'widgets/label_chip_input.dart';
 
@@ -80,6 +81,19 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 tooltip: 'Redo',
                 icon: const Icon(Icons.redo),
                 onPressed: session.canRedo ? session.redo : null,
+              ),
+              IconButton(
+                tooltip: 'Labels',
+                icon: const Icon(Icons.label_outline),
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          LabelsScreen.select(noteId: widget.noteId),
+                    ),
+                  );
+                  await session.reloadNote();
+                },
               ),
               IconButton(
                 tooltip: session.note.pinned ? 'Unpin' : 'Pin',

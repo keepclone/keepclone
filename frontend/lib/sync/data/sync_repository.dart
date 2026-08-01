@@ -111,6 +111,23 @@ class SyncRepository {
             ),
           );
 
+      // Labels have no wire representation of their own, so a label reaches
+      // this device inside the notes carrying it. Registering them here is
+      // what keeps the drawer's list healing itself; only an empty label
+      // stays local to the device that made it.
+      for (final label in snapshot.labels) {
+        if (label.trim().isEmpty) continue;
+        await _db
+            .into(_db.labels)
+            .insert(
+              LabelsCompanion.insert(
+                name: label,
+                createdAt: snapshot.createdAt,
+              ),
+              mode: InsertMode.insertOrIgnore,
+            );
+      }
+
       final document = snapshot.document;
       if (document != null) {
         await _db

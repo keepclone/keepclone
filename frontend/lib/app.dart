@@ -8,6 +8,7 @@ import 'auth/data/session_store.dart';
 import 'core/network/api_client.dart';
 import 'sync/data/sync_api_client.dart';
 import 'notes/data/document_repository.dart';
+import 'notes/data/label_repository.dart';
 import 'notes/data/note_repository.dart';
 import 'sync/data/sync_repository.dart';
 import 'auth/domain/auth_service.dart';
@@ -24,12 +25,14 @@ class App extends StatelessWidget {
   const App({
     super.key,
     required this.noteRepository,
+    required this.labelRepository,
     required this.documentRepository,
     required this.syncRepository,
     required this.authService,
   });
 
   final NoteRepository noteRepository;
+  final LabelRepository labelRepository;
   final DocumentRepository documentRepository;
   final SyncRepository syncRepository;
   final AuthService authService;
@@ -44,6 +47,7 @@ class App extends StatelessWidget {
     return MultiProvider(
       providers: [
         Provider<NoteRepository>.value(value: noteRepository),
+        Provider<LabelRepository>.value(value: labelRepository),
         Provider<DocumentRepository>.value(value: documentRepository),
         Provider<SyncRepository>.value(value: syncRepository),
         Provider<AuthService>.value(value: authService),
@@ -65,6 +69,7 @@ class App extends StatelessWidget {
               key: ValueKey(session.token),
               session: session,
               noteRepository: noteRepository,
+              labelRepository: labelRepository,
               documentRepository: documentRepository,
               syncRepository: syncRepository,
               authService: authService,
@@ -84,6 +89,7 @@ class _SignedInApp extends StatefulWidget {
     super.key,
     required this.session,
     required this.noteRepository,
+    required this.labelRepository,
     required this.documentRepository,
     required this.syncRepository,
     required this.authService,
@@ -91,6 +97,7 @@ class _SignedInApp extends StatefulWidget {
 
   final Session session;
   final NoteRepository noteRepository;
+  final LabelRepository labelRepository;
   final DocumentRepository documentRepository;
   final SyncRepository syncRepository;
   final AuthService authService;
@@ -155,6 +162,7 @@ class _SignedInAppState extends State<_SignedInApp> {
     return MultiProvider(
       providers: [
         Provider<SyncEngine>.value(value: _syncEngine),
+        Provider<LabelRepository>.value(value: widget.labelRepository),
         BlocProvider<NotesListCubit>(
           create: (_) => NotesListCubit(
             noteRepository: widget.noteRepository,

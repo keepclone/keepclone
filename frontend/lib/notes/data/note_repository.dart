@@ -3,8 +3,9 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
-import '../domain/note.dart';
 import '../../database/app_database.dart';
+import '../domain/note.dart';
+import '../domain/note_sort_order.dart';
 import '../../sync/data/snapshot_queue.dart';
 
 /// The single funnel that mutates Note-domain state: every method here
@@ -24,15 +25,31 @@ class NoteRepository {
   final SnapshotQueue _snapshots;
   final Uuid _uuid;
 
-  Stream<List<Note>> watchNotes({required bool archived}) {
+  /// The notes list, filtered and ordered as the UI is showing it.
+  ///
+  /// [label] filters in Dart rather than SQL because `labelsJson` is a JSON
+  /// array: a `LIKE '%work%'` would also match a note labelled "homework".
+  Stream<List<Note>> watchNotes({
+    required bool archived,
+    String? label,
+    NoteSortOrder order = NoteSortOrder.lastEdited,
+  }) {
     final query = _db.select(_db.notes)
       ..where((t) => t.archived.equals(archived) & t.trashed.equals(false))
       ..orderBy([
+        // Pinned first always: pinning exists to override the ordering.
         (t) => OrderingTerm.desc(t.pinned),
-        (t) => OrderingTerm.desc(t.updatedAt),
+        switch (order) {
+          NoteSortOrder.lastEdited => (t) => OrderingTerm.desc(t.updatedAt),
+          NoteSortOrder.dateCreated => (t) => OrderingTerm.desc(t.createdAt),
+          NoteSortOrder.title => (t) => OrderingTerm.asc(t.title),
+        },
       ]);
     return query.watch().map(
-      (rows) => rows.map(_rowToNote).toList(growable: false),
+      (rows) => rows
+          .map(_rowToNote)
+          .where((note) => label == null || note.labels.contains(label))
+          .toList(growable: false),
     );
   }
 
@@ -110,6 +127,14 @@ class NoteRepository {
     final note = await getNote(noteId);
     if (note == null || note.labels.contains(label)) return;
     await _writeLabels(noteId, [...note.labels, label]);
+    // A label typed straight onto a note is still a label the drawer should
+    // list, so it is registered here rather than only when created there.
+    await _db
+        .into(_db.labels)
+        .insert(
+          LabelsCompanion.insert(name: label, createdAt: DateTime.now()),
+          mode: InsertMode.insertOrIgnore,
+        );
   }
 
   Future<void> removeLabel(String noteId, String label) async {

@@ -1,112 +1,123 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../auth/presentation/account_screen.dart';
 import '../note_editor/note_editor_screen.dart';
+import '../search/search_screen.dart';
 import 'notes_list_cubit.dart';
 import 'notes_list_state.dart';
+import 'widgets/app_drawer.dart';
 import 'widgets/note_card.dart';
+import 'widgets/notes_search_bar.dart';
+import 'widgets/sort_order_sheet.dart';
 
 class NotesListScreen extends StatelessWidget {
   const NotesListScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Notes'),
-        actions: [
-          BlocBuilder<NotesListCubit, NotesListState>(
-            buildWhen: (previous, current) =>
-                previous.pendingSyncCount != current.pendingSyncCount,
-            builder: (context, state) {
-              return IconButton(
+    return BlocBuilder<NotesListCubit, NotesListState>(
+      builder: (context, state) {
+        final cubit = context.read<NotesListCubit>();
+
+        return Scaffold(
+          appBar: AppBar(
+            titleSpacing: 0,
+            title: NotesSearchBar(
+              columnCount: state.columnCount,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
+              ),
+              onToggleColumns: () =>
+                  cubit.setColumnCount(state.columnCount == 1 ? 2 : 1),
+              onSelectOrder: () async {
+                final order = await showSortOrderSheet(
+                  context,
+                  selected: state.sortOrder,
+                );
+                if (order != null) cubit.setSortOrder(order);
+              },
+            ),
+            actions: [
+              IconButton(
                 tooltip: state.pendingSyncCount == 0
-                    ? 'Sync now'
-                    : 'Sync now (${state.pendingSyncCount} pending)',
-                onPressed: () => context.read<NotesListCubit>().syncNow(),
+                    ? 'Account'
+                    : 'Account (${state.pendingSyncCount} unsynced)',
+                // The pending count rides on the account icon so it stays
+                // glanceable after the sync button left the header.
                 icon: Badge(
                   isLabelVisible: state.pendingSyncCount > 0,
                   label: Text('${state.pendingSyncCount}'),
-                  child: const Icon(Icons.sync),
+                  child: const Icon(Icons.account_circle_outlined),
                 ),
-              );
-            },
-          ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
-          child: BlocBuilder<NotesListCubit, NotesListState>(
-            buildWhen: (previous, current) =>
-                previous.showArchived != current.showArchived,
-            builder: (context, state) {
-              return SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Active')),
-                  ButtonSegment(value: true, label: Text('Archived')),
-                ],
-                selected: {state.showArchived},
-                onSelectionChanged: (selection) {
-                  final cubit = context.read<NotesListCubit>();
-                  if (selection.contains(true)) {
-                    cubit.showArchivedNotes();
-                  } else {
-                    cubit.showActiveNotes();
-                  }
-                },
-              );
-            },
-          ),
-        ),
-      ),
-      body: BlocBuilder<NotesListCubit, NotesListState>(
-        buildWhen: (previous, current) => previous.notes != current.notes,
-        builder: (context, state) {
-          if (state.notes.isEmpty) {
-            return const Center(child: Text('No notes yet'));
-          }
-          return GridView.builder(
-            padding: const EdgeInsets.all(12),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 320,
-              mainAxisExtent: 220,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-            ),
-            itemCount: state.notes.length,
-            itemBuilder: (context, index) {
-              final note = state.notes[index];
-              final cubit = context.read<NotesListCubit>();
-              return NoteCard(
-                note: note,
-                onTap: () async {
+                onPressed: () async {
                   await Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => NoteEditorScreen(noteId: note.id),
+                      builder: (_) => const AccountScreen(),
                     ),
                   );
                   await cubit.refreshPendingCount();
                 },
-                onTogglePinned: () => cubit.togglePinned(note.id),
-                onToggleArchived: () => cubit.toggleArchived(note.id),
+              ),
+              const SizedBox(width: 4),
+            ],
+          ),
+          drawer: AppDrawer(
+            view: state.view,
+            labelFilter: state.labelFilter,
+            onShowNotes: cubit.showActiveNotes,
+            onShowArchive: cubit.showArchivedNotes,
+            onShowLabel: cubit.showLabel,
+          ),
+          body: state.notes.isEmpty
+              ? Center(
+                  child: Text(
+                    state.view == NotesView.active
+                        ? 'No notes yet'
+                        : 'Nothing in ${state.viewTitle}',
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.all(12),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: state.columnCount,
+                    mainAxisExtent: 220,
+                    crossAxisSpacing: 12,
+                    mainAxisSpacing: 12,
+                  ),
+                  itemCount: state.notes.length,
+                  itemBuilder: (context, index) {
+                    final note = state.notes[index];
+                    return NoteCard(
+                      note: note,
+                      onTap: () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => NoteEditorScreen(noteId: note.id),
+                          ),
+                        );
+                        await cubit.refreshPendingCount();
+                      },
+                      onTogglePinned: () => cubit.togglePinned(note.id),
+                      onToggleArchived: () => cubit.toggleArchived(note.id),
+                    );
+                  },
+                ),
+          floatingActionButton: FloatingActionButton(
+            onPressed: () async {
+              final note = await cubit.createNote();
+              if (!context.mounted) return;
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => NoteEditorScreen(noteId: note.id),
+                ),
               );
+              await cubit.refreshPendingCount();
             },
-          );
-        },
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          final cubit = context.read<NotesListCubit>();
-          final note = await cubit.createNote();
-          if (!context.mounted) return;
-          await Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => NoteEditorScreen(noteId: note.id),
-            ),
-          );
-          await cubit.refreshPendingCount();
-        },
-        child: const Icon(Icons.add),
-      ),
+            child: const Icon(Icons.add),
+          ),
+        );
+      },
     );
   }
 }

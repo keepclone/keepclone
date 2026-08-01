@@ -111,6 +111,18 @@ class EditorSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Re-reads the note from storage.
+  ///
+  /// The session keeps its own copy so an edit does not wait on a round
+  /// trip, which means a change made elsewhere -- the label picker, or a
+  /// pulled snapshot -- is invisible to it until it looks again.
+  Future<void> reloadNote() async {
+    final latest = await _noteRepository.getNote(_note.id);
+    if (latest == null) return;
+    _note = latest;
+    notifyListeners();
+  }
+
   void _onTransaction(EditorTransactionValue value) {
     final (time, _, _) = value;
     if (time != TransactionTime.after) return;

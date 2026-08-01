@@ -1,0 +1,126 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../sync/data/sync_repository.dart';
+import '../../sync/domain/sync_engine.dart';
+import '../domain/auth_service.dart';
+
+/// Where the account lives: which server this device talks to, whether its
+/// changes have got there, and how to sign out.
+///
+/// Sign-out previously had no entry point at all -- `AuthService.logout()`
+/// was only reachable when the server rejected a token. This is that entry
+/// point.
+class AccountScreen extends StatefulWidget {
+  const AccountScreen({super.key});
+
+  @override
+  State<AccountScreen> createState() => _AccountScreenState();
+}
+
+class _AccountScreenState extends State<AccountScreen> {
+  int? _pending;
+  bool _syncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshPending();
+  }
+
+  Future<void> _refreshPending() async {
+    final count = await context.read<SyncRepository>().pendingChangeCount();
+    if (!mounted) return;
+    setState(() => _pending = count);
+  }
+
+  Future<void> _syncNow() async {
+    setState(() => _syncing = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await context.read<SyncEngine>().flush();
+    } on Object catch (error) {
+      // Being offline is normal here, so this reports rather than throws.
+      messenger.showSnackBar(SnackBar(content: Text('Sync failed: $error')));
+    }
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    await _refreshPending();
+  }
+
+  Future<void> _signOut() async {
+    final auth = context.read<AuthService>();
+    final navigator = Navigator.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text(
+          'Notes stay on this device. Anything not yet synced will still '
+          'be waiting when you sign back in.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await auth.logout();
+    // The auth gate in app.dart swaps the tree once the session clears, so
+    // this only has to leave the page.
+    navigator.popUntil((route) => route.isFirst);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = context.read<AuthService>().session.value;
+    final pending = _pending;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Account')),
+      body: ListView(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.dns_outlined),
+            title: const Text('Server'),
+            subtitle: Text(session?.serverUrl.toString() ?? 'Not signed in'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.sync),
+            title: const Text('Sync'),
+            subtitle: Text(
+              pending == null
+                  ? 'Checking…'
+                  : pending == 0
+                  ? 'Everything is synced'
+                  : '$pending change(s) waiting to be pushed',
+            ),
+            trailing: _syncing
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : TextButton(
+                    onPressed: _syncNow,
+                    child: const Text('Sync now'),
+                  ),
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.logout),
+            title: const Text('Sign out'),
+            onTap: _signOut,
+          ),
+        ],
+      ),
+    );
+  }
+}
