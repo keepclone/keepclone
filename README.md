@@ -20,6 +20,8 @@ backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
   reasoning that settled it
 - [`doc/prototype.md`](doc/prototype.md) — product scope: what's working,
   what's planned, what's explicitly out
+- [`doc/security.md`](doc/security.md) — threat model: what a host can and
+  cannot learn, and what is deliberately not defended against
 - [`frontend/README.md`](frontend/README.md) — build/run/test the client, and
   [`frontend/doc/architecture.md`](frontend/doc/architecture.md) for how it's built
 - [`backend/README.md`](backend/README.md) — run the server (`docker compose

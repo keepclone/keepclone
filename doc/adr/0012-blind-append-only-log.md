@@ -7,7 +7,7 @@
 The change-log row is:
 
 ```sql
-seq, account_id, note_id, content_json, deleted, client_change_id
+seq, account_id, record_id, content_json, deleted, client_change_id
 ```
 
 No device id. No timestamps. No change type. The guiding rule is that **the
@@ -75,3 +75,12 @@ naive `DateTime` unparseable by the server.
   arrive" to debug with. `seq` ordering has to be enough.
 - Tombstone GC needs per-device cursors on the device row, so the server
   cannot be entirely device-blind; it is only the *log* that is.
+
+## Revisions
+
+- **2026-08-01** — `note_id` renamed to `record_id`
+  ([ADR-0018](0018-records-on-the-wire.md)). No behavioural change: the
+  server never knew what a note was, so the column was claiming knowledge it
+  did not have. Everything else here — the per-account counter, contiguity,
+  the absence of device id and timestamps — applies to every record kind
+  unchanged, which is what made the generalisation cheap.

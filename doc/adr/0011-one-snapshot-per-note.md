@@ -59,9 +59,11 @@ distinction the server is not supposed to have.
 ## What it does not cover
 
 A note's labels ride inside its snapshot, but a *label itself* is
-account-scoped and has no home here. That gap is
-[ADR-0017](0017-labels-are-entities.md), left open rather than solved by
-widening what a snapshot means.
+account-scoped. Rather than widen what a snapshot means, the wire was
+generalised from notes to **records**
+([ADR-0018](0018-records-on-the-wire.md)): a note is one kind of record, a
+label set is another. This decision is unchanged by that — a note is still
+exactly one snapshot — it simply is no longer the only thing that syncs.
 
 ## To change
 
@@ -69,3 +71,10 @@ Splitting again means a discriminator column, a second convergence domain,
 and a client that merges two streams per note. Do not reach for it unless
 attachments end up inlined after all, or per-field conflict resolution
 becomes a real requirement.
+
+## Revisions
+
+- **2026-08-01** — Unchanged in substance; `note_id` became `record_id` when
+  the wire generalised to records ([ADR-0018](0018-records-on-the-wire.md)).
+  "One snapshot per note" now reads as "one snapshot per record", and notes
+  reference labels by id rather than by name.

@@ -21,6 +21,7 @@ before working there rather than assuming this file is the whole story.
 - `doc/adr/` — decisions that are settled, and why (start at its README)
 - `doc/architecture.md` — the system: data model, sync protocol, wire contract
 - `doc/prototype.md` — product scope, and what is deliberately out of it
+- `doc/security.md` — the threat model and what the server can learn
 - `frontend/doc/architecture.md`, `backend/doc/architecture.md` — how each
   component is built
 

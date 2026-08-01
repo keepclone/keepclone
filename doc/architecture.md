@@ -12,6 +12,7 @@ Component-local detail lives next to the code:
   layering, persistence styles, deployment
 - [`doc/adr/`](adr/) — the decisions, and why they were made
 - [`doc/prototype.md`](prototype.md) — product scope and what is out of it
+- [`doc/security.md`](security.md) — what the server can and cannot learn
 
 > **Implementation status.** Both sides implement this, end to end: a note
 > edited on one device reaches another and is applied there.
@@ -47,13 +48,24 @@ operations is OT or a CRDT — deferred
 transactions stay local, driving undo/redo and telling the repository *when*
 to queue.
 
+### Everything is a record
+
+A note is a record. The account's labels are a record. Its settings are a
+record. The server has **one** concept — an opaque id and an opaque blob —
+and the *kind lives inside the encrypted payload*, so it cannot tell them
+apart ([ADR-0018](adr/0018-records-on-the-wire.md)).
+
+The client is not so abstract: it keeps real `notes`, `documents`, `labels`
+and `settings` tables. The record view exists only at the wire boundary,
+which is the only place that must not understand anything.
+
 ### The log
 
 ```sql
-seq, account_id, note_id, content_json, deleted, client_change_id
+seq, account_id, record_id, content_json, deleted, client_change_id
 ```
 
-Six columns, and the server's knowledge of a note is exhausted by its
+Six columns, and the server's knowledge of a record is exhausted by its
 identity and its approximate size
 ([ADR-0012](adr/0012-blind-append-only-log.md)).
 
@@ -80,6 +92,30 @@ encryption means adding a codec; the server needs no change
 With `enc: "none"` the payload is plaintext in a thin wrapper, so a
 self-hoster can read their own notes straight out of Postgres today. The
 project is paying for a *blind server*, not yet for encryption.
+
+### Finding records without reading everything
+
+`pull` is a cursor scan, so a fresh device would otherwise decrypt a whole
+account before rendering anything. `POST /sync/records:fetch` takes a list of
+ids, and the settings record's id is **derived** — `HKDF(master_key,
+"settings")` — so any client computes it without a lookup.
+
+Bootstrap: derive the settings id → fetch it → read the labels record id from
+inside it → fetch that → render the shell → stream the rest. The labels
+record id is random per account and appears only inside encrypted settings,
+which is the id actually worth hiding.
+
+### Labels
+
+One record holds the whole label set, as a map from id to entry, and clients
+**merge** rather than overwrite it: union by id, last-write-wins per entry.
+Two devices creating labels concurrently produce different ids, so both
+survive.
+
+An entry is `active(name)`, `trashed(name)`, `merged(<id>)` or `purged`, so
+**an id always resolves** — there is no missing-label state to mistake for a
+bug. Notes reference labels by id, which is what makes renaming one small
+write rather than a rewrite of every note carrying it.
 
 ## The sync loop
 
@@ -116,7 +152,7 @@ and restoring during the trash window (default 7 days, a client setting)
 keeps the note's full history.
 
 **Purging** happens when a client observes the window has elapsed.
-`DELETE /sync/notes/{noteId}` drops every row and writes a tombstone —
+`DELETE /sync/records/{recordId}` drops every row and writes a tombstone —
 `deleted = true`, no content — in one transaction. The tombstone goes once
 every active device's cursor is past it, which is why an inactive device is
 eventually signed out ([ADR-0003](adr/0003-opaque-per-device-tokens.md)):
@@ -133,8 +169,10 @@ undoing a delete.
 
 ## History
 
-Every retained snapshot stays until the user removes it. There is no
-supersession compaction: the server cannot read a version, and "which one
+Every retained snapshot of a *note* stays until the user removes it. Records
+with no history requirement — settings, labels — are different: the client
+purges the predecessor in the same flush that pushes a new version, so their
+steady state is one row. There is no supersession compaction: the server cannot read a version, and "which one
 mattered" is a judgement only the user can make
 ([ADR-0016](adr/0016-snapshot-cadence-and-retention.md)).
 
@@ -145,7 +183,7 @@ for near-live sync.
 
 | Endpoint | Purpose |
 |---|---|
-| `DELETE /sync/notes/{noteId}` | whole note: all rows plus tombstone |
+| `DELETE /sync/records/{recordId}` | whole record: all rows plus tombstone |
 | `POST /sync/snapshots:purge` | specific versions: `{"seqs": [...]}` |
 
 Both are atomic server-side, so a client crash cannot leave a half-deleted

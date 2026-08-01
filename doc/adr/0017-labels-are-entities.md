@@ -1,8 +1,14 @@
 # ADR-0017: Labels are entities locally; label sync is deferred
 
-- **Status:** Accepted (sync deliberately unresolved)
-- **Decided:** 2026-08-01
+- **Status:** **Superseded by [ADR-0018](0018-records-on-the-wire.md)**
+- **Decided:** 2026-08-01 · **Superseded:** 2026-08-01
 - **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
+
+> Superseded within the day. The local model here was right and survives;
+> the deferred sync question it left open is answered by
+> [ADR-0018](0018-records-on-the-wire.md), which also changes label
+> references from names to ids. Kept for the reasoning about why labels
+> needed to be entities at all.
 
 A label is a row in a local `labels` table, not merely a string found inside
 notes. A note still stores its own labels in `notes.labelsJson`, and that is
@@ -67,3 +73,9 @@ the client's view of it.
 ## Revisions
 
 - **2026-08-01** — Created alongside the drawer and labels UI.
+
+- **2026-08-01** — Superseded by [ADR-0018](0018-records-on-the-wire.md).
+  The open question — where an account-scoped entity lives on a note-scoped
+  wire — was answered by generalising the wire from notes to records, rather
+  than by any of the three options listed above. Labels are now referenced
+  by id, so the "renaming rewrites every note" cost recorded here is gone.

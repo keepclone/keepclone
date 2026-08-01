@@ -11,7 +11,7 @@ Deleting a note has two stages that are easy to confuse:
    it up through normal sync, and restoring during the trash window is a
    local flag flip that keeps the note's full history.
 2. **Purging** happens when a client observes the trash period has elapsed.
-   `DELETE /sync/notes/{noteId}` drops every row for that note and writes a
+   `DELETE /sync/records/{recordId}` drops every row for that note and writes a
    tombstone — one row, `deleted = true`, no content — in one transaction.
    The tombstone itself is dropped once every active device's cursor is past
    its `seq`.
@@ -66,3 +66,17 @@ delete.
 
 A tombstone that lived forever would prevent resurrection outright, at the
 cost of a permanent trail. That trade was rejected.
+
+## Revisions
+
+- **2026-08-01** — Record-scoped rather than note-scoped
+  ([ADR-0018](0018-records-on-the-wire.md)): the purge endpoint is
+  `DELETE /sync/records/{recordId}` and a tombstone marks any record gone,
+  not only a note.
+
+  Worth knowing that **labels do not use this mechanism**, even though they
+  are records. Trashing and deleting a label are edits *inside* the labels
+  record, because that record is a merged set: removing an entry outright
+  would let any device holding an older copy resurrect it on the next union.
+  Tombstoning applies to a record as a whole, which for labels would mean
+  discarding every label at once.

@@ -52,12 +52,28 @@ leave a half-deleted note:
 
 | Endpoint | Purpose |
 |---|---|
-| `DELETE /sync/notes/{noteId}` | whole note; drops all rows, writes the tombstone ([ADR-0013](0013-deletion-via-tombstone-and-purge.md)) |
+| `DELETE /sync/records/{recordId}` | whole record; drops all rows, writes the tombstone ([ADR-0013](0013-deletion-via-tombstone-and-purge.md)) |
 | `POST /sync/snapshots:purge` | specific versions; body is `{"seqs": [...]}` |
 
 `seq` is unique within an authenticated account, so the purge body carries
 no note id — sending both would only create requests where the two disagree.
 
-The server **refuses to delete the highest `seq` for any note**. The purge
+The server **refuses to delete the highest `seq` for any record**. The purge
 list is chosen by client-side logic, and that rail makes "a buggy client
-deletes a note's only remaining content" structurally impossible.
+deletes a record's only remaining content" structurally impossible.
+
+## Revisions
+
+- **2026-08-01** — Record-scoped, and extended with a second retention rule
+  for records that have no history requirement
+  ([ADR-0018](0018-records-on-the-wire.md)).
+
+  Notes keep every version until the user removes it, as above. **Settings
+  and labels do not**: the client purges the predecessor in the same flush
+  that pushes a new version, so the steady state is exactly one row per
+  record. That is what makes append-only affordable for data a developer
+  would otherwise expect to be a mutable row — it looks like one, because in
+  practice it is one.
+
+  The two rules are not in tension. Retention is policy per kind, and the
+  kind is only known to the client, which is precisely who decides.

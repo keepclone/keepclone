@@ -6,6 +6,9 @@ index before starting work — every change has to leave these intact.
 Reopening one is fine. Doing it without knowing what it costs is not. Each
 entry says what it would take to change.
 
+The security posture these decisions add up to is described in
+[`doc/security.md`](../security.md).
+
 The rules for editing these files are in the root
 [`CLAUDE.md`](../../CLAUDE.md) under "Decisions (ADRs)". The short version:
 never change one in isolation, argue it before writing it down, keep
@@ -24,7 +27,8 @@ supersede links pointing both ways, and update
 | [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | Accepted, unbuilt |
 | [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | Accepted |
 | [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | Accepted, policy deferred |
-| [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | Accepted, sync open |
+| [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | ~~Superseded by 0018~~ |
+| [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | Accepted |
 
 ## Auth and deployment
 

@@ -125,10 +125,19 @@ locally — it just does not reach the wire.
 
 `labels` exists because a label can outlive its notes: Keep lets you create
 an empty one, rename it and delete it, none of which a list derived from
-notes can express ([ADR-0017](../../doc/adr/0017-labels-are-entities.md)).
-A note still stores its own labels in `labelsJson`, and that is what syncs.
-The table is **not synced**; labels in use arrive inside the notes carrying
-them and are registered on the way in, so only an empty label stays local.
+notes can express.
+
+**The record abstraction stops at the wire.** These are real tables with real
+columns, and feature work never sees a record — that view exists only in the
+sync layer, where the server must not understand anything
+([ADR-0018](../../doc/adr/0018-records-on-the-wire.md)). A note syncs as one
+record; the whole label set syncs as another.
+
+Notes reference labels **by id**, so renaming one is a single small write
+rather than a rewrite of every note carrying it. An id always resolves —
+through an alias for merged labels, to a marker for purged ones — so every
+label comparison goes through `LabelRepository.resolve()`. Skipping it does
+not crash; it silently mismatches, which is worse.
 
 Queue rows are never deleted, only marked `synced`. It's a durable log, not
 a transient outbox.

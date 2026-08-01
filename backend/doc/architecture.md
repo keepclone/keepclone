@@ -15,6 +15,11 @@ The sync server for keepclone. It has exactly three jobs:
    see another's data.
 3. **Distribution** — hand a device the snapshots its siblings made.
 
+A *record* is whatever a client puts in it — a note, the account's label set,
+its settings. The server cannot tell which
+([ADR-0018](../../doc/adr/0018-records-on-the-wire.md)), and nothing here
+should ever be written as though it could.
+
 Everything it does *not* do is as deliberate as what it does. It never
 parses note content, never merges documents, never decides what a change
 means. Those are client concerns
@@ -49,7 +54,7 @@ actually the better tool; do not "unify" them.
 |---|---|
 | `accounts` | email, BCrypt password hash, the per-account `seq` counter |
 | `devices` | one row per installation; hashed bearer token, last pulled `seq` |
-| `snapshots` | the append-only log: one row per note version |
+| `snapshots` | the append-only log: one row per record version |
 
 There is one migration, `V1__init.sql`. An earlier draft split this across
 V1 and V2, but with no deployed instance to preserve, folding them together
@@ -122,7 +127,8 @@ bridges them via one property in `application.yml`).
 | `POST /auth/login` | authenticate, register the device, get a token |
 | `POST /sync/push` | store snapshots, get back the `seq` range they occupied |
 | `POST /sync/pull` | get snapshots after a cursor |
-| `DELETE /sync/notes/{noteId}` | purge a note: all its rows, plus a tombstone |
+| `POST /sync/records:fetch` | get named records by id, for bootstrap |
+| `DELETE /sync/records/{recordId}` | purge a record: all its rows, plus a tombstone |
 | `POST /sync/snapshots:purge` | purge specific versions by `seq` |
 
 `push` and `pull` mirror the client's `SyncTransport` exactly — that
@@ -139,7 +145,7 @@ by device — see the root architecture doc on echo suppression.
 
 **The purge endpoints are atomic server-side**, so a client crash cannot
 leave a half-deleted note, and `snapshots:purge` refuses to delete the
-highest `seq` for any note. That rail matters because the list of versions
+highest `seq` for any record. That rail matters because the list of versions
 to delete comes from client-side logic.
 
 **`pull`'s cursor keeps advancing** even when a page comes back empty,
