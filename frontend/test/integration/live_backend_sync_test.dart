@@ -21,18 +21,18 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:keepclone/core/auth/session_store.dart';
-import 'package:keepclone/data/database/app_database.dart';
-import 'package:keepclone/data/network/api_client.dart';
-import 'package:keepclone/data/network/sync_api_client.dart';
-import 'package:keepclone/data/repositories/document_repository.dart';
-import 'package:keepclone/data/repositories/note_repository.dart';
-import 'package:keepclone/data/repositories/snapshot_queue.dart';
-import 'package:keepclone/data/repositories/sync_repository.dart';
-import 'package:keepclone/domain/auth/auth_service.dart';
-import 'package:keepclone/domain/sync/http_sync_transport.dart';
-import 'package:keepclone/domain/sync/sync_engine.dart';
-import 'package:keepclone/domain/sync/sync_transport.dart';
+import 'package:keepclone/auth/data/session_store.dart';
+import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/core/network/api_client.dart';
+import 'package:keepclone/sync/data/sync_api_client.dart';
+import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/auth/domain/auth_service.dart';
+import 'package:keepclone/sync/domain/http_sync_transport.dart';
+import 'package:keepclone/sync/domain/sync_engine.dart';
+import 'package:keepclone/sync/domain/sync_transport.dart';
 
 const _defaultServerUrl = String.fromEnvironment(
   'KEEPCLONE_SERVER_URL',

@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
-import 'core/auth/session_store.dart';
+import 'auth/data/session_store.dart';
 import 'core/logging/app_logger.dart';
-import 'data/database/app_database.dart';
-import 'data/repositories/document_repository.dart';
-import 'data/repositories/note_repository.dart';
-import 'data/repositories/snapshot_queue.dart';
-import 'data/repositories/sync_repository.dart';
-import 'domain/auth/auth_service.dart';
-import 'presentation/app.dart';
+import 'database/app_database.dart';
+import 'notes/data/document_repository.dart';
+import 'notes/data/note_repository.dart';
+import 'sync/data/snapshot_queue.dart';
+import 'sync/data/sync_repository.dart';
+import 'auth/domain/auth_service.dart';
+import 'app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

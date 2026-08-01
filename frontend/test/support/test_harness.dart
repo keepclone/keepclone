@@ -1,0 +1,92 @@
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/sync/domain/mock_sync_transport.dart';
+import 'package:keepclone/sync/domain/sync_engine.dart';
+import 'package:keepclone/notes/presentation/notes_list/notes_list_cubit.dart';
+import 'package:provider/provider.dart';
+
+/// Unmounts the widget tree (so `BlocProvider`/cubit disposal cancels its
+/// drift query stream), elapses the fake clock so drift's `Timer.run`
+/// cleanup callback (`StreamQueryStore.markAsClosed`) actually fires, then
+/// closes the database. Order matters: `tester.pump()` with no duration
+/// only flushes microtasks, it never calls `FakeAsync.elapse` — so the
+/// pending zero-duration timer is still unfired when `close()` runs, and
+/// `close()` awaits exactly that timer's completer, hanging forever. Passing
+/// an explicit duration makes `pump` elapse the fake clock and fire it first.
+///
+/// Must be called as the last line of the test body itself, NOT registered
+/// via `addTearDown`: `AutomatedTestWidgetsFlutterBinding._runTestBody` runs
+/// its "no pending timers" invariant check immediately after the test
+/// callback returns, which is before `package:test`'s own `addTearDown`
+/// callbacks ever run.
+Future<void> tearDownHarness(WidgetTester tester, TestHarness harness) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(Duration.zero);
+  await harness.database.close();
+}
+
+/// Everything a widget test needs to exercise the app's presentation layer
+/// against an in-memory database, mirroring the wiring in `presentation/app.dart`.
+class TestHarness {
+  factory TestHarness() {
+    final database = AppDatabase(NativeDatabase.memory());
+    final snapshotQueue = SnapshotQueue(
+      database,
+      debounce: const Duration(milliseconds: 20),
+    );
+    final noteRepository = NoteRepository(database, snapshotQueue);
+    final documentRepository = DocumentRepository(database, snapshotQueue);
+    final syncRepository = SyncRepository(database, deviceId: 'test-device');
+    final syncEngine = SyncEngine(
+      syncRepository: syncRepository,
+      transport: MockSyncTransport(),
+    );
+    return TestHarness._(
+      database: database,
+      noteRepository: noteRepository,
+      documentRepository: documentRepository,
+      syncRepository: syncRepository,
+      syncEngine: syncEngine,
+    );
+  }
+
+  TestHarness._({
+    required this.database,
+    required this.noteRepository,
+    required this.documentRepository,
+    required this.syncRepository,
+    required this.syncEngine,
+  });
+
+  final AppDatabase database;
+  final NoteRepository noteRepository;
+  final DocumentRepository documentRepository;
+  final SyncRepository syncRepository;
+  final SyncEngine syncEngine;
+
+  Widget wrap(Widget child) {
+    return MultiProvider(
+      providers: [
+        Provider<NoteRepository>.value(value: noteRepository),
+        Provider<DocumentRepository>.value(value: documentRepository),
+        Provider<SyncRepository>.value(value: syncRepository),
+        Provider<SyncEngine>.value(value: syncEngine),
+        BlocProvider<NotesListCubit>(
+          create: (_) => NotesListCubit(
+            noteRepository: noteRepository,
+            syncRepository: syncRepository,
+            syncEngine: syncEngine,
+          ),
+        ),
+      ],
+      child: MaterialApp(home: child),
+    );
+  }
+}

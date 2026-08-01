@@ -1,0 +1,124 @@
+import 'package:json_annotation/json_annotation.dart';
+
+part '../../../_gen/sync/data/dto/sync_dtos.g.dart';
+
+/// One whole-note snapshot on the wire.
+///
+/// Note what is not here: no device id, no timestamp, no change type. The
+/// server records only what it must, and the timestamps the UI needs travel
+/// inside [contentJson] where they are encrypted with everything else
+/// (`doc/adr/0012-blind-append-only-log.md`).
+@JsonSerializable(fieldRename: FieldRename.snake)
+class SnapshotDto {
+  const SnapshotDto({
+    required this.clientChangeId,
+    required this.noteId,
+    required this.contentJson,
+  });
+
+  factory SnapshotDto.fromJson(Map<String, dynamic> json) =>
+      _$SnapshotDtoFromJson(json);
+
+  final String clientChangeId;
+  final String noteId;
+  final String contentJson;
+
+  Map<String, dynamic> toJson() => _$SnapshotDtoToJson(this);
+}
+
+@JsonSerializable(fieldRename: FieldRename.snake)
+class PushRequestDto {
+  const PushRequestDto({required this.snapshots});
+
+  factory PushRequestDto.fromJson(Map<String, dynamic> json) =>
+      _$PushRequestDtoFromJson(json);
+
+  final List<SnapshotDto> snapshots;
+
+  Map<String, dynamic> toJson() => _$PushRequestDtoToJson(this);
+}
+
+/// The push ack.
+///
+/// [firstSeq] and [lastSeq] are **absent** from the JSON when the push
+/// stored nothing new, because the backend omits null fields. They are
+/// nullable here for exactly that reason, and a missing range means "nothing
+/// was allocated", never zero.
+@JsonSerializable(fieldRename: FieldRename.snake)
+class PushResponseDto {
+  const PushResponseDto({
+    required this.seqByClientChangeId,
+    this.firstSeq,
+    this.lastSeq,
+  });
+
+  factory PushResponseDto.fromJson(Map<String, dynamic> json) =>
+      _$PushResponseDtoFromJson(json);
+
+  final Map<String, int> seqByClientChangeId;
+  final int? firstSeq;
+  final int? lastSeq;
+
+  Map<String, dynamic> toJson() => _$PushResponseDtoToJson(this);
+}
+
+@JsonSerializable(fieldRename: FieldRename.snake)
+class SyncCursorDto {
+  const SyncCursorDto({this.value});
+
+  factory SyncCursorDto.fromJson(Map<String, dynamic> json) =>
+      _$SyncCursorDtoFromJson(json);
+
+  final String? value;
+
+  Map<String, dynamic> toJson() => _$SyncCursorDtoToJson(this);
+}
+
+@JsonSerializable(fieldRename: FieldRename.snake)
+class PullRequestDto {
+  const PullRequestDto({required this.cursor});
+
+  factory PullRequestDto.fromJson(Map<String, dynamic> json) =>
+      _$PullRequestDtoFromJson(json);
+
+  final SyncCursorDto cursor;
+
+  Map<String, dynamic> toJson() => _$PullRequestDtoToJson(this);
+}
+
+/// A snapshot coming back down.
+///
+/// [contentJson] is absent on a tombstone, so callers must branch on
+/// [deleted] rather than on the field being present.
+@JsonSerializable(fieldRename: FieldRename.snake)
+class RemoteSnapshotDto {
+  const RemoteSnapshotDto({
+    required this.seq,
+    required this.noteId,
+    required this.deleted,
+    this.contentJson,
+  });
+
+  factory RemoteSnapshotDto.fromJson(Map<String, dynamic> json) =>
+      _$RemoteSnapshotDtoFromJson(json);
+
+  final int seq;
+  final String noteId;
+  final String? contentJson;
+  final bool deleted;
+
+  Map<String, dynamic> toJson() => _$RemoteSnapshotDtoToJson(this);
+}
+
+@JsonSerializable(fieldRename: FieldRename.snake)
+class PullResponseDto {
+  const PullResponseDto({required this.snapshots, required this.nextCursor});
+
+  factory PullResponseDto.fromJson(Map<String, dynamic> json) =>
+      _$PullResponseDtoFromJson(json);
+
+  final List<RemoteSnapshotDto> snapshots;
+  final SyncCursorDto nextCursor;
+
+  Map<String, dynamic> toJson() => _$PullResponseDtoToJson(this);
+}

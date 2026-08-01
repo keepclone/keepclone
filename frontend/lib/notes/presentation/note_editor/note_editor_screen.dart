@@ -1,0 +1,136 @@
+import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../data/document_repository.dart';
+import '../../data/note_repository.dart';
+import '../../domain/editor_session.dart';
+import 'widgets/label_chip_input.dart';
+
+/// Hosts one [EditorSession] for the lifetime of this screen. The session
+/// is opened in [initState] and disposed in [dispose], which is what gives
+/// undo/redo a fresh history every time a note is opened (architecture.md).
+class NoteEditorScreen extends StatefulWidget {
+  const NoteEditorScreen({super.key, required this.noteId});
+
+  final String noteId;
+
+  @override
+  State<NoteEditorScreen> createState() => _NoteEditorScreenState();
+}
+
+class _NoteEditorScreenState extends State<NoteEditorScreen> {
+  late final Future<EditorSession> _sessionFuture;
+  EditorSession? _session;
+  late final TextEditingController _titleController;
+
+  @override
+  void initState() {
+    super.initState();
+    _sessionFuture = EditorSession.open(
+      noteId: widget.noteId,
+      noteRepository: context.read<NoteRepository>(),
+      documentRepository: context.read<DocumentRepository>(),
+    ).then((session) {
+      _titleController = TextEditingController(text: session.note.title);
+      _session = session;
+      session.addListener(_onSessionChanged);
+      return session;
+    });
+  }
+
+  void _onSessionChanged() {
+    if (!mounted) return;
+    final title = _session?.note.title ?? '';
+    if (_titleController.text != title) {
+      _titleController.text = title;
+    }
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _session?.removeListener(_onSessionChanged);
+    _session?.dispose();
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<EditorSession>(
+      future: _sessionFuture,
+      builder: (context, snapshot) {
+        final session = snapshot.data;
+        if (session == null) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        return Scaffold(
+          appBar: AppBar(
+            actions: [
+              IconButton(
+                tooltip: 'Undo',
+                icon: const Icon(Icons.undo),
+                onPressed: session.canUndo ? session.undo : null,
+              ),
+              IconButton(
+                tooltip: 'Redo',
+                icon: const Icon(Icons.redo),
+                onPressed: session.canRedo ? session.redo : null,
+              ),
+              IconButton(
+                tooltip: session.note.pinned ? 'Unpin' : 'Pin',
+                icon: Icon(
+                  session.note.pinned
+                      ? Icons.push_pin
+                      : Icons.push_pin_outlined,
+                ),
+                onPressed: session.togglePinned,
+              ),
+              IconButton(
+                tooltip: session.note.archived ? 'Unarchive' : 'Archive',
+                icon: Icon(
+                  session.note.archived
+                      ? Icons.unarchive
+                      : Icons.archive_outlined,
+                ),
+                onPressed: session.toggleArchived,
+              ),
+            ],
+          ),
+          body: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _titleController,
+                  style: Theme.of(context).textTheme.headlineSmall,
+                  decoration: const InputDecoration(
+                    hintText: 'Title',
+                    border: InputBorder.none,
+                  ),
+                  onChanged: session.updateTitle,
+                ),
+                LabelChipInput(
+                  labels: session.note.labels,
+                  onAdd: session.addLabel,
+                  onRemove: session.removeLabel,
+                ),
+                const Divider(),
+                Expanded(
+                  child: AppFlowyEditor(
+                    editorState: session.editorState,
+                    editorStyle: const EditorStyle.desktop(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

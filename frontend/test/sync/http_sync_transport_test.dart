@@ -1,0 +1,278 @@
+import 'dart:convert';
+
+import 'package:checks/checks.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:keepclone/core/network/api_client.dart';
+import 'package:keepclone/sync/data/sync_api_client.dart';
+import 'package:keepclone/sync/domain/http_sync_transport.dart';
+import 'package:keepclone/sync/domain/sync_transport.dart';
+
+/// Captures what the transport put on the wire, and replies with [responses]
+/// keyed by path.
+class _FakeServer {
+  _FakeServer(this.responses);
+
+  final Map<String, Object> responses;
+  final List<http.BaseRequest> requests = [];
+  int status = 200;
+
+  http.Client get client => MockClient((request) async {
+    requests.add(request);
+    final body = responses[request.url.path] ?? const <String, Object?>{};
+    return http.Response(
+      jsonEncode(body),
+      status,
+      headers: {'content-type': 'application/json'},
+    );
+  });
+
+  http.Request requestFor(String path) =>
+      requests.firstWhere((r) => r.url.path == path) as http.Request;
+
+  Map<String, Object?> bodyOf(String path) =>
+      jsonDecode(requestFor(path).body) as Map<String, Object?>;
+
+  Map<String, Object?> sentSnapshot() =>
+      (bodyOf('/sync/push')['snapshots']! as List).single
+          as Map<String, Object?>;
+}
+
+HttpSyncTransport _transportFor(_FakeServer server, {String? token = 'tkn'}) {
+  return HttpSyncTransport(
+    apiClient: SyncApiClient(
+      api: ApiClient(
+        baseUrl: Uri.parse('http://example.test:8080'),
+        httpClient: server.client,
+      ),
+      tokenProvider: () async => token,
+    ),
+  );
+}
+
+const _snapshot = SnapshotRecord(
+  localId: 1,
+  clientChangeId: '11111111-1111-4111-8111-111111111111',
+  noteId: 'note-1',
+  contentJson: '{"title":"hi"}',
+);
+
+Map<String, Object?> _envelope(String payload) => {
+  'v': 1,
+  'enc': 'none',
+  'data': payload,
+};
+
+void main() {
+  group('push', () {
+    test('sends snake_case fields the backend understands', () async {
+      final server = _FakeServer({
+        '/sync/push': {
+          'seq_by_client_change_id': {_snapshot.clientChangeId: 7},
+          'first_seq': 7,
+          'last_seq': 7,
+        },
+      });
+
+      final ack = await _transportFor(server).push([_snapshot]);
+
+      final sent = server.sentSnapshot();
+      check(sent['client_change_id']).equals(_snapshot.clientChangeId);
+      check(sent['note_id']).equals('note-1');
+      check(ack.seqByClientChangeId[_snapshot.clientChangeId]).equals(7);
+      check(ack.firstSeq).equals(7);
+      check(ack.lastSeq).equals(7);
+    });
+
+    test('sends no device id and no timestamp', () async {
+      final server = _FakeServer({
+        '/sync/push': {'seq_by_client_change_id': <String, Object?>{}},
+      });
+
+      await _transportFor(server).push([_snapshot]);
+
+      // The server records neither, and sending them anyway would quietly
+      // re-establish the metadata the log was stripped of.
+      check(server.sentSnapshot().keys.toSet()).deepEquals({
+        'client_change_id',
+        'note_id',
+        'content_json',
+      });
+    });
+
+    test('an absent sequence range means nothing new was stored', () async {
+      // The backend omits null fields, so a push that was entirely a replay
+      // comes back with no range at all rather than a zero.
+      final server = _FakeServer({
+        '/sync/push': {
+          'seq_by_client_change_id': {_snapshot.clientChangeId: 3},
+        },
+      });
+
+      final ack = await _transportFor(server).push([_snapshot]);
+
+      check(ack.firstSeq).isNull();
+      check(ack.lastSeq).isNull();
+      check(ack.seqByClientChangeId[_snapshot.clientChangeId]).equals(3);
+    });
+
+    test('wraps content in a sync envelope', () async {
+      final server = _FakeServer({
+        '/sync/push': {'seq_by_client_change_id': <String, Object?>{}},
+      });
+
+      await _transportFor(server).push([_snapshot]);
+
+      final envelope =
+          jsonDecode(server.sentSnapshot()['content_json']! as String)
+              as Map<String, Object?>;
+      check(envelope['enc']).equals('none');
+      check(envelope['data']).equals('{"title":"hi"}');
+    });
+
+    test('attaches the bearer token', () async {
+      final server = _FakeServer({
+        '/sync/push': {'seq_by_client_change_id': <String, Object?>{}},
+      });
+
+      await _transportFor(server, token: 'secret-token').push([_snapshot]);
+
+      check(
+        server.requestFor('/sync/push').headers['Authorization'],
+      ).equals('Bearer secret-token');
+    });
+
+    test('refuses to call the server without a token', () async {
+      final server = _FakeServer({});
+
+      await check(
+        _transportFor(server, token: null).push(const []),
+      ).throws<ApiException>();
+      check(server.requests).isEmpty();
+    });
+
+    test('surfaces a rejected push instead of swallowing it', () async {
+      final server = _FakeServer({
+        '/sync/push': {'error': 'invalid_credentials'},
+      })..status = 401;
+
+      await check(_transportFor(server).push(const [])).throws<ApiException>((
+        failure,
+      ) {
+        failure
+          ..has((e) => e.isUnauthorized, 'isUnauthorized').isTrue()
+          ..has((e) => e.error, 'error').equals('invalid_credentials');
+      });
+    });
+  });
+
+  group('pull', () {
+    test('unwraps envelopes and carries the cursor through', () async {
+      final server = _FakeServer({
+        '/sync/pull': {
+          'snapshots': [
+            {
+              'seq': 4,
+              'note_id': 'note-9',
+              'deleted': false,
+              'content_json': jsonEncode(_envelope('{"title":"remote"}')),
+            },
+          ],
+          'next_cursor': {'value': '42'},
+        },
+      });
+
+      final result = await _transportFor(
+        server,
+      ).pull(const SyncCursor(value: '7'));
+
+      check(result.snapshots).single
+        ..has((s) => s.seq, 'seq').equals(4)
+        ..has((s) => s.noteId, 'noteId').equals('note-9')
+        ..has((s) => s.contentJson, 'contentJson').equals('{"title":"remote"}');
+      check(result.nextCursor.value).equals('42');
+      check((server.bodyOf('/sync/pull')['cursor']! as Map)['value']).equals(
+        '7',
+      );
+    });
+
+    test('reads a tombstone without trying to decode content', () async {
+      // A tombstone carries no `content_json` key at all, so anything that
+      // assumed the field was present would throw on every delete.
+      final server = _FakeServer({
+        '/sync/pull': {
+          'snapshots': [
+            {'seq': 9, 'note_id': 'note-1', 'deleted': true},
+          ],
+          'next_cursor': {'value': '9'},
+        },
+      });
+
+      final result = await _transportFor(server).pull(const SyncCursor());
+
+      check(result.snapshots).single
+        ..has((s) => s.deleted, 'deleted').isTrue()
+        ..has((s) => s.contentJson, 'contentJson').isNull();
+    });
+
+    test('skips a payload it cannot read rather than failing the sync',
+        () async {
+      final server = _FakeServer({
+        '/sync/pull': {
+          'snapshots': [
+            {
+              'seq': 1,
+              'note_id': 'encrypted-note',
+              'deleted': false,
+              'content_json': jsonEncode({
+                'v': 1,
+                'enc': 'age-x25519',
+                'data': 'ciphertext',
+              }),
+            },
+            {
+              'seq': 2,
+              'note_id': 'readable-note',
+              'deleted': false,
+              'content_json': jsonEncode(_envelope('plain')),
+            },
+          ],
+          'next_cursor': {'value': '2'},
+        },
+      });
+
+      final result = await _transportFor(server).pull(const SyncCursor());
+
+      check(result.snapshots).single
+          .has((s) => s.noteId, 'noteId')
+          .equals('readable-note');
+    });
+
+    test('sends a null cursor on a first pull', () async {
+      final server = _FakeServer({
+        '/sync/pull': {
+          'snapshots': <Object?>[],
+          'next_cursor': {'value': null},
+        },
+      });
+
+      final result = await _transportFor(server).pull(const SyncCursor());
+
+      check(result.snapshots).isEmpty();
+      check((server.bodyOf('/sync/pull')['cursor']! as Map)['value']).isNull();
+    });
+  });
+
+  group('purgeNote', () {
+    test('issues an authenticated DELETE for the note', () async {
+      final server = _FakeServer({'/sync/notes/note-1': <String, Object?>{}});
+
+      await _transportFor(server).purgeNote('note-1');
+
+      final request = server.requestFor('/sync/notes/note-1');
+      check(request.method).equals('DELETE');
+      check(request.headers['Authorization']).equals('Bearer tkn');
+    });
+  });
+}
