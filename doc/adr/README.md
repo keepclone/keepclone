@@ -24,6 +24,7 @@ supersede links pointing both ways, and update
 | [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | Accepted, unbuilt |
 | [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | Accepted |
 | [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | Accepted, policy deferred |
+| [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | Accepted, sync open |
 
 ## Auth and deployment
 

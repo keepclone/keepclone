@@ -191,9 +191,14 @@ it closes quietly.
 - **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
   client must do when it re-logs-in holding stale edits; that half is not
   built.
-- **Trash, ordering and history in the UI.** The model carries `trashed` and
-  `rank` and the sync layer honours them, but no screen surfaces a trash
-  view, drag-to-reorder, or version history.
+- **Trash, ordering, history and search in the UI.** The model carries
+  `trashed` and `rank` and the sync layer honours them, but no screen
+  surfaces a trash view, drag-to-reorder, version history or search. Search
+  in particular needs a local index, since the server never sees plaintext.
+- **A wire format for labels.** Labels are entities on the client, but an
+  empty one has nowhere to live on the wire
+  ([ADR-0017](adr/0017-labels-are-entities.md)); labels in use travel inside
+  the notes carrying them.
 - **The blind storage-metrics endpoint** the history UI and cleanup job need.
 
 The client work is tracked in

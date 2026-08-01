@@ -56,6 +56,13 @@ distinction the server is not supposed to have.
   ([ADR-0015](0015-ordering-via-rank-strings.md)) is what keeps a drag to a
   single note rather than renumbering the tail.
 
+## What it does not cover
+
+A note's labels ride inside its snapshot, but a *label itself* is
+account-scoped and has no home here. That gap is
+[ADR-0017](0017-labels-are-entities.md), left open rather than solved by
+widening what a snapshot means.
+
 ## To change
 
 Splitting again means a discriminator column, a second convergence domain,

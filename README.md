@@ -41,6 +41,7 @@ blind per-account log, explicit purge.
 
 The gaps worth knowing: **encryption is designed but not built** (the
 envelope is in place, key management is not); a remote edit landing on a note
-open in the editor is currently lost; and trash, manual ordering and version
-history exist in the data model without any UI on top of them. The client
-list is [`frontend/doc/next-iteration.md`](frontend/doc/next-iteration.md).
+open in the editor is currently lost; search is a shell; and trash, manual
+ordering and version history exist in the data model without any UI on top
+of them. The client list is
+[`frontend/doc/next-iteration.md`](frontend/doc/next-iteration.md).

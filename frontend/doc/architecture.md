@@ -26,7 +26,7 @@ lib/
   app.dart        composition root: wiring, the auth gate
   core/           shared plumbing: logging, http, theme, util, key_value
   database/       AppDatabase and the migration history
-  notes/          data/ domain/ presentation/
+  notes/          data/ domain/ presentation/  (notes, labels, editor)
   auth/           data/ domain/ presentation/
   sync/           data/ domain/          (no UI: this one is infrastructure)
 ```
@@ -113,6 +113,7 @@ Two things fall out of this almost for free:
 |---|---|
 | `notes` | materialized Note-domain state |
 | `documents` | materialized Document-domain state (one row per note) |
+| `labels` | the account's labels, as entities rather than derived strings |
 | `note_snapshots` | the outgoing sync queue: whole-note snapshots |
 | `sync_metadata` | last known server version + ack, per entity |
 | `key_value` | device id, and the persisted pull cursor |
@@ -121,6 +122,13 @@ One queue, not two: a note syncs as a single snapshot, so queueing it in
 halves would only invite the halves to disagree. The materialized `notes`
 and `documents` tables keep the domain split, because that split is real
 locally — it just does not reach the wire.
+
+`labels` exists because a label can outlive its notes: Keep lets you create
+an empty one, rename it and delete it, none of which a list derived from
+notes can express ([ADR-0017](../../doc/adr/0017-labels-are-entities.md)).
+A note still stores its own labels in `labelsJson`, and that is what syncs.
+The table is **not synced**; labels in use arrive inside the notes carrying
+them and are registered on the way in, so only an empty label stays local.
 
 Queue rows are never deleted, only marked `synced`. It's a durable log, not
 a transient outbox.
