@@ -64,7 +64,8 @@ class NotesListScreen extends StatelessWidget {
           ),
           drawer: AppDrawer(
             view: state.view,
-            labelFilter: state.labelFilter,
+            labelFilterId: state.labelFilterId,
+            labelIndex: state.labelIndex,
             onShowNotes: cubit.showActiveNotes,
             onShowArchive: cubit.showArchivedNotes,
             onShowLabel: cubit.showLabel,
@@ -90,6 +91,7 @@ class NotesListScreen extends StatelessWidget {
                     final note = state.notes[index];
                     return NoteCard(
                       note: note,
+                      labelIndex: state.labelIndex,
                       onTap: () async {
                         await Navigator.of(context).push(
                           MaterialPageRoute<void>(

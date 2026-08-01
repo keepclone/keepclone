@@ -1,6 +1,7 @@
 import 'package:logging/logging.dart';
 
 import '../data/sync_repository.dart';
+import '../../settings/data/settings_repository.dart';
 import 'sync_transport.dart';
 
 /// Drains the local queue through a [SyncTransport] and applies what comes
@@ -14,15 +15,18 @@ import 'sync_transport.dart';
 class SyncEngine {
   SyncEngine({
     required SyncRepository syncRepository,
+    required SettingsRepository settingsRepository,
     required SyncTransport transport,
     Duration trashRetention = const Duration(days: 7),
     Logger? logger,
   }) : _syncRepository = syncRepository,
+       _settings = settingsRepository,
        _transport = transport,
        _trashRetention = trashRetention,
        _logger = logger ?? Logger('SyncEngine');
 
   final SyncRepository _syncRepository;
+  final SettingsRepository _settings;
   final SyncTransport _transport;
   final Duration _trashRetention;
   final Logger _logger;
@@ -35,10 +39,39 @@ class SyncEngine {
   /// push, so they are dropped on arrival instead.
   final Set<int> _ownSequences = {};
 
+  bool _bootstrapped = false;
+
   Future<void> flush() async {
+    await _bootstrap();
     var cursor = await _pullAll();
     cursor = await _pushQueued(cursor);
+    await _purgeSuperseded();
     await _purgeExpiredTrash();
+  }
+
+  /// Fetches the records needed to render, before the cursor scan that would
+  /// otherwise have to reach them.
+  ///
+  /// The settings record's id is derived, so it is the one record a device
+  /// can ask for without being told where it is; the labels record id is
+  /// inside it (`doc/adr/0018-records-on-the-wire.md`). The cursor is
+  /// untouched, so the same records arrive again during the pull and are
+  /// applied idempotently -- this is about *when* they land, not whether.
+  Future<void> _bootstrap() async {
+    if (_bootstrapped) return;
+
+    await _applyAll(
+      await _transport.fetchRecords([_settings.settingsRecordId]),
+    );
+
+    final labelsRecordId = await _settings.knownLabelsRecordId();
+    if (labelsRecordId != null) {
+      await _applyAll(await _transport.fetchRecords([labelsRecordId]));
+    }
+
+    // Only once it worked: a first launch with no network should still get
+    // its prioritised fetch when the network comes back.
+    _bootstrapped = true;
   }
 
   /// Pulls until the server stops handing back a full page, applying as it
@@ -53,31 +86,49 @@ class SyncEngine {
     while (true) {
       final result = await _transport.pull(cursor);
 
-      for (final snapshot in result.snapshots) {
-        if (_ownSequences.remove(snapshot.seq)) continue;
-        try {
-          await _syncRepository.applyRemote(snapshot);
-          applied++;
-        } on FormatException catch (error) {
-          // A snapshot this build cannot read must not stall the loop. The
-          // cursor moves past it, so it is skipped rather than retried
-          // forever.
-          _logger.warning(
-            'skipping unreadable snapshot for note ${snapshot.recordId}: '
-            '${error.message}',
-          );
-        }
-      }
+      final incoming = result.snapshots
+          .where((snapshot) => !_ownSequences.remove(snapshot.seq))
+          .toList(growable: false);
+      applied += await _applyAll(incoming);
 
+      final previous = cursor;
       cursor = result.nextCursor;
       await _syncRepository.saveCursor(cursor);
 
       if (result.snapshots.isEmpty) break;
+      if (cursor.position <= previous.position) {
+        // A page that does not move the cursor would be requested forever.
+        // The server is contracted to advance it even on an empty page; this
+        // is the rail that turns a broken one into a stalled sync rather
+        // than a spinning loop.
+        _logger.warning('pull returned a page without advancing the cursor');
+        break;
+      }
     }
 
-    if (applied > 0) _logger.info('applied $applied remote snapshot(s)');
+    if (applied > 0) _logger.info('applied $applied remote record(s)');
     _ownSequences.removeWhere((seq) => seq <= cursor.position);
     return cursor;
+  }
+
+  /// Applies records, skipping any this build cannot read.
+  ///
+  /// Returns how many landed. A record this build does not understand must
+  /// not stall the loop: the cursor moves past it, so it is skipped rather
+  /// than retried forever.
+  Future<int> _applyAll(Iterable<RemoteSnapshot> snapshots) async {
+    var applied = 0;
+    for (final snapshot in snapshots) {
+      try {
+        await _syncRepository.applyRemote(snapshot);
+        applied++;
+      } on FormatException catch (error) {
+        _logger.warning(
+          'skipping unreadable record ${snapshot.recordId}: ${error.message}',
+        );
+      }
+    }
+    return applied;
   }
 
   Future<SyncCursor> _pushQueued(SyncCursor cursor) async {
@@ -86,7 +137,17 @@ class SyncEngine {
 
     final ack = await _transport.push(queued);
     await _syncRepository.markSynced(queued.map((s) => s.localId));
-    _logger.info('flushed ${queued.length} snapshot(s)');
+    _logger.info('flushed ${queued.length} record(s)');
+
+    // Records with no history requirement keep only their newest version, so
+    // remembering where this one landed is what lets the predecessor go.
+    for (final snapshot in queued) {
+      if (!snapshot.kind.keepsOnlyNewestVersion) continue;
+      final seq = ack.seqByClientChangeId[snapshot.clientChangeId];
+      if (seq != null) {
+        await _syncRepository.rememberVersion(snapshot.recordId, seq);
+      }
+    }
 
     final firstSeq = ack.firstSeq;
     final lastSeq = ack.lastSeq;
@@ -108,6 +169,21 @@ class SyncEngine {
     // Remember our own sequences so they are dropped rather than applied.
     _ownSequences.addAll(ack.seqByClientChangeId.values);
     return cursor;
+  }
+
+  /// Drops the predecessors of records that keep only their newest version,
+  /// so labels and settings settle at one row each.
+  ///
+  /// Deliberately after the push: the replacement has to exist before its
+  /// predecessor goes, and the server refuses to delete a record's newest
+  /// version anyway. A failure here leaves the versions remembered, so the
+  /// next flush tries again.
+  Future<void> _purgeSuperseded() async {
+    final seqs = await _syncRepository.supersededVersions();
+    if (seqs.isEmpty) return;
+    await _transport.purgeSnapshots(seqs);
+    await _syncRepository.forgetVersions(seqs);
+    _logger.info('purged ${seqs.length} superseded version(s)');
   }
 
   /// Asks the server to purge notes whose trash period has elapsed.

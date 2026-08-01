@@ -4,14 +4,18 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/record_ids.dart';
 import 'package:keepclone/notes/domain/editor_session.dart';
 
 void main() {
   late AppDatabase database;
   late SnapshotQueue snapshotQueue;
   late NoteRepository noteRepository;
+  late LabelRepository labelRepository;
   late DocumentRepository documentRepository;
 
   setUp(() {
@@ -21,6 +25,15 @@ void main() {
       debounce: const Duration(milliseconds: 20),
     );
     noteRepository = NoteRepository(database, snapshotQueue);
+    labelRepository = LabelRepository(
+      database,
+      snapshotQueue,
+      SettingsRepository(
+        database,
+        snapshotQueue,
+        recordIds: RecordIds.withPlaceholderMasterKey(),
+      ),
+    );
     documentRepository = DocumentRepository(database, snapshotQueue);
   });
 
@@ -33,26 +46,24 @@ void main() {
     await database.close();
   });
 
-  test(
-    'open() loads a fresh document with one empty paragraph for a brand '
-    'new note',
-    () async {
-      final note = await noteRepository.createNote();
-      final session = await EditorSession.open(
-        noteId: note.id,
-        noteRepository: noteRepository,
-        documentRepository: documentRepository,
-      );
-      addTearDown(session.dispose);
+  test('open() loads a fresh document with one empty paragraph for a brand '
+      'new note', () async {
+    final note = await noteRepository.createNote();
+    final session = await EditorSession.open(
+      noteId: note.id,
+      noteRepository: noteRepository,
+      labelRepository: labelRepository,
+      documentRepository: documentRepository,
+    );
+    addTearDown(session.dispose);
 
-      // Seeded with one empty paragraph (not zero nodes) so there is
-      // somewhere for a cursor to go; otherwise a brand new note has no
-      // node to tap into and is effectively uneditable.
-      check(session.editorState.document.root.children).length.equals(1);
-      check(session.canUndo).isFalse();
-      check(session.canRedo).isFalse();
-    },
-  );
+    // Seeded with one empty paragraph (not zero nodes) so there is
+    // somewhere for a cursor to go; otherwise a brand new note has no
+    // node to tap into and is effectively uneditable.
+    check(session.editorState.document.root.children).length.equals(1);
+    check(session.canUndo).isFalse();
+    check(session.canRedo).isFalse();
+  });
 
   test(
     'applying a transaction persists the document and queues a change',
@@ -61,6 +72,7 @@ void main() {
       final session = await EditorSession.open(
         noteId: note.id,
         noteRepository: noteRepository,
+        labelRepository: labelRepository,
         documentRepository: documentRepository,
       );
       addTearDown(session.dispose);
@@ -75,7 +87,7 @@ void main() {
       check(session.canUndo).isTrue();
 
       await documentRepository.flushPending(note.id);
-      final queued = await database.select(database.noteSnapshots).get();
+      final queued = await database.select(database.recordSnapshots).get();
       check(queued).isNotEmpty();
     },
   );
@@ -85,6 +97,7 @@ void main() {
     final session = await EditorSession.open(
       noteId: note.id,
       noteRepository: noteRepository,
+      labelRepository: labelRepository,
       documentRepository: documentRepository,
     );
     addTearDown(session.dispose);
@@ -102,6 +115,7 @@ void main() {
     final session = await EditorSession.open(
       noteId: note.id,
       noteRepository: noteRepository,
+      labelRepository: labelRepository,
       documentRepository: documentRepository,
     );
 
@@ -113,7 +127,7 @@ void main() {
     session.dispose();
     await Future<void>.delayed(const Duration(milliseconds: 100));
 
-    final queued = await database.select(database.noteSnapshots).get();
+    final queued = await database.select(database.recordSnapshots).get();
     check(queued).isNotEmpty();
   });
 }

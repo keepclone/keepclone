@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
 import 'package:keepclone/sync/domain/http_sync_transport.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 
 /// Captures what the transport put on the wire, and replies with [responses]
@@ -55,6 +56,7 @@ const _snapshot = SnapshotRecord(
   localId: 1,
   clientChangeId: '11111111-1111-4111-8111-111111111111',
   recordId: 'note-1',
+  kind: RecordKind.note,
   contentJson: '{"title":"hi"}',
 );
 
@@ -94,11 +96,9 @@ void main() {
 
       // The server records neither, and sending them anyway would quietly
       // re-establish the metadata the log was stripped of.
-      check(server.sentSnapshot().keys.toSet()).deepEquals({
-        'client_change_id',
-        'record_id',
-        'content_json',
-      });
+      check(
+        server.sentSnapshot().keys.toSet(),
+      ).deepEquals({'client_change_id', 'record_id', 'content_json'});
     });
 
     test('an absent sequence range means nothing new was stored', () async {
@@ -192,9 +192,9 @@ void main() {
         ..has((s) => s.recordId, 'recordId').equals('note-9')
         ..has((s) => s.contentJson, 'contentJson').equals('{"title":"remote"}');
       check(result.nextCursor.value).equals('42');
-      check((server.bodyOf('/sync/pull')['cursor']! as Map)['value']).equals(
-        '7',
-      );
+      check(
+        (server.bodyOf('/sync/pull')['cursor']! as Map)['value'],
+      ).equals('7');
     });
 
     test('reads a tombstone without trying to decode content', () async {
@@ -216,38 +216,40 @@ void main() {
         ..has((s) => s.contentJson, 'contentJson').isNull();
     });
 
-    test('skips a payload it cannot read rather than failing the sync',
-        () async {
-      final server = _FakeServer({
-        '/sync/pull': {
-          'snapshots': [
-            {
-              'seq': 1,
-              'record_id': 'encrypted-note',
-              'deleted': false,
-              'content_json': jsonEncode({
-                'v': 1,
-                'enc': 'age-x25519',
-                'data': 'ciphertext',
-              }),
-            },
-            {
-              'seq': 2,
-              'record_id': 'readable-note',
-              'deleted': false,
-              'content_json': jsonEncode(_envelope('plain')),
-            },
-          ],
-          'next_cursor': {'value': '2'},
-        },
-      });
+    test(
+      'skips a payload it cannot read rather than failing the sync',
+      () async {
+        final server = _FakeServer({
+          '/sync/pull': {
+            'snapshots': [
+              {
+                'seq': 1,
+                'record_id': 'encrypted-note',
+                'deleted': false,
+                'content_json': jsonEncode({
+                  'v': 1,
+                  'enc': 'age-x25519',
+                  'data': 'ciphertext',
+                }),
+              },
+              {
+                'seq': 2,
+                'record_id': 'readable-note',
+                'deleted': false,
+                'content_json': jsonEncode(_envelope('plain')),
+              },
+            ],
+            'next_cursor': {'value': '2'},
+          },
+        });
 
-      final result = await _transportFor(server).pull(const SyncCursor());
+        final result = await _transportFor(server).pull(const SyncCursor());
 
-      check(result.snapshots).single
-          .has((s) => s.recordId, 'recordId')
-          .equals('readable-note');
-    });
+        check(
+          result.snapshots,
+        ).single.has((s) => s.recordId, 'recordId').equals('readable-note');
+      },
+    );
 
     test('sends a null cursor on a first pull', () async {
       final server = _FakeServer({

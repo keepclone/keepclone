@@ -7,8 +7,10 @@ import 'database/app_database.dart';
 import 'notes/data/document_repository.dart';
 import 'notes/data/label_repository.dart';
 import 'notes/data/note_repository.dart';
+import 'settings/data/settings_repository.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/data/sync_repository.dart';
+import 'sync/domain/record_ids.dart';
 import 'auth/domain/auth_service.dart';
 import 'app.dart';
 
@@ -19,13 +21,28 @@ Future<void> main() async {
   final database = AppDatabase();
   final deviceId = await _loadOrCreateDeviceId(database);
 
-  // Both repositories feed one queue: a note syncs as a single snapshot, so
-  // there is exactly one place that decides when one is worth taking.
+  // Every repository feeds one queue: notes, the label set and settings are
+  // all records, so there is exactly one place that decides when a version
+  // of any of them is worth taking.
   final snapshotQueue = SnapshotQueue(database);
+  final settingsRepository = SettingsRepository(
+    database,
+    snapshotQueue,
+    recordIds: RecordIds.withPlaceholderMasterKey(),
+  );
   final noteRepository = NoteRepository(database, snapshotQueue);
-  final labelRepository = LabelRepository(database, snapshotQueue);
+  final labelRepository = LabelRepository(
+    database,
+    snapshotQueue,
+    settingsRepository,
+  );
   final documentRepository = DocumentRepository(database, snapshotQueue);
-  final syncRepository = SyncRepository(database, deviceId: deviceId);
+  final syncRepository = SyncRepository(
+    database,
+    deviceId: deviceId,
+    labelRepository: labelRepository,
+    settingsRepository: settingsRepository,
+  );
 
   // The sync stack is not built here: it needs a server address and token
   // that only exist once someone has signed in, so App constructs it after
@@ -42,6 +59,7 @@ Future<void> main() async {
       labelRepository: labelRepository,
       documentRepository: documentRepository,
       syncRepository: syncRepository,
+      settingsRepository: settingsRepository,
       authService: authService,
     ),
   );

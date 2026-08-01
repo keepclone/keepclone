@@ -24,10 +24,11 @@ roadmap and what's still missing.
 lib/
   main.dart       entry point
   app.dart        composition root: wiring, the auth gate
-  core/           shared plumbing: logging, http, theme, util, key_value
+  core/           shared plumbing: logging, http, theme, util, crypto
   database/       AppDatabase and the migration history
   notes/          data/ domain/ presentation/  (notes, labels, editor)
   auth/           data/ domain/ presentation/
+  settings/       data/                  (one row: the labels record id)
   sync/           data/ domain/          (no UI: this one is infrastructure)
 ```
 
@@ -36,7 +37,7 @@ module, dependencies point inward: `presentation -> domain -> data`, and
 nothing in `data/` or `domain/` imports Flutter widgets.
 
 **A table definition lives with the domain that owns it**, not in a schema
-folder: `notes/data/notes_table.dart`, `sync/data/note_snapshots_table.dart`.
+folder: `notes/data/notes_table.dart`, `sync/data/record_snapshots_table.dart`.
 You navigate by feature, so the schema for a feature should be where you are
 already looking — `Documents` sitting three folders from `Note` was a real
 obstacle, not a hypothetical one.
@@ -111,21 +112,30 @@ Two things fall out of this almost for free:
 
 | Table | Purpose |
 |---|---|
-| `notes` | materialized Note-domain state |
+| `notes` | materialized Note-domain state, holding label **ids** |
 | `documents` | materialized Document-domain state (one row per note) |
-| `labels` | the account's labels, as entities rather than derived strings |
-| `note_snapshots` | the outgoing sync queue: whole-note snapshots |
-| `sync_metadata` | last known server version + ack, per entity |
+| `labels` | the account's labels: one row per entry, four states |
+| `settings` | one row; today, where the labels record lives |
+| `record_snapshots` | the outgoing sync queue, for records of every kind |
+| `record_versions` | server-side versions waiting to be purged |
 | `key_value` | device id, and the persisted pull cursor |
 
-One queue, not two: a note syncs as a single snapshot, so queueing it in
-halves would only invite the halves to disagree. The materialized `notes`
-and `documents` tables keep the domain split, because that split is real
-locally — it just does not reach the wire.
+One queue, not several: a note syncs as a single snapshot, so queueing it in
+halves would only invite the halves to disagree — and the label set and
+settings ride the same queue, tagged with their kind. That tag is local
+only; nothing on the wire says what a record holds.
 
 `labels` exists because a label can outlive its notes: Keep lets you create
 an empty one, rename it and delete it, none of which a list derived from
-notes can express.
+notes can express. **Rows are never deleted from it.** A label leaves through
+its state, because the labels record merges by union on arrival and any
+device holding an older copy would otherwise resurrect it.
+
+`record_versions` is the memory that makes purge-on-push possible. Labels and
+settings keep only their newest version, so the client needs the
+predecessor's `seq` — knowledge only it has, arriving in a push ack or on a
+pull. A row is removed once the purge it describes has succeeded, so a purge
+attempted while offline is simply retried.
 
 **The record abstraction stops at the wire.** These are real tables with real
 columns, and feature work never sees a record — that view exists only in the
@@ -136,8 +146,14 @@ record; the whole label set syncs as another.
 Notes reference labels **by id**, so renaming one is a single small write
 rather than a rewrite of every note carrying it. An id always resolves —
 through an alias for merged labels, to a marker for purged ones — so every
-label comparison goes through `LabelRepository.resolve()`. Skipping it does
-not crash; it silently mismatches, which is worse.
+label comparison goes through `LabelIndex`, an immutable snapshot of the
+label set with synchronous `resolve()`. Skipping it does not crash; it
+silently mismatches, which is worse.
+
+That is why label filtering is **not** in `NoteRepository`: deciding whether
+a note's raw ids mean the label being filtered on needs the label set, so
+`NotesListCubit` watches both and joins them. The index reaches the UI
+anyway, because rendering a note's chips needs it too.
 
 There is one schema version. Earlier upgrade steps described shapes no
 installation ever shipped, so with no production data to preserve they were
@@ -183,10 +199,26 @@ opt-in end-to-end encryption as a client-only change later
 unreadable payload is skipped with a warning rather than stalling the loop
 or corrupting a note.
 
-**Applying a pulled snapshot goes through `SyncRepository`, not the
-repositories.** It writes the materialized rows directly and deliberately
-does *not* re-enter `SnapshotQueue`: a device that queued everything it
-received would push it straight back and never settle.
+**Applying a pulled record goes through `SyncRepository`, not the
+repositories.** It reads the kind out of the payload, dispatches, writes the
+materialized rows directly, and deliberately does *not* re-enter
+`SnapshotQueue`: a device that queued everything it received would push it
+straight back and never settle. Two narrow exceptions to that last part are
+recorded in [ADR-0018](../../doc/adr/0018-records-on-the-wire.md)'s
+revisions; both are conditional on a divergence and remove it.
+
+**Notes are overwritten; the label set is merged.** Union by id,
+last-write-wins per entry, so two devices creating labels offline both keep
+theirs. This is the one place `applyRemote` is not a blind overwrite, which
+makes it exactly the place someone will "fix" to match the pattern
+everywhere else.
+
+**Bootstrap runs before the first pull.** The settings record id is derived,
+so a fresh device fetches it by id, reads the labels record id from inside
+it, and fetches that too — rendering the shell without waiting on a cursor
+scan of the whole account. It is a prioritisation, not a correctness
+mechanism: the same records arrive again during the pull and apply
+idempotently.
 
 ## Auth
 
@@ -227,12 +259,24 @@ Worth knowing if you're setting this up fresh:
   cursor to land — the note looks fine but is silently untappable.
 - **freezed/json_serializable output lives in `lib/_gen/`**, mirroring
   the source tree, via a `build_extensions` override — see `build.yaml`.
+- **A drift `textEnum` column needs its enum imported by `app_database.dart`**,
+  not just by the table file. The generated code is a `part` of that library,
+  and a part sees only what its parent imports — so the analyzer stays happy
+  while the compiler fails with "'LabelState' isn't a type" from a file you
+  did not write.
+- **A `pull` whose cursor does not advance is an infinite loop.** The loop
+  ends on an empty page, so a server handing back rows beyond the cursor it
+  returns spins forever. `SyncEngine` now breaks and warns instead; it was a
+  test fake that got this wrong first, which is the cheap way to find out.
 
 ## Testing
 
 `fvm flutter test` covers the database, repositories, `EditorSession`,
 `SyncEngine`, `HttpSyncTransport`, `SyncCodec`, `AuthService`, and the
-screens. `tool/golden_path_check.py` drives the real app on a connected
+screens. Label resolution has tests of its own (`label_index_test.dart`,
+`label_merge_test.dart`) because its failures are silent — a filter that
+skips resolution returns fewer notes rather than an error — and HKDF is
+checked against RFC 5869's vectors rather than against itself. `tool/golden_path_check.py` drives the real app on a connected
 device/emulator via `adb` — create, edit, pin, label, force-restart, and
 check the on-device SQLite file directly — as an end-to-end sanity check
 beyond what widget tests can cover.

@@ -6,7 +6,9 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/record_ids.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/mock_sync_transport.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
@@ -42,12 +44,27 @@ class TestHarness {
       database,
       debounce: const Duration(milliseconds: 20),
     );
+    final settingsRepository = SettingsRepository(
+      database,
+      snapshotQueue,
+      recordIds: RecordIds.withPlaceholderMasterKey(),
+    );
     final noteRepository = NoteRepository(database, snapshotQueue);
-    final labelRepository = LabelRepository(database, snapshotQueue);
+    final labelRepository = LabelRepository(
+      database,
+      snapshotQueue,
+      settingsRepository,
+    );
     final documentRepository = DocumentRepository(database, snapshotQueue);
-    final syncRepository = SyncRepository(database, deviceId: 'test-device');
+    final syncRepository = SyncRepository(
+      database,
+      deviceId: 'test-device',
+      labelRepository: labelRepository,
+      settingsRepository: settingsRepository,
+    );
     final syncEngine = SyncEngine(
       syncRepository: syncRepository,
+      settingsRepository: settingsRepository,
       transport: MockSyncTransport(),
     );
     return TestHarness._(
@@ -87,6 +104,7 @@ class TestHarness {
         BlocProvider<NotesListCubit>(
           create: (_) => NotesListCubit(
             noteRepository: noteRepository,
+            labelRepository: labelRepository,
             syncRepository: syncRepository,
             syncEngine: syncEngine,
           ),

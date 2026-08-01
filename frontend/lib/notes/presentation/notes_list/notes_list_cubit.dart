@@ -4,54 +4,108 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../sync/data/sync_repository.dart';
 import '../../../sync/domain/sync_engine.dart';
+import '../../data/label_repository.dart';
 import '../../data/note_repository.dart';
+import '../../domain/label_index.dart';
 import '../../domain/note.dart';
 import '../../domain/note_sort_order.dart';
 import 'notes_list_state.dart';
 
+/// The notes list, joined with the label set.
+///
+/// Both are watched, because a note stores raw label ids and *both* sides of
+/// a label comparison have to be resolved through [LabelIndex] before they
+/// mean anything. Filtering on a raw id does not fail loudly -- it quietly
+/// returns fewer notes (`doc/adr/0018-records-on-the-wire.md`).
 class NotesListCubit extends Cubit<NotesListState> {
   NotesListCubit({
     required NoteRepository noteRepository,
+    required LabelRepository labelRepository,
     required SyncRepository syncRepository,
     required SyncEngine syncEngine,
   }) : _noteRepository = noteRepository,
+       _labelRepository = labelRepository,
        _syncRepository = syncRepository,
        _syncEngine = syncEngine,
        super(
-         const NotesListState(
-           notes: [],
+         NotesListState(
+           notes: const [],
            view: NotesView.active,
-           labelFilter: null,
+           labelFilterId: null,
+           labelIndex: LabelIndex.empty,
            columnCount: 2,
            sortOrder: NoteSortOrder.lastEdited,
            pendingSyncCount: 0,
          ),
        ) {
     _subscribeToNotes();
+    _labelsSubscription = _labelRepository.watchIndex().listen(_onLabels);
     unawaited(refreshPendingCount());
   }
 
   final NoteRepository _noteRepository;
+  final LabelRepository _labelRepository;
   final SyncRepository _syncRepository;
   final SyncEngine _syncEngine;
   StreamSubscription<List<Note>>? _notesSubscription;
+  StreamSubscription<LabelIndex>? _labelsSubscription;
+
+  /// The most recent of each source, kept because either can emit alone and
+  /// the visible list is a function of both.
+  List<Note> _notes = const [];
+  LabelIndex _labelIndex = LabelIndex.empty;
 
   void _subscribeToNotes() {
     unawaited(_notesSubscription?.cancel());
     _notesSubscription = _noteRepository
         .watchNotes(
           archived: state.view == NotesView.archived,
-          label: state.view == NotesView.label ? state.labelFilter : null,
           order: state.sortOrder,
         )
-        .listen((notes) => emit(state.copyWith(notes: notes)));
+        .listen((notes) {
+          _notes = notes;
+          _emitVisibleNotes();
+        });
+  }
+
+  /// Drops back to all notes when the label being shown stopped being one --
+  /// trashed, purged or merged away on this or another device. Staying put
+  /// would leave the user on an empty list with a stale title.
+  void _onLabels(LabelIndex index) {
+    _labelIndex = index;
+    final labelId = state.labelFilterId;
+    if (state.view == NotesView.label &&
+        labelId != null &&
+        index.nameOf(labelId) == null) {
+      showActiveNotes();
+      return;
+    }
+    _emitVisibleNotes();
+  }
+
+  void _emitVisibleNotes() {
+    final labelId = state.view == NotesView.label ? state.labelFilterId : null;
+    final visible = labelId == null
+        ? _notes
+        : _notes
+              .where((note) => _labelIndex.carriesLabel(note.labelIds, labelId))
+              .toList(growable: false);
+    emit(state.copyWith(notes: visible, labelIndex: _labelIndex));
   }
 
   /// Switches the visible slice, clearing the list first so the previous
   /// view's notes do not linger for the frame before the query re-runs.
-  void _switchTo(NotesView view, {String? label}) {
-    if (state.view == view && state.labelFilter == label) return;
-    emit(state.copyWith(view: view, labelFilter: label, notes: const []));
+  void _switchTo(NotesView view, {String? labelId}) {
+    if (state.view == view && state.labelFilterId == labelId) return;
+    _notes = const [];
+    emit(
+      state.copyWith(
+        view: view,
+        labelFilterId: labelId,
+        labelIndex: _labelIndex,
+        notes: const [],
+      ),
+    );
     _subscribeToNotes();
   }
 
@@ -59,14 +113,8 @@ class NotesListCubit extends Cubit<NotesListState> {
 
   void showArchivedNotes() => _switchTo(NotesView.archived);
 
-  void showLabel(String label) => _switchTo(NotesView.label, label: label);
-
-  /// Drops back to all notes when the label being shown no longer exists.
-  void forgetLabel(String label) {
-    if (state.view == NotesView.label && state.labelFilter == label) {
-      showActiveNotes();
-    }
-  }
+  void showLabel(String labelId) =>
+      _switchTo(NotesView.label, labelId: labelId);
 
   void setColumnCount(int columns) {
     if (state.columnCount == columns) return;
@@ -102,6 +150,7 @@ class NotesListCubit extends Cubit<NotesListState> {
   @override
   Future<void> close() {
     unawaited(_notesSubscription?.cancel());
+    unawaited(_labelsSubscription?.cancel());
     return super.close();
   }
 }

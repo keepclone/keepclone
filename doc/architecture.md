@@ -105,6 +105,20 @@ inside it → fetch that → render the shell → stream the rest. The labels
 record id is random per account and appears only inside encrypted settings,
 which is the id actually worth hiding.
 
+The derivation is implemented; the master key is not
+([ADR-0005](adr/0005-opt-in-end-to-end-encryption.md)), so the client derives
+from a constant standing in for it and every account arrives at the same
+settings record id today. What that does and does not expose is in
+[`doc/security.md`](security.md).
+
+### Kinds
+
+Every payload names its own kind — `note`, `labels`, `settings` — and that is
+the only thing that says what a record is. A payload with no kind, or one
+this build does not recognise, is skipped with a warning rather than guessed
+at, so a record type added later is inert on an older client instead of being
+applied as the wrong thing.
+
 ### Labels
 
 One record holds the whole label set, as a map from id to entry, and clients
@@ -116,6 +130,13 @@ An entry is `active(name)`, `trashed(name)`, `merged(<id>)` or `purged`, so
 **an id always resolves** — there is no missing-label state to mistake for a
 bug. Notes reference labels by id, which is what makes renaming one small
 write rather than a rewrite of every note carrying it.
+
+Deleting a label is two steps. **Trashing** hides it from the drawer, the
+label list and every note without rewriting a single one — the ids they hold
+simply stop resolving to a name, which is exactly what makes it reversible.
+**Deleting it for good** turns the entry into a bare `purged` marker and
+strips the id from every note carrying it, aliases included; that is the
+expensive rewrite, done once, because the user asked for it.
 
 ## The sync loop
 
@@ -233,11 +254,9 @@ it closes quietly.
   `trashed` and `rank` and the sync layer honours them, but no screen
   surfaces a trash view, drag-to-reorder, version history or search. Search
   in particular needs a local index, since the server never sees plaintext.
-- **The client half of the record model.** The wire and the server are done
-  ([ADR-0018](adr/0018-records-on-the-wire.md)); the client still stores
-  labels as names in a table that never syncs, and there is no settings
-  record. Brief: [`doc/kickoff-records.md`](kickoff-records.md).
 - **The blind storage-metrics endpoint** the history UI and cleanup job need.
+  Until it exists the label maintenance list can offer restore and delete,
+  but cannot say what anything costs.
 
 The client work is tracked in
 [`frontend/doc/next-iteration.md`](../frontend/doc/next-iteration.md).

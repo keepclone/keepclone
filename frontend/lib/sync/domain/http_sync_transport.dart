@@ -52,8 +52,44 @@ class HttpSyncTransport implements SyncTransport {
       PullRequestDto(cursor: SyncCursorDto(value: cursor.value)),
     );
 
+    final snapshots = _readable(response.snapshots);
+    if (snapshots.isNotEmpty) {
+      _logger.info('pulled ${snapshots.length} snapshot(s)');
+    }
+
+    return PullResult(
+      snapshots: snapshots,
+      nextCursor: SyncCursor(value: response.nextCursor.value),
+    );
+  }
+
+  @override
+  Future<List<RemoteSnapshot>> fetchRecords(List<String> recordIds) async {
+    if (recordIds.isEmpty) return const [];
+    final response = await _apiClient.fetchRecords(
+      FetchRecordsRequestDto(recordIds: recordIds),
+    );
+    _logger.info('fetched ${response.snapshots.length} record(s) by id');
+    return _readable(response.snapshots);
+  }
+
+  @override
+  Future<void> purgeRecord(String recordId) async {
+    await _apiClient.purgeRecord(recordId);
+    _logger.info('purged note $recordId');
+  }
+
+  @override
+  Future<void> purgeSnapshots(List<int> seqs) async {
+    if (seqs.isEmpty) return;
+    await _apiClient.purgeSnapshots(PurgeSnapshotsRequestDto(seqs: seqs));
+    _logger.info('purged ${seqs.length} superseded version(s)');
+  }
+
+  /// Unwraps envelopes, dropping the ones this build cannot read.
+  List<RemoteSnapshot> _readable(List<RemoteSnapshotDto> incoming) {
     final snapshots = <RemoteSnapshot>[];
-    for (final snapshot in response.snapshots) {
+    for (final snapshot in incoming) {
       if (snapshot.deleted) {
         // A tombstone carries no payload, so there is nothing to decode and
         // nothing an older build could fail to read.
@@ -81,25 +117,11 @@ class HttpSyncTransport implements SyncTransport {
         // enabled) must not stall the whole sync loop. The cursor still
         // advances past it, so this is skipped rather than retried forever.
         _logger.warning(
-          'skipping unreadable snapshot for note ${snapshot.recordId}: '
+          'skipping unreadable payload for record ${snapshot.recordId}: '
           '${error.message}',
         );
       }
     }
-
-    if (snapshots.isNotEmpty) {
-      _logger.info('pulled ${snapshots.length} snapshot(s)');
-    }
-
-    return PullResult(
-      snapshots: snapshots,
-      nextCursor: SyncCursor(value: response.nextCursor.value),
-    );
-  }
-
-  @override
-  Future<void> purgeRecord(String recordId) async {
-    await _apiClient.purgeRecord(recordId);
-    _logger.info('purged note $recordId');
+    return snapshots;
   }
 }

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
-import '../../../data/label_repository.dart';
+import '../../../domain/label_index.dart';
 import '../../labels/labels_screen.dart';
 import '../notes_list_state.dart';
 
@@ -14,17 +13,23 @@ class AppDrawer extends StatelessWidget {
   const AppDrawer({
     super.key,
     required this.view,
-    required this.labelFilter,
+    required this.labelFilterId,
+    required this.labelIndex,
     required this.onShowNotes,
     required this.onShowArchive,
     required this.onShowLabel,
   });
 
   final NotesView view;
-  final String? labelFilter;
+  final String? labelFilterId;
+
+  /// The account's labels. Only the active ones are listed: a trashed label
+  /// is hidden everywhere until it is restored or deleted for good.
+  final LabelIndex labelIndex;
+
   final VoidCallback onShowNotes;
   final VoidCallback onShowArchive;
-  final void Function(String label) onShowLabel;
+  final void Function(String labelId) onShowLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -50,27 +55,16 @@ class AppDrawer extends StatelessWidget {
             ),
             const Divider(),
             _LabelsHeader(),
-            StreamBuilder<List<String>>(
-              stream: context.read<LabelRepository>().watchLabels(),
-              builder: (context, snapshot) {
-                final labels = snapshot.data ?? const <String>[];
-                return Column(
-                  children: [
-                    for (final label in labels)
-                      _DrawerTile(
-                        icon: Icons.label_outline,
-                        label: label,
-                        selected:
-                            view == NotesView.label && labelFilter == label,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          onShowLabel(label);
-                        },
-                      ),
-                  ],
-                );
-              },
-            ),
+            for (final label in labelIndex.active)
+              _DrawerTile(
+                icon: Icons.label_outline,
+                label: label.name,
+                selected: view == NotesView.label && labelFilterId == label.id,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  onShowLabel(label.id);
+                },
+              ),
             _DrawerTile(
               icon: Icons.add,
               label: 'Create new label',

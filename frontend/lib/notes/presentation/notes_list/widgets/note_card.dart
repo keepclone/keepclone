@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../../data/document_repository.dart';
 import '../../../domain/document_text_preview.dart';
+import '../../../domain/label_index.dart';
 import '../../../domain/note.dart';
 
 /// A note's card in the list: title, a plain-text preview of its document
@@ -16,12 +17,19 @@ class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
     required this.note,
+    required this.labelIndex,
     required this.onTap,
     required this.onTogglePinned,
     required this.onToggleArchived,
   });
 
   final Note note;
+
+  /// Resolves the note's raw label ids to names. A card shows nothing for an
+  /// id that no longer names anything, which is how a trashed label
+  /// disappears from every note without any note being rewritten.
+  final LabelIndex labelIndex;
+
   final VoidCallback onTap;
   final VoidCallback onTogglePinned;
   final VoidCallback onToggleArchived;
@@ -78,14 +86,14 @@ class NoteCard extends StatelessWidget {
                   );
                 },
               ),
-              if (note.labels.isNotEmpty) ...[
+              if (labelIndex.activeOf(note.labelIds).isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 4,
                   children: [
-                    for (final label in note.labels)
+                    for (final label in labelIndex.activeOf(note.labelIds))
                       Chip(
-                        label: Text(label),
+                        label: Text(label.name),
                         visualDensity: VisualDensity.compact,
                       ),
                   ],

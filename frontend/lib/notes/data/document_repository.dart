@@ -37,7 +37,7 @@ class DocumentRepository {
             updatedAt: DateTime.now(),
           ),
         );
-    _snapshots.schedule(noteId);
+    _snapshots.scheduleNote(noteId);
   }
 
   /// Queues any pending snapshot immediately, bypassing the debounce window.

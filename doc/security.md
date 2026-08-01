@@ -70,11 +70,20 @@ Stated plainly rather than defended against, because each is either cheap for
 the adversary who matters or expensive to fix for little gain.
 
 **The settings record may be identifiable.** Its id is derived
-(`HKDF(master_key, "settings")`) so a dump alone does not reveal it — but on
-a brand-new account it is likely the lowest surviving sequence until the
-first settings edit purges the original. And an observing host identifies it
-by watching which record every client fetches first. The exposure is small:
-settings is a near-constant-size pointer record that every account has.
+(`HKDF(master_key, "settings")`) so a dump alone does not reveal it — but an
+observing host identifies it by watching which record every client fetches
+first. The exposure is small: settings is a near-constant-size pointer
+record that every account has.
+
+**Until key management lands, that derivation offers no confidentiality at
+all.** There is no master key yet ([ADR-0005](adr/0005-opt-in-end-to-end-encryption.md)),
+so the client derives from a named constant and **every account computes the
+same settings record id**. Anyone with the code can pick that row out of a
+dump. It is not a leak the design accepts permanently — the derivation is
+implemented and only its key input is a placeholder — but it is true today,
+and it stays true until keys exist. The record is not written at account
+creation, which is what keeps it from also being the account's lowest
+surviving sequence.
 
 Deriving the id is therefore **defence in depth and a structural invariant**
 — "no record id is special" stays true as the system grows, so no future

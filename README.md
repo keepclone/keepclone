@@ -41,6 +41,11 @@ trash. Both sides implement the model in
 [`doc/architecture.md`](doc/architecture.md) — one snapshot per note, a
 blind per-account log, explicit purge.
 
+Labels sync too, as their own record, so one created on your phone shows up
+on your laptop before any note carries it. Notes reference labels by id, so
+a rename is one write rather than a rewrite of every note
+([ADR-0018](doc/adr/0018-records-on-the-wire.md)).
+
 The gaps worth knowing: **encryption is designed but not built** (the
 envelope is in place, key management is not); a remote edit landing on a note
 open in the editor is currently lost; search is a shell; and trash, manual

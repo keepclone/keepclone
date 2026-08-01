@@ -210,3 +210,56 @@ happening — unless doing so injects invisible changes into retained history.*
 Splitting back into semantic tables is a one-way privacy decision — the
 server would learn the shape of the data model permanently. Do not reach for
 it to make ad-hoc SQL nicer; build the decrypting replica instead.
+
+## Revisions
+
+- **2026-08-01** — Built on the client, which settled four things this
+  decision left open.
+
+  **The master key is a named constant, and the derivation is real.**
+  `HKDF(master_key, "settings")` is implemented as specified
+  (`core/crypto/hkdf.dart`, checked against RFC 5869's vectors); what does
+  not exist is the key. `RecordIds.withPlaceholderMasterKey()` supplies a
+  constant in its place, so **every account derives the same settings record
+  id today**. The alternative — a well-known constant id, with the
+  derivation deferred — was rejected: it would have left "no record id is
+  special" broken in a way that later work would have to notice and undo.
+  This way the invariant holds in the code and the only thing outstanding is
+  the key input, which key management replaces in one line. The exposure is
+  recorded in [`doc/security.md`](../security.md).
+
+  **The kind is an enum, not a string.** Every payload carries `kind`, read
+  through `RecordKind.fromWire`; an absent or unknown kind raises rather
+  than defaulting to "note". A record this build cannot classify is skipped
+  with a warning by the same rail that skips an unreadable payload, so a
+  future record type is inert on an old client rather than misapplied.
+
+  **Deleting a label goes through the trash tier, and says so.** The UI's
+  "Delete" moves an entry to `trashed`, which hides it from the drawer, from
+  the label list and from every note — no note is rewritten, and the ids
+  they carry simply stop resolving to a name. The confirmation says what
+  actually happens ("this hides it from all your notes... you can put it
+  back") rather than borrowing Keep's wording for an operation this is not.
+  Deleting for good is a second, separate step from a "Deleted labels"
+  section, and *that* is where the irreversible warning belongs. The
+  maintenance screen ADR-0018 imagined is that section; storage figures wait
+  on the metrics endpoint ADR-0016 needs.
+
+  **Two places where applying a record does queue a push**, against the
+  general rule that intake never does. Both are conditional on a divergence
+  and remove it, so they settle in one round instead of ping-ponging:
+
+  - Two entries left sharing a visible name are collapsed into an alias.
+    That duplicate is precisely what the alias mechanism exists to remove,
+    and every device picks the same winner (older entry, ties by id) without
+    talking to any other.
+  - A settings record naming a *different* labels record id than this device
+    was writing to causes the local label set to be pushed to the adopted
+    id. Two devices creating their first label while both offline is the
+    case; without this, whichever lost the settings race would strand every
+    label it had created under an id nobody reads.
+
+  Resolution is not memoised across changes: `LabelIndex` is an immutable
+  snapshot that caches terminal entries within itself — which is the path
+  compression this decision asked for — and is rebuilt whenever the label
+  set changes.

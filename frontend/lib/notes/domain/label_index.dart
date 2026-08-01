@@ -1,0 +1,128 @@
+import 'label_entry.dart';
+
+/// The account's whole label set, as one immutable value with synchronous
+/// lookup.
+///
+/// Notes reference labels by id, and an id may be an alias for another entry,
+/// so **every label comparison has to go through [resolve]**. Comparing a raw
+/// id against a canonical one does not crash -- it silently misses notes,
+/// which is worse (`doc/adr/0018-records-on-the-wire.md`).
+///
+/// A snapshot rather than a live query: the set is tiny, and holding it as a
+/// value is what lets filtering and rendering be ordinary synchronous code
+/// instead of an await inside a list builder.
+class LabelIndex {
+  LabelIndex(Map<String, LabelEntry> entries)
+    : _entries = Map.unmodifiable(entries);
+
+  static final empty = LabelIndex(const {});
+
+  final Map<String, LabelEntry> _entries;
+
+  /// Terminal entries already found, which is the path compression ADR-0018
+  /// asks for: alias chains are walked once per index, not once per lookup.
+  /// It caches a pure function of immutable state, so the index stays a
+  /// value despite it.
+  final Map<String, LabelEntry?> _resolved = {};
+
+  Iterable<LabelEntry> get entries => _entries.values;
+
+  /// The entry an id ultimately refers to, following `merged` aliases.
+  ///
+  /// Returns null when the chain leaves what this device knows: an id absent
+  /// from the set, or an alias pointing at one. That is a real state, not a
+  /// bug -- a note can arrive before the labels record that explains it --
+  /// and callers render nothing for it rather than failing.
+  LabelEntry? resolve(String id) {
+    if (_resolved.containsKey(id)) return _resolved[id];
+
+    final visited = <String>{};
+    var current = _entries[id];
+    while (current is MergedLabel) {
+      // A merge cycle needs two devices aliasing each into the other at the
+      // same moment. Vanishingly rare, and cheap to refuse to hang on.
+      if (!visited.add(current.id)) {
+        current = null;
+        break;
+      }
+      current = _entries[current.into];
+    }
+
+    _resolved[id] = current;
+    return current;
+  }
+
+  /// The name to show for an id, or null when there is nothing to show --
+  /// the entry is trashed, purged, or unknown here.
+  String? nameOf(String id) {
+    final entry = resolve(id);
+    return entry is ActiveLabel ? entry.name : null;
+  }
+
+  /// The labels to render for a note, from the raw ids it carries.
+  ///
+  /// Aliases collapse, so a note holding two ids that resolve to the same
+  /// entry shows one chip.
+  List<ActiveLabel> activeOf(Iterable<String> labelIds) {
+    final seen = <String>{};
+    final result = <ActiveLabel>[];
+    for (final id in labelIds) {
+      final entry = resolve(id);
+      if (entry is ActiveLabel && seen.add(entry.id)) result.add(entry);
+    }
+    return List.unmodifiable(result);
+  }
+
+  /// Whether a note carrying [labelIds] references [labelId].
+  ///
+  /// Both sides are resolved. This is the comparison that fails silently if
+  /// anyone skips it.
+  ///
+  /// A reference question, not a visibility one: a trashed label still
+  /// matches the notes that carry it, which is what makes restoring it put
+  /// the label back on exactly those notes. Whether the label is worth
+  /// offering at all is [active]'s answer.
+  bool carriesLabel(Iterable<String> labelIds, String labelId) =>
+      idsResolvingTo(labelIds, labelId).isNotEmpty;
+
+  /// Every raw id in [labelIds] that means [labelId].
+  ///
+  /// More than one when a note picked up both sides of a merge. Taking a
+  /// label off a note has to remove all of them, or it comes straight back.
+  List<String> idsResolvingTo(Iterable<String> labelIds, String labelId) {
+    final target = resolve(labelId);
+    if (target == null) return const [];
+    return labelIds
+        .where((id) => resolve(id)?.id == target.id)
+        .toList(growable: false);
+  }
+
+  /// Labels the drawer and the pickers show, by name.
+  List<ActiveLabel> get active => _sortedByName<ActiveLabel>((e) => e.name);
+
+  /// Labels in the trash, shown only on the label maintenance list.
+  List<TrashedLabel> get trashed => _sortedByName<TrashedLabel>((e) => e.name);
+
+  List<T> _sortedByName<T extends LabelEntry>(String Function(T) name) {
+    final matching = _entries.values.whereType<T>().toList()
+      ..sort((a, b) => name(a).toLowerCase().compareTo(name(b).toLowerCase()));
+    return List.unmodifiable(matching);
+  }
+
+  /// The entry holding [name], whatever state it is in, or null.
+  ///
+  /// Names are unique among the entries a device shows, which is what lets
+  /// typing an existing name reuse its id instead of minting a second one.
+  LabelEntry? findByName(String name) {
+    final wanted = name.trim().toLowerCase();
+    for (final entry in _entries.values) {
+      final entryName = switch (entry) {
+        ActiveLabel(:final name) => name,
+        TrashedLabel(:final name) => name,
+        MergedLabel() || PurgedLabel() => null,
+      };
+      if (entryName?.toLowerCase() == wanted) return entry;
+    }
+    return null;
+  }
+}

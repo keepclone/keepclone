@@ -6,7 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 
 import '../data/document_repository.dart';
+import '../data/label_repository.dart';
 import '../data/note_repository.dart';
+import 'label_entry.dart';
+import 'label_index.dart';
 import 'note.dart';
 
 /// Owns one opened note's [EditorState] for the lifetime of the editing
@@ -17,12 +20,16 @@ import 'note.dart';
 class EditorSession extends ChangeNotifier {
   EditorSession._({
     required Note note,
+    required LabelIndex labelIndex,
     required this.editorState,
     required NoteRepository noteRepository,
+    required LabelRepository labelRepository,
     required DocumentRepository documentRepository,
     Logger? logger,
   }) : _note = note,
+       _labelIndex = labelIndex,
        _noteRepository = noteRepository,
+       _labelRepository = labelRepository,
        _documentRepository = documentRepository,
        _logger = logger ?? Logger('EditorSession') {
     _subscription = editorState.transactionStream.listen(_onTransaction);
@@ -31,6 +38,7 @@ class EditorSession extends ChangeNotifier {
   static Future<EditorSession> open({
     required String noteId,
     required NoteRepository noteRepository,
+    required LabelRepository labelRepository,
     required DocumentRepository documentRepository,
   }) async {
     final note = await noteRepository.getNote(noteId);
@@ -50,20 +58,30 @@ class EditorSession extends ChangeNotifier {
           );
     return EditorSession._(
       note: note,
+      labelIndex: await labelRepository.index(),
       editorState: EditorState(document: document),
       noteRepository: noteRepository,
+      labelRepository: labelRepository,
       documentRepository: documentRepository,
     );
   }
 
   Note _note;
+  LabelIndex _labelIndex;
   final EditorState editorState;
   final NoteRepository _noteRepository;
+  final LabelRepository _labelRepository;
   final DocumentRepository _documentRepository;
   final Logger _logger;
   late final StreamSubscription<EditorTransactionValue> _subscription;
 
   Note get note => _note;
+
+  /// The note's labels, resolved to the ones worth showing.
+  ///
+  /// The note stores raw ids; an id whose label was trashed, merged away or
+  /// purged simply contributes no chip.
+  List<ActiveLabel> get labels => _labelIndex.activeOf(_note.labelIds);
 
   bool get canUndo => editorState.undoManager.undoStack.isNonEmpty;
   bool get canRedo => editorState.undoManager.redoStack.isNonEmpty;
@@ -96,18 +114,31 @@ class EditorSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> addLabel(String label) async {
-    if (label.isEmpty || _note.labels.contains(label)) return;
-    await _noteRepository.addLabel(_note.id, label);
-    _note = _note.copyWith(labels: [..._note.labels, label]);
-    notifyListeners();
+  /// Attaches a label by name, creating it if the account has never used it.
+  ///
+  /// Typing a name is how most labels come into existence, so the label
+  /// domain decides which id that name means -- including reusing the id of
+  /// one that was in the trash.
+  Future<void> addLabelNamed(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    final labelId = await _labelRepository.idForName(trimmed);
+    if (_note.labelIds.contains(labelId)) return;
+    await _noteRepository.addLabel(_note.id, labelId);
+    _note = _note.copyWith(labelIds: [..._note.labelIds, labelId]);
+    await _refreshLabels();
   }
 
-  Future<void> removeLabel(String label) async {
-    await _noteRepository.removeLabel(_note.id, label);
+  Future<void> removeLabel(String labelId) async {
+    await _noteRepository.removeLabel(_note.id, labelId);
     _note = _note.copyWith(
-      labels: _note.labels.where((l) => l != label).toList(),
+      labelIds: _note.labelIds.where((id) => id != labelId).toList(),
     );
+    await _refreshLabels();
+  }
+
+  Future<void> _refreshLabels() async {
+    _labelIndex = await _labelRepository.index();
     notifyListeners();
   }
 
@@ -120,7 +151,7 @@ class EditorSession extends ChangeNotifier {
     final latest = await _noteRepository.getNote(_note.id);
     if (latest == null) return;
     _note = latest;
-    notifyListeners();
+    await _refreshLabels();
   }
 
   void _onTransaction(EditorTransactionValue value) {

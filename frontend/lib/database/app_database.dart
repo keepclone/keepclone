@@ -7,10 +7,16 @@ import 'package:path_provider/path_provider.dart';
 
 import '../notes/data/documents_table.dart';
 import '../notes/data/labels_table.dart';
+// The enums behind `textEnum` columns. Imported here rather than only in the
+// table files because the generated code is a `part` of this library, and a
+// part sees only what its parent imports.
+import '../notes/domain/label_entry.dart';
+import '../sync/domain/record_kind.dart';
 import '../core/database/key_value_table.dart';
-import '../sync/data/note_snapshots_table.dart';
+import '../settings/data/settings_table.dart';
+import '../sync/data/record_snapshots_table.dart';
+import '../sync/data/record_versions_table.dart';
 import '../notes/data/notes_table.dart';
-import '../sync/data/sync_metadata_table.dart';
 
 part '../_gen/database/app_database.g.dart';
 
@@ -22,8 +28,9 @@ part '../_gen/database/app_database.g.dart';
     Notes,
     Documents,
     Labels,
-    NoteSnapshots,
-    SyncMetadataEntries,
+    Settings,
+    RecordSnapshots,
+    RecordVersions,
     KeyValueEntries,
   ],
 )

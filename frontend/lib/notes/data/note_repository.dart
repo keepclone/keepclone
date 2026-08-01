@@ -25,13 +25,14 @@ class NoteRepository {
   final SnapshotQueue _snapshots;
   final Uuid _uuid;
 
-  /// The notes list, filtered and ordered as the UI is showing it.
+  /// The notes list, ordered as the UI is showing it.
   ///
-  /// [label] filters in Dart rather than SQL because `labelsJson` is a JSON
-  /// array: a `LIKE '%work%'` would also match a note labelled "homework".
+  /// Label filtering is deliberately **not** here: a note carries raw label
+  /// ids, and deciding whether one of them means the label being filtered on
+  /// needs the label set to resolve aliases against. That join happens where
+  /// both are available, over `LabelIndex.carriesLabel`.
   Stream<List<Note>> watchNotes({
     required bool archived,
-    String? label,
     NoteSortOrder order = NoteSortOrder.lastEdited,
   }) {
     final query = _db.select(_db.notes)
@@ -46,10 +47,7 @@ class NoteRepository {
         },
       ]);
     return query.watch().map(
-      (rows) => rows
-          .map(_rowToNote)
-          .where((note) => label == null || note.labels.contains(label))
-          .toList(growable: false),
+      (rows) => rows.map(_rowToNote).toList(growable: false),
     );
   }
 
@@ -76,7 +74,7 @@ class NoteRepository {
       title: '',
       pinned: false,
       archived: false,
-      labels: const [],
+      labelIds: const [],
       createdAt: now,
       updatedAt: now,
     );
@@ -90,7 +88,7 @@ class NoteRepository {
             updatedAt: note.updatedAt,
           ),
         );
-    _snapshots.schedule(note.id);
+    _snapshots.scheduleNote(note.id);
     return note;
   }
 
@@ -123,40 +121,40 @@ class NoteRepository {
   Future<void> restore(String noteId) =>
       _write(noteId, const NotesCompanion(trashed: Value(false)));
 
-  Future<void> addLabel(String noteId, String label) async {
+  /// Attaches a label to a note by id.
+  ///
+  /// The label itself is `LabelRepository`'s to create; this only records the
+  /// reference, and stores the id exactly as given rather than canonicalising
+  /// it -- normalising here would show label edits nobody made in a note's
+  /// retained history (`doc/adr/0018-records-on-the-wire.md`).
+  Future<void> addLabel(String noteId, String labelId) async {
     final note = await getNote(noteId);
-    if (note == null || note.labels.contains(label)) return;
-    await _writeLabels(noteId, [...note.labels, label]);
-    // A label typed straight onto a note is still a label the drawer should
-    // list, so it is registered here rather than only when created there.
-    await _db
-        .into(_db.labels)
-        .insert(
-          LabelsCompanion.insert(name: label, createdAt: DateTime.now()),
-          mode: InsertMode.insertOrIgnore,
-        );
+    if (note == null || note.labelIds.contains(labelId)) return;
+    await _writeLabelIds(noteId, [...note.labelIds, labelId]);
   }
 
-  Future<void> removeLabel(String noteId, String label) async {
+  Future<void> removeLabel(String noteId, String labelId) async {
     final note = await getNote(noteId);
     if (note == null) return;
-    await _writeLabels(noteId, note.labels.where((l) => l != label).toList());
+    await _writeLabelIds(
+      noteId,
+      note.labelIds.where((id) => id != labelId).toList(),
+    );
   }
 
-  Future<void> _writeLabels(String noteId, List<String> labels) =>
-      _write(noteId, NotesCompanion(labelsJson: Value(jsonEncode(labels))));
+  Future<void> _writeLabelIds(String noteId, List<String> labelIds) =>
+      _write(noteId, NotesCompanion(labelIdsJson: Value(jsonEncode(labelIds))));
 
   /// Applies one field change, stamps `updatedAt`, and queues the note.
   ///
   /// Every mutation goes through here so that "materialize, then queue" is
   /// one step rather than a pairing each caller has to remember.
   Future<void> _write(String noteId, NotesCompanion change) async {
-    final updated = await (_db.update(
-      _db.notes,
-    )..where((t) => t.id.equals(noteId))).write(
-      change.copyWith(updatedAt: Value(DateTime.now())),
-    );
-    if (updated > 0) _snapshots.schedule(noteId);
+    final updated =
+        await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
+          change.copyWith(updatedAt: Value(DateTime.now())),
+        );
+    if (updated > 0) _snapshots.scheduleNote(noteId);
   }
 
   Note _rowToNote(NoteRow row) {
@@ -165,7 +163,7 @@ class NoteRepository {
       title: row.title,
       pinned: row.pinned,
       archived: row.archived,
-      labels: (jsonDecode(row.labelsJson) as List).cast<String>(),
+      labelIds: (jsonDecode(row.labelIdsJson) as List).cast<String>(),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     );

@@ -55,7 +55,19 @@ class MockSyncTransport implements SyncTransport {
   }
 
   @override
+  Future<List<RemoteSnapshot>> fetchRecords(List<String> recordIds) async {
+    // Nothing was ever stored here, so no id resolves to a record. That is
+    // the same answer a real server gives a brand-new account.
+    return const [];
+  }
+
+  @override
   Future<void> purgeRecord(String recordId) async {
-    _logger.info('purge note $recordId');
+    _logger.info('purge record $recordId');
+  }
+
+  @override
+  Future<void> purgeSnapshots(List<int> seqs) async {
+    _logger.info('purge ${seqs.length} superseded version(s)');
   }
 }

@@ -21,7 +21,11 @@ abstract class Note with _$Note {
     required String title,
     required bool pinned,
     required bool archived,
-    required List<String> labels,
+
+    /// Label ids, raw. An id may be an alias, so resolve through
+    /// `LabelIndex` before comparing or displaying it -- skipping that does
+    /// not crash, it silently misses matches.
+    required List<String> labelIds,
     required DateTime createdAt,
     required DateTime updatedAt,
   }) = _Note;

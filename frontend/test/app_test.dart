@@ -7,7 +7,9 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/record_ids.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/app.dart';
@@ -37,10 +39,24 @@ void main() {
         database,
         debounce: const Duration(milliseconds: 20),
       );
+      final settingsRepository = SettingsRepository(
+        database,
+        snapshotQueue,
+        recordIds: RecordIds.withPlaceholderMasterKey(),
+      );
       final noteRepository = NoteRepository(database, snapshotQueue);
-      final labelRepository = LabelRepository(database, snapshotQueue);
+      final labelRepository = LabelRepository(
+        database,
+        snapshotQueue,
+        settingsRepository,
+      );
       final documentRepository = DocumentRepository(database, snapshotQueue);
-      final syncRepository = SyncRepository(database, deviceId: 'device-1');
+      final syncRepository = SyncRepository(
+        database,
+        deviceId: 'device-1',
+        labelRepository: labelRepository,
+        settingsRepository: settingsRepository,
+      );
       final authService = AuthService(
         sessionStore: _SignedInSessionStore(
           Session(serverUrl: Uri.parse('http://10.0.2.2:8080'), token: 't'),
@@ -56,6 +72,7 @@ void main() {
           labelRepository: labelRepository,
           documentRepository: documentRepository,
           syncRepository: syncRepository,
+          settingsRepository: settingsRepository,
           authService: authService,
         ),
       );

@@ -1,26 +1,37 @@
 import 'package:drift/drift.dart';
 
-/// The account's labels, as entities rather than as strings scattered across
-/// notes.
+import '../domain/label_entry.dart';
+
+/// The account's labels, keyed by a stable id.
 ///
-/// A note still stores its own labels in `notes.labelsJson` -- that is what
-/// syncs, inside the note's snapshot. This table exists because a label can
-/// outlive its notes: Keep lets you create an empty label, rename one, and
-/// delete one, none of which a derived-from-notes list can express.
+/// The id is the identity, not the name: a note stores label *ids*
+/// (`notes.labelIdsJson`), so renaming a label is one small write rather than
+/// a rewrite of every note carrying it
+/// (`doc/adr/0018-records-on-the-wire.md`).
 ///
-/// [name] is the identity, matching how Keep behaves: renaming a label
-/// rewrites every note carrying it, rather than notes pointing at an id.
+/// The whole table syncs as **one record** -- the labels record -- merged by
+/// union on arrival rather than overwritten, so two devices creating labels
+/// offline both keep theirs. That is why every row carries [updatedAt]: it is
+/// what decides the merge, per entry.
 ///
-/// **Not synced yet.** Labels are account-scoped and the wire model is
-/// note-scoped, so a label with no notes stays on the device that made it.
-/// Labels that are *in use* travel inside note snapshots and are registered
-/// here on arrival, so the list is self-healing for everything except empty
-/// labels. Giving them a real home on the wire needs an ADR.
+/// Rows are never deleted. A label leaves through [state], not through a
+/// `DELETE`, because the merge would resurrect it from any device holding an
+/// older copy.
 @DataClassName('LabelRow')
 class Labels extends Table {
-  TextColumn get name => text()();
-  DateTimeColumn get createdAt => dateTime()();
+  TextColumn get id => text()();
+
+  TextColumn get state => textEnum<LabelState>()();
+
+  /// The visible name, for `active` and `trashed`; null once the entry is
+  /// merged away or purged, which is exactly what "the name is gone" means.
+  TextColumn get name => text().nullable()();
+
+  /// The entry this one aliases, for `merged`; null otherwise.
+  TextColumn get mergedInto => text().nullable()();
+
+  DateTimeColumn get updatedAt => dateTime()();
 
   @override
-  Set<Column> get primaryKey => {name};
+  Set<Column> get primaryKey => {id};
 }

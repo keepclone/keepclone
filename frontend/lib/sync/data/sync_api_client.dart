@@ -33,9 +33,28 @@ class SyncApiClient {
     return PullResponseDto.fromJson(response);
   }
 
+  /// Returns the newest version of each named record, without a cursor scan.
+  Future<PullResponseDto> fetchRecords(FetchRecordsRequestDto request) async {
+    final response = await _api.postJson(
+      '/sync/records:fetch',
+      request.toJson(),
+      token: await _requireToken(),
+    );
+    return PullResponseDto.fromJson(response);
+  }
+
   /// Drops a note and every version of it, server-side and atomically.
   Future<void> purgeRecord(String recordId) async {
     await _api.delete('/sync/records/$recordId', token: await _requireToken());
+  }
+
+  /// Drops specific versions, for records that keep only their newest.
+  Future<void> purgeSnapshots(PurgeSnapshotsRequestDto request) async {
+    await _api.postJson(
+      '/sync/snapshots:purge',
+      request.toJson(),
+      token: await _requireToken(),
+    );
   }
 
   Future<String> _requireToken() async {

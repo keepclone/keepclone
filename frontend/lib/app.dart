@@ -10,6 +10,7 @@ import 'sync/data/sync_api_client.dart';
 import 'notes/data/document_repository.dart';
 import 'notes/data/label_repository.dart';
 import 'notes/data/note_repository.dart';
+import 'settings/data/settings_repository.dart';
 import 'sync/data/sync_repository.dart';
 import 'auth/domain/auth_service.dart';
 import 'sync/domain/http_sync_transport.dart';
@@ -28,6 +29,7 @@ class App extends StatelessWidget {
     required this.labelRepository,
     required this.documentRepository,
     required this.syncRepository,
+    required this.settingsRepository,
     required this.authService,
   });
 
@@ -35,6 +37,7 @@ class App extends StatelessWidget {
   final LabelRepository labelRepository;
   final DocumentRepository documentRepository;
   final SyncRepository syncRepository;
+  final SettingsRepository settingsRepository;
   final AuthService authService;
 
   @override
@@ -72,6 +75,7 @@ class App extends StatelessWidget {
               labelRepository: labelRepository,
               documentRepository: documentRepository,
               syncRepository: syncRepository,
+              settingsRepository: settingsRepository,
               authService: authService,
             );
           },
@@ -92,6 +96,7 @@ class _SignedInApp extends StatefulWidget {
     required this.labelRepository,
     required this.documentRepository,
     required this.syncRepository,
+    required this.settingsRepository,
     required this.authService,
   });
 
@@ -100,6 +105,7 @@ class _SignedInApp extends StatefulWidget {
   final LabelRepository labelRepository;
   final DocumentRepository documentRepository;
   final SyncRepository syncRepository;
+  final SettingsRepository settingsRepository;
   final AuthService authService;
 
   @override
@@ -124,6 +130,7 @@ class _SignedInAppState extends State<_SignedInApp> {
     _apiClient = ApiClient(baseUrl: widget.session.serverUrl);
     _syncEngine = SyncEngine(
       syncRepository: widget.syncRepository,
+      settingsRepository: widget.settingsRepository,
       transport: HttpSyncTransport(
         apiClient: SyncApiClient(
           api: _apiClient,
@@ -166,6 +173,7 @@ class _SignedInAppState extends State<_SignedInApp> {
         BlocProvider<NotesListCubit>(
           create: (_) => NotesListCubit(
             noteRepository: widget.noteRepository,
+            labelRepository: widget.labelRepository,
             syncRepository: widget.syncRepository,
             syncEngine: _syncEngine,
           ),

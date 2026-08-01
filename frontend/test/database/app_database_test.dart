@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
 
 void main() {
   late AppDatabase database;
@@ -53,17 +54,18 @@ void main() {
 
   test('a queued snapshot starts unsynced', () async {
     await database
-        .into(database.noteSnapshots)
+        .into(database.recordSnapshots)
         .insert(
-          NoteSnapshotsCompanion.insert(
+          RecordSnapshotsCompanion.insert(
             clientChangeId: 'change-1',
-            noteId: 'note-1',
+            recordId: 'note-1',
+            kind: RecordKind.note,
             contentJson: '{}',
             createdAt: DateTime.now(),
           ),
         );
 
-    final rows = await database.select(database.noteSnapshots).get();
-    check(rows).single.has((r) => r.synced, 'synced').isFalse();
+    final rows = await database.select(database.recordSnapshots).get();
+    check(rows).single.has((r) => r.synced, 'synced').equals(false);
   });
 }

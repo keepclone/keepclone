@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/document_repository.dart';
+import '../../data/label_repository.dart';
 import '../../data/note_repository.dart';
 import '../../domain/editor_session.dart';
 import '../labels/labels_screen.dart';
@@ -29,16 +30,18 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   @override
   void initState() {
     super.initState();
-    _sessionFuture = EditorSession.open(
-      noteId: widget.noteId,
-      noteRepository: context.read<NoteRepository>(),
-      documentRepository: context.read<DocumentRepository>(),
-    ).then((session) {
-      _titleController = TextEditingController(text: session.note.title);
-      _session = session;
-      session.addListener(_onSessionChanged);
-      return session;
-    });
+    _sessionFuture =
+        EditorSession.open(
+          noteId: widget.noteId,
+          noteRepository: context.read<NoteRepository>(),
+          labelRepository: context.read<LabelRepository>(),
+          documentRepository: context.read<DocumentRepository>(),
+        ).then((session) {
+          _titleController = TextEditingController(text: session.note.title);
+          _session = session;
+          session.addListener(_onSessionChanged);
+          return session;
+        });
   }
 
   void _onSessionChanged() {
@@ -130,8 +133,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                   onChanged: session.updateTitle,
                 ),
                 LabelChipInput(
-                  labels: session.note.labels,
-                  onAdd: session.addLabel,
+                  labels: session.labels,
+                  onAdd: session.addLabelNamed,
                   onRemove: session.removeLabel,
                 ),
                 const Divider(),

@@ -16,7 +16,6 @@
 /// green on a machine that has not started one.
 library;
 
-
 import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,11 +25,14 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/sync/domain/http_sync_transport.dart';
+import 'package:keepclone/sync/domain/record_ids.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 
@@ -71,12 +73,27 @@ class _Device {
     database,
     debounce: const Duration(milliseconds: 10),
   );
+  late final SettingsRepository settings = SettingsRepository(
+    database,
+    snapshots,
+    recordIds: RecordIds.withPlaceholderMasterKey(),
+  );
   late final NoteRepository notes = NoteRepository(database, snapshots);
+  late final LabelRepository labels = LabelRepository(
+    database,
+    snapshots,
+    settings,
+  );
   late final DocumentRepository documents = DocumentRepository(
     database,
     snapshots,
   );
-  late final SyncRepository sync = SyncRepository(database, deviceId: deviceId);
+  late final SyncRepository sync = SyncRepository(
+    database,
+    deviceId: deviceId,
+    labelRepository: labels,
+    settingsRepository: settings,
+  );
 
   late final AuthService auth = AuthService(
     sessionStore: _sessionStore,
@@ -111,7 +128,11 @@ class _Device {
         tokenProvider: () async => auth.token,
       ),
     );
-    _engine = SyncEngine(syncRepository: sync, transport: _transport!);
+    _engine = SyncEngine(
+      syncRepository: sync,
+      settingsRepository: settings,
+      transport: _transport!,
+    );
   }
 
   Future<void> flush() => _engine!.flush();
@@ -139,7 +160,8 @@ Future<bool> _backendIsUp(Uri serverUrl) async {
 
 void main() {
   final serverUrl = Uri.parse(_defaultServerUrl);
-  final email = 'integration-${DateTime.now().microsecondsSinceEpoch}'
+  final email =
+      'integration-${DateTime.now().microsecondsSinceEpoch}'
       '@example.test';
   const password = 'correct horse battery';
 
@@ -156,69 +178,74 @@ void main() {
     await deviceB.dispose();
   });
 
-  test('a note edited on one device reaches another through the backend', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
+  test(
+    'a note edited on one device reaches another through the backend',
+    () async {
+      if (!await _backendIsUp(serverUrl)) {
+        markTestSkipped('no backend at $serverUrl');
+        return;
+      }
 
-    await deviceA.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-      createAccount: true,
-    );
-    await deviceB.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-    );
+      await deviceA.signIn(
+        serverUrl: serverUrl,
+        email: email,
+        password: password,
+        createAccount: true,
+      );
+      await deviceB.signIn(
+        serverUrl: serverUrl,
+        email: email,
+        password: password,
+      );
 
-    // Device A writes a note the way the UI does.
-    final note = await deviceA.notes.createNote();
-    await deviceA.notes.updateTitle(note.id, 'Groceries');
-    await deviceA.documents.recordTransaction(
-      noteId: note.id,
-      documentJson: {
-        'document': {
-          'type': 'page',
-          'children': [
-            {
-              'type': 'paragraph',
-              'data': {
-                'delta': [
-                  {'insert': 'oat milk'},
-                ],
+      // Device A writes a note the way the UI does.
+      final note = await deviceA.notes.createNote();
+      await deviceA.notes.updateTitle(note.id, 'Groceries');
+      await deviceA.documents.recordTransaction(
+        noteId: note.id,
+        documentJson: {
+          'document': {
+            'type': 'page',
+            'children': [
+              {
+                'type': 'paragraph',
+                'data': {
+                  'delta': [
+                    {'insert': 'oat milk'},
+                  ],
+                },
               },
-            },
-          ],
+            ],
+          },
         },
-      },
-    );
-    await deviceA.documents.flushPending(note.id);
+      );
+      await deviceA.documents.flushPending(note.id);
 
-    await deviceA.flush();
+      await deviceA.flush();
 
-    // Everything queued locally is now acknowledged.
-    check(await deviceA.sync.pendingChangeCount()).equals(0);
+      // Everything queued locally is now acknowledged.
+      check(await deviceA.sync.pendingChangeCount()).equals(0);
 
-    // Device B applies it through its own engine, end to end.
-    await deviceB.flush();
+      // Device B applies it through its own engine, end to end.
+      await deviceB.flush();
 
-    final landed = await deviceB.notes.getNote(note.id);
-    check(landed).isNotNull().has((n) => n.title, 'title').equals('Groceries');
-    check(await deviceB.documents.loadDocumentJson(note.id))
-        .isNotNull()
-        .contains('oat milk');
+      final landed = await deviceB.notes.getNote(note.id);
+      check(
+        landed,
+      ).isNotNull().has((n) => n.title, 'title').equals('Groceries');
+      check(
+        await deviceB.documents.loadDocumentJson(note.id),
+      ).isNotNull().contains('oat milk');
 
-    // The server hands a device its own writes back -- it records no device
-    // to filter on -- so device A's protection is its cursor, not the
-    // server's. A second flush must not resurrect or duplicate anything.
-    final ownView = await deviceA.pull();
-    check(ownView.snapshots.where((s) => s.recordId == note.id)).isNotEmpty();
-    await deviceA.flush();
-    check(await deviceA.sync.pendingChangeCount()).equals(0);
-  });
+      // The server hands a device its own writes back -- it records no device
+      // to filter on -- so device A's protection is its cursor, not the
+      // server's. A second flush must not resurrect or duplicate anything.
+      final ownView = await deviceA.pull();
+      check(ownView.snapshots.where((s) => s.recordId == note.id)).isNotEmpty();
+      await deviceA.flush();
+      check(await deviceA.sync.pendingChangeCount()).equals(0);
+    },
+  );
 
   test('a note trashed on one device disappears on the other', () async {
     if (!await _backendIsUp(serverUrl)) {
@@ -259,6 +286,107 @@ void main() {
     check(
       (await deviceB.notes.watchTrash().first).map((n) => n.id),
     ).contains(note.id);
+  });
+
+  test('a label created on one device reaches another with no note', () async {
+    if (!await _backendIsUp(serverUrl)) {
+      markTestSkipped('no backend at $serverUrl');
+      return;
+    }
+
+    await deviceA.signIn(
+      serverUrl: serverUrl,
+      email: email,
+      password: password,
+    );
+    await deviceB.signIn(
+      serverUrl: serverUrl,
+      email: email,
+      password: password,
+    );
+
+    // The assertion this whole record model exists for: a label with no
+    // notes had nowhere to live on the wire before, so it stayed on the
+    // device that made it.
+    final labelId = await deviceA.labels.create('holidays');
+    await deviceA.snapshots.flushAll();
+    await deviceA.flush();
+
+    await deviceB.flush();
+
+    final index = await deviceB.labels.index();
+    check(index.nameOf(labelId!)).equals('holidays');
+    // And it got there without any note carrying it.
+    check(
+      (await deviceB.notes.watchNotes(archived: false).first).expand(
+        (note) => note.labelIds,
+      ),
+    ).not((it) => it.contains(labelId));
+  });
+
+  test('a label renamed on one device is renamed on the other', () async {
+    if (!await _backendIsUp(serverUrl)) {
+      markTestSkipped('no backend at $serverUrl');
+      return;
+    }
+
+    await deviceA.signIn(
+      serverUrl: serverUrl,
+      email: email,
+      password: password,
+    );
+    await deviceB.signIn(
+      serverUrl: serverUrl,
+      email: email,
+      password: password,
+    );
+
+    final labelId = (await deviceA.labels.create('erands'))!;
+    final note = await deviceA.notes.createNote();
+    await deviceA.notes.addLabel(note.id, labelId);
+    await deviceA.snapshots.flushAll();
+    await deviceA.flush();
+    await deviceB.flush();
+
+    await deviceA.labels.rename(labelId, 'errands');
+    await deviceA.snapshots.flushAll();
+    await deviceA.flush();
+    await deviceB.flush();
+
+    // The note was never rewritten -- it still holds the id it was given --
+    // and it reads as renamed anyway.
+    final landed = await deviceB.notes.getNote(note.id);
+    check(
+      landed,
+    ).isNotNull().has((n) => n.labelIds, 'labelIds').deepEquals([labelId]);
+    check((await deviceB.labels.index()).nameOf(labelId)).equals('errands');
+  });
+
+  test('the labels record settles at one version on the server', () async {
+    if (!await _backendIsUp(serverUrl)) {
+      markTestSkipped('no backend at $serverUrl');
+      return;
+    }
+
+    await deviceA.signIn(
+      serverUrl: serverUrl,
+      email: email,
+      password: password,
+    );
+
+    final labelsRecordId = await deviceA.settings.labelsRecordId();
+    for (final name in ['one', 'two', 'three']) {
+      await deviceA.labels.create(name);
+      await deviceA.snapshots.flushAll();
+      await deviceA.flush();
+    }
+
+    // Labels have no history requirement, so each push takes its
+    // predecessor with it.
+    final all = await deviceA.pull();
+    check(
+      all.snapshots.where((s) => s.recordId == labelsRecordId),
+    ).length.equals(1);
   });
 
   test('a second push of the same queue is harmless', () async {

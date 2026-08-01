@@ -1,5 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../domain/label_index.dart';
 import '../../domain/note.dart';
 import '../../domain/note_sort_order.dart';
 
@@ -17,7 +18,14 @@ abstract class NotesListState with _$NotesListState {
   const factory NotesListState({
     required List<Note> notes,
     required NotesView view,
-    required String? labelFilter,
+
+    /// The label id being filtered on, never a name: a note carries ids, and
+    /// the name is whatever [labelIndex] currently resolves that id to.
+    required String? labelFilterId,
+
+    /// The account's label set, which the list needs to render a note's
+    /// chips and to decide what the label filter matches.
+    required LabelIndex labelIndex,
     required int columnCount,
     required NoteSortOrder sortOrder,
     required int pendingSyncCount,
@@ -29,6 +37,11 @@ abstract class NotesListState with _$NotesListState {
   String get viewTitle => switch (view) {
     NotesView.active => 'Notes',
     NotesView.archived => 'Archive',
-    NotesView.label => labelFilter ?? 'Label',
+    NotesView.label => _labelName ?? 'Label',
   };
+
+  String? get _labelName {
+    final id = labelFilterId;
+    return id == null ? null : labelIndex.nameOf(id);
+  }
 }

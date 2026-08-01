@@ -110,6 +110,37 @@ class RemoteSnapshotDto {
   Map<String, dynamic> toJson() => _$RemoteSnapshotDtoToJson(this);
 }
 
+/// Record ids to fetch directly, bypassing the cursor.
+///
+/// The ids are opaque to the server: that one of them means "settings" is
+/// knowledge the other side does not have.
+@JsonSerializable(fieldRename: FieldRename.snake)
+class FetchRecordsRequestDto {
+  const FetchRecordsRequestDto({required this.recordIds});
+
+  factory FetchRecordsRequestDto.fromJson(Map<String, dynamic> json) =>
+      _$FetchRecordsRequestDtoFromJson(json);
+
+  final List<String> recordIds;
+
+  Map<String, dynamic> toJson() => _$FetchRecordsRequestDtoToJson(this);
+}
+
+/// Versions to drop, by sequence alone -- `seq` is unique within an
+/// authenticated account, so carrying a record id too would only create
+/// requests where the two disagree.
+@JsonSerializable(fieldRename: FieldRename.snake)
+class PurgeSnapshotsRequestDto {
+  const PurgeSnapshotsRequestDto({required this.seqs});
+
+  factory PurgeSnapshotsRequestDto.fromJson(Map<String, dynamic> json) =>
+      _$PurgeSnapshotsRequestDtoFromJson(json);
+
+  final List<int> seqs;
+
+  Map<String, dynamic> toJson() => _$PurgeSnapshotsRequestDtoToJson(this);
+}
+
 @JsonSerializable(fieldRename: FieldRename.snake)
 class PullResponseDto {
   const PullResponseDto({required this.snapshots, required this.nextCursor});

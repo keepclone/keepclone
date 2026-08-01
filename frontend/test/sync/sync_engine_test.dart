@@ -5,8 +5,15 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/data/label_repository.dart';
+import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/note_snapshot.dart';
+import 'package:keepclone/sync/domain/record_ids.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
+import 'package:keepclone/sync/domain/record_payload.dart';
+import 'package:keepclone/sync/domain/settings_snapshot.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 
@@ -19,6 +26,7 @@ class _FakeServer implements SyncTransport {
   final List<SnapshotRecord> pushed = [];
   final List<RemoteSnapshot> log = [];
   final List<String> purged = [];
+  final List<int> purgedSeqs = [];
   final List<String> calls = [];
 
   int _nextSeq = 0;
@@ -31,6 +39,18 @@ class _FakeServer implements SyncTransport {
         recordId: noteId,
         deleted: false,
         contentJson: snapshot.encode(),
+      ),
+    );
+  }
+
+  /// Simulates a record of any kind already being on the server.
+  void writeRecordFromSibling(String recordId, String contentJson) {
+    log.add(
+      RemoteSnapshot(
+        seq: ++_nextSeq,
+        recordId: recordId,
+        deleted: false,
+        contentJson: contentJson,
       ),
     );
   }
@@ -77,10 +97,40 @@ class _FakeServer implements SyncTransport {
   }
 
   @override
+  Future<List<RemoteSnapshot>> fetchRecords(List<String> recordIds) async {
+    calls.add('fetch');
+    final newest = <String, RemoteSnapshot>{};
+    for (final snapshot in log) {
+      if (recordIds.contains(snapshot.recordId)) {
+        newest[snapshot.recordId] = snapshot;
+      }
+    }
+    return newest.values.toList();
+  }
+
+  @override
   Future<void> purgeRecord(String noteId) async {
     purged.add(noteId);
     log.removeWhere((s) => s.recordId == noteId);
     tombstoneFromSibling(noteId);
+  }
+
+  @override
+  Future<void> purgeSnapshots(List<int> seqs) async {
+    // The real server refuses to drop a record's newest version; asserting
+    // that here is what makes a broken purge fail loudly in this test.
+    for (final seq in seqs) {
+      final row = log.firstWhere((s) => s.seq == seq);
+      final newest = log
+          .where((s) => s.recordId == row.recordId)
+          .map((s) => s.seq)
+          .reduce((a, b) => a > b ? a : b);
+      if (seq == newest) {
+        throw StateError('refused to purge the newest version of a record');
+      }
+    }
+    purgedSeqs.addAll(seqs);
+    log.removeWhere((s) => seqs.contains(s.seq));
   }
 }
 
@@ -90,7 +140,7 @@ NoteSnapshot snapshotOf(String title, {bool trashed = false}) {
     title: title,
     pinned: false,
     archived: false,
-    labels: const [],
+    labelIds: const [],
     createdAt: now,
     updatedAt: now,
     trashed: trashed,
@@ -100,29 +150,51 @@ NoteSnapshot snapshotOf(String title, {bool trashed = false}) {
 
 void main() {
   late AppDatabase database;
+  late SnapshotQueue queue;
+  late SettingsRepository settingsRepository;
+  late LabelRepository labelRepository;
   late SyncRepository syncRepository;
   late _FakeServer server;
   late SyncEngine syncEngine;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
-    syncRepository = SyncRepository(database, deviceId: 'test-device');
+    queue = SnapshotQueue(database, debounce: Duration.zero);
+    settingsRepository = SettingsRepository(
+      database,
+      queue,
+      recordIds: RecordIds.withPlaceholderMasterKey(),
+    );
+    labelRepository = LabelRepository(database, queue, settingsRepository);
+    syncRepository = SyncRepository(
+      database,
+      deviceId: 'test-device',
+      labelRepository: labelRepository,
+      settingsRepository: settingsRepository,
+    );
     server = _FakeServer();
     syncEngine = SyncEngine(
       syncRepository: syncRepository,
+      settingsRepository: settingsRepository,
       transport: server,
     );
   });
 
-  tearDown(() => database.close());
+  tearDown(() async {
+    queue.dispose();
+    await database.close();
+  });
+
+  var changeCounter = 0;
 
   Future<void> queueLocalSnapshot(String noteId, String title) async {
     await database
-        .into(database.noteSnapshots)
+        .into(database.recordSnapshots)
         .insert(
-          NoteSnapshotsCompanion.insert(
-            clientChangeId: 'change-$noteId-${DateTime.now().microsecond}',
-            noteId: noteId,
+          RecordSnapshotsCompanion.insert(
+            clientChangeId: 'change-$noteId-${changeCounter++}',
+            recordId: noteId,
+            kind: RecordKind.note,
             contentJson: snapshotOf(title).encode(),
             createdAt: DateTime.now(),
           ),
@@ -140,8 +212,9 @@ void main() {
 
     // Pushing first would ship a body assembled before the sibling's edits
     // were known, reverting them under last-write-wins.
-    check(server.calls.first).equals('pull');
-    check(server.calls).contains('push');
+    final syncCalls = server.calls.where((call) => call != 'fetch');
+    check(syncCalls.first).equals('pull');
+    check(syncCalls).contains('push');
   });
 
   test('flush pushes queued snapshots and marks them synced', () async {
@@ -150,8 +223,8 @@ void main() {
     await syncEngine.flush();
 
     check(server.pushed).length.equals(1);
-    final rows = await database.select(database.noteSnapshots).get();
-    check(rows).single.has((r) => r.synced, 'synced').isTrue();
+    final rows = await database.select(database.recordSnapshots).get();
+    check(rows).single.has((r) => r.synced, 'synced').equals(true);
   });
 
   test('already-synced snapshots are not pushed again', () async {
@@ -174,9 +247,9 @@ void main() {
     await syncEngine.flush();
 
     final note = await localNote('note-1');
-    check(note).isNotNull().has((n) => n.title, 'title').equals(
-      'from the laptop',
-    );
+    check(
+      note,
+    ).isNotNull().has((n) => n.title, 'title').equals('from the laptop');
     final document = await (database.select(
       database.documents,
     )..where((t) => t.noteId.equals('note-1'))).getSingleOrNull();
@@ -189,6 +262,7 @@ void main() {
 
     final restarted = SyncEngine(
       syncRepository: syncRepository,
+      settingsRepository: settingsRepository,
       transport: server,
     );
     server.calls.clear();
@@ -198,38 +272,38 @@ void main() {
     check(pulls.snapshots).isEmpty();
   });
 
-  test('a device does not re-apply its own snapshot after an interleave',
-      () async {
-    // A sibling writes first, so our push lands non-contiguously and we have
-    // to pull our own row back rather than skipping it.
-    server.writeFromSibling('note-2', snapshotOf('sibling'));
-    await database
-        .into(database.notes)
-        .insert(
-          NotesCompanion.insert(
-            id: 'note-1',
-            title: const Value('mine'),
-            createdAt: DateTime.now(),
-            updatedAt: DateTime.now(),
-          ),
-        );
-    await queueLocalSnapshot('note-1', 'mine');
-    await syncEngine.flush();
+  test(
+    'a device does not re-apply its own snapshot after an interleave',
+    () async {
+      // A sibling writes first, so our push lands non-contiguously and we have
+      // to pull our own row back rather than skipping it.
+      server.writeFromSibling('note-2', snapshotOf('sibling'));
+      await database
+          .into(database.notes)
+          .insert(
+            NotesCompanion.insert(
+              id: 'note-1',
+              title: const Value('mine'),
+              createdAt: DateTime.now(),
+              updatedAt: DateTime.now(),
+            ),
+          );
+      await queueLocalSnapshot('note-1', 'mine');
+      await syncEngine.flush();
 
-    // Local state moved on after the push; a re-applied echo would revert it.
-    await (database.update(
-      database.notes,
-    )..where((t) => t.id.equals('note-1'))).write(
-      const NotesCompanion(title: Value('typed after pushing')),
-    );
+      // Local state moved on after the push; a re-applied echo would revert it.
+      await (database.update(database.notes)
+            ..where((t) => t.id.equals('note-1')))
+          .write(const NotesCompanion(title: Value('typed after pushing')));
 
-    await syncEngine.flush();
+      await syncEngine.flush();
 
-    final note = await localNote('note-1');
-    check(note).isNotNull().has((n) => n.title, 'title').equals(
-      'typed after pushing',
-    );
-  });
+      final note = await localNote('note-1');
+      check(
+        note,
+      ).isNotNull().has((n) => n.title, 'title').equals('typed after pushing');
+    },
+  );
 
   test('a tombstone removes the note locally', () async {
     server.writeFromSibling('note-1', snapshotOf('doomed'));
@@ -242,23 +316,18 @@ void main() {
     check(await localNote('note-1')).isNull();
   });
 
-  test('an unreadable snapshot is skipped rather than stalling the loop',
-      () async {
-    server.log.add(
-      const RemoteSnapshot(
-        seq: 1,
-        recordId: 'broken',
-        deleted: false,
-        contentJson: 'not json at all',
-      ),
-    );
-    server.writeFromSibling('note-2', snapshotOf('fine'));
+  test(
+    'an unreadable snapshot is skipped rather than stalling the loop',
+    () async {
+      server.writeRecordFromSibling('broken', 'not json at all');
+      server.writeFromSibling('note-2', snapshotOf('fine'));
 
-    await syncEngine.flush();
+      await syncEngine.flush();
 
-    check(await localNote('broken')).isNull();
-    check(await localNote('note-2')).isNotNull();
-  });
+      check(await localNote('broken')).isNull();
+      check(await localNote('note-2')).isNotNull();
+    },
+  );
 
   test('a note past its trash retention is purged server-side', () async {
     final longAgo = DateTime.now().subtract(const Duration(days: 30));
@@ -297,34 +366,87 @@ void main() {
     check(await localNote('note-1')).isNotNull();
   });
 
-  test('purging drops queued snapshots that would resurrect the note',
-      () async {
-    final longAgo = DateTime.now().subtract(const Duration(days: 30));
-    await database
-        .into(database.notes)
-        .insert(
-          NotesCompanion.insert(
-            id: 'note-1',
-            trashed: const Value(true),
-            createdAt: longAgo,
-            updatedAt: longAgo,
-          ),
-        );
-    await queueLocalSnapshot('note-1', 'stale edit');
+  test(
+    'purging drops queued snapshots that would resurrect the note',
+    () async {
+      final longAgo = DateTime.now().subtract(const Duration(days: 30));
+      await database
+          .into(database.notes)
+          .insert(
+            NotesCompanion.insert(
+              id: 'note-1',
+              trashed: const Value(true),
+              createdAt: longAgo,
+              updatedAt: longAgo,
+            ),
+          );
+      await queueLocalSnapshot('note-1', 'stale edit');
 
-    await syncEngine.flush();
-    await syncEngine.flush();
+      await syncEngine.flush();
+      await syncEngine.flush();
 
-    final unsynced = await syncRepository.unsyncedSnapshots();
-    check(unsynced).isEmpty();
-    check(await localNote('note-1')).isNull();
-  });
+      final unsynced = await syncRepository.unsyncedSnapshots();
+      check(unsynced).isEmpty();
+      check(await localNote('note-1')).isNull();
+    },
+  );
 
   test('a snapshot round-trips its payload unchanged', () async {
     final original = snapshotOf('Groceries');
-    final decoded = NoteSnapshot.decode(original.encode());
+    final payload = RecordPayload.decode(original.encode());
+    final decoded = NoteSnapshot.fromJson(payload.json);
 
+    check(payload.kind).equals(RecordKind.note);
     check(decoded.title).equals('Groceries');
     check(jsonEncode(decoded.document)).equals(jsonEncode(original.document));
+  });
+
+  test('pushing a labels record purges the version it replaced', () async {
+    // Labels have no history requirement, so their steady state is one row.
+    await labelRepository.create('work');
+    await pumpEventQueue();
+    await syncEngine.flush();
+
+    await labelRepository.create('home');
+    await pumpEventQueue();
+    await syncEngine.flush();
+
+    check(server.purgedSeqs).length.equals(1);
+    check(server.log.where((s) => s.recordId != 'note-1')).length.equals(2);
+  });
+
+  test('a note keeps every version it was pushed with', () async {
+    await queueLocalSnapshot('note-1', 'first');
+    await syncEngine.flush();
+    await queueLocalSnapshot('note-1', 'second');
+    await syncEngine.flush();
+
+    check(server.purgedSeqs).isEmpty();
+    check(server.log.where((s) => s.recordId == 'note-1')).length.equals(2);
+  });
+
+  test('bootstrap fetches settings, then the labels record it names', () async {
+    // What a fresh device does before its first cursor scan: it can compute
+    // the settings id, and the labels record id is inside it.
+    const labelsRecordId = 'labels-record';
+    server.writeRecordFromSibling(
+      RecordIds.withPlaceholderMasterKey().settings,
+      const SettingsSnapshot(labelsRecordId: labelsRecordId).encode(),
+    );
+
+    await syncEngine.flush();
+
+    check(server.calls.take(2)).deepEquals(['fetch', 'fetch']);
+    check(
+      await settingsRepository.knownLabelsRecordId(),
+    ).equals(labelsRecordId);
+  });
+
+  test('bootstrap runs once, not on every flush', () async {
+    await syncEngine.flush();
+    server.calls.clear();
+    await syncEngine.flush();
+
+    check(server.calls).not((it) => it.contains('fetch'));
   });
 }

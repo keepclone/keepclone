@@ -2,30 +2,44 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
+import '../domain/labels_snapshot.dart';
 import '../domain/note_snapshot.dart';
+import '../domain/record_kind.dart';
+import '../domain/record_payload.dart';
+import '../domain/settings_snapshot.dart';
 import '../domain/sync_transport.dart';
 import '../../database/app_database.dart';
+import '../../notes/data/label_repository.dart';
+import '../../settings/data/settings_repository.dart';
 
 /// Read/write access to the outgoing queue, the pull cursor, and the local
-/// application of remote snapshots -- everything the sync layer touches and
+/// application of remote records -- everything the sync layer touches and
 /// nothing the UI does.
 ///
-/// Kept separate from `NoteRepository`/`DocumentRepository`: those own the
-/// *write* side of the queue, this owns the drain side. Crucially, applying
-/// a remote snapshot here writes the materialized rows directly and does not
-/// re-enter [SnapshotQueue] -- a device that queued everything it received
-/// would push it straight back and never settle.
+/// Kept separate from the domain repositories: those own the *write* side of
+/// the queue, this owns the drain side. Crucially, applying a remote record
+/// here writes materialized rows and does not re-enter [SnapshotQueue] -- a
+/// device that queued everything it received would push it straight back and
+/// never settle.
 class SyncRepository {
-  SyncRepository(this._db, {required this.deviceId});
+  SyncRepository(
+    this._db, {
+    required this.deviceId,
+    required LabelRepository labelRepository,
+    required SettingsRepository settingsRepository,
+  }) : _labels = labelRepository,
+       _settings = settingsRepository;
 
   final AppDatabase _db;
+  final LabelRepository _labels;
+  final SettingsRepository _settings;
   final String deviceId;
 
   static const _cursorKey = 'sync_cursor';
 
   Future<List<SnapshotRecord>> unsyncedSnapshots() async {
     final rows =
-        await (_db.select(_db.noteSnapshots)
+        await (_db.select(_db.recordSnapshots)
               ..where((t) => t.synced.equals(false))
               ..orderBy([(t) => OrderingTerm.asc(t.id)]))
             .get();
@@ -34,7 +48,8 @@ class SyncRepository {
           (row) => SnapshotRecord(
             localId: row.id,
             clientChangeId: row.clientChangeId,
-            recordId: row.noteId,
+            recordId: row.recordId,
+            kind: row.kind,
             contentJson: row.contentJson,
           ),
         )
@@ -43,18 +58,15 @@ class SyncRepository {
 
   Future<void> markSynced(Iterable<int> localIds) async {
     if (localIds.isEmpty) return;
-    await (_db.update(
-      _db.noteSnapshots,
-    )..where((t) => t.id.isIn(localIds))).write(
-      const NoteSnapshotsCompanion(synced: Value(true)),
-    );
+    await (_db.update(_db.recordSnapshots)..where((t) => t.id.isIn(localIds)))
+        .write(const RecordSnapshotsCompanion(synced: Value(true)));
   }
 
   Future<int> pendingChangeCount() async {
-    final count = _db.noteSnapshots.id.count();
-    return (_db.selectOnly(_db.noteSnapshots)
+    final count = _db.recordSnapshots.id.count();
+    return (_db.selectOnly(_db.recordSnapshots)
           ..addColumns([count])
-          ..where(_db.noteSnapshots.synced.equals(false)))
+          ..where(_db.recordSnapshots.synced.equals(false)))
         .map((row) => row.read(count) ?? 0)
         .getSingle();
   }
@@ -78,32 +90,51 @@ class SyncRepository {
         );
   }
 
-  /// Applies one snapshot another device pushed, last-write-wins.
+  /// Applies one record another device pushed.
   ///
-  /// Ordering is what makes that well defined: snapshots arrive in sequence
-  /// order, so the newest is simply the last one written. Nothing here
-  /// merges, because there is nothing to merge -- a snapshot is the whole
-  /// note.
+  /// The kind comes out of the payload, because nothing on the row says what
+  /// it is (`doc/adr/0018-records-on-the-wire.md`). Notes and settings are
+  /// blind last-write-wins overwrites -- records arrive in sequence order, so
+  /// the newest is simply the last one written. The label set is the one
+  /// exception and merges; see [LabelRepository.applyRemote].
+  ///
+  /// Throws [FormatException] for a payload this build cannot read, which the
+  /// caller skips rather than retries.
   Future<void> applyRemote(RemoteSnapshot remote) async {
     if (remote.deleted) {
       await _forget(remote.recordId);
       return;
     }
 
-    final payload = remote.contentJson;
-    if (payload == null) return;
-    final snapshot = NoteSnapshot.decode(payload);
+    final contentJson = remote.contentJson;
+    if (contentJson == null) return;
+    final payload = RecordPayload.decode(contentJson);
 
+    switch (payload.kind) {
+      case RecordKind.note:
+        await _applyNote(remote.recordId, NoteSnapshot.fromJson(payload.json));
+      case RecordKind.labels:
+        await _applyLabels(remote, LabelsSnapshot.fromJson(payload.json));
+      case RecordKind.settings:
+        await _applySettings(SettingsSnapshot.fromJson(payload.json));
+    }
+
+    if (payload.kind.keepsOnlyNewestVersion) {
+      await rememberVersion(remote.recordId, remote.seq);
+    }
+  }
+
+  Future<void> _applyNote(String noteId, NoteSnapshot snapshot) async {
     await _db.transaction(() async {
       await _db
           .into(_db.notes)
           .insertOnConflictUpdate(
             NotesCompanion.insert(
-              id: remote.recordId,
+              id: noteId,
               title: Value(snapshot.title),
               pinned: Value(snapshot.pinned),
               archived: Value(snapshot.archived),
-              labelsJson: Value(jsonEncode(snapshot.labels)),
+              labelIdsJson: Value(jsonEncode(snapshot.labelIds)),
               rank: Value(snapshot.rank),
               trashed: Value(snapshot.trashed),
               createdAt: snapshot.createdAt,
@@ -111,30 +142,13 @@ class SyncRepository {
             ),
           );
 
-      // Labels have no wire representation of their own, so a label reaches
-      // this device inside the notes carrying it. Registering them here is
-      // what keeps the drawer's list healing itself; only an empty label
-      // stays local to the device that made it.
-      for (final label in snapshot.labels) {
-        if (label.trim().isEmpty) continue;
-        await _db
-            .into(_db.labels)
-            .insert(
-              LabelsCompanion.insert(
-                name: label,
-                createdAt: snapshot.createdAt,
-              ),
-              mode: InsertMode.insertOrIgnore,
-            );
-      }
-
       final document = snapshot.document;
       if (document != null) {
         await _db
             .into(_db.documents)
             .insertOnConflictUpdate(
               DocumentsCompanion.insert(
-                noteId: remote.recordId,
+                noteId: noteId,
                 contentJson: jsonEncode(document),
                 updatedAt: snapshot.updatedAt,
               ),
@@ -143,13 +157,80 @@ class SyncRepository {
     });
   }
 
+  /// Applies the labels record, and adopts its id when this device does not
+  /// have one yet.
+  ///
+  /// Without the adoption a device that sees the label set before the
+  /// settings record explaining it would mint a second id for a set that
+  /// already has one, and the account would end up carrying two labels
+  /// records with no way to tell which is current.
+  Future<void> _applyLabels(
+    RemoteSnapshot remote,
+    LabelsSnapshot snapshot,
+  ) async {
+    if (await _settings.knownLabelsRecordId() == null) {
+      await _settings.adoptLabelsRecordId(remote.recordId);
+    }
+    await _labels.applyRemote(snapshot);
+  }
+
+  /// Applies the settings record, queueing the label set when the account has
+  /// moved it somewhere this device was not writing to.
+  ///
+  /// That queueing is the single exception to "applying never pushes". It
+  /// fires only when the ids actually differ, and after it the ids agree, so
+  /// it converges in one round instead of ping-ponging. Skipping it would
+  /// silently strand every label this device created under the id it lost.
+  Future<void> _applySettings(SettingsSnapshot snapshot) async {
+    final previous = await _settings.knownLabelsRecordId();
+    await _settings.applyRemote(snapshot);
+    if (previous != null && previous != snapshot.labelsRecordId) {
+      await _labels.scheduleFullPush();
+    }
+  }
+
+  /// Records a server-side version of a record that keeps only its newest.
+  Future<void> rememberVersion(String recordId, int seq) => _db
+      .into(_db.recordVersions)
+      .insertOnConflictUpdate(
+        RecordVersionsCompanion.insert(recordId: recordId, seq: seq),
+      );
+
+  /// Versions the server still holds that a newer one has replaced.
+  ///
+  /// The newest of each record is excluded, which is also what the server
+  /// enforces: `snapshots:purge` refuses to delete a record's highest `seq`.
+  Future<List<int>> supersededVersions() async {
+    final rows = await _db.select(_db.recordVersions).get();
+    final newest = <String, int>{};
+    for (final row in rows) {
+      final current = newest[row.recordId];
+      if (current == null || row.seq > current) newest[row.recordId] = row.seq;
+    }
+    return rows
+        .where((row) => row.seq != newest[row.recordId])
+        .map((row) => row.seq)
+        .toList(growable: false);
+  }
+
+  /// Forgets versions the server has confirmed are gone.
+  ///
+  /// Called only after a successful purge, so a purge that failed while
+  /// offline is simply retried on the next flush.
+  Future<void> forgetVersions(Iterable<int> seqs) async {
+    if (seqs.isEmpty) return;
+    await (_db.delete(_db.recordVersions)..where((t) => t.seq.isIn(seqs))).go();
+  }
+
   /// Notes trashed longer ago than [retention], which a client may now ask
   /// the server to purge.
   Future<List<String>> notesPastTrashRetention(Duration retention) async {
     final cutoff = DateTime.now().subtract(retention);
     final rows =
         await (_db.select(_db.notes)..where(
-              (t) => t.trashed.equals(true) & t.updatedAt.isSmallerThanValue(cutoff),
+              (t) =>
+                  t.trashed.equals(true) &
+                  t.updatedAt.isSmallerThanValue(cutoff),
             ))
             .get();
     return rows.map((row) => row.id).toList(growable: false);
@@ -165,9 +246,9 @@ class SyncRepository {
         _db.documents,
       )..where((t) => t.noteId.equals(noteId))).go();
       // Pending pushes for a note that no longer exists would resurrect it.
-      await (_db.delete(_db.noteSnapshots)
-            ..where((t) => t.noteId.equals(noteId) & t.synced.equals(false)))
-          .go();
+      await (_db.delete(
+        _db.recordSnapshots,
+      )..where((t) => t.recordId.equals(noteId) & t.synced.equals(false))).go();
     });
   }
 }
