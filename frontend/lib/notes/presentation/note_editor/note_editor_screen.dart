@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../data/document_repository.dart';
 import '../../data/note_repository.dart';
 import '../../domain/editor_session.dart';
+import 'note_editor_style.dart';
 import 'widgets/label_chip_input.dart';
 
 /// Hosts one [EditorSession] for the lifetime of this screen. The session
@@ -123,7 +124,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 Expanded(
                   child: AppFlowyEditor(
                     editorState: session.editorState,
-                    editorStyle: const EditorStyle.desktop(),
+                    editorStyle: noteEditorStyle(Theme.of(context)),
                   ),
                 ),
               ],
