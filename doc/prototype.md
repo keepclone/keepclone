@@ -60,7 +60,7 @@ Lives in [`backend/`](../backend/README.md): self-hosted Spring Boot +
 Kotlin + Postgres, email + password auth, `docker compose up`. Intended to
 run inside a private WireGuard network rather than exposed publicly. It
 satisfies the client's `SyncTransport` contract
-(`lib/domain/sync/sync_transport.dart`) — `push()` and `pull()` — which is
+(`lib/sync/domain/sync_transport.dart`) — `push()` and `pull()` — which is
 what `HttpSyncTransport` implements against it.
 
 The defining decision, explained in

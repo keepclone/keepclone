@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Decided:** 2026-07-31
 
-Plain `Navigator` plus a conditional in `presentation/app.dart`. Auth
+Plain `Navigator` plus a conditional in `app.dart`. Auth
 gating is a `ValueListenableBuilder` on `AuthService.session`, not a
 redirect.
 

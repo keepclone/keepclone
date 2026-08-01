@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Decided:** 2026-08-01
-- **Implementation:** [`frontend/lib/util/rank_between.dart`](../../frontend/lib/util/rank_between.dart)
+- **Implementation:** [`frontend/lib/core/util/rank_between.dart`](../../frontend/lib/core/util/rank_between.dart)
 
 Manual note order is a lexicographic rank string stored in the note's
 metadata, inside the payload. The server never learns the order.

@@ -1,10 +1,12 @@
 import 'package:drift/drift.dart';
 
-/// Materialized state for the Document domain (architecture.md).
+/// Materialized document content, one row per note, keyed by `Note.id`.
 ///
-/// One row per note. `contentJson` holds the full AppFlowy `Document.toJson()`
-/// output; it is overwritten on every local transaction so it is never stale,
-/// independent of how the `document_changes` change log is queued/coalesced.
+/// This is the Document half of the note: `contentJson` holds the full
+/// AppFlowy `Document.toJson()` output, and there is no domain class over it
+/// because AppFlowy's own `Document` is the model. It is overwritten on every
+/// local transaction so it is never stale, independent of how `SnapshotQueue`
+/// debounces what gets synced.
 @DataClassName('DocumentRow')
 class Documents extends Table {
   TextColumn get noteId => text()();

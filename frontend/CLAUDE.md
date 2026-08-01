@@ -35,8 +35,15 @@ it with `fvm flutter pub add <name>` (`dev:<name>` for a dev dependency)
 rather than hand-editing `pubspec.yaml`.
 
 ## Project Structure
-* **Standard Structure:** Assumes a standard Flutter project structure with
-  `lib/main.dart` as the primary application entry point.
+* **Feature-first, flat**, mirroring the backend's package-by-feature
+  layout: `notes/`, `auth/`, `sync/`, each with `data/ domain/
+  presentation/` inside. Shared plumbing is in `core/`; `database/` holds
+  `AppDatabase` and the migrations. See `doc/architecture.md`.
+* **A table definition belongs to its feature**, not to a schema folder --
+  `notes/data/notes_table.dart`, not `database/tables/`. `AppDatabase` is a
+  composition root and may import all of them.
+* **Standard Structure:** `lib/main.dart` is the entry point; `lib/app.dart`
+  is the composition root.
 * **Generated Files:** Files are always generated into the folder `lib/_gen`.
   The folders structure mirrors the projects source code structure to find
   the generated files for `freezed`, etc. Note that for `@freezed` classes
@@ -57,7 +64,7 @@ rather than hand-editing `pubspec.yaml`.
   complex UIs from smaller, reusable widgets.
 * **Navigation:** This app has **no router today** and deliberately so: it is
   a notes list, an editor, and a sign-in gate, wired with plain `Navigator`
-  and a conditional widget in `presentation/app.dart`. Introduce `go_router`
+  and a conditional widget in `app.dart`. Introduce `go_router`
   when a real navigation need appears (deep links, web URLs, nested routes)
   — not for a third screen.
 
@@ -199,7 +206,7 @@ linter:
 
 Not used yet — see the navigation note under "Flutter style guide". Auth
 gating is currently a `ValueListenableBuilder` on `AuthService.session` in
-`presentation/app.dart`, not a redirect.
+`app.dart`, not a redirect.
 
 **If** a router becomes warranted, use `go_router` with typed routes via
 `go_router_builder`, and move the auth gate into its `redirect` so an
@@ -282,7 +289,7 @@ the root `CLAUDE.md`. Dart specifics:
   `DocumentRepository.dispose()`, which exists because a debounce timer
   firing after `close()` crashes the test.
 * **Widget tests** tear down through `tearDownHarness` in
-  `test/presentation/test_harness.dart`; read the comment there before
+  `test/support/test_harness.dart`; read the comment there before
   changing it, as the ordering is load-bearing.
 * **Fakes go in the test file** that uses them, as small classes
   implementing the real interface. No `mockito`/`mocktail`.

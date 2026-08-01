@@ -22,14 +22,32 @@ roadmap and what's still missing.
 
 ```
 lib/
-  core/           cross-cutting utilities (logging)
-  data/           Drift database + repositories -- the only code that touches SQL
-  domain/         Note/Document business logic, EditorSession, sync engine
-  presentation/   screens, widgets, cubits
+  main.dart       entry point
+  app.dart        composition root: wiring, the auth gate
+  core/           shared plumbing: logging, http, theme, util, key_value
+  database/       AppDatabase and the migration history
+  notes/          data/ domain/ presentation/
+  auth/           data/ domain/ presentation/
+  sync/           data/ domain/          (no UI: this one is infrastructure)
 ```
 
-Dependencies point inward: `presentation -> domain -> data`. Nothing in
-`data/` or `domain/` imports Flutter widgets.
+**Feature-first, matching the backend's package-by-feature layout.** Within a
+module, dependencies point inward: `presentation -> domain -> data`, and
+nothing in `data/` or `domain/` imports Flutter widgets.
+
+**A table definition lives with the domain that owns it**, not in a schema
+folder: `notes/data/notes_table.dart`, `sync/data/note_snapshots_table.dart`.
+You navigate by feature, so the schema for a feature should be where you are
+already looking — `Documents` sitting three folders from `Note` was a real
+obstacle, not a hypothetical one.
+
+`database/app_database.dart` is the exception and is a composition root, like
+`main.dart`: it imports every table because the schema genuinely is one
+artifact, with one `schemaVersion` and one ordered `MigrationStrategy`. Note
+that Drift routes all runtime access through the generated `AppDatabase`
+(`_db.notes`, `NotesCompanion`), so repositories import *it* rather than the
+table files -- moving a table changes where you read the schema, not who
+depends on it.
 
 ## Two domains, one document editor — locally only
 

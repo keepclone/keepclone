@@ -3,9 +3,17 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 part '../../_gen/notes/domain/note.freezed.dart';
 part '../../_gen/notes/domain/note.g.dart';
 
-/// Note-domain application state (architecture.md's "Note Domain"):
-/// everything about a note except its editable document content, which
-/// lives separately in the Document domain.
+/// Note-domain application state: everything about a note except its
+/// editable document content.
+///
+/// That content has no domain model of its own -- it is AppFlowy's
+/// `Document`, stored verbatim as JSON in the `Documents` table
+/// (`documents_table.dart`, next to this file) and loaded through
+/// `DocumentRepository`. The two are joined by [id].
+///
+/// Locally the split is real; on the wire it is not. A note syncs as one
+/// snapshot carrying both halves -- see
+/// `doc/adr/0011-one-snapshot-per-note.md`.
 @freezed
 abstract class Note with _$Note {
   const factory Note({
