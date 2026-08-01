@@ -34,8 +34,8 @@ class SyncApiClient {
   }
 
   /// Drops a note and every version of it, server-side and atomically.
-  Future<void> purgeNote(String noteId) async {
-    await _api.delete('/sync/notes/$noteId', token: await _requireToken());
+  Future<void> purgeRecord(String recordId) async {
+    await _api.delete('/sync/records/$recordId', token: await _requireToken());
   }
 
   Future<String> _requireToken() async {

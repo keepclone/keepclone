@@ -7,7 +7,7 @@ in two devices -> push a whole-note snapshot from one -> pull it from the
 other -> confirm the push ack reports a contiguous sequence range, which is
 what lets a client skip its own writes -> confirm a cursor only returns what
 is new -> confirm a replayed push is idempotent and consumes no sequence ->
-purge a note and confirm the tombstone reaches the sibling -> purge an old
+purge a record and confirm the tombstone reaches the sibling -> fetch a record by id -> purge an old
 version and confirm the newest is refused -> confirm a second account sees
 none of it and that unauthenticated calls are rejected.
 
@@ -91,13 +91,13 @@ class Checks:
         print(f"  [{'PASS' if ok else 'FAIL'}] {label}{suffix}")
 
 
-def push_payload(note_id: str, change_id: str, content: str) -> dict:
+def push_payload(record_id: str, change_id: str, content: str) -> dict:
     """One whole-note snapshot, shaped like the client sends it."""
     return {
         "snapshots": [
             {
                 "client_change_id": change_id,
-                "note_id": note_id,
+                "record_id": record_id,
                 "content_json": content,
             }
         ]
@@ -135,10 +135,10 @@ def run(api: Api) -> Checks:
     check("both logins report one account", a["account_id"] == b["account_id"] == account_id)
 
     print("2. push, then pull from the other device")
-    note_id = str(uuid.uuid4())
+    record_id = str(uuid.uuid4())
     content = json.dumps({"v": "eins"})
     change_one = str(uuid.uuid4())
-    status, ack = api.post("/sync/push", push_payload(note_id, change_one, content), token_a)
+    status, ack = api.post("/sync/push", push_payload(record_id, change_one, content), token_a)
     check("push is accepted", status == 200, f"status={status}")
     seq_one = ack["seq_by_client_change_id"].get(change_one, 0)
     check("the ack carries a sequence for the pushed snapshot", seq_one > 0, json.dumps(ack))
@@ -154,7 +154,7 @@ def run(api: Api) -> Checks:
     check("device B receives device A's snapshot", len(snapshots) == 1, f"got {len(snapshots)}")
     check(
         "the note id survives the round trip",
-        bool(snapshots) and snapshots[0]["note_id"] == note_id,
+        bool(snapshots) and snapshots[0]["record_id"] == record_id,
     )
     check(
         "content comes back byte for byte",
@@ -183,13 +183,13 @@ def run(api: Api) -> Checks:
     status, again = api.post("/sync/pull", {"cursor": {"value": cursor_b}}, token_b)
     check(
         "re-pulling at the cursor returns only what is new",
-        [s["note_id"] for s in again["snapshots"]] == [third_note],
-        json.dumps([s["note_id"] for s in again["snapshots"]]),
+        [s["record_id"] for s in again["snapshots"]] == [third_note],
+        json.dumps([s["record_id"] for s in again["snapshots"]]),
     )
     cursor_b = again["next_cursor"]["value"]
 
     print("4. idempotency")
-    status, replayed = api.post("/sync/push", push_payload(note_id, change_one, content), token_a)
+    status, replayed = api.post("/sync/push", push_payload(record_id, change_one, content), token_a)
     check(
         "a replayed push returns the same sequence",
         replayed["seq_by_client_change_id"].get(change_one) == seq_one,
@@ -211,7 +211,7 @@ def run(api: Api) -> Checks:
     )
 
     print("5. deletion")
-    status, purged = api.request("DELETE", f"/sync/notes/{note_id}", None, token_a)
+    status, purged = api.request("DELETE", f"/sync/records/{record_id}", None, token_a)
     check("purging a note is accepted", status == 200, f"status={status}")
     check(
         "it reports the versions it removed",
@@ -225,19 +225,30 @@ def run(api: Api) -> Checks:
     check(
         "the tombstone names the note and carries no content",
         bool(tombstones)
-        and tombstones[0]["note_id"] == note_id
+        and tombstones[0]["record_id"] == record_id
         and "content_json" not in tombstones[0],
         json.dumps(tombstones),
     )
 
-    status, again_purged = api.request("DELETE", f"/sync/notes/{note_id}", None, token_a)
+    status, again_purged = api.request("DELETE", f"/sync/records/{record_id}", None, token_a)
     check(
         "purging twice announces nothing further",
         again_purged["purged_count"] == 0,
         json.dumps(again_purged),
     )
 
-    print("6. history cleanup")
+    print("6. fetch by id")
+    status, fetched = api.post(
+        "/sync/records:fetch", {"record_ids": [third_note]}, token_b
+    )
+    check("a record can be fetched by id", status == 200, f"status={status}")
+    check(
+        "fetch returns just that record",
+        [s["record_id"] for s in fetched["snapshots"]] == [third_note],
+        json.dumps(fetched),
+    )
+
+    print("7. history cleanup")
     kept_note = str(uuid.uuid4())
     _, v1 = api.post("/sync/push", push_payload(kept_note, str(uuid.uuid4()), "{}"), token_a)
     _, v2 = api.post("/sync/push", push_payload(kept_note, str(uuid.uuid4()), "{}"), token_a)
@@ -253,7 +264,7 @@ def run(api: Api) -> Checks:
         json.dumps(refused),
     )
 
-    print("7. isolation and authentication")
+    print("8. isolation and authentication")
     other_email = f"smoke-other-{stamp}@example.test"
     api.post("/auth/register", {"email": other_email, "password": password})
     _, x = api.post(

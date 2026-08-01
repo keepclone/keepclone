@@ -12,7 +12,7 @@ part '../../../_gen/sync/data/dto/sync_dtos.g.dart';
 class SnapshotDto {
   const SnapshotDto({
     required this.clientChangeId,
-    required this.noteId,
+    required this.recordId,
     required this.contentJson,
   });
 
@@ -20,7 +20,7 @@ class SnapshotDto {
       _$SnapshotDtoFromJson(json);
 
   final String clientChangeId;
-  final String noteId;
+  final String recordId;
   final String contentJson;
 
   Map<String, dynamic> toJson() => _$SnapshotDtoToJson(this);
@@ -94,7 +94,7 @@ class PullRequestDto {
 class RemoteSnapshotDto {
   const RemoteSnapshotDto({
     required this.seq,
-    required this.noteId,
+    required this.recordId,
     required this.deleted,
     this.contentJson,
   });
@@ -103,7 +103,7 @@ class RemoteSnapshotDto {
       _$RemoteSnapshotDtoFromJson(json);
 
   final int seq;
-  final String noteId;
+  final String recordId;
   final String? contentJson;
   final bool deleted;
 

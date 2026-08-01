@@ -27,7 +27,7 @@ class MockSyncTransport implements SyncTransport {
 
     for (final snapshot in snapshots) {
       _logger.info(
-        'push snapshot: note=${snapshot.noteId} '
+        'push snapshot: note=${snapshot.recordId} '
         'bytes=${snapshot.contentJson.length}',
       );
       final seq = ++_nextSeq;
@@ -55,7 +55,7 @@ class MockSyncTransport implements SyncTransport {
   }
 
   @override
-  Future<void> purgeNote(String noteId) async {
-    _logger.info('purge note $noteId');
+  Future<void> purgeRecord(String recordId) async {
+    _logger.info('purge note $recordId');
   }
 }

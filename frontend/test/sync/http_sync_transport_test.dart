@@ -54,7 +54,7 @@ HttpSyncTransport _transportFor(_FakeServer server, {String? token = 'tkn'}) {
 const _snapshot = SnapshotRecord(
   localId: 1,
   clientChangeId: '11111111-1111-4111-8111-111111111111',
-  noteId: 'note-1',
+  recordId: 'note-1',
   contentJson: '{"title":"hi"}',
 );
 
@@ -79,7 +79,7 @@ void main() {
 
       final sent = server.sentSnapshot();
       check(sent['client_change_id']).equals(_snapshot.clientChangeId);
-      check(sent['note_id']).equals('note-1');
+      check(sent['record_id']).equals('note-1');
       check(ack.seqByClientChangeId[_snapshot.clientChangeId]).equals(7);
       check(ack.firstSeq).equals(7);
       check(ack.lastSeq).equals(7);
@@ -96,7 +96,7 @@ void main() {
       // re-establish the metadata the log was stripped of.
       check(server.sentSnapshot().keys.toSet()).deepEquals({
         'client_change_id',
-        'note_id',
+        'record_id',
         'content_json',
       });
     });
@@ -174,7 +174,7 @@ void main() {
           'snapshots': [
             {
               'seq': 4,
-              'note_id': 'note-9',
+              'record_id': 'note-9',
               'deleted': false,
               'content_json': jsonEncode(_envelope('{"title":"remote"}')),
             },
@@ -189,7 +189,7 @@ void main() {
 
       check(result.snapshots).single
         ..has((s) => s.seq, 'seq').equals(4)
-        ..has((s) => s.noteId, 'noteId').equals('note-9')
+        ..has((s) => s.recordId, 'recordId').equals('note-9')
         ..has((s) => s.contentJson, 'contentJson').equals('{"title":"remote"}');
       check(result.nextCursor.value).equals('42');
       check((server.bodyOf('/sync/pull')['cursor']! as Map)['value']).equals(
@@ -203,7 +203,7 @@ void main() {
       final server = _FakeServer({
         '/sync/pull': {
           'snapshots': [
-            {'seq': 9, 'note_id': 'note-1', 'deleted': true},
+            {'seq': 9, 'record_id': 'note-1', 'deleted': true},
           ],
           'next_cursor': {'value': '9'},
         },
@@ -223,7 +223,7 @@ void main() {
           'snapshots': [
             {
               'seq': 1,
-              'note_id': 'encrypted-note',
+              'record_id': 'encrypted-note',
               'deleted': false,
               'content_json': jsonEncode({
                 'v': 1,
@@ -233,7 +233,7 @@ void main() {
             },
             {
               'seq': 2,
-              'note_id': 'readable-note',
+              'record_id': 'readable-note',
               'deleted': false,
               'content_json': jsonEncode(_envelope('plain')),
             },
@@ -245,7 +245,7 @@ void main() {
       final result = await _transportFor(server).pull(const SyncCursor());
 
       check(result.snapshots).single
-          .has((s) => s.noteId, 'noteId')
+          .has((s) => s.recordId, 'recordId')
           .equals('readable-note');
     });
 
@@ -264,13 +264,13 @@ void main() {
     });
   });
 
-  group('purgeNote', () {
+  group('purgeRecord', () {
     test('issues an authenticated DELETE for the note', () async {
-      final server = _FakeServer({'/sync/notes/note-1': <String, Object?>{}});
+      final server = _FakeServer({'/sync/records/note-1': <String, Object?>{}});
 
-      await _transportFor(server).purgeNote('note-1');
+      await _transportFor(server).purgeRecord('note-1');
 
-      final request = server.requestFor('/sync/notes/note-1');
+      final request = server.requestFor('/sync/records/note-1');
       check(request.method).equals('DELETE');
       check(request.headers['Authorization']).equals('Bearer tkn');
     });

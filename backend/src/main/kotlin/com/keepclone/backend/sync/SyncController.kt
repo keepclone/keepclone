@@ -1,6 +1,7 @@
 package com.keepclone.backend.sync
 
 import com.keepclone.backend.config.AuthenticatedDevice
+import com.keepclone.backend.sync.dto.FetchRecordsRequest
 import com.keepclone.backend.sync.dto.PullRequest
 import com.keepclone.backend.sync.dto.PullResponse
 import com.keepclone.backend.sync.dto.PurgeResponse
@@ -46,11 +47,21 @@ class SyncController(private val syncService: SyncService) {
      * Deliberately server-side and atomic: the client decides *when*, but a
      * client crash partway through must not leave the note half-deleted.
      */
-    @DeleteMapping("/notes/{noteId}")
-    fun purgeNote(
+    @DeleteMapping("/records/{recordId}")
+    fun purgeRecord(
         @AuthenticationPrincipal caller: AuthenticatedDevice,
-        @PathVariable noteId: String,
-    ): PurgeResponse = syncService.purgeNote(caller, noteId)
+        @PathVariable recordId: String,
+    ): PurgeResponse = syncService.purgeRecord(caller, recordId)
+
+    /**
+     * Fetches named records directly, so bootstrap can render before it has
+     * decrypted the whole account.
+     */
+    @PostMapping("/records:fetch")
+    fun fetchRecords(
+        @AuthenticationPrincipal caller: AuthenticatedDevice,
+        @Valid @RequestBody request: FetchRecordsRequest,
+    ): PullResponse = syncService.fetchRecords(caller, request)
 
     @PostMapping("/snapshots:purge")
     fun purgeSnapshots(

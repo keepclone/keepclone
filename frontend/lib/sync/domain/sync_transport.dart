@@ -7,13 +7,13 @@ class SnapshotRecord {
   const SnapshotRecord({
     required this.localId,
     required this.clientChangeId,
-    required this.noteId,
+    required this.recordId,
     required this.contentJson,
   });
 
   final int localId;
   final String clientChangeId;
-  final String noteId;
+  final String recordId;
   final String contentJson;
 }
 
@@ -51,13 +51,13 @@ class SyncCursor {
 class RemoteSnapshot {
   const RemoteSnapshot({
     required this.seq,
-    required this.noteId,
+    required this.recordId,
     required this.deleted,
     this.contentJson,
   });
 
   final int seq;
-  final String noteId;
+  final String recordId;
   final String? contentJson;
   final bool deleted;
 }
@@ -85,5 +85,5 @@ abstract class SyncTransport {
   /// Called only once a client has observed the trash period elapse. Nothing
   /// depends on it succeeding: devices converge on the note being trashed
   /// through ordinary snapshots, and this only reclaims storage.
-  Future<void> purgeNote(String noteId);
+  Future<void> purgeRecord(String recordId);
 }

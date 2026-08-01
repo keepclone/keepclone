@@ -42,18 +42,23 @@ create table devices (
     constraint uq_devices_account_device unique (account_id, device_id)
 );
 
--- The change log: one row per note version, carrying metadata and document
--- content together in a single opaque envelope.
+-- The change log: one row per record version.
+--
+-- A *record* is whatever a client puts in it -- a note carrying its metadata
+-- and document content, the account's whole label set, its settings. The
+-- kind lives inside the encrypted payload, so nothing here can tell them
+-- apart, and nothing here should ever be written as though it could
+-- (doc/adr/0018-records-on-the-wire.md).
 --
 -- Note what is absent. No device id -- suppressing its own echo is the
 -- client's job, and idempotency is keyed on a client-generated UUID that
 -- needs no device qualifier. No timestamp -- ordering comes from seq, and a
 -- per-write time is a precise activity timeline that buys the design
--- nothing. No change type -- there is only one kind of change.
+-- nothing. No kind discriminator -- that is the whole point.
 create table snapshots (
     seq              bigint      not null,
     account_id       uuid        not null references accounts (id) on delete cascade,
-    note_id          varchar(64) not null,
+    record_id        varchar(64) not null,
     -- Never parsed, validated, indexed or logged. Null only on a tombstone.
     content_json     text,
     deleted          boolean     not null default false,
@@ -67,6 +72,6 @@ create table snapshots (
         check (deleted = (content_json is null))
 );
 
--- Covers both the keyset scan in pull and the group-by-note grouping used to
--- find each note's head.
-create index idx_snapshots_account_note on snapshots (account_id, note_id, seq);
+-- Covers the keyset scan in pull, the group-by used to find each record's
+-- head, and fetch-by-id at bootstrap.
+create index idx_snapshots_account_record on snapshots (account_id, record_id, seq);

@@ -47,30 +47,30 @@ class SyncApiTest(
     }
 
     private fun pushBody(
-        noteId: String,
+        recordId: String,
         clientChangeId: UUID = UUID.randomUUID(),
         contentJson: String = """{\"document\":\"v1\"}""",
     ) = """
         {
           "snapshots": [
-            {"client_change_id": "$clientChangeId", "note_id": "$noteId",
+            {"client_change_id": "$clientChangeId", "record_id": "$recordId",
              "content_json": "$contentJson"}
           ]
         }
     """.trimIndent()
 
-    private fun push(token: String, noteId: String, contentJson: String) =
-        api.readJson(api.push(token, pushBody(noteId, contentJson = contentJson)))
+    private fun push(token: String, recordId: String, contentJson: String) =
+        api.readJson(api.push(token, pushBody(recordId, contentJson = contentJson)))
 
     private fun pulledSnapshots(token: String, cursor: String? = null) =
         api.readJson(api.pull(token, cursor))["snapshots"]
 
     @Test
     fun `push reports the sequence range it occupied`() {
-        val noteId = UUID.randomUUID().toString()
+        val recordId = UUID.randomUUID().toString()
         val clientChangeId = UUID.randomUUID()
 
-        val result = api.push(deviceA, pushBody(noteId, clientChangeId))
+        val result = api.push(deviceA, pushBody(recordId, clientChangeId))
 
         assertThat(result.response.status).isEqualTo(HttpStatus.OK.value())
         val body = api.readJson(result)
@@ -82,13 +82,13 @@ class SyncApiTest(
 
     @Test
     fun `another device pulls what was pushed`() {
-        val noteId = UUID.randomUUID().toString()
-        api.push(deviceA, pushBody(noteId))
+        val recordId = UUID.randomUUID().toString()
+        api.push(deviceA, pushBody(recordId))
 
         val snapshots = pulledSnapshots(deviceB)
 
         assertThat(snapshots).hasSize(1)
-        assertThat(snapshots[0]["note_id"].asString()).isEqualTo(noteId)
+        assertThat(snapshots[0]["record_id"].asString()).isEqualTo(recordId)
         assertThat(snapshots[0]["content_json"].asString()).isEqualTo("""{"document":"v1"}""")
         assertThat(snapshots[0]["deleted"].asBoolean()).isFalse()
     }
@@ -98,9 +98,9 @@ class SyncApiTest(
         // The log records no device, so the server cannot filter them out.
         // Suppressing the echo is the client's job, using the sequences the
         // ack handed back.
-        val noteId = UUID.randomUUID().toString()
+        val recordId = UUID.randomUUID().toString()
         val clientChangeId = UUID.randomUUID()
-        val ack = api.readJson(api.push(deviceA, pushBody(noteId, clientChangeId)))
+        val ack = api.readJson(api.push(deviceA, pushBody(recordId, clientChangeId)))
 
         val snapshots = pulledSnapshots(deviceA)
 
@@ -150,7 +150,7 @@ class SyncApiTest(
         val snapshots = pulledSnapshots(deviceB, cursor)
 
         assertThat(snapshots).hasSize(1)
-        assertThat(snapshots[0]["note_id"].asString()).isEqualTo(secondNoteId)
+        assertThat(snapshots[0]["record_id"].asString()).isEqualTo(secondNoteId)
     }
 
     @Test
@@ -201,9 +201,9 @@ class SyncApiTest(
 
     @Test
     fun `later snapshots for one note are delivered in order`() {
-        val noteId = UUID.randomUUID().toString()
-        push(deviceA, noteId, """{\"v\":\"1\"}""")
-        push(deviceA, noteId, """{\"v\":\"2\"}""")
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, """{\"v\":\"1\"}""")
+        push(deviceA, recordId, """{\"v\":\"2\"}""")
 
         val snapshots = pulledSnapshots(deviceB)
 
@@ -216,17 +216,17 @@ class SyncApiTest(
 
     @Test
     fun `purging a note removes its versions and announces a tombstone`() {
-        val noteId = UUID.randomUUID().toString()
-        push(deviceA, noteId, """{\"v\":\"1\"}""")
-        push(deviceA, noteId, """{\"v\":\"2\"}""")
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, """{\"v\":\"1\"}""")
+        push(deviceA, recordId, """{\"v\":\"2\"}""")
 
-        val purge = api.readJson(api.purgeNote(deviceA, noteId))
+        val purge = api.readJson(api.purgeRecord(deviceA, recordId))
 
         assertThat(purge["purged_count"].asInt()).isEqualTo(2)
         val snapshots = pulledSnapshots(deviceB)
         assertThat(snapshots).hasSize(1)
         assertThat(snapshots[0]["deleted"].asBoolean()).isTrue()
-        assertThat(snapshots[0]["note_id"].asString()).isEqualTo(noteId)
+        assertThat(snapshots[0]["record_id"].asString()).isEqualTo(recordId)
         // A tombstone has no content, and null fields are omitted, so the
         // client must branch on `deleted` rather than on the key existing.
         assertThat(snapshots[0].has("content_json")).isFalse()
@@ -234,11 +234,11 @@ class SyncApiTest(
 
     @Test
     fun `purging is idempotent`() {
-        val noteId = UUID.randomUUID().toString()
-        push(deviceA, noteId, """{\"v\":\"1\"}""")
-        api.purgeNote(deviceA, noteId)
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, """{\"v\":\"1\"}""")
+        api.purgeRecord(deviceA, recordId)
 
-        val second = api.readJson(api.purgeNote(deviceA, noteId))
+        val second = api.readJson(api.purgeRecord(deviceA, recordId))
 
         // The tombstone from the first purge must not be re-purged into a
         // second tombstone, or every retry would add a row.
@@ -248,11 +248,11 @@ class SyncApiTest(
 
     @Test
     fun `purging another account's note deletes nothing`() {
-        val noteId = UUID.randomUUID().toString()
-        push(deviceA, noteId, """{\"v\":\"1\"}""")
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, """{\"v\":\"1\"}""")
         val stranger = newAccountDevice()
 
-        val result = api.readJson(api.purgeNote(stranger, noteId))
+        val result = api.readJson(api.purgeRecord(stranger, recordId))
 
         assertThat(result["purged_count"].asInt()).isEqualTo(0)
         assertThat(pulledSnapshots(deviceB)).hasSize(1)
@@ -260,9 +260,9 @@ class SyncApiTest(
 
     @Test
     fun `sequences are not reused after a purge`() {
-        val noteId = UUID.randomUUID().toString()
-        push(deviceA, noteId, """{\"v\":\"1\"}""")
-        api.purgeNote(deviceA, noteId)
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, """{\"v\":\"1\"}""")
+        api.purgeRecord(deviceA, recordId)
         val highest = api.readJson(api.pull(deviceB))["next_cursor"]["value"].asString().toLong()
 
         val ack = api.readJson(api.push(deviceA, pushBody(UUID.randomUUID().toString())))
@@ -274,9 +274,9 @@ class SyncApiTest(
 
     @Test
     fun `purging snapshots drops the versions it was given`() {
-        val noteId = UUID.randomUUID().toString()
-        val first = push(deviceA, noteId, """{\"v\":\"1\"}""")["first_seq"].asLong()
-        push(deviceA, noteId, """{\"v\":\"2\"}""")
+        val recordId = UUID.randomUUID().toString()
+        val first = push(deviceA, recordId, """{\"v\":\"1\"}""")["first_seq"].asLong()
+        push(deviceA, recordId, """{\"v\":\"2\"}""")
 
         val result = api.readJson(api.purgeSnapshots(deviceA, listOf(first)))
 
@@ -288,9 +288,9 @@ class SyncApiTest(
 
     @Test
     fun `purging snapshots refuses to drop a note's newest version`() {
-        val noteId = UUID.randomUUID().toString()
-        val first = push(deviceA, noteId, """{\"v\":\"1\"}""")["first_seq"].asLong()
-        val latest = push(deviceA, noteId, """{\"v\":\"2\"}""")["first_seq"].asLong()
+        val recordId = UUID.randomUUID().toString()
+        val first = push(deviceA, recordId, """{\"v\":\"1\"}""")["first_seq"].asLong()
+        val latest = push(deviceA, recordId, """{\"v\":\"2\"}""")["first_seq"].asLong()
 
         val result = api.readJson(api.purgeSnapshots(deviceA, listOf(first, latest)))
 
@@ -304,15 +304,52 @@ class SyncApiTest(
 
     @Test
     fun `purging snapshots cannot reach another account`() {
-        val noteId = UUID.randomUUID().toString()
-        val first = push(deviceA, noteId, """{\"v\":\"1\"}""")["first_seq"].asLong()
-        push(deviceA, noteId, """{\"v\":\"2\"}""")
+        val recordId = UUID.randomUUID().toString()
+        val first = push(deviceA, recordId, """{\"v\":\"1\"}""")["first_seq"].asLong()
+        push(deviceA, recordId, """{\"v\":\"2\"}""")
         val stranger = newAccountDevice()
 
         val result = api.readJson(api.purgeSnapshots(stranger, listOf(first)))
 
         assertThat(result["purged_count"].asInt()).isEqualTo(0)
         assertThat(pulledSnapshots(deviceB)).hasSize(2)
+    }
+
+    @Test
+    fun `records can be fetched by id without a cursor scan`() {
+        // Bootstrap needs this: a fresh device derives its settings record id
+        // and fetches it directly rather than decrypting the whole account.
+        val wanted = UUID.randomUUID().toString()
+        push(deviceA, wanted, "{}")
+        push(deviceA, UUID.randomUUID().toString(), "{}")
+
+        val result = api.readJson(api.fetchRecords(deviceB, listOf(wanted)))
+
+        assertThat(result["snapshots"]).hasSize(1)
+        assertThat(result["snapshots"][0]["record_id"].asString()).isEqualTo(wanted)
+    }
+
+    @Test
+    fun `fetching by id returns only the newest version`() {
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, "one")
+        push(deviceA, recordId, "two")
+
+        val result = api.readJson(api.fetchRecords(deviceB, listOf(recordId)))
+
+        assertThat(result["snapshots"]).hasSize(1)
+        assertThat(result["snapshots"][0]["content_json"].asString()).isEqualTo("two")
+    }
+
+    @Test
+    fun `fetching by id cannot reach another account`() {
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, "{}")
+        val stranger = newAccountDevice()
+
+        val result = api.readJson(api.fetchRecords(stranger, listOf(recordId)))
+
+        assertThat(result["snapshots"]).isEmpty()
     }
 
     @Test

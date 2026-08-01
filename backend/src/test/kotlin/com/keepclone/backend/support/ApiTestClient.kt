@@ -41,10 +41,13 @@ class ApiTestClient(
     fun pull(token: String, cursor: String? = null): MvcResult =
         postJson("/sync/pull", mapOf("cursor" to mapOf("value" to cursor)), token)
 
-    fun purgeNote(token: String, noteId: String): MvcResult =
-        mockMvc.delete("/sync/notes/{noteId}", noteId) {
+    fun purgeRecord(token: String, recordId: String): MvcResult =
+        mockMvc.delete("/sync/records/{recordId}", recordId) {
             header("Authorization", "Bearer $token")
         }.andReturn()
+
+    fun fetchRecords(token: String, recordIds: List<String>): MvcResult =
+        postJson("/sync/records:fetch", mapOf("record_ids" to recordIds), token)
 
     fun purgeSnapshots(token: String, seqs: List<Long>): MvcResult =
         postJson("/sync/snapshots:purge", mapOf("seqs" to seqs), token)

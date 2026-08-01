@@ -139,6 +139,11 @@ through an alias for merged labels, to a marker for purged ones — so every
 label comparison goes through `LabelRepository.resolve()`. Skipping it does
 not crash; it silently mismatches, which is worse.
 
+There is one schema version. Earlier upgrade steps described shapes no
+installation ever shipped, so with no production data to preserve they were
+folded into the initial schema — matching the backend, which carries a single
+`V1__init.sql` for the same reason.
+
 Queue rows are never deleted, only marked `synced`. It's a durable log, not
 a transient outbox.
 

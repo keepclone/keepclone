@@ -18,7 +18,7 @@ import java.util.UUID
  */
 data class SnapshotDto(
     val clientChangeId: UUID,
-    @field:NotBlank @field:Size(max = 64) val noteId: String,
+    @field:NotBlank @field:Size(max = 64) val recordId: String,
     @field:NotBlank val contentJson: String,
 )
 
@@ -64,7 +64,7 @@ data class PullRequest(
  */
 data class RemoteSnapshotDto(
     val seq: Long,
-    val noteId: String,
+    val recordId: String,
     val contentJson: String?,
     val deleted: Boolean,
 )
@@ -85,4 +85,14 @@ data class PurgeSnapshotsRequest(
 
 data class PurgeResponse(
     val purgedCount: Int,
+)
+
+/**
+ * Records to fetch by id, bypassing the cursor.
+ *
+ * The ids are opaque to the server. A client derives or remembers them; that
+ * they mean "settings" or "labels" is knowledge this side does not have.
+ */
+data class FetchRecordsRequest(
+    @field:NotEmpty val recordIds: List<String> = emptyList(),
 )

@@ -59,14 +59,14 @@ class TombstoneCollectionTest(
         devices.findAll().first { it.deviceId == deviceId }
 
     private fun purgedNote(): String {
-        val noteId = UUID.randomUUID().toString()
+        val recordId = UUID.randomUUID().toString()
         api.push(
             deviceA,
             """{"snapshots":[{"client_change_id":"${UUID.randomUUID()}",
-               "note_id":"$noteId","content_json":"{}"}]}""",
+               "record_id":"$recordId","content_json":"{}"}]}""",
         )
-        api.purgeNote(deviceA, noteId)
-        return noteId
+        api.purgeRecord(deviceA, recordId)
+        return recordId
     }
 
     private fun tombstonesVisibleTo(token: String): Int =

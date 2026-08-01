@@ -215,7 +215,7 @@ void main() {
     // to filter on -- so device A's protection is its cursor, not the
     // server's. A second flush must not resurrect or duplicate anything.
     final ownView = await deviceA.pull();
-    check(ownView.snapshots.where((s) => s.noteId == note.id)).isNotEmpty();
+    check(ownView.snapshots.where((s) => s.recordId == note.id)).isNotEmpty();
     await deviceA.flush();
     check(await deviceA.sync.pendingChangeCount()).equals(0);
   });

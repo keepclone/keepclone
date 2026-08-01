@@ -30,7 +30,7 @@ class HttpSyncTransport implements SyncTransport {
           for (final snapshot in snapshots)
             SnapshotDto(
               clientChangeId: snapshot.clientChangeId,
-              noteId: snapshot.noteId,
+              recordId: snapshot.recordId,
               contentJson: _codec.encode(snapshot.contentJson),
             ),
         ],
@@ -60,7 +60,7 @@ class HttpSyncTransport implements SyncTransport {
         snapshots.add(
           RemoteSnapshot(
             seq: snapshot.seq,
-            noteId: snapshot.noteId,
+            recordId: snapshot.recordId,
             deleted: true,
           ),
         );
@@ -71,7 +71,7 @@ class HttpSyncTransport implements SyncTransport {
         snapshots.add(
           RemoteSnapshot(
             seq: snapshot.seq,
-            noteId: snapshot.noteId,
+            recordId: snapshot.recordId,
             deleted: false,
             contentJson: _codec.decode(snapshot.contentJson ?? ''),
           ),
@@ -81,7 +81,7 @@ class HttpSyncTransport implements SyncTransport {
         // enabled) must not stall the whole sync loop. The cursor still
         // advances past it, so this is skipped rather than retried forever.
         _logger.warning(
-          'skipping unreadable snapshot for note ${snapshot.noteId}: '
+          'skipping unreadable snapshot for note ${snapshot.recordId}: '
           '${error.message}',
         );
       }
@@ -98,8 +98,8 @@ class HttpSyncTransport implements SyncTransport {
   }
 
   @override
-  Future<void> purgeNote(String noteId) async {
-    await _apiClient.purgeNote(noteId);
-    _logger.info('purged note $noteId');
+  Future<void> purgeRecord(String recordId) async {
+    await _apiClient.purgeRecord(recordId);
+    _logger.info('purged note $recordId');
   }
 }

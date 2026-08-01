@@ -63,7 +63,7 @@ class SyncEngine {
           // cursor moves past it, so it is skipped rather than retried
           // forever.
           _logger.warning(
-            'skipping unreadable snapshot for note ${snapshot.noteId}: '
+            'skipping unreadable snapshot for note ${snapshot.recordId}: '
             '${error.message}',
           );
         }
@@ -120,7 +120,7 @@ class SyncEngine {
       _trashRetention,
     );
     for (final noteId in expired) {
-      await _transport.purgeNote(noteId);
+      await _transport.purgeRecord(noteId);
       await _syncRepository.forgetPurgedNote(noteId);
       _logger.info('purged expired note $noteId');
     }

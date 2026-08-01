@@ -34,7 +34,7 @@ class SyncRepository {
           (row) => SnapshotRecord(
             localId: row.id,
             clientChangeId: row.clientChangeId,
-            noteId: row.noteId,
+            recordId: row.noteId,
             contentJson: row.contentJson,
           ),
         )
@@ -86,7 +86,7 @@ class SyncRepository {
   /// note.
   Future<void> applyRemote(RemoteSnapshot remote) async {
     if (remote.deleted) {
-      await _forget(remote.noteId);
+      await _forget(remote.recordId);
       return;
     }
 
@@ -99,7 +99,7 @@ class SyncRepository {
           .into(_db.notes)
           .insertOnConflictUpdate(
             NotesCompanion.insert(
-              id: remote.noteId,
+              id: remote.recordId,
               title: Value(snapshot.title),
               pinned: Value(snapshot.pinned),
               archived: Value(snapshot.archived),
@@ -134,7 +134,7 @@ class SyncRepository {
             .into(_db.documents)
             .insertOnConflictUpdate(
               DocumentsCompanion.insert(
-                noteId: remote.noteId,
+                noteId: remote.recordId,
                 contentJson: jsonEncode(document),
                 updatedAt: snapshot.updatedAt,
               ),

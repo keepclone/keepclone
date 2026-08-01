@@ -28,7 +28,7 @@ class _FakeServer implements SyncTransport {
     log.add(
       RemoteSnapshot(
         seq: ++_nextSeq,
-        noteId: noteId,
+        recordId: noteId,
         deleted: false,
         contentJson: snapshot.encode(),
       ),
@@ -36,7 +36,7 @@ class _FakeServer implements SyncTransport {
   }
 
   void tombstoneFromSibling(String noteId) {
-    log.add(RemoteSnapshot(seq: ++_nextSeq, noteId: noteId, deleted: true));
+    log.add(RemoteSnapshot(seq: ++_nextSeq, recordId: noteId, deleted: true));
   }
 
   @override
@@ -53,7 +53,7 @@ class _FakeServer implements SyncTransport {
       log.add(
         RemoteSnapshot(
           seq: seq,
-          noteId: snapshot.noteId,
+          recordId: snapshot.recordId,
           deleted: false,
           contentJson: snapshot.contentJson,
         ),
@@ -77,9 +77,9 @@ class _FakeServer implements SyncTransport {
   }
 
   @override
-  Future<void> purgeNote(String noteId) async {
+  Future<void> purgeRecord(String noteId) async {
     purged.add(noteId);
-    log.removeWhere((s) => s.noteId == noteId);
+    log.removeWhere((s) => s.recordId == noteId);
     tombstoneFromSibling(noteId);
   }
 }
@@ -247,7 +247,7 @@ void main() {
     server.log.add(
       const RemoteSnapshot(
         seq: 1,
-        noteId: 'broken',
+        recordId: 'broken',
         deleted: false,
         contentJson: 'not json at all',
       ),

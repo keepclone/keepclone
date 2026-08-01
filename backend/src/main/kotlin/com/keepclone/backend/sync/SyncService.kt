@@ -2,6 +2,7 @@ package com.keepclone.backend.sync
 
 import com.keepclone.backend.config.AuthenticatedDevice
 import com.keepclone.backend.device.DeviceRepository
+import com.keepclone.backend.sync.dto.FetchRecordsRequest
 import com.keepclone.backend.sync.dto.PullRequest
 import com.keepclone.backend.sync.dto.PullResponse
 import com.keepclone.backend.sync.dto.PurgeResponse
@@ -57,7 +58,7 @@ class SyncService(
             val stored = changeLog.appendSnapshot(
                 accountId = caller.accountId,
                 seq = seq,
-                noteId = snapshot.noteId,
+                recordId = snapshot.recordId,
                 contentJson = snapshot.contentJson,
                 clientChangeId = snapshot.clientChangeId,
             ) ?: changeLog.findSeq(caller.accountId, snapshot.clientChangeId)
@@ -108,7 +109,7 @@ class SyncService(
             snapshots = rows.map {
                 RemoteSnapshotDto(
                     seq = it.seq,
-                    noteId = it.noteId,
+                    recordId = it.recordId,
                     contentJson = it.contentJson,
                     deleted = it.deleted,
                 )
@@ -118,36 +119,63 @@ class SyncService(
     }
 
     /**
-     * Purges one note: every version, plus a tombstone so siblings learn it
+     * Purges one record: every version, plus a tombstone so siblings learn it
      * is gone.
      *
      * Both halves happen in one transaction, so a client that dies mid-call
-     * cannot leave a note half-deleted. Correctness does not depend on this
-     * running at all -- devices converge on the note being trashed through
+     * cannot leave a record half-deleted. Correctness does not depend on this
+     * running at all -- devices converge on a note being trashed through
      * ordinary snapshots, and this only reclaims the storage.
      */
     @Transactional
-    fun purgeNote(caller: AuthenticatedDevice, noteId: String): PurgeResponse {
+    fun purgeRecord(caller: AuthenticatedDevice, recordId: String): PurgeResponse {
         changeLog.lockAccount(caller.accountId)
 
-        val removed = changeLog.deleteNoteVersions(caller.accountId, noteId)
+        val removed = changeLog.deleteRecordVersions(caller.accountId, recordId)
         if (removed == 0) return PurgeResponse(purgedCount = 0)
 
         changeLog.replaceTombstone(
             accountId = caller.accountId,
             seq = changeLog.nextSeq(caller.accountId),
-            noteId = noteId,
+            recordId = recordId,
         )
         return PurgeResponse(purgedCount = removed)
     }
 
     /**
-     * Drops specific versions, never a note's newest one.
+     * Drops specific versions, never a record's newest one.
      *
-     * Used by history cleanup and by rank rebalancing, which replaces each
-     * note's snapshot with a content-identical one and then removes the
-     * version it superseded.
+     * Used by history cleanup, by rank rebalancing, and by the client
+     * purging the predecessor of a settings or labels record so those keep a
+     * single row rather than a history nobody asked for.
      */
+    /**
+     * Returns specific records by id, without a cursor scan.
+     *
+     * Bootstrap needs this: a fresh device derives its settings record id and
+     * fetches it directly, rather than decrypting the whole account before it
+     * can render anything. Only the newest version of each is returned --
+     * nothing here is interested in history.
+     */
+    @Transactional(readOnly = true)
+    fun fetchRecords(
+        caller: AuthenticatedDevice,
+        request: FetchRecordsRequest,
+    ): PullResponse {
+        val rows = changeLog.latestByRecordIds(caller.accountId, request.recordIds)
+        return PullResponse(
+            snapshots = rows.map {
+                RemoteSnapshotDto(
+                    seq = it.seq,
+                    recordId = it.recordId,
+                    contentJson = it.contentJson,
+                    deleted = it.deleted,
+                )
+            },
+            nextCursor = SyncCursorDto(value = null),
+        )
+    }
+
     @Transactional
     fun purgeSnapshots(
         caller: AuthenticatedDevice,
