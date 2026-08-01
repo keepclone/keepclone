@@ -46,6 +46,11 @@ sealed class LabelEntry {
 
   LabelState get state;
 
+  /// The name a user sees, or null for an entry that has none -- merged
+  /// away, or purged. Implemented per state rather than switched over, so a
+  /// fifth state could not be added without answering the question.
+  String? get displayName;
+
   /// The winner when two devices hold different versions of the same entry.
   ///
   /// Later [updatedAt] wins. Equal timestamps are broken by state order and
@@ -98,6 +103,9 @@ final class ActiveLabel extends LabelEntry {
   LabelState get state => LabelState.active;
 
   @override
+  String? get displayName => name;
+
+  @override
   String get _tieBreaker => name;
 }
 
@@ -113,6 +121,9 @@ final class TrashedLabel extends LabelEntry {
 
   @override
   LabelState get state => LabelState.trashed;
+
+  @override
+  String? get displayName => name;
 
   @override
   String get _tieBreaker => name;
@@ -137,6 +148,9 @@ final class MergedLabel extends LabelEntry {
   LabelState get state => LabelState.merged;
 
   @override
+  String? get displayName => null;
+
+  @override
   String get _tieBreaker => into;
 }
 
@@ -150,6 +164,9 @@ final class PurgedLabel extends LabelEntry {
 
   @override
   LabelState get state => LabelState.purged;
+
+  @override
+  String? get displayName => null;
 
   @override
   String get _tieBreaker => '';

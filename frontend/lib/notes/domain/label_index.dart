@@ -11,6 +11,12 @@ import 'label_entry.dart';
 /// A snapshot rather than a live query: the set is tiny, and holding it as a
 /// value is what lets filtering and rendering be ordinary synchronous code
 /// instead of an await inside a list builder.
+///
+/// **Every list of labels this returns is already in display order** -- by
+/// name, case-insensitively, per [_byName]. No caller sorts, and no caller
+/// should: label order is one rule, and a rule re-decided at each list is a
+/// rule that drifts. The drawer, the labels page, a note's card and the
+/// editor all read from here, which is why none of them mentions ordering.
 class LabelIndex {
   LabelIndex(Map<String, LabelEntry> entries)
     : _entries = Map.unmodifiable(entries);
@@ -59,13 +65,11 @@ class LabelIndex {
     return entry is ActiveLabel ? entry.name : null;
   }
 
-  /// The labels to render for a note, from the raw ids it references, by
-  /// name.
+  /// The labels to render for a note, from the raw ids it references.
   ///
-  /// Sorted here rather than by the caller because a note's labels are a set
-  /// — nothing stores an order for them — so name order is the only order
-  /// there is. Aliases collapse, so a note holding two ids that resolve to
-  /// the same entry shows one chip.
+  /// A note's labels are a set -- nothing stores an order for them -- so
+  /// name order is the only order there is. Aliases collapse, so a note
+  /// holding two ids that resolve to the same entry shows one chip.
   List<ActiveLabel> activeOf(Iterable<String> labelIds) {
     final seen = <String>{};
     final result = <ActiveLabel>[];
@@ -73,8 +77,7 @@ class LabelIndex {
       final entry = resolve(id);
       if (entry is ActiveLabel && seen.add(entry.id)) result.add(entry);
     }
-    result.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    return List.unmodifiable(result);
+    return _inDisplayOrder(result);
   }
 
   /// Whether a note carrying [labelIds] references [labelId].
@@ -101,17 +104,26 @@ class LabelIndex {
         .toList(growable: false);
   }
 
-  /// Labels the drawer and the pickers show, by name.
-  List<ActiveLabel> get active => _sortedByName<ActiveLabel>((e) => e.name);
+  /// Labels the drawer and the pickers show.
+  List<ActiveLabel> get active =>
+      _inDisplayOrder(_entries.values.whereType<ActiveLabel>().toList());
 
   /// Labels in the trash, shown only on the label maintenance list.
-  List<TrashedLabel> get trashed => _sortedByName<TrashedLabel>((e) => e.name);
+  List<TrashedLabel> get trashed =>
+      _inDisplayOrder(_entries.values.whereType<TrashedLabel>().toList());
 
-  List<T> _sortedByName<T extends LabelEntry>(String Function(T) name) {
-    final matching = _entries.values.whereType<T>().toList()
-      ..sort((a, b) => name(a).toLowerCase().compareTo(name(b).toLowerCase()));
-    return List.unmodifiable(matching);
-  }
+  /// The single definition of how labels are ordered on screen.
+  ///
+  /// Case-insensitive, so "Work" and "work" sort together rather than in two
+  /// blocks. It compares UTF-16 code units, which puts "Ärzte" after "Zoo"
+  /// -- wrong in German, and the fix is a locale collator rather than
+  /// another comparator somewhere else.
+  static int _byName(LabelEntry a, LabelEntry b) => (a.displayName ?? '')
+      .toLowerCase()
+      .compareTo((b.displayName ?? '').toLowerCase());
+
+  List<T> _inDisplayOrder<T extends LabelEntry>(List<T> labels) =>
+      List.unmodifiable(labels..sort(_byName));
 
   /// The entry holding [name], whatever state it is in, or null.
   ///
@@ -120,12 +132,7 @@ class LabelIndex {
   LabelEntry? findByName(String name) {
     final wanted = name.trim().toLowerCase();
     for (final entry in _entries.values) {
-      final entryName = switch (entry) {
-        ActiveLabel(:final name) => name,
-        TrashedLabel(:final name) => name,
-        MergedLabel() || PurgedLabel() => null,
-      };
-      if (entryName?.toLowerCase() == wanted) return entry;
+      if (entry.displayName?.toLowerCase() == wanted) return entry;
     }
     return null;
   }

@@ -92,6 +92,40 @@ void main() {
     ).deepEquals(['winner']);
   });
 
+  test('every list of labels comes out in display order', () {
+    // The one rule, checked on every way out of here: no screen sorts, so a
+    // list that left unsorted would show up as one drawer disagreeing with
+    // one note card and nobody knowing which was right.
+    final index = indexOf([
+      ActiveLabel(id: 'z', updatedAt: time, name: 'zebra'),
+      ActiveLabel(id: 'a', updatedAt: time, name: 'Apple'),
+      ActiveLabel(id: 'm', updatedAt: time, name: 'mango'),
+      TrashedLabel(id: 't2', updatedAt: time, name: 'winter'),
+      TrashedLabel(id: 't1', updatedAt: time, name: 'autumn'),
+    ]);
+
+    check(
+      index.active.map((e) => e.name),
+    ).deepEquals(['Apple', 'mango', 'zebra']);
+    check(index.trashed.map((e) => e.name)).deepEquals(['autumn', 'winter']);
+    // Including a note's own labels, whatever order its ids arrived in.
+    check(
+      index.activeOf(['z', 'm', 'a']).map((e) => e.name),
+    ).deepEquals(['Apple', 'mango', 'zebra']);
+  });
+
+  test('case does not split labels into two blocks', () {
+    final index = indexOf([
+      ActiveLabel(id: '1', updatedAt: time, name: 'Work'),
+      ActiveLabel(id: '2', updatedAt: time, name: 'admin'),
+      ActiveLabel(id: '3', updatedAt: time, name: 'Books'),
+    ]);
+
+    check(
+      index.active.map((e) => e.name),
+    ).deepEquals(['admin', 'Books', 'Work']);
+  });
+
   test('taking a label off a note finds every id that means it', () {
     final index = indexOf([
       ActiveLabel(id: 'winner', updatedAt: time, name: 'work'),

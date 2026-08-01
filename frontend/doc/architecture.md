@@ -152,8 +152,11 @@ query rather than a pass over every note decoding JSON. SQLite can query a
 JSON array — `json_each` is a table-valued function — but it cannot index
 one, so the column version was a scan with no way out of it.
 
-A note's labels are a **set**: nothing stores an order, because the UI sorts
-them by name. What a snapshot encodes is sorted by id, so a note whose labels
+A note's labels are a **set**: nothing stores an order, because label order
+is a display rule rather than data. `LabelIndex` applies it — every list of
+labels it hands out is already sorted by name, so the drawer, the labels
+page, a note's card and the editor all say nothing about ordering and cannot
+disagree about it. What a snapshot encodes is sorted by id, so a note whose labels
 did not change encodes identically every time and no history diff shows an
 edit nobody made. An id always resolves —
 through an alias for merged labels, to a marker for purged ones — so every

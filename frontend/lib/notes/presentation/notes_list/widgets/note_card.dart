@@ -25,9 +25,10 @@ class NoteCard extends StatelessWidget {
 
   final Note note;
 
-  /// Resolves the note's raw label ids to names. A card shows nothing for an
-  /// id that no longer names anything, which is how a trashed label
-  /// disappears from every note without any note being rewritten.
+  /// Resolves the note's raw label ids to names, already in display order. A
+  /// card shows nothing for an id that no longer names anything, which is how
+  /// a trashed label disappears from every note without any note being
+  /// rewritten.
   final LabelIndex labelIndex;
 
   final VoidCallback onTap;
@@ -37,6 +38,7 @@ class NoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final documentRepository = context.read<DocumentRepository>();
+    final labels = labelIndex.activeOf(note.labelIds);
     return Card(
       child: InkWell(
         onTap: onTap,
@@ -86,12 +88,12 @@ class NoteCard extends StatelessWidget {
                   );
                 },
               ),
-              if (labelIndex.activeOf(note.labelIds).isNotEmpty) ...[
+              if (labels.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 4,
                   children: [
-                    for (final label in labelIndex.activeOf(note.labelIds))
+                    for (final label in labels)
                       Chip(
                         label: Text(label.name),
                         visualDensity: VisualDensity.compact,
