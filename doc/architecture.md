@@ -1,0 +1,224 @@
+# Architecture
+
+How keepclone works as a system: the data model, the sync protocol, and the
+properties that hold them together. Described **once, here**, because every
+one of these decisions spans both sides of the wire.
+
+Component-local detail lives next to the code:
+
+- [`frontend/doc/architecture.md`](../frontend/doc/architecture.md) — Flutter
+  layering, the editor, state management
+- [`backend/doc/architecture.md`](../backend/doc/architecture.md) — Spring
+  layering, persistence styles, deployment
+- [`doc/adr/`](adr/) — the decisions, and why they were made
+- [`doc/prototype.md`](prototype.md) — product scope and what is out of it
+
+> **Implementation status.** Both sides implement this, end to end: a note
+> edited on one device reaches another and is applied there.
+> [What is not built yet](#what-is-not-built-yet) lists what remains.
+
+## The shape of the thing
+
+A note is **one row per version**, and the server cannot read any of them.
+
+```
+device A  --push-->  [ append, assign seq ]  --ack(seq range)-->  device A
+device B  --pull(cursor)-->  [ rows after cursor ]  ------------>  device B
+```
+
+That is the entire protocol. Everything below is a consequence.
+
+### One note, one snapshot
+
+A note syncs as a single snapshot carrying both its metadata (title,
+pinned, archived, labels, rank, trashed) and its document content
+([ADR-0011](adr/0011-one-snapshot-per-note.md)).
+
+The client still separates Note from Document as a UI and state boundary —
+the notes list reads note state without touching document blobs, and
+`EditorSession` owns the document. **That split is local and does not exist
+on the wire.** Anyone tempted to "fix" the inconsistency should read
+ADR-0011 first; it is deliberate.
+
+Snapshots, not editor operations: an operation only means something against
+the exact document state that produced it, and reconciling two devices'
+operations is OT or a CRDT — deferred
+([ADR-0002](adr/0002-notes-sync-as-whole-snapshots.md)). AppFlowy
+transactions stay local, driving undo/redo and telling the repository *when*
+to queue.
+
+### The log
+
+```sql
+seq, account_id, note_id, content_json, deleted, client_change_id
+```
+
+Six columns, and the server's knowledge of a note is exhausted by its
+identity and its approximate size
+([ADR-0012](adr/0012-blind-append-only-log.md)).
+
+- **`seq` is per-account**, allocated by a counter on `accounts` under the
+  account's advisory lock. Per-account because a server-wide sequence leaks
+  total activity; a counter rather than a Postgres sequence because a
+  counter rolls back with its transaction, so no committed row's `seq` is
+  ever reused and allocation stays contiguous.
+- **No device id.** Echo suppression is the client's job (see below), and
+  `client_change_id` is a client-generated UUID, so idempotency does not
+  need to be qualified per device.
+- **No timestamps.** Order comes from `seq`. A per-write timestamp is a
+  precise activity timeline and buys nothing the design needs. Times the UI
+  wants travel inside the payload.
+
+### Content is opaque
+
+Everything leaves the device in an envelope — `{"v":1,"enc":"none","data":…}`,
+written by `SyncCodec` — and the server stores it without opening it
+([ADR-0001](adr/0001-server-never-reads-note-content.md)). Turning on
+encryption means adding a codec; the server needs no change
+([ADR-0005](adr/0005-opt-in-end-to-end-encryption.md)).
+
+With `enc: "none"` the payload is plaintext in a thin wrapper, so a
+self-hoster can read their own notes straight out of Postgres today. The
+project is paying for a *blind server*, not yet for encryption.
+
+## The sync loop
+
+```
+SyncEngine.flush()
+  1. pull to drain      -> apply remote snapshots, persist cursor
+  2. push queued        -> ack returns the seq range the push occupied
+  3. advance cursor     -> if firstSeq == cursor + 1
+```
+
+**Pull before push.** A device that has not caught up will otherwise ship a
+stale body inside its next metadata write and revert someone else's typing.
+This ordering is load-bearing, not tidiness.
+
+**Echo suppression without a device id.** After pushing, a client may skip
+straight past its own writes when the returned range starts exactly where
+its cursor ended — proof that nobody interleaved. When someone did, the
+client falls back to pulling normally and drops the sequences the ack told
+it were its own. Contiguous allocation is what makes that test exact rather
+than merely probable.
+
+**Convergence** needs no server-side merge: every device applies the same
+rows in the same order, so replicas agree. Concurrent edits to one note lose
+one side under last-write-wins — recoverably, since history is retained.
+
+## Deletion
+
+Two stages, easy to confuse
+([ADR-0013](adr/0013-deletion-via-tombstone-and-purge.md)):
+
+**Trashing** is an ordinary snapshot with `trashed` inside the payload. The
+server learns nothing special, every device picks it up through normal sync,
+and restoring during the trash window (default 7 days, a client setting)
+keeps the note's full history.
+
+**Purging** happens when a client observes the window has elapsed.
+`DELETE /sync/notes/{noteId}` drops every row and writes a tombstone —
+`deleted = true`, no content — in one transaction. The tombstone goes once
+every active device's cursor is past it, which is why an inactive device is
+eventually signed out ([ADR-0003](adr/0003-opaque-per-device-tokens.md)):
+otherwise a phone in a drawer pins every tombstone forever.
+
+Correctness never depends on the purge running. Deletion converges through
+the trashed snapshot; the purge is garbage collection.
+
+**Resurrection.** A device offline past the trash window with an unpushed
+edit will otherwise bring the note back. On reconnect the client pushes
+edits for notes the fresh pull still knows about, and offers to re-create
+the rest under new UUIDs — never silently discarding them, never silently
+undoing a delete.
+
+## History
+
+Every retained snapshot stays until the user removes it. There is no
+supersession compaction: the server cannot read a version, and "which one
+mattered" is a judgement only the user can make
+([ADR-0016](adr/0016-snapshot-cadence-and-retention.md)).
+
+A snapshot is queued after 5 seconds of quiet, and immediately when a dirty
+note is closed — the close-triggered version is the one a user would
+recognise as "what I wrote"; the debounced ones are backups and the vehicle
+for near-live sync.
+
+| Endpoint | Purpose |
+|---|---|
+| `DELETE /sync/notes/{noteId}` | whole note: all rows plus tombstone |
+| `POST /sync/snapshots:purge` | specific versions: `{"seqs": [...]}` |
+
+Both are atomic server-side, so a client crash cannot leave a half-deleted
+note. `seq` is unique within an authenticated account, so the purge body
+carries no note id. The server refuses to delete the highest `seq` for any
+note, which makes "a buggy client deletes a note's only content"
+structurally impossible.
+
+## Ordering and attachments
+
+**Order** is a lexicographic rank string in the note's metadata, so the
+server never learns it, and inserting between two notes rewrites one note
+rather than the tail — which matters because every reorder rewrites a whole
+snapshot ([ADR-0015](adr/0015-ordering-via-rank-strings.md)). Bootstrap
+pulls the latest snapshot per note by `seq` as a best-effort order and sorts
+locally once decrypted.
+
+**Attachments** are encrypted blobs addressed by the hash of their
+*ciphertext*, keyed `(account_id, ciphertext_hash)`, in their own table with
+their own endpoint — never inlined into a snapshot, which would multiply
+every size in the system
+([ADR-0014](adr/0014-attachments-as-content-addressed-blobs.md)). Designed,
+not built.
+
+## The cost of all this, stated plainly
+
+- **No server-side search.** Every device holds a full replica, so search is
+  client-side anyway.
+- **No server-rendered views**, and no hosted feature that needs plaintext.
+- **Nothing is human-readable in the log** once encryption is on, and there
+  is no arrival time to debug with.
+- **Last-write-wins loses one side** of a genuinely concurrent edit.
+
+These were accepted deliberately. The alternative — a server that
+understands notes — forecloses the untrusted-server option permanently, and
+it closes quietly.
+
+## What is not built yet
+
+- **Client-side conflict handling.** Last-write-wins is implemented, but a
+  remote snapshot landing on a note that is open in the editor is silently
+  lost, and there are no conflict copies.
+- **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
+  client must do when it re-logs-in holding stale edits; that half is not
+  built.
+- **Trash, ordering and history in the UI.** The model carries `trashed` and
+  `rank` and the sync layer honours them, but no screen surfaces a trash
+  view, drag-to-reorder, or version history.
+- **The blind storage-metrics endpoint** the history UI and cleanup job need.
+
+The client work is tracked in
+[`frontend/doc/next-iteration.md`](../frontend/doc/next-iteration.md).
+- **Encryption itself.** The envelope is in place; key wrapping, a recovery
+  code, key distribution, and the re-upload migration are not.
+- **Attachments**, per ADR-0014.
+- **Retention policy and the storage UI**, per ADR-0016.
+- **Live delivery.** Clients poll every five seconds. WebSocket/SSE for
+  foregrounded clients and FCM/APNs to wake backgrounded ones is the known
+  path; "sync must not depend on a persistent connection" is a correctness
+  constraint, not a ban on using one when it exists.
+- **Multi-user collaboration** and a hosted multi-tenant mode.
+
+## Things that bit us
+
+Cross-cutting only; component-specific traps are in the component
+architecture docs.
+
+- **Dart's `DateTime.toIso8601String()` omits the offset for local times**,
+  which made a client with a naive `DateTime` unparseable by the server.
+  Retired by ADR-0012 — no timestamp crosses the wire any more — but worth
+  knowing if one is ever reintroduced.
+- **`bigserial` assigns before commit and does not roll back**, so two
+  concurrent pushes could commit out of order and a reader that saw the
+  higher sequence first would advance its cursor past a change it never
+  received. The advisory lock plus a counter column is the fix; both halves
+  matter.

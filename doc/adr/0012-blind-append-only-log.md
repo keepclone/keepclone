@@ -1,0 +1,77 @@
+# ADR-0012: The change log records only what the server must know
+
+- **Status:** Accepted
+- **Decided:** 2026-08-01
+- **Detail:** [`doc/architecture.md`](../architecture.md)
+
+The change-log row is:
+
+```sql
+seq, account_id, note_id, content_json, deleted, client_change_id
+```
+
+No device id. No timestamps. No change type. The guiding rule is that **the
+server may record what it observed, never what a client asserted** — and
+then only when something actually depends on it.
+
+## Sequence: per-account, monotonic, allocated by a counter
+
+`seq` comes from a counter column on `accounts`, incremented inside the
+advisory lock `push` already takes.
+
+- **Per-account**, because a server-wide sequence lets any client infer
+  total server activity from the gaps between its own pushes — a user-count
+  and activity side channel on a hosted deployment.
+- **A counter, not a Postgres sequence.** A sequence does not roll back, so
+  a failed push burns numbers; a counter rolls back with its transaction.
+  No committed row's `seq` is ever reused, and allocation is contiguous.
+- **Not `max(seq) + 1`**, which walks backwards the moment a note is purged
+  and reissues numbers already handed out.
+
+Contiguity is what makes the client's echo-suppression check exact: `push`
+returns the range it occupied, and a client may advance its cursor straight
+past its own writes when `firstSeq == cursor + 1`. With a burning sequence,
+a rolled-back push elsewhere would be indistinguishable from a concurrent
+write.
+
+## No device id
+
+`pull` used to exclude the caller's own rows with `device_id <> :caller`.
+It does not need to: a client that drains `pull` before pushing, and then
+applies the contiguity check above, never pulls its own writes back. When
+another device *did* interleave, the ack tells the client which sequences
+were its own so it can drop them on arrival.
+
+Idempotency no longer needs it either. `client_change_id` is a
+client-generated UUID, so `(account_id, client_change_id)` is unique without
+qualifying by device — the old constraint needed the device only because two
+devices both numbered their local rows from 1.
+
+Device identity still exists in the auth domain, where it is genuinely
+required ([ADR-0003](0003-opaque-per-device-tokens.md)). It no longer leaks
+into the change log.
+
+## No timestamps
+
+Order comes from `seq`. Retention and cleanup key off snapshot count and
+byte totals, which are enough to flag a note for attention without knowing
+*when* anything happened. Device liveness lives on the device row, which is
+per-device rather than per-write.
+
+A timestamp on every write is a precise activity timeline — working hours,
+sleep schedule, timezone, holidays — and was the most sensitive non-content
+field in the schema. Client-asserted times that the UI needs travel inside
+the payload, where they are encrypted with everything else.
+
+This also retires a wire-format hazard: Dart's `DateTime.toIso8601String()`
+omits the offset for local times, which previously made a client with a
+naive `DateTime` unparseable by the server.
+
+## Cost accepted
+
+- In the rare interleaved-push case a client downloads its own snapshot back
+  once and discards it.
+- Nothing in the log is human-readable, and there is no "when did this
+  arrive" to debug with. `seq` ordering has to be enough.
+- Tombstone GC needs per-device cursors on the device row, so the server
+  cannot be entirely device-blind; it is only the *log* that is.

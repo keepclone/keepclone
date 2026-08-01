@@ -1,0 +1,41 @@
+package com.keepclone.backend.account
+
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.Id
+import jakarta.persistence.Table
+import java.time.Instant
+import java.util.UUID
+
+/**
+ * One self-hosted user. Everything else in the schema hangs off this id, and
+ * every query is filtered by it -- that filter is the whole of the data
+ * isolation story.
+ */
+@Entity
+@Table(name = "accounts")
+class Account(
+    @Id
+    var id: UUID = UUID.randomUUID(),
+
+    @Column(nullable = false, unique = true)
+    var email: String = "",
+
+    @Column(name = "password_hash", nullable = false)
+    var passwordHash: String = "",
+
+    @Column(name = "created_at", nullable = false)
+    var createdAt: Instant = Instant.now(),
+
+    /**
+     * Allocator for this account's change-log sequence.
+     *
+     * Read and written only through `ChangeLogStore.nextSeq`, under the
+     * account's advisory lock. It lives here rather than in a Postgres
+     * sequence because a sequence does not roll back: a failed push would
+     * burn numbers, and a client cannot tell a burned number apart from a
+     * change another device made.
+     */
+    @Column(name = "next_seq", nullable = false)
+    var nextSeq: Long = 0,
+)

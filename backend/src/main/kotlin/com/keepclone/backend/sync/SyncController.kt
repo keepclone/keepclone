@@ -1,0 +1,60 @@
+package com.keepclone.backend.sync
+
+import com.keepclone.backend.config.AuthenticatedDevice
+import com.keepclone.backend.sync.dto.PullRequest
+import com.keepclone.backend.sync.dto.PullResponse
+import com.keepclone.backend.sync.dto.PurgeResponse
+import com.keepclone.backend.sync.dto.PurgeSnapshotsRequest
+import com.keepclone.backend.sync.dto.PushRequest
+import com.keepclone.backend.sync.dto.PushResponse
+import jakarta.validation.Valid
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.DeleteMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RestController
+
+/**
+ * The client's `SyncTransport`, plus the two purge calls that reclaim
+ * storage.
+ *
+ * Every method takes the account from the authenticated principal, never
+ * from the request, so a token is the only thing that decides whose data a
+ * call can reach.
+ */
+@RestController
+@RequestMapping("/sync")
+class SyncController(private val syncService: SyncService) {
+
+    @PostMapping("/push")
+    fun push(
+        @AuthenticationPrincipal caller: AuthenticatedDevice,
+        @Valid @RequestBody request: PushRequest,
+    ): PushResponse = syncService.push(caller, request)
+
+    @PostMapping("/pull")
+    fun pull(
+        @AuthenticationPrincipal caller: AuthenticatedDevice,
+        @RequestBody request: PullRequest,
+    ): PullResponse = syncService.pull(caller, request)
+
+    /**
+     * Purges a note once the client has observed its trash period elapse.
+     *
+     * Deliberately server-side and atomic: the client decides *when*, but a
+     * client crash partway through must not leave the note half-deleted.
+     */
+    @DeleteMapping("/notes/{noteId}")
+    fun purgeNote(
+        @AuthenticationPrincipal caller: AuthenticatedDevice,
+        @PathVariable noteId: String,
+    ): PurgeResponse = syncService.purgeNote(caller, noteId)
+
+    @PostMapping("/snapshots:purge")
+    fun purgeSnapshots(
+        @AuthenticationPrincipal caller: AuthenticatedDevice,
+        @Valid @RequestBody request: PurgeSnapshotsRequest,
+    ): PurgeResponse = syncService.purgeSnapshots(caller, request)
+}

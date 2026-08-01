@@ -1,0 +1,11 @@
+# Profile for running the backend directly on the host against a local
+# Postgres (e.g. `docker compose up db`), rather than inside compose.
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/keepclone
+    username: keepclone
+    password: keepclone
+
+logging:
+  level:
+    com.keepclone.backend: DEBUG

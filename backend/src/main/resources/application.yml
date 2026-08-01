@@ -1,0 +1,44 @@
+spring:
+  application:
+    name: keepclone-backend
+  jackson:
+    # The wire contract is snake_case (matching the Flutter client's
+    # `fieldRename: FieldRename.snake` convention), while Kotlin DTOs stay
+    # idiomatically camelCase.
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: non_null
+  jpa:
+    # Flyway owns the schema, always. Hibernate may only check it.
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+keepclone:
+  sync:
+    # Upper bound on how many changes one pull() returns; the client pages
+    # through the rest with the returned cursor.
+    pull-page-size: 500
+  device:
+    # How stale a device's last_seen_at may get before a sync call refreshes
+    # it. Avoids a write on every poll (the client polls every 5 seconds).
+    last-seen-refresh-interval: 5m
+
+logging:
+  level:
+    com.keepclone.backend: INFO

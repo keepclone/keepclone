@@ -1,0 +1,47 @@
+# Self-hosted deployment: `docker compose up --build` and the API is on :8080.
+#
+# The defaults below are meant for a private network (a home LAN or a WireGuard
+# subnet), which is the deployment target this backend is designed for. Change
+# POSTGRES_PASSWORD before running it anywhere else, and do not publish port
+# 8080 to the internet without a TLS-terminating reverse proxy in front.
+
+name: keepclone
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-keepclone}
+      POSTGRES_USER: ${POSTGRES_USER:-keepclone}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-keepclone}
+    volumes:
+      - keepclone-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-keepclone} -d ${POSTGRES_DB:-keepclone}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  backend:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: ${POSTGRES_DB:-keepclone}
+      POSTGRES_USER: ${POSTGRES_USER:-keepclone}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-keepclone}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  keepclone-db:

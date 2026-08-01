@@ -1,0 +1,49 @@
+# Decisions (ADRs)
+
+Choices that are settled, with the reasoning that settled them. Read this
+index before starting work — every change has to leave these intact.
+
+Reopening one is fine. Doing it without knowing what it costs is not. Each
+entry says what it would take to change.
+
+The rules for editing these files are in the root
+[`CLAUDE.md`](../../CLAUDE.md) under "Decisions (ADRs)". The short version:
+never change one in isolation, argue it before writing it down, keep
+supersede links pointing both ways, and update
+[`doc/architecture.md`](../architecture.md) in the same pass.
+
+## The system
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-server-never-reads-note-content.md) | The server never reads note content | Accepted |
+| [0002](0002-notes-sync-as-whole-snapshots.md) | Notes sync as whole snapshots, not editor operations | Accepted, revised |
+| [0011](0011-one-snapshot-per-note.md) | One snapshot per note — no note/document split on the wire | Accepted |
+| [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | Accepted |
+| [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | Accepted |
+| [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | Accepted, unbuilt |
+| [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | Accepted |
+| [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | Accepted, policy deferred |
+
+## Auth and deployment
+
+| # | Decision | Status |
+|---|---|---|
+| [0003](0003-opaque-per-device-tokens.md) | Auth is opaque per-device tokens, not JWT | Accepted, revised |
+| [0004](0004-registration-is-open.md) | Registration is open | Accepted |
+| [0005](0005-opt-in-end-to-end-encryption.md) | End-to-end encryption is opt-in, designed now, built later | Accepted, revised |
+
+## Client
+
+| # | Decision | Status |
+|---|---|---|
+| [0006](0006-appflowy-editor-stays.md) | AppFlowy Editor stays | Accepted |
+| [0007](0007-checklists-are-a-view.md) | Checklists are a view over one content model | Accepted |
+| [0008](0008-auth-token-in-secure-storage.md) | The auth token lives in the platform keychain | Accepted |
+| [0009](0009-no-router-until-needed.md) | No router until there is a navigation need | Accepted |
+
+## Build
+
+| # | Decision | Status |
+|---|---|---|
+| [0010](0010-toolchains-pinned-in-repo.md) | Toolchains are pinned in-repo | Accepted |

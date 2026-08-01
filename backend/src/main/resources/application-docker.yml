@@ -1,0 +1,7 @@
+# Profile used by the image built from this project's Dockerfile; every value
+# comes from the environment that docker-compose.yml sets.
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:db}:${POSTGRES_PORT:5432}/${POSTGRES_DB:keepclone}
+    username: ${POSTGRES_USER:keepclone}
+    password: ${POSTGRES_PASSWORD:keepclone}

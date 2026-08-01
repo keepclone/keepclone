@@ -1,0 +1,68 @@
+# ADR-0013: Deletion converges through trashed state; purge is a separate act
+
+- **Status:** Accepted
+- **Decided:** 2026-08-01
+- **Detail:** [`doc/architecture.md`](../architecture.md)
+
+Deleting a note has two stages that are easy to confuse:
+
+1. **Trashing** is an ordinary snapshot. `trashed` lives inside the
+   encrypted payload; the server learns nothing special. Every device picks
+   it up through normal sync, and restoring during the trash window is a
+   local flag flip that keeps the note's full history.
+2. **Purging** happens when a client observes the trash period has elapsed.
+   `DELETE /sync/notes/{noteId}` drops every row for that note and writes a
+   tombstone — one row, `deleted = true`, no content — in one transaction.
+   The tombstone itself is dropped once every active device's cursor is past
+   its `seq`.
+
+The trash period is client-side metadata, so it is a setting; it defaults to
+Keep's 7 days.
+
+## Why convergence must not depend on the purge
+
+A purge leaves nothing to pull. If deletion were *only* a server-side row
+removal, a sibling device that had already synced the note would never learn
+it was gone, and would keep it forever. Because the trashed state syncs as
+an ordinary snapshot, every device reaches the same conclusion on its own
+and the purge is pure garbage collection: correctness does not depend on it
+running at all. Worst case, rows linger.
+
+## Why a tombstone row rather than a deletion table
+
+A separate table was considered and rejected. Under
+[ADR-0011](0011-one-snapshot-per-note.md) a note *is* its rows, so a
+blanked final row expresses the same fact with one less table and no union
+in `pull` — it flows through the existing cursor for free. The leak is
+identical either way: a note with this UUID existed and is now gone. That is
+strictly less than its own rows leaked while it lived, and a
+client-generated v4 UUID carries no information.
+
+`deleted` is a boolean, not a timestamp, per
+[ADR-0012](0012-blind-append-only-log.md). The GC condition is
+sequence-based, so no clock is needed.
+
+## Why history goes at purge time, not later
+
+Keeping history past the purge would only help a device returning *after*
+the trash window but *before* all-device GC — which is precisely the device
+being signed out for inactivity and bootstrapping fresh
+([ADR-0003](0003-opaque-per-device-tokens.md)). The trash window is already
+the review window, and it preserves everything.
+
+After a purge, a returning device with local edits is offered **restore as a
+new note**, under a new UUID. Its own content is intact; only the
+server-side version history is gone, which is what the user asked to delete.
+
+## Resurrection, and why "keep my edits" must be filtered
+
+A device offline past the trash window with an unpushed edit will otherwise
+re-push and bring the note back. Merely holding the note is not enough — a
+device that pulled the trashed state purges on its own timer. The fix is at
+the client: on reconnect, push edits for notes the fresh pull still knows
+about, and re-create the rest under new UUIDs rather than resurrecting them.
+Silently discarding them is not acceptable; neither is silently undoing a
+delete.
+
+A tombstone that lived forever would prevent resurrection outright, at the
+cost of a permanent trail. That trade was rejected.

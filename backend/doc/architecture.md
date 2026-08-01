@@ -1,0 +1,214 @@
+# Backend Architecture
+
+How the sync server is built. **The sync model itself is not described
+here** — it spans both sides of the wire, so it lives once in
+[`doc/architecture.md`](../../doc/architecture.md) at the repo root, with the
+reasoning in [`doc/adr/`](../../doc/adr/README.md). Read that first; this
+covers only what is local to the backend.
+
+## What this is
+
+The sync server for keepclone. It has exactly three jobs:
+
+1. **Storage** — durably keep the snapshots clients push.
+2. **Auth and isolation** — know who is asking, and never let one account
+   see another's data.
+3. **Distribution** — hand a device the snapshots its siblings made.
+
+Everything it does *not* do is as deliberate as what it does. It never
+parses note content, never merges documents, never decides what a change
+means. Those are client concerns
+([ADR-0001](../../doc/adr/0001-server-never-reads-note-content.md)), and
+keeping them there is what makes everything else hang together.
+
+## Layers
+
+```
+com.keepclone.backend
+  config/     security chain, token filter, error mapping
+  account/    accounts (JPA)
+  device/     devices (JPA)
+  auth/       register, login, token issuing
+  sync/       push, pull, purge, the change log
+```
+
+Small and layered on purpose: controller → service → store, no hexagonal
+ceremony for an application whose domain logic is "append a row, read a
+range".
+
+**Two persistence styles, deliberately.** Accounts and devices are mutable
+entities with identity, so they use Spring Data JPA. The change log is
+append-only and read by keyset scan, and it needs
+`insert … on conflict do nothing returning`, which JPA cannot express — so
+`ChangeLogStore` uses `JdbcClient` and plain SQL. Each is used where it is
+actually the better tool; do not "unify" them.
+
+## Persistence
+
+| Table | Purpose |
+|---|---|
+| `accounts` | email, BCrypt password hash, the per-account `seq` counter |
+| `devices` | one row per installation; hashed bearer token, last pulled `seq` |
+| `snapshots` | the append-only log: one row per note version |
+
+There is one migration, `V1__init.sql`. An earlier draft split this across
+V1 and V2, but with no deployed instance to preserve, folding them together
+left a schema that reads as a design rather than as a history of one.
+
+### Three details that are load-bearing
+
+**Sequence allocation.** `seq` comes from a counter column on `accounts`,
+incremented inside the account's advisory lock. Not a Postgres sequence: a
+sequence does not roll back, so a failed push burns numbers and leaves holes
+a client cannot distinguish from a concurrent write. Not `max(seq) + 1`
+either, which walks backwards the moment a note is purged and reissues
+numbers already handed out.
+
+**The advisory lock.** `push` takes `pg_advisory_xact_lock` on the account
+so that sequence order equals commit order. Without it two concurrent pushes
+can commit out of order, and a reader that saw the higher sequence first
+would advance its cursor past a change it never received — losing it
+silently. Contention is a non-issue at one person's handful of devices, and
+it buys a cursor that can actually be trusted.
+
+**Idempotency.** `(account_id, client_change_id)` is unique, and
+`client_change_id` is a client-generated UUID. A push whose response was
+lost — a phone that dropped off wifi mid-sync — can be replayed verbatim:
+the insert becomes a no-op and the ack is unchanged. Keep both the
+constraint and `on conflict do nothing returning`.
+
+## Authentication
+
+Email plus password, with **opaque per-device bearer tokens** — not JWTs
+([ADR-0003](../../doc/adr/0003-opaque-per-device-tokens.md)).
+
+At login the server generates 256 random bits, stores their SHA-256 on the
+device row, and returns the token once. The client keeps it in the platform
+keychain (`flutter_secure_storage`) and sends it on every call.
+
+- **No expiry, no refresh flow.** A notes app should not ask you to sign in
+  again, and a never-expiring token is the honest way to say that.
+- **Revocation is real.** Deleting a device row signs it out immediately. A
+  stateless JWT cannot do that without a blocklist, which gives back the
+  statelessness it was chosen for.
+- **Hashing is SHA-256, not BCrypt**, because the input is full-entropy
+  random output — a slow KDF would only tax every request without making a
+  2^256 search meaningfully harder. Passwords, which *are* guessable, use
+  BCrypt.
+
+Cost: one indexed lookup per request. At this scale, irrelevant; in exchange
+the whole refresh-token apparatus never has to be built. This mirrors how
+Immich handles the same problem.
+
+**The device row is also load-bearing for sync**, which is easy to miss. It
+carries the device's last pulled `seq`, and that is what lets the server drop
+tombstones once every device has seen them. A device inactive past the
+threshold is signed out so it cannot pin them forever — so signing out is no
+longer purely a security action.
+
+Registration is open, because the deployment target is a private network
+where reachability is the real gate
+([ADR-0004](../../doc/adr/0004-registration-is-open.md)). A publicly exposed
+deployment should disable it.
+
+## The API
+
+All JSON, all snake_case on the wire (Kotlin DTOs stay camelCase; Jackson
+bridges them via one property in `application.yml`).
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /auth/register` | create an account |
+| `POST /auth/login` | authenticate, register the device, get a token |
+| `POST /sync/push` | store snapshots, get back the `seq` range they occupied |
+| `POST /sync/pull` | get snapshots after a cursor |
+| `DELETE /sync/notes/{noteId}` | purge a note: all its rows, plus a tombstone |
+| `POST /sync/snapshots:purge` | purge specific versions by `seq` |
+
+`push` and `pull` mirror the client's `SyncTransport` exactly — that
+interface is the specification this was built to satisfy.
+
+**The account always comes from the token, never from the request body.**
+There is no parameter a client could set to reach another account's data;
+isolation is not a filter that could be forgotten but the only way the query
+can be written.
+
+**`push` returns the `seq` range it occupied.** Clients use its contiguity
+with their own cursor to skip their own writes without the server filtering
+by device — see the root architecture doc on echo suppression.
+
+**The purge endpoints are atomic server-side**, so a client crash cannot
+leave a half-deleted note, and `snapshots:purge` refuses to delete the
+highest `seq` for any note. That rail matters because the list of versions
+to delete comes from client-side logic.
+
+**`pull`'s cursor keeps advancing** even when a page comes back empty,
+otherwise the only active device on an account would rescan its whole
+history forever.
+
+## What is not built yet
+
+The full list is in the root
+[`doc/architecture.md`](../../doc/architecture.md). Backend-specific:
+
+- **Live delivery.** Clients poll every five seconds, so cross-device
+  latency is bounded by that. WebSocket/SSE for foregrounded clients and
+  FCM/APNs to wake backgrounded ones is the known path; "sync must not
+  depend on a persistent connection" is a correctness constraint, not a ban
+  on using one when it exists.
+- **Multi-user collaboration**, and a hosted multi-tenant mode.
+
+## Conventions
+
+- **Kotlin + Spring Boot 4.1, imperative MVC**, not WebFlux. Expected load
+  is one person's devices; reactive complexity would buy nothing.
+- **Java 25**, pinned by the Gradle toolchain and downloaded automatically
+  by the foojay resolver
+  ([ADR-0010](../../doc/adr/0010-toolchains-pinned-in-repo.md)). A
+  contributor needs any JDK to launch Gradle; the build pins the real one —
+  the JVM counterpart to `fvm` in `frontend/`.
+- **Flyway owns the schema.** Hibernate is set to `validate` and may never
+  alter it. Migrations are immutable once merged; new ones go in
+  `src/main/resources/db/migration/V<n>__<name>.sql`.
+- **Tests run against real Postgres via Testcontainers.** The behaviour
+  worth testing here — `on conflict`, advisory locks, the counter under
+  concurrency — is Postgres behaviour, so an in-memory substitute would test
+  something the production database does not do. This means `./gradlew test`
+  needs Docker.
+- **Tests drive the HTTP API, not services directly**, so they exercise the
+  real wire contract including its JSON naming.
+
+## Testing
+
+```shell
+./gradlew test                  # unit + Testcontainers integration tests
+docker compose up --build -d    # run the stack
+python3 tool/smoke_test.py      # end-to-end checks over HTTP
+```
+
+`tool/smoke_test.py` is the closest analogue to the client's
+`tool/golden_path_check.py`: it drives a real server the way a client would —
+two devices under one account, push, cross-device pull, echo suppression,
+idempotent replay, cross-account isolation — using only the standard library
+so CI needs nothing installed.
+
+On the client side, `frontend/test/integration/live_backend_sync_test.dart`
+runs the *real* client sync stack against this backend and is the only test
+that can catch the two sides disagreeing about the wire format. It skips
+itself when no backend is reachable.
+
+## A few things that bit us building this
+
+- **Spring Boot 4 split its starters per technology.** `flyway-core` alone
+  does not auto-configure Flyway (migrations silently never run, then
+  Hibernate fails validation against an empty schema) — it needs
+  `spring-boot-starter-flyway`. Likewise MockMvc now comes from
+  `spring-boot-starter-webmvc-test`, and `AutoConfigureMockMvc` moved to
+  `org.springframework.boot.webmvc.test.autoconfigure`.
+- **Boot 4 ships Jackson 3**, so the package root is `tools.jackson`, and
+  `JsonNode.asText()` is now `asString()`.
+- **Testcontainers 2.0 renamed its artifacts** (`testcontainers-postgresql`,
+  not `postgresql`), moved `PostgreSQLContainer` to
+  `org.testcontainers.postgresql`, and dropped its generic parameter.
+- **`pg_advisory_xact_lock` returns `void`**, which the JDBC driver cannot
+  read as a number; the row has to be read untyped.

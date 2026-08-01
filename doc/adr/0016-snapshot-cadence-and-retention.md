@@ -1,0 +1,63 @@
+# ADR-0016: Full history is kept; cadence is 5s plus a commit on close
+
+- **Status:** Accepted (retention policy deliberately deferred)
+- **Decided:** 2026-08-01
+
+Note history is a product requirement: every retained snapshot stays until
+the user or a cleanup job removes it. There is **no supersession
+compaction** — the server never decides that one version replaces another.
+
+## Cadence
+
+- A snapshot is queued after **5 seconds** of quiet on a note, not 1 — a
+  five-fold cut in rows and API noise for no perceptible loss.
+- Closing a note commits immediately if it is dirty. This is what makes
+  history meaningful: the close-triggered version is the one a user would
+  recognise as "what I wrote", where the debounced ones are backups and the
+  vehicle for near-live sync.
+- The interval is a future setting, defaulting to 5s.
+
+## Why no compaction
+
+The idea arrived from a fully event-sourced design, where the server would
+fold events into snapshots. That model is gone: with
+[ADR-0001](0001-server-never-reads-note-content.md) the server cannot read a
+version, and with [ADR-0011](0011-one-snapshot-per-note.md) each row is
+already a complete note. "Keep the latest, drop the rest" is a decision only
+the user can make, because only they know which version mattered.
+
+Retained history is also what makes [ADR-0011](0011-one-snapshot-per-note.md)
+acceptable — a stale-body overwrite is recoverable rather than destructive.
+
+## Deferred: the retention policy
+
+Left open on purpose. It needs no schema commitment, since retention is a
+policy over rows that exist either way, and marking checkpoint snapshots
+later is one nullable column.
+
+The shape it will probably take: a cleanup job flags notes carrying many
+dense snapshots, and offers the user a policy (simplest: keep only the
+latest). The server can support all of it blindly — `count(*)` and
+`sum(length(content_json))` grouped by `note_id` are enough to identify
+candidates and to show storage figures without reading anything.
+
+Planned surfaces, not yet built: a storage metric on the profile screen, a
+per-note figure in the note details ("latest snapshot 450 B; full history
+6 kB"), and the cleanup job triggerable from there.
+
+## The purge APIs
+
+Two, deliberately distinct, both atomic server-side so a client crash cannot
+leave a half-deleted note:
+
+| Endpoint | Purpose |
+|---|---|
+| `DELETE /sync/notes/{noteId}` | whole note; drops all rows, writes the tombstone ([ADR-0013](0013-deletion-via-tombstone-and-purge.md)) |
+| `POST /sync/snapshots:purge` | specific versions; body is `{"seqs": [...]}` |
+
+`seq` is unique within an authenticated account, so the purge body carries
+no note id — sending both would only create requests where the two disagree.
+
+The server **refuses to delete the highest `seq` for any note**. The purge
+list is chosen by client-side logic, and that rail makes "a buggy client
+deletes a note's only remaining content" structurally impossible.
