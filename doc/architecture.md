@@ -210,8 +210,8 @@ Two stages, easy to confuse
 
 **Trashing** is an ordinary snapshot with `trashed` inside the payload. The
 server learns nothing special, every device picks it up through normal sync,
-and restoring during the trash window (default 7 days, a client setting)
-keeps the note's full history.
+and restoring during the trash window (7 days, a client-side constant until
+there is a settings screen to change it) keeps the note's full history.
 
 **Purging** happens when a client observes the window has elapsed.
 `DELETE /sync/records/{recordId}` drops every row and writes a tombstone —

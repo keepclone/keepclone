@@ -19,7 +19,7 @@ scale.
 
 Hashing is SHA-256, not BCrypt, because the input is full-entropy random
 output — a slow KDF would tax every request without making a 2^256 search
-meaningfully harder. Passwords, which *are* guessable, use BCrypt.
+meaningfully harder.
 
 ## Also decided
 

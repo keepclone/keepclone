@@ -44,7 +44,7 @@ how it's built.
 - [x] End-to-end encryption, on for every account — see
       [`encryption.md`](encryption.md). Sharing and key rotation are specified
       there and deliberately still unbuilt.
-- [ ] Trash / soft-delete (30-day bin)
+- [ ] Trash / soft-delete (7-day bin, Keep's window)
 - [ ] FTS search
 - [ ] Drag-to-reorder (notes and checkbox items)
 - [ ] Background colors/images

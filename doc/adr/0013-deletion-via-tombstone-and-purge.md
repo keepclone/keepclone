@@ -16,8 +16,11 @@ Deleting a note has two stages that are easy to confuse:
    The tombstone itself is dropped once every active device's cursor is past
    its `seq`.
 
-The trash period is client-side metadata, so it is a setting; it defaults to
-Keep's 7 days.
+The trash period is client-side metadata — the server never learns when a
+note is due to be purged — and it is Keep's 7 days. Today that is a constant,
+the `Duration(days: 7)` `SyncEngine` takes as a constructor argument. It is
+shaped to become a user-visible setting carried in the settings record, but
+it is not one until a settings screen exists to change it.
 
 ## Why convergence must not depend on the purge
 

@@ -88,12 +88,14 @@ account before it could render anything. Two pieces fix that:
 - **`POST /sync/records:fetch`** takes a list of ids. Blind, and it is what
   makes prioritised bootstrap possible at all — a well-known id is useless
   without random access.
-- **The settings record id is derived**: `HKDF(master_key, "settings")`, its
-  16 bytes rendered as a **version-4 UUID** — version and variant bits pinned
-  per RFC 9562 §4.4, exactly as any v4 generator treats its randomness. Any
-  client with the key computes it; nothing is stored and nothing is looked
-  up, so a device joining years later derives the same id as the one that
-  created it.
+- **The settings record id is derived**: `HKDF(id_key, "settings")`, its 16
+  bytes rendered as a **version-4 UUID** — version and variant bits pinned
+  per RFC 9562 §4.4, exactly as any v4 generator treats its randomness. The
+  `id_key` is the account's own, generated once and never rotated
+  ([ADR-0020](0020-key-management.md)), so the entry point does not move when
+  the encryption key does. Any client holding the keyring computes it;
+  nothing is stored and nothing is looked up, so a device joining years later
+  derives the same id as the one that created it.
 
   The v4 shape is load-bearing rather than decorative. Every other record id
   is a random v4, so a derived id of any other form is a landmark by shape
@@ -249,11 +251,12 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   decision left open.
 
   **The master key is a named constant, and the derivation is real.**
-  `HKDF(master_key, "settings")` is implemented as specified
-  (`core/crypto/hkdf.dart`, checked against RFC 5869's vectors); what does
-  not exist is the key. `RecordIds.withPlaceholderMasterKey()` supplies a
-  constant in its place, so **every account derives the same settings record
-  id today**. The alternative — a well-known constant id, with the
+  `HKDF(master_key, "settings")`, as this decision then specified, is
+  implemented (`core/crypto/hkdf.dart`, checked against RFC 5869's
+  vectors); what does not exist is the key.
+  `RecordIds.withPlaceholderMasterKey()` supplies a constant in its place, so
+  **every account derives the same settings record id today**. The
+  alternative — a well-known constant id, with the
   derivation deferred — was rejected: it would have left "no record id is
   special" broken in a way that later work would have to notice and undo.
   This way the invariant holds in the code and the only thing outstanding is
@@ -322,8 +325,8 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   names became a fourth kind.
 
   **The derivation keys off a dedicated `id_key`, not the encryption key.**
-  `HKDF(master_key, "settings")` as written here would have coupled record
-  identity to the encryption key, so rotating that key would move the
+  `HKDF(master_key, "settings")` as originally specified would have coupled
+  record identity to the encryption key, so rotating that key would move the
   account's entry point — the one id a fresh device can compute without asking
   the server. The keyring carries an `id_key` generated once and never rotated
   ([ADR-0020](0020-key-management.md)). The derivation and the v4 shaping are
