@@ -30,7 +30,7 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _serverUrlController = TextEditingController(
-    text: 'http://localhost:8080',
+    text: 'http://10.0.2.2:8080',
   );
   final _apiKeyController = TextEditingController();
   final _recoveryCodeController = TextEditingController();
