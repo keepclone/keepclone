@@ -55,10 +55,8 @@ class SecureKeyringStore implements KeyringStore {
   }
 
   @override
-  Future<void> write(Keyring keyring) => _storage.write(
-    key: _keyringKey,
-    value: utf8.decode(keyring.encode()),
-  );
+  Future<void> write(Keyring keyring) =>
+      _storage.write(key: _keyringKey, value: utf8.decode(keyring.encode()));
 
   @override
   Future<void> clear() => _storage.delete(key: _keyringKey);

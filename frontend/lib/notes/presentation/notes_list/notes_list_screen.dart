@@ -74,7 +74,9 @@ class NotesListScreen extends StatelessWidget {
           body: Column(
             children: [
               const RecoveryKitBanner(),
-              Expanded(child: _NotesBody(state: state, cubit: cubit)),
+              Expanded(
+                child: _NotesBody(state: state, cubit: cubit),
+              ),
             ],
           ),
           floatingActionButton: FloatingActionButton(

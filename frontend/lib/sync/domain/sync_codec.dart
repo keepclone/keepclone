@@ -184,7 +184,9 @@ class Aead1SyncCodec implements SyncCodec {
       // Reached when the content was tampered with, or when it was sealed for
       // a different record: the id is bound in, so a spliced ciphertext fails
       // here rather than opening as somebody else's note.
-      throw SyncCodecException('cannot open record $recordId: ${error.message}');
+      throw SyncCodecException(
+        'cannot open record $recordId: ${error.message}',
+      );
     }
   }
 

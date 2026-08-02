@@ -37,11 +37,7 @@ class RecordIds {
   /// 16 bytes, which is a UUID exactly, so the derivation feeds the format
   /// with nothing padded or truncated.
   String _derive(String info) => _asUuidV4(
-    hkdfSha256(
-      inputKeyMaterial: _idKey,
-      info: utf8.encode(info),
-      length: 16,
-    ),
+    hkdfSha256(inputKeyMaterial: _idKey, info: utf8.encode(info), length: 16),
   );
 }
 
