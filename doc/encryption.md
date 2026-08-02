@@ -72,7 +72,7 @@ creates it and uploads it, and the server stores an opaque JSON document:
     {
       "method": "passphrase",
       "kdf": { "alg": "argon2id", "salt": "<16 bytes>",
-               "m": 65536, "t": 3, "p": 4 },
+               "m": 65536, "t": 2, "p": 1 },
       "nonce": "<24 bytes>",
       "keyring": "<wrapped keyring>"
     }
@@ -80,15 +80,25 @@ creates it and uploads it, and the server stores an opaque JSON document:
 }
 ```
 
+The Argon2id parameters above are the settled ones: `m` is 65536 KiB, which
+is 64 MiB, with `t: 2` and `p: 1`.
+
+**`p` must stay 1**, and not as a cost decision: `package:cryptography` runs
+Argon2 lanes on spawned isolates, which hangs under `flutter_test` and has no
+counterpart on Flutter web. A client that writes a wrap with a higher `p`
+therefore produces key material the Flutter client cannot open. Memory is the
+parameter that actually resists a GPU, and 64 MiB is over three times the
+OWASP minimum, so single-lane costs nothing that matters.
+
 The `recovery` wrap always exists. The `passphrase` wrap appears only once a
 user sets one, and adding it rewraps the keyring — it does not change any key
 and re-encrypts no records.
 
-The salt and the KDF parameters are stored rather than compiled in, so
-parameters can be raised later without invalidating existing wraps. A random
-salt tells the server nothing, and a joining device needs both *before* it can
-derive any record id — which is why this lives in its own row rather than in
-the record log.
+The salt and the KDF parameters are stored rather than compiled in, so the
+memory and iteration cost can be raised later without invalidating existing
+wraps. A random salt tells the server nothing, and a joining device needs both
+*before* it can derive any record id — which is why this lives in its own row
+rather than in the record log.
 
 Fetching it requires a device token, so an attacker needs a valid API key
 before they can even see the wrapped blob.
@@ -158,11 +168,8 @@ measurement on any phone. Those parameters live in the key material rather than
 in the code precisely so a real device measurement can change them later
 without invalidating a single existing wrap.
 
-**`p` must stay 1**, and not as a cost decision: `package:cryptography` runs
-Argon2 lanes on spawned isolates, which hangs under `flutter_test` and has no
-counterpart on Flutter web. Memory is the parameter that actually resists a
-GPU, and 64 MiB is over three times the OWASP minimum, so single-lane costs
-nothing that matters.
+Why `p` is pinned to 1 is stated beside the key-material example above; it
+binds every client, not just this one.
 
 XChaCha rather than AES-GCM for a reason specific to this design: a 192-bit
 nonce is safe to generate randomly, while AES-GCM's 96-bit nonce needs
