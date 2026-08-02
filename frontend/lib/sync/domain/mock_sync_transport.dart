@@ -2,10 +2,9 @@ import 'package:logging/logging.dart';
 
 import 'sync_transport.dart';
 
-/// Simulates "the server" without a real network boundary
-/// (architecture.md: "the mock transport should receive outgoing changes,
-/// log what would be sent to the server, simulate server communication
-/// boundaries").
+/// Simulates "the server" without a real network boundary: it accepts
+/// outgoing changes, logs what would have been sent, and answers as the
+/// backend would.
 ///
 /// It allocates sequences the way the backend does -- one counter, handed
 /// out contiguously -- so [SyncEngine]'s cursor arithmetic is exercised

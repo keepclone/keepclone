@@ -17,8 +17,9 @@ import 'local_account_data.dart';
 /// layer for what is a single value.
 ///
 /// It also owns the account's [Keyring], because the two arrive together: a
-/// device that has a token but no keys can sync and render nothing, so
-/// enrolment is not finished until both exist (`doc/encryption.md`).
+/// device that has a token but no keys can neither read what it pulls nor
+/// seal what it writes, so enrolment is not finished until both exist
+/// (`doc/encryption.md`).
 class AuthService {
   AuthService({
     required SessionStore sessionStore,
@@ -64,14 +65,17 @@ class AuthService {
 
   /// The account's keys, or null when this device holds none.
   ///
-  /// Null with a live session is a real state, not a broken one: the record
-  /// log still syncs, and what arrives simply cannot be read yet.
+  /// Null with a live session is treated as not enrolled: `app.dart` shows
+  /// the login gate rather than starting a sync stack that could neither
+  /// read nor write records. It arises only when the keychain lost the
+  /// keyring, and the recovery kit is the way back.
   Keyring? get keyring => _keyring;
 
   /// Restores a session persisted by a previous launch.
   ///
-  /// The keyring is read separately and its absence is not fatal, which is the
-  /// whole point of keeping the two apart in storage.
+  /// The two are read separately because they are stored separately, so
+  /// either can come back without the other. Deciding what a half-restored
+  /// device may do is the gate's job in `app.dart`, not this method's.
   Future<Session?> restore() async {
     final restored = await _sessionStore.read();
     _keyring = await _keyringStore.read();

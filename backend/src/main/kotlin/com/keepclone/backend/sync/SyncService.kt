@@ -143,13 +143,6 @@ class SyncService(
     }
 
     /**
-     * Drops specific versions, never a record's newest one.
-     *
-     * Used by history cleanup, by rank rebalancing, and by the client
-     * purging the predecessor of a settings or labels record so those keep a
-     * single row rather than a history nobody asked for.
-     */
-    /**
      * Returns specific records by id, without a cursor scan.
      *
      * Bootstrap needs this: a fresh device derives its settings record id and
@@ -176,6 +169,13 @@ class SyncService(
         )
     }
 
+    /**
+     * Drops specific versions, never a record's newest one.
+     *
+     * Used by history cleanup, by rank rebalancing, and by the client
+     * purging the predecessor of a settings or labels record so those keep a
+     * single row rather than a history nobody asked for.
+     */
     @Transactional
     fun purgeSnapshots(
         caller: AuthenticatedDevice,

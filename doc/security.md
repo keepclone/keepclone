@@ -161,7 +161,9 @@ account.
 
 The token and the unwrapped keyring both live in the platform keychain
 ([ADR-0008](adr/0008-auth-token-in-secure-storage.md)), not in the local
-database, and are locked independently so a locked app can still sync.
+database, and are locked independently so that a locked app can go on
+syncing — the client does not use that yet, and `doc/encryption.md` says
+why.
 
 ## On the device
 

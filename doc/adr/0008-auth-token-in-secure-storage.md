@@ -16,8 +16,9 @@ identifies but does not authorize, so it can stay in plain SQLite.
 - **2026-08-02** — The unwrapped keyring joins the token here
   ([ADR-0020](0020-key-management.md)), which is what makes the passphrase an
   enrolment-time secret rather than a daily one. The two are locked
-  **independently**: a device whose keyring is behind a biometric gate can
-  still sync, storing ciphertext it cannot yet render.
+  **independently**, so a device whose keyring is behind a biometric gate can
+  go on syncing, storing ciphertext it cannot yet render — the separation is
+  what keeps that possible.
 
   The API key is deliberately *not* stored at all
   ([ADR-0019](0019-api-keys-not-passwords.md)). It is exchanged for a token at

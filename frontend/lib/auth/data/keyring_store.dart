@@ -8,11 +8,15 @@ import '../domain/keyring.dart';
 ///
 /// It sits in the platform keychain beside the session token
 /// (`doc/adr/0008-auth-token-in-secure-storage.md`) but under its **own** key,
-/// and that separation is deliberate rather than tidy: the token and the
-/// keyring are locked independently, so an app that cannot read its keys can
-/// still sync — it collects ciphertext it is not yet able to render. Storing
-/// them together would make a locked app a signed-out app
-/// (`doc/adr/0020-key-management.md`).
+/// and that separation is deliberate rather than tidy: losing one must not
+/// clear the other. A revocation drops the session and keeps the keyring,
+/// because the notes this device wrote and never pushed can be read with
+/// nothing else (`doc/adr/0020-key-management.md`).
+///
+/// What the separation does not buy yet is a device that syncs while its keys
+/// are out of reach. A session without a keyring goes back to the enrolment
+/// gate today; `doc/encryption.md` explains why the alternative waits on
+/// quarantining snapshots this device cannot yet decrypt.
 ///
 /// Honest limits: on Linux this is libsecret, and on web there is no secure
 /// storage at all. `doc/security.md` says what that does and does not defend.

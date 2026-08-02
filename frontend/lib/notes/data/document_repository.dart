@@ -4,8 +4,7 @@ import '../../database/app_database.dart';
 import '../../sync/data/snapshot_queue.dart';
 
 /// The single funnel that applies Document-domain transactions
-/// (architecture.md: "exactly one central mechanism that applies valid
-/// changes to local state").
+/// (`frontend/doc/architecture.md`, "One funnel").
 ///
 /// Each call overwrites the materialized `documents` row immediately, so it
 /// is never stale, and then asks [SnapshotQueue] to queue the note. The

@@ -22,9 +22,9 @@ import '../notes/data/notes_table.dart';
 
 part '../_gen/database/app_database.g.dart';
 
-/// The single local persistence layer (architecture.md: "the local database
-/// is the source from which the UI reads"). Repositories built on top of
-/// this are the only place business logic touches the database directly.
+/// The single local persistence layer: the UI reads from here, never from
+/// the network. Repositories built on top of this are the only place
+/// business logic touches the database directly.
 @DriftDatabase(
   tables: [
     Notes,

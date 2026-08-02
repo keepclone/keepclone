@@ -130,9 +130,11 @@ beside the device token ([ADR-0008](0008-auth-token-in-secure-storage.md)),
 optionally behind a biometric gate. Day to day the app never asks for a
 passphrase — only to enrol a device or to change it.
 
-The device token and the keyring are locked **independently**, so a locked app
-still syncs: it pulls ciphertext and stores it, and simply cannot render until
-unlocked. Background sync keeps working behind the biometric gate.
+The device token and the keyring are locked **independently**, which is what
+lets a locked app go on syncing: it pulls ciphertext and stores it, and cannot
+render until unlocked. Storing them together would make a locked app a
+signed-out one — background sync behind a biometric gate would stop being
+expressible at all.
 
 Honest caveat: on Linux desktop this is libsecret, and on web there is no
 secure storage at all — a non-extractable WebCrypto key in IndexedDB is the
@@ -221,3 +223,11 @@ vectors (`test/core/argon2id_vector_test.dart`). That test earns its place
 whatever one thinks of the library: it fails loudly if an upgrade ever changes
 the output, which would otherwise silently make every existing keyring
 unopenable.
+
+## Revisions
+
+- **2026-08-02** — Reworded the independent-locking paragraph to state what
+  the separation makes possible rather than what the client does today. The
+  decision is unchanged; the client currently sends a keyring-less session
+  back to the gate, which is tracked on the roadmap, not here
+  ([`doc/encryption.md`](../encryption.md) has the reason).
