@@ -28,9 +28,9 @@ void main() {
     final light = noteEditorStyle(AppTheme.light());
     final dark = noteEditorStyle(AppTheme.dark());
 
-    check(light.textStyleConfiguration.text.color).not(
-      (it) => it.equals(dark.textStyleConfiguration.text.color),
-    );
+    check(
+      light.textStyleConfiguration.text.color,
+    ).not((it) => it.equals(dark.textStyleConfiguration.text.color));
   });
 
   test('cursor and selection are seeded from the colour scheme', () {

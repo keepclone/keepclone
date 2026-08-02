@@ -30,21 +30,14 @@ class SyncApiTest(
     private lateinit var deviceA: String
     private lateinit var deviceB: String
 
-    private val password = "correct horse battery"
-
     @BeforeEach
     fun setUp() {
-        val email = "user-${System.nanoTime()}@example.test"
-        api.register(email, password)
-        deviceA = api.login(email, password, "device-a", "Device A")
-        deviceB = api.login(email, password, "device-b", "Device B")
+        val apiKey = api.readJson(api.createAccount())["api_key"].asString()
+        deviceA = api.enrol(apiKey, "device-a")
+        deviceB = api.enrol(apiKey, "device-b")
     }
 
-    private fun newAccountDevice(): String {
-        val email = "other-${System.nanoTime()}@example.test"
-        api.register(email, password)
-        return api.login(email, password, "device-x")
-    }
+    private fun newAccountDevice(): String = api.enrolNewAccount("device-x")
 
     private fun pushBody(
         recordId: String,

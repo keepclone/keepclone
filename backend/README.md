@@ -40,18 +40,37 @@ docker compose up --build -d
 python3 tool/smoke_test.py
 ```
 
-Registers an account, logs in two devices, pushes from one, pulls from the
-other, and verifies idempotency, echo suppression, and account isolation.
+Creates an account, enrols two devices with its key, stores key material and
+reads it back from the other device, pushes from one, pulls from the other, and
+verifies idempotency, echo suppression, and account isolation.
 Standard library only, so it also runs in CI.
 
 ## API
 
 | Endpoint | Body | Returns |
 |---|---|---|
-| `POST /auth/register` | `{email, password}` | `201 {account_id, email}` |
-| `POST /auth/login` | `{email, password, device_id, device_name?}` | `{token, account_id, device_id}` |
-| `POST /sync/push` | `{note_changes[], document_changes[]}` | `{server_version_by_entity_id}` |
-| `POST /sync/pull` | `{cursor: {value}}` | `{changes[], next_cursor}` |
+| `GET /server-info` | — | `{service, registration_open}` |
+| `POST /accounts` | — | `201 {account_id, api_key}` |
+| `POST /auth/enrol` | `{api_key, device_id}` | `{token, account_id, device_id}` |
+| `GET /devices` | — | `[{id, device_id, created_at, last_seen_at, current}]` |
+| `DELETE /devices/{id}` | — | `204` |
+| `GET /account/keys` | — | `[{id, created_at, last_used_at?}]` |
+| `POST /account/keys` | — | `201 {id, api_key}` |
+| `DELETE /account/keys/{id}` | — | `204` |
+| `GET /account/key-material` | — | `{material_json}`, or `404 {error: "no_key_material"}` |
+| `PUT /account/key-material` | `{material_json}` | `204` |
+| `POST /sync/push` | `{snapshots[]}` | `{seq_by_client_change_id, first_seq, last_seq}` |
+| `POST /sync/pull` | `{cursor: {value}}` | `{snapshots[], next_cursor}` |
 
 `/sync/*` requires `Authorization: Bearer <token>`. The token never expires;
 revoke a device by deleting its row in `devices`.
+
+There is no email and no password: an API key enrols a device and is then
+discarded by the client, and the per-device token does everything else
+([ADR-0019](../doc/adr/0019-api-keys-not-passwords.md)). An `api_key` is
+returned exactly once, at the moment it is minted — only its hash is stored.
+
+`POST /accounts` is refused with `registration_closed` when
+`keepclone.registration.open` is false, which is what any publicly reachable
+deployment should set. Device *names* are not here: they are personal data and
+sync as an encrypted record instead.

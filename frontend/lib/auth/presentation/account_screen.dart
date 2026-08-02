@@ -4,13 +4,11 @@ import 'package:provider/provider.dart';
 import '../../sync/data/sync_repository.dart';
 import '../../sync/domain/sync_engine.dart';
 import '../domain/auth_service.dart';
+import 'devices_screen.dart';
 
 /// Where the account lives: which server this device talks to, whether its
-/// changes have got there, and how to sign out.
-///
-/// Sign-out previously had no entry point at all -- `AuthService.logout()`
-/// was only reachable when the server rejected a token. This is that entry
-/// point.
+/// changes have got there, the other devices on the account, and how to sign
+/// out.
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
 
@@ -48,16 +46,40 @@ class _AccountScreenState extends State<AccountScreen> {
     await _refreshPending();
   }
 
+  /// Signing out deliberately deletes the local copy.
+  ///
+  /// Leaving a readable replica on a device the user has just disconnected is
+  /// the opposite of what they asked for. Because that is destructive, the
+  /// confirmation names the cost -- and names unsynced work specifically,
+  /// since that is the only part with no copy anywhere else.
   Future<void> _signOut() async {
     final auth = context.read<AuthService>();
     final navigator = Navigator.of(context);
+    await _refreshPending();
+    if (!mounted) return;
+
+    final unsynced = _pending ?? 0;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Sign out?'),
-        content: const Text(
-          'Notes stay on this device. Anything not yet synced will still '
-          'be waiting when you sign back in.',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Every note on this device is removed. They stay on the server '
+              'and come back when you sign in again.',
+            ),
+            if (unsynced > 0) ...[
+              const SizedBox(height: 12),
+              Text(
+                '$unsynced change(s) have not reached the server yet. '
+                'Signing out now loses them for good.',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
         ),
         actions: [
           TextButton(
@@ -66,13 +88,14 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Sign out'),
+            child: const Text('Sign out and delete'),
           ),
         ],
       ),
     );
     if (confirmed != true) return;
-    await auth.logout();
+
+    await auth.signOut();
     // The auth gate in app.dart swaps the tree once the session clears, so
     // this only has to leave the page.
     navigator.popUntil((route) => route.isFirst);
@@ -113,10 +136,23 @@ class _AccountScreenState extends State<AccountScreen> {
                     child: const Text('Sync now'),
                   ),
           ),
+          if (session != null)
+            ListTile(
+              leading: const Icon(Icons.devices_outlined),
+              title: const Text('Devices and keys'),
+              subtitle: const Text('See what is connected, and disconnect it'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => DevicesScreen(session: session),
+                ),
+              ),
+            ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.logout),
             title: const Text('Sign out'),
+            subtitle: const Text('Removes every note from this device'),
             onTap: _signOut,
           ),
         ],

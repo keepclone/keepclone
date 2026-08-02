@@ -1,7 +1,8 @@
 package com.keepclone.backend.config
 
-import com.keepclone.backend.auth.EmailAlreadyRegisteredException
-import com.keepclone.backend.auth.InvalidCredentialsException
+import com.keepclone.backend.account.KeyMaterialMissingException
+import com.keepclone.backend.auth.InvalidApiKeyException
+import com.keepclone.backend.auth.RegistrationClosedException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.MethodArgumentNotValidException
@@ -15,13 +16,22 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 @RestControllerAdvice
 class ApiExceptionHandler {
 
-    @ExceptionHandler(EmailAlreadyRegisteredException::class)
-    fun handleEmailTaken(exception: EmailAlreadyRegisteredException) =
-        error(HttpStatus.CONFLICT, "email_already_registered")
+    @ExceptionHandler(InvalidApiKeyException::class)
+    fun handleInvalidApiKey(exception: InvalidApiKeyException) =
+        error(HttpStatus.UNAUTHORIZED, "invalid_api_key")
 
-    @ExceptionHandler(InvalidCredentialsException::class)
-    fun handleInvalidCredentials(exception: InvalidCredentialsException) =
-        error(HttpStatus.UNAUTHORIZED, "invalid_credentials")
+    @ExceptionHandler(RegistrationClosedException::class)
+    fun handleRegistrationClosed(exception: RegistrationClosedException) =
+        error(HttpStatus.FORBIDDEN, "registration_closed")
+
+    /**
+     * A 404 that means "this account has no keys yet", which a client has to
+     * tell apart from a wrong URL -- so it carries the code rather than an
+     * empty body.
+     */
+    @ExceptionHandler(KeyMaterialMissingException::class)
+    fun handleMissingKeyMaterial(exception: KeyMaterialMissingException) =
+        error(HttpStatus.NOT_FOUND, "no_key_material")
 
     @ExceptionHandler(MethodArgumentNotValidException::class)
     fun handleValidation(exception: MethodArgumentNotValidException): ResponseEntity<Map<String, String>> {

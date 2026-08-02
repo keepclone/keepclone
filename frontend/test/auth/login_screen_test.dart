@@ -5,11 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:keepclone/auth/data/session_store.dart';
-import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/auth/data/auth_api_client.dart';
+import 'package:keepclone/auth/data/keyring_store.dart';
+import 'package:keepclone/auth/data/session_store.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
+import 'package:keepclone/auth/domain/keyring.dart';
+import 'package:keepclone/auth/domain/keyring_vault.dart';
+import 'package:keepclone/auth/domain/local_account_data.dart';
+import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/auth/presentation/login_screen.dart';
+import 'package:keepclone/core/network/api_client.dart';
 
 class _FakeSessionStore implements SessionStore {
   Session? session;
@@ -24,36 +29,110 @@ class _FakeSessionStore implements SessionStore {
   Future<void> clear() async => session = null;
 }
 
-AuthService _authServiceWith({required int loginStatus}) {
+class _FakeKeyringStore implements KeyringStore {
+  Keyring? keyring;
+
+  @override
+  Future<Keyring?> read() async => keyring;
+
+  @override
+  Future<void> write(Keyring value) async => keyring = value;
+
+  @override
+  Future<void> clear() async => keyring = null;
+}
+
+class _FakeLocalAccountData implements LocalAccountData {
+  String? boundAccountId;
+
+  @override
+  Future<String?> accountId() async => boundAccountId;
+
+  @override
+  Future<void> bindTo(String accountId) async => boundAccountId = accountId;
+
+  @override
+  Future<void> clear() async => boundAccountId = null;
+}
+
+AuthService _authServiceWith({
+  int enrolStatus = 200,
+  bool registrationOpen = true,
+  bool reachable = true,
+  String? keyMaterialJson,
+}) {
+  var storedKeyMaterial = keyMaterialJson;
+
   final client = MockClient((request) async {
-    final failed = loginStatus >= 400;
+    if (!reachable) throw const SocketExceptionStub();
+
+    if (request.url.path == '/server-info') {
+      return http.Response(
+        jsonEncode({
+          'service': 'keepclone',
+          'registration_open': registrationOpen,
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    if (request.url.path == '/account/key-material') {
+      if (request.method == 'PUT') {
+        storedKeyMaterial =
+            (jsonDecode(request.body) as Map<String, Object?>)['material_json']
+                as String;
+        return http.Response('', 204);
+      }
+      return http.Response(
+        jsonEncode(
+          storedKeyMaterial == null
+              ? {'error': 'no_key_material'}
+              : {'material_json': storedKeyMaterial},
+        ),
+        storedKeyMaterial == null ? 404 : 200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
     return http.Response(
       jsonEncode(
-        failed
-            ? {'error': 'invalid_credentials'}
+        enrolStatus >= 400
+            ? {'error': 'invalid_api_key'}
             : {
                 'token': 'issued-token',
                 'account_id': 'acc-1',
                 'device_id': 'device-1',
               },
       ),
-      loginStatus,
+      enrolStatus,
       headers: {'content-type': 'application/json'},
     );
   });
 
   return AuthService(
     sessionStore: _FakeSessionStore(),
+    keyringStore: _FakeKeyringStore(),
+    keyringVault: KeyringVault(Aead1CryptoSuite()),
+    localAccountData: _FakeLocalAccountData(),
     deviceId: 'device-1',
     authApiClientFactory: (serverUrl) =>
         AuthApiClient(ApiClient(baseUrl: serverUrl, httpClient: client)),
+    accountApiClientFactory: (serverUrl, token) => AccountApiClient(
+      api: ApiClient(baseUrl: serverUrl, httpClient: client),
+      token: token,
+    ),
   );
 }
 
-/// Mirrors how `App` gates on the session: the login screen is replaced once
-/// there is one. Without that, the screen's progress indicator spins forever
-/// and never settles, because on success it deliberately leaves its own state
-/// alone.
+/// Stands in for a transport failure, which the client turns into an
+/// [ApiException] like any other.
+class SocketExceptionStub implements Exception {
+  const SocketExceptionStub();
+}
+
+/// Mirrors how `App` gates on the session: the enrolment screen is replaced
+/// once there is one. Without that, the screen's progress indicator spins
+/// forever and never settles, because on success it deliberately leaves its
+/// own state alone.
 Widget _gatedApp(AuthService authService) {
   return MaterialApp(
     home: ValueListenableBuilder<Session?>(
@@ -65,97 +144,137 @@ Widget _gatedApp(AuthService authService) {
   );
 }
 
-Future<void> _fillCredentials(WidgetTester tester) async {
-  await tester.enterText(
-    find.widgetWithText(TextFormField, 'Email'),
-    'a@b.test',
-  );
-  await tester.enterText(
-    find.widgetWithText(TextFormField, 'Password'),
-    'correct horse battery',
-  );
+Future<void> _testConnection(WidgetTester tester) async {
+  await tester.tap(find.widgetWithText(FilledButton, 'Test connection'));
+  await tester.pumpAndSettle();
 }
 
 void main() {
-  testWidgets('signing in stores a session and leaves the gate', (
+  testWidgets('the key field appears only once the server has answered', (
     tester,
   ) async {
-    final authService = _authServiceWith(loginStatus: 200);
+    final authService = _authServiceWith();
     addTearDown(authService.dispose);
     await tester.pumpWidget(_gatedApp(authService));
 
-    await _fillCredentials(tester);
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    expect(find.widgetWithText(TextFormField, 'API key'), findsNothing);
+
+    await _testConnection(tester);
+
+    expect(find.widgetWithText(TextFormField, 'API key'), findsOne);
+  });
+
+  testWidgets('a valid key enrols the device and leaves the gate', (
+    tester,
+  ) async {
+    final authService = _authServiceWith();
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
+    await _testConnection(tester);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'API key'),
+      'kc_good',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Connect this device'));
     await tester.pumpAndSettle();
 
     check(authService.token).equals('issued-token');
     expect(find.text('signed in'), findsOne);
   });
 
-  testWidgets('a rejected sign-in shows why and keeps the form', (
+  testWidgets('a rejected key explains itself and keeps the form', (
     tester,
   ) async {
-    final authService = _authServiceWith(loginStatus: 401);
+    final authService = _authServiceWith(enrolStatus: 401);
     addTearDown(authService.dispose);
-    await tester.pumpWidget(
-      MaterialApp(home: LoginScreen(authService: authService)),
-    );
+    await tester.pumpWidget(_gatedApp(authService));
+    await _testConnection(tester);
 
-    await _fillCredentials(tester);
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'API key'),
+      'kc_wrong',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Connect this device'));
     await tester.pumpAndSettle();
 
-    expect(find.text('That email and password do not match.'), findsOne);
+    expect(find.textContaining('That key was not recognised'), findsOne);
     check(authService.token).isNull();
   });
 
-  testWidgets('empty fields are reported before any request', (tester) async {
-    final authService = _authServiceWith(loginStatus: 200);
+  testWidgets('a server that creates accounts offers to make one', (
+    tester,
+  ) async {
+    final authService = _authServiceWith();
     addTearDown(authService.dispose);
-    await tester.pumpWidget(
-      MaterialApp(home: LoginScreen(authService: authService)),
-    );
+    await tester.pumpWidget(_gatedApp(authService));
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-    await tester.pumpAndSettle();
+    await _testConnection(tester);
 
-    expect(find.text('Enter your email'), findsOne);
-    expect(find.text('Enter your password'), findsOne);
-    check(authService.token).isNull();
+    expect(find.text('Create a new account instead'), findsOne);
   });
 
-  testWidgets('a server address without a scheme is rejected', (tester) async {
-    final authService = _authServiceWith(loginStatus: 200);
+  testWidgets('a closed server does not offer to create an account', (
+    tester,
+  ) async {
+    final authService = _authServiceWith(registrationOpen: false);
     addTearDown(authService.dispose);
-    await tester.pumpWidget(
-      MaterialApp(home: LoginScreen(authService: authService)),
-    );
+    await tester.pumpWidget(_gatedApp(authService));
+
+    await _testConnection(tester);
+
+    expect(find.text('Create a new account instead'), findsNothing);
+    expect(find.widgetWithText(TextFormField, 'API key'), findsOne);
+  });
+
+  testWidgets('a server address without a scheme is rejected locally', (
+    tester,
+  ) async {
+    final authService = _authServiceWith();
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
 
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Server address'),
       'localhost:8080',
     );
-    await _fillCredentials(tester);
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-    await tester.pumpAndSettle();
+    await _testConnection(tester);
 
     expect(
       find.text('Enter a full address, including http:// or https://'),
       findsOne,
     );
-    check(authService.token).isNull();
+    expect(find.widgetWithText(TextFormField, 'API key'), findsNothing);
   });
 
-  testWidgets('the create-account toggle relabels the action', (tester) async {
-    final authService = _authServiceWith(loginStatus: 200);
+  testWidgets('an unreachable server reports that, not a bad key', (
+    tester,
+  ) async {
+    final authService = _authServiceWith(reachable: false);
     addTearDown(authService.dispose);
-    await tester.pumpWidget(
-      MaterialApp(home: LoginScreen(authService: authService)),
-    );
+    await tester.pumpWidget(_gatedApp(authService));
 
-    await tester.tap(find.text('Create a new account'));
+    await _testConnection(tester);
+
+    expect(find.textContaining('could not reach the server'), findsOne);
+    expect(find.widgetWithText(TextFormField, 'API key'), findsNothing);
+  });
+
+  testWidgets('editing the address puts the key field away again', (
+    tester,
+  ) async {
+    final authService = _authServiceWith();
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
+    await _testConnection(tester);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Server address'),
+      'http://elsewhere.test:8080',
+    );
     await tester.pumpAndSettle();
 
-    expect(find.widgetWithText(FilledButton, 'Create account'), findsOne);
+    expect(find.widgetWithText(TextFormField, 'API key'), findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Test connection'), findsOne);
   });
 }

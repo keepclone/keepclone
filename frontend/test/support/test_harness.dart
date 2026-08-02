@@ -2,17 +2,18 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
-import 'package:keepclone/sync/domain/record_ids.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/mock_sync_transport.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_cubit.dart';
+import 'test_keys.dart';
 import 'package:provider/provider.dart';
 
 /// Unmounts the widget tree (so `BlocProvider`/cubit disposal cancels its
@@ -47,7 +48,7 @@ class TestHarness {
     final settingsRepository = SettingsRepository(
       database,
       snapshotQueue,
-      recordIds: RecordIds.withPlaceholderMasterKey(),
+      recordIds: testRecordIds,
     );
     final noteRepository = NoteRepository(database, snapshotQueue);
     final labelRepository = LabelRepository(
@@ -61,6 +62,11 @@ class TestHarness {
       deviceId: 'test-device',
       labelRepository: labelRepository,
       settingsRepository: settingsRepository,
+      deviceNameRepository: DeviceNameRepository(
+        database,
+        snapshotQueue,
+        settingsRepository,
+      ),
     );
     final syncEngine = SyncEngine(
       syncRepository: syncRepository,
@@ -69,6 +75,7 @@ class TestHarness {
     );
     return TestHarness._(
       database: database,
+      settingsRepository: settingsRepository,
       noteRepository: noteRepository,
       labelRepository: labelRepository,
       documentRepository: documentRepository,
@@ -79,6 +86,7 @@ class TestHarness {
 
   TestHarness._({
     required this.database,
+    required this.settingsRepository,
     required this.noteRepository,
     required this.labelRepository,
     required this.documentRepository,
@@ -87,6 +95,7 @@ class TestHarness {
   });
 
   final AppDatabase database;
+  final SettingsRepository settingsRepository;
   final NoteRepository noteRepository;
   final LabelRepository labelRepository;
   final DocumentRepository documentRepository;
@@ -100,6 +109,7 @@ class TestHarness {
         Provider<LabelRepository>.value(value: labelRepository),
         Provider<DocumentRepository>.value(value: documentRepository),
         Provider<SyncRepository>.value(value: syncRepository),
+        Provider<SettingsRepository>.value(value: settingsRepository),
         Provider<SyncEngine>.value(value: syncEngine),
         BlocProvider<NotesListCubit>(
           create: (_) => NotesListCubit(

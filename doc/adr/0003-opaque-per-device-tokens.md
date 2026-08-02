@@ -39,3 +39,18 @@ later behind the same filter, as an option.
   handle being logged out by re-authenticating and bootstrapping fresh.
   This is the one place device identity legitimately survives; the change
   log itself no longer records it ([ADR-0012](0012-blind-append-only-log.md)).
+
+- **2026-08-02** — The credential that issues a token changed; the token model
+  did not. Login by email and password became **enrolment with an API key**
+  ([ADR-0019](0019-api-keys-not-passwords.md)), which is a one-for-one
+  substitution: the key is exchanged for a per-device token and everything
+  downstream — the device row, `lastPulledSeq`, revocation, garbage collection
+  — is untouched. Letting the key authenticate every request instead was
+  rejected precisely because it would collapse the device identity this
+  revision established.
+
+  The key and the token are now the same kind of object, hashed the same way
+  for the same reason, so the timing-parity defence a guessable secret needed
+  is gone. Revoking a device also became a user-facing action rather than a
+  DBA one, which makes the tombstone-collection lever above something a person
+  can actually pull.

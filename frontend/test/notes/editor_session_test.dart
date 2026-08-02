@@ -8,8 +8,8 @@ import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
-import 'package:keepclone/sync/domain/record_ids.dart';
 import 'package:keepclone/notes/domain/editor_session.dart';
+import '../support/test_keys.dart';
 
 void main() {
   late AppDatabase database;
@@ -31,7 +31,7 @@ void main() {
       SettingsRepository(
         database,
         snapshotQueue,
-        recordIds: RecordIds.withPlaceholderMasterKey(),
+        recordIds: testRecordIds,
       ),
     );
     documentRepository = DocumentRepository(database, snapshotQueue);

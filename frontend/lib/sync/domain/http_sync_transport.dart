@@ -12,7 +12,7 @@ import 'sync_transport.dart';
 class HttpSyncTransport implements SyncTransport {
   HttpSyncTransport({
     required SyncApiClient apiClient,
-    SyncCodec codec = const PlaintextSyncCodec(),
+    required SyncCodec codec,
     Logger? logger,
   }) : _apiClient = apiClient,
        _codec = codec,
@@ -24,18 +24,21 @@ class HttpSyncTransport implements SyncTransport {
 
   @override
   Future<PushAck> push(List<SnapshotRecord> snapshots) async {
-    final response = await _apiClient.push(
-      PushRequestDto(
-        snapshots: [
-          for (final snapshot in snapshots)
-            SnapshotDto(
-              clientChangeId: snapshot.clientChangeId,
-              recordId: snapshot.recordId,
-              contentJson: _codec.encode(snapshot.contentJson),
-            ),
-        ],
-      ),
-    );
+    final outgoing = <SnapshotDto>[];
+    for (final snapshot in snapshots) {
+      outgoing.add(
+        SnapshotDto(
+          clientChangeId: snapshot.clientChangeId,
+          recordId: snapshot.recordId,
+          contentJson: await _codec.encode(
+            snapshot.contentJson,
+            recordId: snapshot.recordId,
+          ),
+        ),
+      );
+    }
+
+    final response = await _apiClient.push(PushRequestDto(snapshots: outgoing));
 
     _logger.info('pushed ${snapshots.length} snapshot(s)');
 
@@ -52,7 +55,7 @@ class HttpSyncTransport implements SyncTransport {
       PullRequestDto(cursor: SyncCursorDto(value: cursor.value)),
     );
 
-    final snapshots = _readable(response.snapshots);
+    final snapshots = await _readable(response.snapshots);
     if (snapshots.isNotEmpty) {
       _logger.info('pulled ${snapshots.length} snapshot(s)');
     }
@@ -70,7 +73,7 @@ class HttpSyncTransport implements SyncTransport {
       FetchRecordsRequestDto(recordIds: recordIds),
     );
     _logger.info('fetched ${response.snapshots.length} record(s) by id');
-    return _readable(response.snapshots);
+    return await _readable(response.snapshots);
   }
 
   @override
@@ -87,7 +90,9 @@ class HttpSyncTransport implements SyncTransport {
   }
 
   /// Unwraps envelopes, dropping the ones this build cannot read.
-  List<RemoteSnapshot> _readable(List<RemoteSnapshotDto> incoming) {
+  Future<List<RemoteSnapshot>> _readable(
+    List<RemoteSnapshotDto> incoming,
+  ) async {
     final snapshots = <RemoteSnapshot>[];
     for (final snapshot in incoming) {
       if (snapshot.deleted) {
@@ -109,7 +114,10 @@ class HttpSyncTransport implements SyncTransport {
             seq: snapshot.seq,
             recordId: snapshot.recordId,
             deleted: false,
-            contentJson: _codec.decode(snapshot.contentJson ?? ''),
+            contentJson: await _codec.decode(
+              snapshot.contentJson ?? '',
+              recordId: snapshot.recordId,
+            ),
           ),
         );
       } on SyncCodecException catch (error) {

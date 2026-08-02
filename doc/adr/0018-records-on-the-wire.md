@@ -317,3 +317,45 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   set; what a snapshot encodes is sorted by id, so a note whose labels did not
   change encodes identically every time rather than showing up as an edit
   nobody made.
+
+- **2026-08-02** — Key management settled the derivation's input, and device
+  names became a fourth kind.
+
+  **The derivation keys off a dedicated `id_key`, not the encryption key.**
+  `HKDF(master_key, "settings")` as written here would have coupled record
+  identity to the encryption key, so rotating that key would move the
+  account's entry point — the one id a fresh device can compute without asking
+  the server. The keyring carries an `id_key` generated once and never rotated
+  ([ADR-0020](0020-key-management.md)). The derivation and the v4 shaping are
+  unchanged; only the input is, which is the single line
+  `RecordIds.withPlaceholderMasterKey` always anticipated.
+
+  **`devices` is a record kind.** A device's human-readable name is real
+  personal data, so it is not a server column: it lives in a record, keyed by
+  device id, and is therefore encrypted and synced by the mechanism that
+  already exists ([ADR-0019](0019-api-keys-not-passwords.md)). It takes the
+  labels record's shape exactly — a map merged by union with last-write-wins
+  per entry — because it has the labels record's problem exactly: two devices
+  renaming while offline must not clobber each other. Its id is random per
+  account and reached through a second pointer in settings.
+
+  The device list is then a join across the trust boundary: the server supplies
+  identity, last-seen and which row is current, the record supplies names. An
+  entry orphaned by a revocation is harmless, since the list is driven by
+  server rows; the revoking device drops it opportunistically.
+
+- **2026-08-02** — Built, and the placeholder is gone.
+
+  `RecordIds` now takes the account's `id_key` from its keyring, so two
+  accounts derive different settings record ids and the exposure the previous
+  two entries recorded is closed. `RecordIds.withPlaceholderMasterKey` and the
+  named constant behind it are deleted rather than left as a fallback: a
+  stand-in that still compiles is a stand-in something will quietly use.
+
+  The v4 shaping, the HKDF and the "no record id is special" invariant are
+  untouched — which was the whole point of implementing the derivation before
+  the key existed. The one-line replacement it anticipated turned out to be
+  one line in `record_ids.dart` and one design decision elsewhere:
+  `SettingsRepository` now takes a `RecordIds Function()` rather than a value,
+  because the repositories are built at startup and the keys arrive at
+  sign-in.

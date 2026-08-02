@@ -33,7 +33,7 @@ com.keepclone.backend
   config/     security chain, token filter, error mapping
   account/    accounts (JPA)
   device/     devices (JPA)
-  auth/       register, login, token issuing
+  auth/       server info, account creation, enrolment, secret issuing
   sync/       push, pull, purge, the change log
 ```
 
@@ -52,8 +52,10 @@ actually the better tool; do not "unify" them.
 
 | Table | Purpose |
 |---|---|
-| `accounts` | email, BCrypt password hash, the per-account `seq` counter |
-| `devices` | one row per installation; hashed bearer token, last pulled `seq` |
+| `accounts` | a random id and the per-account `seq` counter; no personal data at all |
+| `account_keys` | hashed API keys, one-to-many per account |
+| `account_key_material` | the account's wrapped keyring, one opaque document per account |
+| `devices` | one row per installation; hashed bearer token, last pulled `seq`, which key enrolled it — deliberately no name |
 | `snapshots` | the append-only log: one row per record version |
 
 There is one migration, `V1__init.sql`. An earlier draft split this across
@@ -84,12 +86,21 @@ constraint and `on conflict do nothing returning`.
 
 ## Authentication
 
-Email plus password, with **opaque per-device bearer tokens** — not JWTs
-([ADR-0003](../../doc/adr/0003-opaque-per-device-tokens.md)).
+Two secrets, deliberately unrelated
+([ADR-0019](../../doc/adr/0019-api-keys-not-passwords.md)). An **API key**
+enrols a device; an **opaque per-device bearer token** — not a JWT
+([ADR-0003](../../doc/adr/0003-opaque-per-device-tokens.md)) — authenticates
+every request after that.
 
-At login the server generates 256 random bits, stores their SHA-256 on the
+There is no email and no password. An account is a random id owning opaque
+blobs, which keeps personal data out of a server whose whole premise is that
+it cannot read anything.
+
+At enrolment the server generates 256 random bits, stores their SHA-256 on the
 device row, and returns the token once. The client keeps it in the platform
-keychain (`flutter_secure_storage`) and sends it on every call.
+keychain (`flutter_secure_storage`) and sends it on every call, and **discards
+the API key** — so a stolen unlocked device yields one revocable token rather
+than the account's credential.
 
 - **No expiry, no refresh flow.** A notes app should not ask you to sign in
   again, and a never-expiring token is the honest way to say that.
@@ -98,8 +109,14 @@ keychain (`flutter_secure_storage`) and sends it on every call.
   statelessness it was chosen for.
 - **Hashing is SHA-256, not BCrypt**, because the input is full-entropy
   random output — a slow KDF would only tax every request without making a
-  2^256 search meaningfully harder. Passwords, which *are* guessable, use
-  BCrypt.
+  2^256 search meaningfully harder. Keys and tokens are the same kind of
+  object and share one implementation, `OpaqueSecrets`. With no guessable
+  secret left in the auth path, there is nothing for a timing-parity decoy to
+  protect either.
+- **Keys and devices are separate lists.** Revoking a key stops future
+  enrolments; it deliberately does not sign out the devices that key already
+  enrolled, or rotating one would become a mass logout. Each device records
+  which key let it in.
 
 Cost: one indexed lookup per request. At this scale, irrelevant; in exchange
 the whole refresh-token apparatus never has to be built. This mirrors how
@@ -111,10 +128,18 @@ tombstones once every device has seen them. A device inactive past the
 threshold is signed out so it cannot pin them forever — so signing out is no
 longer purely a security action.
 
-Registration is open, because the deployment target is a private network
-where reachability is the real gate
-([ADR-0004](../../doc/adr/0004-registration-is-open.md)). A publicly exposed
-deployment should disable it.
+Registration is open **by default**, because the deployment target is a
+private network where reachability is the real gate
+([ADR-0004](../../doc/adr/0004-registration-is-open.md)). Set
+`keepclone.registration.open: false` for anything publicly reachable and hand
+out keys yourself; the unauthenticated `GET /server-info` tells the client
+which mode it is talking to, which it needs anyway to confirm an address
+before anyone pastes a secret into it.
+
+**Device names are not stored here.** A name like "work laptop" is personal
+data, so it lives in the account's encrypted `devices` record and the devices
+list is assembled client-side: the server supplies identity, last-seen and
+which row is the caller, the record supplies names.
 
 ## The API
 
@@ -123,8 +148,16 @@ bridges them via one property in `application.yml`).
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /auth/register` | create an account |
-| `POST /auth/login` | authenticate, register the device, get a token |
+| `GET /server-info` | identify the server, and whether it creates accounts |
+| `POST /accounts` | create an account, returning its first API key |
+| `POST /auth/enrol` | trade an API key for this device's token |
+| `GET /devices` | the account's devices, without their names |
+| `DELETE /devices/{id}` | sign a device out for good |
+| `GET /account/keys` | the account's API keys, without revealing them |
+| `POST /account/keys` | mint a key, returned exactly once |
+| `DELETE /account/keys/{id}` | revoke a key |
+| `GET /account/key-material` | the account's wrapped keyring, for a device that is unlocking |
+| `PUT /account/key-material` | replace it, after a passphrase change |
 | `POST /sync/push` | store snapshots, get back the `seq` range they occupied |
 | `POST /sync/pull` | get snapshots after a cursor |
 | `POST /sync/records:fetch` | get named records by id, for bootstrap |

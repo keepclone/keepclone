@@ -216,8 +216,8 @@ the repositories, which is what the abstraction was for.
 
 **Content leaves the device inside an envelope**
 (`{"v":1,"enc":"none","data":…}`, see `SyncCodec`), which is what leaves
-opt-in end-to-end encryption as a client-only change later
-([ADR-0005](../../doc/adr/0005-opt-in-end-to-end-encryption.md)). One
+end-to-end encryption as a client-only change later
+([ADR-0005](../../doc/adr/0005-end-to-end-encryption-is-always-on.md)). One
 unreadable payload is skipped with a warning rather than stalling the loop
 or corrupting a note.
 
@@ -231,9 +231,20 @@ revisions; both are conditional on a divergence and remove it.
 
 **Notes are overwritten; the label set is merged.** Union by id,
 last-write-wins per entry, so two devices creating labels offline both keep
-theirs. This is the one place `applyRemote` is not a blind overwrite, which
-makes it exactly the place someone will "fix" to match the pattern
-everywhere else.
+theirs.
+
+There are exactly two places `applyRemote` is not a blind overwrite, which
+makes them exactly the places someone will "fix" to match the pattern
+everywhere else. The label set is one. The other is one field:
+
+**`recovery_kit_saved` only ever goes false → true.** A device that has just
+answered the prompt but not yet pushed would otherwise have that undone by an
+older settings snapshot arriving, and the user would be asked again about a
+kit they already saved. It is monotonic because it records an *answer* rather
+than a value, and nothing in the app un-answers it — so `applyRemote` ORs it
+with what is already stored instead of taking the newer side. The two
+pointers beside it keep the ordinary rule, except that an absent one leaves
+this device's own alone rather than clearing it.
 
 **Bootstrap runs before the first pull.** The settings record id is derived,
 so a fresh device fetches it by id, reads the labels record id from inside
@@ -253,10 +264,53 @@ keychain via `flutter_secure_storage`, so you sign in once per device. That's
 deliberately different from the device id in `key_value`, which identifies but
 doesn't authorize, and lives in plain SQLite.
 
-`App` builds the sync stack *after* login (it needs the server URL and token),
-which is why `SyncEngine` is constructed there rather than in `main.dart`. If
-the server ever rejects the token, the app drops back to the gate rather than
-retrying forever.
+`App` builds the sync stack *after* login (it needs the server URL, the token
+and the account's keys), which is why `SyncEngine` is constructed there rather
+than in `main.dart`. If the server ever rejects the token, the app drops back
+to the gate rather than retrying forever.
+
+## Keys
+
+Every record is encrypted before it leaves the device, always
+([ADR-0005](../../doc/adr/0005-end-to-end-encryption-is-always-on.md)). The
+format is specified once in [`doc/encryption.md`](../../doc/encryption.md);
+what follows is only how this client is put together.
+
+```
+crypto/crypto_suite.dart   every primitive, behind one narrow interface
+auth/domain/keyring.dart   the account's keys, and the recovery code
+auth/domain/keyring_vault  create / unlock / rewrap
+auth/data/keyring_store    the keyring in the platform keychain
+sync/domain/sync_codec     the aead-1 envelope, at the transport boundary
+sync/domain/record_ids     HKDF(id_key, "settings") -> a v4-shaped id
+```
+
+`CryptoSuite` exists so `package:cryptography` is swappable in one file, and
+so the tests can state the format rather than the library.
+
+**Enrolment is where a human secret is used, and the only place.** Joining an
+existing account takes both halves of the recovery kit — the API key gets a
+token, the recovery code opens the keyring — and creating an account generates
+both instead of asking. Afterwards the keyring is read from the keychain and
+the user is never asked again.
+
+**The keyring is a separate keychain entry from the token**, and the two clear
+independently: signing out drops both, while a *revocation* drops the session
+and keeps the keyring, because the unsynced notes on the device can only be
+read with it.
+
+**The codec sits at the transport boundary**, so `SyncEngine`, the
+repositories and the UI never see ciphertext. The cost of that placement is
+recorded in `doc/encryption.md`: a device that cannot decrypt would advance
+its cursor past records it might later read, so the app treats "session but no
+keyring" as not-enrolled and sends the user to the gate rather than syncing
+blind. A biometric gate needs undecryptable snapshots quarantined for a second
+pass first.
+
+**Record ids are derived per call, not held.** `SettingsRepository` takes a
+`RecordIds Function()`: it is built at startup and the keys arrive at sign-in,
+so a value captured at construction would be the wrong one for the account
+that eventually signs in.
 
 ## What's not here (yet)
 
@@ -296,6 +350,17 @@ Worth knowing if you're setting this up fresh:
   ends on an empty page, so a server handing back rows beyond the cursor it
   returns spins forever. `SyncEngine` now breaks and warns instead; it was a
   test fake that got this wrong first, which is the cheap way to find out.
+- **Argon2id's `p` must stay 1.** `package:cryptography` runs lanes on spawned
+  isolates. `p=4` benchmarked twice as fast and then hung the test suite with
+  `Segment processing timeout`, and Flutter web has no `Isolate.spawn` at all.
+  The settled cost is `m=64 MiB, t=2, p=1`. The general lesson is worth more
+  than the number: that benchmark ran under `dart run` and exercised a code
+  path the app does not — measure in the runtime you ship.
+- **An Argon2 tag length is an input, not a window.** A 24-byte tag is not the
+  first 24 bytes of the 32-byte one. `test/core/argon2id_vector_test.dart`
+  pins both against the C library's vectors; keep it, because a `cryptography`
+  upgrade that changed the output would otherwise make every existing keyring
+  silently unopenable.
 
 ## Testing
 

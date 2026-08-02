@@ -2,13 +2,16 @@
 
 What this system protects, from whom, and — more usefully — what it does
 not. Decisions behind it live in [`doc/adr/`](adr/README.md); this describes
-the resulting posture in one place.
+the resulting posture in one place. How the keys themselves work is
+[`encryption.md`](encryption.md), and what a user should do when something
+goes wrong is [`recovery.md`](recovery.md).
 
 > **Status.** The envelope and the blind server are built. Key management is
-> not ([ADR-0005](adr/0005-opt-in-end-to-end-encryption.md)): today every
-> payload travels as `{"v":1,"enc":"none","data":…}`, which is plaintext in a
-> wrapper. Everything below describes the posture *with encryption enabled*,
-> and says so where the current state differs.
+> not ([ADR-0020](adr/0020-key-management.md)): today every payload travels as
+> `{"v":1,"enc":"none","data":…}`, which is plaintext in a wrapper. Everything
+> below describes the posture *with encryption enabled* — which every account
+> will have ([ADR-0005](adr/0005-end-to-end-encryption-is-always-on.md)) — and
+> says so where the current state differs.
 
 ## The one property everything rests on
 
@@ -45,7 +48,13 @@ self-hosted deployment that adversary is you, which is the point.
 - **Device liveness**: how many devices, when each last synced, and how far
   each has read ([ADR-0003](adr/0003-opaque-per-device-tokens.md)) — needed
   so tombstones can be collected.
-- **Account email**, for login.
+- **That an account has key material**, and roughly how large the wrapped
+  keyring is. Since every account is encrypted, this distinguishes nobody.
+
+**No personal data at all.** There is no email, no password and no profile
+([ADR-0019](adr/0019-api-keys-not-passwords.md)) — an account is a random id
+holding opaque blobs. Even a device's name is a record rather than a column,
+so "work laptop" is not something the server gets to read.
 
 ## What it deliberately does not know
 
@@ -70,7 +79,7 @@ Stated plainly rather than defended against, because each is either cheap for
 the adversary who matters or expensive to fix for little gain.
 
 **The settings record may be identifiable.** Its id is derived
-(`HKDF(master_key, "settings")`) so a dump alone does not reveal it — but an
+(`HKDF(id_key, "settings")`) so a dump alone does not reveal it — but an
 observing host identifies it by watching which record every client fetches
 first. The exposure is small: settings is a near-constant-size pointer
 record that every account has.
@@ -96,15 +105,16 @@ fails loudly instead of quietly marking a user's account. The property itself
 is established client-side, where ids are generated, and holds there
 regardless of what the server does.
 
-**Until key management lands, that derivation offers no confidentiality at
-all.** There is no master key yet ([ADR-0005](adr/0005-opt-in-end-to-end-encryption.md)),
-so the client derives from a named constant and **every account computes the
-same settings record id**. Anyone with the code can pick that row out of a
-dump. It is not a leak the design accepts permanently — the derivation is
-implemented and only its key input is a placeholder — but it is true today,
-and it stays true until keys exist. The record is not written at account
-creation, which is what keeps it from also being the account's lowest
-surviving sequence.
+**The derivation now runs off the account's own key.** It is
+`HKDF(id_key, "settings")`, where `id_key` comes from the account's keyring
+([ADR-0020](adr/0020-key-management.md)) — generated on the first device,
+never sent to the server, and never rotated. Two accounts therefore compute
+different settings record ids, which closes the gap this section used to
+record: for a while the derivation ran off a named constant, so every account
+computed the *same* id and anyone with the code could pick that row out of a
+dump without observing a single request. The record is also not written at
+account creation, which is what keeps it from being the account's lowest
+surviving sequence and therefore obvious by position.
 
 Deriving the id is therefore **defence in depth and a structural invariant**
 — "no record id is special" stays true as the system grows, so no future
@@ -124,39 +134,86 @@ the server, from every device and from history, but keeps a bare id so that
 notes referencing it still resolve ([ADR-0018](adr/0018-records-on-the-wire.md)).
 What remains is an opaque identifier meaning "something was here".
 
-**Registration is open** ([ADR-0004](adr/0004-registration-is-open.md)).
-Anyone who can reach the API can create an account. The deployment target is
-a private network where reachability is the gate; a public deployment must
-disable it.
+**Registration is open by default** ([ADR-0004](adr/0004-registration-is-open.md)).
+Anyone who can reach the API can create an account unless the operator sets
+`registration.open` to false. The deployment target is a private network where
+reachability is the gate; a public deployment should close it.
 
 ## Authentication
 
-Opaque per-device bearer tokens, never expiring
-([ADR-0003](adr/0003-opaque-per-device-tokens.md)). The server stores a
-SHA-256 of the token, so a database dump cannot be replayed as a login.
-SHA-256 rather than a slow KDF because the input is full-entropy random
-output; passwords, which are guessable, use BCrypt.
+Two secrets, deliberately unrelated
+([ADR-0019](adr/0019-api-keys-not-passwords.md)). An **API key** enrols a
+device; a **per-device token** authenticates every request thereafter. Both are
+256 random bits stored as a SHA-256 hash, so a database dump cannot be replayed
+as either. SHA-256 rather than a slow KDF because the input is full-entropy
+random output — there is no guessable secret left in the auth path.
 
-Revocation is real: deleting the device row signs it out immediately. A
-device inactive past a threshold is signed out automatically — which is also
-load-bearing for garbage collection, since a device that never returns would
-otherwise pin every tombstone on the account.
+The API key is transmitted to the server at every enrolment, so it can never be
+encryption key material. The client discards it once enrolled, keeping only the
+token, so a stolen unlocked device yields one revocable credential rather than
+the account's.
 
-The token lives in the platform keychain
+Revocation is real: deleting the device row signs it out immediately, and the
+user can do it from any other device. A device inactive past a threshold is
+signed out automatically — which is also load-bearing for garbage collection,
+since a device that never returns would otherwise pin every tombstone on the
+account.
+
+The token and the unwrapped keyring both live in the platform keychain
 ([ADR-0008](adr/0008-auth-token-in-secure-storage.md)), not in the local
-database.
+database, and are locked independently so a locked app can still sync.
+
+## On the device
+
+The threat model above is about the server. Users reasonably ask a different
+question — *is my laptop safe?* — and the honest answer differs by platform.
+
+Every device holds a full, readable replica, because an offline-first notes app
+has to. So a running, unlocked device gives up its notes the way it gives up
+email, and nothing in the key hierarchy changes that. Per-note locking, if it
+is ever built, is a shoulder-surfing feature and not a defence.
+
+What protects the local database today is the platform, and only that:
+
+- **Android** — per-app UID isolation plus file-based encryption tied to the
+  lock-screen credential. Reasonable on a screen-locked, non-rooted device.
+- **Linux desktop** — essentially nothing. A file under the user's home
+  directory, readable by any process running as that user, encrypted only if
+  they chose full-disk encryption.
+- **Web** — browser storage in the origin, which the hostile-host row above
+  already calls fatal.
+
+**The intent is SQLCipher**, keyed from the platform keychain, on the platforms
+that support it. The argument is coherence rather than the stolen phone: it
+would be incoherent to encrypt notes so the server cannot read them and then
+leave them in a plaintext file in a laptop dotfile. What it closes is file
+extraction — backups, a stolen machine without full-disk encryption, a rooted
+phone, a shared login. Not built.
+
+One constraint for whoever builds it: **the database key must not be
+biometric-gated.** The gate belongs on the keyring alone, or background sync
+stops working while the app is locked.
+
+**Remote wipe is not something this design can offer.** Revoking a device stops
+future sync; it cannot reach back and erase what is already there, because an
+attacker doing forensics never runs our code. That is also why a device signed
+out remotely keeps its local data — deleting it would destroy unsynced work in
+the legitimate case while achieving nothing in the hostile one.
 
 ## Still to build
 
-- **Key management** — a random master key wrapped by a passphrase-derived
-  key, a recovery code, distribution to new devices, and the re-upload
-  migration for existing records. Until this lands, `enc: "none"` means the
-  server *can* read content; the design simply never does.
+- **Key management** — the keyring, the recovery kit, and unlocking on
+  enrolment ([ADR-0020](adr/0020-key-management.md)). Until this lands,
+  `enc: "none"` means the server *can* read content; the design simply never
+  does.
+- **Encryption at rest on the device**, per the section above.
 - **Integrity.** Nothing currently detects a host that withholds or rolls
   back records. Signing the sequence, or a hash chain over it, is the known
   direction.
-- **A decrypting replica**, if direct SQL over plaintext is ever wanted. It
-  would hold the master key, making that host as sensitive as a phone.
+- **A decrypting replica**, which is now the sanctioned way to get readable
+  data server-side ([ADR-0005](adr/0005-end-to-end-encryption-is-always-on.md))
+  rather than an escape hatch in the app. It holds the account's keys, making
+  that host as sensitive as a phone.
 
 ## For people running this
 
@@ -164,5 +221,7 @@ database.
   is a gate.
 - With `enc: "none"`, your Postgres holds readable notes. Back it up
   accordingly.
-- If you host for other people, understand that until key management ships
-  you can read their notes, and they should be told so.
+- Until key management ships, anyone you host for should be told you can read
+  their notes. After it ships, be equally clear that you cannot — there is no
+  escrow and no support path that recovers an account
+  ([ADR-0020](adr/0020-key-management.md)).

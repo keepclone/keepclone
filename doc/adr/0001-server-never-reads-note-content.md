@@ -10,8 +10,8 @@ server-side search.
 
 ## Why
 
-It is what keeps end-to-end encryption addable later as a client-only
-change ([ADR-0005](0005-opt-in-end-to-end-encryption.md)). The moment any
+It is what keeps end-to-end encryption a client-only concern
+([ADR-0005](0005-end-to-end-encryption-is-always-on.md)). The moment any
 server feature depends on plaintext, that door closes — and it closes
 quietly, which is why it was shut deliberately at the start.
 

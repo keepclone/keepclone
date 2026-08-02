@@ -8,6 +8,7 @@ import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
 import 'package:keepclone/sync/domain/http_sync_transport.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
+import 'package:keepclone/sync/domain/sync_codec.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 
 /// Captures what the transport put on the wire, and replies with [responses]
@@ -40,6 +41,10 @@ class _FakeServer {
           as Map<String, Object?>;
 }
 
+/// Wired with the plaintext codec on purpose: these tests are about what the
+/// transport sends and how it handles a reply, and readable bodies are what
+/// makes those assertions mean anything. The codec itself is covered in
+/// `sync_codec_test.dart`.
 HttpSyncTransport _transportFor(_FakeServer server, {String? token = 'tkn'}) {
   return HttpSyncTransport(
     apiClient: SyncApiClient(
@@ -49,6 +54,7 @@ HttpSyncTransport _transportFor(_FakeServer server, {String? token = 'tkn'}) {
       ),
       tokenProvider: () async => token,
     ),
+    codec: const PlaintextSyncCodec(),
   );
 }
 

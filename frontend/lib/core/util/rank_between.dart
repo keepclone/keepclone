@@ -67,8 +67,8 @@ String rankBetween(String? prevRank, String? nextRank) {
     str.add(p); // insert character from prev
     n = behindAlphabet;
     // while p='z'
-    while (
-        (p = pos < prev.length ? prev[pos++] : beforeAlphabet) == endAlphabet) {
+    while ((p = pos < prev.length ? prev[pos++] : beforeAlphabet) ==
+        endAlphabet) {
       str.add(endAlphabet); // insert 'z' to match 'z'
     }
   }

@@ -17,9 +17,7 @@ void main() {
     await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a created note appears in the list reactively', (
-    tester,
-  ) async {
+  testWidgets('a created note appears in the list reactively', (tester) async {
     final harness = TestHarness();
 
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));

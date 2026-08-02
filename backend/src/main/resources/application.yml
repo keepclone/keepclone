@@ -30,6 +30,12 @@ management:
         enabled: true
 
 keepclone:
+  registration:
+    # Whether a stranger who can reach this server may create an account. Open
+    # by default because the deployment target is a private network, where
+    # reachability is the gate. Close it for anything publicly reachable and
+    # hand out API keys yourself.
+    open: true
   sync:
     # Upper bound on how many changes one pull() returns; the client pages
     # through the rest with the returned cursor.

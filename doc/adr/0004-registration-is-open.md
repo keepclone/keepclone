@@ -16,3 +16,13 @@ provides.
 
 Required before any public deployment. Noted in
 [`backend/README.md`](../../backend/README.md).
+
+## Revisions
+
+- **2026-08-02** — "Required before any public deployment" is now a
+  configuration switch rather than a note someone has to remember.
+  `registration.open` (default true) decides whether an unauthenticated caller
+  may create an account and mint its first API key, and an unauthenticated
+  `GET /server-info` advertises it so the client knows whether to offer
+  "generate a key" ([ADR-0019](0019-api-keys-not-passwords.md)). The reasoning
+  above is unchanged: on a private network, reachability is the gate.

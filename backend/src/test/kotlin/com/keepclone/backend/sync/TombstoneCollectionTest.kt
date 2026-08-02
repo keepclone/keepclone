@@ -32,7 +32,6 @@ class TombstoneCollectionTest(
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)
-    private val password = "correct horse battery"
 
     private lateinit var accountId: UUID
     private lateinit var deviceA: String
@@ -46,12 +45,11 @@ class TombstoneCollectionTest(
     @BeforeEach
     fun setUp() {
         val run = System.nanoTime()
-        val email = "user-$run@example.test"
         deviceAId = "device-a-$run"
         deviceBId = "device-b-$run"
-        api.register(email, password)
-        deviceA = api.login(email, password, deviceAId)
-        deviceB = api.login(email, password, deviceBId)
+        val apiKey = api.readJson(api.createAccount())["api_key"].asString()
+        deviceA = api.enrol(apiKey, deviceAId)
+        deviceB = api.enrol(apiKey, deviceBId)
         accountId = deviceRow(deviceAId).accountId
     }
 

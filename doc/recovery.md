@@ -1,0 +1,128 @@
+# Losing access: what happens, and what to do
+
+Your notes are encrypted with a key only your devices hold. That is the point
+of this software, and it is also why some of the answers below are blunt: there
+is no one to appeal to.
+
+The mechanics are in [`encryption.md`](encryption.md).
+
+> **Status: built, with one exception.** Everything below describes what the
+> app does today, except **setting or changing a passphrase**, which has no
+> screen yet — an account currently has only its recovery code. Every "use
+> your recovery kit" answer works.
+
+## First, the thing to do now
+
+**Save your recovery kit.** It is one artifact holding three things: your
+server address, an API key, and a recovery code. Any unlocked device can show
+it again at any time, and doing so mints a fresh API key.
+
+Almost every answer below is either "use your recovery kit" or "you needed the
+recovery kit".
+
+## I want to use my notes on a second device
+
+Open the app, enter the server address, and paste an API key. Then enter your
+recovery code — or your passphrase, if you set one — once, to unlock. After
+that the device unlocks itself.
+
+You can mint a new API key from any device you are already signed in on, which
+is the normal way to add one.
+
+## I lost my phone
+
+**Revoke it, then carry on.** From another signed-in device, open your devices
+list and remove it. Its access stops immediately.
+
+Do this even though your notes were encrypted on that phone, because the phone
+was signed in and could keep syncing.
+
+Be aware of what revoking does *not* do: it cannot reach the lost phone and
+erase it. Whoever holds it can still read whatever was already on it, exactly
+as they could before you revoked it. Your device's own lock screen is what
+protects that, which is why having one matters.
+
+## I lost my phone and it was my only device
+
+**Use your recovery kit** on a new device. The kit's API key gets you back to
+the server, and the recovery code decrypts your notes.
+
+Without the kit, your notes are gone. Not withheld, not recoverable by the
+operator — gone. Nobody but your devices ever held the key.
+
+## I lost my recovery kit, but I still have a signed-in device
+
+**You are fine, and you should fix it today.** Open the app on that device and
+display your recovery kit again. Save the new one; the old API key in it can be
+revoked from your keys list.
+
+## I lost my recovery kit and I have no signed-in device
+
+Your notes cannot be recovered. This is the case the kit exists for.
+
+If the server is one you run, the encrypted data is still in your database —
+but it is encrypted with a key that no longer exists anywhere, so it cannot be
+turned back into notes.
+
+## Someone may have seen my recovery kit
+
+**Treat it as both an access leak and a content leak.**
+
+Revoke every API key you did not mint yourself, from your keys list. That stops
+anyone new from reaching your account.
+
+Then understand the limit honestly: if someone copied your encrypted notes
+*and* had the recovery code, they can read those notes, and nothing you do now
+changes that. Changing keys protects what you write from here on, not what you
+already wrote. If that is your situation, a new account is the clean answer.
+
+## I forgot my passphrase
+
+**Use your recovery code instead** — it unlocks the same keyring. Then set a
+new passphrase from any unlocked device. (No build offers a passphrase yet, so
+today this question cannot arise; the rest of the section is what will happen
+when it does.)
+
+Setting a passphrase is a small operation. It does not re-encrypt your notes
+and it does not change any key, so it is instant no matter how much you have
+stored.
+
+## Someone got hold of one API key
+
+Revoke it from your keys list. Devices already signed in keep working; an API
+key is only used to enrol a new device, so revoking one does not sign anything
+out.
+
+## Can the server operator recover my notes for me?
+
+**No, and this is deliberate.** There is no escrow, no master key, and no
+support process that can decrypt an account — including on a hosted service.
+Anyone able to recover your notes would also be able to read them.
+
+If you run the server yourself, this applies to you too: being the
+administrator gives you no way in.
+
+## What happens when I sign out?
+
+**Signing out deletes the local copy on that device**, including its keys. The
+app asks you to confirm, and warns you if changes have not synced yet.
+
+You can sign back in with an API key and your recovery code, and everything
+syncs down again.
+
+If your device is signed out *remotely* — because you revoked it — the local
+data is left alone, since deleting it would destroy any changes that never
+reached the server. Sign in again on that device and it picks up where it was.
+
+## Is my data safe if my laptop is stolen?
+
+**Partly, and it depends on the machine.** Your notes are stored on the device
+so you can read them offline, so a stolen unlocked machine gives up its notes
+the same way it gives up your email.
+
+What protects them is the platform: a phone's lock screen and file encryption
+are good, a desktop's depend on whether you use full-disk encryption. See the
+on-device section of [`security.md`](security.md) for what we do and do not
+rely on.
+
+Revoke the device afterwards so it cannot keep syncing new notes.

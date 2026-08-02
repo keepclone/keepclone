@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../auth/data/device_names_table.dart';
 import '../notes/data/documents_table.dart';
 import '../notes/data/labels_table.dart';
 import '../notes/data/note_labels_table.dart';
@@ -34,6 +35,7 @@ part '../_gen/database/app_database.g.dart';
     RecordSnapshots,
     RecordVersions,
     KeyValueEntries,
+    DeviceNames,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -48,6 +50,30 @@ class AppDatabase extends _$AppDatabase {
   /// worth migrating.
   @override
   int get schemaVersion => 1;
+
+  /// Removes everything the signed-in account owns, keeping only this
+  /// installation's own identity.
+  ///
+  /// Used when signing out, and when a different account enrols on a device
+  /// that still holds the previous one's data. The device id is deliberately
+  /// preserved: it names the installation rather than the account, so keeping
+  /// it means re-enrolling updates the existing server row instead of leaving
+  /// an orphan behind.
+  Future<void> clearAccountData() async {
+    await transaction(() async {
+      final deviceId = await (select(
+        keyValueEntries,
+      )..where((t) => t.key.equals(deviceIdKey))).getSingleOrNull();
+
+      for (final table in allTables) {
+        await delete(table).go();
+      }
+
+      if (deviceId != null) {
+        await into(keyValueEntries).insert(deviceId);
+      }
+    });
+  }
 
   static QueryExecutor _openConnection() {
     return LazyDatabase(() async {

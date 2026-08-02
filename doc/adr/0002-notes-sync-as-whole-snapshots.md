@@ -22,7 +22,7 @@ Note that dropping end-to-end encryption would *not* buy operational
 transformation. OT is weeks of work regardless of whether the server can
 read content, and for a single user's devices it buys little over
 last-write-wins. The two questions are independent; see
-[ADR-0005](0005-opt-in-end-to-end-encryption.md).
+[ADR-0005](0005-end-to-end-encryption-is-always-on.md).
 
 ## Cost accepted
 

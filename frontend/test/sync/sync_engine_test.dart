@@ -4,18 +4,19 @@ import 'package:checks/checks.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/note_snapshot.dart';
-import 'package:keepclone/sync/domain/record_ids.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/sync/domain/settings_snapshot.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
+import '../support/test_keys.dart';
 
 /// A server that allocates sequences the way the real one does: one
 /// contiguous counter per account, and a pull that hands back everything
@@ -163,7 +164,7 @@ void main() {
     settingsRepository = SettingsRepository(
       database,
       queue,
-      recordIds: RecordIds.withPlaceholderMasterKey(),
+      recordIds: testRecordIds,
     );
     labelRepository = LabelRepository(database, queue, settingsRepository);
     syncRepository = SyncRepository(
@@ -171,6 +172,11 @@ void main() {
       deviceId: 'test-device',
       labelRepository: labelRepository,
       settingsRepository: settingsRepository,
+      deviceNameRepository: DeviceNameRepository(
+        database,
+        queue,
+        settingsRepository,
+      ),
     );
     server = _FakeServer();
     syncEngine = SyncEngine(
@@ -430,7 +436,7 @@ void main() {
     // the settings id, and the labels record id is inside it.
     const labelsRecordId = 'labels-record';
     server.writeRecordFromSibling(
-      RecordIds.withPlaceholderMasterKey().settings,
+      testRecordIds().settings,
       const SettingsSnapshot(labelsRecordId: labelsRecordId).encode(),
     );
 

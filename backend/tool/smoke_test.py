@@ -3,7 +3,8 @@
 same way the Flutter client drives it.
 
 Exercises the whole loop against a running server: register an account -> log
-in two devices -> push a whole-note snapshot from one -> pull it from the
+in two devices -> store the account's wrapped key material and read it back
+unchanged from the other device -> push a whole-note snapshot from one -> pull it from the
 other -> confirm the push ack reports a contiguous sequence range, which is
 what lets a client skip its own writes -> confirm a cursor only returns what
 is new -> confirm a replayed push is idempotent and consumes no sequence ->
@@ -42,9 +43,18 @@ class Api:
     def post(self, path: str, body: dict, token: str | None = None) -> tuple[int, dict | None]:
         return self.request("POST", path, body, token)
 
+    def get(self, path: str, token: str | None = None) -> tuple[int, dict | list | None]:
+        return self.request("GET", path, None, token)
+
+    def put(self, path: str, body: dict, token: str | None = None) -> tuple[int, dict | None]:
+        return self.request("PUT", path, body, token)
+
+    def delete(self, path: str, token: str | None = None) -> tuple[int, dict | None]:
+        return self.request("DELETE", path, None, token)
+
     def request(
         self, method: str, path: str, body: dict | None, token: str | None = None
-    ) -> tuple[int, dict | None]:
+    ) -> tuple[int, dict | list | None]:
         request = urllib.request.Request(
             self.base_url + path,
             data=json.dumps(body).encode() if body is not None else None,
@@ -110,31 +120,83 @@ def delete(api: Api, path: str, token: str) -> tuple[int, dict | None]:
 
 def run(api: Api) -> Checks:
     check = Checks()
-    stamp = int(time.time() * 1000)
-    email = f"smoke-{stamp}@example.test"
-    password = "correct horse battery"
 
     print("1. account and devices")
-    status, registered = api.post("/auth/register", {"email": email, "password": password})
-    check("register returns 201", status == 201, f"status={status}")
+    status, info = api.get("/server-info")
+    check("server identifies itself without a token", status == 200 and info["service"] == "keepclone")
+
+    status, created = api.post("/accounts", {})
+    check("creating an account returns 201", status == 201, f"status={status}")
     if status != 201:
         return check
-    account_id = registered["account_id"]
+    account_id = created["account_id"]
+    api_key = created["api_key"]
+    check("the key is tagged so a leak is recognisable", api_key.startswith("kc_"))
 
-    status_a, a = api.post(
-        "/auth/login",
-        {"email": email, "password": password, "device_id": "dev-a", "device_name": "Device A"},
-    )
-    status_b, b = api.post(
-        "/auth/login",
-        {"email": email, "password": password, "device_id": "dev-b", "device_name": "Device B"},
-    )
-    check("two devices log in", status_a == 200 and status_b == 200)
+    status_a, a = api.post("/auth/enrol", {"api_key": api_key, "device_id": "dev-a"})
+    status_b, b = api.post("/auth/enrol", {"api_key": api_key, "device_id": "dev-b"})
+    check("one key enrols two devices", status_a == 200 and status_b == 200)
     token_a, token_b = a["token"], b["token"]
     check("each device gets its own token", token_a != token_b)
-    check("both logins report one account", a["account_id"] == b["account_id"] == account_id)
+    check("both enrolments report one account", a["account_id"] == b["account_id"] == account_id)
 
-    print("2. push, then pull from the other device")
+    status, devices = api.get("/devices", token_a)
+    check("both devices are listed", status == 200 and len(devices) == 2)
+    check(
+        "the caller knows which row is its own",
+        sum(1 for d in devices if d["current"]) == 1,
+        json.dumps(devices),
+    )
+    check(
+        "no device name reaches the server",
+        all("device_name" not in d for d in devices),
+        json.dumps(devices),
+    )
+
+    print("2. key material")
+    status, _ = api.get("/account/key-material", token_a)
+    check("a fresh account has no key material", status == 404, f"status={status}")
+
+    # Shaped like a real wrapped keyring, and never parsed by the server --
+    # the point of these checks is that it comes back exactly as it went in.
+    wrapped_keyring = json.dumps(
+        {
+            "v": 1,
+            "wraps": [
+                {
+                    "method": "recovery",
+                    "kdf": {"alg": "hkdf-sha256"},
+                    "nonce": "7Ll5sMoLtWJVvQ0Xw7Ry4hK2mN8pQ3sT",
+                    "keyring": "8f_Zx1yA",
+                }
+            ],
+        }
+    )
+    status, _ = api.put(
+        "/account/key-material", {"material_json": wrapped_keyring}, token_a
+    )
+    check("storing key material returns 204", status == 204, f"status={status}")
+
+    status, material = api.get("/account/key-material", token_b)
+    check("the sibling device reads the same key material", status == 200)
+    check(
+        "key material survives the round trip unchanged",
+        material["material_json"] == wrapped_keyring,
+        json.dumps(material),
+    )
+
+    status, _ = api.put(
+        "/account/key-material", {"material_json": "rewrapped"}, token_b
+    )
+    _, material = api.get("/account/key-material", token_a)
+    check(
+        "a rewrap replaces what was there",
+        status == 204 and material["material_json"] == "rewrapped",
+        json.dumps(material),
+    )
+    api.put("/account/key-material", {"material_json": wrapped_keyring}, token_a)
+
+    print("3. push, then pull from the other device")
     record_id = str(uuid.uuid4())
     content = json.dumps({"v": "eins"})
     change_one = str(uuid.uuid4())
@@ -163,7 +225,7 @@ def run(api: Api) -> Checks:
     )
     cursor_b = pulled["next_cursor"]["value"]
 
-    print("3. echo suppression and cursors")
+    print("4. echo suppression and cursors")
     # The log records no device, so a pull returns the caller's own writes.
     # Skipping them is the client's job, using the contiguity of the ack.
     status, own = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
@@ -188,7 +250,7 @@ def run(api: Api) -> Checks:
     )
     cursor_b = again["next_cursor"]["value"]
 
-    print("4. idempotency")
+    print("5. idempotency")
     status, replayed = api.post("/sync/push", push_payload(record_id, change_one, content), token_a)
     check(
         "a replayed push returns the same sequence",
@@ -210,7 +272,7 @@ def run(api: Api) -> Checks:
         json.dumps(after_replay),
     )
 
-    print("5. deletion")
+    print("6. deletion")
     status, purged = api.request("DELETE", f"/sync/records/{record_id}", None, token_a)
     check("purging a note is accepted", status == 200, f"status={status}")
     check(
@@ -237,7 +299,7 @@ def run(api: Api) -> Checks:
         json.dumps(again_purged),
     )
 
-    print("6. fetch by id")
+    print("7. fetch by id")
     status, fetched = api.post(
         "/sync/records:fetch", {"record_ids": [third_note]}, token_b
     )
@@ -248,7 +310,7 @@ def run(api: Api) -> Checks:
         json.dumps(fetched),
     )
 
-    print("7. history cleanup")
+    print("8. history cleanup")
     kept_note = str(uuid.uuid4())
     _, v1 = api.post("/sync/push", push_payload(kept_note, str(uuid.uuid4()), "{}"), token_a)
     _, v2 = api.post("/sync/push", push_payload(kept_note, str(uuid.uuid4()), "{}"), token_a)
@@ -264,23 +326,44 @@ def run(api: Api) -> Checks:
         json.dumps(refused),
     )
 
-    print("8. isolation and authentication")
-    other_email = f"smoke-other-{stamp}@example.test"
-    api.post("/auth/register", {"email": other_email, "password": password})
-    _, x = api.post(
-        "/auth/login", {"email": other_email, "password": password, "device_id": "dev-x"}
-    )
+    print("9. keys, isolation and authentication")
+    _, other = api.post("/accounts", {})
+    _, x = api.post("/auth/enrol", {"api_key": other["api_key"], "device_id": "dev-x"})
     _, stranger = api.post("/sync/pull", {"cursor": {"value": None}}, x["token"])
     check("another account sees none of this data", stranger["snapshots"] == [])
+
+    status, minted = api.post("/account/keys", {}, token_a)
+    check("a device can mint a key for another", status == 201, f"status={status}")
+    status, _ = api.post(
+        "/auth/enrol", {"api_key": minted["api_key"], "device_id": "dev-c"}
+    )
+    check("the minted key enrols", status == 200, f"status={status}")
+
+    status, _ = api.delete(f"/account/keys/{minted['id']}", token_a)
+    check("revoking a key returns 204", status == 204, f"status={status}")
+    status, _ = api.post(
+        "/auth/enrol", {"api_key": minted["api_key"], "device_id": "dev-d"}
+    )
+    check("a revoked key no longer enrols", status == 401, f"status={status}")
+    status, _ = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
+    check("revoking a key does not sign out its devices", status == 200)
+
+    _, devices = api.get("/devices", token_a)
+    row_b = next(d["id"] for d in devices if d["device_id"] == "dev-b")
+    status, _ = api.delete(f"/devices/{row_b}", token_a)
+    check("revoking a device returns 204", status == 204, f"status={status}")
+    status, _ = api.post("/sync/pull", {"cursor": {"value": None}}, token_b)
+    check("a revoked device's token stops working", status == 401, f"status={status}")
+
+    status, _ = api.delete(f"/devices/{row_b}", x["token"])
+    check("a stranger cannot revoke someone else's device", status == 404, f"status={status}")
 
     status, _ = api.post("/sync/pull", {"cursor": {"value": None}})
     check("a call with no token is rejected", status == 401, f"status={status}")
     status, _ = api.post("/sync/pull", {"cursor": {"value": None}}, "not-a-real-token")
     check("an unknown token is rejected", status == 401, f"status={status}")
-    status, _ = api.post("/auth/login", {"email": email, "password": "wrong", "device_id": "dev-a"})
-    check("a wrong password is rejected", status == 401, f"status={status}")
-    status, _ = api.post("/auth/register", {"email": email, "password": password})
-    check("a duplicate registration is rejected", status == 409, f"status={status}")
+    status, _ = api.post("/auth/enrol", {"api_key": "kc_nope", "device_id": "dev-a"})
+    check("an unknown api key is rejected", status == 401, f"status={status}")
 
     return check
 

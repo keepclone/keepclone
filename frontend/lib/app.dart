@@ -4,8 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
 
+import 'auth/data/device_name_repository.dart';
 import 'auth/data/session_store.dart';
+import 'core/crypto/crypto_suite.dart';
 import 'core/network/api_client.dart';
+import 'sync/domain/sync_codec.dart';
 import 'sync/data/sync_api_client.dart';
 import 'notes/data/document_repository.dart';
 import 'notes/data/label_repository.dart';
@@ -25,19 +28,23 @@ import 'core/theme/app_theme.dart';
 class App extends StatelessWidget {
   const App({
     super.key,
+    required this.cryptoSuite,
     required this.noteRepository,
     required this.labelRepository,
     required this.documentRepository,
     required this.syncRepository,
     required this.settingsRepository,
+    required this.deviceNameRepository,
     required this.authService,
   });
 
+  final CryptoSuite cryptoSuite;
   final NoteRepository noteRepository;
   final LabelRepository labelRepository;
   final DocumentRepository documentRepository;
   final SyncRepository syncRepository;
   final SettingsRepository settingsRepository;
+  final DeviceNameRepository deviceNameRepository;
   final AuthService authService;
 
   @override
@@ -54,6 +61,7 @@ class App extends StatelessWidget {
         Provider<DocumentRepository>.value(value: documentRepository),
         Provider<SyncRepository>.value(value: syncRepository),
         Provider<AuthService>.value(value: authService),
+        Provider<DeviceNameRepository>.value(value: deviceNameRepository),
       ],
       child: MaterialApp(
         title: 'KeepClone',
@@ -63,7 +71,16 @@ class App extends StatelessWidget {
         home: ValueListenableBuilder<Session?>(
           valueListenable: authService.session,
           builder: (context, session, _) {
-            if (session == null) {
+            // Both, because a device holding one without the other cannot
+            // work: no token means nothing syncs, and no keyring means every
+            // record that arrives is unreadable and every record written
+            // would have to go out in the clear
+            // (`doc/adr/0005-end-to-end-encryption-is-always-on.md`). The
+            // second case only arises if the keychain lost the keyring, and
+            // the way back is the recovery kit -- which is what this gate
+            // asks for.
+            final keyring = session == null ? null : authService.keyring;
+            if (session == null || keyring == null) {
               return LoginScreen(authService: authService);
             }
             // Keyed by token so signing in as someone else rebuilds the sync
@@ -71,6 +88,7 @@ class App extends StatelessWidget {
             return _SignedInApp(
               key: ValueKey(session.token),
               session: session,
+              codec: Aead1SyncCodec(suite: cryptoSuite, keyring: keyring),
               noteRepository: noteRepository,
               labelRepository: labelRepository,
               documentRepository: documentRepository,
@@ -92,6 +110,7 @@ class _SignedInApp extends StatefulWidget {
   const _SignedInApp({
     super.key,
     required this.session,
+    required this.codec,
     required this.noteRepository,
     required this.labelRepository,
     required this.documentRepository,
@@ -101,6 +120,7 @@ class _SignedInApp extends StatefulWidget {
   });
 
   final Session session;
+  final SyncCodec codec;
   final NoteRepository noteRepository;
   final LabelRepository labelRepository;
   final DocumentRepository documentRepository;
@@ -136,6 +156,7 @@ class _SignedInAppState extends State<_SignedInApp> {
           api: _apiClient,
           tokenProvider: () async => widget.authService.token,
         ),
+        codec: widget.codec,
       ),
     );
     _syncTimer = Timer.periodic(_syncInterval, (_) => unawaited(_flush()));
@@ -150,9 +171,10 @@ class _SignedInAppState extends State<_SignedInApp> {
       await _syncEngine.flush();
     } on ApiException catch (error) {
       if (error.isUnauthorized) {
-        // The token was revoked or rotated away by another login; drop back
-        // to the sign-in gate rather than retrying forever.
-        await widget.authService.logout();
+        // The token was revoked, or another enrolment rotated it away. Drop
+        // to the sign-in gate rather than retrying forever -- and keep the
+        // local data, because anything not yet pushed exists only here.
+        await widget.authService.signOutAfterRevocation();
       }
     }
   }
@@ -170,6 +192,7 @@ class _SignedInAppState extends State<_SignedInApp> {
       providers: [
         Provider<SyncEngine>.value(value: _syncEngine),
         Provider<LabelRepository>.value(value: widget.labelRepository),
+        Provider<SettingsRepository>.value(value: widget.settingsRepository),
         BlocProvider<NotesListCubit>(
           create: (_) => NotesListCubit(
             noteRepository: widget.noteRepository,

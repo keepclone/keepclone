@@ -4,7 +4,9 @@ import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.MvcResult
 import org.springframework.test.web.servlet.delete
+import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.put
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
@@ -18,23 +20,44 @@ class ApiTestClient(
     private val objectMapper: ObjectMapper,
 ) {
 
-    fun register(email: String, password: String): MvcResult =
-        postJson("/auth/register", mapOf("email" to email, "password" to password))
+    fun createAccount(): MvcResult = postJson("/accounts", emptyMap())
 
-    fun login(
-        email: String,
-        password: String,
-        deviceId: String,
-        deviceName: String? = null,
-    ): String {
-        val body = buildMap {
-            put("email", email)
-            put("password", password)
-            put("device_id", deviceId)
-            deviceName?.let { put("device_name", it) }
-        }
-        return readJson(postJson("/auth/login", body))["token"].asString()
-    }
+    /** A fresh account, an enrolled device, and the token it holds. */
+    fun enrolNewAccount(deviceId: String = "device-a"): String =
+        enrol(readJson(createAccount())["api_key"].asString(), deviceId)
+
+    fun enrol(apiKey: String, deviceId: String): String =
+        readJson(enrolResult(apiKey, deviceId))["token"].asString()
+
+    fun enrolResult(apiKey: String, deviceId: String): MvcResult =
+        postJson("/auth/enrol", mapOf("api_key" to apiKey, "device_id" to deviceId))
+
+    fun serverInfo(): MvcResult = mockMvc.get("/server-info").andReturn()
+
+    fun listDevices(token: String): MvcResult = getJson("/devices", token)
+
+    fun revokeDevice(token: String, deviceRowId: String): MvcResult =
+        mockMvc.delete("/devices/{deviceRowId}", deviceRowId) {
+            header("Authorization", "Bearer $token")
+        }.andReturn()
+
+    fun listKeys(token: String): MvcResult = getJson("/account/keys", token)
+
+    fun mintKey(token: String): MvcResult = postJson("/account/keys", emptyMap(), token)
+
+    fun revokeKey(token: String, keyId: String): MvcResult =
+        mockMvc.delete("/account/keys/{keyId}", keyId) {
+            header("Authorization", "Bearer $token")
+        }.andReturn()
+
+    fun readKeyMaterial(token: String): MvcResult =
+        getJson("/account/key-material", token)
+
+    fun storeKeyMaterial(token: String, materialJson: String): MvcResult =
+        putJson("/account/key-material", mapOf("material_json" to materialJson), token)
+
+    fun getJson(path: String, token: String): MvcResult =
+        mockMvc.get(path) { header("Authorization", "Bearer $token") }.andReturn()
 
     fun push(token: String, body: String): MvcResult = postJson("/sync/push", body, token)
 
@@ -51,6 +74,13 @@ class ApiTestClient(
 
     fun purgeSnapshots(token: String, seqs: List<Long>): MvcResult =
         postJson("/sync/snapshots:purge", mapOf("seqs" to seqs), token)
+
+    fun putJson(path: String, body: Map<String, Any?>, token: String? = null): MvcResult =
+        mockMvc.put(path) {
+            contentType = MediaType.APPLICATION_JSON
+            content = objectMapper.writeValueAsString(body)
+            token?.let { header("Authorization", "Bearer $it") }
+        }.andReturn()
 
     fun postJson(path: String, body: Map<String, Any?>, token: String? = null): MvcResult =
         postJson(path, objectMapper.writeValueAsString(body), token)

@@ -10,3 +10,16 @@ The bearer token goes in `flutter_secure_storage`, not the plaintext
 
 A credential deserves the keychain. The device id in `key_value`
 identifies but does not authorize, so it can stay in plain SQLite.
+
+## Revisions
+
+- **2026-08-02** — The unwrapped keyring joins the token here
+  ([ADR-0020](0020-key-management.md)), which is what makes the passphrase an
+  enrolment-time secret rather than a daily one. The two are locked
+  **independently**: a device whose keyring is behind a biometric gate can
+  still sync, storing ciphertext it cannot yet render.
+
+  The API key is deliberately *not* stored at all
+  ([ADR-0019](0019-api-keys-not-passwords.md)). It is exchanged for a token at
+  enrolment and discarded, so a stolen unlocked device yields one revocable
+  token rather than the account credential.

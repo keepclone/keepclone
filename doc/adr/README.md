@@ -28,15 +28,22 @@ supersede links pointing both ways, and update
 | [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | Accepted |
 | [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | Accepted, policy deferred |
 | [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | ~~Superseded by 0018~~ |
-| [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | Accepted |
+| [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | Accepted, revised |
 
 ## Auth and deployment
 
 | # | Decision | Status |
 |---|---|---|
 | [0003](0003-opaque-per-device-tokens.md) | Auth is opaque per-device tokens, not JWT | Accepted, revised |
-| [0004](0004-registration-is-open.md) | Registration is open | Accepted |
-| [0005](0005-opt-in-end-to-end-encryption.md) | End-to-end encryption is opt-in, designed now, built later | Accepted, revised |
+| [0004](0004-registration-is-open.md) | Registration is open | Accepted, revised |
+| [0019](0019-api-keys-not-passwords.md) | Accounts authenticate with an API key, not email and password | Accepted |
+
+## Encryption
+
+| # | Decision | Status |
+|---|---|---|
+| [0005](0005-end-to-end-encryption-is-always-on.md) | End-to-end encryption is always on | Accepted, built |
+| [0020](0020-key-management.md) | A passphrase-wrapped keyring, one recovery kit, no escrow | Accepted, built; sharing and rotation deferred |
 
 ## Client
 
@@ -44,7 +51,7 @@ supersede links pointing both ways, and update
 |---|---|---|
 | [0006](0006-appflowy-editor-stays.md) | AppFlowy Editor stays | Accepted |
 | [0007](0007-checklists-are-a-view.md) | Checklists are a view over one content model | Accepted |
-| [0008](0008-auth-token-in-secure-storage.md) | The auth token lives in the platform keychain | Accepted |
+| [0008](0008-auth-token-in-secure-storage.md) | The auth token lives in the platform keychain | Accepted, revised |
 | [0009](0009-no-router-until-needed.md) | No router until there is a navigation need | Accepted |
 
 ## Build

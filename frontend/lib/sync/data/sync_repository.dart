@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
+import '../domain/devices_snapshot.dart';
 import '../domain/labels_snapshot.dart';
 import '../domain/note_snapshot.dart';
 import '../domain/record_kind.dart';
@@ -9,6 +10,7 @@ import '../domain/record_payload.dart';
 import '../domain/settings_snapshot.dart';
 import '../domain/sync_transport.dart';
 import '../../database/app_database.dart';
+import '../../auth/data/device_name_repository.dart';
 import '../../notes/data/label_repository.dart';
 import '../../settings/data/settings_repository.dart';
 
@@ -27,12 +29,15 @@ class SyncRepository {
     required this.deviceId,
     required LabelRepository labelRepository,
     required SettingsRepository settingsRepository,
+    required DeviceNameRepository deviceNameRepository,
   }) : _labels = labelRepository,
-       _settings = settingsRepository;
+       _settings = settingsRepository,
+       _deviceNames = deviceNameRepository;
 
   final AppDatabase _db;
   final LabelRepository _labels;
   final SettingsRepository _settings;
+  final DeviceNameRepository _deviceNames;
   final String deviceId;
 
   static const _cursorKey = 'sync_cursor';
@@ -95,8 +100,9 @@ class SyncRepository {
   /// The kind comes out of the payload, because nothing on the row says what
   /// it is (`doc/adr/0018-records-on-the-wire.md`). Notes and settings are
   /// blind last-write-wins overwrites -- records arrive in sequence order, so
-  /// the newest is simply the last one written. The label set is the one
-  /// exception and merges; see [LabelRepository.applyRemote].
+  /// the newest is simply the last one written. The label set and device names
+  /// are the exceptions and merge, because two devices editing either while
+  /// offline would otherwise clobber each other.
   ///
   /// Throws [FormatException] for a payload this build cannot read, which the
   /// caller skips rather than retries.
@@ -117,6 +123,8 @@ class SyncRepository {
         await _applyLabels(remote, LabelsSnapshot.fromJson(payload.json));
       case RecordKind.settings:
         await _applySettings(SettingsSnapshot.fromJson(payload.json));
+      case RecordKind.devices:
+        await _applyDevices(remote, DevicesSnapshot.fromJson(payload.json));
     }
 
     if (payload.kind.keepsOnlyNewestVersion) {
@@ -183,6 +191,18 @@ class SyncRepository {
       await _settings.adoptLabelsRecordId(remote.recordId);
     }
     await _labels.applyRemote(snapshot);
+  }
+
+  /// Applies device names, adopting the record's id when this device does not
+  /// have one yet -- the same reason the labels record adopts.
+  Future<void> _applyDevices(
+    RemoteSnapshot remote,
+    DevicesSnapshot snapshot,
+  ) async {
+    if (await _settings.knownDevicesRecordId() == null) {
+      await _settings.adoptDevicesRecordId(remote.recordId);
+    }
+    await _deviceNames.applyRemote(snapshot);
   }
 
   /// Applies the settings record, queueing the label set when the account has

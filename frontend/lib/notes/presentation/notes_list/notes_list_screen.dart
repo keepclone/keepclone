@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../auth/presentation/account_screen.dart';
+import '../../../auth/presentation/recovery_kit_banner.dart';
 import '../note_editor/note_editor_screen.dart';
 import '../search/search_screen.dart';
 import 'notes_list_cubit.dart';
@@ -70,41 +71,12 @@ class NotesListScreen extends StatelessWidget {
             onShowArchive: cubit.showArchivedNotes,
             onShowLabel: cubit.showLabel,
           ),
-          body: state.notes.isEmpty
-              ? Center(
-                  child: Text(
-                    state.view == NotesView.active
-                        ? 'No notes yet'
-                        : 'Nothing in ${state.viewTitle}',
-                  ),
-                )
-              : GridView.builder(
-                  padding: const EdgeInsets.all(12),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: state.columnCount,
-                    mainAxisExtent: 220,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                  ),
-                  itemCount: state.notes.length,
-                  itemBuilder: (context, index) {
-                    final note = state.notes[index];
-                    return NoteCard(
-                      note: note,
-                      labelIndex: state.labelIndex,
-                      onTap: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => NoteEditorScreen(noteId: note.id),
-                          ),
-                        );
-                        await cubit.refreshPendingCount();
-                      },
-                      onTogglePinned: () => cubit.togglePinned(note.id),
-                      onToggleArchived: () => cubit.toggleArchived(note.id),
-                    );
-                  },
-                ),
+          body: Column(
+            children: [
+              const RecoveryKitBanner(),
+              Expanded(child: _NotesBody(state: state, cubit: cubit)),
+            ],
+          ),
           floatingActionButton: FloatingActionButton(
             onPressed: () async {
               final note = await cubit.createNote();
@@ -118,6 +90,55 @@ class NotesListScreen extends StatelessWidget {
             },
             child: const Icon(Icons.add),
           ),
+        );
+      },
+    );
+  }
+}
+
+/// The grid itself, or the empty state that replaces it.
+class _NotesBody extends StatelessWidget {
+  const _NotesBody({required this.state, required this.cubit});
+
+  final NotesListState state;
+  final NotesListCubit cubit;
+
+  @override
+  Widget build(BuildContext context) {
+    if (state.notes.isEmpty) {
+      return Center(
+        child: Text(
+          state.view == NotesView.active
+              ? 'No notes yet'
+              : 'Nothing in ${state.viewTitle}',
+        ),
+      );
+    }
+
+    return GridView.builder(
+      padding: const EdgeInsets.all(12),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: state.columnCount,
+        mainAxisExtent: 220,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+      ),
+      itemCount: state.notes.length,
+      itemBuilder: (context, index) {
+        final note = state.notes[index];
+        return NoteCard(
+          note: note,
+          labelIndex: state.labelIndex,
+          onTap: () async {
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => NoteEditorScreen(noteId: note.id),
+              ),
+            );
+            await cubit.refreshPendingCount();
+          },
+          onTogglePinned: () => cubit.togglePinned(note.id),
+          onToggleArchived: () => cubit.toggleArchived(note.id),
         );
       },
     );

@@ -9,7 +9,8 @@
 enum RecordKind {
   note('note'),
   labels('labels'),
-  settings('settings');
+  settings('settings'),
+  devices('devices');
 
   const RecordKind(this.wireName);
 

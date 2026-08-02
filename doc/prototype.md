@@ -28,9 +28,10 @@ how it's built.
 - [x] Offline-first: works fully with no server, survives app restart
 - [x] Local undo/redo, scoped to the current editing session
 - [x] Outgoing sync queue, draining to a real backend over HTTP
-- [x] Real backend: self-hosted sync server (`backend/`), email + password
-      auth, per-account isolation, `docker compose up`
-- [x] Authentication (sign in once per device; token in the OS keychain)
+- [x] Real backend: self-hosted sync server (`backend/`), API-key auth with
+      per-device tokens, per-account isolation, `docker compose up`
+- [x] Authentication (enrol once per device with an API key; token in the OS
+      keychain), plus a devices screen that names and revokes them
 - [x] Android + Linux desktop verified; web scaffolded
 
 ### Planned, not built yet
@@ -40,8 +41,9 @@ how it's built.
 - [ ] Conflict resolution (last-write-wins over document snapshots is the
       intended v1 policy; the algorithm isn't written)
 - [ ] Live delivery (WebSocket/SSE + push wake-up); clients poll every 5s
-- [ ] Opt-in end-to-end encryption (the envelope and blind server are in
-      place; key management isn't)
+- [x] End-to-end encryption, on for every account — see
+      [`encryption.md`](encryption.md). Sharing and key rotation are specified
+      there and deliberately still unbuilt.
 - [ ] Trash / soft-delete (30-day bin)
 - [ ] FTS search
 - [ ] Drag-to-reorder (notes and checkbox items)
@@ -57,7 +59,7 @@ notes, synced across their own devices.
 ## Backend (built)
 
 Lives in [`backend/`](../backend/README.md): self-hosted Spring Boot +
-Kotlin + Postgres, email + password auth, `docker compose up`. Intended to
+Kotlin + Postgres, API-key auth, `docker compose up`. Intended to
 run inside a private WireGuard network rather than exposed publicly. It
 satisfies the client's `SyncTransport` contract
 (`lib/sync/domain/sync_transport.dart`) — `push()` and `pull()` — which is

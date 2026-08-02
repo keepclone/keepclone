@@ -20,7 +20,12 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:keepclone/auth/data/keyring_store.dart';
 import 'package:keepclone/auth/data/session_store.dart';
+import 'package:keepclone/auth/data/device_name_repository.dart';
+import 'package:keepclone/auth/domain/keyring.dart';
+import 'package:keepclone/auth/domain/keyring_vault.dart';
+import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
@@ -30,9 +35,11 @@ import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/auth/data/database_local_account_data.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/sync/domain/http_sync_transport.dart';
 import 'package:keepclone/sync/domain/record_ids.dart';
+import 'package:keepclone/sync/domain/sync_codec.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 
@@ -54,6 +61,19 @@ class _InMemorySessionStore implements SessionStore {
   Future<void> clear() async => _session = null;
 }
 
+class _InMemoryKeyringStore implements KeyringStore {
+  Keyring? _keyring;
+
+  @override
+  Future<Keyring?> read() async => _keyring;
+
+  @override
+  Future<void> write(Keyring keyring) async => _keyring = keyring;
+
+  @override
+  Future<void> clear() async => _keyring = null;
+}
+
 /// One simulated device: its own database, repositories, and sync engine.
 ///
 /// Running two of these logs a drift warning about `AppDatabase` being
@@ -73,10 +93,13 @@ class _Device {
     database,
     debounce: const Duration(milliseconds: 10),
   );
+  // Derived from this device's own keyring, so the two devices agree on the
+  // settings record id only because they share an account's keys -- which is
+  // the property worth checking against a real server.
   late final SettingsRepository settings = SettingsRepository(
     database,
     snapshots,
-    recordIds: RecordIds.withPlaceholderMasterKey(),
+    recordIds: () => RecordIds.forAccount(auth.keyring!),
   );
   late final NoteRepository notes = NoteRepository(database, snapshots);
   late final LabelRepository labels = LabelRepository(
@@ -93,40 +116,53 @@ class _Device {
     deviceId: deviceId,
     labelRepository: labels,
     settingsRepository: settings,
+    deviceNameRepository: DeviceNameRepository(database, snapshots, settings),
   );
 
   late final AuthService auth = AuthService(
     sessionStore: _sessionStore,
+    keyringStore: _InMemoryKeyringStore(),
+    keyringVault: KeyringVault(Aead1CryptoSuite()),
+    localAccountData: DatabaseLocalAccountData(database),
     deviceId: deviceId,
-    deviceName: 'Integration $deviceId',
   );
 
   ApiClient? _apiClient;
   SyncEngine? _engine;
   HttpSyncTransport? _transport;
 
-  Future<void> signIn({
-    required Uri serverUrl,
-    required String email,
-    required String password,
-    bool createAccount = false,
-  }) async {
-    if (createAccount) {
-      await auth.register(
-        serverUrl: serverUrl,
-        email: email,
-        password: password,
-      );
-    } else {
-      await auth.login(serverUrl: serverUrl, email: email, password: password);
-    }
+  /// Creates a fresh account and enrols this device, returning its API key so
+  /// a second device can join the same account.
+  Future<String> createAccount(Uri serverUrl) async {
+    final apiKey = await auth.createAccount(serverUrl);
+    _startSyncing(serverUrl);
+    return apiKey;
+  }
 
+  Future<void> enrol({
+    required Uri serverUrl,
+    required String apiKey,
+    required String recoveryCode,
+  }) async {
+    await auth.enrol(
+      serverUrl: serverUrl,
+      apiKey: apiKey,
+      secret: recoveryCode,
+    );
+    _startSyncing(serverUrl);
+  }
+
+  void _startSyncing(Uri serverUrl) {
     _apiClient = ApiClient(baseUrl: serverUrl);
     _transport = HttpSyncTransport(
       apiClient: SyncApiClient(
         api: _apiClient!,
         tokenProvider: () async => auth.token,
       ),
+      // The codec the app ships, so what crosses the wire here is real
+      // ciphertext and the server is being handed exactly what it will get in
+      // production.
+      codec: Aead1SyncCodec(suite: Aead1CryptoSuite(), keyring: auth.keyring!),
     );
     _engine = SyncEngine(
       syncRepository: sync,
@@ -158,13 +194,23 @@ Future<bool> _backendIsUp(Uri serverUrl) async {
   }
 }
 
+/// Puts both devices on one fresh account: A creates it, B joins with A's
+/// recovery kit, which is exactly how a user adds a second device.
+///
+/// Both halves of the kit are used, and they do different jobs: the API key
+/// gets B a token from the server, and the recovery code opens the account's
+/// keys, which the server never sees (`doc/encryption.md`).
+Future<void> _connectBoth(Uri serverUrl, _Device a, _Device b) async {
+  final apiKey = await a.createAccount(serverUrl);
+  await b.enrol(
+    serverUrl: serverUrl,
+    apiKey: apiKey,
+    recoveryCode: a.auth.keyring!.recoveryCode,
+  );
+}
+
 void main() {
   final serverUrl = Uri.parse(_defaultServerUrl);
-  final email =
-      'integration-${DateTime.now().microsecondsSinceEpoch}'
-      '@example.test';
-  const password = 'correct horse battery';
-
   late _Device deviceA;
   late _Device deviceB;
 
@@ -186,17 +232,7 @@ void main() {
         return;
       }
 
-      await deviceA.signIn(
-        serverUrl: serverUrl,
-        email: email,
-        password: password,
-        createAccount: true,
-      );
-      await deviceB.signIn(
-        serverUrl: serverUrl,
-        email: email,
-        password: password,
-      );
+      await _connectBoth(serverUrl, deviceA, deviceB);
 
       // Device A writes a note the way the UI does.
       final note = await deviceA.notes.createNote();
@@ -253,16 +289,7 @@ void main() {
       return;
     }
 
-    await deviceA.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-    );
-    await deviceB.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-    );
+    await _connectBoth(serverUrl, deviceA, deviceB);
 
     final note = await deviceA.notes.createNote();
     await deviceA.notes.updateTitle(note.id, 'Temporary');
@@ -294,16 +321,7 @@ void main() {
       return;
     }
 
-    await deviceA.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-    );
-    await deviceB.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-    );
+    await _connectBoth(serverUrl, deviceA, deviceB);
 
     // The assertion this whole record model exists for: a label with no
     // notes had nowhere to live on the wire before, so it stayed on the
@@ -330,16 +348,7 @@ void main() {
       return;
     }
 
-    await deviceA.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-    );
-    await deviceB.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-    );
+    await _connectBoth(serverUrl, deviceA, deviceB);
 
     final labelId = (await deviceA.labels.create('erands'))!;
     final note = await deviceA.notes.createNote();
@@ -368,11 +377,7 @@ void main() {
       return;
     }
 
-    await deviceA.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-    );
+    await deviceA.createAccount(serverUrl);
 
     final labelsRecordId = await deviceA.settings.labelsRecordId();
     for (final name in ['one', 'two', 'three']) {
@@ -395,11 +400,7 @@ void main() {
       return;
     }
 
-    await deviceA.signIn(
-      serverUrl: serverUrl,
-      email: email,
-      password: password,
-    );
+    await deviceA.createAccount(serverUrl);
     final note = await deviceA.notes.createNote();
     await deviceA.notes.togglePinned(note.id);
 

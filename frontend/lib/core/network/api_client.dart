@@ -38,10 +38,38 @@ class ApiClient {
     String? token,
   }) => _send('POST', path, body: body, token: token);
 
+  Future<Map<String, dynamic>> putJson(
+    String path,
+    Map<String, dynamic> body, {
+    String? token,
+  }) => _send('PUT', path, body: body, token: token);
+
+  Future<Map<String, dynamic>> getJson(String path, {String? token}) =>
+      _send('GET', path, token: token);
+
+  /// A GET whose response is a JSON array, as the listing endpoints return.
+  Future<List<Object?>> getJsonList(String path, {String? token}) async {
+    final decoded = await _sendRaw('GET', path, token: token);
+    if (decoded is! List) {
+      throw ApiException(message: 'expected a JSON array from $path');
+    }
+    return decoded;
+  }
+
   Future<Map<String, dynamic>> delete(String path, {String? token}) =>
       _send('DELETE', path, token: token);
 
   Future<Map<String, dynamic>> _send(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    String? token,
+  }) async {
+    final decoded = await _sendRaw(method, path, body: body, token: token);
+    return decoded is Map<String, dynamic> ? decoded : const {};
+  }
+
+  Future<Object?> _sendRaw(
     String method,
     String path, {
     Map<String, dynamic>? body,
@@ -68,7 +96,7 @@ class ApiClient {
     final decoded = _decodeBody(response);
 
     if (response.statusCode >= 400) {
-      final error = decoded?['error'];
+      final error = decoded is Map<String, dynamic> ? decoded['error'] : null;
       throw ApiException(
         message: error is String
             ? error
@@ -78,14 +106,13 @@ class ApiClient {
       );
     }
 
-    return decoded ?? const {};
+    return decoded;
   }
 
-  Map<String, dynamic>? _decodeBody(http.Response response) {
+  Object? _decodeBody(http.Response response) {
     if (response.body.isEmpty) return null;
     try {
-      final decoded = jsonDecode(response.body);
-      return decoded is Map<String, dynamic> ? decoded : null;
+      return jsonDecode(response.body);
     } on FormatException {
       throw ApiException(
         message: 'server sent a response that is not JSON',

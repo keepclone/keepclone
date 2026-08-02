@@ -1,0 +1,107 @@
+# ADR-0019: Accounts authenticate with an API key, not email and password
+
+- **Status:** Accepted
+- **Decided:** 2026-08-02
+- **Revises:** [ADR-0003](0003-opaque-per-device-tokens.md),
+  [ADR-0004](0004-registration-is-open.md)
+- **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
+
+An account has no email and no password. It has one or more **API keys**: 256
+random bits, stored as a SHA-256 hash. A key is an *enrolment* credential —
+it is exchanged for a per-device token and then discarded by the client.
+
+## Why the password had to go
+
+The audit is one-sided. Email was a lookup key for login and nothing else:
+never verified, never sent to, no reset flow. It was also the only personal
+datum in the schema, which [`doc/security.md`](../security.md) had to list as
+something the server knows even with encryption fully enabled.
+
+The password's entire job was to be a memorable string that could enrol a
+second device. For that it cost BCrypt, a dummy-hash timing defence, email
+normalisation, a unique-index race on registration, and two error codes.
+
+A hosted offering does need email, billing and consent — but none of that
+belongs in a server whose defining property is that it cannot read anything
+([ADR-0001](0001-server-never-reads-note-content.md)). It belongs in a control
+plane that provisions accounts and hands out keys. API keys are the correct
+seam for that future, not an obstacle to it.
+
+## The key enrols; the token authenticates
+
+Enrolment takes `{apiKey, deviceId}` and returns a device token. Everything
+downstream of that is untouched.
+
+**The key must not become the bearer token on every request.** The device row
+is load-bearing for sync, not just for auth: `lastPulledSeq` is what lets the
+server drop a tombstone once every device has seen it
+([ADR-0003](0003-opaque-per-device-tokens.md),
+[ADR-0013](0013-deletion-via-tombstone-and-purge.md)). One shared key across
+devices makes devices indistinguishable, so either tombstone collection dies
+or a device id goes back onto the wire — which the sync contract forbids.
+
+The key and the token are the same kind of object and get the same handling:
+full-entropy random, hashed with SHA-256 for lookup, never stored in the
+clear. A slow KDF buys nothing against a 2^256 search, which is the same
+reasoning ADR-0003 already applied to tokens — and it means the timing-parity
+machinery a guessable secret required is simply gone.
+
+**The client discards the key after enrolment.** Only the device token is
+persisted ([ADR-0008](0008-auth-token-in-secure-storage.md)). A key kept on
+the device would mean a stolen unlocked phone yields the account credential
+rather than one revocable token.
+
+## Registration is flag-gated
+
+`registration.open` (default true) decides whether an unauthenticated caller
+may create an account and mint its first key. An unauthenticated
+`GET /server-info` advertises it, which the client needs anyway to confirm a
+URL points at a keepclone server before the user pastes a key.
+
+This turns [ADR-0004](0004-registration-is-open.md)'s "must be disabled before
+any public deployment" from a note in a README into a configuration switch.
+Its reasoning is unchanged — on a private network, reachability is the gate.
+
+## Keys and devices are separate lists
+
+`account_keys` is one-to-many from the start: one row in practice today, and
+no migration later for the enrolment flows worth wanting (a signed-in desktop
+minting a short-lived key and showing a QR code for a phone to scan). Each
+device row records the key that enrolled it, so "what did this key let in" is
+answerable — but revoking a key **does not** cascade to those devices, or
+rotating a key would become a mass logout.
+
+Revoking a device is the primary action and it is real: deleting the row
+invalidates the token immediately. It is also a garbage-collection lever, since
+dropping the row releases that device's tombstone pin.
+
+**Device names are not stored on the server.** They live in a `devices`
+record, encrypted and synced like everything else
+([ADR-0018](0018-records-on-the-wire.md)), so the server keeps only what auth
+and collection need. A human-readable name is real personal data — "work
+laptop" names an employer — and encrypting it costs nothing here because the
+record mechanism already exists. The device list is a join: the server supplies
+identity, last-seen and which row is current; the record supplies names.
+
+## Two secrets, one artifact
+
+Transport now has a secret (the API key) and content has one (the passphrase,
+[ADR-0020](0020-key-management.md)). They are unrelated by construction and
+must stay that way — **an API key is transmitted to the server at every
+enrolment and can therefore never be encryption key material.**
+
+The user should still have to keep one thing, so account creation produces a
+**recovery kit**: server URL, API key, recovery code, as a single artifact
+shown once. That is what answers "my only device was signed out": the kit
+restores both halves.
+
+## Cost accepted
+
+- No account recovery through email, because there is no email. The kit is
+  the recovery path.
+- A key is pasted rather than typed, so it lands in clipboards and shell
+  history in a way a password does not. Keys carry a `kc_` prefix so secret
+  scanners can catch them, and they are revocable.
+- An operator running a shared server cannot tell accounts apart by name. For
+  a handful of accounts the id is enough; a free-text operator label can be
+  added if that stops being true.

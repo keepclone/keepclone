@@ -1,12 +1,23 @@
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
+import '../data/dto/auth_dtos.dart';
 import '../domain/auth_service.dart';
+import '../domain/keyring_vault.dart';
+import 'recovery_kit_dialog.dart';
 
-/// Sign-in gate shown when there is no stored session.
+/// The enrolment gate shown when this device has no session.
 ///
-/// Asks for the server address as well as credentials: this is self-hosted
-/// software, so there is no default host to assume.
+/// Three steps, in the order a user can actually complete them: point at a
+/// server, confirm it is one, then either paste a recovery kit or ask the
+/// server for a new account. There is no password to invent and no email to
+/// give (`doc/adr/0019-api-keys-not-passwords.md`).
+///
+/// Joining an existing account takes both halves of the kit: the API key gets
+/// this device a token, and the recovery code opens the account's keys. They
+/// are unrelated by construction and the server only ever sees the first
+/// (`doc/encryption.md`). Creating an account needs neither — both are
+/// generated and shown afterwards.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.authService});
 
@@ -21,52 +32,109 @@ class _LoginScreenState extends State<LoginScreen> {
   final _serverUrlController = TextEditingController(
     text: 'http://localhost:8080',
   );
-  final _emailController = TextEditingController();
-  final _passwordController = TextEditingController();
+  final _apiKeyController = TextEditingController();
+  final _recoveryCodeController = TextEditingController();
 
-  bool _createAccount = false;
+  /// What the server said about itself, once it has answered.
+  ServerInfoDto? _serverInfo;
   bool _busy = false;
   String? _error;
 
   @override
   void dispose() {
     _serverUrlController.dispose();
-    _emailController.dispose();
-    _passwordController.dispose();
+    _apiKeyController.dispose();
+    _recoveryCodeController.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Uri? get _serverUrl {
+    final text = _serverUrlController.text.trim();
+    return text.isEmpty ? null : Uri.tryParse(text);
+  }
+
+  /// Checks the address before any secret is typed into it.
+  Future<void> _testConnection() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     setState(() {
       _busy = true;
       _error = null;
+      _serverInfo = null;
     });
 
-    final serverUrl = Uri.parse(_serverUrlController.text.trim());
-    final email = _emailController.text.trim();
-    final password = _passwordController.text;
-
     try {
-      if (_createAccount) {
-        await widget.authService.register(
-          serverUrl: serverUrl,
-          email: email,
-          password: password,
-        );
-      } else {
-        await widget.authService.login(
-          serverUrl: serverUrl,
-          email: email,
-          password: password,
-        );
-      }
+      final info = await widget.authService.serverInfo(_serverUrl!);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _serverInfo = info;
+      });
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() {
         _busy = false;
         _error = _messageFor(error);
+      });
+    }
+  }
+
+  Future<void> _enrol() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final apiKey = _apiKeyController.text.trim();
+    if (apiKey.isEmpty) {
+      setState(() => _error = 'Enter the API key for your account.');
+      return;
+    }
+
+    await _run(
+      () => widget.authService.enrol(
+        serverUrl: _serverUrl!,
+        apiKey: apiKey,
+        secret: _recoveryCodeController.text,
+      ),
+    );
+  }
+
+  Future<void> _createAccount() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    await _run(() async {
+      final apiKey = await widget.authService.createAccount(_serverUrl!);
+      if (!mounted) return;
+      // Shown before the notes list appears, because this is the only moment
+      // the key exists anywhere the user can copy it from.
+      await showRecoveryKitDialog(
+        context: context,
+        serverUrl: _serverUrl!,
+        apiKey: apiKey,
+        recoveryCode: widget.authService.keyring!.recoveryCode,
+      );
+    });
+  }
+
+  /// Runs an enrolment step, surfacing failures instead of leaving the button
+  /// spinning.
+  Future<void> _run(Future<void> Function() step) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    try {
+      await step();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _messageFor(error);
+      });
+      return;
+    } on UnlockFailure catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _unlockMessage(error);
       });
       return;
     }
@@ -75,15 +143,25 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   String _messageFor(ApiException exception) => switch (exception.error) {
-    'invalid_credentials' => 'That email and password do not match.',
-    'email_already_registered' =>
-      'That email is already registered. Try signing in instead.',
+    'invalid_api_key' =>
+      'That key was not recognised. Check it, or generate a new one from a '
+          'device that is already signed in.',
+    'registration_closed' =>
+      'This server does not create accounts. Ask whoever runs it for a key.',
     _ => exception.message,
   };
+
+  /// Says which of the two secrets is missing or wrong, without hinting at
+  /// how close a wrong one was -- there is nothing useful to say about that.
+  String _unlockMessage(UnlockFailure failure) =>
+      'This device is connected, but could not open your notes. '
+      '${failure.message}. The recovery code is the second half of the '
+      'recovery kit you saved when the account was created.';
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final info = _serverInfo;
 
     return Scaffold(
       body: Center(
@@ -100,7 +178,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   Text('KeepClone', style: theme.textTheme.headlineMedium),
                   const SizedBox(height: 8),
                   Text(
-                    'Sign in to sync your notes across your devices.',
+                    'Connect this device to your server to sync your notes.',
                     style: theme.textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 24),
@@ -113,42 +191,65 @@ class _LoginScreenState extends State<LoginScreen> {
                     keyboardType: TextInputType.url,
                     autocorrect: false,
                     validator: _validateServerUrl,
+                    onChanged: (_) {
+                      // A changed address invalidates what the old one said.
+                      if (_serverInfo != null) {
+                        setState(() => _serverInfo = null);
+                      }
+                    },
                   ),
                   const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _emailController,
-                    decoration: const InputDecoration(labelText: 'Email'),
-                    keyboardType: TextInputType.emailAddress,
-                    autocorrect: false,
-                    textCapitalization: TextCapitalization.none,
-                    validator: (value) =>
-                        (value == null || value.trim().isEmpty)
-                        ? 'Enter your email'
-                        : null,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _passwordController,
-                    decoration: const InputDecoration(labelText: 'Password'),
-                    obscureText: true,
-                    onFieldSubmitted: (_) => _busy ? null : _submit(),
-                    validator: (value) => (value == null || value.isEmpty)
-                        ? 'Enter your password'
-                        : null,
-                  ),
-                  const SizedBox(height: 8),
-                  CheckboxListTile(
-                    value: _createAccount,
-                    onChanged: _busy
-                        ? null
-                        : (value) =>
-                              setState(() => _createAccount = value ?? false),
-                    title: const Text('Create a new account'),
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                  ),
+                  if (info == null)
+                    FilledButton(
+                      onPressed: _busy ? null : _testConnection,
+                      child: _busy
+                          ? const _ButtonSpinner()
+                          : const Text('Test connection'),
+                    )
+                  else ...[
+                    _ConnectedBanner(info: info),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _apiKeyController,
+                      decoration: const InputDecoration(
+                        labelText: 'API key',
+                        hintText: 'kc_…',
+                      ),
+                      autocorrect: false,
+                      textCapitalization: TextCapitalization.none,
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _recoveryCodeController,
+                      decoration: const InputDecoration(
+                        labelText: 'Recovery code',
+                        hintText: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX',
+                        helperText: 'Leave empty when creating a new account',
+                      ),
+                      autocorrect: false,
+                      // Grouping, case and the classic transcription slips
+                      // are normalised on the way in, so there is nothing to
+                      // get wrong here but the characters themselves.
+                      textCapitalization: TextCapitalization.characters,
+                      onFieldSubmitted: (_) => _busy ? null : _enrol(),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: _busy ? null : _enrol,
+                      child: _busy
+                          ? const _ButtonSpinner()
+                          : const Text('Connect this device'),
+                    ),
+                    if (info.registrationOpen) ...[
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: _busy ? null : _createAccount,
+                        child: const Text('Create a new account instead'),
+                      ),
+                    ],
+                  ],
                   if (_error != null) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 16),
                     Text(
                       _error!,
                       style: theme.textTheme.bodyMedium?.copyWith(
@@ -156,16 +257,6 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: _busy ? null : _submit,
-                    child: _busy
-                        ? const SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Text(_createAccount ? 'Create account' : 'Sign in'),
-                  ),
                 ],
               ),
             ),
@@ -185,4 +276,39 @@ class _LoginScreenState extends State<LoginScreen> {
     }
     return null;
   }
+}
+
+class _ConnectedBanner extends StatelessWidget {
+  const _ConnectedBanner({required this.info});
+
+  final ServerInfoDto info;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Icon(Icons.check_circle_outline, color: theme.colorScheme.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            info.registrationOpen
+                ? 'Connected. This server can create new accounts.'
+                : 'Connected. This server needs a key you already have.',
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ButtonSpinner extends StatelessWidget {
+  const _ButtonSpinner();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.square(
+    dimension: 20,
+    child: CircularProgressIndicator(strokeWidth: 2),
+  );
 }

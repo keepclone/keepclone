@@ -51,9 +51,10 @@ to queue.
 ### Everything is a record
 
 A note is a record. The account's labels are a record. Its settings are a
-record. The server has **one** concept — an opaque id and an opaque blob —
-and the *kind lives inside the encrypted payload*, so it cannot tell them
-apart ([ADR-0018](adr/0018-records-on-the-wire.md)).
+record, and so are its device names. The server has **one** concept — an
+opaque id and an opaque blob — and the *kind lives inside the encrypted
+payload*, so it cannot tell them apart
+([ADR-0018](adr/0018-records-on-the-wire.md)).
 
 Opaque, but not shapeless: a record id is a lowercase v4 UUID, so that no id
 stands out from the rest. The client asserts it where records enter the sync
@@ -92,42 +93,72 @@ identity and its approximate size
 
 ### Content is opaque
 
-Everything leaves the device in an envelope — `{"v":1,"enc":"none","data":…}`,
+Everything leaves the device in an envelope — `{"v":1,"enc":"aead-1",…}`,
 written by `SyncCodec` — and the server stores it without opening it
-([ADR-0001](adr/0001-server-never-reads-note-content.md)). Turning on
-encryption means adding a codec; the server needs no change
-([ADR-0005](adr/0005-opt-in-end-to-end-encryption.md)).
+([ADR-0001](adr/0001-server-never-reads-note-content.md)). Every account is
+encrypted, with no switch and no per-note choice
+([ADR-0005](adr/0005-end-to-end-encryption-is-always-on.md)); the format and
+the key hierarchy are specified in [`doc/encryption.md`](encryption.md).
 
-With `enc: "none"` the payload is plaintext in a thin wrapper, so a
-self-hoster can read their own notes straight out of Postgres today. The
-project is paying for a *blind server*, not yet for encryption.
+That the codec is the *only* thing that changed to get here is the point of
+the envelope: the server stores the same opaque string it always did, and the
+one interface change on the client was passing the record id in, because it is
+bound as additional authenticated data.
+
+`enc: "none"` remains a legal value and older records still open, but nothing
+writes them. Readable server-side data therefore comes from a **decrypting
+replica** — which is just another device — rather than from a mode in the app.
 
 ### Finding records without reading everything
 
 `pull` is a cursor scan, so a fresh device would otherwise decrypt a whole
 account before rendering anything. `POST /sync/records:fetch` takes a list of
-ids, and the settings record's id is **derived** — `HKDF(master_key,
-"settings")`, rendered as a version-4 UUID — so any client computes it
-without a lookup, and it is shaped like every other id in the account.
+ids, and the settings record's id is **derived** — `HKDF(id_key, "settings")`,
+rendered as a version-4 UUID — so any client computes it without a lookup, and
+it is shaped like every other id in the account.
 
 Bootstrap: derive the settings id → fetch it → read the labels record id from
 inside it → fetch that → render the shell → stream the rest. The labels
 record id is random per account and appears only inside encrypted settings,
 which is the id actually worth hiding.
 
-The derivation is implemented; the master key is not
-([ADR-0005](adr/0005-opt-in-end-to-end-encryption.md)), so the client derives
-from a constant standing in for it and every account arrives at the same
-settings record id today. What that does and does not expose is in
-[`doc/security.md`](security.md).
+The `id_key` is generated once per account and **never rotates**
+([ADR-0020](adr/0020-key-management.md)) — deriving from a key that could
+change would move the account's entry point. It comes from the account's
+keyring, so two accounts derive different settings ids. What that does and
+does not expose is in [`doc/security.md`](security.md).
 
 ### Kinds
 
-Every payload names its own kind — `note`, `labels`, `settings` — and that is
-the only thing that says what a record is. A payload with no kind, or one
-this build does not recognise, is skipped with a warning rather than guessed
-at, so a record type added later is inert on an older client instead of being
-applied as the wrong thing.
+Every payload names its own kind — `note`, `labels`, `settings`, `devices` —
+and that is the only thing that says what a record is. A payload with no kind,
+or one this build does not recognise, is skipped with a warning rather than
+guessed at, so a record type added later is inert on an older client instead
+of being applied as the wrong thing.
+
+**Device names are a record** for the same reason everything else is: a name
+like "work laptop" is personal data, so the server never sees one. The devices
+screen joins what the server knows (identity, last seen, which row is this
+device) to what only the account can read (the names). Like labels, the record
+is a map merged per entry, because two devices renaming while offline must not
+clobber each other.
+
+### Settings
+
+The pointer record: where the label set lives, where device names live, and
+whether the recovery kit has been saved. Each pointer is **absent until the
+thing it points at exists**, and a snapshot that omits one leaves this
+device's own alone rather than clearing it — so a build predating either
+pointer cannot delete the account's.
+
+**`recovery_kit_saved` only ever goes false → true**, and is the one field in
+any record that does not last-write-wins. It records an *answer* — nothing can
+verify that a kit reached a safe place — so it belongs to the account rather
+than to a device, which is why it rides here instead of in local state:
+answering on one device stops the prompt on all of them. Making it monotonic
+is what stops an older snapshot, arriving after a device answered but before
+it pushed, from reopening a question the user already settled. Nothing in the
+app un-saves a kit, so there is no case the OR gets wrong.
 
 ### Labels
 
@@ -267,18 +298,27 @@ it closes quietly.
 - **The blind storage-metrics endpoint** the history UI and cleanup job need.
   Until it exists the label maintenance list can offer restore and delete,
   but cannot say what anything costs.
-
-The client work is tracked in
-[`frontend/doc/next-iteration.md`](../frontend/doc/next-iteration.md).
-- **Encryption itself.** The envelope is in place; key wrapping, a recovery
-  code, key distribution, and the re-upload migration are not.
+- **Key rotation.** The format keeps epochs so it stays possible, and
+  [ADR-0020](adr/0020-key-management.md) records why re-encrypting an account
+  is not built: rotation cannot un-expose ciphertext someone already holds.
+- **A biometric lock.** The keyring and the token are stored independently,
+  but a device that cannot read its keys is sent back to enrolment rather
+  than syncing on blind — decryption happens at the transport boundary, so
+  skipping what it cannot read would advance the cursor past it for good.
+  Quarantining undecryptable snapshots for a second pass comes first.
+- **Encryption at rest on the device**, per [`doc/security.md`](security.md).
 - **Attachments**, per ADR-0014.
 - **Retention policy and the storage UI**, per ADR-0016.
 - **Live delivery.** Clients poll every five seconds. WebSocket/SSE for
   foregrounded clients and FCM/APNs to wake backgrounded ones is the known
   path; "sync must not depend on a persistent connection" is a correctness
   constraint, not a ban on using one when it exists.
+- **Sharing.** The key format accommodates it
+  ([`doc/encryption.md`](encryption.md)); nothing is implemented.
 - **Multi-user collaboration** and a hosted multi-tenant mode.
+
+The client work is tracked in
+[`frontend/doc/next-iteration.md`](../frontend/doc/next-iteration.md).
 
 ## Things that bit us
 

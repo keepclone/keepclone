@@ -7,6 +7,7 @@ import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/record_ids.dart';
+import '../support/test_keys.dart';
 
 /// Every id an account puts on the wire has to be shaped like every other
 /// one, or the odd one out identifies itself to anyone holding a database
@@ -29,7 +30,7 @@ void main() {
     settings = SettingsRepository(
       database,
       queue,
-      recordIds: RecordIds.withPlaceholderMasterKey(),
+      recordIds: testRecordIds,
     );
     notes = NoteRepository(database, queue);
     labels = LabelRepository(database, queue, settings);

@@ -1,0 +1,223 @@
+# ADR-0020: A passphrase-wrapped keyring, one recovery kit, no escrow
+
+- **Status:** Accepted
+- **Decided:** 2026-08-02
+- **Refines:** [ADR-0005](0005-end-to-end-encryption-is-always-on.md),
+  [ADR-0018](0018-records-on-the-wire.md)
+- **Detail:** [`doc/encryption.md`](../encryption.md),
+  [`doc/recovery.md`](../recovery.md)
+
+Three levels, each answering a different question:
+
+```
+passphrase --Argon2id(salt, params)--> unlock key      [device only, never stored]
+                                          wraps
+                                            v
+  KEYRING  { id_key, identity_keypair, epochs[{n, key}] }
+                                            |
+                    id_key    ---> HKDF ---> record ids
+                    epoch key --wraps------> per-record content key
+                    identity_keypair -------> sharing, when it exists
+```
+
+## Per-record content keys, wrapped in a list
+
+Every record gets a fresh random content key. The envelope carries a **list**
+of wrappings of that key, with exactly one entry today.
+
+Sharing later adds entries — one per recipient public key — and **no content
+is re-encrypted**. Encrypting records directly under an account key would make
+sharing a format change plus a re-upload of everything shared. The cost today
+is 32 random bytes, one extra AEAD operation and about 80 bytes per record,
+which makes this the cheapest option-preserving decision available.
+
+Sharing needs asymmetric keys, because a recipient is offline and their secret
+is not ours to hold. Hence the X25519 identity keypair, generated at account
+creation even though nothing uses it yet: generating it later is a second
+migration.
+
+There is a pleasing consequence of having no email
+([ADR-0019](0019-api-keys-not-passwords.md)). With no directory to look
+recipients up in, sharing must be **invite-based** — a blob containing a public
+key, handed over out of band. That is also the only design that resists a
+hostile server substituting a recipient key, which every directory-based design
+is inherently exposed to. Designed here, built later.
+
+## The id key never rotates
+
+`HKDF(master_key, "settings")` as originally specified couples **record
+identity to the encryption key**: rotate the key and the account's entry point
+moves — the one id a fresh device can compute without asking the server.
+
+So the keyring carries a dedicated `id_key`, generated once and never rotated.
+ADR-0018's derivation is unchanged and `RecordIds` keeps its exact shape; only
+its input changes, from the named placeholder to the account's `id_key`.
+
+## Rotation: what we build, and what we do not
+
+- **Passphrase change** — rewrap the keyring. One small write. Built.
+- **Losing a device** — revoke its token; revoke or rotate an API key. Cheap,
+  and it is the answer to almost every real incident. Built.
+- **Key material genuinely exposed** — not built, deliberately.
+
+The honest part: rotation cannot un-expose what is already stored. Anyone
+holding the old keys and a copy of the ciphertext keeps those notes forever.
+Rotation only protects future writes.
+
+The envelope names an epoch and the keyring holds a list of them, so rotation
+remains possible without a format change. But **no rotation is implemented**,
+because epochs are event-driven rather than scheduled — nobody rotates on a
+timer, so a typical account has exactly one epoch for its whole life — and the
+scenarios that would need one mostly resolve to revoking a device or a key. The
+residual is a host that captured old key material but not the passphrase, which
+does not justify a resumable background job re-uploading the whole account,
+plus its permanent maintenance.
+
+If it is ever built, note the trap: it must re-wrap **every retained version**,
+not just current state, or history stays readable under the exposed key. And
+re-writing records under fresh ids buys nothing over re-wrapping — the attacker
+already has the plaintext — while breaking version-history continuity
+([ADR-0016](0016-snapshot-cadence-and-retention.md)).
+
+## Recovery: two paths, and never escrow
+
+1. **Another enrolled device** rewraps the keyring — under a new passphrase,
+   or under none. This covers the overwhelmingly common real case and needs no
+   stored secret.
+2. **The recovery code** carried in the kit
+   ([ADR-0019](0019-api-keys-not-passwords.md)). It is the *only* wrapping on
+   an account with no passphrase, and a second one alongside the
+   passphrase-derived key once a user sets one.
+
+**No escrow code path exists in this repo, and none will be added.** Whoever
+can recover can read. If a hosted offering wants recovery, its control plane
+stores its own wrapping of the keyring under its own key — the same place
+email, billing and quota live. Keeping it out of here means "the server cannot
+read your notes" needs no qualification for this software, and there is no
+escrow branch to audit.
+
+## The passphrase is optional, and is not a security control
+
+No passphrase is chosen at account creation. The client generates the keyring
+and a recovery code, wraps the keyring under that code, and prompts for
+nothing — so the first run is still "open the app and write a note".
+
+This costs less than it appears to, because the wrapping defends against
+exactly one attacker: someone holding a server dump. Against that, a generated
+128-bit recovery code is *stronger* than a human-chosen passphrase. What a
+passphrase actually buys is memorability — enrolling another device, or
+reconstructing access from memory alone — which is a convenience, not a
+control, and therefore not something to force up front.
+
+A user may set one later. That is a **rewrap of the keyring, not a rotation**:
+the keys do not change, nothing is re-encrypted, and it is one small write.
+
+The state worth surfacing is not "this account has no passphrase" but **"no
+recovery kit has been saved"** — a data-loss risk rather than an exposure one,
+and the UI should say which it is. It belongs in the settings record so that
+saving the kit on one device stops the prompt on all of them.
+
+The kit cannot be reproduced verbatim later, because the client discards the
+API key after enrolment ([ADR-0019](0019-api-keys-not-passwords.md)).
+Displaying it again therefore mints a **fresh** key through the same
+authenticated endpoint that adds a device, and pairs it with the recovery code,
+which lives inside the keyring so any unlocked device can show it.
+
+## Unlocking is an enrolment-time step
+
+Unwrap the keyring once, at enrolment, then keep it in the platform keychain
+beside the device token ([ADR-0008](0008-auth-token-in-secure-storage.md)),
+optionally behind a biometric gate. Day to day the app never asks for a
+passphrase — only to enrol a device or to change it.
+
+The device token and the keyring are locked **independently**, so a locked app
+still syncs: it pulls ciphertext and stores it, and simply cannot render until
+unlocked. Background sync keeps working behind the biometric gate.
+
+Honest caveat: on Linux desktop this is libsecret, and on web there is no
+secure storage at all — a non-extractable WebCrypto key in IndexedDB is the
+ceiling. [`doc/security.md`](../security.md) already calls a hostile host
+serving modified web client fatal; web is best-effort by construction and says
+so rather than implying parity.
+
+## Key material lives in its own table
+
+`account_key_material` is one-to-one with the account, keyed by `account_id`.
+The argument is access pattern, not normalisation: `Account` carries `nextSeq`,
+which `ChangeLogStore.nextSeq` reads and writes under an advisory lock on
+**every push**, and Hibernate loads eager columns — so a wrapped keyring on
+that row would ride along on the hottest write path in the system. A separate
+entity keeps the hot row narrow, and gives exactly one auditable place that
+reads key material, with no way for it to reach an account DTO by accident.
+
+It holds the KDF salt and parameters in the clear, which is necessary and
+harmless: a joining device needs them *before* it can derive any record id, and
+a random salt tells the server nothing. Storing the parameters rather than
+compiling them in is what allows them to be raised later without invalidating
+existing wrappings.
+
+## Suite
+
+One versioned suite identifier in `enc`, naming the whole combination —
+Argon2id, XChaCha20-Poly1305, X25519 — because a suite is what gets migrated,
+not an individual algorithm.
+
+XChaCha rather than AES-GCM for a reason peculiar to this design: a 192-bit
+nonce is safe to generate randomly, while AES-GCM's 96-bit nonce needs
+per-device counter discipline. This system deliberately carries **no device
+identifier on the wire**, and several offline devices write concurrently, so
+there is nowhere to keep such a counter. XChaCha removes the problem rather
+than managing it.
+
+The **record id is bound as AAD**, so a hostile host cannot splice a ciphertext
+onto a different record. Cheap now, painful to retrofit. It does not address
+withholding or rollback, which remain unsolved.
+
+## Library
+
+`package:cryptography` for Argon2id, the AEAD and X25519, behind a narrow
+in-repo interface so the dependency is swappable in one file — the same move
+`SyncCodec` already makes. `package:crypto` stays: HKDF is built on it and the
+record-id derivation is a cross-client contract ADR-0018 deliberately wrote out
+rather than delegating.
+
+The alternative, `sodium`, wraps the audited C library and is the stronger
+primitive, but it is far less exercised in the Dart ecosystem and obtains
+native code through build hooks — a build-time dependency for Android, web and
+Linux desktop, against [ADR-0010](0010-toolchains-pinned-in-repo.md)'s
+preference for pinned toolchains.
+
+**The question that gated this is answered: pure-Dart Argon2id is not
+unusably slow.** At the settled parameters it costs ~590 ms on a 2019 six-core
+laptop, and ~170 ms at the OWASP minimum. That rules out the failure mode that
+would have forced a native binding — a multi-second unlock — and nothing finer
+than that should be read into it.
+
+What it is *not*: a measurement on the target. It is not a phone, and not a
+release AOT build. A low-end Android could plausibly be a few times slower,
+which stays affordable only because this design makes the passphrase an
+enrolment-time secret rather than a daily one. **The parameters are stored in
+the key material rather than compiled in**, so the real number can be measured
+on a device later and the setting raised or lowered without invalidating a
+single existing wrap. That is the safety net that makes shipping on an
+approximate figure reasonable.
+
+**Parallelism is pinned to 1, and this is the trap worth remembering.** `p=4`
+first measured about twice as *fast* as `p=1`, which looked like free strength.
+It is not free: `package:cryptography` runs Argon2 lanes on **spawned
+isolates**, so the speedup was real parallelism — and that code path hangs
+under `flutter_test` and has no counterpart on Flutter web, where there is no
+`Isolate.spawn`. The benchmark missed it because `dart run` spawns isolates
+happily; only the test suite, running the same code the app runs, surfaced it.
+
+The lesson generalises past Argon2: **a benchmark harness that is not the
+runtime can exercise a different code path than the product does.** Settled at
+`m=64 MiB, t=2, p=1` (~590 ms on the same laptop). Memory is what resists a
+GPU, and 64 MiB is over three times the OWASP minimum, so giving up lanes costs
+nothing that matters.
+
+**The implementation is correct**, pinned against the Argon2 C library's own
+vectors (`test/core/argon2id_vector_test.dart`). That test earns its place
+whatever one thinks of the library: it fails loudly if an upgrade ever changes
+the output, which would otherwise silently make every existing keyring
+unopenable.

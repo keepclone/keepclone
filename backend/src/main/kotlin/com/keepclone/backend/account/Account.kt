@@ -11,18 +11,18 @@ import java.util.UUID
  * One self-hosted user. Everything else in the schema hangs off this id, and
  * every query is filtered by it -- that filter is the whole of the data
  * isolation story.
+ *
+ * There is no email, no password and no profile
+ * (`doc/adr/0019-api-keys-not-passwords.md`): an account is a random id, and
+ * the credential that reaches it is an [com.keepclone.backend.account.AccountKey].
+ * Keeping this row free of personal data is not tidiness -- it is what lets
+ * `doc/security.md` say the server holds none at all.
  */
 @Entity
 @Table(name = "accounts")
 class Account(
     @Id
     var id: UUID = UUID.randomUUID(),
-
-    @Column(nullable = false, unique = true)
-    var email: String = "",
-
-    @Column(name = "password_hash", nullable = false)
-    var passwordHash: String = "",
 
     @Column(name = "created_at", nullable = false)
     var createdAt: Instant = Instant.now(),

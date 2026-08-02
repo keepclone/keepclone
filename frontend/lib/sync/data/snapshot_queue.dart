@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
+import '../domain/devices_snapshot.dart';
 import '../domain/labels_snapshot.dart';
 import '../domain/note_snapshot.dart';
 import '../domain/record_ids.dart';
@@ -29,7 +30,8 @@ class _Pending {
 ///
 /// Every kind of record passes through here: notes queued by
 /// `NoteRepository` and `DocumentRepository`, the label set by
-/// `LabelRepository`, settings by `SettingsRepository`. Each schedules by
+/// `LabelRepository`, device names by `DeviceNameRepository`, settings by
+/// `SettingsRepository`. Each schedules by
 /// record id, and this reads the materialized rows back at flush time to
 /// build the payload.
 ///
@@ -70,6 +72,13 @@ class SnapshotQueue {
     recordId,
     RecordKind.labels,
     () async => (await _assembleLabels()).encode(),
+  );
+
+  /// Queues every device name the account knows, as one record.
+  void scheduleDevices(String recordId) => _schedule(
+    recordId,
+    RecordKind.devices,
+    () async => (await _assembleDevices()).encode(),
   );
 
   void scheduleSettings(String recordId) => _schedule(
@@ -179,13 +188,30 @@ class SnapshotQueue {
     });
   }
 
+  /// Every device name, which is the whole record.
+  Future<DevicesSnapshot> _assembleDevices() async {
+    final rows = await _db.select(_db.deviceNames).get();
+    return DevicesSnapshot({
+      for (final row in rows)
+        row.deviceId: DeviceNameEntry(
+          deviceId: row.deviceId,
+          name: row.name,
+          updatedAt: row.updatedAt,
+        ),
+    });
+  }
+
   Future<SettingsSnapshot?> _assembleSettings() async {
     final row = await (_db.select(
       _db.settings,
     )..where((t) => t.id.equals(Settings.singletonId))).getSingleOrNull();
     return row == null
         ? null
-        : SettingsSnapshot(labelsRecordId: row.labelsRecordId);
+        : SettingsSnapshot(
+            labelsRecordId: row.labelsRecordId,
+            devicesRecordId: row.devicesRecordId,
+            recoveryKitSaved: row.recoveryKitSaved,
+          );
   }
 
   /// Drops every buffered schedule without writing it.

@@ -34,7 +34,7 @@ enough to launch Gradle — do not add a system JDK requirement.
 
 - **The server never reads note content.** `content_json` is an opaque
   string: never parse, validate, transform, index, or log it. This is what
-  keeps opt-in end-to-end encryption possible, and it is the single easiest
+  keeps end-to-end encryption possible, and it is the single easiest
   thing to break without noticing. If a feature seems to need the plaintext,
   that feature belongs on the client (ADR-0001).
 - **Store only what the server must know.** No device id, no client

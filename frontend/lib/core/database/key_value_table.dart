@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart';
 
-/// Generic local key/value storage, used to persist a generated device id.
+/// Generic local key/value storage for the few facts that are not records.
 @DataClassName('KeyValueRow')
 class KeyValueEntries extends Table {
   TextColumn get key => text()();
@@ -9,3 +9,19 @@ class KeyValueEntries extends Table {
   @override
   Set<Column> get primaryKey => {key};
 }
+
+/// This installation's stable identity, generated once and reused forever.
+///
+/// It survives signing out: it identifies the device, not the account, so
+/// re-enrolling updates the same server row instead of leaving a dead one
+/// behind.
+const deviceIdKey = 'device_id';
+
+/// Which account the data in this database belongs to.
+///
+/// It lives beside the data rather than with the session credential so that
+/// wiping the database clears the binding in the same transaction. That is
+/// what makes "signing in as someone else must not expose the previous
+/// account's notes" hold even when sign-out never ran -- after a crash, a
+/// reinstall over old data, or a restored backup.
+const accountIdKey = 'account_id';
