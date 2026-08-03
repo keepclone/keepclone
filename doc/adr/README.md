@@ -54,6 +54,7 @@ supersede links pointing both ways, and update
 | [0007](0007-checklists-are-a-view.md) | Checklists are a view over one content model | Accepted |
 | [0008](0008-auth-token-in-secure-storage.md) | The auth token lives in the platform keychain | Accepted, revised |
 | [0009](0009-no-router-until-needed.md) | No router until there is a navigation need | Accepted |
+| [0022](0022-features-are-modules.md) | Every feature is a module that wires itself | Accepted, binding on new work |
 
 ## Build
 

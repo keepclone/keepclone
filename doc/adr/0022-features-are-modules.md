@@ -1,0 +1,88 @@
+# ADR-0022: Every feature is a module that wires itself
+
+- **Status:** Accepted (client; binding on new work)
+- **Decided:** 2026-08-03
+- **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
+
+Each feature folder — `notes/`, `auth/`, `sync/`, `settings/` — has one
+class that builds the feature, publishes what the rest of the app may use,
+and disposes what it built. `core/module.dart`:
+
+```dart
+abstract class Module {
+  List<SingleChildWidget> get providers;
+  void dispose();
+}
+```
+
+That is the whole interface. The rest is what it obliges:
+
+- **A module builds its own parts** in its constructor — repositories,
+  services, cubits, and the wiring that holds them together.
+- **It takes what it needs from other modules as constructor arguments**:
+  the other module, or one thing out of it. Those arguments are the
+  feature's dependency list, in one place, readable in one line at the
+  call site.
+- **`providers` is its public API** — itself, plus anything a caller should
+  reach with `context.read<…>()`. What is not on the list is the feature's
+  own business.
+- **`dispose()` tears down what the constructor built**, and nothing else.
+
+`app.dart` constructs the modules in dependency order, flattens their
+providers into one `MultiProvider`, and disposes them. It wires; it does
+not implement.
+
+## Why
+
+The periodic sync is the case that produced this. Its interval, timer,
+`ApiClient`, `SyncEngine` and its policy for a failed sync all lived on a
+widget state in `app.dart`, so the feature had no scope in which to say
+what must be true before a flush may start. It had four preconditions and
+could state none: a session and a keyring were enforced only as a side
+effect of a widget being keyed on the session, and "no flush already
+running" and "not disposed" were not enforced at all. The concern could not
+be tested without a widget tree, because its guard *was* a widget tree, and
+two of three callers reached past it to the engine.
+
+None of that is fixed by moving code into a folder. It is fixed by the
+feature having an owner, and by the composition root having nothing to
+implement.
+
+`AuthService` is most of a module already: it builds the vault and the
+stores, takes its dependencies in one constructor, publishes the session,
+and disposes. Giving it the interface is a small change to something that
+was arrived at anyway.
+
+## What this is not
+
+**Not a visibility rule.** A module publishes what callers need, including
+a repository if that is the honest answer. The question it settles is what
+a feature consists of, needs and offers — not what anyone is forbidden to
+name.
+
+**Not a layer.** `data/ domain/ presentation/` inside a feature is
+unchanged; the module sits above them and wires them.
+
+**Not the backend's problem.** Spring wires its own beans, and
+package-by-feature already puts one service at the front of each package.
+
+## Cost accepted
+
+- **One more class per feature**, which has to stay in step with what the
+  feature contains.
+- **The provider context is global.** Anything in `providers` is reachable
+  from anywhere, so what goes on the list is a real decision — which is
+  the point of the list being explicit.
+- **Scoped lifetime stays the module's problem.** Sync's stack exists only
+  while a session does, so `SyncModule` builds and releases it as the
+  authentication state changes. The interface says nothing about that, and
+  deliberately does not try to.
+
+## To change
+
+Cheap. Delete the interface and keep the classes; nothing about the wire,
+the schema or the widget tree depends on it.
+
+## Revisions
+
+None yet.

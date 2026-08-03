@@ -37,6 +37,20 @@ lib/
 module, dependencies point inward: `presentation -> domain -> data`, and
 nothing in `data/` or `domain/` imports Flutter widgets.
 
+**Each feature is a module that wires itself**
+([ADR-0022](../../doc/adr/0022-features-are-modules.md)). One class per
+feature builds its own parts, takes what it needs from other modules as
+constructor arguments, publishes its API as a list of `providers`, and
+disposes what it built. `app.dart` constructs the modules in dependency
+order, flattens their providers into one `MultiProvider`, and disposes
+them — it wires, it does not implement.
+
+None of this is built yet. Roadmap task `T002` adds the interface in
+`core/module.dart` and the first module, `SyncModule`, which is what moves
+the flush timer out of `app.dart`; `auth` is most of the way there already
+in `AuthService`, and `notes` and `settings` follow when they are next
+touched.
+
 **A table definition lives with the domain that owns it**, not in a schema
 folder: `notes/data/notes_table.dart`, `sync/data/record_snapshots_table.dart`.
 You navigate by feature, so the schema for a feature should be where you are
