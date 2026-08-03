@@ -193,8 +193,15 @@ extraction — backups, a stolen machine without full-disk encryption, a rooted
 phone, a shared login. Not built.
 
 One constraint for whoever builds it: **the database key must not be
-biometric-gated.** The gate belongs on the keyring alone, or background sync
-stops working while the app is locked.
+biometric-gated.** The gate belongs on the keyring alone. A locked app still
+pulls — storing ciphertext needs no keyring, only somewhere to put it — and a
+database it cannot write is a device that cannot sync while locked at all.
+
+The keyring's own gate has two forms, and
+[ADR-0021](adr/0021-foreground-sync-and-best-effort-delivery.md) explains why
+the choice is not free: gating it in the app protects against someone holding
+your unlocked phone, while gating the keychain entry itself is stronger and
+permanently rules out any unattended push, since sealing needs the key.
 
 **Remote wipe is not something this design can offer.** Revoking a device stops
 future sync; it cannot reach back and erase what is already there, because an

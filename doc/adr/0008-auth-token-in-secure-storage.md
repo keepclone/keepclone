@@ -24,3 +24,15 @@ identifies but does not authorize, so it can stay in plain SQLite.
   ([ADR-0019](0019-api-keys-not-passwords.md)). It is exchanged for a token at
   enrolment and discarded, so a stolen unlocked device yields one revocable
   token rather than the account credential.
+
+- **2026-08-03** — "Can go on syncing" is true of *pulling* and not of
+  pushing, and the distinction matters now that
+  [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md) has settled
+  the delivery model. Receiving needs no key: a device stores ciphertext it
+  cannot read. Sending must seal, so it needs the keyring.
+
+  The independent locking above therefore buys a device that keeps
+  *receiving* behind a biometric gate. A device that keeps *sending* would
+  need the keyring readable with no user present — which it is today, but
+  which the strong, platform-enforced form of that gate would end. ADR-0021
+  carries the trade.

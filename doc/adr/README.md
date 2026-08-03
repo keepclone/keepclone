@@ -29,6 +29,7 @@ supersede links pointing both ways, and update
 | [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | Accepted, policy deferred |
 | [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | Superseded by [0018](0018-records-on-the-wire.md) |
 | [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | Accepted, revised |
+| [0021](0021-foreground-sync-and-best-effort-delivery.md) | Sync runs in the foreground; delivery is best-effort on the way out | Accepted, background delivery deferred |
 
 ## Auth and deployment
 

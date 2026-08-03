@@ -203,6 +203,15 @@ than merely probable.
 rows in the same order, so replicas agree. Concurrent edits to one note lose
 one side under last-write-wins — recoverably, since history is retained.
 
+**The loop runs in the foreground only.** There is no background sync: a
+device syncs while its app is open, plus a best-effort push as the app
+leaves ([ADR-0021](adr/0021-foreground-sync-and-best-effort-delivery.md)).
+Two things follow that are easy to trip over. A device's cursor advances
+only when someone opens it, so tombstone collection runs at the pace people
+use their least-used device. And the two directions are not symmetric under
+a locked keyring: pulling stores ciphertext and needs no key, while pushing
+must seal and therefore needs one.
+
 ## Deletion
 
 Two stages, easy to confuse
@@ -313,6 +322,12 @@ it closes quietly.
   foregrounded clients and FCM/APNs to wake backgrounded ones is the known
   path; "sync must not depend on a persistent connection" is a correctness
   constraint, not a ban on using one when it exists.
+- **Scheduled background delivery.** The outgoing queue is an outbox, but
+  nothing drains it once the process is gone, so an edit written just before
+  the app closes waits for the next launch beyond what the exit push
+  catches. Deferred deliberately, with the cost of adopting it recorded in
+  [ADR-0021](adr/0021-foreground-sync-and-best-effort-delivery.md): it rules
+  out the platform-enforced form of the biometric lock.
 - **Sharing.** The key format accommodates it
   ([`doc/encryption.md`](encryption.md)); nothing is implemented.
 - **Multi-user collaboration** and a hosted multi-tenant mode.

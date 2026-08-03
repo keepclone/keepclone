@@ -210,6 +210,20 @@ SyncEngine.flush()
 caught up ships a stale body inside its next metadata write and reverts
 someone else's typing.
 
+**When the loop runs is a decision, not an accident**
+([ADR-0021](../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md)).
+There is no background sync: the client syncs while it is open, plus one
+best-effort push as it leaves the foreground, so a note written just before
+the app closes usually reaches the server rather than waiting for the next
+launch. Best-effort means exactly that — when the platform's grace window
+closes first, the queue rows stay intact and go out next time.
+
+Today the timer lives in `app.dart` and its preconditions are implicit: the
+gate unmounting the widget tree is what stops it when the session ends, and
+nothing stops a slow flush from overlapping the next tick. Moving it into a
+component that owns those preconditions is roadmap task `T002`, and that
+component is where the exit push and the sync-state indicator both belong.
+
 `HttpSyncTransport` talks to the real backend; `MockSyncTransport` remains
 for tests. Swapping the real one in required no change to `SyncEngine` or
 the repositories, which is what the abstraction was for.
@@ -266,8 +280,15 @@ doesn't authorize, and lives in plain SQLite.
 
 `App` builds the sync stack *after* login (it needs the server URL, the token
 and the account's keys), which is why `SyncEngine` is constructed there rather
-than in `main.dart`. If the server ever rejects the token, the app drops back
-to the gate rather than retrying forever.
+than in `main.dart`.
+
+**A rejected token drops the app back to the gate — from the sync flush
+only.** `_SignedInApp._flush` is the one place that tests for a 401 and
+clears the session; every other authenticated call still renders it as an
+ordinary error, so revoking the current device from the devices screen
+reports a failed request and the gate appears on the next five-second tick
+instead. Making that one reaction at the API boundary, which is what the
+cross-cutting concern deserves, is roadmap task `T014`.
 
 ## Keys
 
@@ -315,6 +336,10 @@ that eventually signs in.
 ## What's not here (yet)
 
 Reminders, background colors/images, FTS search, real conflict resolution.
+Background sync is not missing but declined
+([ADR-0021](../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md));
+what is genuinely unbuilt is the exit push that decision relies on, and the
+scheduled job that would make delivery independent of the app being opened.
 Trash/soft-delete, ordering, and attachments are now designed but unbuilt
 (ADRs [0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md),
 [0015](../../doc/adr/0015-ordering-via-rank-strings.md),

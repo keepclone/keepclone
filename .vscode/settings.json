@@ -21,5 +21,13 @@
   "[dart]": {
     "editor.formatOnSave": true,
     "editor.rulers": [80]
+  },
+
+  // Validate roadmap task metadata against the schema in this repo. Without
+  // this mapping the YAML extension falls back to whatever it has cached,
+  // which reported ai_confidence, ai_confidence_reason and updated as
+  // disallowed even though doc/roadmap/schema.yml defines all three.
+  "yaml.schemas": {
+    "./doc/roadmap/task-meta.schema.json": "doc/roadmap/tasks/*/00-meta.yml"
   }
 }

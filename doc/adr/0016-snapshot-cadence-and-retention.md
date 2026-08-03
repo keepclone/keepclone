@@ -77,3 +77,20 @@ deletes a record's only remaining content" structurally impossible.
 
   The two rules are not in tension. Retention is policy per kind, and the
   kind is only known to the client, which is precisely who decides.
+
+- **2026-08-03** — "Closing a note commits immediately" needed a companion
+  rule for closing the *app*. The cadence above says when a snapshot is
+  queued; it said nothing about a process that ends before the queue is
+  drained, and the debounce window is exactly where a note written seconds
+  before the app closes lives.
+
+  [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md) settles it: a
+  lifecycle observer flushes pending edits into queue rows as the app
+  backgrounds, then makes a best-effort push inside whatever grace the
+  platform gives. The flush is the load-bearing half — it is what makes the
+  edit durable — and the push is opportunistic. A process killed outright
+  loses the delivery attempt, never the edit.
+
+  This does not change the cadence. Five seconds of quiet, plus a commit on
+  close, plus now a flush on the app leaving: three triggers for one rule,
+  which is that no edit stays only in memory.

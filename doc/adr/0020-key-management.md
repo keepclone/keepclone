@@ -226,8 +226,28 @@ unopenable.
 
 ## Revisions
 
-- **2026-08-02** — Reworded the independent-locking paragraph to state what
+- **2026-08-03** — Reworded the independent-locking paragraph to state what
   the separation makes possible rather than what the client does today. The
   decision is unchanged; the client currently sends a keyring-less session
   back to the gate, which is tracked on the roadmap, not here
   ([`doc/encryption.md`](../encryption.md) has the reason).
+
+- **2026-08-03** — "Optionally behind a biometric gate" turns out to name
+  two different things, and
+  [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md) makes the
+  difference load-bearing.
+
+  In the **weak** form the app reads the keyring from the keychain as it does
+  today and puts a lock screen in front of the notes. In the **strong** form
+  the keychain entry itself requires biometrics, so the key cannot be
+  obtained without the user at all.
+
+  Both leave a locked app pulling, because storing ciphertext needs no key.
+  They differ on pushing, which must seal: only the weak form allows an
+  unattended push, so choosing the strong form forecloses scheduled
+  background delivery for good. Neither is chosen here — the biometric lock
+  is unbuilt — but the pair has to be decided together rather than
+  discovered later.
+
+  Nothing about the wrapping, the recovery kit or the escrow position
+  changes. This records what "optionally" was hiding.

@@ -83,3 +83,18 @@ cost of a permanent trail. That trade was rejected.
   would let any device holding an older copy resurrect it on the next union.
   Tombstoning applies to a record as a whole, which for labels would mean
   discarding every label at once.
+
+- **2026-08-03** — Tombstone collection got slower on purpose. A tombstone
+  is dropped once every active device's cursor is past its `seq`, and
+  [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md) settled that
+  a device advances its cursor only while its app is open — there is no
+  background sync to do it unattended. So collection now runs at the pace
+  people open the app on their least-used device.
+
+  This costs nothing that matters, for the reason already given above:
+  correctness never depended on the purge running. Worst case rows linger,
+  and the inactivity sign-out in
+  [ADR-0003](0003-opaque-per-device-tokens.md) still bounds the device that
+  never comes back. It is recorded because "the tombstone is collected once
+  every device has seen it" reads like a promise about days when it is now a
+  promise about usage.
