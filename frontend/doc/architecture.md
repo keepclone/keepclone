@@ -8,7 +8,8 @@ covers only what is local to the client.
 
 > See [`doc/history/architecture-v1.md`](../../doc/history/architecture-v1.md)
 > for the original brief this was built from, and
-> [`next-iteration.md`](next-iteration.md) for what is still open here.
+> [`doc/roadmap/`](../../doc/roadmap/ROADMAP.md) for what is still open here
+> — the client tasks are the ones carrying `components: frontend`.
 
 ## What this is
 

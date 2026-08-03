@@ -22,6 +22,10 @@ before working there rather than assuming this file is the whole story.
 - `doc/architecture.md` — the system: data model, sync protocol, wire contract
 - `doc/prototype.md` — product scope, and what is deliberately out of it
 - `doc/security.md` — the threat model and what the server can learn
+- `doc/encryption.md` — the key hierarchy, and what wraps what
+- `doc/recovery.md` — how an account survives a lost device
+- `doc/roadmap/` — the single backlog: what is open, and what runs next
+  (`doc/roadmap/bin/roadmap.py next`)
 - `frontend/doc/architecture.md`, `backend/doc/architecture.md` — how each
   component is built
 

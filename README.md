@@ -26,6 +26,8 @@ backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
   recovered, specified so another client could reimplement it
 - [`doc/recovery.md`](doc/recovery.md) — what to do when a device, a kit or a
   passphrase is lost, in plain language
+- [`doc/roadmap/`](doc/roadmap/ROADMAP.md) — the single backlog: every open
+  task, the release it sits in, and `bin/roadmap.py next` for what to pick up
 - [`frontend/README.md`](frontend/README.md) — build/run/test the client, and
   [`frontend/doc/architecture.md`](frontend/doc/architecture.md) for how it's built
 - [`backend/README.md`](backend/README.md) — run the server (`docker compose
@@ -70,5 +72,6 @@ built**, and so is the biometric lock — a device that cannot read its keys is
 sent back to enrolment rather than syncing on in the dark. A remote edit
 landing on a note open in the editor is currently lost; search is a shell; and
 trash, manual ordering and version history exist in the data model without any
-UI on top of them. The client list is
-[`frontend/doc/next-iteration.md`](frontend/doc/next-iteration.md).
+UI on top of them. The whole backlog, both sides of the wire, is
+[`doc/roadmap/`](doc/roadmap/ROADMAP.md) — the gaps named here are tasks
+`U001`, `F021`, `F007`/`F011`, `F026` and `F028`.
