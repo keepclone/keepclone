@@ -132,14 +132,14 @@ class SettingsRepository {
     String? Function(SettingsRow? row) read,
     Future<void> Function(String id, SettingsRow? row) write,
   ) async {
-    final row = await _read();
-    final existing = read(row);
+    final settingsRow = await _read();
+    final existing = read(settingsRow);
     if (existing != null) return existing;
 
-    final minted = _uuid.v4();
-    await write(minted, row);
+    final id = _uuid.v4();
+    await write(id, settingsRow);
     _snapshots.scheduleSettings(settingsRecordId);
-    return minted;
+    return id;
   }
 
   Future<SettingsRow?> _read() => (_db.select(
