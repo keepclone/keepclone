@@ -1,5 +1,7 @@
 # Local, machine-specific Claude Code settings
 .claude/settings.local.json
 
+.idea
+
 # OS noise
 .DS_Store
