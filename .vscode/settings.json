@@ -8,7 +8,7 @@
   // The symlinked SDK is a full Flutter checkout; indexing it makes search
   // and file watching slow and noisy.
   "search.exclude": {
-    "**/.fvm/versions": true,
+    "**/.fvm": true,
     "**/build": true,
     "**/.gradle": true
   },
