@@ -58,7 +58,7 @@ HttpSyncTransport _transportFor(_FakeServer server, {String? token = 'tkn'}) {
   );
 }
 
-const _snapshot = SnapshotRecord(
+const _snapshot = QueuedSnapshot(
   localId: 1,
   clientChangeId: '11111111-1111-4111-8111-111111111111',
   recordId: 'note-1',

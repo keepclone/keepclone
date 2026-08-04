@@ -132,11 +132,11 @@ class SyncEngine {
   }
 
   Future<SyncCursor> _pushQueued(SyncCursor cursor) async {
-    final queued = await _syncRepository.unsyncedSnapshots();
+    final queued = await _syncRepository.queuedSnapshots();
     if (queued.isEmpty) return cursor;
 
     final ack = await _transport.push(queued);
-    await _syncRepository.markSynced(queued.map((s) => s.localId));
+    await _syncRepository.forgetDelivered(queued.map((s) => s.localId));
     _logger.info('flushed ${queued.length} record(s)');
 
     // Records with no history requirement keep only their newest version, so
@@ -145,7 +145,7 @@ class SyncEngine {
       if (!snapshot.kind.keepsOnlyNewestVersion) continue;
       final seq = ack.seqByClientChangeId[snapshot.clientChangeId];
       if (seq != null) {
-        await _syncRepository.rememberVersion(snapshot.recordId, seq);
+        await _syncRepository.trackServerVersion(snapshot.recordId, seq);
       }
     }
 
@@ -179,10 +179,10 @@ class SyncEngine {
   /// version anyway. A failure here leaves the versions remembered, so the
   /// next flush tries again.
   Future<void> _purgeSuperseded() async {
-    final seqs = await _syncRepository.supersededVersions();
+    final seqs = await _syncRepository.purgeableSeqs();
     if (seqs.isEmpty) return;
     await _transport.purgeSnapshots(seqs);
-    await _syncRepository.forgetVersions(seqs);
+    await _syncRepository.forgetPurgedSeqs(seqs);
     _logger.info('purged ${seqs.length} superseded version(s)');
   }
 

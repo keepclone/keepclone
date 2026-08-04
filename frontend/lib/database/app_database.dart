@@ -17,7 +17,7 @@ import '../sync/domain/record_kind.dart';
 import '../core/database/key_value_table.dart';
 import '../settings/data/settings_table.dart';
 import '../sync/data/record_snapshots_table.dart';
-import '../sync/data/record_versions_table.dart';
+import '../sync/data/pending_snapshot_purges_table.dart';
 import '../notes/data/notes_table.dart';
 
 part '../_gen/database/app_database.g.dart';
@@ -33,7 +33,7 @@ part '../_gen/database/app_database.g.dart';
     NoteLabels,
     Settings,
     RecordSnapshots,
-    RecordVersions,
+    PendingSnapshotPurges,
     KeyValueEntries,
     DeviceNames,
   ],

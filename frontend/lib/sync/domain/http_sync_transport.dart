@@ -23,7 +23,7 @@ class HttpSyncTransport implements SyncTransport {
   final Logger _logger;
 
   @override
-  Future<PushAck> push(List<SnapshotRecord> snapshots) async {
+  Future<PushAck> push(List<QueuedSnapshot> snapshots) async {
     final outgoing = <SnapshotDto>[];
     for (final snapshot in snapshots) {
       outgoing.add(

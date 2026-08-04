@@ -9,8 +9,18 @@ import '../domain/record_kind.dart';
 /// one record, and settings as another -- so a single queue is the only place
 /// that decides when a version is worth taking.
 ///
-/// Rows are never deleted, only flipped to `synced = true`: this is a durable
-/// log, not a transient outbox.
+/// An outbox: a row is deleted once the server has acked it, so every row
+/// still here is one this device owes the server. Nothing reads a delivered
+/// row -- what this device already sent is described by the materialized
+/// tables, not by a second copy kept here.
+///
+/// Deleting after the ack rather than before is what makes that safe: a lost
+/// ack leaves the row queued, and the resend is deduplicated server-side on
+/// [clientChangeId].
+///
+/// Not to be confused with `PendingSnapshotPurges` beside it, which holds no
+/// content: this is what this device owes the server, that is what it owes
+/// the server a *delete* of.
 ///
 /// [clientChangeId] is a UUID rather than the row id. The server keys
 /// idempotency on it, and a UUID needs no device qualifier -- two devices
@@ -33,5 +43,4 @@ class RecordSnapshots extends Table {
   /// (`doc/adr/0012-blind-append-only-log.md`). The timestamps the UI needs
   /// travel inside [contentJson].
   DateTimeColumn get createdAt => dateTime()();
-  BoolColumn get synced => boolean().withDefault(const Constant(false))();
 }

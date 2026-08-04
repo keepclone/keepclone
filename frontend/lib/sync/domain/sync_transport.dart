@@ -2,15 +2,15 @@ import 'record_kind.dart';
 
 /// One queued record version, ready to push.
 ///
-/// [localId] is the queue row, used only to mark the row synced afterwards.
-/// [clientChangeId] is the UUID the server keys idempotency on, so a push
-/// whose response was lost can be replayed verbatim.
+/// [localId] is the outbox row, used only to delete it once the server has
+/// acked it. [clientChangeId] is the UUID the server keys idempotency on, so
+/// a push whose response was lost can be replayed verbatim.
 ///
 /// [kind] never leaves the device -- the server must not learn what it is
 /// storing. It rides along because the push path has to know which records
 /// keep only their newest version.
-class SnapshotRecord {
-  const SnapshotRecord({
+class QueuedSnapshot {
+  const QueuedSnapshot({
     required this.localId,
     required this.clientChangeId,
     required this.recordId,
@@ -84,7 +84,7 @@ class PullResult {
 /// side's job, using the sequences [push] handed back
 /// (`doc/adr/0012-blind-append-only-log.md`).
 abstract class SyncTransport {
-  Future<PushAck> push(List<SnapshotRecord> snapshots);
+  Future<PushAck> push(List<QueuedSnapshot> snapshots);
 
   Future<PullResult> pull(SyncCursor cursor);
 

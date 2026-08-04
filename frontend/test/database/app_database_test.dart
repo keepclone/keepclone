@@ -52,7 +52,7 @@ void main() {
     check(emissions).deepEquals([0, 1]);
   });
 
-  test('a queued snapshot starts unsynced', () async {
+  test('a queued snapshot waits in the outbox until it is pushed', () async {
     await database
         .into(database.recordSnapshots)
         .insert(
@@ -66,6 +66,6 @@ void main() {
         );
 
     final rows = await database.select(database.recordSnapshots).get();
-    check(rows).single.has((r) => r.synced, 'synced').equals(false);
+    check(rows).single.has((r) => r.recordId, 'recordId').equals('note-1');
   });
 }

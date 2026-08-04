@@ -42,15 +42,17 @@ class SyncRepository {
 
   static const _cursorKey = 'sync_cursor';
 
-  Future<List<SnapshotRecord>> unsyncedSnapshots() async {
-    final rows =
-        await (_db.select(_db.recordSnapshots)
-              ..where((t) => t.synced.equals(false))
-              ..orderBy([(t) => OrderingTerm.asc(t.id)]))
-            .get();
+  /// Everything the outbox still holds, oldest first.
+  ///
+  /// No filter is needed: a delivered row is deleted, so every row here is
+  /// one the server has not confirmed.
+  Future<List<QueuedSnapshot>> queuedSnapshots() async {
+    final rows = await (_db.select(
+      _db.recordSnapshots,
+    )..orderBy([(t) => OrderingTerm.asc(t.id)])).get();
     return rows
         .map(
-          (row) => SnapshotRecord(
+          (row) => QueuedSnapshot(
             localId: row.id,
             clientChangeId: row.clientChangeId,
             recordId: row.recordId,
@@ -61,19 +63,23 @@ class SyncRepository {
         .toList(growable: false);
   }
 
-  Future<void> markSynced(Iterable<int> localIds) async {
+  /// Drops rows the server has acked.
+  ///
+  /// Called only after the ack, never before: a push whose response was lost
+  /// leaves its row queued, and the resend is deduplicated server-side on
+  /// `client_change_id`. Losing the row first would lose the change.
+  Future<void> forgetDelivered(Iterable<int> localIds) async {
     if (localIds.isEmpty) return;
-    await (_db.update(_db.recordSnapshots)..where((t) => t.id.isIn(localIds)))
-        .write(const RecordSnapshotsCompanion(synced: Value(true)));
+    await (_db.delete(
+      _db.recordSnapshots,
+    )..where((t) => t.id.isIn(localIds))).go();
   }
 
   Future<int> pendingChangeCount() async {
     final count = _db.recordSnapshots.id.count();
-    return (_db.selectOnly(_db.recordSnapshots)
-          ..addColumns([count])
-          ..where(_db.recordSnapshots.synced.equals(false)))
-        .map((row) => row.read(count) ?? 0)
-        .getSingle();
+    return (_db.selectOnly(
+      _db.recordSnapshots,
+    )..addColumns([count])).map((row) => row.read(count) ?? 0).getSingle();
   }
 
   /// The last position this device pulled, persisted so a restart resumes
@@ -128,7 +134,7 @@ class SyncRepository {
     }
 
     if (payload.kind.keepsOnlyNewestVersion) {
-      await rememberVersion(remote.recordId, remote.seq);
+      await trackServerVersion(remote.recordId, remote.seq);
     }
   }
 
@@ -221,18 +227,29 @@ class SyncRepository {
   }
 
   /// Records a server-side version of a record that keeps only its newest.
-  Future<void> rememberVersion(String recordId, int seq) => _db
-      .into(_db.recordVersions)
+  ///
+  /// Named for the server rather than for a push because it is called from
+  /// both directions: after this device's own push, with the `seq` the ack
+  /// assigned, and while applying a sibling's record, with the `seq` that
+  /// device's push was given.
+  ///
+  /// The second caller is what makes the purge work across devices. Dropping
+  /// a superseded version needs the *predecessor's* `seq`, and a pull is the
+  /// only way a device learns one it did not write itself -- without it, a
+  /// version a sibling wrote would sit on the server until that sibling
+  /// happened to push again.
+  Future<void> trackServerVersion(String recordId, int seq) => _db
+      .into(_db.pendingSnapshotPurges)
       .insertOnConflictUpdate(
-        RecordVersionsCompanion.insert(recordId: recordId, seq: seq),
+        PendingSnapshotPurgesCompanion.insert(recordId: recordId, seq: seq),
       );
 
   /// Versions the server still holds that a newer one has replaced.
   ///
   /// The newest of each record is excluded, which is also what the server
   /// enforces: `snapshots:purge` refuses to delete a record's highest `seq`.
-  Future<List<int>> supersededVersions() async {
-    final rows = await _db.select(_db.recordVersions).get();
+  Future<List<int>> purgeableSeqs() async {
+    final rows = await _db.select(_db.pendingSnapshotPurges).get();
     final newest = <String, int>{};
     for (final row in rows) {
       final current = newest[row.recordId];
@@ -248,9 +265,11 @@ class SyncRepository {
   ///
   /// Called only after a successful purge, so a purge that failed while
   /// offline is simply retried on the next flush.
-  Future<void> forgetVersions(Iterable<int> seqs) async {
+  Future<void> forgetPurgedSeqs(Iterable<int> seqs) async {
     if (seqs.isEmpty) return;
-    await (_db.delete(_db.recordVersions)..where((t) => t.seq.isIn(seqs))).go();
+    await (_db.delete(
+      _db.pendingSnapshotPurges,
+    )..where((t) => t.seq.isIn(seqs))).go();
   }
 
   /// Notes trashed longer ago than [retention], which a client may now ask
@@ -270,6 +289,12 @@ class SyncRepository {
   /// Drops every trace of a note locally, without queueing anything.
   Future<void> forgetPurgedNote(String noteId) => _forget(noteId);
 
+  /// Drops the note's materialized rows and anything still queued for it.
+  ///
+  /// The queue deletion is the reason this is not a plain cascade: a push
+  /// still waiting to go out for a note the account has deleted would
+  /// resurrect it on arrival. It is also the one place a queue row dies
+  /// without having been delivered.
   Future<void> _forget(String noteId) async {
     await _db.transaction(() async {
       await (_db.delete(_db.notes)..where((t) => t.id.equals(noteId))).go();
@@ -279,10 +304,9 @@ class SyncRepository {
       await (_db.delete(
         _db.noteLabels,
       )..where((t) => t.noteId.equals(noteId))).go();
-      // Pending pushes for a note that no longer exists would resurrect it.
       await (_db.delete(
         _db.recordSnapshots,
-      )..where((t) => t.recordId.equals(noteId) & t.synced.equals(false))).go();
+      )..where((t) => t.recordId.equals(noteId))).go();
     });
   }
 }

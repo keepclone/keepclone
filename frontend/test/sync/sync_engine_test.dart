@@ -7,9 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
+import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/sync/domain/labels_snapshot.dart';
 import 'package:keepclone/sync/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
@@ -21,15 +23,24 @@ import '../support/test_keys.dart';
 /// A server that allocates sequences the way the real one does: one
 /// contiguous counter per account, and a pull that hands back everything
 /// after the cursor including the caller's own writes.
+///
+/// It also deduplicates on `clientChangeId` the way the real one does, which
+/// is what makes replaying a push whose ack was lost testable here.
 class _FakeServer implements SyncTransport {
   _FakeServer();
 
-  final List<SnapshotRecord> pushed = [];
+  final List<QueuedSnapshot> pushed = [];
   final List<RemoteSnapshot> log = [];
   final List<String> purged = [];
   final List<int> purgedSeqs = [];
   final List<String> calls = [];
 
+  /// Makes the next push fail *after* storing, which is what losing an ack
+  /// looks like from the client: the server kept the write, the client never
+  /// heard so.
+  bool failNextPush = false;
+
+  final Map<String, int> _storedSeqByClientChangeId = {};
   int _nextSeq = 0;
 
   /// Simulates another device having written while we were away.
@@ -61,15 +72,26 @@ class _FakeServer implements SyncTransport {
   }
 
   @override
-  Future<PushAck> push(List<SnapshotRecord> snapshots) async {
+  Future<PushAck> push(List<QueuedSnapshot> snapshots) async {
     calls.add('push');
     pushed.addAll(snapshots);
 
     final seqByClientChangeId = <String, int>{};
     int? firstSeq;
+    int? lastSeq;
     for (final snapshot in snapshots) {
+      final stored = _storedSeqByClientChangeId[snapshot.clientChangeId];
+      if (stored != null) {
+        // A replay: the server answers with where it already put it and
+        // allocates nothing, so the ack reports no new range.
+        seqByClientChangeId[snapshot.clientChangeId] = stored;
+        continue;
+      }
+
       final seq = ++_nextSeq;
       firstSeq ??= seq;
+      lastSeq = seq;
+      _storedSeqByClientChangeId[snapshot.clientChangeId] = seq;
       seqByClientChangeId[snapshot.clientChangeId] = seq;
       log.add(
         RemoteSnapshot(
@@ -80,10 +102,16 @@ class _FakeServer implements SyncTransport {
         ),
       );
     }
+
+    if (failNextPush) {
+      failNextPush = false;
+      throw StateError('the ack never made it back');
+    }
+
     return PushAck(
       seqByClientChangeId: seqByClientChangeId,
       firstSeq: firstSeq,
-      lastSeq: _nextSeq,
+      lastSeq: lastSeq,
     );
   }
 
@@ -223,22 +251,40 @@ void main() {
     check(syncCalls).contains('push');
   });
 
-  test('flush pushes queued snapshots and marks them synced', () async {
+  test('a queued snapshot leaves the outbox once the push is acked', () async {
     await queueLocalSnapshot('note-1', 'local');
+    check(await syncRepository.queuedSnapshots()).length.equals(1);
 
     await syncEngine.flush();
 
     check(server.pushed).length.equals(1);
     final rows = await database.select(database.recordSnapshots).get();
-    check(rows).single.has((r) => r.synced, 'synced').equals(true);
+    check(rows).isEmpty();
   });
 
-  test('already-synced snapshots are not pushed again', () async {
+  test('a delivered snapshot is not pushed again', () async {
     await queueLocalSnapshot('note-1', 'local');
     await syncEngine.flush();
     await syncEngine.flush();
 
     check(server.pushed).length.equals(1);
+  });
+
+  test('a push whose ack was lost is replayed, not duplicated', () async {
+    // Deleting the row before the ack would lose the change outright; this is
+    // why the outbox deletes after it and leans on server-side idempotency.
+    await queueLocalSnapshot('note-1', 'local');
+    server.failNextPush = true;
+
+    await check(syncEngine.flush()).throws<StateError>();
+
+    check(await syncRepository.queuedSnapshots()).length.equals(1);
+
+    await syncEngine.flush();
+
+    check(server.pushed).length.equals(2);
+    check(server.log.where((s) => s.recordId == 'note-1')).length.equals(1);
+    check(await syncRepository.queuedSnapshots()).isEmpty();
   });
 
   test('flush is a no-op when there is nothing to sync', () async {
@@ -391,8 +437,8 @@ void main() {
       await syncEngine.flush();
       await syncEngine.flush();
 
-      final unsynced = await syncRepository.unsyncedSnapshots();
-      check(unsynced).isEmpty();
+      final queued = await syncRepository.queuedSnapshots();
+      check(queued).isEmpty();
       check(await localNote('note-1')).isNull();
     },
   );
@@ -419,6 +465,40 @@ void main() {
 
     check(server.purgedSeqs).length.equals(1);
     check(server.log.where((s) => s.recordId != 'note-1')).length.equals(2);
+  });
+
+  test('a version a sibling pushed is purged once ours replaces it', () async {
+    // The predecessor's seq is the one thing a purge needs, and a pull is the
+    // only way this device learns a seq it did not write. Without tracking it
+    // on the way in, the sibling's version would sit on the server until that
+    // sibling happened to push again.
+    // A v4 UUID because record ids are asserted to be one: an id shaped
+    // unlike its neighbours is a landmark in a server-side dump.
+    const labelsRecordId = '6f1c9d2a-3b4e-4a71-9c8d-0e5f2a7b6c31';
+    const labelId = 'b2d7e4a0-9c1f-4e63-8a52-7d3c6f1b0e94';
+    final entries = {
+      labelId: ActiveLabel(
+        id: labelId,
+        name: 'work',
+        updatedAt: DateTime.now(),
+      ),
+    };
+    server.writeRecordFromSibling(
+      labelsRecordId,
+      LabelsSnapshot(entries).encode(),
+    );
+
+    await syncEngine.flush();
+    final siblingSeq = server.log.single.seq;
+
+    await labelRepository.create('home');
+    await pumpEventQueue();
+    await syncEngine.flush();
+
+    check(server.purgedSeqs).deepEquals([siblingSeq]);
+    check(
+      server.log.where((s) => s.recordId == labelsRecordId),
+    ).length.equals(1);
   });
 
   test('a note keeps every version it was pushed with', () async {

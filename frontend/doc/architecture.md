@@ -134,7 +134,7 @@ Two things fall out of this almost for free:
 | `note_labels` | which labels a note carries, one row per pair |
 | `settings` | one row; today, where the labels record lives |
 | `record_snapshots` | the outgoing sync queue, for records of every kind |
-| `record_versions` | server-side versions waiting to be purged |
+| `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `key_value` | device id, and the persisted pull cursor |
 
 One queue, not several: a note syncs as a single snapshot, so queueing it in
@@ -148,11 +148,13 @@ notes can express. **Rows are never deleted from it.** A label leaves through
 its state, because the labels record merges by union on arrival and any
 device holding an older copy would otherwise resurrect it.
 
-`record_versions` is the memory that makes purge-on-push possible. Labels and
-settings keep only their newest version, so the client needs the
+`pending_snapshot_purges` is the memory that makes purge-on-push possible.
+Labels and settings keep only their newest version, so the client needs the
 predecessor's `seq` — knowledge only it has, arriving in a push ack or on a
 pull. A row is removed once the purge it describes has succeeded, so a purge
-attempted while offline is simply retried.
+attempted while offline is simply retried. It holds no content, which is what
+separates it from `record_snapshots`: one is what this device owes the server,
+the other is what it owes the server a *delete* of.
 
 **The record abstraction stops at the wire.** These are real tables with real
 columns, and feature work never sees a record — that view exists only in the
@@ -198,8 +200,19 @@ installation ever shipped, so with no production data to preserve they were
 folded into the initial schema — matching the backend, which carries a single
 `V1__init.sql` for the same reason.
 
-Queue rows are never deleted, only marked `synced`. It's a durable log, not
-a transient outbox.
+`record_snapshots` is an **outbox**: a row is deleted once the server has
+acked it, so every row still there is one this device owes the server. It is
+not a local copy of the account's history — nothing reads a delivered row,
+and a local mirror could not converge anyway, because a version-level purge
+writes no tombstone and pull is a forward-only scan
+([ADR-0021](../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md)).
+The history that matters lives on the server
+([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)), and the
+mirror that matters locally is the materialized tables above.
+
+Deleting *after* the ack rather than before is what makes that safe: a lost
+ack leaves the row queued, and the resend is deduplicated server-side on
+`client_change_id`.
 
 One deliberate performance detail: the queue coalesces rapid keystrokes on
 the same note into a single row (debounced 5s, and flushed immediately when
