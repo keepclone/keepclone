@@ -172,7 +172,7 @@ class SyncEngine {
   }
 
   /// Drops the predecessors of records that keep only their newest version,
-  /// so labels and settings settle at one row each.
+  /// so a they settle at one row each without history.
   ///
   /// Deliberately after the push: the replacement has to exist before its
   /// predecessor goes, and the server refuses to delete a record's newest

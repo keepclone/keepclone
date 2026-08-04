@@ -89,17 +89,13 @@ abstract class SyncTransport {
   Future<PullResult> pull(SyncCursor cursor);
 
   /// Returns the newest version of each named record, bypassing the cursor.
-  ///
-  /// What makes bootstrap possible: a device derives its settings record id
-  /// and fetches it directly, rather than decrypting the whole account before
-  /// it can render anything (`doc/adr/0018-records-on-the-wire.md`). Ids the
-  /// account has no record for are simply absent from the result.
+  /// Ids the account has no record for are simply absent from the result.
   Future<List<RemoteSnapshot>> fetchRecords(List<String> recordIds);
 
   /// Asks the server to drop a note and announce a tombstone.
   ///
   /// Called only once a client has observed the trash period elapse. Nothing
-  /// depends on it succeeding: devices converge on the note being trashed
+  /// depends on it succeeding: devices converge on the record being trashed
   /// through ordinary snapshots, and this only reclaims storage.
   Future<void> purgeRecord(String recordId);
 
