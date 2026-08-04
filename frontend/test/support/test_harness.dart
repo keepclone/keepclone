@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/data/device_name_repository.dart';
+import 'package:keepclone/auth/data/session_store.dart';
+import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
@@ -10,16 +12,16 @@ import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
-import 'package:keepclone/sync/domain/mock_sync_transport.dart';
-import 'package:keepclone/sync/domain/sync_engine.dart';
+import 'package:keepclone/sync/sync_module.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_cubit.dart';
 import 'test_keys.dart';
 import 'package:provider/provider.dart';
 
 /// Unmounts the widget tree (so `BlocProvider`/cubit disposal cancels its
 /// drift query stream), elapses the fake clock so drift's `Timer.run`
-/// cleanup callback (`StreamQueryStore.markAsClosed`) actually fires, then
-/// closes the database. Order matters: `tester.pump()` with no duration
+/// cleanup callback (`StreamQueryStore.markAsClosed`) actually fires, tears
+/// the sync module down, then closes the database. Order matters:
+/// `tester.pump()` with no duration
 /// only flushes microtasks, it never calls `FakeAsync.elapse` — so the
 /// pending zero-duration timer is still unfired when `close()` runs, and
 /// `close()` awaits exactly that timer's completer, hanging forever. Passing
@@ -33,6 +35,8 @@ import 'package:provider/provider.dart';
 Future<void> tearDownHarness(WidgetTester tester, TestHarness harness) async {
   await tester.pumpWidget(const SizedBox());
   await tester.pump(Duration.zero);
+  harness.syncModule.dispose();
+  await harness.syncModule.teardown;
   await harness.database.close();
 }
 
@@ -68,10 +72,17 @@ class TestHarness {
         settingsRepository,
       ),
     );
-    final syncEngine = SyncEngine(
+    // Suspended, and deliberately: with no session it assembles no stack
+    // and starts no timer, which is all a presentation test needs from it.
+    // Anything asserting about syncing belongs in test/sync/, against the
+    // scheduler or the module directly.
+    final syncModule = SyncModule(
+      session: ValueNotifier<Session?>(null),
+      keyring: () => null,
+      cryptoSuite: Aead1CryptoSuite(),
       syncRepository: syncRepository,
       settingsRepository: settingsRepository,
-      transport: MockSyncTransport(),
+      onSessionRejected: () async {},
     );
     return TestHarness._(
       database: database,
@@ -80,7 +91,7 @@ class TestHarness {
       labelRepository: labelRepository,
       documentRepository: documentRepository,
       syncRepository: syncRepository,
-      syncEngine: syncEngine,
+      syncModule: syncModule,
     );
   }
 
@@ -91,7 +102,7 @@ class TestHarness {
     required this.labelRepository,
     required this.documentRepository,
     required this.syncRepository,
-    required this.syncEngine,
+    required this.syncModule,
   });
 
   final AppDatabase database;
@@ -100,7 +111,7 @@ class TestHarness {
   final LabelRepository labelRepository;
   final DocumentRepository documentRepository;
   final SyncRepository syncRepository;
-  final SyncEngine syncEngine;
+  final SyncModule syncModule;
 
   Widget wrap(Widget child) {
     return MultiProvider(
@@ -110,13 +121,13 @@ class TestHarness {
         Provider<DocumentRepository>.value(value: documentRepository),
         Provider<SyncRepository>.value(value: syncRepository),
         Provider<SettingsRepository>.value(value: settingsRepository),
-        Provider<SyncEngine>.value(value: syncEngine),
+        ...syncModule.providers,
         BlocProvider<NotesListCubit>(
           create: (_) => NotesListCubit(
             noteRepository: noteRepository,
             labelRepository: labelRepository,
             syncRepository: syncRepository,
-            syncEngine: syncEngine,
+            syncModule: syncModule,
           ),
         ),
       ],

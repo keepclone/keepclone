@@ -1,0 +1,40 @@
+import 'sync_engine.dart';
+
+/// Whether sync may run at all, materialized as a value.
+///
+/// The scheduler subscribes to a stream of these rather than polling for a
+/// session and a keyring, so a suspension stops its loop entirely and the
+/// next activation starts it again. Two of the periodic flush's four
+/// preconditions live here; the other two ("no flush already running" and
+/// "not disposed") are the scheduler's own state.
+///
+/// This type is also the seam `F031` widens. A biometric lock drops the
+/// keyring while keeping the session, and pulling stays safe without it —
+/// only sealing needs keys. That becomes a third activation permitting pull
+/// and not push, and neither `app.dart` nor any caller of
+/// `SyncModule.syncNow` learns about it. Nothing outside `SyncModule` and
+/// `SyncScheduler` may assume one keyring answer covers a whole flush.
+sealed class SyncActivation {
+  const SyncActivation();
+}
+
+/// A session and a keyring exist, so [engine] may run.
+final class SyncActive extends SyncActivation {
+  const SyncActive({required this.engine, required this.release});
+
+  final SyncEngine engine;
+
+  /// Releases the stack behind [engine] — closing its `ApiClient`.
+  ///
+  /// Handed along with the engine deliberately. The client must not close
+  /// while a flush is in flight, and the scheduler is the only component
+  /// that knows when that is; the assembler that built the stack does not.
+  /// Passing the hook with the thing it tears down removes a cross-component
+  /// ordering there is otherwise no way to get right.
+  final Future<void> Function() release;
+}
+
+/// No session, or no keyring: nothing may run.
+final class SyncSuspended extends SyncActivation {
+  const SyncSuspended();
+}

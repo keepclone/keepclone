@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../sync/data/sync_repository.dart';
-import '../../sync/domain/sync_engine.dart';
+import '../../sync/domain/sync_outcome.dart';
+import '../../sync/sync_module.dart';
 import '../domain/auth_service.dart';
 import 'devices_screen.dart';
 
@@ -33,18 +34,37 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _syncNow() async {
-    setState(() => _syncing = true);
     final messenger = ScaffoldMessenger.of(context);
-    try {
-      await context.read<SyncEngine>().flush();
-    } on Object catch (error) {
-      // Being offline is normal here, so this reports rather than throws.
-      messenger.showSnackBar(SnackBar(content: Text('Sync failed: $error')));
-    }
+    final sync = context.read<SyncModule>();
+    setState(() => _syncing = true);
+
+    final outcome = await sync.syncNow();
     if (!mounted) return;
     setState(() => _syncing = false);
+
+    final message = _reportOf(outcome);
+    if (message != null) {
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    }
     await _refreshPending();
   }
+
+  /// What to tell the user, or null when the sync did what they asked.
+  ///
+  /// The user pressed a button here, so even the states the periodic loop
+  /// passes over in silence get an answer -- but offline reads as offline
+  /// rather than as a failure, because that is what it is.
+  String? _reportOf(SyncOutcome outcome) => switch (outcome) {
+    SyncCompleted() => null,
+    SyncUnreachable() =>
+      'Offline. Your changes are saved here and go out when the '
+          'server is reachable again.',
+    SyncRejected() => 'This device was signed out. Sign in again to sync.',
+    SyncSkipped(reason: SyncSkipReason.alreadyRunning) =>
+      'A sync is already running.',
+    SyncSkipped() => 'Not signed in, so there is nothing to sync.',
+    SyncFailed(:final error) => 'Sync failed: $error',
+  };
 
   /// Signing out deliberately deletes the local copy.
   ///

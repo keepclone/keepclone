@@ -25,7 +25,8 @@ roadmap and what's still missing.
 lib/
   main.dart       entry point
   app.dart        composition root: wiring, the auth gate
-  core/           shared plumbing: logging, http, theme, util, crypto
+  core/           shared plumbing: the Module interface, logging, http,
+                  theme, util, crypto
   database/       AppDatabase and the migration history
   notes/          data/ domain/ presentation/  (notes, labels, editor)
   auth/           data/ domain/ presentation/
@@ -45,11 +46,11 @@ disposes what it built. `app.dart` constructs the modules in dependency
 order, flattens their providers into one `MultiProvider`, and disposes
 them — it wires, it does not implement.
 
-None of this is built yet. Roadmap task `T002` adds the interface in
-`core/module.dart` and the first module, `SyncModule`, which is what moves
-the flush timer out of `app.dart`; `auth` is most of the way there already
-in `AuthService`, and `notes` and `settings` follow when they are next
-touched.
+`core/module.dart` holds the interface and `sync/sync_module.dart` is the
+only module so far — the one that moved the flush timer out of `app.dart`.
+`auth` is most of the way there already in `AuthService`, and `notes` and
+`settings` follow when they are next touched; until then `main.dart` keeps
+building their repositories directly.
 
 **A table definition lives with the domain that owns it**, not in a schema
 folder: `notes/data/notes_table.dart`, `sync/data/record_snapshots_table.dart`.
@@ -233,11 +234,56 @@ the app closes usually reaches the server rather than waiting for the next
 launch. Best-effort means exactly that — when the platform's grace window
 closes first, the queue rows stay intact and go out next time.
 
-Today the timer lives in `app.dart` and its preconditions are implicit: the
-gate unmounting the widget tree is what stops it when the session ends, and
-nothing stops a slow flush from overlapping the next tick. Moving it into a
-component that owns those preconditions is roadmap task `T002`, and that
-component is where the exit push and the sync-state indicator both belong.
+**Two components own the loop, and `app.dart` owns neither.**
+
+- **`SyncScheduler`** (`sync/domain/`) says *when* a flush runs, next to the
+  engine that says what one does. It holds the interval, the timer, the
+  in-flight guard, the preconditions and the policy for a failed sync, and
+  builds nothing: every dependency arrives through its constructor, which
+  is what lets it be tested without a widget tree or a network.
+- **`SyncModule`** (`sync/`) is the feature's module. It is the only place
+  the per-session stack is assembled — `ApiClient` → `SyncApiClient` →
+  `Aead1SyncCodec` → `HttpSyncTransport` → `SyncEngine` — and the only
+  place sync names what it needs from elsewhere. It publishes `syncNow()`
+  and a stream of outcomes; `SyncEngine` is deliberately *not* on the
+  provider context, because a caller reaching it directly walks around the
+  in-flight guard.
+
+**The preconditions are materialized, not polled.** The module derives a
+`SyncActivation` from `AuthService.session`: a session *and* a keyring
+produce `SyncActive`, carrying the engine and the hook that releases it;
+either one going produces `SyncSuspended`. The scheduler subscribes, so a
+suspension stops the loop entirely rather than leaving it to discover a
+missing session per tick. All four preconditions are then explicit — a
+session, a keyring, no flush in flight, not disposed — and a tick that
+fails one is skipped, never queued.
+
+`SyncActivation` is also the seam `F031` widens: a biometric lock drops the
+keyring while keeping the session, and pulling stays safe without it, so
+that becomes a third activation permitting pull and not push. Nothing
+outside these two components may assume one keyring answer covers a whole
+flush.
+
+**The failure policy is in one place, and nothing is swallowed.** An
+unreachable server is quiet — `ApiClient` turns every transport failure
+into an `ApiException` with no status code, which is what makes "offline"
+distinguishable from "broken". A 401 is published as a rejection that
+`SyncModule` turns into `signOutAfterRevocation`. Everything else — a
+`SyncCodecException` from encode, a `StateError` from deriving a record id
+with no keyring, anything out of the trash purge loop — is logged at severe
+with its stack. Before this, the widget that owned the timer caught only
+`ApiException`, so all of that became an unhandled async error with no
+handler and no log, every five seconds.
+
+**On teardown the loop stops before its stack goes.** A flush already in
+flight finishes, its outcome is dropped rather than reported — a failure
+from a session the user has already left is not one anyone can act on — and
+only then is the `ApiClient` closed. `Module.dispose()` is `void`, so the
+module starts that without blocking the widget tree.
+
+The exit push (`F039`) and the sync-state indicator (`F001`) both belong on
+`SyncModule`: the first as another caller of `syncNow()`, the second as a
+listener on `outcomes`.
 
 `HttpSyncTransport` talks to the real backend; `MockSyncTransport` remains
 for tests. Swapping the real one in required no change to `SyncEngine` or
@@ -396,6 +442,12 @@ Worth knowing if you're setting this up fresh:
   The settled cost is `m=64 MiB, t=2, p=1`. The general lesson is worth more
   than the number: that benchmark ran under `dart run` and exercised a code
   path the app does not — measure in the runtime you ship.
+- **`await subscription.cancel()` never resumes under a fake clock.** With
+  nothing to unwind, `cancel()` returns Dart's shared pre-completed future,
+  which belongs to the *root* zone — so the continuation is scheduled on the
+  real microtask queue, which `fake_async` (and therefore every widget test)
+  never turns. `SyncScheduler`'s teardown hung on exactly this. The cancel
+  itself takes effect synchronously, so do not await it.
 - **An Argon2 tag length is an input, not a window.** A 24-byte tag is not the
   first 24 bytes of the 32-byte one. `test/core/argon2id_vector_test.dart`
   pins both against the C library's vectors; keep it, because a `cryptography`
@@ -405,8 +457,10 @@ Worth knowing if you're setting this up fresh:
 ## Testing
 
 `fvm flutter test` covers the database, repositories, `EditorSession`,
-`SyncEngine`, `HttpSyncTransport`, `SyncCodec`, `AuthService`, and the
-screens. Label resolution has tests of its own (`label_index_test.dart`,
+`SyncEngine`, `SyncScheduler`, `SyncModule`, `HttpSyncTransport`,
+`SyncCodec`, `AuthService`, and the screens. The two sync components are
+driven directly, with hand-written fakes and `fake_async` for the timer and
+no widget tree at all — which is the point of their having been extracted. Label resolution has tests of its own (`label_index_test.dart`,
 `label_merge_test.dart`) because its failures are silent — a filter that
 skips resolution returns fewer notes rather than an error — and HKDF is
 checked against RFC 5869's vectors rather than against itself. `tool/golden_path_check.py` drives the real app on a connected

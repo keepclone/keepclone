@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../sync/data/sync_repository.dart';
-import '../../../sync/domain/sync_engine.dart';
+import '../../../sync/sync_module.dart';
 import '../../data/label_repository.dart';
 import '../../data/note_repository.dart';
 import '../../domain/label_index.dart';
@@ -22,11 +22,11 @@ class NotesListCubit extends Cubit<NotesListState> {
     required NoteRepository noteRepository,
     required LabelRepository labelRepository,
     required SyncRepository syncRepository,
-    required SyncEngine syncEngine,
+    required SyncModule syncModule,
   }) : _noteRepository = noteRepository,
        _labelRepository = labelRepository,
        _syncRepository = syncRepository,
-       _syncEngine = syncEngine,
+       _syncModule = syncModule,
        super(
          NotesListState(
            notes: const [],
@@ -46,7 +46,7 @@ class NotesListCubit extends Cubit<NotesListState> {
   final NoteRepository _noteRepository;
   final LabelRepository _labelRepository;
   final SyncRepository _syncRepository;
-  final SyncEngine _syncEngine;
+  final SyncModule _syncModule;
   StreamSubscription<List<Note>>? _notesSubscription;
   StreamSubscription<LabelIndex>? _labelsSubscription;
 
@@ -137,8 +137,13 @@ class NotesListCubit extends Cubit<NotesListState> {
     await refreshPendingCount();
   }
 
+  /// Asks for a flush and refreshes the pending count either way.
+  ///
+  /// It goes through [SyncModule] rather than the engine so it cannot start
+  /// a second flush alongside the periodic one, and so an unreachable
+  /// server stays the expected state it is rather than an exception here.
   Future<void> syncNow() async {
-    await _syncEngine.flush();
+    await _syncModule.syncNow();
     await refreshPendingCount();
   }
 

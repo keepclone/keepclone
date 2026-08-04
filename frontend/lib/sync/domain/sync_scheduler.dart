@@ -1,0 +1,214 @@
+import 'dart:async';
+
+import 'package:logging/logging.dart';
+
+import '../../core/network/api_client.dart';
+import 'sync_activation.dart';
+import 'sync_outcome.dart';
+
+/// Says *when* a flush runs, next to the engine that says what one does.
+///
+/// It owns the interval, the timer, the in-flight guard, the preconditions
+/// and the policy for a failed sync — and nothing else. Every dependency
+/// arrives through the constructor; this builds none of them, which is what
+/// lets it be tested without a widget tree or a network.
+///
+/// The four preconditions are the whole of its state:
+///
+/// - **a session and a keyring exist** — [SyncActive] has arrived and no
+///   [SyncSuspended] has followed it;
+/// - **no flush is already running** — a tick during one is skipped, never
+///   queued, because the work is idempotent and the next tick is one
+///   interval away;
+/// - **not disposed** — a flush must not run against a released stack.
+///
+/// A tick that fails one publishes [SyncSkipped] and returns.
+class SyncScheduler {
+  SyncScheduler({
+    required Stream<SyncActivation> activation,
+    Duration interval = const Duration(seconds: 5),
+    Logger? logger,
+  }) : _interval = interval,
+       _logger = logger ?? Logger('SyncScheduler') {
+    // In the constructor, before anything can be emitted: an activation
+    // arriving with no subscriber would be buffered at best and dropped at
+    // worst, and either way the loop would not start.
+    _activations = activation.listen(_onActivation);
+  }
+
+  final Duration _interval;
+  final Logger _logger;
+
+  late final StreamSubscription<SyncActivation> _activations;
+  final StreamController<SyncOutcome> _outcomes =
+      StreamController<SyncOutcome>.broadcast();
+
+  /// The stack this scheduler is currently allowed to run, or null while
+  /// suspended. Nulled *before* a release awaits the in-flight flush, so
+  /// that flush's outcome is recognisably stale when it arrives.
+  SyncActive? _active;
+
+  Future<SyncOutcome>? _inFlight;
+  Timer? _timer;
+  bool _disposed = false;
+  Future<void>? _teardown;
+
+  /// Activation handling, serialised.
+  ///
+  /// Releasing a stack awaits an in-flight flush, and a re-enrolment emits
+  /// [SyncSuspended] then [SyncActive] back to back. Two handlers
+  /// interleaving would release the new stack or keep the old one.
+  Future<void> _pending = Future<void>.value();
+
+  /// What each attempt did. Broadcast, and without replay: a listener sees
+  /// attempts made after it subscribed.
+  Stream<SyncOutcome> get outcomes => _outcomes.stream;
+
+  /// Flushes now, joining a flush already in flight rather than starting a
+  /// second one.
+  ///
+  /// Returns what that flush did. A request whose preconditions do not hold
+  /// returns [SyncSkipped] saying which one, rather than throwing: asking a
+  /// signed-out app to sync is not an error.
+  Future<SyncOutcome> syncNow() {
+    if (_disposed) {
+      return Future.value(const SyncSkipped(SyncSkipReason.disposed));
+    }
+    final inFlight = _inFlight;
+    if (inFlight != null) return inFlight;
+    final active = _active;
+    if (active == null) {
+      return Future.value(const SyncSkipped(SyncSkipReason.suspended));
+    }
+    return _start(active);
+  }
+
+  /// Stops scheduling, waits for a flush still in flight, and releases the
+  /// stack it was running against.
+  ///
+  /// Completing only after that flush has finished is the point: nothing
+  /// may still be running against repositories or an `ApiClient` the caller
+  /// is about to tear down.
+  Future<void> dispose() => _teardown ??= _tearDown();
+
+  Future<void> _tearDown() async {
+    _disposed = true;
+    _timer?.cancel();
+    _timer = null;
+    // Deliberately not awaited. `cancel()` unlinks the subscription
+    // synchronously, but when there is nothing to unwind it returns Dart's
+    // shared pre-completed future, which belongs to the *root* zone --
+    // awaiting it under a fake clock (`fake_async`, and every widget test)
+    // never resumes, so this whole teardown would hang.
+    unawaited(_activations.cancel());
+    await _pending;
+    await _release();
+    await _outcomes.close();
+  }
+
+  void _onActivation(SyncActivation activation) {
+    _pending = _pending.then((_) => _apply(activation));
+  }
+
+  Future<void> _apply(SyncActivation activation) async {
+    await _release();
+    if (_disposed) {
+      // Raced with a teardown: whatever was just assembled has no owner, so
+      // release it here rather than leaking its client.
+      if (activation is SyncActive) await activation.release();
+      return;
+    }
+    switch (activation) {
+      case SyncActive():
+        _active = activation;
+        _timer = Timer.periodic(_interval, (_) => unawaited(_tick()));
+      case SyncSuspended():
+        break;
+    }
+  }
+
+  /// Stops the loop and hands the current stack back, once nothing is using
+  /// it.
+  Future<void> _release() async {
+    _timer?.cancel();
+    _timer = null;
+    final released = _active;
+    _active = null;
+    await _inFlight;
+    if (released != null) await released.release();
+  }
+
+  Future<void> _tick() async {
+    if (_disposed) return;
+    if (_inFlight != null) {
+      _publish(_active, const SyncSkipped(SyncSkipReason.alreadyRunning));
+      return;
+    }
+    final active = _active;
+    if (active == null) {
+      _publish(null, const SyncSkipped(SyncSkipReason.suspended));
+      return;
+    }
+    await _start(active);
+  }
+
+  Future<SyncOutcome> _start(SyncActive active) {
+    final flush = _flush(active);
+    _inFlight = flush;
+    return flush;
+  }
+
+  Future<SyncOutcome> _flush(SyncActive active) async {
+    try {
+      await active.engine.flush();
+      return _publish(active, const SyncCompleted());
+    } on Object catch (error, stackTrace) {
+      return _publish(active, _classify(error, stackTrace));
+    } finally {
+      _inFlight = null;
+    }
+  }
+
+  /// The failure policy, in one place.
+  ///
+  /// `ApiClient` turns *every* transport failure into an [ApiException] with
+  /// no status code, so a missing code is exactly "could not reach the
+  /// server" and needs no new exception type. Everything that is neither
+  /// that nor a rejection is a real defect and says so.
+  SyncOutcome _classify(Object error, StackTrace stackTrace) {
+    if (error is ApiException) {
+      if (error.statusCode == null) return const SyncUnreachable();
+      if (error.isUnauthorized) return const SyncRejected();
+    }
+    return SyncFailed(error, stackTrace);
+  }
+
+  /// Reports [outcome], unless it belongs to a stack that has already been
+  /// released.
+  ///
+  /// A flush that finishes after a suspension or a teardown describes a
+  /// world that no longer exists: acting on it would sign the user out over
+  /// a 401 from a session they already left, and logging it at severe would
+  /// report a failure nobody caused. It is dropped, and the caller is told
+  /// which precondition overtook it.
+  SyncOutcome _publish(SyncActive? owner, SyncOutcome outcome) {
+    if (_disposed) return const SyncSkipped(SyncSkipReason.disposed);
+    if (!identical(owner, _active)) {
+      return const SyncSkipped(SyncSkipReason.suspended);
+    }
+
+    switch (outcome) {
+      case SyncFailed(:final error, :final stackTrace):
+        _logger.severe('sync failed', error, stackTrace);
+      case SyncUnreachable():
+        _logger.fine('server unreachable; the queue keeps its rows');
+      case SyncCompleted():
+      case SyncRejected():
+      case SyncSkipped():
+        break;
+    }
+
+    _outcomes.add(outcome);
+    return outcome;
+  }
+}

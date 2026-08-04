@@ -59,6 +59,11 @@ class AuthService {
   Keyring? _keyring;
 
   /// The enrolled session, or null when this device is signed out.
+  ///
+  /// Two things react to it: the widget tree, which swaps between the gate
+  /// and the app, and `SyncModule`, which builds and releases the sync
+  /// stack on it. The second is why this is worth more than a getter — a
+  /// session ending has to *reach* sync, not merely be discoverable by it.
   ValueListenable<Session?> get session => _session;
 
   String? get token => _session.value?.token;
@@ -69,6 +74,11 @@ class AuthService {
   /// the login gate rather than starting a sync stack that could neither
   /// read nor write records. It arises only when the keychain lost the
   /// keyring, and the recovery kit is the way back.
+  ///
+  /// Deliberately a plain getter and not observable, which is sound only
+  /// because it changes alongside [session] today and so is read whenever
+  /// that fires. `F031` drops the keyring on its own while keeping the
+  /// session, and will have to make this a [ValueListenable] then.
   Keyring? get keyring => _keyring;
 
   /// Restores a session persisted by a previous launch.
