@@ -227,8 +227,12 @@ everything. The stronger "locked but still syncing" behaviour the biometric
 gate wants is **not built**, and the reason is the cursor: this client
 decrypts at the transport boundary, so a device that skipped what it could not
 read would advance its cursor permanently past records it could have read once
-unlocked. Quarantining undecryptable snapshots for a later pass is the known
-direction, and it is what a biometric gate needs first.
+unlocked. Quarantining undecryptable snapshots for a later pass is what a
+biometric gate needs first, and it is decided in
+[ADR-0024](adr/0024-unapplicable-records-are-quarantined.md): the record is
+held rather than passed over, retried when the keyring changes, and frozen in
+both directions meanwhile so a push cannot overwrite content this device could
+not read.
 
 ## The recovery kit
 

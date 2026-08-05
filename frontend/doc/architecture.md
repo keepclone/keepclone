@@ -307,7 +307,11 @@ the repositories, which is what the abstraction was for.
 end-to-end encryption as a client-only change later
 ([ADR-0005](../../doc/adr/0005-end-to-end-encryption-is-always-on.md)). One
 unreadable payload is skipped with a warning rather than stalling the loop
-or corrupting a note.
+or corrupting a note — and skipping loses it for good, since the cursor moves
+past it.
+[ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md) decides
+that it should be held for a later pass instead, with the record frozen in
+both directions until the hold clears. Not built.
 
 **Applying a pulled record goes through `SyncRepository`, not the
 repositories.** It reads the kind out of the payload, dispatches, writes the
@@ -316,6 +320,12 @@ materialized rows directly, and deliberately does *not* re-enter
 straight back and never settle. Two narrow exceptions to that last part are
 recorded in [ADR-0018](../../doc/adr/0018-records-on-the-wire.md)'s
 revisions; both are conditional on a divergence and remove it.
+
+That dispatch is why `sync/` imports three feature repositories, and why
+`_applySettings` carries a rule about republishing labels.
+[ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md) inverts it —
+each feature registers a handler for its kind and applies its own records —
+which also moves the labels rule to the labels domain. Not built.
 
 **Notes are overwritten; the label set is merged.** Union by id,
 last-write-wins per entry, so two devices creating labels offline both keep

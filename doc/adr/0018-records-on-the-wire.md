@@ -355,6 +355,41 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   named constant behind it are deleted rather than left as a fallback: a
   stand-in that still compiles is a stand-in something will quietly use.
 
+- **2026-08-05** — Two things this decision left in the sync layer move out
+  of it, and an unknown kind stops being skipped.
+
+  **The kind selects a domain, not a branch.**
+  [ADR-0023](0023-records-route-to-their-domain.md) makes the payload's kind
+  route the record to the feature that owns it, rather than to a case in
+  `SyncRepository`. The wire is unchanged — the kind is still an enum inside
+  the encrypted payload, read through `RecordKind.fromWire` — and so is
+  everything about record ids. What changes is who applies the result.
+
+  With it, the second of the *two places where applying a record does queue a
+  push*, recorded in the 2026-08-01 revision, moves to where it belongs. A
+  settings record naming a different labels record id still causes the local
+  label set to be republished; that recovery is now the labels domain's,
+  observing the pointer it cares about, rather than `_applySettings` reaching
+  into labels. The rule and its reason are unchanged — the device that lost
+  the settings race must not strand its labels under an id nobody reads —
+  only its owner is. The first place, collapsing two entries that share a
+  visible name, was already inside the labels domain.
+
+  **The settings pointer map stays**, and it was reconsidered rather than
+  assumed: encoding each record's id in its own payload would have removed
+  the last reason for sync to consult settings, but prioritised bootstrap is
+  built on those pointers, so a fresh device would have had to scan the log
+  to find its label set. They are the enrolment entry point, and explicitly
+  not a routing table.
+
+  **An unknown kind is held, not skipped.** This revision made a record an
+  older build cannot classify skip with a warning, so a later record type is
+  inert rather than misapplied. Inert turned out to mean *lost*: the cursor
+  is forward-only, so the upgrade that would understand the record never sees
+  it. [ADR-0024](0024-unapplicable-records-are-quarantined.md) holds it
+  instead, and the upgrade applies it. Not being misapplied — the property
+  this revision actually wanted — is unaffected.
+
   The v4 shaping, the HKDF and the "no record id is special" invariant are
   untouched — which was the whole point of implementing the derivation before
   the key existed. The one-line replacement it anticipated turned out to be

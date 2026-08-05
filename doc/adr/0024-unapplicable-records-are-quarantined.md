@@ -1,0 +1,148 @@
+# ADR-0024: A record that cannot be applied is quarantined, not skipped
+
+- **Status:** Accepted, unbuilt
+- **Decided:** 2026-08-05
+- **Refines:** [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md),
+  [ADR-0018](0018-records-on-the-wire.md)
+- **Depends on:** [ADR-0023](0023-records-route-to-their-domain.md)
+- **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md),
+  [`doc/encryption.md`](../encryption.md)
+
+A record this device cannot apply is **held**, and the record it belongs to
+is **frozen in both directions** until the hold clears. The cursor keeps
+meaning "how far I have read" and stays monotone.
+
+## The two behaviours this replaces, and why both are wrong
+
+**Skip.** A payload that will not decode is logged and passed over while the
+cursor advances. Correct for a genuinely foreign format; wrong for a device
+that is only temporarily unable to read — a locked keyring, an epoch key not
+yet fetched, a build that predates the record type. The cursor is
+forward-only, so the record is not lost for now, it is lost permanently.
+This is what `HttpSyncTransport` does at the decode boundary and what
+`SyncEngine._applyAll` does for a `FormatException` at the apply boundary.
+
+**Fail the flush.** Any *other* exception out of an apply propagates. Because
+the cursor is persisted after the page is applied, the page replays on the
+next tick and throws again, forever; and because pull runs before push
+([ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)), the outbox
+never drains either. One bad record wedges sync in both directions while the
+UI goes on accepting edits. This is not a designed behaviour, it is what
+falls out of catching one exception type.
+
+So the choice is not "lose the record" versus "stop the app". Both are
+already shipping, in different branches of the same `try`.
+
+## What is decided
+
+**1. Apply is atomic per record.** One record, one transaction. Without it a
+throw mid-apply leaves materialized rows holding half a version, which is a
+state no version ever had and nothing can reconcile. `_applyNote` is already
+transactional; the merged kinds are not — `LabelRepository.applyRemote`
+batches and then calls `_collapseDuplicateNames()` as a second write, and
+each adoption path writes settings before delegating. Atomicity is the
+prerequisite for everything below, and it is what makes a "reset all
+materialized state" recovery unnecessary rather than merely unpleasant.
+
+**2. A quarantined record is frozen in both directions.** Later versions of
+it are held rather than applied, which preserves per-record order. Queued
+outbox rows for it are not pushed.
+
+Blocking the outbox is the part that looks over-cautious and is not. A
+snapshot is the whole record, and this device's queued snapshot was built
+from materialized state that provably excludes the held version — it could
+not read it. Pushing wins under last-write-wins and drops content this
+device never saw. For notes that is recoverable, because every version is
+retained server-side ([ADR-0016](0016-snapshot-cadence-and-retention.md)).
+For the kinds where `keepsOnlyNewestVersion` holds it is not: the purge that
+follows a push deletes the predecessor
+([ADR-0018](0018-records-on-the-wire.md)). The "only history breaks"
+defence therefore fails exactly where the damage is permanent.
+
+**3. Order is per record, not global.** Nothing in apply reads across
+records: notes and settings are blind whole-record overwrites, so order
+matters only among versions of one record, and labels and devices merge,
+which is order-insensitive by construction. So a hold on one record does not
+require holding anything else, and replay never needs a global reset.
+
+**4. The hold keeps the chain, not just the newest version.** For a merged
+kind an intermediate version can carry entries the newest does not — a
+device that was offline pushes a set assembled without ever having seen
+them. Keeping only the latest would silently drop those entries on replay.
+
+**5. Not every failure is a poison record.** The owning domain declares it:
+a handler that cannot read what it was given throws a typed "unreadable",
+and that record is quarantined. Anything else propagates and aborts the
+flush. A full disk or a corrupt database is a broken *device*, where
+retrying the same record is the right behaviour and quarantining it would
+convert a transient local fault into permanent per-record damage. The catch
+must never widen to `catch (_)`.
+
+**6. Sync owns the ledger; the domain owns the meaning.** The quarantine sits
+*below* the router ([ADR-0023](0023-records-route-to-their-domain.md)),
+because at the decode boundary a record has no known kind — the kind is
+inside the payload that would not open — so there is no domain to hand it
+to. Two more reasons point the same way: the outbox rows that must not be
+pushed are sync's to filter, since the dangerous row is one queued *before*
+the hold existed and a domain refusing to schedule cannot reach it; and
+retry is ordered by `seq`, which no single domain can order and which the
+router exists to keep domains from learning.
+
+What the domain owns is everything above that: whether a hold is repairable,
+what the feature does while frozen, and **how severe it is**. Severity is not
+a sync-layer property — a held devices record may block enrolling a new
+device, a held labels record only makes chips stale, a held note affects one
+note. The domain declares it; the shell decides how loudly to say so.
+
+**7. Retry on the events that change the answer**, not only on a timer: the
+next flush, a keyring or epoch change, and an app version change. The last
+one is what makes "ship a fix" work without the user knowing to press
+anything, so the held row records the version that failed.
+
+**8. Depth is observable.** A quarantine nobody can see is a skip with extra
+steps.
+
+**9. Details are reported without the payload.** A held record is worth
+explaining to the user — record id, `seq`, kind, failing app version, error
+type — and worth making copyable, because this is a self-hosted app whose
+users report their own bugs. The payload must never be in it. Dart's
+`FormatException` carries its `source` and prints it, so the obvious
+implementation puts note plaintext into a field destined for a bug report.
+
+## What the user sees
+
+A frozen record is shown read-only rather than hidden, and says whose version
+it is: what is on screen is this device's own last state, not the version it
+could not read. An edit already queued for it is described as waiting, not
+silently dropped — dropping it is the one thing that would lose the user's
+own work. A retry action is offered with the sanitized detail beside it.
+
+## Cost accepted
+
+- **The quarantine can grow.** An old client meeting a record kind added
+  later now holds every version of it instead of ignoring them. Observable
+  depth is the mitigation, and a hold that resolves on upgrade is the point.
+- **A record type added later stops being inert.**
+  [ADR-0018](0018-records-on-the-wire.md)'s revision made an unknown kind
+  skip with a warning so it could not be misapplied. It is now held instead,
+  which is strictly better on arrival — the upgrade applies it — and strictly
+  more state to carry meanwhile.
+- **A frozen record means an undelivered edit.** The user's change sits in
+  the outbox until the hold clears. That is the correct trade against losing
+  a sibling's content, but it is a real cost and the UI has to be honest
+  about it rather than looking synced.
+- **Every domain pays some quarantine work**, because severity and repair
+  cannot be centralised without recreating the coupling
+  [ADR-0023](0023-records-route-to-their-domain.md) removes.
+
+## To change
+
+Client-only; the wire, the schema and the cursor protocol are untouched.
+Reverting to skip means accepting permanent loss of anything unreadable at
+the moment it arrived, which is also what forecloses the strong biometric
+lock — a device that syncs while locked reads nothing it cannot yet decrypt
+([ADR-0020](0020-key-management.md), [`doc/encryption.md`](../encryption.md)).
+
+## Revisions
+
+None yet.

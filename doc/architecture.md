@@ -136,6 +136,14 @@ or one this build does not recognise, is skipped with a warning rather than
 guessed at, so a record type added later is inert on an older client instead
 of being applied as the wrong thing.
 
+Skipping is what is built; it is not what was decided. Because the cursor is
+forward-only, inert means lost — the upgrade that would understand the record
+never sees it again.
+[ADR-0024](adr/0024-unapplicable-records-are-quarantined.md) replaces the skip
+with a hold, and [ADR-0023](adr/0023-records-route-to-their-domain.md) makes
+the kind select the feature that applies the record rather than a branch in
+the sync layer. Neither is built.
+
 **Device names are a record** for the same reason everything else is: a name
 like "work laptop" is personal data, so the server never sees one. The devices
 screen joins what the server knows (identity, last seen, which row is this
@@ -314,7 +322,8 @@ it closes quietly.
   but a device that cannot read its keys is sent back to enrolment rather
   than syncing on blind — decryption happens at the transport boundary, so
   skipping what it cannot read would advance the cursor past it for good.
-  Quarantining undecryptable snapshots for a second pass comes first.
+  Quarantining undecryptable snapshots for a second pass comes first, and is
+  decided in [ADR-0024](adr/0024-unapplicable-records-are-quarantined.md).
 - **Encryption at rest on the device**, per [`doc/security.md`](security.md).
 - **Attachments**, per ADR-0014.
 - **Retention policy and the storage UI**, per ADR-0016.

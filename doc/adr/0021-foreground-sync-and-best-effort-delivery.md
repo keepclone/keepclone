@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (scheduled background delivery deferred)
 - **Decided:** 2026-08-03
-- **Detail:** [`frontend/doc/architecture.md`](../frontend/doc/architecture.md)
+- **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
 
 The app syncs while it is open and online. There is no background sync. An
 edit is delivered by a best-effort push as the app leaves the foreground,
@@ -103,4 +103,22 @@ together or not at all.
 
 ## Revisions
 
-None yet.
+- **2026-08-05** — Best-effort applies to *delivery*, not to intake.
+
+  This decision's "best-effort" is about when a push gets out, and it was
+  read more broadly than intended: the pull side skipped a record it could
+  not read, on the same reasoning, and lost it permanently because the
+  cursor is forward-only. Worse, only `FormatException` was caught, so any
+  other failure inside an apply propagated — leaving the cursor unsaved, the
+  page replaying forever, and the outbox undrained behind it, because pull
+  runs before push.
+
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md) replaces both:
+  an unapplicable record is held and its record frozen in both directions,
+  while the rest of the account goes on syncing. Delivery stays best-effort;
+  what stops being best-effort is *keeping* what arrived.
+
+  One consequence for the outbox described above: a queued row is no longer
+  unconditionally pushable. A row belonging to a frozen record waits, because
+  pushing a whole-record snapshot built without a version this device could
+  not read would overwrite content it never saw.
