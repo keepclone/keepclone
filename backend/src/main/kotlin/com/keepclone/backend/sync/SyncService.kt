@@ -85,22 +85,38 @@ class SyncService(
      * Filtering the caller out server-side would require the log to record
      * which device wrote each row, which it deliberately does not. A client
      * recognises its own writes from the sequences `push` handed back.
+     *
+     * The cursor returned never passes a row this call did not deliver. It
+     * may lag the log, never lead it: whatever sits above it is still
+     * waiting, and since a cursor only moves forward, leading it once would
+     * lose that change for good.
      */
     @Transactional
     fun pull(caller: AuthenticatedDevice, request: PullRequest): PullResponse {
         val pageSize = syncProperties.pullPageSize
         val cursor = request.cursor.value?.toLongOrNull() ?: 0L
 
+        // Read the mark before the rows, and keep that order. Each statement
+        // sees its own snapshot under READ COMMITTED, so a push committing
+        // between the two falls on one side or the other: read the mark last
+        // and it counts a push the page below does not contain. Read it
+        // first and it can only be stale, which is safe -- sequences are
+        // allocated under push's advisory lock, so a committed mark of M
+        // means every row up to M is already visible to the query below.
+        // Taking that lock here would serialise pull against every write for
+        // a guarantee this ordering already provides.
+        val highWaterMark = changeLog.maxSeq(caller.accountId)
         val rows = changeLog.snapshotsAfter(caller.accountId, cursor, pageSize)
 
         // A full page means more may be waiting, so stop at the last row
         // read. A partial page means the log is drained, so skip to the
-        // account's high-water mark -- otherwise a cursor could never move
-        // past sequences whose rows have since been purged.
+        // high-water mark -- otherwise a cursor could never move past
+        // sequences whose rows have since been purged.
+        val lastDelivered = rows.lastOrNull()?.seq ?: cursor
         val nextCursor = if (rows.size == pageSize) {
-            rows.last().seq
+            lastDelivered
         } else {
-            maxOf(cursor, changeLog.maxSeq(caller.accountId))
+            maxOf(lastDelivered, highWaterMark)
         }
 
         recordPullPosition(caller, nextCursor)

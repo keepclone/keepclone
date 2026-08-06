@@ -7,8 +7,9 @@ in two devices -> store the account's wrapped key material and read it back
 unchanged from the other device -> push a whole-note snapshot from one -> pull it from the
 other -> confirm the push ack reports a contiguous sequence range, which is
 what lets a client skip its own writes -> confirm a cursor only returns what
-is new -> confirm a replayed push is idempotent and consumes no sequence ->
-purge a record and confirm the tombstone reaches the sibling -> fetch a record by id -> purge an old
+is new and never runs past what it handed over -> confirm a replayed push is
+idempotent and consumes no sequence -> purge a record and confirm the
+tombstone reaches the sibling -> fetch a record by id -> purge an old
 version and confirm the newest is refused -> confirm a second account sees
 none of it and that unauthenticated calls are rejected.
 
@@ -224,6 +225,11 @@ def run(api: Api) -> Checks:
         snapshots[0]["content_json"] if snapshots else "",
     )
     cursor_b = pulled["next_cursor"]["value"]
+    check(
+        "the cursor stops at the last snapshot delivered",
+        bool(snapshots) and cursor_b == str(snapshots[-1]["seq"]),
+        f"cursor={cursor_b}",
+    )
 
     print("4. echo suppression and cursors")
     # The log records no device, so a pull returns the caller's own writes.

@@ -62,7 +62,7 @@ There is one migration, `V1__init.sql`. An earlier draft split this across
 V1 and V2, but with no deployed instance to preserve, folding them together
 left a schema that reads as a design rather than as a history of one.
 
-### Three details that are load-bearing
+### Four details that are load-bearing
 
 **Sequence allocation.** `seq` comes from a counter column on `accounts`,
 incremented inside the account's advisory lock. Not a Postgres sequence: a
@@ -77,6 +77,20 @@ can commit out of order, and a reader that saw the higher sequence first
 would advance its cursor past a change it never received — losing it
 silently. Contention is a non-issue at one person's handful of devices, and
 it buys a cursor that can actually be trusted.
+
+**The order of `pull`'s two reads.** `pull` reads the account's high-water
+mark *before* it reads its page of rows, and that order is load-bearing.
+Each statement in a READ COMMITTED transaction sees its own snapshot, so a
+push committing between the two reads has to land on one side or the other.
+Read the mark last and it counts that push while the page does not contain
+it: the returned cursor moves past a row the caller never received, and
+because the cursor only goes forward, no later pull can ask for it again —
+the change is lost for good. Read the mark first and it can only be stale,
+which is safe: sequences are allocated under push's advisory lock, so a
+committed mark of `M` means every row up to `M` is already visible to the
+query that follows. `pull` deliberately does not take that lock itself — the
+early read gives the same guarantee without blocking every write behind a
+read that runs every five seconds per device.
 
 **Idempotency.** `(account_id, client_change_id)` is unique, and
 `client_change_id` is a client-generated UUID. A push whose response was
@@ -183,7 +197,8 @@ to delete comes from client-side logic.
 
 **`pull`'s cursor keeps advancing** even when a page comes back empty,
 otherwise the only active device on an account would rescan its whole
-history forever.
+history forever — but it never advances past a row the same call did not
+deliver, which is what the read order above buys.
 
 ## What is not built yet
 
