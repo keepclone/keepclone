@@ -16,8 +16,10 @@ create extension if not exists pgcrypto;
 create table accounts (
     id            uuid primary key     default gen_random_uuid(),
     created_at    timestamptz  not null default now(),
-    -- This account's sequence allocator, bumped only under the account's
-    -- advisory lock.
+    -- The highest sequence this account has allocated, bumped only under the
+    -- account's advisory lock. It is incremented and read back in one
+    -- statement, so the value it returns is the sequence just handed out, not
+    -- the next free one -- 0 therefore means nothing has been written yet.
     --
     -- Deliberately not a Postgres sequence: a sequence does not roll back, so
     -- a failed push would burn numbers and leave a hole a client cannot tell
@@ -26,7 +28,7 @@ create table accounts (
     -- is what makes a client's echo-suppression check exact rather than
     -- merely probable. Per-account rather than global, because one shared
     -- sequence would leak how much everyone else is writing.
-    next_seq      bigint       not null default 0
+    last_seq      bigint       not null default 0
 );
 
 -- The credential that enrols a device, never the one that authenticates a
@@ -53,7 +55,7 @@ create index idx_account_keys_account on account_keys (account_id);
 -- replaced only when a passphrase is set or removed.
 --
 -- Its own table rather than a column on accounts, and the reason is access
--- pattern rather than normalisation: accounts.next_seq is read and written
+-- pattern rather than normalisation: accounts.last_seq is read and written
 -- under an advisory lock on every push, and an eagerly loaded blob on that row
 -- would ride along on the hottest write path in the system
 -- (doc/adr/0020-key-management.md).

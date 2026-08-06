@@ -28,14 +28,17 @@ class Account(
     var createdAt: Instant = Instant.now(),
 
     /**
-     * Allocator for this account's change-log sequence.
+     * The highest sequence this account has allocated; 0 before its first
+     * write.
      *
      * Read and written only through `ChangeLogStore.nextSeq`, under the
-     * account's advisory lock. It lives here rather than in a Postgres
+     * account's advisory lock -- which increments and returns in one
+     * statement, so what a caller receives is the sequence just handed out
+     * rather than the next free one. It lives here rather than in a Postgres
      * sequence because a sequence does not roll back: a failed push would
      * burn numbers, and a client cannot tell a burned number apart from a
      * change another device made.
      */
-    @Column(name = "next_seq", nullable = false)
-    var nextSeq: Long = 0,
+    @Column(name = "last_seq", nullable = false)
+    var lastSeq: Long = 0,
 )
