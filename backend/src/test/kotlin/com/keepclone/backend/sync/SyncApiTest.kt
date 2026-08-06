@@ -354,6 +354,40 @@ class SyncApiTest(
     }
 
     @Test
+    fun `a snapshot at the size ceiling is stored whole`() {
+        // Plain ASCII, so the character count the cap measures is also the
+        // byte count and nothing is escaped into a different length.
+        val atCeiling = "x".repeat(1_048_576)
+        val recordId = UUID.randomUUID().toString()
+        val body = pushBody(recordId, contentJson = atCeiling)
+
+        val result = api.push(deviceA, body)
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.OK.value())
+        // The cap must refuse, never truncate: the server has no idea what
+        // it is holding, so a shortened envelope would decrypt to nothing.
+        assertThat(pulledSnapshots(deviceB)[0]["content_json"].asString())
+            .isEqualTo(atCeiling)
+    }
+
+    @Test
+    fun `a snapshot one character over the ceiling is refused`() {
+        // The log takes a row per version with no limit on versions, so this
+        // is the blob that decides whether the server is free storage.
+        val overCeiling = "x".repeat(1_048_577)
+        val recordId = UUID.randomUUID().toString()
+        val body = pushBody(recordId, contentJson = overCeiling)
+
+        val result = api.push(deviceA, body)
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.BAD_REQUEST.value())
+        // Naming the field is what lets a client tell an oversized snapshot
+        // apart from a malformed record id, which fails the same way.
+        assertThat(api.readJson(result)["error"].asString()).contains("contentJson")
+        assertThat(pulledSnapshots(deviceB)).isEmpty()
+    }
+
+    @Test
     fun `a push whose record id is not a v4 uuid is rejected`() {
         // Uniformity, not tidiness: every record id looks alike so that none
         // of them is a landmark in a dump. A bare-hex id -- what the derived

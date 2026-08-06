@@ -34,6 +34,47 @@ past its own writes when `firstSeq == cursor + 1`. With a burning sequence,
 a rolled-back push elsewhere would be indistinguishable from a concurrent
 write.
 
+## A ceiling on `content_json`
+
+A snapshot may carry at most **1 MiB**. A push over that is refused with a
+400 naming the field; nothing is truncated, because a server that cannot read
+an envelope cannot shorten one either.
+
+The log takes a row per version and puts **no limit on versions per record**,
+so this one column is what decides whether an account can use a blind server
+as free storage. Leaving it open while the account's wrapped keyring — the
+one write that is naturally bounded — already carried a 16 KiB cap had the
+asymmetry backwards.
+
+The number is argued rather than picked:
+
+- A note at Keep's ~20k character limit is **~43 KB** of document JSON, and a
+  typical one ~1.5 KB ([ADR-0011](0011-one-snapshot-per-note.md)).
+- The `aead-1` envelope adds base64url's ~4/3 expansion
+  ([`doc/encryption.md`](../encryption.md)), so the largest legitimate note
+  reaches the server at roughly **60 KB**.
+- The account-scoped records are the other growth axis, and the widest of
+  them is the labels record, which holds the whole label set as one map. Even
+  an implausible thousand labels stays an order of magnitude below the
+  ceiling.
+- **Attachments are what would break that estimate**, and they are
+  deliberately not inlined
+  ([ADR-0014](0014-attachments-as-content-addressed-blobs.md)). That decision
+  is what lets this ceiling be low enough to be worth having.
+
+So 1 MiB refuses nothing a client would ever legitimately send, and refuses
+the log being used as a general JSON store.
+
+**It is a size check, not a format check.** The server still never looks
+inside, and this must not become the place someone adds a "well, while we're
+measuring it" parse.
+
+**It bounds a record, not an account.** A push may carry any number of
+snapshots, and an account may hold any number of records, so total storage
+stays unbounded here. Bounding the account — storage, request rate, traffic —
+is a separate decision that only matters for a hosted deployment, and it is
+not made yet.
+
 ## No device id
 
 `pull` used to exclude the caller's own rows with `device_id <> :caller`.
@@ -84,3 +125,7 @@ naive `DateTime` unparseable by the server.
   did not have. Everything else here — the per-account counter, contiguity,
   the absence of device id and timestamps — applies to every record kind
   unchanged, which is what made the generalisation cheap.
+- **2026-08-06** — `content_json` gained a 1 MiB ceiling. Nothing already
+  decided moves: the row keeps its six columns, the server still reads
+  nothing, and the ceiling is derived from sizes ADR-0011 and ADR-0014
+  already settled rather than from a new judgement about content.

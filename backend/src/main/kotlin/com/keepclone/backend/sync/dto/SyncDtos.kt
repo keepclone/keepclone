@@ -4,6 +4,7 @@ import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.Pattern
+import jakarta.validation.constraints.Size
 import java.util.UUID
 
 /**
@@ -29,6 +30,30 @@ private const val RECORD_ID_PATTERN =
     "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 
 /**
+ * A ceiling on one record version, generous by more than an order of
+ * magnitude.
+ *
+ * The log stores a row per version and puts no limit on versions per record,
+ * so this is the blob that decides whether an account can use the server as
+ * free storage. The number is argued, not picked: a note at Keep's ~20k
+ * character limit is ~43 KB of document JSON
+ * (`doc/adr/0011-one-snapshot-per-note.md`), and the `aead-1` envelope adds
+ * base64url's ~4/3 expansion on top, so the largest legitimate note lands
+ * near 60 KB. The account-scoped records are the other axis -- the labels
+ * record carries the whole label set as one map -- and even an implausible
+ * thousand labels stays well under this. Attachments would break the
+ * estimate, which is exactly why they are not inlined
+ * (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+ *
+ * A size check and not a format check: the server still never looks inside.
+ *
+ * `@Size` counts UTF-16 code units rather than bytes. The envelope is JSON
+ * wrapping base64url, so it is ASCII and the two coincide -- that is a
+ * property of the envelope (`doc/encryption.md`), not of the annotation.
+ */
+private const val SNAPSHOT_CONTENT_MAX_LENGTH = 1_048_576
+
+/**
  * One whole-note snapshot: metadata and document content together, in a
  * single opaque envelope.
  *
@@ -46,7 +71,9 @@ data class SnapshotDto(
         message = "recordId must be a lowercase v4 UUID",
     )
     val recordId: String,
-    @field:NotBlank val contentJson: String,
+    @field:NotBlank
+    @field:Size(max = SNAPSHOT_CONTENT_MAX_LENGTH)
+    val contentJson: String,
 )
 
 data class PushRequest(

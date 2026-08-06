@@ -190,6 +190,17 @@ can be written.
 with their own cursor to skip their own writes without the server filtering
 by device — see the root architecture doc on echo suppression.
 
+**Both opaque blobs are capped.** `content_json` may be at most **1 MiB**
+per snapshot and `material_json` at most **16 KiB**, enforced by
+`jakarta.validation` on the request DTOs, so an oversized push comes back as
+a 400 naming the field. The snapshot ceiling is the one that matters: the log
+takes a row per version and caps versions at nothing, so it is what decides
+whether an account can use the server as free storage. 1 MiB is roughly 17×
+the largest note a client could legitimately send — see
+[ADR-0012](../../doc/adr/0012-blind-append-only-log.md) for the arithmetic.
+Neither cap looks inside; they bound size and nothing else. Bounding an
+*account* rather than a record is a separate, unbuilt concern.
+
 **The purge endpoints are atomic server-side**, so a client crash cannot
 leave a half-deleted note, and `snapshots:purge` refuses to delete the
 highest `seq` for any record. That rail matters because the list of versions

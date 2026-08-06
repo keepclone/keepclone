@@ -231,6 +231,20 @@ def run(api: Api) -> Checks:
         f"cursor={cursor_b}",
     )
 
+    # One row per version and no limit on versions, so the snapshot blob is
+    # what decides whether the log can be used as free storage.
+    oversized = "x" * (1024 * 1024 + 1)
+    status, refused = api.post(
+        "/sync/push",
+        push_payload(str(uuid.uuid4()), str(uuid.uuid4()), oversized),
+        token_a,
+    )
+    check(
+        "a snapshot over the size ceiling is refused",
+        status == 400 and "contentJson" in (refused or {}).get("error", ""),
+        f"status={status}",
+    )
+
     print("4. echo suppression and cursors")
     # The log records no device, so a pull returns the caller's own writes.
     # Skipping them is the client's job, using the contiguity of the ack.
