@@ -23,7 +23,7 @@ class InactiveDeviceSignOut(private val devices: DeviceService) {
 
     private val logger = LoggerFactory.getLogger(InactiveDeviceSignOut::class.java)
 
-    @Scheduled(cron = "\${keepclone.device.sign-out-cron:0 30 3 * * *}")
+    @Scheduled(cron = "\${keepclone.auth.device.sign-out-cron:0 30 3 * * *}")
     fun run() {
         val signedOut = devices.signOutInactive()
         if (signedOut > 0) logger.info("signed out {} inactive device(s)", signedOut)

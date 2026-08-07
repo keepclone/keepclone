@@ -208,17 +208,21 @@ the whole refresh-token apparatus never has to be built. This mirrors how
 Immich handles the same problem.
 
 **`last_seen_at` is written when a request authenticates**, not when it
-syncs, throttled by `keepclone.auth.device.last-seen-refresh-interval` because the
-client polls every five seconds and nothing reads liveness at that
-resolution. So it means "this device called the server", which is what the
-inactivity sign-out should be measuring.
+syncs, throttled by `keepclone.auth.device.last-seen-refresh-interval` (5
+minutes) because the client polls every five seconds and nothing reads
+liveness at that resolution. So it means "this device called the server",
+which is what the inactivity sign-out should be measuring.
 
 **Signing out is not purely a security action.** A device that never reports
 back would pin every tombstone on its account forever, so `auth/` signs out
-anything silent past `keepclone.auth.device.inactive-after` (90 days) on its own
-daily schedule, half an hour before sync's pass. The two used to run inline,
-in that order, and no longer have to: sync notices the device is gone on
-whichever pass comes next, and a late sign-out costs one more pass.
+anything silent past `keepclone.auth.device.inactive-after` (90 days) on its
+own daily schedule, `keepclone.auth.device.sign-out-cron` (03:30), half an
+hour before sync's `keepclone.sync.maintenance-cron` (04:00). The two used to
+run inline, in that order, and no longer have to: sync notices the device is
+gone on whichever pass comes next, and a late sign-out costs one more pass.
+Ninety days is therefore also the ceiling on how long a deleted note's
+tombstone can survive
+([ADR-0003](../../doc/adr/0003-opaque-per-device-tokens.md)).
 
 Registration is open **by default**, because the deployment target is a
 private network where reachability is the real gate

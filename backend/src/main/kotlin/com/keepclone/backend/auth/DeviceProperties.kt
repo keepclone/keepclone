@@ -3,7 +3,7 @@ package com.keepclone.backend.auth
 import org.springframework.boot.context.properties.ConfigurationProperties
 import java.time.Duration
 
-@ConfigurationProperties(prefix = "keepclone.device")
+@ConfigurationProperties(prefix = "keepclone.auth.device")
 data class DeviceProperties(
     /**
      * How stale `last_seen_at` may get before an authenticated request

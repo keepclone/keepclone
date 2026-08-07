@@ -27,6 +27,19 @@ No second identity-provider container. "docker compose up, open the app,
 register" is the self-hosting experience worth protecting. OIDC can be added
 later behind the same filter, as an option.
 
+**The inactivity threshold is 90 days**
+(`keepclone.auth.device.inactive-after`). It is written down here because it
+is not only an auth value: a tombstone is pinned until every device has
+pulled past it, so this number is the ceiling on how long a deleted note's
+tombstone survives ([ADR-0013](0013-deletion-via-tombstone-and-purge.md)).
+Shorter would collect sooner but sign out the tablet someone uses twice a
+year; longer would let one abandoned device hold an account's deletions open
+indefinitely. A quarter is long enough that no ordinary absence — a holiday,
+an idle season — logs a real device out, and short enough that storage does
+not grow without bound because a device was replaced and never said so.
+Being signed out is a recoverable state by design: the device
+re-authenticates and bootstraps fresh.
+
 ## Revisions
 
 - **2026-08-01** — The device row gained two responsibilities beyond auth.

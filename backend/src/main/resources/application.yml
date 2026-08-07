@@ -41,11 +41,31 @@ keepclone:
     # Upper bound on how many changes one pull() returns; the client pages
     # through the rest with the returned cursor.
     pull-page-size: 500
+    # When the maintenance pass runs: seed missing device cursors, drop
+    # orphaned ones, then collect delivered tombstones. Half an hour after
+    # the sign-out below, so a device signed out today is usually gone from
+    # the cursor set by tonight's collection rather than tomorrow's.
+    maintenance-cron: "0 0 4 * * *"
+    # How many rows that pass handles per round trip. Bounds memory, and
+    # since each batch is one statement, how long any single lock is held.
+    maintenance-batch-size: 500
+    # How far back before its own watermark the pass re-reads for newly
+    # enrolled devices. A device row's created_at is stamped before it
+    # commits, so it can surface bearing a timestamp an earlier pass swept
+    # past; overlapping is what stops it being skipped for good.
+    seed-window-overlap: 1h
   auth:
     device:
       # How stale a device's last_seen_at may get before a sync call refreshes
       # it. Avoids a write on every poll (the client polls every 5 seconds).
       last-seen-refresh-interval: 5m
+      # How long a device may stay silent before it is signed out. Also the
+      # upper bound on how long a deleted note's tombstone survives, since a
+      # tombstone is pinned until every device has pulled past it
+      # (doc/adr/0003-opaque-per-device-tokens.md).
+      inactive-after: 90d
+      # When that sweep runs.
+      sign-out-cron: "0 30 3 * * *"
 
 logging:
   level:
