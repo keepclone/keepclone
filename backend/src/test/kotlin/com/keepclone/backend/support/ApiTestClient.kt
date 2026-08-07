@@ -32,7 +32,7 @@ class ApiTestClient(
     fun enrolResult(apiKey: String, deviceId: String): MvcResult =
         postJson("/auth/enrol", mapOf("api_key" to apiKey, "device_id" to deviceId))
 
-    fun serverInfo(): MvcResult = mockMvc.get("/server-info").andReturn()
+    fun serverInfo(): MvcResult = mockMvc.get("/server/info").andReturn()
 
     fun listDevices(token: String): MvcResult = getJson("/auth/devices", token)
 

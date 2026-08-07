@@ -66,7 +66,7 @@ AuthService _authServiceWith({
   final client = MockClient((request) async {
     if (!reachable) throw const SocketExceptionStub();
 
-    if (request.url.path == '/server-info') {
+    if (request.url.path == '/server/info') {
       return http.Response(
         jsonEncode({
           'service': 'keepclone',

@@ -29,16 +29,16 @@ import java.util.concurrent.atomic.AtomicReference
  * later pull can reach it.
  *
  * The interleaving is produced deliberately rather than raced for: an
- * [InterleavingChangeLogStore] commits a real push at exactly that point, so
+ * [InterleavingSnapshots] commits a real push at exactly that point, so
  * the test either passes or fails and never flakes.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(PostgresTest::class, PullCursorRaceTest.SeamedChangeLog::class)
+@Import(PostgresTest::class, PullCursorRaceTest.SeamedSnapshots::class)
 class PullCursorRaceTest @Autowired constructor(
     mockMvc: MockMvc,
     objectMapper: ObjectMapper,
-    private val changeLog: InterleavingChangeLogStore,
+    private val snapshots: InterleavingSnapshots,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)
@@ -100,7 +100,7 @@ class PullCursorRaceTest @Autowired constructor(
         recordId: String,
     ): InterleavedPush {
         val push = InterleavedPush()
-        changeLog.onceAfterRowQuery {
+        snapshots.onceAfterRowQuery {
             val thread = Thread {
                 push.completeWith(
                     runCatching {
@@ -150,38 +150,38 @@ class PullCursorRaceTest @Autowired constructor(
     """.trimIndent()
 
     @TestConfiguration(proxyBeanMethods = false)
-    class SeamedChangeLog {
+    class SeamedSnapshots {
 
         /**
-         * Takes precedence over the scanned store, so `pull` runs through the
-         * seam without the production code knowing a seam exists.
+         * Takes precedence over the scanned repository, so `pull` runs
+         * through the seam without the production code knowing one exists.
          */
         @Bean
         @Primary
-        fun interleavingChangeLogStore(jdbc: JdbcClient) =
-            InterleavingChangeLogStore(jdbc)
+        fun interleavingSnapshots(jdbc: JdbcClient) =
+            InterleavingSnapshots(jdbc)
     }
 
     /**
-     * A store that lets a test commit a push in the middle of a pull.
+     * A repository that lets a test commit a push mid-pull.
      *
      * The action runs immediately after the page of rows is read, which lies
      * between `pull`'s two reads whichever order they are issued in -- so one
      * test describes both the bug and the fix.
      */
-    class InterleavingChangeLogStore(jdbc: JdbcClient) : ChangeLogStore(jdbc) {
+    class InterleavingSnapshots(jdbc: JdbcClient) : SnapshotsRepository(jdbc) {
 
         private val pending = AtomicReference<(() -> Unit)?>(null)
 
         /** Runs [action] once, right after the next page of rows is read. */
         fun onceAfterRowQuery(action: () -> Unit) = pending.set(action)
 
-        override fun snapshotsAfter(
+        override fun after(
             accountId: UUID,
             afterSeq: Long,
             limit: Int,
-        ): List<SnapshotRow> {
-            val rows = super.snapshotsAfter(accountId, afterSeq, limit)
+        ): List<Snapshot> {
+            val rows = super.after(accountId, afterSeq, limit)
             pending.getAndSet(null)?.invoke()
             return rows
         }

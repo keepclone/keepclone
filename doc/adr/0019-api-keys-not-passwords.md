@@ -53,9 +53,9 @@ rather than one revocable token.
 
 ## Registration is flag-gated
 
-`registration.open` (default true) decides whether an unauthenticated caller
+`account.registration.open` (default true) decides whether an unauthenticated caller
 may create an account and mint its first key. An unauthenticated
-`GET /server-info` advertises it, which the client needs anyway to confirm a
+`GET /server/info` advertises it, which the client needs anyway to confirm a
 URL points at a keepclone server before the user pastes a key.
 
 This turns [ADR-0004](0004-registration-is-open.md)'s "must be disabled before

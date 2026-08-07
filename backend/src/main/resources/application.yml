@@ -30,20 +30,22 @@ management:
         enabled: true
 
 keepclone:
-  registration:
-    # Whether a stranger who can reach this server may create an account. Open
-    # by default because the deployment target is a private network, where
-    # reachability is the gate. Close it for anything publicly reachable and
-    # hand out API keys yourself.
-    open: true
+  account:
+    registration:
+      # Whether a stranger who can reach this server may create an account. Open
+      # by default because the deployment target is a private network, where
+      # reachability is the gate. Close it for anything publicly reachable and
+      # hand out API keys yourself.
+      open: true
   sync:
     # Upper bound on how many changes one pull() returns; the client pages
     # through the rest with the returned cursor.
     pull-page-size: 500
-  device:
-    # How stale a device's last_seen_at may get before a sync call refreshes
-    # it. Avoids a write on every poll (the client polls every 5 seconds).
-    last-seen-refresh-interval: 5m
+  auth:
+    device:
+      # How stale a device's last_seen_at may get before a sync call refreshes
+      # it. Avoids a write on every poll (the client polls every 5 seconds).
+      last-seen-refresh-interval: 5m
 
 logging:
   level:

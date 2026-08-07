@@ -35,7 +35,7 @@ Three symptoms shared that root:
   to another domain, through the entity, with no contract in between.
 - `DeviceTokenAuthFilter`, the authentication mechanism itself, sat in
   `config/` — the composition root — and reached into two feature packages.
-- `GET /server-info` was served by the auth controller although it is not an
+- `GET /server/info` was served by the auth controller although it is not an
   auth feature.
 
 And [ADR-0019](0019-api-keys-not-passwords.md)'s central claim — that API
@@ -49,7 +49,7 @@ holds the tables that answer for it.
 
 ```text
 config/    security chain, error mapping -- composition, no wire contract
-server/    GET /server-info, aggregating what each domain publishes
+server/    GET /server/info, aggregating what each domain publishes
 account/   the account and its opaque documents; registration
 auth/      credentials in both forms, and the act of proving one
 sync/      the change log, and its own device cursors
@@ -149,4 +149,9 @@ amending it again rather than reverting a numbered step.
 
 ## Revisions
 
-None yet.
+- **2026-08-07** — Names caught up with the decision. `snapshots` was the
+  last table not carrying the name of the slice that owns it and became
+  `sync_snapshots`; the two plain-SQL classes are now named after the rows
+  they hold, `ChangeLogStore` -> `SnapshotsRepository` and `SyncCursorStore`
+  -> `DeviceCursorsRepository`. Nothing about ownership, the ports or the
+  wire changed. `V1__init.sql` was amended in place, per "To change" above.

@@ -34,7 +34,7 @@ class SecurityConfig {
                 // The only anonymous calls: discovering the server, creating
                 // an account, and trading an API key for a token. Everything
                 // else needs the token that comes out of the last one.
-                it.requestMatchers(HttpMethod.GET, "/server-info").permitAll()
+                it.requestMatchers(HttpMethod.GET, "/server/info").permitAll()
                 it.requestMatchers(HttpMethod.POST, "/accounts", "/auth/enrol").permitAll()
                 it.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 it.anyRequest().authenticated()

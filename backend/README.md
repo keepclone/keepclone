@@ -47,23 +47,23 @@ Standard library only, so it also runs in CI.
 
 ## API
 
-| Endpoint | Body | Returns |
-|---|---|---|
-| `GET /server-info` | — | `{service, registration_open}` |
-| `POST /accounts` | — | `201 {account_id, api_key}` |
-| `POST /auth/enrol` | `{api_key, device_id}` | `{token, account_id, device_id}` |
-| `GET /devices` | — | `[{id, device_id, created_at, last_seen_at, current}]` |
-| `DELETE /devices/{id}` | — | `204` |
-| `GET /account/keys` | — | `[{id, created_at, last_used_at?}]` |
-| `POST /account/keys` | — | `201 {id, api_key}` |
+| Endpoint                    | Body | Returns |
+|-----------------------------|---|---|
+| `GET /server/info`          | — | `{service, registration_open}` |
+| `POST /accounts`            | — | `201 {account_id, api_key}` |
+| `POST /auth/enrol`          | `{api_key, device_id}` | `{token, account_id, device_id}` |
+| `GET /auth/devices`         | — | `[{id, device_id, created_at, last_seen_at, current}]` |
+| `DELETE /auth/devices/{id}` | — | `204` |
+| `GET /account/keys`         | — | `[{id, created_at, last_used_at?}]` |
+| `POST /account/keys`        | — | `201 {id, api_key}` |
 | `DELETE /account/keys/{id}` | — | `204` |
 | `GET /account/key-material` | — | `{material_json}`, or `404 {error: "no_key_material"}` |
 | `PUT /account/key-material` | `{material_json}` | `204` |
-| `POST /sync/push` | `{snapshots[]}` | `{seq_by_client_change_id, first_seq, last_seq}` |
-| `POST /sync/pull` | `{cursor: {value}}` | `{snapshots[], next_cursor}` |
+| `POST /sync/push`           | `{snapshots[]}` | `{seq_by_client_change_id, first_seq, last_seq}` |
+| `POST /sync/pull`           | `{cursor: {value}}` | `{snapshots[], next_cursor}` |
 
 `/sync/*` requires `Authorization: Bearer <token>`. The token never expires;
-revoke a device by deleting its row in `devices`.
+revoke a device by deleting its row in `auth_devices`.
 
 There is no email and no password: an API key enrols a device and is then
 discarded by the client, and the per-device token does everything else
@@ -71,6 +71,6 @@ discarded by the client, and the per-device token does everything else
 returned exactly once, at the moment it is minted — only its hash is stored.
 
 `POST /accounts` is refused with `registration_closed` when
-`keepclone.registration.open` is false, which is what any publicly reachable
+`keepclone.account.registration.open` is false, which is what any publicly reachable
 deployment should set. Device *names* are not here: they are personal data and
 sync as an encrypted record instead.

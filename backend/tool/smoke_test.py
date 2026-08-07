@@ -123,7 +123,7 @@ def run(api: Api) -> Checks:
     check = Checks()
 
     print("1. account and devices")
-    status, info = api.get("/server-info")
+    status, info = api.get("/server/info")
     check("server identifies itself without a token", status == 200 and info["service"] == "keepclone")
 
     status, created = api.post("/accounts", {})

@@ -14,14 +14,14 @@ import org.springframework.stereotype.Service
 @Service
 class TombstoneCollector(
     private val syncService: SyncService,
-    private val changeLog: ChangeLogStore,
+    private val snapshots: SnapshotsRepository,
     private val properties: SyncProperties,
 ) {
 
     /** @return how many tombstones were dropped. */
     fun collectEverywhere(): Int {
         val batchSize = properties.maintenanceBatchSize
-        var page = changeLog.accountsWithTombstonesAfter(null, batchSize)
+        var page = snapshots.accountsWithTombstonesAfter(null, batchSize)
         var collected = 0
 
         while (page.isNotEmpty()) {
@@ -29,7 +29,7 @@ class TombstoneCollector(
             // lock: one transaction spanning the whole server would hold
             // every one of them at once.
             page.forEach { collected += syncService.collectTombstones(it) }
-            page = changeLog.accountsWithTombstonesAfter(page.last(), batchSize)
+            page = snapshots.accountsWithTombstonesAfter(page.last(), batchSize)
         }
         return collected
     }

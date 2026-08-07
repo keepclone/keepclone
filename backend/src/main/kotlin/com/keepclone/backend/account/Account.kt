@@ -31,7 +31,7 @@ class Account(
      * The highest sequence this account has allocated; 0 before its first
      * write.
      *
-     * Read and written only through `ChangeLogStore.nextSeq`, under the
+     * Read and written only through `SnapshotsRepository.nextSeq`, under the
      * account's advisory lock -- which increments and returns in one
      * statement, so what a caller receives is the sequence just handed out
      * rather than the next free one. It lives here rather than in a Postgres

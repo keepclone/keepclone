@@ -208,7 +208,7 @@ saved state in the settings record so one device satisfies it for all of them.
 
 ## Enrolling another device
 
-1. `GET /server-info` — confirm the URL is a keepclone server.
+1. `GET /server/info` — confirm the URL is a keepclone server.
 2. `POST /auth/enrol` with the API key → device token.
 3. `GET /account/key-material` → the wraps.
 4. The user supplies the passphrase or the recovery code → unwrap the keyring.

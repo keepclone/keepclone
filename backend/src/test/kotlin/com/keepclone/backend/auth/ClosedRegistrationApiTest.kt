@@ -17,7 +17,7 @@ import tools.jackson.databind.ObjectMapper
  * A server whose operator has closed registration, which is what any publicly
  * reachable deployment should be (`doc/adr/0004-registration-is-open.md`).
  */
-@SpringBootTest(properties = ["keepclone.registration.open=false"])
+@SpringBootTest(properties = ["keepclone.account.registration.open=false"])
 @AutoConfigureMockMvc
 @Import(PostgresTest::class)
 class ClosedRegistrationApiTest(

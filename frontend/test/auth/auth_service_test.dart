@@ -84,7 +84,7 @@ class _FakeServer {
     paths.add(request.url.path);
 
     return switch ((request.method, request.url.path)) {
-      (_, '/server-info') => _json({
+      (_, '/server/info') => _json({
         'service': 'keepclone',
         'registration_open': true,
       }, 200),

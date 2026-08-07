@@ -21,7 +21,7 @@ import java.time.Instant
  */
 @Service
 class DeviceCursorReconciler(
-    private val cursors: SyncCursorStore,
+    private val deviceCursors: DeviceCursorsRepository,
     private val devices: DeviceDirectory,
     private val properties: SyncProperties,
 ) {
@@ -42,18 +42,19 @@ class DeviceCursorReconciler(
     fun seedMissingCursors(): Int {
         val startedAt = Instant.now()
         val batchSize = properties.maintenanceBatchSize
-        var since = cursors.devicesSweptThrough().minus(properties.seedWindowOverlap)
+        var since = deviceCursors.devicesSweptThrough()
+            .minus(properties.seedWindowOverlap)
         var seeded = 0
 
         while (true) {
             val page = devices.enrolledSince(since, batchSize)
-            page.forEach { seeded += cursors.seed(it.deviceRowId, it.accountId) }
+            page.forEach { seeded += deviceCursors.seed(it.deviceRowId, it.accountId) }
 
             if (page.size < batchSize) {
                 // The watermark is where the pass *started*, not where it
                 // finished, so an enrolment that landed while it ran is
                 // caught next time rather than stepped over.
-                cursors.recordDevicesSweptThrough(startedAt)
+                deviceCursors.recordDevicesSweptThrough(startedAt)
                 return seeded
             }
 
@@ -83,13 +84,13 @@ class DeviceCursorReconciler(
      */
     fun forgetRevokedDevices(): Int {
         val batchSize = properties.maintenanceBatchSize
-        var after = cursors.deviceIdsAfter(null, batchSize)
+        var after = deviceCursors.deviceIdsAfter(null, batchSize)
         var forgotten = 0
 
         while (after.isNotEmpty()) {
             val alive = devices.existing(after)
-            forgotten += cursors.forget(after.filterNot { it in alive })
-            after = cursors.deviceIdsAfter(after.last(), batchSize)
+            forgotten += deviceCursors.forget(after.filterNot { it in alive })
+            after = deviceCursors.deviceIdsAfter(after.last(), batchSize)
         }
         return forgotten
     }

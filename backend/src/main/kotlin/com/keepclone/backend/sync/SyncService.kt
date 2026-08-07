@@ -24,8 +24,8 @@ import java.util.UUID
  */
 @Service
 class SyncService(
-    private val changeLog: ChangeLogStore,
-    private val cursors: SyncCursorStore,
+    private val snapshots: SnapshotsRepository,
+    private val deviceCursors: DeviceCursorsRepository,
     private val syncProperties: SyncProperties,
 ) {
 
@@ -39,26 +39,26 @@ class SyncService(
      */
     @Transactional
     fun push(caller: AuthenticatedDevice, request: PushRequest): PushResponse {
-        changeLog.lockAccount(caller.accountId)
+        snapshots.lockAccount(caller.accountId)
 
         val seqByClientChangeId = mutableMapOf<UUID, Long>()
         val allocated = mutableListOf<Long>()
 
         for (snapshot in request.snapshots) {
-            val existing = changeLog.findSeq(caller.accountId, snapshot.clientChangeId)
+            val existing = snapshots.findSeq(caller.accountId, snapshot.clientChangeId)
             if (existing != null) {
                 seqByClientChangeId[snapshot.clientChangeId] = existing
                 continue
             }
 
-            val seq = changeLog.nextSeq(caller.accountId)
-            val stored = changeLog.appendSnapshot(
+            val seq = snapshots.nextSeq(caller.accountId)
+            val stored = snapshots.appendSnapshot(
                 accountId = caller.accountId,
                 seq = seq,
                 recordId = snapshot.recordId,
                 contentJson = snapshot.contentJson,
                 clientChangeId = snapshot.clientChangeId,
-            ) ?: changeLog.findSeq(caller.accountId, snapshot.clientChangeId)
+            ) ?: snapshots.findSeq(caller.accountId, snapshot.clientChangeId)
 
             if (stored != null) {
                 seqByClientChangeId[snapshot.clientChangeId] = stored
@@ -100,8 +100,8 @@ class SyncService(
         // means every row up to M is already visible to the query below.
         // Taking that lock here would serialise pull against every write for
         // a guarantee this ordering already provides.
-        val highWaterMark = changeLog.maxSeq(caller.accountId)
-        val rows = changeLog.snapshotsAfter(caller.accountId, cursor, pageSize)
+        val highWaterMark = snapshots.maxSeq(caller.accountId)
+        val rows = snapshots.after(caller.accountId, cursor, pageSize)
 
         // A full page means more may be waiting, so stop at the last row
         // read. A partial page means the log is drained, so skip to the
@@ -117,7 +117,11 @@ class SyncService(
         // Written even when the page came back empty, and even when the
         // cursor did not move: a device's first pull is what creates its row,
         // and until that row exists nothing holds tombstones back for it.
-        cursors.recordPullPosition(caller.deviceRowId, caller.accountId, nextCursor)
+        deviceCursors.recordPullPosition(
+            caller.deviceRowId,
+            caller.accountId,
+            nextCursor,
+        )
 
         return PullResponse(
             snapshots = rows.map {
@@ -143,14 +147,14 @@ class SyncService(
      */
     @Transactional
     fun purgeRecord(caller: AuthenticatedDevice, recordId: String): PurgeResponse {
-        changeLog.lockAccount(caller.accountId)
+        snapshots.lockAccount(caller.accountId)
 
-        val removed = changeLog.deleteRecordVersions(caller.accountId, recordId)
+        val removed = snapshots.deleteRecordVersions(caller.accountId, recordId)
         if (removed == 0) return PurgeResponse(purgedCount = 0)
 
-        changeLog.replaceTombstone(
+        snapshots.replaceTombstone(
             accountId = caller.accountId,
-            seq = changeLog.nextSeq(caller.accountId),
+            seq = snapshots.nextSeq(caller.accountId),
             recordId = recordId,
         )
         return PurgeResponse(purgedCount = removed)
@@ -169,7 +173,7 @@ class SyncService(
         caller: AuthenticatedDevice,
         request: FetchRecordsRequest,
     ): PullResponse {
-        val rows = changeLog.latestByRecordIds(caller.accountId, request.recordIds)
+        val rows = snapshots.latestByRecordIds(caller.accountId, request.recordIds)
         return PullResponse(
             snapshots = rows.map {
                 RemoteSnapshotDto(
@@ -195,9 +199,9 @@ class SyncService(
         caller: AuthenticatedDevice,
         request: PurgeSnapshotsRequest,
     ): PurgeResponse {
-        changeLog.lockAccount(caller.accountId)
+        snapshots.lockAccount(caller.accountId)
         return PurgeResponse(
-            purgedCount = changeLog.purgeSnapshots(caller.accountId, request.seqs),
+            purgedCount = snapshots.purge(caller.accountId, request.seqs),
         )
     }
 
@@ -211,8 +215,8 @@ class SyncService(
      */
     @Transactional
     fun collectTombstones(accountId: UUID): Int {
-        changeLog.lockAccount(accountId)
-        val lowest = cursors.lowestCursor(accountId) ?: return 0
-        return changeLog.purgeDeliveredTombstones(accountId, lowest)
+        snapshots.lockAccount(accountId)
+        val lowest = deviceCursors.lowestCursor(accountId) ?: return 0
+        return snapshots.purgeDeliveredTombstones(accountId, lowest)
     }
 }

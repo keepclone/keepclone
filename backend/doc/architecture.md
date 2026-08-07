@@ -31,10 +31,10 @@ keeping them there is what makes everything else hang together.
 ```
 com.keepclone.backend
   config/     security chain, error mapping — composition, no wire contract
-  server/     GET /server-info, aggregating what each slice publishes
+  server/     GET /server/info, aggregating what each slice publishes
   account/    the account and its opaque documents; registration
   auth/       credentials in both forms, and the act of proving one
-  sync/       push, pull, purge, the change log, and its own device cursors
+  sync/       push, pull, purge, the snapshot log, and its own device cursors
 ```
 
 Cut on one axis — the capability — and each slice holds the tables that
@@ -62,27 +62,30 @@ class, and the arrow points one way:
 `auth/` imports no other slice, and nothing points into `sync/`.
 
 Inside a slice it is small and layered on purpose: controller → service →
-store, no hexagonal ceremony for an application whose domain logic is "append
-a row, read a range".
+repository, no hexagonal ceremony for an application whose domain logic is
+"append a row, read a range". A repository is named after the rows it holds
+and a table after the slice that owns them, so the two meet in the middle:
+`SnapshotsRepository` is the only way to `sync_snapshots`, and
+`DeviceCursorsRepository` the only way to `sync_device_cursors`.
 
 **Two persistence styles, deliberately.** Accounts, keys and devices are
 mutable entities with identity, so they use Spring Data JPA. Sync's two tables
 are read by keyset scan and written with `insert … on conflict do nothing
 returning` and `greatest(…)` upserts, which JPA cannot express — so
-`ChangeLogStore` and `SyncCursorStore` use `JdbcClient` and plain SQL. Each is
-used where it is actually the better tool; do not "unify" them.
+`SnapshotsRepository` and `DeviceCursorsRepository` use `JdbcClient` and plain
+SQL. Each is used where it is actually the better tool; do not "unify" them.
 
 ## Persistence
 
-| Table | Owner | Purpose |
-|---|---|---|
-| `accounts` | `account/` | a random id and the per-account `seq` counter; no personal data at all |
+| Table                  | Owner | Purpose |
+|------------------------|---|---|
+| `accounts`             | `account/` | a random id and the per-account `seq` counter; no personal data at all |
 | `account_key_material` | `account/` | the account's wrapped keyring, one opaque document per account |
-| `account_keys` | `auth/` | hashed API keys, one-to-many per account |
-| `devices` | `auth/` | one row per installation; hashed bearer token, last seen, which key enrolled it — deliberately no name, and no sync state |
-| `snapshots` | `sync/` | the append-only log: one row per record version |
-| `sync_device_cursors` | `sync/` | how far each device has pulled |
-| `sync_maintenance` | `sync/` | one row: where the daily pass last looked for new devices |
+| `account_keys`         | `auth/` | hashed API keys, one-to-many per account |
+| `auth_devices`         | `auth/` | one row per installation; hashed bearer token, last seen, which key enrolled it — deliberately no name, and no sync state |
+| `sync_snapshots`       | `sync/` | the append-only log: one row per record version |
+| `sync_device_cursors`  | `sync/` | how far each device has pulled |
+| `sync_maintenance`     | `sync/` | one row: where the daily pass last looked for new devices |
 
 Migrations are immutable and a change is a new `V<n>__<name>.sql`.
 
@@ -205,14 +208,14 @@ the whole refresh-token apparatus never has to be built. This mirrors how
 Immich handles the same problem.
 
 **`last_seen_at` is written when a request authenticates**, not when it
-syncs, throttled by `keepclone.device.last-seen-refresh-interval` because the
+syncs, throttled by `keepclone.auth.device.last-seen-refresh-interval` because the
 client polls every five seconds and nothing reads liveness at that
 resolution. So it means "this device called the server", which is what the
 inactivity sign-out should be measuring.
 
 **Signing out is not purely a security action.** A device that never reports
 back would pin every tombstone on its account forever, so `auth/` signs out
-anything silent past `keepclone.device.inactive-after` (90 days) on its own
+anything silent past `keepclone.auth.device.inactive-after` (90 days) on its own
 daily schedule, half an hour before sync's pass. The two used to run inline,
 in that order, and no longer have to: sync notices the device is gone on
 whichever pass comes next, and a late sign-out costs one more pass.
@@ -220,13 +223,13 @@ whichever pass comes next, and a late sign-out costs one more pass.
 Registration is open **by default**, because the deployment target is a
 private network where reachability is the real gate
 ([ADR-0004](../../doc/adr/0004-registration-is-open.md)). Set
-`keepclone.registration.open: false` for anything publicly reachable and hand
-out keys yourself; the unauthenticated `GET /server-info` tells the client
+`keepclone.account.registration.open: false` for anything publicly reachable and hand
+out keys yourself; the unauthenticated `GET /server/info` tells the client
 which mode it is talking to, which it needs anyway to confirm an address
 before anyone pastes a secret into it.
 
 **Device names are not stored here.** A name like "work laptop" is personal
-data, so it lives in the account's encrypted `devices` record and the devices
+data, so it lives in the account's encrypted `auch_devices` record and the devices
 list is assembled client-side: the server supplies identity, last-seen and
 which row is the caller, the record supplies names.
 
@@ -237,7 +240,7 @@ bridges them via one property in `application.yml`).
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /server-info` | identify the server, and whether it creates accounts |
+| `GET /server/info` | identify the server, and whether it creates accounts |
 | `POST /accounts` | create an account, returning its first API key |
 | `POST /auth/enrol` | trade an API key for this device's token |
 | `GET /auth/devices` | the account's devices, without their names |
@@ -362,4 +365,4 @@ itself when no backend is reachable.
 - **pgjdbc will not hand you an `Instant` for a `timestamptz`.** Hibernate
   maps one fine, so entity fields hide this; raw `JdbcClient` code does not.
   Read the column as an `OffsetDateTime` and convert, and bind parameters the
-  same way round (`SyncCursorStore`).
+  same way round (`DeviceCursorsRepository`).

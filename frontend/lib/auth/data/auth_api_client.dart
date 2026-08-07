@@ -10,9 +10,9 @@ class AuthApiClient {
   /// Confirms this address is a keepclone server, and how it treats strangers.
   ///
   /// Throws [ApiException] if the server cannot be reached or answers with
-  /// something that is not a keepclone server-info document.
+  /// something that is not a keepclone server/info document.
   Future<ServerInfoDto> serverInfo() async =>
-      ServerInfoDto.fromJson(await _api.getJson('/server-info'));
+      ServerInfoDto.fromJson(await _api.getJson('/server/info'));
 
   /// Creates an account, returning its first API key.
   ///

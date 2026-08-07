@@ -4,7 +4,8 @@
 - **Decided:** 2026-08-01
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 
-The change-log row is:
+The change-log `sync_snapshots` is owned by `sync` domain
+([ADR-0025](0025-backend-slices-own-their-tables.md)) and a row is:
 
 ```sql
 seq, account_id, record_id, content_json, deleted, client_change_id

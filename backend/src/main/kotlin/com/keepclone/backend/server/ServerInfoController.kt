@@ -21,6 +21,6 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 class ServerInfoController(private val registration: RegistrationPolicy) {
 
-    @GetMapping("/server-info")
+    @GetMapping("/server/info")
     fun serverInfo() = ServerInfoResponse(registrationOpen = registration.isOpen())
 }

@@ -43,7 +43,7 @@ enough to launch Gradle — do not add a system JDK requirement.
 - **The account comes from the authenticated principal, never from a
   request body.** Take it from `AuthenticatedDevice`. Every query filters by
   `account_id`. Isolation must not be a filter someone can forget.
-- **The change log is append-only, with one exception.** Never update a row,
+- **The snapshot log is append-only, with one exception.** Never update a row,
   and never delete *part* of a note's history as a side effect of ordinary
   work. Deleting rows is legitimate only through the two explicit purge
   endpoints, which are atomic server-side (ADR-0013, ADR-0016).
@@ -65,8 +65,12 @@ enough to launch Gradle — do not add a system JDK requirement.
 ## Conventions
 
 - **Package by capability** (`config/`, `server/`, `account/`, `auth/`,
-  `sync/`), controller -> service -> store. No extra abstraction layers:
+  `sync/`), controller -> service -> repository. No extra abstraction layers:
   this application appends rows and reads ranges.
+- **A repository is named after the rows it holds**, and the table after the
+  slice that owns them: `sync_snapshots` is reached through
+  `SnapshotsRepository`, `sync_device_cursors` through
+  `DeviceCursorsRepository`.
 - **A slice owns its tables and is reached by a named call** (ADR-0025).
   Never read or write another slice's table — not through its entity, not
   through its repository, and not through a foreign key that does it
@@ -82,10 +86,10 @@ enough to launch Gradle — do not add a system JDK requirement.
   it. Migrations are immutable once merged — add `V<n>__<name>.sql`, never
   edit an applied one.
 - **JPA for entities with mutable identity** (accounts, keys, devices).
-  **`JdbcClient` and plain SQL for the change log and sync's cursors**, which
-  need `insert ... on conflict do nothing returning`, `greatest(...)` upserts
-  and keyset scans that JPA cannot express. Do not "unify" these; each is
-  used where it fits.
+  **`JdbcClient` and plain SQL for `sync_snapshots` and
+  `sync_device_cursors`**, which need `insert ... on conflict do nothing
+  returning`, `greatest(...)` upserts and keyset scans that JPA cannot
+  express. Do not "unify" these; each is used where it fits.
 - **DTOs are Kotlin data classes with camelCase properties.** The wire
   format is snake_case, handled globally by
   `spring.jackson.property-naming-strategy` — do not annotate per field.

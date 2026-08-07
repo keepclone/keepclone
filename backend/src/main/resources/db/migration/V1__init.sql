@@ -34,7 +34,7 @@ create table accounts (
 -- The credential that enrols a device, never the one that authenticates a
 -- request. A key is 256 random bits; only its SHA-256 is stored, so a dump
 -- cannot be replayed. Full entropy in means no slow KDF is worth its cost --
--- the same reasoning devices.token_hash rests on.
+-- the same reasoning auth_devices.token_hash rests on.
 --
 -- One-to-many from the start. There is one row in practice today, but a
 -- signed-in device minting a short-lived key for a new one is the enrolment
@@ -60,7 +60,7 @@ create index idx_account_keys_account on account_keys (account_id);
 -- would ride along on the hottest write path in the system
 -- (doc/adr/0020-key-management.md).
 --
--- material_json is as opaque as snapshots.content_json -- never parsed,
+-- material_json is as opaque as sync_snapshots.content_json -- never parsed,
 -- validated, indexed or logged. The server neither generates nor understands
 -- key material; a client uploads it and the server hands it back. It carries
 -- the KDF salt and cost in the clear, which is necessary and harmless: a
@@ -76,7 +76,7 @@ create table account_key_material (
 
 -- One row per installation. There is deliberately no name here: a device's
 -- human-readable name is personal data ("work laptop" names an employer), so
--- it lives in a `devices` record where it is encrypted and synced like
+-- it lives in an `auth_devices` record where it is encrypted and synced like
 -- everything else (doc/adr/0018-records-on-the-wire.md), keyed by device_id.
 --
 -- No sync state either. How far a device has pulled is sync's business and
@@ -84,7 +84,7 @@ create table account_key_material (
 -- (doc/adr/0025-backend-slices-own-their-tables.md). What is left here is
 -- what auth needs to recognise a caller and decide whether to keep letting
 -- it in.
-create table devices (
+create table auth_devices (
     id              uuid primary key    default gen_random_uuid(),
     account_id      uuid        not null references accounts (id) on delete cascade,
     device_id       varchar(64) not null,
@@ -100,15 +100,16 @@ create table devices (
     -- that doubles as the one thing stopping a phone in a drawer pinning
     -- every tombstone on its account forever.
     last_seen_at    timestamptz not null default now(),
-    constraint uq_devices_account_device unique (account_id, device_id)
+    constraint uq_auth_devices_account_device unique (account_id, device_id)
 );
 
 -- Lets sync ask auth for devices enrolled since it last looked, instead of
 -- enumerating the table. Without it that question is a sequential scan of
 -- every device on the server.
-create index idx_devices_created_at on devices (created_at);
+create index idx_auth_devices_created_at on auth_devices (created_at);
 
--- The change log: one row per record version.
+-- The snapshot log: one row per record version, sync's own table
+-- (doc/adr/0025-backend-slices-own-their-tables.md).
 --
 -- A *record* is whatever a client puts in it -- a note carrying its metadata
 -- and document content, the account's whole label set, its settings. The
@@ -121,7 +122,7 @@ create index idx_devices_created_at on devices (created_at);
 -- needs no device qualifier. No timestamp -- ordering comes from seq, and a
 -- per-write time is a precise activity timeline that buys the design
 -- nothing. No kind discriminator -- that is the whole point.
-create table snapshots (
+create table sync_snapshots (
     seq              bigint      not null,
     account_id       uuid        not null references accounts (id) on delete cascade,
     record_id        varchar(64) not null,
@@ -132,21 +133,23 @@ create table snapshots (
     -- be replayed verbatim without duplicating rows or consuming a sequence.
     client_change_id uuid        not null,
     primary key (account_id, seq),
-    constraint uq_snapshots_idempotency unique (account_id, client_change_id),
+    constraint uq_sync_snapshots_idempotency unique (account_id, client_change_id),
     -- A tombstone carries no content, and content never sits on a deleted row.
-    constraint ck_snapshots_tombstone_is_empty
+    constraint ck_sync_snapshots_tombstone_is_empty
         check (deleted = (content_json is null))
 );
 
 -- Covers the keyset scan in pull, the group-by used to find each record's
 -- head, and fetch-by-id at bootstrap.
-create index idx_snapshots_account_record on snapshots (account_id, record_id, seq);
+create index idx_sync_snapshots_account_record
+    on sync_snapshots (account_id, record_id, seq);
 
 -- Narrows "which accounts could possibly have a tombstone to collect" from a
 -- scan of the whole log to a scan of the tombstones, which are a tiny and
 -- self-limiting fraction of it. That question is how the maintenance pass
 -- finds its work, which is why it never needs to enumerate accounts.
-create index idx_snapshots_tombstone_accounts on snapshots (account_id) where deleted;
+create index idx_sync_snapshots_tombstone_accounts
+    on sync_snapshots (account_id) where deleted;
 
 -- How far each device has pulled: sync's own record, in sync's own table
 -- (doc/adr/0025-backend-slices-own-their-tables.md). A row appears on a
@@ -158,9 +161,9 @@ create index idx_snapshots_tombstone_accounts on snapshots (account_id) where de
 -- integrity, and an "on delete cascade" here would put sync's behaviour in a
 -- migration that auth's code has no reason to look at. Sync reconciles
 -- instead: its daily pass asks auth which of the ids it holds still exist,
--- and drops the rest. account_id does cascade, matching snapshots -- that is
--- this slice's own convention for its own tables, and nothing relies on it
--- for a revoked device.
+-- and drops the rest. account_id does cascade, matching sync_snapshots --
+-- that is this slice's own convention for its own tables, and nothing relies
+-- on it for a revoked device.
 create table sync_device_cursors (
     device_id       uuid primary key,
     account_id      uuid   not null references accounts (id) on delete cascade,

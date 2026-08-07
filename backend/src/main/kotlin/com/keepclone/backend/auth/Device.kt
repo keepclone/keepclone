@@ -10,9 +10,7 @@ import java.util.UUID
 /**
  * One client installation, registered when it enrols.
  *
- * The sync contract carries no device identifier at all -- not in request
- * bodies and not on a change-log row. A device is identified purely by the
- * token it authenticates with.
+ * A device is identified purely by the token it authenticates with.
  *
  * There is no name here. A device's human-readable name is personal data, so
  * it lives in the account's `devices` record, encrypted and synced like
@@ -22,14 +20,14 @@ import java.util.UUID
  * [tokenHash] holds a SHA-256 of the bearer token, never the token itself: a
  * database dump alone cannot be replayed as a login.
  *
- * This row holds no sync state. How far a device has pulled is sync's
- * business and lives in sync's own table
+ * This row holds no sync state. How far a device has pulled is `sync`'s
+ * business and lives in `sync`'s own table
  * (`doc/adr/0025-backend-slices-own-their-tables.md`) -- but [lastSeenAt] is
  * still load-bearing for it, indirectly: a device left inactive long enough is
  * signed out from here, and that is what stops it pinning tombstones forever.
  */
 @Entity
-@Table(name = "devices")
+@Table(name = "auth_devices")
 class Device(
     @Id
     var id: UUID = UUID.randomUUID(),

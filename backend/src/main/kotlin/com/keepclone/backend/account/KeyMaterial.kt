@@ -16,7 +16,7 @@ import java.util.UUID
  * passphrase or recovery code (`doc/encryption.md`).
  *
  * [materialJson] is opaque in exactly the sense
- * [com.keepclone.backend.sync.SnapshotRow.contentJson] is: never parsed,
+ * [com.keepclone.backend.sync.Snapshot.contentJson] is: never parsed,
  * validated, indexed or logged. The server does not generate key material,
  * cannot read it, and must not grow an opinion about its shape -- the format
  * is versioned inside the document so clients can change it without a

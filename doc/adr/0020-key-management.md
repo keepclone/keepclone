@@ -146,7 +146,7 @@ so rather than implying parity.
 
 `account_key_material` is one-to-one with the account, keyed by `account_id`.
 The argument is access pattern, not normalisation: `Account` carries `lastSeq`,
-which `ChangeLogStore.nextSeq` reads and writes under an advisory lock on
+which `SnapshotsRepository.nextSeq` reads and writes under an advisory lock on
 **every push**, and Hibernate loads eager columns — so a wrapped keyring on
 that row would ride along on the hottest write path in the system. A separate
 entity keeps the hot row narrow, and gives exactly one auditable place that

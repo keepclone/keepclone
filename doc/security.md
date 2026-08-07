@@ -136,7 +136,7 @@ What remains is an opaque identifier meaning "something was here".
 
 **Registration is open by default** ([ADR-0004](adr/0004-registration-is-open.md)).
 Anyone who can reach the API can create an account unless the operator sets
-`registration.open` to false. The deployment target is a private network where
+`account.registration.open` to false. The deployment target is a private network where
 reachability is the gate; a public deployment should close it.
 
 ## Authentication
