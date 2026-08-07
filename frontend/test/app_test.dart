@@ -53,70 +53,103 @@ class _LoadedKeyringStore implements KeyringStore {
 }
 
 void main() {
+  late AppDatabase database;
+  late SnapshotQueue snapshotQueue;
+  late NoteRepository noteRepository;
+
+  /// The whole app over an in-memory database, signed in, mirroring the
+  /// wiring in `main.dart`.
+  ///
+  /// Pass [reusing] to launch a second time over the rows the first launch
+  /// left behind, which is what a restart looks like from the database's
+  /// side.
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    Duration debounce = const Duration(milliseconds: 20),
+    AppDatabase? reusing,
+  }) async {
+    database = reusing ?? AppDatabase(NativeDatabase.memory());
+    snapshotQueue = SnapshotQueue(database, debounce: debounce);
+    noteRepository = NoteRepository(database, snapshotQueue);
+    final settingsRepository = SettingsRepository(
+      database,
+      snapshotQueue,
+      recordIds: testRecordIds,
+    );
+    final labelRepository = LabelRepository(
+      database,
+      snapshotQueue,
+      settingsRepository,
+    );
+    final deviceNameRepository = DeviceNameRepository(
+      database,
+      snapshotQueue,
+      settingsRepository,
+    );
+    final authService = AuthService(
+      sessionStore: _SignedInSessionStore(
+        Session(
+          serverUrl: Uri.parse('http://10.0.2.2:8080'),
+          token: 't',
+          accountId: 'acc-1',
+        ),
+      ),
+      keyringStore: _LoadedKeyringStore(),
+      keyringVault: KeyringVault(Aead1CryptoSuite()),
+      localAccountData: DatabaseLocalAccountData(database),
+      deviceId: 'device-1',
+    );
+    await authService.restore();
+    addTearDown(authService.dispose);
+
+    await tester.pumpWidget(
+      App(
+        cryptoSuite: Aead1CryptoSuite(),
+        noteRepository: noteRepository,
+        labelRepository: labelRepository,
+        documentRepository: DocumentRepository(database, snapshotQueue),
+        syncRepository: SyncRepository(
+          database,
+          deviceId: 'device-1',
+          labelRepository: labelRepository,
+          settingsRepository: settingsRepository,
+          deviceNameRepository: deviceNameRepository,
+        ),
+        settingsRepository: settingsRepository,
+        deviceNameRepository: deviceNameRepository,
+        snapshotQueue: snapshotQueue,
+        authService: authService,
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// The process ending: the widget tree goes and the queue's in-memory
+  /// buffer with it, while the database survives.
+  Future<void> unmountApp(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(Duration.zero);
+    snapshotQueue.dispose();
+  }
+
+  Future<void> tearDownApp(WidgetTester tester) async {
+    await unmountApp(tester);
+    await database.close();
+  }
+
+  /// Drains work the app started and nobody awaits -- the startup recovery
+  /// runs from a post-frame callback, precisely so that no frame waits on
+  /// it, which leaves the test with nothing to await either.
+  Future<void> settleBackgroundWork(WidgetTester tester) async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 1));
+    }
+  }
+
   testWidgets(
     'opening a note from the FAB finds the repositories the editor needs',
     (tester) async {
-      final database = AppDatabase(NativeDatabase.memory());
-      final snapshotQueue = SnapshotQueue(
-        database,
-        debounce: const Duration(milliseconds: 20),
-      );
-      final settingsRepository = SettingsRepository(
-        database,
-        snapshotQueue,
-        recordIds: testRecordIds,
-      );
-      final noteRepository = NoteRepository(database, snapshotQueue);
-      final labelRepository = LabelRepository(
-        database,
-        snapshotQueue,
-        settingsRepository,
-      );
-      final documentRepository = DocumentRepository(database, snapshotQueue);
-      final syncRepository = SyncRepository(
-        database,
-        deviceId: 'device-1',
-        labelRepository: labelRepository,
-        settingsRepository: settingsRepository,
-        deviceNameRepository: DeviceNameRepository(
-          database,
-          snapshotQueue,
-          settingsRepository,
-        ),
-      );
-      final authService = AuthService(
-        sessionStore: _SignedInSessionStore(
-          Session(
-            serverUrl: Uri.parse('http://10.0.2.2:8080'),
-            token: 't',
-            accountId: 'acc-1',
-          ),
-        ),
-        keyringStore: _LoadedKeyringStore(),
-        keyringVault: KeyringVault(Aead1CryptoSuite()),
-        localAccountData: DatabaseLocalAccountData(database),
-        deviceId: 'device-1',
-      );
-      await authService.restore();
-      addTearDown(authService.dispose);
-
-      await tester.pumpWidget(
-        App(
-          cryptoSuite: Aead1CryptoSuite(),
-          noteRepository: noteRepository,
-          labelRepository: labelRepository,
-          documentRepository: documentRepository,
-          syncRepository: syncRepository,
-          settingsRepository: settingsRepository,
-          deviceNameRepository: DeviceNameRepository(
-            database,
-            snapshotQueue,
-            settingsRepository,
-          ),
-          authService: authService,
-        ),
-      );
-      await tester.pumpAndSettle();
+      await pumpApp(tester);
 
       await tester.tap(find.byIcon(Icons.add));
       await tester.pumpAndSettle();
@@ -124,9 +157,55 @@ void main() {
       expect(tester.takeException(), isNull);
       check(find.widgetWithText(TextField, 'Title').evaluate()).isNotEmpty();
 
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(Duration.zero);
-      await database.close();
+      await tearDownApp(tester);
     },
   );
+
+  testWidgets('leaving the foreground queues what is still buffered', (
+    tester,
+  ) async {
+    // A debounce far longer than the test, so the queue row can only be the
+    // work of the lifecycle transition and not of a timer that fired anyway.
+    await pumpApp(tester, debounce: const Duration(minutes: 5));
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+    check(await database.select(database.recordSnapshots).get()).isEmpty();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pumpAndSettle();
+
+    check(await database.select(database.recordSnapshots).get()).isNotEmpty();
+
+    await tearDownApp(tester);
+  });
+
+  testWidgets('a snapshot the last process never took is resumed', (
+    tester,
+  ) async {
+    // Through the repository rather than the FAB: opening the editor and
+    // closing it flushes on its own, which would leave nothing to resume
+    // and a test that passed without the thing it is about.
+    await pumpApp(tester, debounce: const Duration(minutes: 5));
+    await noteRepository.createNote();
+    await tester.pumpAndSettle();
+    await unmountApp(tester);
+    check(
+      await database.select(database.scheduledSnapshots).get(),
+    ).length.equals(1);
+    check(await database.select(database.recordSnapshots).get()).isEmpty();
+
+    // The next launch, over the rows the last one left. Nothing here calls
+    // `resumeScheduled`: the app does it itself, after its first frame.
+    await pumpApp(
+      tester,
+      debounce: const Duration(minutes: 5),
+      reusing: database,
+    );
+    await settleBackgroundWork(tester);
+
+    check(await database.select(database.recordSnapshots).get()).isNotEmpty();
+
+    await tearDownApp(tester);
+  });
 }

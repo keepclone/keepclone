@@ -94,3 +94,71 @@ deletes a record's only remaining content" structurally impossible.
   This does not change the cadence. Five seconds of quiet, plus a commit on
   close, plus now a flush on the app leaving: three triggers for one rule,
   which is that no edit stays only in memory.
+
+- **2026-08-07** — Three triggers were not enough, because a process can end
+  without any of them firing.
+
+  A backgrounded app is killed whenever the system wants the memory, and it
+  is told nothing when that happens. Every trigger above is a chance to
+  write the snapshot down, and a kill is precisely the case where no chance
+  arrives: the debounce window is exactly where a note written seconds
+  before the process ends lives, and the edit was correct on the device and
+  unknown to the server.
+
+  The fix is not a fourth trigger. **The schedule is written down, not just
+  the snapshot.** When a record is scheduled it gets a row in
+  `scheduled_snapshots` — the record's id and its kind, no content — which
+  is deleted in the same transaction that writes its queue row. Whatever
+  survives in that table is what the last process owed and never delivered,
+  so the next launch takes those snapshots and only those.
+
+  What this buys, against the obvious alternative of comparing each note's
+  `updatedAt` to the last version taken of it:
+
+  - It **names** the lost records rather than inferring them, so a note that
+    arrived from a pull is not mistaken for a local edit and pushed straight
+    back at the sibling that sent it.
+  - It covers **every kind**, not only notes: the kind is known when the
+    schedule is made, and labels, settings and device names have no single
+    timestamp to compare anyway.
+  - The queue is an **outbox** ([ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)),
+    so a delivered row is gone. There is nothing to compare a note against
+    once its snapshot has been pushed, which is the steady state of an
+    online device.
+
+  This is what makes ADR-0021's "a killed process loses the delivery
+  attempt, never the edit" true rather than aspirational — down to the
+  moment of the edit itself. **A schedule is written in the transaction
+  that materialized the change it describes.** A repository committing its
+  own rows and its schedule separately can be killed between the two, and
+  the version it wrote would then wait for the next edit to that record to
+  be noticed at all; so every `SnapshotQueue.schedule*` writes a row and is
+  awaited, inside the caller's `transaction` block. Drift resolves a
+  statement through the current zone, which is what makes the price a
+  wrapper in the five repositories and nothing more — the queue does not
+  have to be handed anything for its write to join.
+
+  That same zone mechanism is a trap in the other direction, recorded
+  because it cost real time to find: a debounce timer armed inside the
+  caller's transaction fires its flush *into* that transaction, minutes
+  after it committed, and drift rejects it. The queue creates its timers in
+  the zone it was built in for that reason.
+
+  **Which trigger fires is a platform matter; the rule is not.**
+  `AppLifecycleState.paused` is only ever entered on iOS and Android, and
+  `detached` only there and on the web, so the flush listens on `hidden` —
+  the one state every platform reaches, and which Flutter synthesizes on the
+  way to the others precisely so a cross-platform handler can be written
+  once. A desktop window closing goes through none of them and is caught by
+  the exit request instead, which is also the only one of these the app can
+  finish writing for rather than merely start.
+
+  That variance is affordable because the flush is the **optimization** and
+  the stored schedule is the **guarantee**. Where a platform says nothing —
+  a killed process anywhere, a closing browser tab — the next launch is what
+  makes the edit whole, and no trigger has to be trusted for correctness.
+
+  The recovery is deliberately not on the startup path. Nothing on screen
+  reads a queue row, so it runs after the first frame: how fast the app
+  opens is what a user notices, and an edit reaching the server a few
+  hundred milliseconds later is not.

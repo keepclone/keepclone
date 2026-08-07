@@ -209,12 +209,19 @@ class LabelRepository {
   /// Writes one entry and queues the label set for sync.
   ///
   /// Every mutation goes through here so that "materialize, then queue" is
-  /// one step rather than a pairing each caller has to remember.
-  Future<void> _write(LabelEntry entry) async {
-    await _db
-        .into(_db.labels)
-        .insert(labelRowOf(entry), mode: InsertMode.insertOrReplace);
-    _snapshots.scheduleLabels(await _settings.labelsRecordId());
+  /// one step rather than a pairing each caller has to remember -- and one
+  /// transaction, so that a process ending between the two cannot leave a
+  /// label nothing will ever push
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`). Minting the record
+  /// id joins that transaction too, so an account never ends up with a label
+  /// pointing at a record id no device kept.
+  Future<void> _write(LabelEntry entry) {
+    return _db.transaction(() async {
+      await _db
+          .into(_db.labels)
+          .insert(labelRowOf(entry), mode: InsertMode.insertOrReplace);
+      await _snapshots.scheduleLabels(await _settings.labelsRecordId());
+    });
   }
 
   /// Removes [labelIds] from every note carrying any of them, queueing each
@@ -223,22 +230,24 @@ class LabelRepository {
   /// The affected notes are asked for rather than searched for: `note_labels`
   /// is indexed by label, so this costs what it changes instead of a pass
   /// over every note in the account.
-  Future<void> _stripFromNotes(Set<String> labelIds) async {
-    final affected = await (_db.select(
-      _db.noteLabels,
-    )..where((t) => t.labelId.isIn(labelIds))).get();
-    if (affected.isEmpty) return;
+  Future<void> _stripFromNotes(Set<String> labelIds) {
+    return _db.transaction(() async {
+      final affected = await (_db.select(
+        _db.noteLabels,
+      )..where((t) => t.labelId.isIn(labelIds))).get();
+      if (affected.isEmpty) return;
 
-    await (_db.delete(
-      _db.noteLabels,
-    )..where((t) => t.labelId.isIn(labelIds))).go();
+      await (_db.delete(
+        _db.noteLabels,
+      )..where((t) => t.labelId.isIn(labelIds))).go();
 
-    for (final noteId in affected.map((row) => row.noteId).toSet()) {
-      await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
-        NotesCompanion(updatedAt: Value(DateTime.now())),
-      );
-      _snapshots.scheduleNote(noteId);
-    }
+      for (final noteId in affected.map((row) => row.noteId).toSet()) {
+        await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
+          NotesCompanion(updatedAt: Value(DateTime.now())),
+        );
+        await _snapshots.scheduleNote(noteId);
+      }
+    });
   }
 
   LabelIndex _indexOf(List<LabelRow> rows) =>

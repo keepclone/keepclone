@@ -75,7 +75,7 @@ void main() {
   test('rapid edits coalesce into one snapshot', () async {
     await givenNote(noteOne);
     for (var i = 0; i < 4; i++) {
-      queue.scheduleNote(noteOne);
+      await queue.scheduleNote(noteOne);
     }
     await Future<void>.delayed(debounce * 3);
 
@@ -86,7 +86,7 @@ void main() {
     // The two domains stay separate locally but travel as one payload, so
     // whichever side triggered the queue, both must be in what goes out.
     await givenNote(noteOne, title: 'Groceries', body: 'milk');
-    queue.scheduleNote(noteOne);
+    await queue.scheduleNote(noteOne);
     await queue.flush(noteOne);
 
     final snapshot = await queuedNote();
@@ -98,7 +98,7 @@ void main() {
     'the payload is assembled at flush time, not at schedule time',
     () async {
       await givenNote(noteOne, title: 'draft');
-      queue.scheduleNote(noteOne);
+      await queue.scheduleNote(noteOne);
       await givenNote(noteOne, title: 'final');
       await Future<void>.delayed(debounce * 3);
 
@@ -111,8 +111,8 @@ void main() {
   test('edits to different notes queue separately', () async {
     await givenNote(noteOne);
     await givenNote(noteTwo);
-    queue.scheduleNote(noteOne);
-    queue.scheduleNote(noteTwo);
+    await queue.scheduleNote(noteOne);
+    await queue.scheduleNote(noteTwo);
     await Future<void>.delayed(debounce * 3);
 
     check(
@@ -122,9 +122,9 @@ void main() {
 
   test('each snapshot gets its own client change id', () async {
     await givenNote(noteOne);
-    queue.scheduleNote(noteOne);
+    await queue.scheduleNote(noteOne);
     await queue.flush(noteOne);
-    queue.scheduleNote(noteOne);
+    await queue.scheduleNote(noteOne);
     await queue.flush(noteOne);
 
     // The server keys idempotency on this, so a repeat would silently drop
@@ -134,7 +134,7 @@ void main() {
   });
 
   test('a note deleted before the flush queues nothing', () async {
-    queue.scheduleNote(missingNote);
+    await queue.scheduleNote(missingNote);
     await Future<void>.delayed(debounce * 3);
 
     check(await queued()).isEmpty();
@@ -154,9 +154,9 @@ void main() {
     // Nothing on the wire says what a record holds, so the kind is carried
     // locally too: the push path needs it to know which predecessors go.
     await givenNote(noteOne);
-    queue.scheduleNote(noteOne);
+    await queue.scheduleNote(noteOne);
     await queue.flush(noteOne);
-    queue.scheduleLabels(labelsRecord);
+    await queue.scheduleLabels(labelsRecord);
     await queue.flush(labelsRecord);
 
     check(
@@ -166,10 +166,91 @@ void main() {
 
   test('dispose drops pending work without writing it', () async {
     await givenNote(noteOne);
-    queue.scheduleNote(noteOne);
+    await queue.scheduleNote(noteOne);
     queue.dispose();
     await Future<void>.delayed(debounce * 3);
 
     check(await queued()).isEmpty();
+  });
+
+  test('a schedule commits with the write that caused it, or not at '
+      'all', () async {
+    // A schedule is a promise to push something that was written. A write
+    // that rolled back was not, so the promise must go with it.
+    await givenNote(noteOne);
+
+    await check(
+      database.transaction(() async {
+        await queue.scheduleNote(noteOne);
+        throw StateError('the write this schedule belongs to failed');
+      }),
+    ).throws<StateError>();
+    queue.dispose();
+
+    check(await database.select(database.scheduledSnapshots).get()).isEmpty();
+  });
+
+  group('surviving a process that ends', () {
+    /// The next launch: a fresh queue over the same database, with the
+    /// previous one's in-memory buffer gone the way a killed process takes
+    /// it.
+    SnapshotQueue restart() {
+      queue.dispose();
+      return queue = SnapshotQueue(database, debounce: debounce);
+    }
+
+    test('an edit killed inside the debounce window is taken at the '
+        'next start', () async {
+      await givenNote(noteOne, title: 'written but never queued');
+      await queue.scheduleNote(noteOne);
+
+      await restart().resumeScheduled();
+
+      check((await queuedNote()).title).equals('written but never queued');
+    });
+
+    test('a snapshot already taken is not taken again', () async {
+      // Every version of a note is retained, so a launch that re-queued
+      // settled notes would fill the user's history with edits nobody made.
+      await givenNote(noteOne);
+      await queue.scheduleNote(noteOne);
+      await queue.flush(noteOne);
+
+      await restart().resumeScheduled();
+
+      check(await queued()).length.equals(1);
+    });
+
+    test('a record of any kind is recovered, not only a note', () async {
+      await queue.scheduleLabels(labelsRecord);
+
+      await restart().resumeScheduled();
+
+      check((await queued()).single.kind).equals(RecordKind.labels);
+    });
+
+    test('a note deleted before the next start is forgotten', () async {
+      // Nothing left to say, and nothing left to keep asking about.
+      await queue.scheduleNote(missingNote);
+
+      await restart().resumeScheduled();
+
+      check(await queued()).isEmpty();
+      check(await database.select(database.scheduledSnapshots).get()).isEmpty();
+    });
+
+    test('a resumed snapshot says what the note is now, not what it was '
+        'when it was scheduled', () async {
+      await givenNote(noteOne, title: 'draft');
+      await queue.scheduleNote(noteOne);
+      final resumed = restart();
+      await givenNote(noteOne, title: 'edited while nothing was watching');
+
+      await resumed.resumeScheduled();
+
+      check(
+        (await queuedNote()).title,
+      ).equals('edited while nothing was watching');
+    });
   });
 }

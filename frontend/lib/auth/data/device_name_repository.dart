@@ -31,15 +31,21 @@ class DeviceNameRepository {
   ///
   /// Minting the record id on the first rename is what keeps an account that
   /// has never named anything from writing a settings record at all.
-  Future<void> rename({required String deviceId, required String name}) async {
-    await _store(
-      DeviceNameEntry(
-        deviceId: deviceId,
-        name: name.trim(),
-        updatedAt: DateTime.now(),
-      ),
-    );
-    _snapshots.scheduleDevices(await _settings.devicesRecordId());
+  ///
+  /// The name and its schedule commit together, so that a process ending
+  /// between the two cannot leave this device renamed only for itself
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  Future<void> rename({required String deviceId, required String name}) {
+    return _db.transaction(() async {
+      await _store(
+        DeviceNameEntry(
+          deviceId: deviceId,
+          name: name.trim(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+      await _snapshots.scheduleDevices(await _settings.devicesRecordId());
+    });
   }
 
   /// Everything this device would push, as the record it becomes.

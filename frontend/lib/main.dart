@@ -81,6 +81,7 @@ Future<void> main() async {
       syncRepository: syncRepository,
       settingsRepository: settingsRepository,
       deviceNameRepository: deviceNameRepository,
+      snapshotQueue: snapshotQueue,
       authService: authService,
     ),
   );

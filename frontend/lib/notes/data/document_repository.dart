@@ -23,20 +23,26 @@ class DocumentRepository {
     return row?.contentJson;
   }
 
+  /// Overwrites the note's document and schedules the note, in one
+  /// transaction: a process ending between the two would leave text that is
+  /// safe on this device and invisible to every other one
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
   Future<void> recordTransaction({
     required String noteId,
     required Map<String, Object?> documentJson,
-  }) async {
-    await _db
-        .into(_db.documents)
-        .insertOnConflictUpdate(
-          DocumentsCompanion.insert(
-            noteId: noteId,
-            contentJson: jsonEncode(documentJson),
-            updatedAt: DateTime.now(),
-          ),
-        );
-    _snapshots.scheduleNote(noteId);
+  }) {
+    return _db.transaction(() async {
+      await _db
+          .into(_db.documents)
+          .insertOnConflictUpdate(
+            DocumentsCompanion.insert(
+              noteId: noteId,
+              contentJson: jsonEncode(documentJson),
+              updatedAt: DateTime.now(),
+            ),
+          );
+      await _snapshots.scheduleNote(noteId);
+    });
   }
 
   /// Queues any pending snapshot immediately, bypassing the debounce window.

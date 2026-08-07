@@ -26,7 +26,7 @@ lib/
   main.dart       entry point
   app.dart        composition root: wiring, the auth gate
   core/           shared plumbing: the Module interface, logging, http,
-                  theme, util, crypto
+                  theme, util, crypto, app lifecycle
   database/       AppDatabase and the migration history
   notes/          data/ domain/ presentation/  (notes, labels, editor)
   auth/           data/ domain/ presentation/
@@ -121,8 +121,9 @@ Two things fall out of this almost for free:
 - **One funnel.** Every keystroke flows through
   `EditorSession._onTransaction` → `DocumentRepository.recordTransaction`,
   the single place that (a) overwrites the materialized document and
-  (b) appends to the sync queue. A future remote-accepted change would go
-  through the same funnel.
+  (b) schedules the note for sync — in one transaction, so text can never
+  end up safe on this device and unknown to every other. A future
+  remote-accepted change would go through the same funnel.
 
 ## Persistence (Drift / SQLite)
 
@@ -134,6 +135,7 @@ Two things fall out of this almost for free:
 | `note_labels` | which labels a note carries, one row per pair |
 | `settings` | one row; today, where the labels record lives |
 | `record_snapshots` | the outgoing sync queue, for records of every kind |
+| `scheduled_snapshots` | records whose next snapshot has not been taken yet |
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `key_value` | device id, and the persisted pull cursor |
 
@@ -155,6 +157,24 @@ pull. A row is removed once the purge it describes has succeeded, so a purge
 attempted while offline is simply retried. It holds no content, which is what
 separates it from `record_snapshots`: one is what this device owes the server,
 the other is what it owes the server a *delete* of.
+
+`scheduled_snapshots` is the third of that family, and the one that is not
+about the server at all: it is what this device still owes *itself* a
+snapshot of. `SnapshotQueue` buffers a scheduled record in memory until the
+debounce window closes, and a process the system kills takes that buffer
+with it — so the schedule is written down (id and kind, no content) and
+deleted in the same transaction that writes the queue row. Whatever is left
+there at the next launch is exactly what the last process never got to take,
+and `resumeScheduled()` takes it, which is the only reason a note typed
+seconds before the app died reaches the server at all
+([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)).
+
+The row is written **in the caller's transaction**, which is why every
+`SnapshotQueue.schedule*` returns a future the repositories await inside
+their own `_db.transaction` block: a change and the promise to sync it
+commit together, or neither does. Drift resolves a statement through the
+current zone, so nothing is handed to the queue to make that work — the
+repository only has to open the transaction.
 
 **The record abstraction stops at the wire.** These are real tables with real
 columns, and feature work never sees a record — that view exists only in the
@@ -215,13 +235,45 @@ ack leaves the row queued, and the resend is deduplicated server-side on
 `client_change_id`.
 
 One deliberate performance detail: the queue coalesces rapid keystrokes on
-the same note into a single row (debounced 5s, and flushed immediately when
-a dirty note is closed), while the materialized rows still update on *every*
+the same note into a single row (debounced 5s, flushed immediately when a
+dirty note is closed, and flushed again as the app leaves the foreground),
+while the materialized rows still update on *every*
 transaction. In testing, 44 keystrokes queued as exactly 1 sync row.
 Coalescing is simply "keep the newest snapshot", since that's what gets
 queued. The close-triggered flush is what makes a retained version
 meaningful rather than arbitrary
 ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)).
+
+That coalescing buffer is also the one place an edit exists nowhere else,
+which is what `scheduled_snapshots` and `SnapshotQueue.resumeScheduled()`
+answer for. The lifecycle half is `OnLeavingForeground` in
+`core/lifecycle/`: a small widget that turns the app leaving the screen into
+a callback, so `app.dart` wires the flush in one line rather than growing a
+`WidgetsBindingObserver` of its own
+([ADR-0022](../../doc/adr/0022-features-are-modules.md)). It sits inside
+`App` because `F039` hangs the exit push off the same callback, and the sync
+module is only reachable there.
+
+**It listens on `hidden`, not on `paused`.** `AppLifecycleState.paused` is
+only ever entered on iOS and Android and `detached` only there and on the
+web, so an observer built on either is silently dead on desktop. `hidden` is
+the state every platform reaches — an app about to be paused on mobile, a
+minimized window on desktop, a hidden tab on the web — and Flutter
+synthesizes it on the way to the others so that a cross-platform handler can
+be written once. A desktop window closing passes through none of them, so
+`didRequestAppExit` covers that separately; it is the only exit the app can
+*await* rather than merely start, and it never answers `cancel`, because a
+window that will not shut is worse than a lost edit. Everywhere else the
+callback is started and not awaited, and it can fire more than once for one
+exit, so what hangs off it has to be safe to call again.
+
+None of that is load-bearing. **The flush is the optimization; the stored
+schedule is the guarantee.** A killed process reports nothing on any
+platform, and a closing browser tab may report nothing at all — so where a
+trigger is missing, the next launch is what makes the edit whole.
+`resumeScheduled()` runs from a post-frame callback in `App.initState`, not
+before `runApp`: nothing on screen reads a queue row, and how fast the app
+opens is what a user notices.
 
 ## Sync
 
@@ -246,6 +298,12 @@ best-effort push as it leaves the foreground, so a note written just before
 the app closes usually reaches the server rather than waiting for the next
 launch. Best-effort means exactly that — when the platform's grace window
 closes first, the queue rows stay intact and go out next time.
+
+Of that exit pair, only the durable half is built. Leaving the foreground
+flushes the queue, and a schedule the process never got to take is resumed
+at the next launch, so nothing is lost; the push that would carry those rows
+out in the same moment is `F039` and is not built, so today they wait for the
+next launch's ordinary loop.
 
 **Two components own the loop, and `app.dart` owns neither.**
 
@@ -455,6 +513,27 @@ Worth knowing if you're setting this up fresh:
   `NoteSortOrder.title` still does not — it orders in SQL, where a Dart
   comparator cannot reach, so it needs either a folded sort column or the
   list sorted in Dart.
+- **`AppLifecycleState.paused` does not exist outside iOS and Android**, and
+  `detached` not outside those and the web. A lifecycle observer written
+  against either compiles, runs, and never fires on a Linux desktop build.
+  `hidden` is the state every platform reaches, and Flutter synthesizes it
+  on the way to the others for exactly this reason; a desktop window close
+  reaches none of them and needs `didRequestAppExit`.
+- **You cannot reconcile against the outbox, because a delivered row is
+  gone.** "Re-queue any note newer than its newest queue row" reads like the
+  obvious recovery for an edit lost to a process kill, and it re-queues the
+  entire account: an online device's steady state is *no* queue rows at all,
+  so every note qualifies, and every launch would deposit a duplicate
+  retained version of each one. What is durable enough to compare against is
+  the *schedule*, not the result — see `scheduled_snapshots` above.
+- **A drift transaction travels by `Zone`, in both directions.** That is what
+  lets `SnapshotQueue` write its schedule into whatever transaction the
+  calling repository opened, without being handed anything. It is also why a
+  debounce timer armed inside that call is a bug: the timer inherits the
+  transaction's zone, so its flush resolves to a transaction that committed
+  minutes earlier and drift throws "Cannot use the database after the
+  transaction completed". The queue captures the zone it was *built* in and
+  creates its timers there.
 - **A `pull` whose cursor does not advance is an infinite loop.** The loop
   ends on an empty page, so a server handing back rows beyond the cursor it
   returns spins forever. `SyncEngine` now breaks and warns instead; it was a

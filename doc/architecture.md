@@ -258,7 +258,9 @@ mattered" is a judgement only the user can make
 A snapshot is queued after 5 seconds of quiet, and immediately when a dirty
 note is closed — the close-triggered version is the one a user would
 recognise as "what I wrote"; the debounced ones are backups and the vehicle
-for near-live sync.
+for near-live sync. A third trigger covers the app leaving the foreground,
+and the schedule itself is stored client-side so a process the system kills
+inside the debounce window resumes owing that version rather than losing it.
 
 | Endpoint | Purpose |
 |---|---|

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
@@ -5,10 +7,12 @@ import 'package:provider/provider.dart';
 import 'auth/data/device_name_repository.dart';
 import 'auth/data/session_store.dart';
 import 'core/crypto/crypto_suite.dart';
+import 'core/lifecycle/on_leaving_foreground.dart';
 import 'notes/data/document_repository.dart';
 import 'notes/data/label_repository.dart';
 import 'notes/data/note_repository.dart';
 import 'settings/data/settings_repository.dart';
+import 'sync/data/snapshot_queue.dart';
 import 'sync/data/sync_repository.dart';
 import 'sync/sync_module.dart';
 import 'auth/domain/auth_service.dart';
@@ -35,6 +39,7 @@ class App extends StatefulWidget {
     required this.syncRepository,
     required this.settingsRepository,
     required this.deviceNameRepository,
+    required this.snapshotQueue,
     required this.authService,
   });
 
@@ -45,6 +50,7 @@ class App extends StatefulWidget {
   final SyncRepository syncRepository;
   final SettingsRepository settingsRepository;
   final DeviceNameRepository deviceNameRepository;
+  final SnapshotQueue snapshotQueue;
   final AuthService authService;
 
   @override
@@ -65,6 +71,13 @@ class _AppState extends State<App> {
       settingsRepository: widget.settingsRepository,
       onSessionRejected: widget.authService.signOutAfterRevocation,
     );
+    // After the first frame, never before it: recovering a snapshot the last
+    // process never took is bookkeeping nothing on screen waits for, and how
+    // fast the app opens is the thing a user actually notices
+    // (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(widget.snapshotQueue.resumeScheduled());
+    });
   }
 
   @override
@@ -75,55 +88,65 @@ class _AppState extends State<App> {
 
   @override
   Widget build(BuildContext context) {
-    // These providers wrap MaterialApp itself, not just its `home`, because
-    // MaterialApp owns the Navigator: a screen pushed with Navigator.push is
-    // inserted as a sibling of `home` in the Navigator's overlay, not as its
-    // descendant. A provider placed inside `home` (as this used to be) is
-    // therefore invisible to every pushed route, e.g. NoteEditorScreen.
-    return MultiProvider(
-      providers: [
-        Provider<NoteRepository>.value(value: widget.noteRepository),
-        Provider<LabelRepository>.value(value: widget.labelRepository),
-        Provider<DocumentRepository>.value(value: widget.documentRepository),
-        Provider<SyncRepository>.value(value: widget.syncRepository),
-        Provider<AuthService>.value(value: widget.authService),
-        Provider<DeviceNameRepository>.value(
-          value: widget.deviceNameRepository,
-        ),
-        ..._syncModule.providers,
-      ],
-      child: MaterialApp(
-        title: 'KeepClone',
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
-        themeMode: ThemeMode.system,
-        home: ValueListenableBuilder<Session?>(
-          valueListenable: widget.authService.session,
-          builder: (context, session, _) {
-            // Both, because a device holding one without the other cannot
-            // work: no token means nothing syncs, and no keyring means every
-            // record that arrives is unreadable and every record written
-            // would have to go out in the clear
-            // (`doc/adr/0005-end-to-end-encryption-is-always-on.md`). The
-            // second case only arises if the keychain lost the keyring, and
-            // the way back is the recovery kit -- which is what this gate
-            // asks for.
-            final keyring = session == null ? null : widget.authService.keyring;
-            if (session == null || keyring == null) {
-              return LoginScreen(authService: widget.authService);
-            }
-            // Keyed by token so signing in as someone else rebuilds this
-            // subtree rather than showing the previous session's list while
-            // the queries re-run. The sync stack is keyed on the same
-            // identity, inside SyncModule.
-            return _SignedInApp(
-              key: ValueKey(session.token),
-              noteRepository: widget.noteRepository,
-              labelRepository: widget.labelRepository,
-              syncRepository: widget.syncRepository,
-              settingsRepository: widget.settingsRepository,
-            );
-          },
+    // Everything buffered becomes a durable queue row before the platform
+    // may kill the process. The push that carries those rows out is `F039`,
+    // which hangs off this same callback -- which is why the observer sits
+    // here, where `_syncModule` is reachable, rather than in `main.dart`
+    // (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+    return OnLeavingForeground(
+      onLeaving: widget.snapshotQueue.flushAll,
+      // These providers wrap MaterialApp itself, not just its `home`, because
+      // MaterialApp owns the Navigator: a screen pushed with Navigator.push is
+      // inserted as a sibling of `home` in the Navigator's overlay, not as its
+      // descendant. A provider placed inside `home` (as this used to be) is
+      // therefore invisible to every pushed route, e.g. NoteEditorScreen.
+      child: MultiProvider(
+        providers: [
+          Provider<NoteRepository>.value(value: widget.noteRepository),
+          Provider<LabelRepository>.value(value: widget.labelRepository),
+          Provider<DocumentRepository>.value(value: widget.documentRepository),
+          Provider<SyncRepository>.value(value: widget.syncRepository),
+          Provider<AuthService>.value(value: widget.authService),
+          Provider<DeviceNameRepository>.value(
+            value: widget.deviceNameRepository,
+          ),
+          ..._syncModule.providers,
+        ],
+        child: MaterialApp(
+          title: 'KeepClone',
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: ThemeMode.system,
+          home: ValueListenableBuilder<Session?>(
+            valueListenable: widget.authService.session,
+            builder: (context, session, _) {
+              // Both, because a device holding one without the other cannot
+              // work: no token means nothing syncs, and no keyring means every
+              // record that arrives is unreadable and every record written
+              // would have to go out in the clear
+              // (`doc/adr/0005-end-to-end-encryption-is-always-on.md`). The
+              // second case only arises if the keychain lost the keyring, and
+              // the way back is the recovery kit -- which is what this gate
+              // asks for.
+              final keyring = session == null
+                  ? null
+                  : widget.authService.keyring;
+              if (session == null || keyring == null) {
+                return LoginScreen(authService: widget.authService);
+              }
+              // Keyed by token so signing in as someone else rebuilds this
+              // subtree rather than showing the previous session's list while
+              // the queries re-run. The sync stack is keyed on the same
+              // identity, inside SyncModule.
+              return _SignedInApp(
+                key: ValueKey(session.token),
+                noteRepository: widget.noteRepository,
+                labelRepository: widget.labelRepository,
+                syncRepository: widget.syncRepository,
+                settingsRepository: widget.settingsRepository,
+              );
+            },
+          ),
         ),
       ),
     );

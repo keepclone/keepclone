@@ -96,12 +96,14 @@ class SettingsRepository {
     final row = await _read();
     if (row?.recoveryKitSaved ?? false) return;
 
-    await _store(
-      labelsRecordId: row?.labelsRecordId,
-      devicesRecordId: row?.devicesRecordId,
-      recoveryKitSaved: const Value(true),
-    );
-    _snapshots.scheduleSettings(settingsRecordId);
+    await _db.transaction(() async {
+      await _store(
+        labelsRecordId: row?.labelsRecordId,
+        devicesRecordId: row?.devicesRecordId,
+        recoveryKitSaved: const Value(true),
+      );
+      await _snapshots.scheduleSettings(settingsRecordId);
+    });
   }
 
   /// Applies the settings record another device pushed.
@@ -137,8 +139,10 @@ class SettingsRepository {
     if (existing != null) return existing;
 
     final id = _uuid.v4();
-    await write(id, settingsRow);
-    _snapshots.scheduleSettings(settingsRecordId);
+    await _db.transaction(() async {
+      await write(id, settingsRow);
+      await _snapshots.scheduleSettings(settingsRecordId);
+    });
     return id;
   }
 

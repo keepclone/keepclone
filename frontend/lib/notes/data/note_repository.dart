@@ -111,17 +111,19 @@ class NoteRepository {
       createdAt: now,
       updatedAt: now,
     );
-    await _db
-        .into(_db.notes)
-        .insert(
-          NotesCompanion.insert(
-            id: note.id,
-            title: Value(note.title),
-            createdAt: note.createdAt,
-            updatedAt: note.updatedAt,
-          ),
-        );
-    _snapshots.scheduleNote(note.id);
+    await _db.transaction(() async {
+      await _db
+          .into(_db.notes)
+          .insert(
+            NotesCompanion.insert(
+              id: note.id,
+              title: Value(note.title),
+              createdAt: note.createdAt,
+              updatedAt: note.updatedAt,
+            ),
+          );
+      await _snapshots.scheduleNote(note.id);
+    });
     return note;
   }
 
@@ -160,39 +162,43 @@ class NoteRepository {
   /// reference, and stores the id exactly as given rather than canonicalising
   /// it -- normalising here would show label edits nobody made in a note's
   /// retained history (`doc/adr/0018-records-on-the-wire.md`).
-  Future<void> addLabel({
-    required String noteId,
-    required String labelId,
-  }) async {
-    final inserted = await _db
-        .into(_db.noteLabels)
-        .insert(
-          NoteLabelsCompanion.insert(noteId: noteId, labelId: labelId),
-          mode: InsertMode.insertOrIgnore,
-        );
-    if (inserted > 0) await _touch(noteId);
+  Future<void> addLabel({required String noteId, required String labelId}) {
+    return _db.transaction(() async {
+      final inserted = await _db
+          .into(_db.noteLabels)
+          .insert(
+            NoteLabelsCompanion.insert(noteId: noteId, labelId: labelId),
+            mode: InsertMode.insertOrIgnore,
+          );
+      if (inserted > 0) await _touch(noteId);
+    });
   }
 
-  Future<void> removeLabel({
-    required String noteId,
-    required String labelId,
-  }) async {
-    final removed = await (_db.delete(
-      _db.noteLabels,
-    )..where((t) => t.noteId.equals(noteId) & t.labelId.equals(labelId))).go();
-    if (removed > 0) await _touch(noteId);
+  Future<void> removeLabel({required String noteId, required String labelId}) {
+    return _db.transaction(() async {
+      final removed =
+          await (_db.delete(_db.noteLabels)..where(
+                (t) => t.noteId.equals(noteId) & t.labelId.equals(labelId),
+              ))
+              .go();
+      if (removed > 0) await _touch(noteId);
+    });
   }
 
   /// Applies one field change, stamps `updatedAt`, and queues the note.
   ///
   /// Every mutation goes through here so that "materialize, then queue" is
-  /// one step rather than a pairing each caller has to remember.
-  Future<void> _write(String noteId, NotesCompanion change) async {
-    final updated =
-        await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
-          change.copyWith(updatedAt: Value(DateTime.now())),
-        );
-    if (updated > 0) _snapshots.scheduleNote(noteId);
+  /// one step rather than a pairing each caller has to remember -- and one
+  /// transaction, so that a process ending between the two cannot leave an
+  /// edit nothing will ever push
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  Future<void> _write(String noteId, NotesCompanion change) {
+    return _db.transaction(() async {
+      final updated =
+          await (_db.update(_db.notes)..where((t) => t.id.equals(noteId)))
+              .write(change.copyWith(updatedAt: Value(DateTime.now())));
+      if (updated > 0) await _snapshots.scheduleNote(noteId);
+    });
   }
 
   /// Records that something about the note changed even though no column of
