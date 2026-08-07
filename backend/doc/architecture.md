@@ -366,3 +366,16 @@ itself when no backend is reachable.
   maps one fine, so entity fields hide this; raw `JdbcClient` code does not.
   Read the column as an `OffsetDateTime` and convert, and bind parameters the
   same way round (`DeviceCursorsRepository`).
+- **Cascading validation into a list needs a compiler flag.** Hibernate
+  Validator deprecated `@Valid` on the container itself (`HV000271`) in
+  favour of the type argument, `List<@Valid SnapshotDto>` — but Kotlin drops
+  `TYPE_USE` annotations when writing bytecode unless the build passes
+  `-Xemit-jvm-type-annotations`. Without the flag the annotation compiles,
+  disappears, and every nested constraint on a pushed snapshot silently stops
+  firing. The size and record-id tests in `SyncApiTest` are what catch it.
+- **Constructor injection in a test class wants `@Autowired` on the
+  constructor, not the parameters.** Spring's default
+  `TestConstructor.AutowireMode.ANNOTATED` accepts either, but Kotlin 2.3
+  warns on the parameter form (`KT-73255`): an annotation on a `val`
+  parameter will start applying to the backing field too. `class FooTest
+  @Autowired constructor(...)` says the same thing without the ambiguity.

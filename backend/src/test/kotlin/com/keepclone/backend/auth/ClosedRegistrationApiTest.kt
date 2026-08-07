@@ -20,10 +20,10 @@ import tools.jackson.databind.ObjectMapper
 @SpringBootTest(properties = ["keepclone.account.registration.open=false"])
 @AutoConfigureMockMvc
 @Import(PostgresTest::class)
-class ClosedRegistrationApiTest(
-    @Autowired mockMvc: MockMvc,
-    @Autowired objectMapper: ObjectMapper,
-    @Autowired private val registration: RegistrationService,
+class ClosedRegistrationApiTest @Autowired constructor(
+    mockMvc: MockMvc,
+    objectMapper: ObjectMapper,
+    private val registration: RegistrationService,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)

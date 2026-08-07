@@ -95,7 +95,10 @@ enough to launch Gradle — do not add a system JDK requirement.
   `spring.jackson.property-naming-strategy` — do not annotate per field.
 - **Validate at the edge** with `jakarta.validation` annotations on request
   DTOs, and map failures in `ApiExceptionHandler` to the
-  `{"error": "..."}` shape the client parses.
+  `{"error": "..."}` shape the client parses. Constraints carry an explicit
+  `@field:` target, and cascading into a list goes on the type argument
+  (`List<@Valid SnapshotDto>`) — both forms are load-bearing, and getting
+  them wrong disables the check rather than failing the build.
 - **KDoc (`/** ... */`), not `///`.** Document why, per the root rules.
 - Configuration goes in `application.yml` with a `keepclone.*` prefix and a
   typed `@ConfigurationProperties` class — not hardcoded constants.

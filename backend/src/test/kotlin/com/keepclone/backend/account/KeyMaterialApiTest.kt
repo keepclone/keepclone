@@ -22,9 +22,9 @@ import tools.jackson.databind.ObjectMapper
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(PostgresTest::class)
-class KeyMaterialApiTest(
-    @Autowired mockMvc: MockMvc,
-    @Autowired objectMapper: ObjectMapper,
+class KeyMaterialApiTest @Autowired constructor(
+    mockMvc: MockMvc,
+    objectMapper: ObjectMapper,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)

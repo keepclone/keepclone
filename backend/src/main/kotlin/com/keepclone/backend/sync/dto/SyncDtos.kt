@@ -77,7 +77,7 @@ data class SnapshotDto(
 )
 
 data class PushRequest(
-    @field:Valid val snapshots: List<SnapshotDto> = emptyList(),
+    val snapshots: List<@Valid SnapshotDto> = emptyList(),
 )
 
 /**

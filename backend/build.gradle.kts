@@ -49,7 +49,14 @@ dependencies {
 
 kotlin {
     compilerOptions {
-        freeCompilerArgs.addAll("-Xjsr305=strict")
+        freeCompilerArgs.addAll(
+            "-Xjsr305=strict",
+            // Kotlin drops TYPE_USE annotations from the bytecode unless asked
+            // to emit them. Without this, `List<@Valid SnapshotDto>` compiles
+            // and validates nothing -- the nested constraints on a pushed
+            // snapshot silently stop firing.
+            "-Xemit-jvm-type-annotations",
+        )
     }
 }
 

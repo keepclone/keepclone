@@ -16,10 +16,10 @@ import java.util.UUID
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(PostgresTest::class)
-class AuthApiTest(
-    @Autowired mockMvc: MockMvc,
-    @Autowired objectMapper: ObjectMapper,
-    @Autowired private val devices: DeviceRepository,
+class AuthApiTest @Autowired constructor(
+    mockMvc: MockMvc,
+    objectMapper: ObjectMapper,
+    private val devices: DeviceRepository,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)

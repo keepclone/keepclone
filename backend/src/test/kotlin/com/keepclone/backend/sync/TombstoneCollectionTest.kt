@@ -32,12 +32,12 @@ import java.util.UUID
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(PostgresTest::class)
-class TombstoneCollectionTest(
-    @Autowired mockMvc: MockMvc,
-    @Autowired objectMapper: ObjectMapper,
-    @Autowired private val maintenance: SyncMaintenance,
-    @Autowired private val signOut: InactiveDeviceSignOut,
-    @Autowired private val devices: DeviceRepository,
+class TombstoneCollectionTest @Autowired constructor(
+    mockMvc: MockMvc,
+    objectMapper: ObjectMapper,
+    private val maintenance: SyncMaintenance,
+    private val signOut: InactiveDeviceSignOut,
+    private val devices: DeviceRepository,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)

@@ -27,12 +27,12 @@ import java.util.UUID
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(PostgresTest::class)
-class DeviceCursorReconciliationTest(
-    @Autowired mockMvc: MockMvc,
-    @Autowired objectMapper: ObjectMapper,
-    @Autowired private val reconciler: DeviceCursorReconciler,
-    @Autowired private val devices: DeviceRepository,
-    @Autowired private val jdbc: JdbcClient,
+class DeviceCursorReconciliationTest @Autowired constructor(
+    mockMvc: MockMvc,
+    objectMapper: ObjectMapper,
+    private val reconciler: DeviceCursorReconciler,
+    private val devices: DeviceRepository,
+    private val jdbc: JdbcClient,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)
