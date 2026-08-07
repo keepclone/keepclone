@@ -1,7 +1,7 @@
 # ADR-0013: Deletion converges through trashed state; purge is a separate act
 
 - **Status:** Accepted
-- **Decided:** 2026-08-01
+- **Decided:** 2026-08-01 (revised 2026-08-07)
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 
 Deleting a note has two stages that are easy to confuse:
@@ -98,3 +98,13 @@ cost of a permanent trail. That trade was rejected.
   never comes back. It is recorded because "the tombstone is collected once
   every device has seen it" reads like a promise about days when it is now a
   promise about usage.
+
+- **2026-08-07** — Where the cursors live changed, and with it how collection
+  finds its work. They are sync's own table now
+  ([ADR-0025](0025-backend-slices-own-their-tables.md)), so the pass no longer
+  enumerates accounts to find candidates: it reads them out of the log, where
+  an account with no tombstone simply does not appear. Before taking the
+  minimum it reconciles the cursor set against the devices auth holds — adding
+  one for a device that enrolled and never pulled, dropping one whose device
+  is gone. The promise is unchanged; what changed is that keeping it no longer
+  requires anything to be announced.

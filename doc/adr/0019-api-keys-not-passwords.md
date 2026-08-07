@@ -1,7 +1,7 @@
 # ADR-0019: Accounts authenticate with an API key, not email and password
 
 - **Status:** Accepted
-- **Decided:** 2026-08-02
+- **Decided:** 2026-08-02 (revised 2026-08-07)
 - **Revises:** [ADR-0003](0003-opaque-per-device-tokens.md),
   [ADR-0004](0004-registration-is-open.md)
 - **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
@@ -32,9 +32,9 @@ seam for that future, not an obstacle to it.
 Enrolment takes `{apiKey, deviceId}` and returns a device token. Everything
 downstream of that is untouched.
 
-**The key must not become the bearer token on every request.** The device row
-is load-bearing for sync, not just for auth: `lastPulledSeq` is what lets the
-server drop a tombstone once every device has seen it
+**The key must not become the bearer token on every request.** Per-device
+identity is load-bearing for sync, not just for auth: sync keeps a cursor per
+device, and a tombstone may only be dropped once every one of them is past it
 ([ADR-0003](0003-opaque-per-device-tokens.md),
 [ADR-0013](0013-deletion-via-tombstone-and-purge.md)). One shared key across
 devices makes devices indistinguishable, so either tombstone collection dies
@@ -105,3 +105,14 @@ restores both halves.
 - An operator running a shared server cannot tell accounts apart by name. For
   a handful of accounts the id is enough; a free-text operator label can be
   added if that stops being true.
+
+## Revisions
+
+- **2026-08-07** — The credential rows moved, the reasoning did not. `Device`
+  and `AccountKey` now live in one `auth/` package with `OpaqueSecrets`, which
+  is where "keys and tokens are one kind of object" finally has a structural
+  home; the routes that manage them are `/auth/keys` and `/auth/devices`. The
+  pull cursor left the device row for sync's own table
+  ([ADR-0025](0025-backend-slices-own-their-tables.md)) — what makes tombstone
+  collection possible is per-device *identity*, which is unchanged, not the
+  column's address.

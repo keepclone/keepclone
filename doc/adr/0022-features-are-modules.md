@@ -65,6 +65,9 @@ unchanged; the module sits above them and wires them.
 
 **Not the backend's problem.** Spring wires its own beans, and
 package-by-feature already puts one service at the front of each package.
+That holds for *wiring*, and
+[ADR-0025](0025-backend-slices-own-their-tables.md) adds what it does not
+cover: which slice owns which table, and how one is reached from another.
 
 ## Cost accepted
 

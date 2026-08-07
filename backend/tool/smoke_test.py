@@ -141,7 +141,7 @@ def run(api: Api) -> Checks:
     check("each device gets its own token", token_a != token_b)
     check("both enrolments report one account", a["account_id"] == b["account_id"] == account_id)
 
-    status, devices = api.get("/devices", token_a)
+    status, devices = api.get("/auth/devices", token_a)
     check("both devices are listed", status == 200 and len(devices) == 2)
     check(
         "the caller knows which row is its own",
@@ -352,14 +352,14 @@ def run(api: Api) -> Checks:
     _, stranger = api.post("/sync/pull", {"cursor": {"value": None}}, x["token"])
     check("another account sees none of this data", stranger["snapshots"] == [])
 
-    status, minted = api.post("/account/keys", {}, token_a)
+    status, minted = api.post("/auth/keys", {}, token_a)
     check("a device can mint a key for another", status == 201, f"status={status}")
     status, _ = api.post(
         "/auth/enrol", {"api_key": minted["api_key"], "device_id": "dev-c"}
     )
     check("the minted key enrols", status == 200, f"status={status}")
 
-    status, _ = api.delete(f"/account/keys/{minted['id']}", token_a)
+    status, _ = api.delete(f"/auth/keys/{minted['id']}", token_a)
     check("revoking a key returns 204", status == 204, f"status={status}")
     status, _ = api.post(
         "/auth/enrol", {"api_key": minted["api_key"], "device_id": "dev-d"}
@@ -368,14 +368,14 @@ def run(api: Api) -> Checks:
     status, _ = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
     check("revoking a key does not sign out its devices", status == 200)
 
-    _, devices = api.get("/devices", token_a)
+    _, devices = api.get("/auth/devices", token_a)
     row_b = next(d["id"] for d in devices if d["device_id"] == "dev-b")
-    status, _ = api.delete(f"/devices/{row_b}", token_a)
+    status, _ = api.delete(f"/auth/devices/{row_b}", token_a)
     check("revoking a device returns 204", status == 204, f"status={status}")
     status, _ = api.post("/sync/pull", {"cursor": {"value": None}}, token_b)
     check("a revoked device's token stops working", status == 401, f"status={status}")
 
-    status, _ = api.delete(f"/devices/{row_b}", x["token"])
+    status, _ = api.delete(f"/auth/devices/{row_b}", x["token"])
     check("a stranger cannot revoke someone else's device", status == 404, f"status={status}")
 
     status, _ = api.post("/sync/pull", {"cursor": {"value": None}})
@@ -384,6 +384,15 @@ def run(api: Api) -> Checks:
     check("an unknown token is rejected", status == 401, f"status={status}")
     status, _ = api.post("/auth/enrol", {"api_key": "kc_nope", "device_id": "dev-a"})
     check("an unknown api key is rejected", status == 401, f"status={status}")
+
+    # /auth is a mixed-authentication prefix: enrolling is anonymous, and the
+    # two credential-management routes beside it must not be. A chain that
+    # ever grew an /auth/** permitAll would pass every check above and fail
+    # only these two.
+    status, _ = api.get("/auth/keys", None)
+    check("listing keys anonymously is refused", status == 401, f"status={status}")
+    status, _ = api.get("/auth/devices", None)
+    check("listing devices anonymously is refused", status == 401, f"status={status}")
 
     return check
 

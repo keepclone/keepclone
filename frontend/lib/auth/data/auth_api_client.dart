@@ -44,7 +44,7 @@ class AccountApiClient {
   final String _token;
 
   Future<List<DeviceDto>> devices() async {
-    final rows = await _api.getJsonList('/devices', token: _token);
+    final rows = await _api.getJsonList('/auth/devices', token: _token);
     return rows
         .map((row) => DeviceDto.fromJson(row! as Map<String, dynamic>))
         .toList();
@@ -52,10 +52,10 @@ class AccountApiClient {
 
   /// Signs a device out for good; its token stops working immediately.
   Future<void> revokeDevice(String deviceRowId) =>
-      _api.delete('/devices/$deviceRowId', token: _token);
+      _api.delete('/auth/devices/$deviceRowId', token: _token);
 
   Future<List<ApiKeyDto>> apiKeys() async {
-    final rows = await _api.getJsonList('/account/keys', token: _token);
+    final rows = await _api.getJsonList('/auth/keys', token: _token);
     return rows
         .map((row) => ApiKeyDto.fromJson(row! as Map<String, dynamic>))
         .toList();
@@ -63,10 +63,10 @@ class AccountApiClient {
 
   /// Mints a key, which is both "add a device" and "show my recovery kit".
   Future<MintedApiKeyDto> mintApiKey() async =>
-      MintedApiKeyDto.fromJson(await _api.postJson('/account/keys', {}));
+      MintedApiKeyDto.fromJson(await _api.postJson('/auth/keys', {}));
 
   Future<void> revokeApiKey(String keyId) =>
-      _api.delete('/account/keys/$keyId', token: _token);
+      _api.delete('/auth/keys/$keyId', token: _token);
 
   /// The account's wrapped keyring, or null when it has none.
   ///

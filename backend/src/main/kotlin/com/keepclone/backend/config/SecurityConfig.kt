@@ -1,5 +1,6 @@
 package com.keepclone.backend.config
 
+import com.keepclone.backend.auth.DeviceTokenAuthFilter
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod

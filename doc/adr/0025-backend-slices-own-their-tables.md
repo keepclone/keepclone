@@ -1,0 +1,152 @@
+# ADR-0025: A backend slice owns its tables and is reached by a named call
+
+- **Status:** Accepted, built
+- **Decided:** 2026-08-07
+- **Refines:** [ADR-0022](0022-features-are-modules.md)
+- **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
+
+Every top-level package under `com.keepclone.backend` is a vertical slice:
+it owns some tables, serves some routes, and is reached from another slice
+only by calling something that slice deliberately published. No slice reads
+or writes another's tables — not through an entity, not through a
+repository, and not through a foreign key that does the work invisibly.
+
+[ADR-0022](0022-features-are-modules.md) said this was "not the backend's
+problem" because Spring wires its own beans. That was true about *wiring*
+and wrong about *ownership*, which is what this decision adds.
+
+## What was wrong
+
+The packages were cut on two axes at once. `account/` and `device/` were
+named after tables. `auth/` was named after a capability and owned no table
+at all — it was use-cases over other packages' entities.
+
+A capability package standing beside entity packages has nowhere to put its
+data access, so it reaches into theirs, and the reach goes both ways.
+`AuthService` wrote `accounts`, `account_keys` and `devices`; and
+`AccountKeyService` imported `auth.OpaqueSecrets` to hash a key. A package
+cycle — not an accident anyone could tidy away locally, but the mechanical
+consequence of the mixed axis.
+
+Three symptoms shared that root:
+
+- `SyncService` wrote device rows directly — the pull cursor, the liveness
+  stamp, and `devices.deleteAll(stale)`. Sync revoked credentials belonging
+  to another domain, through the entity, with no contract in between.
+- `DeviceTokenAuthFilter`, the authentication mechanism itself, sat in
+  `config/` — the composition root — and reached into two feature packages.
+- `GET /server-info` was served by the auth controller although it is not an
+  auth feature.
+
+And [ADR-0019](0019-api-keys-not-passwords.md)'s central claim — that API
+keys and device tokens "are one concept deliberately" — had no structural
+home: the issuer, `AccountKey` and `Device` lived in three packages.
+
+## The rule
+
+**One axis: the capability.** A slice is named for what it does, and it
+holds the tables that answer for it.
+
+```text
+config/    security chain, error mapping -- composition, no wire contract
+server/    GET /server-info, aggregating what each domain publishes
+account/   the account and its opaque documents; registration
+auth/      credentials in both forms, and the act of proving one
+sync/      the change log, and its own device cursors
+```
+
+The line between `account/` and `auth/` is no longer noun-versus-verb. It is
+*the account and what it holds* against *what may reach it*. So `AccountKey`
+and `Device` both live in `auth/` next to `OpaqueSecrets` that issues them,
+`device/` is gone as a top-level package, and the URL space mirrors the
+slices: `/auth/keys` and `/auth/devices`.
+
+**Reached by a named call.** Where one slice genuinely needs something from
+another, it calls a published port and the call points one way:
+
+| Edge | Port |
+| --- | --- |
+| server -> account | `RegistrationPolicy.isOpen()` |
+| account -> auth | `AccountKeyService.mint(accountId)` |
+| sync -> auth | `DeviceDirectory.existing(deviceRowIds)` |
+| sync -> auth | `DeviceDirectory.enrolledSince(instant, limit)` |
+
+`auth/` names no other slice. Nothing points back into `sync/`.
+
+## Consequence one: sync keeps its own cursor
+
+`devices.last_pulled_seq` was sync state living in auth's table, and it read
+as a design mistake when it was really a storage mistake. It becomes
+`sync_device_cursors`, keyed on the device row id, and sync stops touching
+`devices` entirely. Liveness moves the other way: `last_seen_at` is now
+written by the token filter, so it reflects any authenticated request rather
+than only sync traffic, and signing out an inactive device becomes auth's
+job with the rest of credential lifetime.
+
+Sync knows devices exist, because it sequences per device. Auth does not
+know sync exists.
+
+## Consequence two: the leftovers are swept, not cascaded
+
+A cursor whose device is gone, and a device with no cursor yet, are both
+possible. Neither is an integrity failure: an orphan cursor pins tombstones
+that could have been dropped, and a missing cursor lets a tombstone go one
+pass early. This is convergent state, not an invariant — so it is reconciled
+rather than enforced.
+
+Three mechanisms were considered and rejected:
+
+- **A foreign key with `on delete cascade`.** It puts one slice's behaviour
+  in another slice's migration, where it is invisible to every stack trace
+  and to every test that does not hit Postgres. Finding it means knowing to
+  look in a numbered SQL file.
+- **`orphanRemoval` on the ORM.** Worse: it would require `Device` to hold
+  an association to sync's entity, inverting the very dependency this
+  decision exists to fix.
+- **A cross-domain event** (`DeviceRevoked`, `DeviceEnrolled`). It makes
+  sync's correctness depend on auth remembering to announce things, and it
+  gives auth a reason to know sync exists. A sweep that self-heals beats a
+  notification that only fires where someone published it.
+
+So sync's maintenance pass asks, in both directions, and both questions are
+bounded and resumable. It pages over its own cursor table asking
+`existing(batch)` and drops what auth no longer has; and it asks
+`enrolledSince(watermark, limit)` for devices that enrolled and then went
+quiet, seeding their cursors. Ordinary devices never need the second one —
+the first pull seeds its own row, including when the page comes back empty.
+
+Account deletion, when it is built, is the opposite case: a real invariant
+across every slice, with an operation the user is waiting on. That is where
+the event bus belongs, and this decision deliberately does not pre-build it.
+
+## Cost accepted
+
+- **`/auth/*` is now a mixed-authentication prefix.** `/auth/enrol` is
+  anonymous; `/auth/keys` and `/auth/devices` are not. The chain uses exact
+  matchers, so it is safe today, and a later `/auth/**` permitAll would
+  silently expose credential management. Tests assert the 401 and say so in
+  their names.
+- **Two daily passes instead of one.** Sign-out is auth's and collection is
+  sync's, so the ordering guarantee `SyncMaintenance` used to make is gone.
+  It stops mattering: a late sign-out costs one more pass, and nothing here
+  is required for correctness — only for storage.
+- **A watermark to keep.** Seeding is `insert ... on conflict do nothing`
+  over an overlapping window, so a stale or reset watermark costs a wasted
+  query and nothing else. That is the point of it being an optimization.
+- **A slice can publish too much.** Nothing stops a port growing into a
+  repository with a different name. The table above is the review surface;
+  keep it short.
+
+## To change
+
+Moderate. The package layout and the ports are a compile-time concern and
+move mechanically. The cursor table is a schema change, and the wire renames
+are a coordinated change to the Flutter client and `tool/smoke_test.py` —
+both cheap only while this project has no deployed instance to preserve.
+Nothing here was written as a migration onto an existing schema: with no data
+anywhere, `V1__init.sql` was amended in place, so reversing this means
+amending it again rather than reverting a numbered step.
+
+## Revisions
+
+None yet.

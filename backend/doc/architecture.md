@@ -26,43 +26,67 @@ means. Those are client concerns
 ([ADR-0001](../../doc/adr/0001-server-never-reads-note-content.md)), and
 keeping them there is what makes everything else hang together.
 
-## Layers
+## Slices
 
 ```
 com.keepclone.backend
-  config/     security chain, token filter, error mapping
-  account/    accounts (JPA)
-  device/     devices (JPA)
-  auth/       server info, account creation, enrolment, secret issuing
-  sync/       push, pull, purge, the change log
+  config/     security chain, error mapping — composition, no wire contract
+  server/     GET /server-info, aggregating what each slice publishes
+  account/    the account and its opaque documents; registration
+  auth/       credentials in both forms, and the act of proving one
+  sync/       push, pull, purge, the change log, and its own device cursors
 ```
 
-Small and layered on purpose: controller → service → store, no hexagonal
-ceremony for an application whose domain logic is "append a row, read a
-range".
+Cut on one axis — the capability — and each slice holds the tables that
+answer for it ([ADR-0025](../../doc/adr/0025-backend-slices-own-their-tables.md)).
+An earlier layout named `account/` and `device/` after tables and `auth/`
+after a capability owning none, which produced a package cycle: the
+capability had nowhere to put its data access, so it reached into theirs and
+they reached back.
 
-**Two persistence styles, deliberately.** Accounts and devices are mutable
-entities with identity, so they use Spring Data JPA. The change log is
-append-only and read by keyset scan, and it needs
-`insert … on conflict do nothing returning`, which JPA cannot express — so
-`ChangeLogStore` uses `JdbcClient` and plain SQL. Each is used where it is
-actually the better tool; do not "unify" them.
+The line between `account/` and `auth/` is *the account and what it holds*
+against *what may reach it*. That is why `AccountKey` and `Device` sit
+together in `auth/` beside the `OpaqueSecrets` that issues both, and why the
+URL space says `/auth/keys` and `/auth/devices`.
+
+Where one slice needs something from another it calls a narrow published
+class, and the arrow points one way:
+
+| Edge | Port |
+|---|---|
+| server → account | `RegistrationPolicy.isOpen()` |
+| account → auth | `AccountKeyService.mint(accountId)` |
+| sync → auth | `DeviceDirectory.existing(deviceRowIds)` |
+| sync → auth | `DeviceDirectory.enrolledSince(instant, limit)` |
+
+`auth/` imports no other slice, and nothing points into `sync/`.
+
+Inside a slice it is small and layered on purpose: controller → service →
+store, no hexagonal ceremony for an application whose domain logic is "append
+a row, read a range".
+
+**Two persistence styles, deliberately.** Accounts, keys and devices are
+mutable entities with identity, so they use Spring Data JPA. Sync's two tables
+are read by keyset scan and written with `insert … on conflict do nothing
+returning` and `greatest(…)` upserts, which JPA cannot express — so
+`ChangeLogStore` and `SyncCursorStore` use `JdbcClient` and plain SQL. Each is
+used where it is actually the better tool; do not "unify" them.
 
 ## Persistence
 
-| Table | Purpose |
-|---|---|
-| `accounts` | a random id and the per-account `seq` counter; no personal data at all |
-| `account_keys` | hashed API keys, one-to-many per account |
-| `account_key_material` | the account's wrapped keyring, one opaque document per account |
-| `devices` | one row per installation; hashed bearer token, last pulled `seq`, which key enrolled it — deliberately no name |
-| `snapshots` | the append-only log: one row per record version |
+| Table | Owner | Purpose |
+|---|---|---|
+| `accounts` | `account/` | a random id and the per-account `seq` counter; no personal data at all |
+| `account_key_material` | `account/` | the account's wrapped keyring, one opaque document per account |
+| `account_keys` | `auth/` | hashed API keys, one-to-many per account |
+| `devices` | `auth/` | one row per installation; hashed bearer token, last seen, which key enrolled it — deliberately no name, and no sync state |
+| `snapshots` | `sync/` | the append-only log: one row per record version |
+| `sync_device_cursors` | `sync/` | how far each device has pulled |
+| `sync_maintenance` | `sync/` | one row: where the daily pass last looked for new devices |
 
-There is one migration, `V1__init.sql`. An earlier draft split this across
-V1 and V2, but with no deployed instance to preserve, folding them together
-left a schema that reads as a design rather than as a history of one.
+Migrations are immutable and a change is a new `V<n>__<name>.sql`.
 
-### Four details that are load-bearing
+### Five details that are load-bearing
 
 **Sequence allocation.** `seq` comes from a counter column on `accounts`,
 incremented inside the account's advisory lock. Not a Postgres sequence: a
@@ -97,6 +121,50 @@ read that runs every five seconds per device.
 lost — a phone that dropped off wifi mid-sync — can be replayed verbatim:
 the insert becomes a no-op and the ack is unchanged. Keep both the
 constraint and `on conflict do nothing returning`.
+
+**A pull writes its cursor even when it delivers nothing.** The empty page is
+the branch every caught-up device takes, and it is what creates a device's
+cursor row in the first place. Until that row exists the device is invisible
+to tombstone collection, so skipping the write on an empty page would let a
+tombstone be dropped before the device it was meant for ever asked.
+
+## Tombstone collection
+
+A tombstone may only be dropped once every device on its account has pulled
+past it, so collection is really a question about the *set* of cursors: is
+this the right set to take the minimum of? Two things can make it wrong — a
+device that enrolled and never pulled has no row, and a device that was
+signed out leaves one behind — and sync fixes both by asking, on a daily
+pass, before it collects:
+
+1. **Seed.** `DeviceDirectory.enrolledSince(watermark, limit)` for devices
+   that enrolled since the pass last looked, each given a cursor at 0.
+2. **Sweep.** Page over `sync_device_cursors` and ask
+   `DeviceDirectory.existing(page)`, dropping the ids auth no longer has.
+3. **Collect.** For each account the log says holds a tombstone, take the
+   lowest cursor on it and purge everything at or below.
+
+None of it is required for correctness — nothing here loses data, it only
+reclaims storage — which is what makes a self-healing sweep the right shape
+rather than a `DeviceRevoked` / `DeviceEnrolled` event that auth would have
+to remember to publish
+([ADR-0025](../../doc/adr/0025-backend-slices-own-their-tables.md)).
+
+Three details in that are easy to get wrong:
+
+- **`created_at`, not an update time.** Re-enrolling from a known device
+  rotates its token on the existing row; that device already has a cursor and
+  is not new to anyone asking.
+- **The watermark is an optimization, not a mechanism.** Seeding is `insert …
+  on conflict do nothing`, so a stale or reset one costs a wasted query. The
+  pass deliberately re-asks over an overlapping window, because `created_at`
+  is stamped when the entity is constructed rather than when it commits — a
+  row can appear bearing a timestamp an earlier pass already swept past, and
+  an exact `>` would skip it permanently.
+- **No cursors at all means collect nothing.** That is the fail-safe: a
+  lookup that goes wrong collects *less*, and a tombstone kept too long costs
+  storage while one dropped too early costs a note that comes back from the
+  dead.
 
 ## Authentication
 
@@ -136,11 +204,18 @@ Cost: one indexed lookup per request. At this scale, irrelevant; in exchange
 the whole refresh-token apparatus never has to be built. This mirrors how
 Immich handles the same problem.
 
-**The device row is also load-bearing for sync**, which is easy to miss. It
-carries the device's last pulled `seq`, and that is what lets the server drop
-tombstones once every device has seen them. A device inactive past the
-threshold is signed out so it cannot pin them forever — so signing out is no
-longer purely a security action.
+**`last_seen_at` is written when a request authenticates**, not when it
+syncs, throttled by `keepclone.device.last-seen-refresh-interval` because the
+client polls every five seconds and nothing reads liveness at that
+resolution. So it means "this device called the server", which is what the
+inactivity sign-out should be measuring.
+
+**Signing out is not purely a security action.** A device that never reports
+back would pin every tombstone on its account forever, so `auth/` signs out
+anything silent past `keepclone.device.inactive-after` (90 days) on its own
+daily schedule, half an hour before sync's pass. The two used to run inline,
+in that order, and no longer have to: sync notices the device is gone on
+whichever pass comes next, and a late sign-out costs one more pass.
 
 Registration is open **by default**, because the deployment target is a
 private network where reachability is the real gate
@@ -165,11 +240,11 @@ bridges them via one property in `application.yml`).
 | `GET /server-info` | identify the server, and whether it creates accounts |
 | `POST /accounts` | create an account, returning its first API key |
 | `POST /auth/enrol` | trade an API key for this device's token |
-| `GET /devices` | the account's devices, without their names |
-| `DELETE /devices/{id}` | sign a device out for good |
-| `GET /account/keys` | the account's API keys, without revealing them |
-| `POST /account/keys` | mint a key, returned exactly once |
-| `DELETE /account/keys/{id}` | revoke a key |
+| `GET /auth/devices` | the account's devices, without their names |
+| `DELETE /auth/devices/{id}` | sign a device out for good |
+| `GET /auth/keys` | the account's API keys, without revealing them |
+| `POST /auth/keys` | mint a key, returned exactly once |
+| `DELETE /auth/keys/{id}` | revoke a key |
 | `GET /account/key-material` | the account's wrapped keyring, for a device that is unlocking |
 | `PUT /account/key-material` | replace it, after a passphrase change |
 | `POST /sync/push` | store snapshots, get back the `seq` range they occupied |
@@ -180,6 +255,13 @@ bridges them via one property in `application.yml`).
 
 `push` and `pull` mirror the client's `SyncTransport` exactly — that
 interface is the specification this was built to satisfy.
+
+**`/auth` is a mixed-authentication prefix.** `POST /auth/enrol` is anonymous
+because a device that has not enrolled has nothing to authenticate with,
+while the two credential-management routes beside it are not. The chain lists
+every public path individually and by method; a `/auth/**` permitAll would
+hand an anonymous caller the account's keys, so
+`CredentialManagementApiTest` asserts the 401 and says so in the test names.
 
 **The account always comes from the token, never from the request body.**
 There is no parameter a client could set to reach another account's data;
@@ -277,3 +359,7 @@ itself when no backend is reachable.
   `org.testcontainers.postgresql`, and dropped its generic parameter.
 - **`pg_advisory_xact_lock` returns `void`**, which the JDBC driver cannot
   read as a number; the row has to be read untyped.
+- **pgjdbc will not hand you an `Instant` for a `timestamptz`.** Hibernate
+  maps one fine, so entity fields hide this; raw `JdbcClient` code does not.
+  Read the column as an `OffsetDateTime` and convert, and bind parameters the
+  same way round (`SyncCursorStore`).

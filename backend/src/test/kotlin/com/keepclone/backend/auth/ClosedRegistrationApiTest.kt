@@ -1,5 +1,6 @@
 package com.keepclone.backend.auth
 
+import com.keepclone.backend.account.RegistrationService
 import com.keepclone.backend.support.ApiTestClient
 import com.keepclone.backend.support.PostgresTest
 import org.assertj.core.api.Assertions.assertThat
@@ -22,7 +23,7 @@ import tools.jackson.databind.ObjectMapper
 class ClosedRegistrationApiTest(
     @Autowired mockMvc: MockMvc,
     @Autowired objectMapper: ObjectMapper,
-    @Autowired private val authService: AuthService,
+    @Autowired private val registration: RegistrationService,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)
@@ -47,7 +48,7 @@ class ClosedRegistrationApiTest(
     fun `a key handed out by the operator still enrols`() {
         // The operator provisioning an account out of band. The flag gates
         // account creation over HTTP, never enrolment.
-        val apiKey = authService.createAccount().apiKey
+        val apiKey = registration.register().apiKey
 
         assertThat(api.enrol(apiKey, "device-closed-reg")).isNotBlank()
     }

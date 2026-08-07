@@ -6,18 +6,25 @@ import java.time.Duration
 @ConfigurationProperties(prefix = "keepclone.sync")
 data class SyncProperties(
     val pullPageSize: Int = 500,
-)
-
-@ConfigurationProperties(prefix = "keepclone.device")
-data class DeviceProperties(
-    val lastSeenRefreshInterval: Duration = Duration.ofMinutes(5),
 
     /**
-     * How long a device may stay silent before it is signed out.
+     * How many rows the maintenance pass handles per round trip.
      *
-     * This is not only a security setting: a device that never reports back
-     * would otherwise pin every tombstone on its account forever, since a
-     * tombstone may only be dropped once all devices have pulled past it.
+     * It bounds memory and, because every batch is one statement, it also
+     * bounds how long any single lock is held. Raising it makes the pass
+     * faster and its footprint larger; nothing about correctness moves.
      */
-    val inactiveAfter: Duration = Duration.ofDays(90),
+    val maintenanceBatchSize: Int = 500,
+
+    /**
+     * How far back before the recorded watermark the pass looks for newly
+     * enrolled devices.
+     *
+     * A device's `created_at` is stamped when the row is constructed, not
+     * when it commits, so a row can appear in the table bearing a timestamp
+     * that an earlier pass has already swept past. Re-asking over an
+     * overlapping window is what stops that device being skipped for good,
+     * and it is nearly free -- seeding does nothing on conflict.
+     */
+    val seedWindowOverlap: Duration = Duration.ofHours(1),
 )

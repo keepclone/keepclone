@@ -2,7 +2,7 @@ package com.keepclone.backend.config
 
 import com.keepclone.backend.account.KeyMaterialMissingException
 import com.keepclone.backend.auth.InvalidApiKeyException
-import com.keepclone.backend.auth.RegistrationClosedException
+import com.keepclone.backend.account.RegistrationClosedException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.MethodArgumentNotValidException

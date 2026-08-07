@@ -14,7 +14,7 @@ import java.util.UUID
  *
  * There is no email, no password and no profile
  * (`doc/adr/0019-api-keys-not-passwords.md`): an account is a random id, and
- * the credential that reaches it is an [com.keepclone.backend.account.AccountKey].
+ * the credential that reaches it is an [com.keepclone.backend.auth.AccountKey].
  * Keeping this row free of personal data is not tidiness -- it is what lets
  * `doc/security.md` say the server holds none at all.
  */

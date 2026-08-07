@@ -10,10 +10,10 @@ import java.util.UUID
  * An account's keyring, wrapped by a client under a secret this server never
  * sees.
  *
- * Not to be confused with [AccountKey], which is an API key -- a credential
- * that enrols a device. This is encryption key material: the sealed document a
- * joining device downloads and opens with a passphrase or recovery code
- * (`doc/encryption.md`).
+ * Not to be confused with [com.keepclone.backend.auth.AccountKey], which is an
+ * API key -- a credential that enrols a device. This is encryption key
+ * material: the sealed document a joining device downloads and opens with a
+ * passphrase or recovery code (`doc/encryption.md`).
  *
  * [materialJson] is opaque in exactly the sense
  * [com.keepclone.backend.sync.SnapshotRow.contentJson] is: never parsed,

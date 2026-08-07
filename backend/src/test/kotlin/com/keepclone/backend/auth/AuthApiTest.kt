@@ -1,6 +1,5 @@
 package com.keepclone.backend.auth
 
-import com.keepclone.backend.device.DeviceRepository
 import com.keepclone.backend.support.ApiTestClient
 import com.keepclone.backend.support.PostgresTest
 import org.assertj.core.api.Assertions.assertThat

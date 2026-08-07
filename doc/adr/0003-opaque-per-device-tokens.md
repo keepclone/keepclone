@@ -1,7 +1,7 @@
 # ADR-0003: Auth is opaque per-device tokens, not JWT
 
 - **Status:** Accepted
-- **Decided:** 2026-07-30 (revised 2026-08-01)
+- **Decided:** 2026-07-30 (revised 2026-08-07)
 - **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
 
 Login issues 256 random bits; the server stores their SHA-256 on the device
@@ -54,3 +54,18 @@ later behind the same filter, as an option.
   is gone. Revoking a device also became a user-facing action rather than a
   DBA one, which makes the tombstone-collection lever above something a person
   can actually pull.
+
+- **2026-08-07** — The pull cursor left the device row. It was sync's state
+  stored in auth's table, so it is now `sync_device_cursors`, keyed on the
+  device row id ([ADR-0025](0025-backend-slices-own-their-tables.md)). The
+  2026-08-01 revision above still holds in substance: per-device identity is
+  what makes tombstone collection possible, and signing an inactive device out
+  is still the lever that stops one pinning tombstones forever — sync notices
+  the device is gone on its next pass and drops the cursor with it.
+
+  Two smaller shifts came with it. `last_seen_at` is now written when a
+  request authenticates rather than when it syncs, so liveness means "this
+  device called the server" instead of "this device pulled". And the
+  inactivity sign-out is scheduled by `auth/` rather than run inline before
+  collection, so the two are no longer ordered — a sign-out the collection
+  pass missed costs one more pass and nothing else.

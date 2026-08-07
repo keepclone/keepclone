@@ -64,16 +64,28 @@ enough to launch Gradle — do not add a system JDK requirement.
 
 ## Conventions
 
-- **Package by feature** (`account/`, `device/`, `auth/`, `sync/`,
-  `config/`), controller -> service -> store. No extra abstraction layers:
+- **Package by capability** (`config/`, `server/`, `account/`, `auth/`,
+  `sync/`), controller -> service -> store. No extra abstraction layers:
   this application appends rows and reads ranges.
+- **A slice owns its tables and is reached by a named call** (ADR-0025).
+  Never read or write another slice's table — not through its entity, not
+  through its repository, and not through a foreign key that does it
+  invisibly. Where one slice genuinely needs something, add a narrow class
+  that states the one question (`RegistrationPolicy`, `DeviceDirectory`) and
+  keep the arrow pointing one way. `auth/` imports no other slice; keep it
+  that way.
+- **Between slices, reconcile rather than notify.** Sync's cursors and
+  auth's devices drift apart by design, and a daily sweep that asks fixes it.
+  Add a cross-domain event only for a real invariant with a user waiting on
+  it — account deletion, when it exists.
 - **Flyway owns the schema.** Hibernate is `validate` and may never alter
   it. Migrations are immutable once merged — add `V<n>__<name>.sql`, never
   edit an applied one.
-- **JPA for entities with mutable identity** (accounts, devices).
-  **`JdbcClient` and plain SQL for the change log**, which needs
-  `insert ... on conflict do nothing returning` and keyset scans that JPA
-  cannot express. Do not "unify" these; each is used where it fits.
+- **JPA for entities with mutable identity** (accounts, keys, devices).
+  **`JdbcClient` and plain SQL for the change log and sync's cursors**, which
+  need `insert ... on conflict do nothing returning`, `greatest(...)` upserts
+  and keyset scans that JPA cannot express. Do not "unify" these; each is
+  used where it fits.
 - **DTOs are Kotlin data classes with camelCase properties.** The wire
   format is snake_case, handled globally by
   `spring.jackson.property-naming-strategy` — do not annotate per field.

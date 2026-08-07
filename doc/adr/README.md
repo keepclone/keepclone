@@ -23,7 +23,7 @@ supersede links pointing both ways, and update
 | [0002](0002-notes-sync-as-whole-snapshots.md) | Notes sync as whole snapshots, not editor operations | Accepted, revised |
 | [0011](0011-one-snapshot-per-note.md) | One snapshot per note — no note/document split on the wire | Accepted |
 | [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | Accepted |
-| [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | Accepted |
+| [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | Accepted, revised |
 | [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | Accepted, unbuilt |
 | [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | Accepted |
 | [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | Accepted, policy deferred |
@@ -39,7 +39,7 @@ supersede links pointing both ways, and update
 |---|---|---|
 | [0003](0003-opaque-per-device-tokens.md) | Auth is opaque per-device tokens, not JWT | Accepted, revised |
 | [0004](0004-registration-is-open.md) | Registration is open | Accepted, revised |
-| [0019](0019-api-keys-not-passwords.md) | Accounts authenticate with an API key, not email and password | Accepted |
+| [0019](0019-api-keys-not-passwords.md) | Accounts authenticate with an API key, not email and password | Accepted, revised |
 
 ## Encryption
 
@@ -57,6 +57,12 @@ supersede links pointing both ways, and update
 | [0008](0008-auth-token-in-secure-storage.md) | The auth token lives in the platform keychain | Accepted, revised |
 | [0009](0009-no-router-until-needed.md) | No router until there is a navigation need | Accepted |
 | [0022](0022-features-are-modules.md) | Every feature is a module that wires itself | Accepted, binding on new work |
+
+## Backend
+
+| # | Decision | Status |
+|---|---|---|
+| [0025](0025-backend-slices-own-their-tables.md) | A backend slice owns its tables and is reached by a named call | Accepted, built |
 
 ## Build
 

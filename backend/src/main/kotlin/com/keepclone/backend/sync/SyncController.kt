@@ -1,6 +1,6 @@
 package com.keepclone.backend.sync
 
-import com.keepclone.backend.config.AuthenticatedDevice
+import com.keepclone.backend.auth.AuthenticatedDevice
 import com.keepclone.backend.sync.dto.FetchRecordsRequest
 import com.keepclone.backend.sync.dto.PullRequest
 import com.keepclone.backend.sync.dto.PullResponse

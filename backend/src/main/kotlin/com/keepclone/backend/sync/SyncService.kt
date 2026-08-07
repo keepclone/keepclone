@@ -1,7 +1,6 @@
 package com.keepclone.backend.sync
 
-import com.keepclone.backend.config.AuthenticatedDevice
-import com.keepclone.backend.device.DeviceRepository
+import com.keepclone.backend.auth.AuthenticatedDevice
 import com.keepclone.backend.sync.dto.FetchRecordsRequest
 import com.keepclone.backend.sync.dto.PullRequest
 import com.keepclone.backend.sync.dto.PullResponse
@@ -13,7 +12,6 @@ import com.keepclone.backend.sync.dto.RemoteSnapshotDto
 import com.keepclone.backend.sync.dto.SyncCursorDto
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import java.time.Instant
 import java.util.UUID
 
 /**
@@ -27,9 +25,8 @@ import java.util.UUID
 @Service
 class SyncService(
     private val changeLog: ChangeLogStore,
-    private val devices: DeviceRepository,
+    private val cursors: SyncCursorStore,
     private val syncProperties: SyncProperties,
-    private val deviceProperties: DeviceProperties,
 ) {
 
     /**
@@ -68,8 +65,6 @@ class SyncService(
                 if (stored == seq) allocated += seq
             }
         }
-
-        touchDevice(caller)
 
         return PushResponse(
             seqByClientChangeId = seqByClientChangeId,
@@ -119,7 +114,10 @@ class SyncService(
             maxOf(lastDelivered, highWaterMark)
         }
 
-        recordPullPosition(caller, nextCursor)
+        // Written even when the page came back empty, and even when the
+        // cursor did not move: a device's first pull is what creates its row,
+        // and until that row exists nothing holds tombstones back for it.
+        cursors.recordPullPosition(caller.deviceRowId, caller.accountId, nextCursor)
 
         return PullResponse(
             snapshots = rows.map {
@@ -206,57 +204,15 @@ class SyncService(
     /**
      * Removes tombstones every device on the account has already pulled.
      *
-     * A device that stops reporting would otherwise pin them forever, which
-     * is why an inactive device is signed out first.
+     * An account with no cursors at all collects nothing. That is the
+     * fail-safe: a lookup that goes wrong makes this collect *less* rather
+     * than more, and a tombstone kept too long costs storage while one
+     * dropped too early costs a note that comes back from the dead.
      */
     @Transactional
     fun collectTombstones(accountId: UUID): Int {
         changeLog.lockAccount(accountId)
-        val cursors = devices.findAllByAccountId(accountId).map { it.lastPulledSeq }
-        if (cursors.isEmpty()) return 0
-        return changeLog.purgeDeliveredTombstones(accountId, cursors.min())
-    }
-
-    /**
-     * Signs out devices silent past the threshold.
-     *
-     * On its next launch such a device re-authenticates and bootstraps from
-     * scratch, which is also the moment its stale queued edits are reconciled
-     * against what still exists.
-     */
-    @Transactional
-    fun signOutInactiveDevices(): List<UUID> {
-        val cutoff = Instant.now().minus(deviceProperties.inactiveAfter)
-        val stale = devices.findAllByLastSeenAtBefore(cutoff)
-        devices.deleteAll(stale)
-        return stale.map { it.accountId }.distinct()
-    }
-
-    /** Advances this device's cursor, and its liveness, in one write. */
-    private fun recordPullPosition(caller: AuthenticatedDevice, cursor: Long) {
-        val device = devices.findById(caller.deviceRowId).orElse(null) ?: return
-        val now = Instant.now()
-        val staleLiveness =
-            device.lastSeenAt.plus(deviceProperties.lastSeenRefreshInterval).isBefore(now)
-
-        if (device.lastPulledSeq == cursor && !staleLiveness) return
-
-        device.lastPulledSeq = cursor
-        if (staleLiveness) device.lastSeenAt = now
-        devices.save(device)
-    }
-
-    /**
-     * Refreshes `last_seen_at`, but only once the recorded value is stale
-     * enough to be worth a write -- the client polls every five seconds and
-     * nothing needs that resolution.
-     */
-    private fun touchDevice(caller: AuthenticatedDevice) {
-        val device = devices.findById(caller.deviceRowId).orElse(null) ?: return
-        val now = Instant.now()
-        if (device.lastSeenAt.plus(deviceProperties.lastSeenRefreshInterval).isBefore(now)) {
-            device.lastSeenAt = now
-            devices.save(device)
-        }
+        val lowest = cursors.lowestCursor(accountId) ?: return 0
+        return changeLog.purgeDeliveredTombstones(accountId, lowest)
     }
 }

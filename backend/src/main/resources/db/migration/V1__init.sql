@@ -78,6 +78,12 @@ create table account_key_material (
 -- human-readable name is personal data ("work laptop" names an employer), so
 -- it lives in a `devices` record where it is encrypted and synced like
 -- everything else (doc/adr/0018-records-on-the-wire.md), keyed by device_id.
+--
+-- No sync state either. How far a device has pulled is sync's business and
+-- lives in sync's own table below
+-- (doc/adr/0025-backend-slices-own-their-tables.md). What is left here is
+-- what auth needs to recognise a caller and decide whether to keep letting
+-- it in.
 create table devices (
     id              uuid primary key    default gen_random_uuid(),
     account_id      uuid        not null references accounts (id) on delete cascade,
@@ -88,14 +94,19 @@ create table devices (
     enrolled_via_key_id uuid references account_keys (id) on delete set null,
     token_hash      varchar(64) not null unique,
     created_at      timestamptz not null default now(),
+    -- Written whenever a request authenticates, throttled, so it means "this
+    -- device called the server" rather than "this device pulled". A device
+    -- silent past the threshold is signed out, which is a security decision
+    -- that doubles as the one thing stopping a phone in a drawer pinning
+    -- every tombstone on its account forever.
     last_seen_at    timestamptz not null default now(),
-    -- How far this device has pulled. Load-bearing beyond bookkeeping: a
-    -- tombstone may only be dropped once every device is past it, so a device
-    -- that goes quiet forever is signed out rather than allowed to pin the
-    -- whole set.
-    last_pulled_seq bigint      not null default 0,
     constraint uq_devices_account_device unique (account_id, device_id)
 );
+
+-- Lets sync ask auth for devices enrolled since it last looked, instead of
+-- enumerating the table. Without it that question is a sequential scan of
+-- every device on the server.
+create index idx_devices_created_at on devices (created_at);
 
 -- The change log: one row per record version.
 --
@@ -130,3 +141,51 @@ create table snapshots (
 -- Covers the keyset scan in pull, the group-by used to find each record's
 -- head, and fetch-by-id at bootstrap.
 create index idx_snapshots_account_record on snapshots (account_id, record_id, seq);
+
+-- Narrows "which accounts could possibly have a tombstone to collect" from a
+-- scan of the whole log to a scan of the tombstones, which are a tiny and
+-- self-limiting fraction of it. That question is how the maintenance pass
+-- finds its work, which is why it never needs to enumerate accounts.
+create index idx_snapshots_tombstone_accounts on snapshots (account_id) where deleted;
+
+-- How far each device has pulled: sync's own record, in sync's own table
+-- (doc/adr/0025-backend-slices-own-their-tables.md). A row appears on a
+-- device's first pull, or is seeded by the maintenance pass for one that
+-- enrolled and then went quiet.
+--
+-- Deliberately no foreign key to devices. A cursor whose device is gone pins
+-- tombstones that could have been dropped, which is storage and not
+-- integrity, and an "on delete cascade" here would put sync's behaviour in a
+-- migration that auth's code has no reason to look at. Sync reconciles
+-- instead: its daily pass asks auth which of the ids it holds still exist,
+-- and drops the rest. account_id does cascade, matching snapshots -- that is
+-- this slice's own convention for its own tables, and nothing relies on it
+-- for a revoked device.
+create table sync_device_cursors (
+    device_id       uuid primary key,
+    account_id      uuid   not null references accounts (id) on delete cascade,
+    -- A tombstone may only be dropped once every device is past it, so this
+    -- is the column the whole of tombstone collection reads.
+    last_pulled_seq bigint not null default 0
+);
+
+-- Serves "the lowest cursor on this account" as an index-only scan of one
+-- row, which is what collection asks for once per candidate account.
+create index idx_sync_device_cursors_account
+    on sync_device_cursors (account_id, last_pulled_seq);
+
+-- Where the maintenance pass left off, so seeding is a delta rather than a
+-- full pass over every device that has ever enrolled.
+--
+-- One row, enforced by the check: this is a scalar that needs a home, not a
+-- table anything will ever have two of. It starts at the epoch so the first
+-- pass considers every device once. Losing or resetting it costs a wasted
+-- query and nothing else -- seeding is an insert that does nothing on
+-- conflict, and the pull path seeds a device's cursor itself.
+create table sync_maintenance (
+    singleton             boolean primary key  default true,
+    devices_swept_through timestamptz not null default 'epoch',
+    constraint ck_sync_maintenance_single_row check (singleton)
+);
+
+insert into sync_maintenance (singleton) values (true);

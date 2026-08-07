@@ -34,19 +34,19 @@ class ApiTestClient(
 
     fun serverInfo(): MvcResult = mockMvc.get("/server-info").andReturn()
 
-    fun listDevices(token: String): MvcResult = getJson("/devices", token)
+    fun listDevices(token: String): MvcResult = getJson("/auth/devices", token)
 
     fun revokeDevice(token: String, deviceRowId: String): MvcResult =
-        mockMvc.delete("/devices/{deviceRowId}", deviceRowId) {
+        mockMvc.delete("/auth/devices/{deviceRowId}", deviceRowId) {
             header("Authorization", "Bearer $token")
         }.andReturn()
 
-    fun listKeys(token: String): MvcResult = getJson("/account/keys", token)
+    fun listKeys(token: String): MvcResult = getJson("/auth/keys", token)
 
-    fun mintKey(token: String): MvcResult = postJson("/account/keys", emptyMap(), token)
+    fun mintKey(token: String): MvcResult = postJson("/auth/keys", emptyMap(), token)
 
     fun revokeKey(token: String, keyId: String): MvcResult =
-        mockMvc.delete("/account/keys/{keyId}", keyId) {
+        mockMvc.delete("/auth/keys/{keyId}", keyId) {
             header("Authorization", "Bearer $token")
         }.andReturn()
 
@@ -56,8 +56,11 @@ class ApiTestClient(
     fun storeKeyMaterial(token: String, materialJson: String): MvcResult =
         putJson("/account/key-material", mapOf("material_json" to materialJson), token)
 
-    fun getJson(path: String, token: String): MvcResult =
-        mockMvc.get(path) { header("Authorization", "Bearer $token") }.andReturn()
+    /** Sends no `Authorization` header at all when [token] is null. */
+    fun getJson(path: String, token: String? = null): MvcResult =
+        mockMvc.get(path) {
+            token?.let { header("Authorization", "Bearer $it") }
+        }.andReturn()
 
     fun push(token: String, body: String): MvcResult = postJson("/sync/push", body, token)
 

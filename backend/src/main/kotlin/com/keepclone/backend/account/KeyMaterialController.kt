@@ -1,8 +1,8 @@
 package com.keepclone.backend.account
 
-import com.keepclone.backend.auth.dto.KeyMaterialResponse
-import com.keepclone.backend.auth.dto.StoreKeyMaterialRequest
-import com.keepclone.backend.config.AuthenticatedDevice
+import com.keepclone.backend.account.dto.KeyMaterialResponse
+import com.keepclone.backend.account.dto.StoreKeyMaterialRequest
+import com.keepclone.backend.auth.AuthenticatedDevice
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
