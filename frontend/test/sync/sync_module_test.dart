@@ -90,11 +90,12 @@ class _Fixture {
       // Standing in for `AuthModule.authenticatedClient`, which is what
       // `app.dart` passes: the module has no revocation policy of its own
       // any more, it only syncs through whatever client it is handed.
-      createApiClient: (baseUrl) {
+      createApiClient: (baseUrl, token) {
         final server = _FakeServer(statusCode: statusCode);
         servers.add(server);
-        return ApiClient(
+        return ApiClient.authenticated(
           baseUrl: baseUrl,
+          token: token,
           httpClient: server,
           onSessionRejected: (rejectedToken) async {
             rejections++;

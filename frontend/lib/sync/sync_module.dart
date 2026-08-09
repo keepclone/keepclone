@@ -40,7 +40,7 @@ class SyncModule implements Module {
     required CryptoSuite cryptoSuite,
     required SyncRepository syncRepository,
     required SettingsRepository settingsRepository,
-    required ApiClient Function(Uri baseUrl) createApiClient,
+    required ApiClient Function(Uri baseUrl, String token) createApiClient,
     Duration interval = const Duration(seconds: 5),
     Logger? logger,
   }) : _session = session,
@@ -67,11 +67,11 @@ class SyncModule implements Module {
   final SyncRepository _syncRepository;
   final SettingsRepository _settingsRepository;
 
-  /// Required, and deliberately: the client it builds carries the hook that
-  /// reports a refused token (`AuthModule.authenticatedClient`), and a
-  /// default would let a caller assemble an authenticated stack that
-  /// silently does not.
-  final ApiClient Function(Uri baseUrl) _createApiClient;
+  /// Required, and deliberately: the client it builds carries the session's
+  /// token and the hook that reports it being refused
+  /// (`AuthModule.authenticatedClient`), and a default would let a caller
+  /// assemble an authenticated stack that silently does neither.
+  final ApiClient Function(Uri baseUrl, String token) _createApiClient;
 
   /// Single-subscription on purpose. The scheduler is its only subscriber
   /// and subscribes in its own constructor, so an activation emitted before
@@ -158,19 +158,22 @@ class SyncModule implements Module {
     _activations.add(_assemble(session, keyring));
   }
 
+  /// The stack for one session, built around a client that carries that
+  /// session's token.
+  ///
+  /// The token is fixed here rather than read per call. It used to be a
+  /// callback so a re-login could swap it without rebuilding the stack, but
+  /// [_onSessionChanged] is keyed on the token and rebuilds anyway, so the
+  /// indirection bought nothing and cost a "what if there is no token now"
+  /// case in the middle of a flush.
   SyncActive _assemble(Session session, Keyring keyring) {
-    final apiClient = _createApiClient(session.serverUrl);
+    final apiClient = _createApiClient(session.serverUrl, session.token);
     return SyncActive(
       engine: SyncEngine(
         syncRepository: _syncRepository,
         settingsRepository: _settingsRepository,
         transport: HttpSyncTransport(
-          apiClient: SyncApiClient(
-            api: apiClient,
-            // A callback rather than the captured token, so a re-login
-            // swaps it without rebuilding the stack.
-            tokenProvider: () async => _session.value?.token,
-          ),
+          apiClient: SyncApiClient(apiClient),
           codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),
         ),
       ),

@@ -45,14 +45,14 @@ class _FakeServer {
 /// transport sends and how it handles a reply, and readable bodies are what
 /// makes those assertions mean anything. The codec itself is covered in
 /// `sync_codec_test.dart`.
-HttpSyncTransport _transportFor(_FakeServer server, {String? token = 'tkn'}) {
+HttpSyncTransport _transportFor(_FakeServer server, {String token = 'tkn'}) {
   return HttpSyncTransport(
     apiClient: SyncApiClient(
-      api: ApiClient(
+      ApiClient.authenticated(
         baseUrl: Uri.parse('http://example.test:8080'),
+        token: token,
         httpClient: server.client,
       ),
-      tokenProvider: () async => token,
     ),
     codec: const PlaintextSyncCodec(),
   );
@@ -149,17 +149,10 @@ void main() {
       ).equals('Bearer secret-token');
     });
 
-    test('refuses to call the server without a token', () async {
-      // Not an `ApiException`, and deliberately: nobody refused anything,
-      // so dressing it as a 401 made the client's own local state look
-      // like a revocation to whatever classified it.
-      final server = _FakeServer({});
-
-      await check(
-        _transportFor(server, token: null).push(const []),
-      ).throws<MissingToken>();
-      check(server.requests).isEmpty();
-    });
+    // There is no "without a token" case to test any longer. The token is
+    // fixed when the client is built, so a transport that has one cannot
+    // stop having one -- which is what the old test, and the fabricated 401
+    // behind it, existed to cover.
 
     test('surfaces a rejected push as a refused session', () async {
       final server = _FakeServer({

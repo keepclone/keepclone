@@ -37,12 +37,16 @@ class AuthService {
        _deviceId = deviceId,
        _authApiClientFactory =
            authApiClientFactory ??
-           ((serverUrl) => AuthApiClient(ApiClient(baseUrl: serverUrl))),
+           ((serverUrl) =>
+               AuthApiClient(ApiClient.anonymous(baseUrl: serverUrl))),
+       // No revocation hook, and it cannot need one: this client exists for
+       // the few calls between a token being issued and a session existing,
+       // so there is nothing yet for a refusal to end. `enrol` fails whole
+       // instead, leaving the device signed out as it already was.
        _accountApiClientFactory =
            accountApiClientFactory ??
            ((serverUrl, token) => AccountApiClient(
-             api: ApiClient(baseUrl: serverUrl),
-             token: token,
+             ApiClient.authenticated(baseUrl: serverUrl, token: token),
            ));
 
   final SessionStore _sessionStore;

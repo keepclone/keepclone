@@ -35,16 +35,16 @@ class AuthApiClient {
 }
 
 /// Managing the devices and keys on a signed-in account.
+///
+/// Whose account is [_api]'s business, not this class's: it is built from
+/// `ApiClient.authenticated`, so every call here is already the session's.
 class AccountApiClient {
-  const AccountApiClient({required ApiClient api, required String token})
-    : _api = api,
-      _token = token;
+  const AccountApiClient(this._api);
 
   final ApiClient _api;
-  final String _token;
 
   Future<List<DeviceDto>> devices() async {
-    final rows = await _api.getJsonList('/auth/devices', token: _token);
+    final rows = await _api.getJsonList('/auth/devices');
     return rows
         .map((row) => DeviceDto.fromJson(row! as Map<String, dynamic>))
         .toList();
@@ -52,10 +52,10 @@ class AccountApiClient {
 
   /// Signs a device out for good; its token stops working immediately.
   Future<void> revokeDevice(String deviceRowId) =>
-      _api.delete('/auth/devices/$deviceRowId', token: _token);
+      _api.delete('/auth/devices/$deviceRowId');
 
   Future<List<ApiKeyDto>> apiKeys() async {
-    final rows = await _api.getJsonList('/auth/keys', token: _token);
+    final rows = await _api.getJsonList('/auth/keys');
     return rows
         .map((row) => ApiKeyDto.fromJson(row! as Map<String, dynamic>))
         .toList();
@@ -65,8 +65,7 @@ class AccountApiClient {
   Future<MintedApiKeyDto> mintApiKey() async =>
       MintedApiKeyDto.fromJson(await _api.postJson('/auth/keys', {}));
 
-  Future<void> revokeApiKey(String keyId) =>
-      _api.delete('/auth/keys/$keyId', token: _token);
+  Future<void> revokeApiKey(String keyId) => _api.delete('/auth/keys/$keyId');
 
   /// The account's wrapped keyring, or null when it has none.
   ///
@@ -76,10 +75,7 @@ class AccountApiClient {
   /// (`doc/encryption.md`).
   Future<String?> keyMaterial() async {
     try {
-      final response = await _api.getJson(
-        '/account/key-material',
-        token: _token,
-      );
+      final response = await _api.getJson('/account/key-material');
       return KeyMaterialDto.fromJson(response).materialJson;
     } on ApiException catch (exception) {
       if (exception.error == 'no_key_material') return null;
@@ -94,6 +90,5 @@ class AccountApiClient {
   Future<void> storeKeyMaterial(String materialJson) => _api.putJson(
     '/account/key-material',
     KeyMaterialDto(materialJson: materialJson).toJson(),
-    token: _token,
   );
 }

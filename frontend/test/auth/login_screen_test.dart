@@ -120,11 +120,15 @@ AuthService _authServiceWith({
     keyringVault: KeyringVault(Aead1CryptoSuite()),
     localAccountData: _FakeLocalAccountData(),
     deviceId: 'device-1',
-    authApiClientFactory: (serverUrl) =>
-        AuthApiClient(ApiClient(baseUrl: serverUrl, httpClient: client)),
+    authApiClientFactory: (serverUrl) => AuthApiClient(
+      ApiClient.anonymous(baseUrl: serverUrl, httpClient: client),
+    ),
     accountApiClientFactory: (serverUrl, token) => AccountApiClient(
-      api: ApiClient(baseUrl: serverUrl, httpClient: client),
-      token: token,
+      ApiClient.authenticated(
+        baseUrl: serverUrl,
+        token: token,
+        httpClient: client,
+      ),
     ),
   );
 }

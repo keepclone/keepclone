@@ -159,11 +159,15 @@ void main() {
       keyringVault: vault,
       localAccountData: localData,
       deviceId: 'device-1',
-      authApiClientFactory: (url) =>
-          AuthApiClient(ApiClient(baseUrl: url, httpClient: server.client)),
+      authApiClientFactory: (url) => AuthApiClient(
+        ApiClient.anonymous(baseUrl: url, httpClient: server.client),
+      ),
       accountApiClientFactory: (url, token) => AccountApiClient(
-        api: ApiClient(baseUrl: url, httpClient: server.client),
-        token: token,
+        ApiClient.authenticated(
+          baseUrl: url,
+          token: token,
+          httpClient: server.client,
+        ),
       ),
     );
   });

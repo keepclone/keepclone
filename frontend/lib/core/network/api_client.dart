@@ -43,24 +43,65 @@ final class SessionRejected extends ApiException {
 
 /// Shared JSON-over-HTTP plumbing: one place that knows how this API encodes
 /// requests, reports failures, and attaches the bearer token.
+///
+/// **A client is anonymous or authenticated, and says which.** Whose session
+/// a call belongs to is not a per-call decision: the token and the server
+/// address both come from one [Session] and both stop being valid at the
+/// same moment, so both are fixed when the client is built. That is what
+/// frees specific clients like `AccountApiClient` from mentioning tokens
+/// at all — they describe endpoints, and this describes who is calling them.
 class ApiClient {
-  ApiClient({
+  /// A client for the endpoints that are reached before there is a session:
+  /// `/server/info`, `/accounts`, `/auth/enrol`.
+  ///
+  /// It sends no `Authorization` header, so a 401 from one of these means
+  /// the credential in the *body* was refused — a bad API key — and never
+  /// that a session ended. There is no session to end, which is why this
+  /// constructor does not offer [SessionRejected] reporting.
+  ApiClient.anonymous({required Uri baseUrl, http.Client? httpClient})
+    : this._(baseUrl: baseUrl, httpClient: httpClient);
+
+  /// A client for one session, carrying [token] on every request.
+  ///
+  /// [onSessionRejected] is told when the server refuses that token, which
+  /// is how a revocation reaches the rest of the app
+  /// (`auth/auth_module.dart`). It is optional only for the one authenticated
+  /// caller that has no session yet: `AuthService.enrol` reads the account's
+  /// key material with a token it has just been issued, and there is nothing
+  /// to sign out if that fails.
+  ApiClient.authenticated({
+    required Uri baseUrl,
+    required String token,
+    http.Client? httpClient,
+    Future<void> Function(String rejectedToken)? onSessionRejected,
+  }) : this._(
+         baseUrl: baseUrl,
+         httpClient: httpClient,
+         token: token,
+         onSessionRejected: onSessionRejected,
+       );
+
+  ApiClient._({
     required Uri baseUrl,
     http.Client? httpClient,
+    String? token,
     Future<void> Function(String rejectedToken)? onSessionRejected,
   }) : _baseUrl = baseUrl,
        _httpClient = httpClient ?? http.Client(),
+       _token = token,
        _onSessionRejected = onSessionRejected;
 
   final Uri _baseUrl;
   final http.Client _httpClient;
 
-  /// Told once, here, when the server refuses the token a request carried.
+  /// This client's session, or null when it is anonymous.
+  final String? _token;
+
+  /// Told once, here, when the server refuses [_token].
   ///
   /// It is the whole of this client's authentication policy: every
   /// authenticated call goes through [_sendRaw], so a screen never has to
-  /// remember to look for a revocation. Null on a client that carries no
-  /// session — the enrolment path — which cannot raise one.
+  /// remember to look for a revocation.
   ///
   /// It is handed the token that was refused, because a reply can outlive
   /// the session that sent it: a request in flight while the user enrols
@@ -70,38 +111,33 @@ class ApiClient {
 
   Future<Map<String, dynamic>> postJson(
     String path,
-    Map<String, dynamic> body, {
-    String? token,
-  }) => _send('POST', path, body: body, token: token);
+    Map<String, dynamic> body,
+  ) => _send('POST', path, body: body);
 
   Future<Map<String, dynamic>> putJson(
     String path,
-    Map<String, dynamic> body, {
-    String? token,
-  }) => _send('PUT', path, body: body, token: token);
+    Map<String, dynamic> body,
+  ) => _send('PUT', path, body: body);
 
-  Future<Map<String, dynamic>> getJson(String path, {String? token}) =>
-      _send('GET', path, token: token);
+  Future<Map<String, dynamic>> getJson(String path) => _send('GET', path);
 
   /// A GET whose response is a JSON array, as the listing endpoints return.
-  Future<List<Object?>> getJsonList(String path, {String? token}) async {
-    final decoded = await _sendRaw('GET', path, token: token);
+  Future<List<Object?>> getJsonList(String path) async {
+    final decoded = await _sendRaw('GET', path);
     if (decoded is! List) {
       throw ApiException(message: 'expected a JSON array from $path');
     }
     return decoded;
   }
 
-  Future<Map<String, dynamic>> delete(String path, {String? token}) =>
-      _send('DELETE', path, token: token);
+  Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
 
   Future<Map<String, dynamic>> _send(
     String method,
     String path, {
     Map<String, dynamic>? body,
-    String? token,
   }) async {
-    final decoded = await _sendRaw(method, path, body: body, token: token);
+    final decoded = await _sendRaw(method, path, body: body);
     return decoded is Map<String, dynamic> ? decoded : const {};
   }
 
@@ -109,8 +145,8 @@ class ApiClient {
     String method,
     String path, {
     Map<String, dynamic>? body,
-    String? token,
   }) async {
+    final token = _token;
     final http.Response response;
     try {
       final request = http.Request(method, _baseUrl.resolve(path))

@@ -378,10 +378,11 @@ all of that became an unhandled async error with no handler and no log,
 every five seconds.
 
 **Every branch of that policy tests a type, never a status code.** What a
-401 means depends on what the request carried, and only the API boundary
-knows that (see Auth): it raises `SessionRejected`, which the classifier
-reports as `SyncSessionRejected` and does not act on — the session has
-already ended, and the scheduler stops because the session went null. The
+401 means depends on which kind of client sent it, and only the API
+boundary knows that (see Auth): it raises `SessionRejected`, which the
+classifier reports as `SyncSessionRejected` and does not act on — the
+session has already ended, and the scheduler stops because the session went
+null. The
 outcome exists so a user who pressed "Sync now" is told why nothing
 happened. It is named for the *session* because two unrelated refusals are
 due in this same classifier and neither is this one: a row the server will
@@ -477,7 +478,7 @@ reaction is not a thing each screen remembers. It happens once, in
 `ApiClient._sendRaw`, which every authenticated call passes through:
 
 ```
-401 on a request that carried a token
+401 on an authenticated client
   -> AuthModule tells AuthService.signOutAfterRevocation()
   -> session goes null
   -> the gate swaps to the login screen, SyncModule releases its stack
@@ -490,13 +491,25 @@ introduced no new state. `AuthModule` owns it, and
 installed — `SyncModule` takes that method as its client factory rather
 than building clients of its own policy.
 
-**The status code is not the test; what the request carried is.** A 401
-means "your token is gone" only if a token was sent. The enrolment
-endpoints are anonymous, so a bad API key stays an ordinary `ApiException`
-and keeps its message on the login screen. The client's own "I have no
-token to send" is not an `ApiException` at all — it is `MissingToken`, and
-a flush that meets it is skipped. It used to be dressed as a 401, which
-made local state look like a revocation.
+**A client is anonymous or authenticated, and says which.** The status code
+is not what distinguishes a revocation: a 401 means "your token is gone"
+only if a token was sent at all. Rather than test that per call,
+`ApiClient` has two constructors. `ApiClient.anonymous` serves the
+endpoints reached before there is a session — `/server/info`, `/accounts`,
+`/auth/enrol` — sends no `Authorization` header, and takes no revocation
+hook, so a bad API key stays an ordinary `ApiException` with its
+login-screen message and *cannot* be mistaken for a session ending.
+`ApiClient.authenticated` carries one session's token and reports it being
+refused.
+
+**The token is fixed when the client is built, like the server address.**
+Both come from one `Session` and stop being valid at the same moment, so
+neither is a per-call argument: `SyncApiClient` and `AccountApiClient`
+name endpoints and never mention tokens. That is also why there is no "no
+token to send" case — the sync stack is assembled only once a session
+exists and released when it goes, so the condition is unrepresentable
+rather than merely handled. It used to be a fabricated 401, which made the
+client's own local state look like a revocation.
 
 **A refused token can outlive the session that sent it.** A reply arriving
 after the user has enrolled again rejects the *previous* token, so

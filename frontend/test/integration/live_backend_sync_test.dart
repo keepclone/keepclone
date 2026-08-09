@@ -156,12 +156,14 @@ class _Device {
     // A device can enrol twice in one test, and the previous stack's client
     // is nobody else's to close.
     _apiClient?.close();
-    _apiClient = ApiClient(baseUrl: serverUrl);
+    // Both callers enrol first, so the token exists by now -- which is the
+    // same order `SyncModule` assembles in.
+    _apiClient = ApiClient.authenticated(
+      baseUrl: serverUrl,
+      token: auth.token!,
+    );
     _transport = HttpSyncTransport(
-      apiClient: SyncApiClient(
-        api: _apiClient!,
-        tokenProvider: () async => auth.token,
-      ),
+      apiClient: SyncApiClient(_apiClient!),
       // The codec the app ships, so what crosses the wire here is real
       // ciphertext and the server is being handed exactly what it will get in
       // production.

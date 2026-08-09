@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 
 import '../../core/network/api_client.dart';
-import '../data/sync_api_client.dart';
 import 'sync_activation.dart';
 import 'sync_outcome.dart';
 
@@ -182,12 +181,6 @@ class SyncScheduler {
   /// server" and needs no new exception type. Everything that is none of
   /// these is a real defect and says so.
   SyncOutcome _classify(Object error, StackTrace stackTrace) {
-    // Before the [ApiException] branch, because it is not one: no request
-    // was made, so this is a precondition that stopped holding mid-flush
-    // rather than an answer from anybody.
-    if (error is MissingToken) {
-      return const SyncSkipped(SyncSkipReason.suspended);
-    }
     if (error is SessionRejected) return const SyncSessionRejected();
     if (error is ApiException && error.statusCode == null) {
       return const SyncUnreachable();

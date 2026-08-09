@@ -122,11 +122,12 @@ class _Fixture {
     );
     module = AuthModule(
       authService: authService,
-      createApiClient: (baseUrl, onSessionRejected) {
+      createApiClient: (baseUrl, token, onSessionRejected) {
         final server = _FakeServer(statusCode: statusCode, body: body);
         servers.add(server);
-        return ApiClient(
+        return ApiClient.authenticated(
           baseUrl: baseUrl,
+          token: token,
           httpClient: server,
           onSessionRejected: onSessionRejected,
         );
@@ -181,22 +182,25 @@ void main() {
   });
 
   test('a 401 on a request that carried no token clears nothing', () async {
-    // A bad API key at enrolment. The endpoint is anonymous, so the status
-    // code is the same and the meaning is not: the login screen shows its
-    // message and the device stays signed in as whoever it was.
+    // A bad API key at enrolment. The status code is the same and the
+    // meaning is not: the login screen shows its message and the device
+    // stays signed in as whoever it was.
+    //
+    // `ApiClient.anonymous` takes no revocation hook at all, so the wrong
+    // half of this is not merely untested but unwritable. What is left to
+    // check is that the *exception* stays an ordinary one, since callers
+    // branch on the type.
     final fixture = _Fixture(
       statusCode: 401,
       body: '{"error":"invalid_api_key"}',
     );
     await fixture.signIn();
-    final unauthenticated = ApiClient(
+    final unauthenticated = ApiClient.anonymous(
       baseUrl: Uri.parse('http://sync.test'),
       httpClient: _FakeServer(
         statusCode: 401,
         body: '{"error":"invalid_api_key"}',
       ),
-      onSessionRejected: (_) async =>
-          throw StateError('an anonymous 401 is not a revocation'),
     );
 
     await check(

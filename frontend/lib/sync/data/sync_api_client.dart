@@ -3,33 +3,21 @@ import 'dto/sync_dtos.dart';
 
 /// The `/sync` half of the backend API.
 ///
-/// The token is read through a callback rather than captured at construction
-/// so a re-login swaps it without rebuilding the sync stack.
+/// It names endpoints and nothing else. Which session these calls belong to
+/// is fixed when [_api] is built (`ApiClient.authenticated`); the stack is
+/// assembled only once a session exists, and released when it goes.
 class SyncApiClient {
-  const SyncApiClient({
-    required ApiClient api,
-    required Future<String?> Function() tokenProvider,
-  }) : _api = api,
-       _tokenProvider = tokenProvider;
+  const SyncApiClient(this._api);
 
   final ApiClient _api;
-  final Future<String?> Function() _tokenProvider;
 
   Future<PushResponseDto> push(PushRequestDto request) async {
-    final response = await _api.postJson(
-      '/sync/push',
-      request.toJson(),
-      token: await _requireToken(),
-    );
+    final response = await _api.postJson('/sync/push', request.toJson());
     return PushResponseDto.fromJson(response);
   }
 
   Future<PullResponseDto> pull(PullRequestDto request) async {
-    final response = await _api.postJson(
-      '/sync/pull',
-      request.toJson(),
-      token: await _requireToken(),
-    );
+    final response = await _api.postJson('/sync/pull', request.toJson());
     return PullResponseDto.fromJson(response);
   }
 
@@ -38,42 +26,17 @@ class SyncApiClient {
     final response = await _api.postJson(
       '/sync/records:fetch',
       request.toJson(),
-      token: await _requireToken(),
     );
     return PullResponseDto.fromJson(response);
   }
 
   /// Drops a note and every version of it, server-side and atomically.
   Future<void> purgeRecord(String recordId) async {
-    await _api.delete('/sync/records/$recordId', token: await _requireToken());
+    await _api.delete('/sync/records/$recordId');
   }
 
   /// Drops specific versions, for records that keep only their newest.
   Future<void> purgeSnapshots(PurgeSnapshotsRequestDto request) async {
-    await _api.postJson(
-      '/sync/snapshots:purge',
-      request.toJson(),
-      token: await _requireToken(),
-    );
+    await _api.postJson('/sync/snapshots:purge', request.toJson());
   }
-
-  Future<String> _requireToken() async {
-    final token = await _tokenProvider();
-    if (token == null) throw const MissingToken();
-    return token;
-  }
-}
-
-/// There was no token to send, so no request was made.
-///
-/// Deliberately not an [ApiException]: nothing was refused by anyone. It
-/// happens when the session goes null between the sync stack being
-/// activated and a flush reading the token, and it used to be dressed as a
-/// 401 — which made the client's own local state look like a revocation and
-/// signed the device out over it.
-final class MissingToken implements Exception {
-  const MissingToken();
-
-  @override
-  String toString() => 'MissingToken: not signed in';
 }

@@ -4,7 +4,6 @@ import 'package:checks/checks.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/network/api_client.dart';
-import 'package:keepclone/sync/data/sync_api_client.dart';
 import 'package:keepclone/sync/domain/sync_activation.dart';
 import 'package:keepclone/sync/domain/sync_codec.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
@@ -159,28 +158,6 @@ void main() {
       async.flushMicrotasks();
 
       check(harness.outcomes.first).isA<SyncFailed>();
-
-      harness.disposeWith(async);
-    });
-  });
-
-  test('no token to send is a skipped flush, not a rejection', () {
-    // The session went null between the stack being activated and the flush
-    // reading the token. Nobody refused anything, and signing the device out
-    // over its own local state is what testing the status code used to do.
-    fakeAsync((async) {
-      final harness = _Harness();
-      harness.activate(_FakeEngine(throws: const MissingToken()));
-      async.flushMicrotasks();
-
-      async.elapse(const Duration(seconds: 5));
-      async.flushMicrotasks();
-
-      check(harness.outcomes.first)
-          .isA<SyncSkipped>()
-          .has((it) => it.reason, 'reason')
-          .equals(SyncSkipReason.suspended);
-      check(harness.severe).isEmpty();
 
       harness.disposeWith(async);
     });

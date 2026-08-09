@@ -7,14 +7,15 @@ import 'data/auth_api_client.dart';
 import 'data/session_store.dart';
 import 'domain/auth_service.dart';
 
-/// Builds an [ApiClient] for [baseUrl] that reports a refused token by
-/// calling [onSessionRejected] with the token that was refused.
+/// Builds an [ApiClient] carrying [token], which reports a refusal of that
+/// token by calling [onSessionRejected] with it.
 ///
 /// Injected so a test can supply the transport without also having to
 /// re-supply the hook, which is the thing under test.
 typedef AuthenticatedApiClientFactory =
     ApiClient Function(
       Uri baseUrl,
+      String token,
       Future<void> Function(String rejectedToken) onSessionRejected,
     );
 
@@ -69,13 +70,14 @@ class AuthModule implements Module {
   /// already replacing whatever is asking.
   AccountApiClient? get accountApi => _accountApi;
 
-  /// An [ApiClient] for [baseUrl] that reports a refused token.
+  /// An [ApiClient] for [baseUrl] carrying [token], which reports that token
+  /// being refused.
   ///
   /// The single place in `lib/` where that hook is installed. `SyncModule`
   /// takes this as its client factory, which is what makes "raised once"
-  /// literal rather than a convention four call sites have to keep.
-  ApiClient authenticatedClient(Uri baseUrl) =>
-      _createApiClient(baseUrl, _onTokenRejected);
+  /// literal rather than a convention every construction site has to keep.
+  ApiClient authenticatedClient(Uri baseUrl, String token) =>
+      _createApiClient(baseUrl, token, _onTokenRejected);
 
   /// Ends the session the server refused, and only that one.
   ///
@@ -111,9 +113,9 @@ class AuthModule implements Module {
   }
 
   void _assemble(Session session) {
-    final client = authenticatedClient(session.serverUrl);
+    final client = authenticatedClient(session.serverUrl, session.token);
     _client = client;
-    _accountApi = AccountApiClient(api: client, token: session.token);
+    _accountApi = AccountApiClient(client);
   }
 
   void _release() {
@@ -125,5 +127,10 @@ class AuthModule implements Module {
 
 ApiClient _httpApiClient(
   Uri baseUrl,
+  String token,
   Future<void> Function(String rejectedToken) onSessionRejected,
-) => ApiClient(baseUrl: baseUrl, onSessionRejected: onSessionRejected);
+) => ApiClient.authenticated(
+  baseUrl: baseUrl,
+  token: token,
+  onSessionRejected: onSessionRejected,
+);
