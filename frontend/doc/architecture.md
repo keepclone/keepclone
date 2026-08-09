@@ -120,7 +120,7 @@ Two things fall out of this almost for free:
   history — no manual bookkeeping required.
 - **One funnel.** Every keystroke flows through
   `EditorSession._onTransaction` → `DocumentRepository.recordTransaction`,
-  the single place that (a) overwrites the materialized document and
+  the single place that (a) overwrites the `documents` row and
   (b) schedules the note for sync — in one transaction, so text can never
   end up safe on this device and unknown to every other. A future
   remote-accepted change would go through the same funnel.
@@ -129,8 +129,8 @@ Two things fall out of this almost for free:
 
 | Table | Purpose |
 |---|---|
-| `notes` | materialized Note-domain state |
-| `documents` | materialized Document-domain state (one row per note) |
+| `notes` | Note-domain state |
+| `documents` | Document-domain state (one row per note) |
 | `labels` | the account's labels: one row per entry, four states |
 | `note_labels` | which labels a note carries, one row per pair |
 | `settings` | one row; today, where the labels record lives |
@@ -138,6 +138,11 @@ Two things fall out of this almost for free:
 | `scheduled_snapshots` | records whose next snapshot has not been taken yet |
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `key_value` | device id, and the persisted pull cursor |
+
+The first five are the **domain tables**: the account's own content, written
+directly by the feature repositories and read by the UI. The four below them
+are sync's bookkeeping. `## Sync` states which way the relationship runs —
+the domain tables are what a snapshot is built *from*.
 
 One queue, not several: a note syncs as a single snapshot, so queueing it in
 halves would only invite the halves to disagree — and the label set and
@@ -228,7 +233,7 @@ writes no tombstone and pull is a forward-only scan
 ([ADR-0021](../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md)).
 The history that matters lives on the server
 ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)), and the
-mirror that matters locally is the materialized tables above.
+mirror that matters locally is the domain tables above.
 
 Deleting *after* the ack rather than before is what makes that safe: a lost
 ack leaves the row queued, and the resend is deduplicated server-side on
@@ -237,8 +242,8 @@ ack leaves the row queued, and the resend is deduplicated server-side on
 One deliberate performance detail: the queue coalesces rapid keystrokes on
 the same note into a single row (debounced 5s, flushed immediately when a
 dirty note is closed, and flushed again as the app leaves the foreground),
-while the materialized rows still update on *every*
-transaction. In testing, 44 keystrokes queued as exactly 1 sync row.
+while the domain tables still update on *every* transaction. In testing, 44
+keystrokes queued as exactly 1 sync row.
 Coalescing is simply "keep the newest snapshot", since that's what gets
 queued. The close-triggered flush is what makes a retained version
 meaningful rather than arbitrary
@@ -287,6 +292,13 @@ SyncEngine.flush()
   -> advance and persist the cursor
 ```
 
+**The domain tables are primary, and the client keeps no local change log.**
+`notes`, `documents`, `labels` and `settings` are written directly by their
+repositories; a snapshot is assembled *from* those rows at flush time, never
+the other way round. History lives on the server
+([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)), so there
+is nothing local to replay — a pulled record is applied and discarded.
+
 **Pull before push is load-bearing, not tidiness.** A device that hasn't
 caught up ships a stale body inside its next metadata write and reverts
 someone else's typing.
@@ -320,7 +332,7 @@ next launch's ordinary loop.
   provider context, because a caller reaching it directly walks around the
   in-flight guard.
 
-**The preconditions are materialized, not polled.** The module derives a
+**The preconditions arrive as a value, not a poll.** The module derives a
 `SyncActivation` from `AuthService.session`: a session *and* a keyring
 produce `SyncActive`, carrying the engine and the hook that releases it;
 either one going produces `SyncSuspended`. The scheduler subscribes, so a

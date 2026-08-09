@@ -11,8 +11,8 @@ import '../domain/record_kind.dart';
 ///
 /// An outbox: a row is deleted once the server has acked it, so every row
 /// still here is one this device owes the server. Nothing reads a delivered
-/// row -- what this device already sent is described by the materialized
-/// tables, not by a second copy kept here.
+/// row -- what this device already sent is described by the domain tables,
+/// not by a second copy kept here.
 ///
 /// Deleting after the ack rather than before is what makes that safe: a lost
 /// ack leaves the row queued, and the resend is deduplicated server-side on

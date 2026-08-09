@@ -25,9 +25,9 @@ import 'domain/sync_scheduler.dart';
 /// It is the only place the per-session sync stack is assembled, and the
 /// only place sync names what it needs from elsewhere. Its stack cannot
 /// exist before someone signs in — the `ApiClient` needs a server address
-/// and the codec needs the account's keys — so the module also materializes
-/// on the authentication state: it assembles when a session and a keyring
-/// exist, releases when either goes, and publishes what each attempt did.
+/// and the codec needs the account's keys — so the module also follows the
+/// authentication state: it assembles when a session and a keyring exist,
+/// releases when either goes, and publishes what each attempt did.
 ///
 /// [syncNow] is the only way to ask for a flush. `SyncEngine` deliberately
 /// does not go on the provider context: a caller reaching it directly walks

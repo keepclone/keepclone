@@ -7,9 +7,8 @@ import '../domain/note_sort_order.dart';
 import '../../sync/data/snapshot_queue.dart';
 
 /// The single funnel that mutates Note-domain state: every method here
-/// updates the materialized `notes` row and then asks [SnapshotQueue] to
-/// queue the note, so the sync queue can never drift out of sync with what
-/// the UI reads.
+/// updates the `notes` row and then asks [SnapshotQueue] to queue the note,
+/// so the sync queue can never drift out of sync with what the UI reads.
 ///
 /// What gets queued is the *whole* note, content included -- the Note and
 /// Document domains stay separate locally but travel together
@@ -187,7 +186,7 @@ class NoteRepository {
 
   /// Applies one field change, stamps `updatedAt`, and queues the note.
   ///
-  /// Every mutation goes through here so that "materialize, then queue" is
+  /// Every mutation goes through here so that "write the row, then queue" is
   /// one step rather than a pairing each caller has to remember -- and one
   /// transaction, so that a process ending between the two cannot leave an
   /// edit nothing will ever push

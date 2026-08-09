@@ -129,7 +129,7 @@ deletes a record's only remaining content" structurally impossible.
   This is what makes ADR-0021's "a killed process loses the delivery
   attempt, never the edit" true rather than aspirational — down to the
   moment of the edit itself. **A schedule is written in the transaction
-  that materialized the change it describes.** A repository committing its
+  that wrote the change it describes.** A repository committing its
   own rows and its schedule separately can be killed between the two, and
   the version it wrote would then wait for the next edit to that record to
   be noticed at all; so every `SnapshotQueue.schedule*` writes a row and is

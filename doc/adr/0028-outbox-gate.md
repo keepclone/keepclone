@@ -102,7 +102,7 @@ part of the request succeeded; 207 was considered and left alone as
 WebDAV-flavoured for a plain JSON API.
 
 **5. Recovery leans on what snapshots already are.** A snapshot is
-assembled from materialized state, so **the next edit of the same record
+assembled from the domain tables, so **the next edit of the same record
 supersedes a held row**, making "discard the held row" safe the moment a
 newer row exists. The offered actions are: retry (re-assemble and try
 again), discard when superseded, and report — with sanitized detail per

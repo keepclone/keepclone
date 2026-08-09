@@ -208,7 +208,7 @@ class LabelRepository {
 
   /// Writes one entry and queues the label set for sync.
   ///
-  /// Every mutation goes through here so that "materialize, then queue" is
+  /// Every mutation goes through here so that "write the row, then queue" is
   /// one step rather than a pairing each caller has to remember -- and one
   /// transaction, so that a process ending between the two cannot leave a
   /// label nothing will ever push

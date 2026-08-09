@@ -1,6 +1,6 @@
 import 'sync_engine.dart';
 
-/// Whether sync may run at all, materialized as a value.
+/// Whether sync may run at all, as one value rather than a poll.
 ///
 /// The scheduler subscribes to a stream of these rather than polling for a
 /// session and a keyring, so a suspension stops its loop entirely and the

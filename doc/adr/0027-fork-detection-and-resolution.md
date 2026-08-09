@@ -21,10 +21,10 @@ stand; what changes is that a fork is now **detected** and both sides are
 
 Pull-before-push does not protect the outbox. A queued snapshot is a
 payload frozen at flush time; a pull that lands afterwards updates the
-materialized rows and leaves the frozen row exactly as it was. Concretely:
+domain tables and leaves the frozen row exactly as it was. Concretely:
 device D1 edits offline (t1, queued); device D2 edits later (t2, synced).
-D1 reconnects, pulls t2 — its materialized note now shows t2 — then pushes
-the frozen t1, which becomes the record's newest version everywhere else.
+D1 reconnects, pulls t2 — its own note now shows t2 — then pushes the
+frozen t1, which becomes the record's newest version everywhere else.
 Because the push was contiguous with D1's cursor, D1 skips its own write
 and never applies it: D1 shows t2, every other device shows t1, and the
 divergence persists until the next edit from anywhere. The pushing device

@@ -11,9 +11,9 @@ import '../domain/record_kind.dart';
 /// scheduled and is deleted in the same transaction that writes its queue
 /// row, so whatever is left here at the next start is exactly what was lost.
 ///
-/// It holds no content -- the payload is assembled from the materialized
-/// rows at flush time, which is why a snapshot resumed a launch later still
-/// says what the note actually is.
+/// It holds no content -- the payload is assembled from the domain tables at
+/// flush time, which is why a snapshot resumed a launch later still says what
+/// the note actually is.
 ///
 /// Three tables sit beside each other and are easy to confuse:
 /// this one is what this device still owes *itself* a snapshot of,

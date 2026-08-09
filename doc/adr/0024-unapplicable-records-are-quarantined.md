@@ -42,7 +42,7 @@ transactional; the merged kinds are not — `LabelRepository.applyRemote`
 batches and then calls `_collapseDuplicateNames()` as a second write, and
 each adoption path writes settings before delegating. Atomicity is the
 prerequisite for everything below, and it is what makes a "reset all
-materialized state" recovery unnecessary rather than merely unpleasant.
+local state" recovery unnecessary rather than merely unpleasant.
 
 **2. A quarantined record is frozen in both directions.** Later versions of
 it are held rather than applied, which preserves per-record order. Queued
@@ -50,9 +50,9 @@ outbox rows for it are not pushed.
 
 Blocking the outbox is the part that looks over-cautious and is not. A
 snapshot is the whole record, and this device's queued snapshot was built
-from materialized state that provably excludes the held version — it could
-not read it. Pushing wins under last-write-wins and drops content this
-device never saw. For notes that is recoverable, because every version is
+from domain tables that provably exclude the held version — it could not
+read it. Pushing wins under last-write-wins and drops content this device
+never saw. For notes that is recoverable, because every version is
 retained server-side ([ADR-0016](0016-snapshot-cadence-and-retention.md)).
 For the kinds where `keepsOnlyNewestVersion` holds it is not: the purge that
 follows a push deletes the predecessor

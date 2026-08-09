@@ -28,9 +28,8 @@ class _Scheduled {
 /// Every kind of record passes through here: notes queued by
 /// `NoteRepository` and `DocumentRepository`, the label set by
 /// `LabelRepository`, device names by `DeviceNameRepository`, settings by
-/// `SettingsRepository`. Each schedules by
-/// record id, and this reads the materialized rows back at flush time to
-/// build the payload.
+/// `SettingsRepository`. Each schedules by record id, and this reads the
+/// domain tables at flush time to build the payload.
 ///
 /// Assembling at flush time rather than at schedule time matters: a burst of
 /// edits coalesces into a single record holding the latest of everything,
@@ -43,7 +42,7 @@ class _Scheduled {
 /// process that ended left behind
 /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
 ///
-/// **Schedule inside the transaction that materialized the change.** Every
+/// **Schedule inside the transaction that wrote the change.** Every
 /// `scheduleX` writes a row and is awaited for that reason: a repository that
 /// commits its own write and its schedule separately can be killed between
 /// them, and the version it wrote would then wait for the next edit to be
@@ -82,9 +81,9 @@ class SnapshotQueue {
   ///
   /// Five seconds rather than one: it cuts queued rows roughly fivefold, and
   /// every queued row becomes a retained server-side version
-  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`). The materialized
-  /// rows still update on every keystroke; what this awaits is the schedule,
-  /// not the snapshot.
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`). The domain tables
+  /// still update on every keystroke; what this awaits is the schedule, not
+  /// the snapshot.
   Future<void> scheduleNote(String noteId) =>
       _schedule(noteId, RecordKind.note);
 
@@ -184,8 +183,8 @@ class SnapshotQueue {
     }
   }
 
-  /// Reads the materialized rows a record is made of and builds its payload,
-  /// or null when there is nothing left to say.
+  /// Reads the rows a record is made of and builds its payload, or null when
+  /// there is nothing left to say.
   ///
   /// The one place this class maps a kind to a domain, and exhaustive: a new
   /// [RecordKind] does not compile until it says what it is assembled from.
@@ -222,8 +221,8 @@ class SnapshotQueue {
   /// Writes the schedule down, so it survives the process that made it.
   ///
   /// Runs in whatever transaction the caller opened -- drift resolves the
-  /// statement through the current zone -- so a repository that wraps its
-  /// materialized write and its schedule together commits both or neither.
+  /// statement through the current zone -- so a repository that wraps its own
+  /// write and its schedule together commits both or neither.
   Future<void> _recordSchedule(String recordId, RecordKind kind) => _db
       .into(_db.scheduledSnapshots)
       .insertOnConflictUpdate(

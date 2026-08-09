@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart';
 
-/// Materialized document content, one row per note, keyed by `Note.id`.
+/// Document content, one row per note, keyed by `Note.id`.
 ///
 /// This is the Document half of the note: `contentJson` holds the full
 /// AppFlowy `Document.toJson()` output, and there is no domain class over it

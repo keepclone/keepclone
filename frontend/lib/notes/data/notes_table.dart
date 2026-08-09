@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart';
 
-/// Materialized state for the Note domain (architecture.md).
+/// Note-domain state, in the client's own table (architecture.md).
 ///
 /// A note's labels are **not** here: they are a relation, in `note_labels`
 /// next to this file. The array a snapshot carries exists only on the wire.

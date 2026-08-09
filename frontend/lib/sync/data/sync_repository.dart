@@ -289,8 +289,8 @@ class SyncRepository {
   /// Drops every trace of a note locally, without queueing anything.
   Future<void> forgetPurgedNote(String noteId) => _forget(noteId);
 
-  /// Drops the note's materialized rows, anything still queued for it, and
-  /// any snapshot of it still owed.
+  /// Drops the note's own rows, anything still queued for it, and any
+  /// snapshot of it still owed.
   ///
   /// The queue deletion is the reason this is not a plain cascade: a push
   /// still waiting to go out for a note the account has deleted would
