@@ -1,7 +1,9 @@
 # ADR-0012: The change log records only what the server must know
 
-- **Status:** Accepted
-- **Decided:** 2026-08-01
+- **Status:** Accepted, revised
+- **Decided:** 2026-08-01 (revised 2026-08-09)
+- **Refined by:** [ADR-0028](0028-outbox-gate.md) (push is atomic per
+  record)
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 
 The change-log `sync_snapshots` is owned by `sync` domain
@@ -35,11 +37,35 @@ past its own writes when `firstSeq == cursor + 1`. With a burning sequence,
 a rolled-back push elsewhere would be indistinguishable from a concurrent
 write.
 
+## What a push guarantees
+
+Two properties the client has always depended on, stated here because they
+were previously only true by implementation:
+
+**Batch order is preserved.** Snapshots receive sequences in the order the
+request lists them. The client sends its outbox oldest-first, so causal
+order survives into `seq`, which is the order every device applies in.
+Reordering a batch that carried two versions of one record would let the
+older one win everywhere.
+
+**A push is atomic per record, not per request.** The server groups a batch
+by `record_id`; a group containing any invalid snapshot is rejected whole,
+and the rest are stored, with the response naming the rejected groups. Per
+record rather than per snapshot so that a version chain is never half
+stored ([ADR-0028](0028-outbox-gate.md), which argues both the granularity
+and why the whole request is no longer refused). Records are independent
+here — nothing in apply reads across them — so a partial outcome is the
+state an ordinary cursor scan already produces.
+
+Contiguity survives both: the stored groups occupy one range allocated
+under the account lock, so the echo-suppression check below stays exact.
+
 ## A ceiling on `content_json`
 
-A snapshot may carry at most **1 MiB**. A push over that is refused with a
-400 naming the field; nothing is truncated, because a server that cannot read
-an envelope cannot shorten one either.
+A snapshot may carry at most **1 MiB**. A snapshot over that is refused —
+its record's group is rejected with the field named, the rest of the batch
+is stored — and nothing is truncated, because a server that cannot read an
+envelope cannot shorten one either.
 
 The log takes a row per version and puts **no limit on versions per record**,
 so this one column is what decides whether an account can use a blind server
@@ -119,6 +145,18 @@ naive `DateTime` unparseable by the server.
   cannot be entirely device-blind; it is only the *log* that is.
 
 ## Revisions
+
+- **2026-08-09** — The push contract says what it guarantees.
+
+  Order preservation and per-record atomicity were added above. The first
+  changes nothing: request order has always become `seq` order, and it is
+  written down now because the client depends on it and no test pinned it.
+  The second is a real change, argued in
+  [ADR-0028](0028-outbox-gate.md) — a batch used to be refused whole when
+  any snapshot in it failed validation, so one record the server would
+  never accept blocked every other record's delivery indefinitely. The
+  size ceiling above is the first rejection reachable in practice, which
+  is why its wording changed with this.
 
 - **2026-08-01** — `note_id` renamed to `record_id`
   ([ADR-0018](0018-records-on-the-wire.md)). No behavioural change: the

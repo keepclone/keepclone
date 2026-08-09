@@ -125,6 +125,24 @@ active host. If the settings payload ever grows into something size-revealing
 write decoy records at account creation. Note the trap: decoys can never be
 purged, because whichever record survives a cleanup is the real one.
 
+**Everything the payload knows about itself stays inside the ciphertext.**
+The envelope grew fields beyond `kind`: a format generation with
+compatibility bounds ([ADR-0026](adr/0026-payload-format-versioning.md)),
+the causal parent of each version, and fork provenance on conflict copies
+([ADR-0027](adr/0027-fork-detection-and-resolution.md)). All of them are
+encrypted. Outside the ciphertext any one of these is a fingerprint — which
+app version wrote each record, which version begat which, which notes are
+related — handed to the host row by row. The server can act on none of
+them, so it carries none of them.
+
+**What the server does learn per request is the client's API version**, a
+`Keepclone-Api-Version` header ([ADR-0029](adr/0029-api-version-negotiation.md))
+it needs in order to refuse clients below its floor. Coarse — roughly what
+the TLS stack and request shape already give away — and accepted. The
+payload format generation is deliberately *not* in the header; the two
+version numbers move independently so that the one the server enforces
+reveals nothing about the one it must not see.
+
 **Traffic analysis is not addressed.** Request timing, sizes and ordering
 reveal usage patterns. Fetching a target record inside a batch of random ids
 would blunt it; not built, and not worth it while the same adversary can

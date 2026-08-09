@@ -22,7 +22,7 @@ supersede links pointing both ways, and update
 | [0001](0001-server-never-reads-note-content.md) | The server never reads note content | Accepted |
 | [0002](0002-notes-sync-as-whole-snapshots.md) | Notes sync as whole snapshots, not editor operations | Accepted, revised |
 | [0011](0011-one-snapshot-per-note.md) | One snapshot per note — no note/document split on the wire | Accepted |
-| [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | Accepted |
+| [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | Accepted, revised |
 | [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | Accepted, revised |
 | [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | Accepted, unbuilt |
 | [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | Accepted |
@@ -31,7 +31,11 @@ supersede links pointing both ways, and update
 | [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | Accepted, revised |
 | [0021](0021-foreground-sync-and-best-effort-delivery.md) | Sync runs in the foreground; delivery is best-effort on the way out | Accepted, background delivery deferred |
 | [0023](0023-records-route-to-their-domain.md) | A pulled record routes to the domain that owns its kind | Accepted, unbuilt |
-| [0024](0024-unapplicable-records-are-quarantined.md) | A record that cannot be applied is quarantined, not skipped | Accepted, unbuilt |
+| [0024](0024-unapplicable-records-are-quarantined.md) | A record that cannot be applied is quarantined, not skipped | Accepted, revised, unbuilt |
+| [0026](0026-payload-format-versioning.md) | Payload formats are versioned; readers degrade deliberately | Accepted, unbuilt |
+| [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | Accepted, unbuilt |
+| [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | Accepted, unbuilt |
+| [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | Accepted, unbuilt |
 
 ## Auth and deployment
 

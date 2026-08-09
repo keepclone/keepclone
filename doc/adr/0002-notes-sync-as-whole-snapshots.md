@@ -1,7 +1,7 @@
 # ADR-0002: Notes sync as whole snapshots, not editor operations
 
 - **Status:** Accepted
-- **Decided:** 2026-07-30 (revised 2026-08-01)
+- **Decided:** 2026-07-30 (revised 2026-08-01, 2026-08-09)
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 
 What crosses the network is a whole-note snapshot. AppFlowy transactions
@@ -31,6 +31,10 @@ lose one side under last-write-wins. Because full history is retained
 ([ADR-0016](0016-snapshot-cadence-and-retention.md)), the losing side is
 recoverable rather than destroyed.
 
+*The concurrent-edit half of this cost was retired on 2026-08-09:*
+[ADR-0027](0027-fork-detection-and-resolution.md) *detects the fork
+client-side and keeps both sides. Whole snapshots stand unchanged.*
+
 ## To change
 
 A protocol change on both sides plus the conflict algorithm that was
@@ -47,3 +51,12 @@ cannot solve.
 - **2026-08-01** — Removed the claim that the server can compact superseded
   snapshots. Full history is a product requirement; see
   [ADR-0016](0016-snapshot-cadence-and-retention.md).
+
+- **2026-08-09** — The accepted cost narrowed: silent loss under
+  last-write-wins is no longer accepted.
+  [ADR-0027](0027-fork-detection-and-resolution.md) detects concurrent
+  edits before they push (a causal parent in every payload, checked at the
+  outbox) and resolves per kind — for notes, by keeping both sides. What
+  this decision chose remains chosen: whole snapshots, no OT, no CRDT.
+  Fork *detection* is not the conflict algorithm this ADR avoided — merging
+  operations is; detection is a comparison of two ids.

@@ -145,4 +145,14 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
 
 ## Revisions
 
-None yet.
+- **2026-08-09** — The outward mirror exists, and the hold gained a
+  deliberate trigger.
+
+  Decision 2's freeze of queued outbox rows now has its mechanism: the
+  outbox gate ([ADR-0028](0028-outbox-gate.md)) holds them under the typed
+  reason `frozen-by-inbound-hold`, alongside the two outbound-only reasons
+  that gate adds. And a record from a newer payload generation is held by
+  the compatibility ladder ([ADR-0026](0026-payload-format-versioning.md))
+  rather than by a decode failure, which lets the surface distinguish
+  "update this device" from "report a bug" — the severity split this
+  decision's §6 wanted but could not name.

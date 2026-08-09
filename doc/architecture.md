@@ -64,6 +64,19 @@ already stored can become unreachable. It is a tripwire against our own bugs
 rather than a defence against a hostile client;
 [`doc/security.md`](security.md) says why.
 
+Inside the ciphertext, every payload carries a small envelope beside its
+content: `kind` (which domain owns it), `format` with `minRead`/`minWrite`
+(which payload generation wrote it and how an older reader may treat it,
+[ADR-0026](adr/0026-payload-format-versioning.md)), and `parentChangeId`
+(the version this edit was based on,
+[ADR-0027](adr/0027-fork-detection-and-resolution.md)). **The format
+generation is one project-wide integer, currently 1**; it bumps only on a
+change that breaks decoding, additive changes ride the round-trip rule
+instead, and the bump is recorded here and in ADR-0026. The server sees
+none of these fields, deliberately. The client–server contract is versioned
+separately: a `Keepclone-Api-Version` header on every request, with the floor
+on `/server/info` ([ADR-0029](adr/0029-api-version-negotiation.md)).
+
 The client is not so abstract: it keeps real `notes`, `documents`, `labels`,
 `note_labels` and `settings` tables, with a note's labels as an ordinary
 relation. The record view exists only at the wire boundary, which is the only
@@ -193,13 +206,33 @@ expensive rewrite, done once, because the user asked for it.
 ```
 SyncEngine.flush()
   1. pull to drain      -> apply remote snapshots, persist cursor
-  2. push queued        -> ack returns the seq range the push occupied
-  3. advance cursor     -> if firstSeq == cursor + 1
+  2. gate the outbox    -> hold rows that must not push, with a reason
+  3. push queued        -> ack returns the seq range the push occupied
+  4. advance cursor     -> if firstSeq == cursor + 1
 ```
 
 **Pull before push.** A device that has not caught up will otherwise ship a
 stale body inside its next metadata write and revert someone else's typing.
 This ordering is load-bearing, not tidiness.
+
+**The gate** ([ADR-0028](adr/0028-outbox-gate.md)) releases a queued row or
+holds it with a typed reason: `conflict` (its parent is no longer the
+record's head, [ADR-0027](adr/0027-fork-detection-and-resolution.md)),
+`rejected-permanently` (the server said never — one poison row must not
+wedge the rest), or `frozen-by-inbound-hold`
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)). A forked
+note resolves by keeping both sides: the pulled version stays the note, the
+local edit becomes a labelled conflict copy — a new record whose
+`forkedFrom` points at the shared base, its pre-fork history referenced,
+never duplicated. Merge-kinds re-assemble instead, and settings proceeds.
+
+**A push is atomic per record, and preserves order within one.** The server
+groups a batch by record and rejects a group whole if any snapshot in it is
+invalid, storing the rest and naming what it refused
+([ADR-0012](adr/0012-blind-append-only-log.md)). So a record the server
+will never accept — one over the size ceiling — costs that record its
+delivery and costs no other record anything. Per record rather than per
+snapshot, so a version chain is never half stored.
 
 **Echo suppression without a device id.** After pushing, a client may skip
 straight past its own writes when the returned range starts exactly where
@@ -209,8 +242,12 @@ it were its own. Contiguous allocation is what makes that test exact rather
 than merely probable.
 
 **Convergence** needs no server-side merge: every device applies the same
-rows in the same order, so replicas agree. Concurrent edits to one note lose
-one side under last-write-wins — recoverably, since history is retained.
+rows in the same order, so replicas agree. Concurrent edits to one note
+fork, and the fork is caught at the outbox gate before the stale side can
+push — both sides are kept
+([ADR-0027](adr/0027-fork-detection-and-resolution.md)). The wire stays
+linear per record: a fork never reaches the server, which is what lets a
+blind server hand out "newest version" and stay right.
 
 **The loop runs in the foreground only.** There is no background sync: a
 device syncs while its app is open, plus a best-effort push as the app
@@ -297,7 +334,11 @@ not built.
 - **No server-rendered views**, and no hosted feature that needs plaintext.
 - **Nothing is human-readable in the log** once encryption is on, and there
   is no arrival time to debug with.
-- **Last-write-wins loses one side** of a genuinely concurrent edit.
+- **A conflict costs a copy.** A genuinely concurrent edit no longer loses
+  one side silently ([ADR-0027](adr/0027-fork-detection-and-resolution.md));
+  it materialises as a labelled conflict-copy note the user reconciles at
+  leisure. The blind server cannot merge, so the price of losing nothing is
+  an extra note rather than nothing at all.
 
 These were accepted deliberately. The alternative — a server that
 understands notes — forecloses the untrusted-server option permanently, and
@@ -305,9 +346,15 @@ it closes quietly.
 
 ## What is not built yet
 
-- **Client-side conflict handling.** Last-write-wins is implemented, but a
-  remote snapshot landing on a note that is open in the editor is silently
-  lost, and there are no conflict copies.
+- **Client-side conflict handling.** Decided, not built: fork detection at
+  the outbox gate with keep-both for notes
+  ([ADR-0027](adr/0027-fork-detection-and-resolution.md),
+  [ADR-0028](adr/0028-outbox-gate.md)). Until it lands, a concurrent edit
+  still silently loses one side, and a remote snapshot landing under an
+  open editor is still lost — the editor half is U001's rule to decide.
+- **Payload format versioning.** The envelope fields and the reader ladder
+  of [ADR-0026](adr/0026-payload-format-versioning.md), and the API version
+  handshake of [ADR-0029](adr/0029-api-version-negotiation.md).
 - **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
   client must do when it re-logs-in holding stale edits; that half is not
   built.

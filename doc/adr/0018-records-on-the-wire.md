@@ -72,7 +72,11 @@ stale, client pulls, merges, retries) is a sound design. It was rejected:
   currently reads from one place.
 - **It would detect a conflict the merge already resolves.** With
   pull-before-push and a mergeable payload, a stale write converges without
-  anyone being told it happened.
+  anyone being told it happened. *True for the kinds whose apply is a merge
+  (labels, devices); for whole-snapshot kinds a stale push is a blind
+  overwrite, and the client-side gate of
+  [ADR-0027](0027-fork-detection-and-resolution.md) is what catches it.
+  Server-side optimistic concurrency stays rejected for the reasons above.*
 
 The legibility cost is paid down directly: a client **purges the predecessor
 in the same flush that pushes a new version** of a mutable-shaped record, so
@@ -399,3 +403,26 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   `SettingsRepository` now takes a `RecordIds Function()` rather than a value,
   because the repositories are built at startup and the keys arrive at
   sign-in.
+
+- **2026-08-09** — The payload envelope grew, and "a versioned wire change"
+  stopped being a phrase without a mechanism.
+
+  **The envelope carries its format and compatibility bounds.** Beside
+  `kind`, every payload declares `format`, `minRead` and `minWrite`
+  ([ADR-0026](0026-payload-format-versioning.md)), so a reader from another
+  generation degrades deliberately instead of guessing. Inside the
+  ciphertext, like `kind`, and for the same reason: the server must not
+  learn it.
+
+  **Every payload names its causal parent.** `parentChangeId` — the
+  `client_change_id` of the version the edit was based on — travels in the
+  payload, and conflict copies carry `forkedFrom`
+  ([ADR-0027](0027-fork-detection-and-resolution.md)). To let a device map
+  parents to versions, pull now exposes `client_change_id` per row: an
+  additive DTO field, already a plaintext wire column the server dedupes
+  on, so nothing new is revealed.
+
+  **The API contract has a version of its own.** A `Keepclone-Api-Version`
+  header on every request and a floor on `/server/info`
+  ([ADR-0029](0029-api-version-negotiation.md)) — the client–server axis,
+  distinct from the payload generation the server never sees.

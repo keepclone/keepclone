@@ -1,0 +1,165 @@
+# ADR-0027: Concurrent edits fork and are kept — never silently lost
+
+- **Status:** Accepted, unbuilt
+- **Decided:** 2026-08-09
+- **Refines:** [ADR-0002](0002-notes-sync-as-whole-snapshots.md) (retires
+  its accepted silent loss), [ADR-0018](0018-records-on-the-wire.md)
+  (bounds its claim that the merge resolves staleness),
+  [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)
+- **Depends on:** [ADR-0016](0016-snapshot-cadence-and-retention.md),
+  [ADR-0013](0013-deletion-via-tombstone-and-purge.md) (trash as undo),
+  [ADR-0023](0023-records-route-to-their-domain.md) (per-kind owners)
+- **Detail:** [`doc/architecture.md`](../architecture.md)
+
+[ADR-0002](0002-notes-sync-as-whole-snapshots.md) accepted that concurrent
+edits to one note lose one side under last-write-wins, recoverably, since
+history is retained. This decision retires that acceptance. Whole snapshots
+stand; what changes is that a fork is now **detected** and both sides are
+**kept**.
+
+## The defect this closes
+
+Pull-before-push does not protect the outbox. A queued snapshot is a
+payload frozen at flush time; a pull that lands afterwards updates the
+materialized rows and leaves the frozen row exactly as it was. Concretely:
+device D1 edits offline (t1, queued); device D2 edits later (t2, synced).
+D1 reconnects, pulls t2 — its materialized note now shows t2 — then pushes
+the frozen t1, which becomes the record's newest version everywhere else.
+Because the push was contiguous with D1's cursor, D1 skips its own write
+and never applies it: D1 shows t2, every other device shows t1, and the
+divergence persists until the next edit from anywhere. The pushing device
+disagrees with its own push.
+
+[ADR-0018](0018-records-on-the-wire.md)'s append-only argument claimed a
+stale write "converges without anyone being told". That is true for the
+kinds whose apply is a merge (labels, devices) and **false for
+whole-snapshot kinds** (notes, settings), where a stale push is a blind
+overwrite. This decision bounds that claim to the kinds it was true for.
+
+## What is decided
+
+**1. Every snapshot names the version it was based on.** The payload
+carries `parentChangeId`: the `client_change_id` of the version whose state
+the edit started from. A record's first version has none — a root, which by
+definition cannot conflict.
+
+The parent is a change id, not a `seq`, because a device editing offline
+chains snapshots whose predecessors have no seq yet — seq exists only after
+the server acks. Change ids are client-minted before push, already unique,
+and already a plaintext wire column the server dedupes on. Pull exposes
+`client_change_id` per row (an additive DTO field) so any device can map a
+parent to a version it has seen. `seq` keeps its one meaning: the server's
+total order.
+
+**2. The conflict rule.** A queued row is a fork **iff its parent is
+neither an own queued change id nor the record's current head**. A chain of
+this device's own queued rows is linear by construction and is not a
+conflict. The client tracks each record's current head (seq and change id)
+— generalizing the per-record version tracking that already exists for
+purge bookkeeping — and the outbox gate
+([ADR-0028](0028-outbox-gate.md)) checks the rule before any push. A
+forked row is never pushed as the record's newest version: **the conflict
+is resolved before it exits the device**.
+
+The symmetric check on pull is defence in depth: an inbound version whose
+parent is not the head it supersedes was pushed by a client without the
+gate. It is applied (the wire contract stays linear; seq order still
+decides) and the anomaly is surfaced; the overwritten side is recoverable
+from retained history, which is F013's job.
+
+**3. Resolution is per kind, owned by the domain** through the routing
+registry ([ADR-0023](0023-records-route-to-their-domain.md)):
+
+- **Notes: keep both.** The pulled version stands as the note; the local
+  stale-based edit materializes as a **conflict copy** — see below.
+- **Labels, devices: re-assemble.** Their apply already merged the remote
+  entries into materialized state, so a payload rebuilt at push time *is*
+  the resolution. The frozen row is superseded, not pushed.
+- **Settings: proceed.** Three pointer-and-flag fields, write-once or
+  monotonic in practice; `recovery_kit_saved` already merges by OR. A
+  forked settings push is harmless today. Revisit if settings grows fields
+  where it would not be.
+
+**4. Keep-both mechanics.** The copy is a new record: a fresh id, a first
+version with no `parentChangeId` (a root — gate-wise it cannot conflict),
+carrying `forkedFrom: {recordId, changeId}` naming the version the edit
+was based on. The pulled version stays the note; the local edit becomes
+the copy. The user who was present is the one notified, every other device
+already shows the pulled version, and no re-parenting is needed.
+
+**History is referenced, never copied** — the git branch model. Pre-fork
+versions belong to both notes equally and live once, under the original
+record id, where retention already keeps them; the copy's own history
+starts at the fork, and a history view walking past its root follows
+`forkedFrom` into the original's versions. Copying history was rejected as
+structurally impossible at the moment it is needed (fork detection happens
+offline or at reconnect, and the client retains no version log to copy
+from) and as semantically false (duplication fabricates two independent
+pasts and destroys the fact that they were one). A snapshot is the whole
+note ([ADR-0002](0002-notes-sync-as-whole-snapshots.md)), so the copy
+functions fully without its ancestry — the pointer serves the history
+view, nothing load-bearing.
+
+Two consequences, accepted: if the original is purged, `forkedFrom`
+dangles, benignly — the history view ends at the fork root and says so.
+And the original carries no back-pointer, because pushing a version whose
+only content is bookkeeping injects an edit nobody made into retained
+history; "forks of this note" is a local index over copies' `forkedFrom`.
+
+**5. One gate, two arrival times.** A fork among committed work is
+detected and resolved immediately, in the background. A fork against a
+live edit resolves when that edit commits through the outbox — editor
+close, debounce flush, app background — because the commit carries a stale
+parent and hits the same gate. Nothing interrupts the user: keep-both is
+automatic, so the mandatory UX is a notice, never a modal. Cleanup —
+compare, merge by hand, keep one (trash the other, undoable for the trash
+window) — is optional, works on any device because both sides are ordinary
+synced notes, and is F013's surface. What happens to an editor open on the
+note at that moment is U001's decision; this ADR supplies its vocabulary
+and guarantees the commit is gated.
+
+## Considered and rejected
+
+**A fork-tolerant wire** (CouchDB rev-trees, git): push forks freely,
+reconstruct a DAG from parents, select heads client-side, resolve with
+resolution records. Rejected on a structural ground: parents live inside
+the ciphertext, so a **blind server can no longer answer "current version
+of record X"** — `records:fetch` and prioritized bootstrap
+([ADR-0018](0018-records-on-the-wire.md)) would degrade from "fetch one
+version" to "page history and reconstruct". Head selection would become a
+byte-precise cross-client contract, concurrent resolutions a new problem
+class (structurally impossible here, since a fork exists only on the one
+device holding the unpushed row), and every future client forever pays DAG
+logic. Reversibility is asymmetric and favours this decision: parents are
+recorded from generation 1, so a DAG remains reachable later by relaxing
+the gate under a format bump ([ADR-0026](0026-payload-format-versioning.md));
+walking back from a wire where forks were ever legal is not possible.
+
+**Pushing the loser into the record's own history** (then re-asserting the
+winner): durable without a copy, but invisible until a history browser
+exists, applies twice on every sibling, and buries fresh divergence where
+nobody looks. Reachable later from the same recorded parents if the trade
+ever inverts.
+
+**Holding the row until the user picks**: not durable (device-local until
+resolved), single-device, a mandatory decision debt, and it piles up under
+chained forks.
+
+## Cost accepted
+
+- Every payload grows a parent change id, and copies add records.
+- Conflict copies appear in the notes list. They are labelled, they are the
+  user's own text, and the alternative was losing that text.
+- The pull DTO gains a field; `trackServerVersion` runs for every kind.
+
+## To change
+
+The gate is client-side policy over data that is recorded regardless.
+Loosening it (toward fork-tolerance) is a format-generation change and a
+new ADR; tightening it further has nothing left to tighten. The parent
+field itself should outlive any such change — removing it would blind
+every future conflict mechanism at once.
+
+## Revisions
+
+None yet.
