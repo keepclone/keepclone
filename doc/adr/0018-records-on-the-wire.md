@@ -107,12 +107,14 @@ account before it could render anything. Two pieces fix that:
 
 **A record id on the wire is a lowercase v4 UUID.** That is part of the
 contract, not an implementation accident, and both sides enforce it: the
-client asserts it at `SnapshotQueue`, the single point every record passes
-through, and the server rejects a non-conforming `recordId` on push. A v4
-carries 122 bits of payload, which is room for any id scheme this project
-could later want — including derived or encrypted ids, which are 16 bytes
-formatted the same way — so pinning the shape costs no future flexibility.
-Changing it later is a versioned wire change, deliberately.
+client refuses a malformed id at `SnapshotQueue`, the single point every
+record passes through, and the server rejects a non-conforming `recordId` on
+push. The client half is a plain check rather than an assert, so it survives
+into release builds. A v4 carries 122 bits of payload, which is
+room for any id scheme this project could later want — including derived or
+encrypted ids, which are 16 bytes formatted the same way — so pinning the
+shape costs no future flexibility. Changing it later is a versioned wire
+change, deliberately.
 
 Enforcement is on **push only**. Reads and purges stay permissive, because a
 record already stored under some other id has to remain fetchable and, above

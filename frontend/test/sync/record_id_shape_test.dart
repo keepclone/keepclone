@@ -14,9 +14,9 @@ import '../support/test_keys.dart';
 /// dump -- see the settings residual in `doc/security.md`.
 ///
 /// The check lives here, over the four places an id is actually born, rather
-/// than only at the queue: `SnapshotQueue` asserts the same rule, but an
-/// assert fires on the ids a test happens to exercise, and this names the
-/// minting sites so a fifth one is a visible omission.
+/// than only at the queue: `SnapshotQueue` enforces the same rule, but it
+/// only sees the ids a test happens to exercise, and this names the minting
+/// sites so a fifth one is a visible omission.
 void main() {
   late AppDatabase database;
   late SnapshotQueue queue;
@@ -27,11 +27,7 @@ void main() {
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
     queue = SnapshotQueue(database, debounce: Duration.zero);
-    settings = SettingsRepository(
-      database,
-      queue,
-      recordIds: testRecordIds,
-    );
+    settings = SettingsRepository(database, queue, recordIds: testRecordIds);
     notes = NoteRepository(database, queue);
     labels = LabelRepository(database, queue, settings);
   });
@@ -61,6 +57,29 @@ void main() {
 
   test('the derived settings record id is shaped like a record id', () async {
     check(isRecordIdShape(settings.settingsRecordId)).isTrue();
+  });
+
+  // An id of the wrong shape has to be refused in the shipped app, not only
+  // where asserts run: `doc/security.md` and ADR-0018 both say the property
+  // is established client-side and holds whatever the server does.
+  //
+  // The suite runs with asserts enabled, so no test here can execute under
+  // release semantics. What these two prove instead is that the check does
+  // not depend on those semantics at all: a failed assert is an
+  // `AssertionError`, and demanding an `ArgumentError` passes only while the
+  // rule is an ordinary `if` that no build mode strips.
+  test('the queue refuses a record id of the wrong shape', () async {
+    await check(queue.scheduleNote('note-1')).throws<ArgumentError>(
+      (error) => error.has((it) => it.invalidValue, 'id').equals('note-1'),
+    );
+  });
+
+  test('a refused record id leaves nothing scheduled', () async {
+    await check(queue.scheduleNote('note-1')).throws<ArgumentError>();
+
+    final scheduled = await database.select(database.scheduledSnapshots).get();
+
+    check(scheduled).isEmpty();
   });
 
   test('the shape rule rejects what it exists to catch', () {

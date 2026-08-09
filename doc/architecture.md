@@ -57,10 +57,11 @@ payload*, so it cannot tell them apart
 ([ADR-0018](adr/0018-records-on-the-wire.md)).
 
 Opaque, but not shapeless: a record id is a lowercase v4 UUID, so that no id
-stands out from the rest. The client asserts it where records enter the sync
-queue and the server rejects a non-conforming id on push — reads and purges
-stay permissive, so nothing already stored can become unreachable. It is a
-tripwire against our own bugs rather than a defence against a hostile client;
+stands out from the rest. The client rejects anything else where records
+enter the sync queue, in every build mode, and the server rejects a
+non-conforming id on push — reads and purges stay permissive, so nothing
+already stored can become unreachable. It is a tripwire against our own bugs
+rather than a defence against a hostile client;
 [`doc/security.md`](security.md) says why.
 
 The client is not so abstract: it keeps real `notes`, `documents`, `labels`,

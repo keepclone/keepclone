@@ -10,8 +10,8 @@ import 'package:keepclone/sync/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 
-// Record ids are v4 UUIDs and `SnapshotQueue` asserts it, because an id
-// shaped unlike its neighbours is a landmark on the server
+// Record ids are v4 UUIDs and `SnapshotQueue` refuses anything else, because
+// an id shaped unlike its neighbours is a landmark on the server
 // (`doc/security.md`). Named constants keep the tests readable without
 // pretending an id can be spelled 'note-1'.
 const noteOne = '1b4e28ba-2fa1-4d3b-a3f5-cc2b7f9e1a01';

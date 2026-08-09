@@ -202,11 +202,7 @@ class SnapshotQueue {
       };
 
   Future<void> _schedule(String recordId, RecordKind kind) async {
-    assert(
-      isRecordIdShape(recordId),
-      'record id "$recordId" is not a v4 UUID; an id shaped unlike its '
-      'neighbours is a landmark in a dump (doc/security.md)',
-    );
+    requireRecordIdShape(recordId);
     // Written down only for a record that was not already scheduled: a
     // repeat would say nothing new, and this runs on every keystroke. And
     // written before the buffer holds it, so that a caller's transaction

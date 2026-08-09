@@ -54,6 +54,30 @@ class RecordIds {
 /// this catches the accident rather than the intent.
 bool isRecordIdShape(String id) => _recordIdShape.hasMatch(id);
 
+/// Rejects [id] unless it is shaped the way every record id must be.
+///
+/// [isRecordIdShape] as a guard, for the boundary every outgoing record
+/// passes through. Deliberately **not** an assert: `doc/security.md` and
+/// `doc/adr/0018-records-on-the-wire.md` say this property is established
+/// client-side and holds regardless of what the server does, and an assert
+/// holds it only in debug builds -- leaving the shipped app relying on the
+/// one party the documents say it must not depend on. One regex per record
+/// against a five-second debounce is not a cost worth that gap.
+///
+/// Throws [ArgumentError], because an id of the wrong shape is a bug in
+/// whatever minted it rather than a condition to recover from: nothing above
+/// can repair the id, and letting it past is how a landmark reaches a
+/// database dump.
+void requireRecordIdShape(String id) {
+  if (isRecordIdShape(id)) return;
+  throw ArgumentError.value(
+    id,
+    'recordId',
+    'not a lowercase v4 UUID; an id shaped unlike its neighbours is a '
+        'landmark in a database dump (doc/security.md)',
+  );
+}
+
 final RegExp _recordIdShape = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}'
   r'-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',

@@ -94,8 +94,9 @@ what the paragraph above has always assumed. Worth stating because the trap
 generalises: a derived id is only unremarkable if it is **indistinguishable
 in form** from the ids around it, not merely unpredictable in value.
 
-Both sides now hold the client to that shape — an assert at `SnapshotQueue`,
-and a rejection on push at the server. Read as a **schema tripwire, not a
+Both sides now hold the client to that shape — a rejection at
+`SnapshotQueue`, in every build mode rather than only where asserts run, and
+a rejection on push at the server. Read as a **schema tripwire, not a
 security control**: it is syntactic, so a client set on marking a record can
 push a landmark constant that satisfies it exactly; and the only client able
 to write to an account already holds that account's token, which is an
