@@ -86,6 +86,7 @@ class TestHarness {
     );
     return TestHarness._(
       database: database,
+      snapshotQueue: snapshotQueue,
       settingsRepository: settingsRepository,
       noteRepository: noteRepository,
       labelRepository: labelRepository,
@@ -97,6 +98,7 @@ class TestHarness {
 
   TestHarness._({
     required this.database,
+    required this.snapshotQueue,
     required this.settingsRepository,
     required this.noteRepository,
     required this.labelRepository,
@@ -106,6 +108,7 @@ class TestHarness {
   });
 
   final AppDatabase database;
+  final SnapshotQueue snapshotQueue;
   final SettingsRepository settingsRepository;
   final NoteRepository noteRepository;
   final LabelRepository labelRepository;

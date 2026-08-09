@@ -25,23 +25,37 @@ class NoteEditorScreen extends StatefulWidget {
 class _NoteEditorScreenState extends State<NoteEditorScreen> {
   late final Future<EditorSession> _sessionFuture;
   EditorSession? _session;
-  late final TextEditingController _titleController;
+  // Created here rather than when the session arrives: opening a note is
+  // asynchronous and the screen can be popped before it finishes, and a
+  // controller that always exists is one dispose() cannot get wrong.
+  final TextEditingController _titleController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    _sessionFuture =
-        EditorSession.open(
-          noteId: widget.noteId,
-          noteRepository: context.read<NoteRepository>(),
-          labelRepository: context.read<LabelRepository>(),
-          documentRepository: context.read<DocumentRepository>(),
-        ).then((session) {
-          _titleController = TextEditingController(text: session.note.title);
-          _session = session;
-          session.addListener(_onSessionChanged);
-          return session;
-        });
+    _sessionFuture = EditorSession.open(
+      noteId: widget.noteId,
+      noteRepository: context.read<NoteRepository>(),
+      labelRepository: context.read<LabelRepository>(),
+      documentRepository: context.read<DocumentRepository>(),
+    ).then(_adoptSession);
+  }
+
+  /// Takes ownership of a freshly opened [session], or disposes it.
+  ///
+  /// Opening cannot be cancelled, so a session can still arrive after the
+  /// screen is gone. Nothing else holds it at that point, so this is the
+  /// only place its subscription can be closed and its pending document
+  /// write flushed.
+  EditorSession _adoptSession(EditorSession session) {
+    if (!mounted) {
+      session.dispose();
+      return session;
+    }
+    _titleController.text = session.note.title;
+    _session = session;
+    session.addListener(_onSessionChanged);
+    return session;
   }
 
   void _onSessionChanged() {

@@ -125,6 +125,12 @@ Two things fall out of this almost for free:
   end up safe on this device and unknown to every other. A future
   remote-accepted change would go through the same funnel.
 
+"Exactly as long as the screen" is the intent, not something the types
+enforce: `open()` is asynchronous and nothing cancels it, so a note popped
+while it is still loading produces a session no screen is left to own.
+`NoteEditorScreen._adoptSession` is where that is caught — it disposes such
+a session on arrival, because it is the last code that will ever hold it.
+
 ## Persistence (Drift / SQLite)
 
 | Table | Purpose |
