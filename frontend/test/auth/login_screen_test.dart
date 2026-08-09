@@ -53,6 +53,12 @@ class _FakeLocalAccountData implements LocalAccountData {
 
   @override
   Future<void> clear() async => boundAccountId = null;
+
+  @override
+  Future<bool> hasUndeliveredChanges() async => false;
+
+  @override
+  Future<void> forgetPullPosition() async {}
 }
 
 AuthService _authServiceWith({

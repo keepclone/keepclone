@@ -25,3 +25,10 @@ const deviceIdKey = 'device_id';
 /// account's notes" hold even when sign-out never ran -- after a crash, a
 /// reinstall over old data, or a restored backup.
 const accountIdKey = 'account_id';
+
+/// How far this device has pulled the account's log.
+///
+/// `SyncRepository` owns it, and it is named here beside the other keys
+/// because enrolment drops it: a device rejoining an account it was signed
+/// out of has to re-read the log from the start.
+const syncCursorKey = 'sync_cursor';

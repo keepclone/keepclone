@@ -120,10 +120,10 @@ class AuthService {
   /// when the account already has key material — a brand new account has
   /// none, and this generates it instead.
   ///
-  /// If the local database still holds a *different* account's data, it is
-  /// wiped first. That check is what keeps one account's notes from surfacing
-  /// under another, and it runs here rather than at sign-out because sign-out
-  /// is the path that does not always happen.
+  /// What the local database already holds is reconciled first, which is
+  /// where a different account's data is wiped and where a device rejoining
+  /// the account it was signed out of gives up its pull position — see
+  /// [_reconcileLocalData].
   ///
   /// Throws [ApiException] if the key is refused, and [UnlockFailure] if the
   /// account's keys exist but [secret] does not open them. Neither leaves a
@@ -146,11 +146,7 @@ class AuthService {
       secret,
     );
 
-    final localAccount = await _localAccountData.accountId();
-    if (localAccount != null && localAccount != response.accountId) {
-      await _localAccountData.clear();
-    }
-    await _localAccountData.bindTo(response.accountId);
+    await _reconcileLocalData(response.accountId);
 
     final session = Session(
       serverUrl: serverUrl,
@@ -161,6 +157,51 @@ class AuthService {
     await _sessionStore.write(session);
     _keyring = keyring;
     _session.value = session;
+  }
+
+  /// Settles what the data already in this database means for the account
+  /// just enrolled into, and binds it to that account.
+  ///
+  /// Three cases, and they differ. A database bound to nobody is a first
+  /// enrolment with nothing to reconcile. One bound to *another* account is
+  /// wiped, which is what keeps one account's notes from surfacing under
+  /// another; it runs here rather than at sign-out because sign-out is the
+  /// path that does not always happen.
+  ///
+  /// One bound to *this* account means the device is rejoining an account it
+  /// was signed out of, and only [enrol] can observe that — a restart goes
+  /// through [restore] instead. Its pull position is no longer trustworthy:
+  /// while the device was gone the server dropped its cursor, so tombstone
+  /// collection stopped waiting for it and may have collected tombstones it
+  /// never pulled (`doc/adr/0013-deletion-via-tombstone-and-purge.md`),
+  /// leaving deleted notes on this device that nothing else would correct.
+  /// Forgetting the position makes the next sync re-read the log from the
+  /// start, which is idempotent.
+  Future<void> _reconcileLocalData(String accountId) async {
+    final localAccount = await _localAccountData.accountId();
+    if (localAccount == accountId) {
+      await _rejoinAfterSignOut();
+    } else if (localAccount != null) {
+      await _localAccountData.clear();
+    }
+    await _localAccountData.bindTo(accountId);
+  }
+
+  /// Asks for the log to be re-read from the start, unless doing so would
+  /// rewind work this device has not delivered.
+  ///
+  /// Re-reading rewrites the tables a queued snapshot was assembled from, so
+  /// a device carrying an undelivered edit would end up showing its last
+  /// pushed version while the account holds the newer one it is about to
+  /// push — the divergence
+  /// `doc/adr/0027-fork-detection-and-resolution.md` describes, arriving
+  /// from the inbound side. Keeping the position is the conservative half of
+  /// that trade: the device stays behind on deletions instead of disagreeing
+  /// with itself. `F012` reconciles the case properly and lifts this
+  /// condition.
+  Future<void> _rejoinAfterSignOut() async {
+    if (await _localAccountData.hasUndeliveredChanges()) return;
+    await _localAccountData.forgetPullPosition();
   }
 
   /// Signs out at the user's request, removing the local copy of everything.
@@ -182,8 +223,9 @@ class AuthService {
   /// Local data is deliberately kept. The user did not ask to sign out, and
   /// anything they wrote that never reached the server exists only here --
   /// deleting it would destroy the one copy. Enrolling again into the same
-  /// account picks that work up; enrolling into a different one wipes it,
-  /// through the check in [enrol].
+  /// account picks that work up, and re-reads the account's log to find out
+  /// what changed meanwhile; enrolling into a different one wipes it. Both
+  /// are decided in [_reconcileLocalData].
   ///
   /// The keyring stays for the same reason: it is the only thing that can
   /// still read that data.

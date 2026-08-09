@@ -9,6 +9,7 @@ import '../domain/record_kind.dart';
 import '../domain/record_payload.dart';
 import '../domain/settings_snapshot.dart';
 import '../domain/sync_transport.dart';
+import '../../core/database/key_value_table.dart';
 import '../../database/app_database.dart';
 import '../../auth/data/device_name_repository.dart';
 import '../../notes/data/label_repository.dart';
@@ -39,8 +40,6 @@ class SyncRepository {
   final SettingsRepository _settings;
   final DeviceNameRepository _deviceNames;
   final String deviceId;
-
-  static const _cursorKey = 'sync_cursor';
 
   /// Everything the outbox still holds, oldest first.
   ///
@@ -87,7 +86,7 @@ class SyncRepository {
   Future<SyncCursor> loadCursor() async {
     final row = await (_db.select(
       _db.keyValueEntries,
-    )..where((t) => t.key.equals(_cursorKey))).getSingleOrNull();
+    )..where((t) => t.key.equals(syncCursorKey))).getSingleOrNull();
     return SyncCursor(value: row?.value);
   }
 
@@ -97,7 +96,7 @@ class SyncRepository {
     await _db
         .into(_db.keyValueEntries)
         .insertOnConflictUpdate(
-          KeyValueEntriesCompanion.insert(key: _cursorKey, value: value),
+          KeyValueEntriesCompanion.insert(key: syncCursorKey, value: value),
         );
   }
 

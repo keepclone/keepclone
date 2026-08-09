@@ -16,4 +16,19 @@ abstract class LocalAccountData {
   ///
   /// The device id survives; everything the account owns does not.
   Future<void> clear();
+
+  /// Whether this device holds changes the account has not received.
+  ///
+  /// Both halves count: records queued for delivery, and records whose
+  /// snapshot is still owed and would be assembled from the local tables.
+  /// The second is the more fragile of the two, because rewriting those
+  /// tables changes what the snapshot will say.
+  Future<bool> hasUndeliveredChanges();
+
+  /// Forgets how far this device has pulled, so the next sync re-reads the
+  /// account's log from the start.
+  ///
+  /// Nothing else is touched: the notes stay, and re-applying the log over
+  /// them is idempotent.
+  Future<void> forgetPullPosition();
 }

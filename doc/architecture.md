@@ -249,6 +249,17 @@ push — both sides are kept
 linear per record: a fork never reaches the server, which is what lets a
 blind server hand out "newest version" and stay right.
 
+**A device that rejoins starts the log over.** Enrolling into the account
+the local database is already bound to can only mean the device was signed
+out of it — revoked, or idle past the threshold — and while it was gone the
+server dropped its cursor, so tombstone collection stopped waiting for it
+([ADR-0003](adr/0003-opaque-per-device-tokens.md)). Its pull position is
+therefore worth nothing: tombstones above it may already be collected, and
+no later pull would mention the notes they deleted. It forgets the position
+and re-reads from the start, which is idempotent. The exception is a device
+that still owes the account work — re-reading would rewrite the tables its
+queued snapshot was assembled from — and that case is reconciled separately.
+
 **The loop runs in the foreground only.** There is no background sync: a
 device syncs while its app is open, plus a best-effort push as the app
 leaves ([ADR-0021](adr/0021-foreground-sync-and-best-effort-delivery.md)).

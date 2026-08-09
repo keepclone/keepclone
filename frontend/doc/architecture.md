@@ -309,6 +309,18 @@ is nothing local to replay — a pulled record is applied and discarded.
 caught up ships a stale body inside its next metadata write and reverts
 someone else's typing.
 
+**The pull position is auth's to drop, not sync's.** `AuthService.enrol` is
+the only place that can tell a device rejoining an account it was signed out
+of from an ordinary restart — a restart goes through `restore()` and never
+reaches it — so it is where the cursor row is deleted, through
+`LocalAccountData` rather than by reaching into sync's table. Why the log has
+to be re-read at all is in the root
+[`doc/architecture.md`](../../doc/architecture.md); what is client-shaped is
+that a device with anything in `record_snapshots` or `scheduled_snapshots`
+keeps its position instead. Re-reading rewrites the tables those snapshots
+are assembled from, and the device would end up displaying an older version
+than the one it is about to push.
+
 **When the loop runs is a decision, not an accident**
 ([ADR-0021](../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md)).
 There is no background sync: the client syncs while it is open, plus one

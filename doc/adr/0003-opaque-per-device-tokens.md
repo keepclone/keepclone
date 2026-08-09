@@ -1,7 +1,7 @@
 # ADR-0003: Auth is opaque per-device tokens, not JWT
 
 - **Status:** Accepted
-- **Decided:** 2026-07-30 (revised 2026-08-07)
+- **Decided:** 2026-07-30 (revised 2026-08-09)
 - **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
 
 Login issues 256 random bits; the server stores their SHA-256 on the device
@@ -82,3 +82,30 @@ re-authenticates and bootstraps fresh.
   inactivity sign-out is scheduled by `auth/` rather than run inline before
   collection, so the two are no longer ordered — a sign-out the collection
   pass missed costs one more pass and nothing else.
+
+- **2026-08-09** — "bootstrapping fresh", promised by the 2026-08-01 revision
+  above, got a mechanism. A device rejoining an account it was signed out of
+  **forgets its pull position and re-reads the log from the start**. The
+  reason is the cursor's absence, not the token's: while the device was gone
+  the server dropped its cursor, so collection stopped waiting for it and may
+  already have taken tombstones it never pulled
+  ([ADR-0013](0013-deletion-via-tombstone-and-purge.md)) — leaving it holding
+  deleted notes that no later pull would ever mention. Re-reading is
+  idempotent, so it costs one full pull and no correctness.
+
+  Enrolment is the only place this is observable. A restart restores a
+  session without enrolling, so the local database being bound to the account
+  now being enrolled into *is* the signal; nothing new has to be remembered
+  across the sign-out.
+
+  **One exception, and it is temporary.** A device that still owes the
+  account work keeps its position. Re-reading rewrites the tables a queued
+  snapshot was assembled from, which would leave the device showing its last
+  pushed version while the account holds the newer one it is about to push —
+  the divergence [ADR-0027](0027-fork-detection-and-resolution.md) closes,
+  arriving from the inbound side rather than through a fork. Staying behind
+  on deletions is the lesser harm of the two. Task `F012` reconciles that
+  case properly — filtering the undelivered edits against a fresh pull and
+  offering to re-create the ones whose notes are gone, as
+  [ADR-0013](0013-deletion-via-tombstone-and-purge.md) requires — and lifts
+  the exception when it lands.

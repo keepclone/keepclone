@@ -55,6 +55,8 @@ class _FakeKeyringStore implements KeyringStore {
 class _FakeLocalAccountData implements LocalAccountData {
   String? boundAccountId;
   int clearCount = 0;
+  int forgetPullPositionCount = 0;
+  bool undeliveredChanges = false;
 
   @override
   Future<String?> accountId() async => boundAccountId;
@@ -67,6 +69,12 @@ class _FakeLocalAccountData implements LocalAccountData {
     clearCount++;
     boundAccountId = null;
   }
+
+  @override
+  Future<bool> hasUndeliveredChanges() async => undeliveredChanges;
+
+  @override
+  Future<void> forgetPullPosition() async => forgetPullPositionCount++;
 }
 
 class _FakeServer {
@@ -316,6 +324,48 @@ void main() {
 
     await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
 
+    check(localData.clearCount).equals(0);
+  });
+
+  test('rejoining an account re-reads its log from the start', () async {
+    // The database is already bound to this account, which only a device
+    // that was signed out of it can be: a restart goes through `restore`.
+    localData.boundAccountId = 'acc-1';
+
+    await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+
+    check(localData.forgetPullPositionCount).equals(1);
+  });
+
+  test('a first enrolment has no pull position to give up', () async {
+    await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+
+    check(localData.forgetPullPositionCount).equals(0);
+  });
+
+  test(
+    'enrolling into a different account wipes rather than rewinds',
+    () async {
+      localData.boundAccountId = 'someone-else';
+
+      await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+
+      check(localData.clearCount).equals(1);
+      check(localData.forgetPullPositionCount).equals(0);
+    },
+  );
+
+  test('undelivered work keeps the pull position where it is', () async {
+    localData.boundAccountId = 'acc-1';
+    // Re-reading the log would rewrite the tables that queued snapshot was
+    // assembled from, leaving this device showing an older version than the
+    // one it is about to push. Staying behind on deletions is the lesser
+    // harm until `F012` reconciles the case.
+    localData.undeliveredChanges = true;
+
+    await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+
+    check(localData.forgetPullPositionCount).equals(0);
     check(localData.clearCount).equals(0);
   });
 

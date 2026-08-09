@@ -153,6 +153,9 @@ class _Device {
   }
 
   void _startSyncing(Uri serverUrl) {
+    // A device can enrol twice in one test, and the previous stack's client
+    // is nobody else's to close.
+    _apiClient?.close();
     _apiClient = ApiClient(baseUrl: serverUrl);
     _transport = HttpSyncTransport(
       apiClient: SyncApiClient(
@@ -392,6 +395,93 @@ void main() {
     check(
       all.snapshots.where((s) => s.recordId == labelsRecordId),
     ).length.equals(1);
+  });
+
+  test('a device the server signed out re-reads the log on return', () async {
+    if (!await _backendIsUp(serverUrl)) {
+      markTestSkipped('no backend at $serverUrl');
+      return;
+    }
+
+    final apiKey = await deviceA.createAccount(serverUrl);
+    final recoveryCode = deviceA.auth.keyring!.recoveryCode;
+    await deviceB.enrol(
+      serverUrl: serverUrl,
+      apiKey: apiKey,
+      recoveryCode: recoveryCode,
+    );
+
+    final note = await deviceA.notes.createNote();
+    await deviceA.notes.updateTitle(note.id, 'Survives a sign-out');
+    await deviceA.snapshots.flush(note.id);
+    await deviceA.flush();
+
+    await deviceB.snapshots.flushAll();
+    await deviceB.flush();
+    check(await deviceB.sync.pendingChangeCount()).equals(0);
+    check((await deviceB.sync.loadCursor()).position).isGreaterThan(0);
+
+    // What revocation and the inactivity sign-out both leave behind: no
+    // session, every note and key still here.
+    await deviceB.auth.signOutAfterRevocation();
+    await deviceB.enrol(
+      serverUrl: serverUrl,
+      apiKey: apiKey,
+      recoveryCode: recoveryCode,
+    );
+
+    // While it was gone the server stopped counting its cursor, so tombstones
+    // it never pulled may already be collected. Starting over is the only
+    // reading of the log that cannot miss one.
+    check((await deviceB.sync.loadCursor()).position).equals(0);
+
+    // And the re-read is harmless: the whole log applies again, idempotently.
+    await deviceB.flush();
+    check((await deviceB.sync.loadCursor()).position).isGreaterThan(0);
+    check(
+      await deviceB.notes.getNote(note.id),
+    ).isNotNull().has((n) => n.title, 'title').equals('Survives a sign-out');
+  });
+
+  test('a returning device with undelivered work keeps its place', () async {
+    if (!await _backendIsUp(serverUrl)) {
+      markTestSkipped('no backend at $serverUrl');
+      return;
+    }
+
+    final apiKey = await deviceA.createAccount(serverUrl);
+    final recoveryCode = deviceA.auth.keyring!.recoveryCode;
+    await deviceB.enrol(
+      serverUrl: serverUrl,
+      apiKey: apiKey,
+      recoveryCode: recoveryCode,
+    );
+    // Something in the log, so the position under test is a real one.
+    await deviceA.notes.createNote();
+    await deviceA.snapshots.flushAll();
+    await deviceA.flush();
+
+    await deviceB.snapshots.flushAll();
+    await deviceB.flush();
+    final before = (await deviceB.sync.loadCursor()).position;
+    check(before).isGreaterThan(0);
+
+    // An edit that never reached the account. Re-reading the log would
+    // rewrite the tables this snapshot was assembled from, so the position
+    // stands until `F012` can reconcile the two.
+    final note = await deviceB.notes.createNote();
+    await deviceB.notes.updateTitle(note.id, 'Never pushed');
+    await deviceB.snapshots.flush(note.id);
+    check(await deviceB.sync.pendingChangeCount()).isGreaterThan(0);
+
+    await deviceB.auth.signOutAfterRevocation();
+    await deviceB.enrol(
+      serverUrl: serverUrl,
+      apiKey: apiKey,
+      recoveryCode: recoveryCode,
+    );
+
+    check((await deviceB.sync.loadCursor()).position).equals(before);
   });
 
   test('a second push of the same queue is harmless', () async {
