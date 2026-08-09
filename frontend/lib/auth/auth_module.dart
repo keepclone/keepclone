@@ -1,0 +1,129 @@
+import 'package:provider/provider.dart';
+import 'package:provider/single_child_widget.dart';
+
+import '../core/module.dart';
+import '../core/network/api_client.dart';
+import 'data/auth_api_client.dart';
+import 'data/session_store.dart';
+import 'domain/auth_service.dart';
+
+/// Builds an [ApiClient] for [baseUrl] that reports a refused token by
+/// calling [onSessionRejected] with the token that was refused.
+///
+/// Injected so a test can supply the transport without also having to
+/// re-supply the hook, which is the thing under test.
+typedef AuthenticatedApiClientFactory =
+    ApiClient Function(
+      Uri baseUrl,
+      Future<void> Function(String rejectedToken) onSessionRejected,
+    );
+
+/// The auth feature, as one thing (`doc/adr/0022-features-are-modules.md`).
+///
+/// It owns the one reaction to a refused token. Every client it hands out
+/// carries the hook that turns a 401 into
+/// [AuthService.signOutAfterRevocation], so a rejected session is raised
+/// once, at the API boundary, and reaches the rest of the app only as
+/// [AuthService.session] going null — the transition the sign-in gate and
+/// `SyncModule` are already built on. No screen has a revocation code path,
+/// and none can acquire one by forgetting to look.
+///
+/// Like the sync stack, an authenticated client cannot exist before someone
+/// signs in: it needs a server address and a token. So the module follows
+/// the authentication state, building [accountApi] when a session arrives
+/// and closing it when the session goes or changes.
+class AuthModule implements Module {
+  AuthModule({
+    required AuthService authService,
+    AuthenticatedApiClientFactory createApiClient = _httpApiClient,
+  }) : _authService = authService,
+       _createApiClient = createApiClient {
+    _authService.session.addListener(_onSessionChanged);
+    // With whatever it already holds: `main.dart` restores a session before
+    // `runApp`, so a returning user must not wait for a transition that
+    // already happened.
+    _onSessionChanged();
+  }
+
+  final AuthService _authService;
+  final AuthenticatedApiClientFactory _createApiClient;
+
+  ApiClient? _client;
+  AccountApiClient? _accountApi;
+
+  /// The token the current client was built for, or null while signed out.
+  String? _activeToken;
+
+  @override
+  late final List<SingleChildWidget> providers = [
+    Provider<AuthService>.value(value: _authService),
+    Provider<AuthModule>.value(value: this),
+  ];
+
+  /// The devices-and-keys API for the current session, or null when this
+  /// device is signed out.
+  ///
+  /// Read it per call rather than holding it: a screen that captured one
+  /// would go on using a client built for a session that has ended. Null
+  /// means the session has just gone, in which case the sign-in gate is
+  /// already replacing whatever is asking.
+  AccountApiClient? get accountApi => _accountApi;
+
+  /// An [ApiClient] for [baseUrl] that reports a refused token.
+  ///
+  /// The single place in `lib/` where that hook is installed. `SyncModule`
+  /// takes this as its client factory, which is what makes "raised once"
+  /// literal rather than a convention four call sites have to keep.
+  ApiClient authenticatedClient(Uri baseUrl) =>
+      _createApiClient(baseUrl, _onTokenRejected);
+
+  /// Ends the session the server refused, and only that one.
+  ///
+  /// A reply can outlive the session that sent it. A request still in
+  /// flight while the user enrols again comes back rejecting the *previous*
+  /// token, and acting on it would sign out the session they just created.
+  /// Comparing tokens is what makes the boundary safe to fire from anywhere
+  /// without the caller knowing whether its stack is still current.
+  Future<void> _onTokenRejected(String rejectedToken) async {
+    if (rejectedToken != _authService.session.value?.token) return;
+    await _authService.signOutAfterRevocation();
+  }
+
+  @override
+  void dispose() {
+    _authService.session.removeListener(_onSessionChanged);
+    _release();
+  }
+
+  /// Rebuilds the account client when the session this device is signed in
+  /// as changes, and only then.
+  void _onSessionChanged() {
+    final session = _authService.session.value;
+    if (session?.token == _activeToken) return;
+    _activeToken = session?.token;
+
+    // Always released first, even on a swap: a re-enrolment is exactly the
+    // case where reusing a client pointed at the previous session would be
+    // silent and wrong.
+    _release();
+    if (session == null) return;
+    _assemble(session);
+  }
+
+  void _assemble(Session session) {
+    final client = authenticatedClient(session.serverUrl);
+    _client = client;
+    _accountApi = AccountApiClient(api: client, token: session.token);
+  }
+
+  void _release() {
+    _client?.close();
+    _client = null;
+    _accountApi = null;
+  }
+}
+
+ApiClient _httpApiClient(
+  Uri baseUrl,
+  Future<void> Function(String rejectedToken) onSessionRejected,
+) => ApiClient(baseUrl: baseUrl, onSessionRejected: onSessionRejected);

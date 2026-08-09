@@ -60,10 +60,16 @@ class AuthService {
 
   /// The enrolled session, or null when this device is signed out.
   ///
-  /// Two things react to it: the widget tree, which swaps between the gate
-  /// and the app, and `SyncModule`, which builds and releases the sync
-  /// stack on it. The second is why this is worth more than a getter — a
-  /// session ending has to *reach* sync, not merely be discoverable by it.
+  /// Three things react to it: the widget tree, which swaps between the
+  /// gate and the app; `SyncModule`, which builds and releases the sync
+  /// stack on it; and `AuthModule`, which does the same for the session's
+  /// authenticated clients. The latter two are why this is worth more than
+  /// a getter — a session ending has to *reach* them, not merely be
+  /// discoverable by them.
+  ///
+  /// It is also the whole of what a revocation does. The API boundary turns
+  /// a refused token into [signOutAfterRevocation], and everything that has
+  /// to happen next follows from this value going null.
   ValueListenable<Session?> get session => _session;
 
   String? get token => _session.value?.token;

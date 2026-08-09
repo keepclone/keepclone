@@ -40,8 +40,7 @@ class SyncModule implements Module {
     required CryptoSuite cryptoSuite,
     required SyncRepository syncRepository,
     required SettingsRepository settingsRepository,
-    required Future<void> Function() onSessionRejected,
-    ApiClient Function(Uri baseUrl) createApiClient = _httpApiClient,
+    required ApiClient Function(Uri baseUrl) createApiClient,
     Duration interval = const Duration(seconds: 5),
     Logger? logger,
   }) : _session = session,
@@ -49,14 +48,12 @@ class SyncModule implements Module {
        _cryptoSuite = cryptoSuite,
        _syncRepository = syncRepository,
        _settingsRepository = settingsRepository,
-       _onSessionRejected = onSessionRejected,
        _createApiClient = createApiClient {
     _scheduler = SyncScheduler(
       activation: _activations.stream,
       interval: interval,
       logger: logger,
     );
-    _outcomes = _scheduler.outcomes.listen(_onOutcome);
     _session.addListener(_onSessionChanged);
     // With whatever it already holds: `main.dart` restores a session before
     // `runApp`, so a returning user must not wait for a transition that
@@ -69,7 +66,11 @@ class SyncModule implements Module {
   final CryptoSuite _cryptoSuite;
   final SyncRepository _syncRepository;
   final SettingsRepository _settingsRepository;
-  final Future<void> Function() _onSessionRejected;
+
+  /// Required, and deliberately: the client it builds carries the hook that
+  /// reports a refused token (`AuthModule.authenticatedClient`), and a
+  /// default would let a caller assemble an authenticated stack that
+  /// silently does not.
   final ApiClient Function(Uri baseUrl) _createApiClient;
 
   /// Single-subscription on purpose. The scheduler is its only subscriber
@@ -80,7 +81,6 @@ class SyncModule implements Module {
       StreamController<SyncActivation>();
 
   late final SyncScheduler _scheduler;
-  late final StreamSubscription<SyncOutcome> _outcomes;
 
   /// The token the current stack was built for, or null while suspended.
   /// The same identity the sign-in gate keys its widget on.
@@ -127,9 +127,6 @@ class SyncModule implements Module {
   }
 
   Future<void> _tearDown() async {
-    // Not awaited: see the note on the same call in `SyncScheduler`, which
-    // this would otherwise deadlock under every widget test's fake clock.
-    unawaited(_outcomes.cancel());
     // Closed *before* the scheduler is disposed, and awaited: `close()`
     // completes only once every activation has been delivered. Tearing the
     // scheduler down first would let it cancel its subscription while an
@@ -180,17 +177,4 @@ class SyncModule implements Module {
       release: () async => apiClient.close(),
     );
   }
-
-  /// The one reaction that leaves the feature.
-  ///
-  /// A rejected token means the device was disconnected, or another
-  /// enrolment rotated it away; retrying forever cannot fix it. Wired here
-  /// because this is where sync already names auth. `T014` deletes this
-  /// branch when it gives the client one authenticated `ApiClient` that
-  /// handles a 401 itself.
-  void _onOutcome(SyncOutcome outcome) {
-    if (outcome is SyncRejected) unawaited(_onSessionRejected());
-  }
 }
-
-ApiClient _httpApiClient(Uri baseUrl) => ApiClient(baseUrl: baseUrl);

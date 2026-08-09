@@ -1,0 +1,266 @@
+import 'dart:convert';
+
+import 'package:checks/checks.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:keepclone/auth/auth_module.dart';
+import 'package:keepclone/auth/data/keyring_store.dart';
+import 'package:keepclone/auth/data/session_store.dart';
+import 'package:keepclone/auth/domain/auth_service.dart';
+import 'package:keepclone/auth/domain/keyring.dart';
+import 'package:keepclone/auth/domain/keyring_vault.dart';
+import 'package:keepclone/auth/domain/local_account_data.dart';
+import 'package:keepclone/core/crypto/crypto_suite.dart';
+import 'package:keepclone/core/network/api_client.dart';
+
+import '../support/test_keys.dart';
+
+/// In-memory [SessionStore], standing in for the platform keychain.
+class _FakeSessionStore implements SessionStore {
+  Session? session;
+
+  @override
+  Future<Session?> read() async => session;
+
+  @override
+  Future<void> write(Session value) async => session = value;
+
+  @override
+  Future<void> clear() async => session = null;
+}
+
+/// In-memory [KeyringStore], separate from the session store on purpose --
+/// what a revocation must *keep* is the point of these tests.
+class _FakeKeyringStore implements KeyringStore {
+  Keyring? keyring = testKeyring();
+  int clearCount = 0;
+
+  @override
+  Future<Keyring?> read() async => keyring;
+
+  @override
+  Future<void> write(Keyring value) async => keyring = value;
+
+  @override
+  Future<void> clear() async {
+    clearCount++;
+    keyring = null;
+  }
+}
+
+class _FakeLocalAccountData implements LocalAccountData {
+  String? boundAccountId;
+  int clearCount = 0;
+
+  @override
+  Future<String?> accountId() async => boundAccountId;
+
+  @override
+  Future<void> bindTo(String accountId) async => boundAccountId = accountId;
+
+  @override
+  Future<void> clear() async {
+    clearCount++;
+    boundAccountId = null;
+  }
+
+  @override
+  Future<bool> hasUndeliveredChanges() async => false;
+
+  @override
+  Future<void> forgetPullPosition() async {}
+}
+
+/// A server that answers everything the same way, and remembers what it was
+/// asked and whether its client was closed.
+class _FakeServer extends http.BaseClient {
+  _FakeServer({this.statusCode = 200, this.body = '[]'});
+
+  final int statusCode;
+  final String body;
+
+  final List<String?> authorizations = [];
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    authorizations.add(request.headers['Authorization']);
+    return http.StreamedResponse(
+      Stream.value(utf8.encode(body)),
+      statusCode,
+      request: request,
+    );
+  }
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
+  }
+}
+
+Session _session({String token = 'token-1'}) => Session(
+  serverUrl: Uri.parse('http://sync.test'),
+  token: token,
+  accountId: 'account-1',
+);
+
+/// An [AuthModule] over fake stores, with the pieces a test needs to drive
+/// and observe it.
+///
+/// A real `ApiClient` over a fake `http.Client` rather than a fake client,
+/// because the wiring is what these tests are about: a hook that is never
+/// installed would still pass against a faked boundary.
+class _Fixture {
+  _Fixture({int statusCode = 200, String body = '[]'}) {
+    authService = AuthService(
+      sessionStore: sessionStore,
+      keyringStore: keyringStore,
+      keyringVault: KeyringVault(Aead1CryptoSuite()),
+      localAccountData: _FakeLocalAccountData(),
+      deviceId: 'device-1',
+    );
+    module = AuthModule(
+      authService: authService,
+      createApiClient: (baseUrl, onSessionRejected) {
+        final server = _FakeServer(statusCode: statusCode, body: body);
+        servers.add(server);
+        return ApiClient(
+          baseUrl: baseUrl,
+          httpClient: server,
+          onSessionRejected: onSessionRejected,
+        );
+      },
+    );
+  }
+
+  final _FakeSessionStore sessionStore = _FakeSessionStore();
+  final _FakeKeyringStore keyringStore = _FakeKeyringStore();
+  final List<_FakeServer> servers = [];
+
+  late final AuthService authService;
+  late final AuthModule module;
+
+  /// Signs in without a round trip, the way `restore()` does at launch.
+  Future<void> signIn({String token = 'token-1'}) async {
+    sessionStore.session = _session(token: token);
+    await authService.restore();
+  }
+
+  void close() {
+    module.dispose();
+    authService.dispose();
+  }
+}
+
+void main() {
+  test('a refused token on a non-sync endpoint ends the session', () async {
+    final fixture = _Fixture(statusCode: 401, body: '{"error":"no"}');
+    await fixture.signIn();
+
+    await check(fixture.module.accountApi!.devices()).throws<SessionRejected>();
+
+    check(fixture.authService.session.value).isNull();
+
+    fixture.close();
+  });
+
+  test('a revocation keeps the keyring, which alone can read what is '
+      'still on the device', () async {
+    // The unsynced notes exist nowhere else and only these keys open them,
+    // which is what `doc/recovery.md` promises.
+    final fixture = _Fixture(statusCode: 401, body: '{"error":"no"}');
+    await fixture.signIn();
+
+    await check(fixture.module.accountApi!.devices()).throws<SessionRejected>();
+
+    check(fixture.keyringStore.clearCount).equals(0);
+    check(fixture.authService.keyring).isNotNull();
+
+    fixture.close();
+  });
+
+  test('a 401 on a request that carried no token clears nothing', () async {
+    // A bad API key at enrolment. The endpoint is anonymous, so the status
+    // code is the same and the meaning is not: the login screen shows its
+    // message and the device stays signed in as whoever it was.
+    final fixture = _Fixture(
+      statusCode: 401,
+      body: '{"error":"invalid_api_key"}',
+    );
+    await fixture.signIn();
+    final unauthenticated = ApiClient(
+      baseUrl: Uri.parse('http://sync.test'),
+      httpClient: _FakeServer(
+        statusCode: 401,
+        body: '{"error":"invalid_api_key"}',
+      ),
+      onSessionRejected: (_) async =>
+          throw StateError('an anonymous 401 is not a revocation'),
+    );
+
+    await check(
+      unauthenticated.postJson('/auth/enrol', const {}),
+    ).throws<ApiException>((it) {
+      it.has((failure) => failure.error, 'error').equals('invalid_api_key');
+      it.not((failure) => failure.isA<SessionRejected>());
+    });
+
+    check(fixture.authService.session.value).isNotNull();
+
+    fixture.close();
+  });
+
+  test(
+    'a token the device has already replaced does not sign it out',
+    () async {
+      // A reply can outlive the session that sent it: enrolling again while a
+      // request is in flight brings back a 401 for the *previous* token, and
+      // acting on it would end the session the user has just created.
+      final fixture = _Fixture(statusCode: 401, body: '{"error":"no"}');
+      await fixture.signIn(token: 'token-old');
+      final stale = fixture.module.accountApi!;
+
+      await fixture.signIn(token: 'token-new');
+      await check(stale.devices()).throws<SessionRejected>();
+
+      check(fixture.authService.session.value?.token).equals('token-new');
+
+      fixture.close();
+    },
+  );
+
+  test('the account client follows the session, and the old one is '
+      'closed', () async {
+    final fixture = _Fixture();
+    await fixture.signIn();
+
+    check(fixture.module.accountApi).isNotNull();
+    await fixture.module.accountApi!.devices();
+    check(
+      fixture.servers.single.authorizations,
+    ).every((it) => it.equals('Bearer token-1'));
+
+    await fixture.signIn(token: 'token-2');
+
+    check(fixture.servers.first.closed).isTrue();
+    await fixture.module.accountApi!.devices();
+    check(
+      fixture.servers.last.authorizations,
+    ).every((it) => it.equals('Bearer token-2'));
+
+    fixture.close();
+  });
+
+  test('signing out leaves no client behind', () async {
+    final fixture = _Fixture();
+    await fixture.signIn();
+
+    await fixture.authService.signOutAfterRevocation();
+
+    check(fixture.module.accountApi).isNull();
+    check(fixture.servers.single.closed).isTrue();
+
+    fixture.close();
+  });
+}

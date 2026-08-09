@@ -46,11 +46,13 @@ disposes what it built. `app.dart` constructs the modules in dependency
 order, flattens their providers into one `MultiProvider`, and disposes
 them — it wires, it does not implement.
 
-`core/module.dart` holds the interface and `sync/sync_module.dart` is the
-only module so far — the one that moved the flush timer out of `app.dart`.
-`auth` is most of the way there already in `AuthService`, and `notes` and
-`settings` follow when they are next touched; until then `main.dart` keeps
-building their repositories directly.
+`core/module.dart` holds the interface. There are two modules so far:
+`sync/sync_module.dart`, which moved the flush timer out of `app.dart`, and
+`auth/auth_module.dart`, which owns the session's authenticated clients and
+the single reaction to a refused token. They are constructed in that
+dependency order — auth first, because sync takes its client factory from
+it. `notes` and `settings` follow when they are next touched; until then
+`main.dart` keeps building their repositories directly.
 
 **A table definition lives with the domain that owns it**, not in a schema
 folder: `notes/data/notes_table.dart`, `sync/data/record_snapshots_table.dart`.
@@ -368,13 +370,25 @@ flush.
 **The failure policy is in one place, and nothing is swallowed.** An
 unreachable server is quiet — `ApiClient` turns every transport failure
 into an `ApiException` with no status code, which is what makes "offline"
-distinguishable from "broken". A 401 is published as a rejection that
-`SyncModule` turns into `signOutAfterRevocation`. Everything else — a
-`SyncCodecException` from encode, a `StateError` from deriving a record id
-with no keyring, anything out of the trash purge loop — is logged at severe
-with its stack. Before this, the widget that owned the timer caught only
-`ApiException`, so all of that became an unhandled async error with no
-handler and no log, every five seconds.
+distinguishable from "broken". Everything else — a `SyncCodecException`
+from encode, a `StateError` from deriving a record id with no keyring,
+anything out of the trash purge loop — is logged at severe with its stack.
+Before this, the widget that owned the timer caught only `ApiException`, so
+all of that became an unhandled async error with no handler and no log,
+every five seconds.
+
+**Every branch of that policy tests a type, never a status code.** What a
+401 means depends on what the request carried, and only the API boundary
+knows that (see Auth): it raises `SessionRejected`, which the classifier
+reports as `SyncSessionRejected` and does not act on — the session has
+already ended, and the scheduler stops because the session went null. The
+outcome exists so a user who pressed "Sync now" is told why nothing
+happened. It is named for the *session* because two unrelated refusals are
+due in this same classifier and neither is this one: a row the server will
+never accept is held
+([ADR-0028](../../doc/adr/0028-outbox-gate.md), task `F043`), and a client
+below the API floor is stopped
+([ADR-0029](../../doc/adr/0029-api-version-negotiation.md), task `F044`).
 
 **On teardown the loop stops before its stack goes.** A flush already in
 flight finishes, its outcome is dropped rather than reported — a failure
@@ -454,13 +468,46 @@ doesn't authorize, and lives in plain SQLite.
 and the account's keys), which is why `SyncEngine` is constructed there rather
 than in `main.dart`.
 
-**A rejected token drops the app back to the gate — from the sync flush
-only.** `_SignedInApp._flush` is the one place that tests for a 401 and
-clears the session; every other authenticated call still renders it as an
-ordinary error, so revoking the current device from the devices screen
-reports a failed request and the gate appears on the next five-second tick
-instead. Making that one reaction at the API boundary, which is what the
-cross-cutting concern deserves, is roadmap task `T014`.
+**A rejected token drops the app back to the gate, from wherever it is
+noticed.** Being signed out is routine rather than exceptional — another
+device revokes this one, or the server signs it out for inactivity, which
+is load-bearing for tombstone collection
+([ADR-0003](../../doc/adr/0003-opaque-per-device-tokens.md)) — so the
+reaction is not a thing each screen remembers. It happens once, in
+`ApiClient._sendRaw`, which every authenticated call passes through:
+
+```
+401 on a request that carried a token
+  -> AuthModule tells AuthService.signOutAfterRevocation()
+  -> session goes null
+  -> the gate swaps to the login screen, SyncModule releases its stack
+  -> throws SessionRejected, so the call that hit it still fails
+```
+
+Everything downstream already followed from that transition, so this
+introduced no new state. `AuthModule` owns it, and
+`AuthModule.authenticatedClient` is the only place in `lib/` the hook is
+installed — `SyncModule` takes that method as its client factory rather
+than building clients of its own policy.
+
+**The status code is not the test; what the request carried is.** A 401
+means "your token is gone" only if a token was sent. The enrolment
+endpoints are anonymous, so a bad API key stays an ordinary `ApiException`
+and keeps its message on the login screen. The client's own "I have no
+token to send" is not an `ApiException` at all — it is `MissingToken`, and
+a flush that meets it is skipped. It used to be dressed as a 401, which
+made local state look like a revocation.
+
+**A refused token can outlive the session that sent it.** A reply arriving
+after the user has enrolled again rejects the *previous* token, so
+`AuthModule` compares the refused token against the current one before
+acting. Without that, re-enrolling while a request was in flight would sign
+out the session just created.
+
+Two things a revocation deliberately does **not** do: it does not touch
+local data or the keyring (see Keys, below), and it does not explain
+itself on the gate — the message is `F001`'s, and what becomes of unsynced
+edits after re-login is `F012`.
 
 ## Keys
 
@@ -590,7 +637,7 @@ Worth knowing if you're setting this up fresh:
 
 `fvm flutter test` covers the database, repositories, `EditorSession`,
 `SyncEngine`, `SyncScheduler`, `SyncModule`, `HttpSyncTransport`,
-`SyncCodec`, `AuthService`, and the screens. The two sync components are
+`SyncCodec`, `AuthService`, `AuthModule`, and the screens. The two sync components are
 driven directly, with hand-written fakes and `fake_async` for the timer and
 no widget tree at all — which is the point of their having been extracted. Label resolution has tests of its own (`label_index_test.dart`,
 `label_merge_test.dart`) because its failures are silent — a filter that

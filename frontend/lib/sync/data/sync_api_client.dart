@@ -59,13 +59,21 @@ class SyncApiClient {
 
   Future<String> _requireToken() async {
     final token = await _tokenProvider();
-    if (token == null) {
-      throw const ApiException(
-        message: 'not signed in',
-        statusCode: 401,
-        error: 'no_token',
-      );
-    }
+    if (token == null) throw const MissingToken();
     return token;
   }
+}
+
+/// There was no token to send, so no request was made.
+///
+/// Deliberately not an [ApiException]: nothing was refused by anyone. It
+/// happens when the session goes null between the sync stack being
+/// activated and a flush reading the token, and it used to be dressed as a
+/// 401 — which made the client's own local state look like a revocation and
+/// signed the device out over it.
+final class MissingToken implements Exception {
+  const MissingToken();
+
+  @override
+  String toString() => 'MissingToken: not signed in';
 }

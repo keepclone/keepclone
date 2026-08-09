@@ -150,26 +150,27 @@ void main() {
     });
 
     test('refuses to call the server without a token', () async {
+      // Not an `ApiException`, and deliberately: nobody refused anything,
+      // so dressing it as a 401 made the client's own local state look
+      // like a revocation to whatever classified it.
       final server = _FakeServer({});
 
       await check(
         _transportFor(server, token: null).push(const []),
-      ).throws<ApiException>();
+      ).throws<MissingToken>();
       check(server.requests).isEmpty();
     });
 
-    test('surfaces a rejected push instead of swallowing it', () async {
+    test('surfaces a rejected push as a refused session', () async {
       final server = _FakeServer({
         '/sync/push': {'error': 'invalid_credentials'},
       })..status = 401;
 
-      await check(_transportFor(server).push(const [])).throws<ApiException>((
-        failure,
-      ) {
-        failure
-          ..has((e) => e.isUnauthorized, 'isUnauthorized').isTrue()
-          ..has((e) => e.error, 'error').equals('invalid_credentials');
-      });
+      await check(_transportFor(server).push(const [])).throws<SessionRejected>(
+        (failure) {
+          failure.has((e) => e.error, 'error').equals('invalid_credentials');
+        },
+      );
     });
   });
 

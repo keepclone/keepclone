@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
 
+import 'auth/auth_module.dart';
 import 'auth/data/device_name_repository.dart';
 import 'auth/data/session_store.dart';
 import 'core/crypto/crypto_suite.dart';
@@ -27,8 +28,9 @@ import 'core/theme/app_theme.dart';
 /// It wires; it does not implement
 /// (`doc/adr/0022-features-are-modules.md`). Sync in particular lives
 /// entirely in [SyncModule] — the timer, the codec, the `ApiClient` and the
-/// policy for a failed sync are all in there, and this file only constructs
-/// it, publishes its providers and disposes it.
+/// policy for a failed sync are all in there — and what happens when the
+/// server refuses this device's token lives entirely in [AuthModule]. This
+/// file only constructs them, publishes their providers and disposes them.
 class App extends StatefulWidget {
   const App({
     super.key,
@@ -58,18 +60,23 @@ class App extends StatefulWidget {
 }
 
 class _AppState extends State<App> {
+  late final AuthModule _authModule;
   late final SyncModule _syncModule;
 
   @override
   void initState() {
     super.initState();
+    // Before the sync module, which takes its client factory from this one:
+    // that is what puts every authenticated call in the app behind the same
+    // reaction to a refused token.
+    _authModule = AuthModule(authService: widget.authService);
     _syncModule = SyncModule(
       session: widget.authService.session,
       keyring: () => widget.authService.keyring,
       cryptoSuite: widget.cryptoSuite,
       syncRepository: widget.syncRepository,
       settingsRepository: widget.settingsRepository,
-      onSessionRejected: widget.authService.signOutAfterRevocation,
+      createApiClient: _authModule.authenticatedClient,
     );
     // After the first frame, never before it: recovering a snapshot the last
     // process never took is bookkeeping nothing on screen waits for, and how
@@ -83,6 +90,7 @@ class _AppState extends State<App> {
   @override
   void dispose() {
     _syncModule.dispose();
+    _authModule.dispose();
     super.dispose();
   }
 
@@ -106,10 +114,10 @@ class _AppState extends State<App> {
           Provider<LabelRepository>.value(value: widget.labelRepository),
           Provider<DocumentRepository>.value(value: widget.documentRepository),
           Provider<SyncRepository>.value(value: widget.syncRepository),
-          Provider<AuthService>.value(value: widget.authService),
           Provider<DeviceNameRepository>.value(
             value: widget.deviceNameRepository,
           ),
+          ..._authModule.providers,
           ..._syncModule.providers,
         ],
         child: MaterialApp(

@@ -87,14 +87,20 @@ class _Fixture {
       cryptoSuite: testSuite(),
       syncRepository: syncRepository,
       settingsRepository: settingsRepository,
-      onSessionRejected: () async {
-        rejections++;
-        sessions.value = null;
-      },
+      // Standing in for `AuthModule.authenticatedClient`, which is what
+      // `app.dart` passes: the module has no revocation policy of its own
+      // any more, it only syncs through whatever client it is handed.
       createApiClient: (baseUrl) {
         final server = _FakeServer(statusCode: statusCode);
         servers.add(server);
-        return ApiClient(baseUrl: baseUrl, httpClient: server);
+        return ApiClient(
+          baseUrl: baseUrl,
+          httpClient: server,
+          onSessionRejected: (rejectedToken) async {
+            rejections++;
+            sessions.value = null;
+          },
+        );
       },
       // Long enough never to fire: these tests drive `syncNow`, and what
       // the timer does is the scheduler's test.
@@ -202,7 +208,10 @@ void main() {
     final fixture = _Fixture(session: _session(), statusCode: 401);
     await fixture.settle();
 
-    check(await fixture.module.syncNow()).isA<SyncRejected>();
+    // The sign-out comes from the client, not from this outcome: the module
+    // reads no status code and takes no action. The outcome exists only so
+    // a user who pressed "Sync now" is told why nothing happened.
+    check(await fixture.module.syncNow()).isA<SyncSessionRejected>();
     await fixture.settle();
 
     check(fixture.rejections).equals(1);

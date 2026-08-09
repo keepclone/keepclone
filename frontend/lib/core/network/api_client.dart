@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -22,15 +23,50 @@ class ApiException implements Exception {
   String toString() => 'ApiException($statusCode): $message';
 }
 
+/// The server refused the bearer token this request carried.
+///
+/// The session is gone — another device revoked it, or the server signed
+/// this one out for inactivity, which
+/// `doc/adr/0003-opaque-per-device-tokens.md` makes a routine event. A type
+/// rather than a status code, so that a caller recognises the fact instead
+/// of re-deriving it: a 401 on a request that carried no token means
+/// something else entirely (a bad API key at enrolment), and stays an
+/// ordinary [ApiException].
+///
+/// Callers do not have to handle it. [ApiClient] has already reported it to
+/// whoever owns the session by the time this is thrown; the throw exists so
+/// the call that hit it still fails rather than returning nothing.
+final class SessionRejected extends ApiException {
+  const SessionRejected({required super.message, super.error})
+    : super(statusCode: 401);
+}
+
 /// Shared JSON-over-HTTP plumbing: one place that knows how this API encodes
 /// requests, reports failures, and attaches the bearer token.
 class ApiClient {
-  ApiClient({required Uri baseUrl, http.Client? httpClient})
-    : _baseUrl = baseUrl,
-      _httpClient = httpClient ?? http.Client();
+  ApiClient({
+    required Uri baseUrl,
+    http.Client? httpClient,
+    Future<void> Function(String rejectedToken)? onSessionRejected,
+  }) : _baseUrl = baseUrl,
+       _httpClient = httpClient ?? http.Client(),
+       _onSessionRejected = onSessionRejected;
 
   final Uri _baseUrl;
   final http.Client _httpClient;
+
+  /// Told once, here, when the server refuses the token a request carried.
+  ///
+  /// It is the whole of this client's authentication policy: every
+  /// authenticated call goes through [_sendRaw], so a screen never has to
+  /// remember to look for a revocation. Null on a client that carries no
+  /// session — the enrolment path — which cannot raise one.
+  ///
+  /// It is handed the token that was refused, because a reply can outlive
+  /// the session that sent it: a request in flight while the user enrols
+  /// again comes back rejecting a token this device has already replaced,
+  /// and signing the new session out over it would be wrong.
+  final Future<void> Function(String rejectedToken)? _onSessionRejected;
 
   Future<Map<String, dynamic>> postJson(
     String path,
@@ -97,13 +133,24 @@ class ApiClient {
 
     if (response.statusCode >= 400) {
       final error = decoded is Map<String, dynamic> ? decoded['error'] : null;
-      throw ApiException(
+      final failure = ApiException(
         message: error is String
             ? error
             : 'request to $path failed with ${response.statusCode}',
         statusCode: response.statusCode,
         error: error is String ? error : null,
       );
+      // A token was sent and came back refused, which no other 401 can
+      // mean: the enrolment endpoints carry none, so a bad API key reaches
+      // the login screen as the ordinary failure it is.
+      if (failure.isUnauthorized && token != null) {
+        // Not awaited. Ending the session is a state transition for
+        // whoever owns it, not part of this call's result, and this call
+        // has already failed either way.
+        unawaited(_onSessionRejected?.call(token) ?? Future<void>.value());
+        throw SessionRejected(message: failure.message, error: failure.error);
+      }
+      throw failure;
     }
 
     return decoded;

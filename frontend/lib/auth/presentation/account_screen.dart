@@ -59,7 +59,8 @@ class _AccountScreenState extends State<AccountScreen> {
     SyncUnreachable() =>
       'Offline. Your changes are saved here and go out when the '
           'server is reachable again.',
-    SyncRejected() => 'This device was signed out. Sign in again to sync.',
+    SyncSessionRejected() =>
+      'This device was signed out. Sign in again to sync.',
     SyncSkipped(reason: SyncSkipReason.alreadyRunning) =>
       'A sync is already running.',
     SyncSkipped() => 'Not signed in, so there is nothing to sync.',

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 
 import '../../core/network/api_client.dart';
+import '../data/sync_api_client.dart';
 import 'sync_activation.dart';
 import 'sync_outcome.dart';
 
@@ -171,14 +172,25 @@ class SyncScheduler {
 
   /// The failure policy, in one place.
   ///
+  /// Every branch tests a *type*, never a status code. What a 401 means
+  /// depends on what the request carried, and only the API boundary knows
+  /// that: it raises [SessionRejected] for a token the server refused, and
+  /// nothing else here has to re-derive it.
+  ///
   /// `ApiClient` turns *every* transport failure into an [ApiException] with
   /// no status code, so a missing code is exactly "could not reach the
-  /// server" and needs no new exception type. Everything that is neither
-  /// that nor a rejection is a real defect and says so.
+  /// server" and needs no new exception type. Everything that is none of
+  /// these is a real defect and says so.
   SyncOutcome _classify(Object error, StackTrace stackTrace) {
-    if (error is ApiException) {
-      if (error.statusCode == null) return const SyncUnreachable();
-      if (error.isUnauthorized) return const SyncRejected();
+    // Before the [ApiException] branch, because it is not one: no request
+    // was made, so this is a precondition that stopped holding mid-flush
+    // rather than an answer from anybody.
+    if (error is MissingToken) {
+      return const SyncSkipped(SyncSkipReason.suspended);
+    }
+    if (error is SessionRejected) return const SyncSessionRejected();
+    if (error is ApiException && error.statusCode == null) {
+      return const SyncUnreachable();
     }
     return SyncFailed(error, stackTrace);
   }
@@ -187,10 +199,16 @@ class SyncScheduler {
   /// released.
   ///
   /// A flush that finishes after a suspension or a teardown describes a
-  /// world that no longer exists: acting on it would sign the user out over
-  /// a 401 from a session they already left, and logging it at severe would
-  /// report a failure nobody caused. It is dropped, and the caller is told
-  /// which precondition overtook it.
+  /// world that no longer exists: reporting it would answer a question
+  /// nobody is still asking, and logging it at severe would name a failure
+  /// nobody caused. It is dropped, and the caller is told which
+  /// precondition overtook it.
+  ///
+  /// Note what this no longer guards. A stale outcome used to be the only
+  /// thing standing between a 401 from an abandoned session and the user
+  /// being signed out of the current one; that now lives where it belongs,
+  /// with the session's owner (`auth/auth_module.dart`), which compares the
+  /// refused token against the one in hand.
   SyncOutcome _publish(SyncActive? owner, SyncOutcome outcome) {
     if (_disposed) return const SyncSkipped(SyncSkipReason.disposed);
     if (!identical(owner, _active)) {
@@ -203,7 +221,7 @@ class SyncScheduler {
       case SyncUnreachable():
         _logger.fine('server unreachable; the queue keeps its rows');
       case SyncCompleted():
-      case SyncRejected():
+      case SyncSessionRejected():
       case SyncSkipped():
         break;
     }

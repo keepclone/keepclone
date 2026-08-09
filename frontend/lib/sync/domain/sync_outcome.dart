@@ -21,12 +21,20 @@ final class SyncUnreachable extends SyncOutcome {
   const SyncUnreachable();
 }
 
-/// The server refused this device's token (401).
+/// The server refused this device's **token**.
 ///
-/// Retrying cannot fix it, so it is published for whoever owns the session
-/// to act on rather than handled here.
-final class SyncRejected extends SyncOutcome {
-  const SyncRejected();
+/// Retrying cannot fix it. Acting on it is not sync's job either: the
+/// session ends at the API boundary (`auth/auth_module.dart`), and the
+/// scheduler stops because the session went null. This outcome exists so a
+/// user who asked for a sync is told why nothing happened.
+///
+/// Named for the session because two unrelated refusals are due in this
+/// same classifier, and neither is this one: a row the server will never
+/// accept is held
+/// (`doc/adr/0028-outbox-gate.md`), and a client below the API floor is
+/// stopped (`doc/adr/0029-api-version-negotiation.md`).
+final class SyncSessionRejected extends SyncOutcome {
+  const SyncSessionRejected();
 }
 
 /// Nothing ran, because a precondition did not hold.

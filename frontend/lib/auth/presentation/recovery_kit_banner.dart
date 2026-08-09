@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/network/api_client.dart';
 import '../../settings/data/settings_repository.dart';
-import '../data/auth_api_client.dart';
+import '../auth_module.dart';
 import '../domain/auth_service.dart';
 import 'recovery_kit_dialog.dart';
 
@@ -54,17 +54,14 @@ class _RecoveryKitBannerState extends State<RecoveryKitBanner> {
   Future<void> _showKit() async {
     final authService = context.read<AuthService>();
     final settings = context.read<SettingsRepository>();
+    final account = context.read<AuthModule>().accountApi;
     final session = authService.session.value;
     final recoveryCode = authService.keyring?.recoveryCode;
-    if (session == null || recoveryCode == null) return;
+    if (session == null || recoveryCode == null || account == null) return;
 
     setState(() => _busy = true);
-    final api = ApiClient(baseUrl: session.serverUrl);
     try {
-      final minted = await AccountApiClient(
-        api: api,
-        token: session.token,
-      ).mintApiKey();
+      final minted = await account.mintApiKey();
       if (!mounted) return;
 
       final saved = await showRecoveryKitDialog(
@@ -76,13 +73,15 @@ class _RecoveryKitBannerState extends State<RecoveryKitBanner> {
       );
       if (saved ?? false) await settings.markRecoveryKitSaved();
       if (mounted) setState(() => _saved = saved ?? false);
+    } on SessionRejected {
+      // The session is already ending (`auth/auth_module.dart`); a snackbar
+      // about it would land on a tree the sign-in gate is replacing.
     } on ApiException catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(error.message)));
     } finally {
-      api.close();
       if (mounted) setState(() => _busy = false);
     }
   }

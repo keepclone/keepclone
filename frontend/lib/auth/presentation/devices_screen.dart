@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/network/api_client.dart';
+import '../auth_module.dart';
 import '../data/auth_api_client.dart';
 import '../data/device_name_repository.dart';
 import '../data/dto/auth_dtos.dart';
@@ -27,11 +28,11 @@ class DevicesScreen extends StatefulWidget {
 }
 
 class _DevicesScreenState extends State<DevicesScreen> {
-  late final ApiClient _api = ApiClient(baseUrl: widget.session.serverUrl);
-  late final AccountApiClient _account = AccountApiClient(
-    api: _api,
-    token: widget.session.token,
-  );
+  /// The account API for the session this screen is showing, or null once
+  /// there is no session — in which case revoking this device is exactly
+  /// what just happened, the sign-in gate is already replacing this screen,
+  /// and there is nothing left here to do.
+  AccountApiClient? get _account => context.read<AuthModule>().accountApi;
 
   List<DeviceDto>? _devices;
   List<ApiKeyDto>? _keys;
@@ -44,19 +45,15 @@ class _DevicesScreenState extends State<DevicesScreen> {
     _load();
   }
 
-  @override
-  void dispose() {
-    _api.close();
-    super.dispose();
-  }
-
   Future<void> _load() async {
+    final account = _account;
+    if (account == null) return;
     // Names come from the account's own record rather than the server, which
     // never sees them (`doc/adr/0019-api-keys-not-passwords.md`).
     final names = await context.read<DeviceNameRepository>().names();
     try {
-      final devices = await _account.devices();
-      final keys = await _account.apiKeys();
+      final devices = await account.devices();
+      final keys = await account.apiKeys();
       if (!mounted) return;
       setState(() {
         _devices = devices;
@@ -64,6 +61,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
         _names = names;
         _error = null;
       });
+    } on SessionRejected {
+      // Revoking this device is the ordinary way to get here: the reload
+      // that follows it is rejected because the sign-out worked. Showing
+      // "invalid_token" across the screen would report the promise being
+      // kept as a failure.
+      return;
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
@@ -118,7 +121,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     );
     if (!confirmed) return;
 
-    await _guard(() => _account.revokeDevice(device.id));
+    await _guard((account) => account.revokeDevice(device.id));
   }
 
   Future<void> _revokeKey(ApiKeyDto key) async {
@@ -131,17 +134,19 @@ class _DevicesScreenState extends State<DevicesScreen> {
     );
     if (!confirmed) return;
 
-    await _guard(() => _account.revokeApiKey(key.id));
+    await _guard((account) => account.revokeApiKey(key.id));
   }
 
   Future<void> _mintKey() async {
+    final account = _account;
+    if (account == null) return;
     final messenger = ScaffoldMessenger.of(context);
     // The code comes from this device's keyring rather than from the server,
     // which has never seen it. Read before the await, because the context
     // may be gone by the time the key comes back.
     final recoveryCode = context.read<AuthService>().keyring?.recoveryCode;
     try {
-      final minted = await _account.mintApiKey();
+      final minted = await account.mintApiKey();
       if (!mounted || recoveryCode == null) return;
       await showRecoveryKitDialog(
         context: context,
@@ -150,16 +155,30 @@ class _DevicesScreenState extends State<DevicesScreen> {
         recoveryCode: recoveryCode,
         purpose: RecoveryKitPurpose.newDevice,
       );
+    } on SessionRejected {
+      return;
     } on ApiException catch (error) {
       messenger.showSnackBar(SnackBar(content: Text(error.message)));
     }
     await _load();
   }
 
-  Future<void> _guard(Future<void> Function() action) async {
+  /// Runs [action] against the account API and reports what it says.
+  ///
+  /// A refused token is not among the things it reports: the boundary has
+  /// already ended the session by the time the exception arrives here
+  /// (`auth/auth_module.dart`), so the message would be shown on a screen
+  /// the sign-in gate is in the middle of replacing.
+  Future<void> _guard(
+    Future<void> Function(AccountApiClient account) action,
+  ) async {
+    final account = _account;
+    if (account == null) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await action();
+      await action(account);
+    } on SessionRejected {
+      return;
     } on ApiException catch (error) {
       messenger.showSnackBar(SnackBar(content: Text(error.message)));
     }
