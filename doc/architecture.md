@@ -155,8 +155,9 @@ forward-only, inert means lost — the upgrade that would understand the record
 never sees it again.
 [ADR-0024](adr/0024-unapplicable-records-are-quarantined.md) replaces the skip
 with a hold, and [ADR-0023](adr/0023-records-route-to-their-domain.md) makes
-the kind select the feature that applies the record rather than a branch in
-the sync layer. Neither is built.
+the kind select the feature that owns the record — in both directions,
+through one gateway — rather than a branch in the sync layer. Neither is
+built.
 
 **Device names are a record** for the same reason everything else is: a name
 like "work laptop" is personal data, so the server never sees one. The devices

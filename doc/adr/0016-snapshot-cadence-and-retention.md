@@ -162,3 +162,31 @@ deletes a record's only remaining content" structurally impossible.
   reads a queue row, so it runs after the first frame: how fast the app
   opens is what a user notices, and an edit reaching the server a few
   hundred milliseconds later is not.
+
+- **2026-08-10** — The cadence is unchanged; who assembles the snapshot is
+  not, and the transaction rule got an owner and a guard
+  ([ADR-0023](0023-records-route-to-their-domain.md)).
+
+  **`scheduled_snapshots` is a dirty set**, and calling it that is most of
+  the change. A row is a record id and a kind: *something changed here, it
+  is owed to the server, do not put it on the wire yet*. The kind is what
+  tells the recovery path which handler can assemble the record — which is
+  exactly why the entry above stored it.
+
+  **The domain assembles its own payload**; the queue keeps the cadence and
+  the durability. Assembling at flush time rather than at trigger time is
+  the property being protected, not an implementation detail: it is what
+  coalesces a burst into one record holding the latest of everything, and
+  what lets a dirty row left by a dead process be assembled against whatever
+  the database holds at the next launch. Passing a payload at the trigger
+  would serialise the whole label set on every rename and would have to
+  persist it to survive the process.
+
+  **The transaction rule names the service, and is enforced rather than
+  remembered.** "A schedule is written in the transaction that wrote the
+  change" was a convention five repositories each had to keep; a caller that
+  forgot lost an edit silently. The service owns the transaction boundary
+  ([ADR-0022](0022-features-are-modules.md)) because it is the only thing
+  that sees both the write and its publication, and the gateway refuses a
+  trigger arriving outside one — read from the zone the transaction runs in,
+  the same mechanism that lets the write join it in the first place.

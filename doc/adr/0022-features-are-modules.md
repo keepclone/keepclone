@@ -88,4 +88,27 @@ the schema or the widget tree depends on it.
 
 ## Revisions
 
-None yet.
+- **2026-08-10** — What a feature *consists of* got a shape, which this
+  decision had deliberately left open.
+
+  A feature is `presentation → domain → data`, and the domain layer is a
+  **service**: it holds the business rules, orchestrates the repositories,
+  and owns the transaction boundary. A **repository holds rows and queries**
+  and is not reached from outside its feature — not by another feature, and
+  not by a widget. Its `providers` publish the service.
+
+  The transaction is what forced it. A change and its publication have to
+  commit together
+  ([ADR-0016](0016-snapshot-cadence-and-retention.md)), and only whoever
+  orchestrates both can say so; today the rule is an unwritten convention
+  that five repositories each happen to remember. A widget listening to a
+  repository's stream is the same mistake read the other way — presentation
+  reaching past the business layer into storage.
+
+  The feature's fourth part is its **record handler**
+  ([ADR-0023](0023-records-route-to-their-domain.md)), the one class in it
+  that knows a record exists. The module builds all four, binds the service
+  to the handler, and disposes them.
+
+  Two modules exist so far. This does not make the other features urgent; it
+  says what they will look like when they are next touched.

@@ -426,3 +426,28 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   header on every request and a floor on `/server/info`
   ([ADR-0029](0029-api-version-negotiation.md)) — the client–server axis,
   distinct from the payload generation the server never sees.
+
+- **2026-08-10** — A payload's *shape* went to the domain that owns it, and
+  the 2026-08-05 entry above named the wrong owner for the republish.
+
+  **A record's payload type lives in its own feature**, not in `sync/`
+  ([ADR-0023](0023-records-route-to-their-domain.md)). The tell was
+  `sync/domain/labels_snapshot.dart` importing `notes/domain/label_entry.dart`:
+  the sync layer was carrying the shape of a label. It keeps the envelope —
+  id, kind, opaque payload — which is all this decision ever gave it.
+
+  **The republish is the labels handler's, not the labels domain's.** The
+  entry above says the local set is republished by "the labels domain,
+  observing the pointer it cares about". It is not: a domain that observes a
+  settings pointer is a domain that knows record ids exist, which is the
+  coupling being removed. The settings handler reports that the address
+  moved, the gateway tells the handler that owns that address, and the
+  labels handler decides it means republish. Same rule, same reason —
+  whichever device lost the settings race must not strand its labels under
+  an id nobody reads — and the observation never reaches the labels domain
+  at all.
+
+  **Device names get the same recovery.** A moved `devicesRecordId` strands
+  this device's names exactly as a moved `labelsRecordId` strands its
+  labels, and nothing handled that. It was an asymmetry of where the rule
+  happened to be written, not a decision.

@@ -54,6 +54,15 @@ dependency order — auth first, because sync takes its client factory from
 it. `notes` and `settings` follow when they are next touched; until then
 `main.dart` keeps building their repositories directly.
 
+What a module will contain when they do is now decided and unbuilt:
+`presentation → service → repository`, plus the feature's record handler,
+with the service owning the business rules and the transaction boundary and
+the repository never leaving its feature
+([ADR-0022](../../doc/adr/0022-features-are-modules.md)'s 2026-08-10
+revision). Today the services do not exist — `AuthService` and
+`EditorSession` are the closest things to one — and screens read
+repositories from the provider context.
+
 **A table definition lives with the domain that owns it**, not in a schema
 folder: `notes/data/notes_table.dart`, `sync/data/record_snapshots_table.dart`.
 You navigate by feature, so the schema for a feature should be where you are
@@ -447,10 +456,41 @@ conditional on a divergence and remove it.
 
 The dispatch itself still lives in `sync/`, which is why it imports four
 feature repositories, and why `_applySettings` carries a rule about
-republishing labels.
-[ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md) inverts that
-remainder — each feature registers a handler for its kind, and the labels
-rule moves to the labels domain. The registry is not built.
+republishing labels. The outgoing direction is the same fault with a worse
+symptom: `SnapshotQueue` reads five feature tables to assemble payloads, and
+`sync/domain/labels_snapshot.dart` imports `notes/domain/label_entry.dart`.
+[ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md) replaces both
+with one `RecordGateway` — a feature registers one handler for its kind,
+triggers a push with `markDirty()` inside its own transaction, assembles its
+own payload when the edits stop, and owns the labels rule. Not built.
+
+![The record gateway: one feature slice, one crossing](record-gateway.svg)
+
+**The shape above is decided, not shipped.** It is here because it is what
+the next work builds towards; everything described before it is what runs
+today. Four slices exist — notes, labels, settings, devices — and each is
+this picture with its own names.
+
+**Outbound.** A service writes through its repository and calls
+`markDirty()` in the same transaction. That writes a dirty row — record id
+and kind, no content — and nothing else; nothing is on the wire yet. When
+the edits stop, or at the next launch for a row the last process left
+behind, the gateway asks the handler for the record; the handler asks the
+service for the payload it bound, turns it into JSON, and the result becomes
+an outbox row. Assembling then rather than at `markDirty` is what coalesces
+a burst of edits into one record
+([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)).
+
+**Inbound.** `SyncEngine` hands a pulled record to the gateway, which reads
+the kind out of the payload and looks up the handler registered for it. The
+handler turns JSON into the domain's own payload type and calls the apply
+the service bound, which writes through its repository. A kind no handler
+claims is held rather than skipped
+([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)).
+
+The handler is the only class in a feature that knows a record exists, and
+the gateway is the only thing from `sync/` a feature holds. That is the one
+crossing in the picture, and it is the point of it.
 
 **Notes are overwritten; the label set is merged.** Union by id,
 last-write-wins per entry, so two devices creating labels offline both keep

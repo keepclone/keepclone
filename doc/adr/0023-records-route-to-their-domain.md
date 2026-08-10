@@ -1,110 +1,133 @@
-# ADR-0023: A pulled record routes to the domain that owns its kind
+# ADR-0023: Features reach the wire through one record gateway
 
 - **Status:** Accepted, unbuilt
-- **Decided:** 2026-08-05
-- **Refines:** [ADR-0018](0018-records-on-the-wire.md),
+- **Decided:** 2026-08-05; widened to both directions 2026-08-10
+- **Refines:** [ADR-0016](0016-snapshot-cadence-and-retention.md),
+  [ADR-0018](0018-records-on-the-wire.md),
   [ADR-0022](0022-features-are-modules.md)
 - **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
 
-A record arriving from the server is handed to the feature that owns its
-kind, and that feature decides how to apply it. The sync layer knows how to
-get bytes off the wire, which `RecordKind` a payload declares, and which
-handler is registered for that kind. It knows nothing else about any domain.
+`RecordGateway` sits between every feature and the sync machinery. Each
+feature registers one `RecordHandler` for the kind it owns. That handler is
+the only class in the feature that knows a record exists, and the gateway is
+the only thing from `sync/` the feature holds.
+
+The sync layer knows how to get bytes on and off the wire, which
+`RecordKind` a payload declares, and which handler is registered for it. It
+knows nothing else about any domain.
 
 ## What is wrong today
 
-`SyncRepository` imports `LabelRepository`, `SettingsRepository` and
-`DeviceNameRepository`, switches on the kind, and carries `_applyNote`,
-`_applyLabels`, `_applySettings` and `_applyDevices` itself. A kind added
-later adds a case, an import and a private method to a class in `sync/`.
+`SyncRepository` imports four feature repositories, switches on the kind and
+carries `_applyLabels`, `_applySettings` and `_applyDevices`.
+Outbound is worse: `SnapshotQueue` reads five feature tables to build
+payloads, and `sync/domain/labels_snapshot.dart` imports
+`notes/domain/label_entry.dart`. A repository holds `SettingsRepository`
+only to learn a record id — three call sites in `lib/`, all of them
+addressing, none of them domain logic.
 
-That is [ADR-0022](0022-features-are-modules.md)'s arrow backwards. A module
-is supposed to build its own parts and publish what others may use; here the
-sync layer reaches into three modules and performs their work.
+That is [ADR-0022](0022-features-are-modules.md)'s arrow backwards in both
+directions.
 
-The clearest symptom is `_applySettings`. It knows that a settings record
-naming a *different* labels record id means the local label set has to be
-republished — a rule recorded in [ADR-0018](0018-records-on-the-wire.md)'s
-2026-08-01 revision, and a real one: without it, whichever device lost the
-settings race strands every label it created under an id nobody reads. But
-nothing about that rule is settings-shaped. It is the labels domain's
-recovery from a divergence, written into settings' apply path, inside the
-sync layer, because that is where the switch happens to be.
+## What it obliges
 
-## What routing obliges
-
-- **Each feature registers a handler for its kind.** The handler takes the
-  decoded payload and the record id, and applies it however that domain
-  applies things.
-- **The handler owns id adoption.** A device that meets the labels record
-  before the settings record pointing at it adopts the id it saw, so it does
-  not mint a second one. That check moves to the domain with the rest.
-- **Cross-domain reactions become domain-to-domain.** The labels/settings
-  divergence above is resolved by the labels domain observing the pointer it
-  cares about, rather than by settings pushing labels around. Which side
-  observes which is the labels domain's call; what this decision settles is
-  that it is no longer sync's.
-- **`RecordKind` stays in `sync/`.** It is the wire's own vocabulary — the
-  payload declares it, both ends read it — so it is shared and not a leak.
-  It is also the only domain-shaped word the sync layer keeps.
+- **One handler per kind, owned by its feature.** It converts between the
+  domain's payload type and JSON, resolves the record's address, and says
+  whether the record keeps history. Registering a kind twice is an error at
+  registration, not a silent overwrite.
+- **A domain's payload type lives in that domain.** `sync/` holds the
+  envelope — id, kind, opaque payload — and nothing inside it.
+- **Outbound is a trigger, not a payload.** A service calls `markDirty()`
+  inside the transaction that wrote the change; the record is assembled
+  later, when the edits stop, and again at the next launch if this process
+  never got that far ([ADR-0016](0016-snapshot-cadence-and-retention.md)).
+  Handing the payload in at the call site would serialise the whole label
+  set on every rename and leave the dirty row with nothing to recover from.
+- **The service declares both halves at once**, through one binding: how a
+  record is applied, and how its payload is assembled. One binding per kind,
+  because applying a record is one transaction
+  ([ADR-0024](0024-unapplicable-records-are-quarantined.md)) and two owners
+  would mean two writes to coordinate.
+- **Addressing is the handler's.** A note's record id is its own id; the
+  label set and device names are found through the settings pointers. No
+  service names a record id, and no repository imports another feature to
+  learn one.
+- **Cross-domain reactions go through the gateway.** A settings record
+  naming a different labels record id reports the move; the gateway tells
+  the handler that owns that address; that handler decides what it means.
+  For labels it means republishing the local set
+  ([ADR-0018](0018-records-on-the-wire.md)); devices gets the same recovery,
+  which it lacks today.
+- **`RecordKind` stays in `sync/`, and stays an enum.** It is the wire's own
+  vocabulary — the payload declares it, both ends read it — so it is shared
+  and not a leak. A closed set is also what lets composition assert
+  **two** things a compiler used to give free on the `switch`: every kind
+  has a handler, and every handler has a binding. A handler registered but
+  never bound would otherwise fail at the first record of its kind rather
+  than on the developer's next run. A record whose kind has no handler at
+  all is not a wiring bug — it is a record from a newer build, which
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md) holds.
 
 ## The settings pointers stay
 
-Removing them was considered and rejected. The proposal was to give every
-record its id inside its own payload — minted on first push, read on apply —
-which would delete the pointer map and with it the last reason for the sync
-layer to consult settings at all.
-
-It cannot pay for itself, because **prioritised bootstrap depends on the
-pointers**. A fresh device derives the settings record id, fetches it, and
-follows the pointers to the label set and the device names
+Removing them was considered and rejected. Giving every record its id inside
+its own payload would delete the pointer map, but **prioritised bootstrap
+depends on it**: a fresh device derives the settings record id, fetches it,
+and follows the pointers to the label set and the device names
 ([ADR-0018](0018-records-on-the-wire.md)). Without them those records are
-reachable only by scanning the log, so first render on a new device waits on
-the whole account rather than on two round trips.
+reachable only by scanning the log.
 
-What does change is what the pointers are understood to be *for*. They are
-the enrolment entry point, not a routing table. Routing is by kind, from
-inside the payload. Naming that boundary is most of what the removal was
-after, and it costs nothing.
+What changes is what they are understood to be *for*. They are the enrolment
+entry point, not a routing table, and only handlers read them. Routing is by
+kind, from inside the payload.
 
-## Why this is not only tidiness
+## Why both directions, not only intake
 
-[ADR-0024](0024-unapplicable-records-are-quarantined.md) needs it. Whether a
-failed apply is repairable, how badly it degrades the product, and what the
-screen should say are answers only the owning feature has: a frozen devices
-record may block enrolling a new device, while a frozen label set only makes
-chips stale. A sync layer that performs every apply has nowhere to put that
-question, and would have to hold a table of per-kind severities that belongs
-to the features.
+Three later decisions hang per-kind behaviour off this handler that is not
+apply: `resolveFork` ([ADR-0027](0027-fork-detection-and-resolution.md)),
+the supported payload generations
+([ADR-0026](0026-payload-format-versioning.md)), and the severity of a held
+row ([ADR-0028](0028-outbox-gate.md)). A freeze under
+[ADR-0024](0024-unapplicable-records-are-quarantined.md) applies to one
+record in both directions, so one owner for both is the only coherent
+answer. Splitting them would have meant two registries with the same keys.
 
 ## Cost accepted
 
 - **A registry is indirection.** "What happens when a labels record arrives"
   becomes a lookup rather than a `switch` a reader can see the whole of. One
   registry in one place is the mitigation; more than one would not be.
-- **Exhaustiveness stops being a compile error.** Dart checks that a `switch`
-  over `RecordKind` covers every case; a map does not. A kind with no
-  registered handler becomes a startup bug instead. Assert at composition
-  time that every `RecordKind` has a handler, so it fails on launch rather
-  than on the first record of that kind years later.
-- **Each feature now owns some wire-shaped code.** That is the trade: the
+- **Each feature owns some wire-shaped code.** That is the trade: the
   knowledge sits with the domain that has it, and the domain pays for
   holding it.
+- **Two hops where there was one.** A service triggers, the gateway calls
+  back for the payload. The alternative loses ADR-0016's coalescing.
 
 ## To change
 
 Cheap and client-only. Nothing about the wire, the schema or the cursor
-depends on where the apply lives; collapsing the registry back into a
-`switch` is a mechanical edit.
+depends on where the apply or the assembly lives; collapsing the registry
+back into two switches is a mechanical edit.
 
 ## Revisions
 
-- **2026-08-10** — Half of "what is wrong today" is gone. A note record now
-  applies through `NoteRepository.applyRemote`, so every kind reaches its
-  own domain's repository and the sync layer no longer writes note rows
-  itself. What this decision still asks for is unbuilt: the dispatch is
-  a `switch` in `SyncRepository` rather than a registry, id adoption for
-  the labels and devices records happens on the way past it, and the
-  labels/settings divergence rule is still in `_applySettings`. Status
-  stays *unbuilt* for that reason — the routing exists, the inversion
-  does not.
+- **2026-08-10** — Half of "what is wrong today" was gone, and the decision
+  widened past the half that was left.
+
+  A note record now applies through `NoteRepository.applyRemote` (`T004`),
+  so every kind reaches its own domain. What remained was the dispatch, the
+  imports that feed it, and the whole outgoing direction — which this
+  decision originally said nothing about, being written for a *pulled*
+  record.
+
+  It now covers both, because the outbound side turned out to be the same
+  problem with a worse symptom: the queue reads feature tables directly,
+  where intake at least calls a repository. Two registries keyed on the same
+  kind, one per direction, was the alternative and it convinced nobody.
+
+  The republish rule moves with it. A settings record naming a different
+  labels record id still republishes the local label set — the device that
+  lost the settings race must not strand its labels under an id nobody reads
+  — but the owner is now the labels handler, reached through the gateway,
+  rather than the labels domain observing a settings pointer. The rule and
+  its reason are unchanged; only its owner is.

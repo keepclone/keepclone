@@ -30,7 +30,7 @@ supersede links pointing both ways, and update
 | [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | Superseded by [0018](0018-records-on-the-wire.md) |
 | [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | Accepted, revised |
 | [0021](0021-foreground-sync-and-best-effort-delivery.md) | Sync runs in the foreground; delivery is best-effort on the way out | Accepted, background delivery deferred |
-| [0023](0023-records-route-to-their-domain.md) | A pulled record routes to the domain that owns its kind | Accepted, unbuilt |
+| [0023](0023-records-route-to-their-domain.md) | Features reach the wire through one record gateway | Accepted, revised, unbuilt |
 | [0024](0024-unapplicable-records-are-quarantined.md) | A record that cannot be applied is quarantined, not skipped | Accepted, revised, unbuilt |
 | [0026](0026-payload-format-versioning.md) | Payload formats are versioned; readers degrade deliberately | Accepted, unbuilt |
 | [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | Accepted, unbuilt |
@@ -60,7 +60,7 @@ supersede links pointing both ways, and update
 | [0007](0007-checklists-are-a-view.md) | Checklists are a view over one content model | Accepted |
 | [0008](0008-auth-token-in-secure-storage.md) | The auth token lives in the platform keychain | Accepted, revised |
 | [0009](0009-no-router-until-needed.md) | No router until there is a navigation need | Accepted |
-| [0022](0022-features-are-modules.md) | Every feature is a module that wires itself | Accepted, binding on new work |
+| [0022](0022-features-are-modules.md) | Every feature is a module that wires itself | Accepted, revised; binding on new work |
 
 ## Backend
 
