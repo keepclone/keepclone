@@ -3,20 +3,17 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
-import 'package:keepclone/notes/data/document_repository.dart';
-import 'package:keepclone/notes/data/label_repository.dart';
-import 'package:keepclone/notes/data/note_repository.dart';
-import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/notes/domain/label_service.dart';
+import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/notes/domain/editor_session.dart';
-import '../support/test_keys.dart';
+import '../support/test_services.dart';
 
 void main() {
   late AppDatabase database;
   late SnapshotQueue snapshotQueue;
-  late NoteRepository noteRepository;
-  late LabelRepository labelRepository;
-  late DocumentRepository documentRepository;
+  late NoteService noteService;
+  late LabelService labelService;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
@@ -24,17 +21,9 @@ void main() {
       database,
       debounce: const Duration(milliseconds: 20),
     );
-    noteRepository = NoteRepository(database, snapshotQueue);
-    labelRepository = LabelRepository(
-      database,
-      snapshotQueue,
-      SettingsRepository(
-        database,
-        snapshotQueue,
-        recordIds: testRecordIds,
-      ),
-    );
-    documentRepository = DocumentRepository(database, snapshotQueue);
+    final services = TestServices(database, snapshotQueue);
+    noteService = services.notes;
+    labelService = services.labels;
   });
 
   tearDown(() async {
@@ -48,12 +37,11 @@ void main() {
 
   test('open() loads a fresh document with one empty paragraph for a brand '
       'new note', () async {
-    final note = await noteRepository.createNote();
+    final note = await noteService.createNote();
     final session = await EditorSession.open(
       noteId: note.id,
-      noteRepository: noteRepository,
-      labelRepository: labelRepository,
-      documentRepository: documentRepository,
+      noteService: noteService,
+      labelService: labelService,
     );
     addTearDown(session.dispose);
 
@@ -68,12 +56,11 @@ void main() {
   test(
     'applying a transaction persists the document and queues a change',
     () async {
-      final note = await noteRepository.createNote();
+      final note = await noteService.createNote();
       final session = await EditorSession.open(
         noteId: note.id,
-        noteRepository: noteRepository,
-        labelRepository: labelRepository,
-        documentRepository: documentRepository,
+        noteService: noteService,
+        labelService: labelService,
       );
       addTearDown(session.dispose);
 
@@ -82,23 +69,22 @@ void main() {
         ..insertNode([0], paragraphNode(text: 'hello'));
       await editorState.apply(transaction);
 
-      final storedJson = await documentRepository.loadDocumentJson(note.id);
+      final storedJson = await noteService.loadDocumentJson(note.id);
       check(storedJson).isNotNull().contains('hello');
       check(session.canUndo).isTrue();
 
-      await documentRepository.flushPending(note.id);
+      await noteService.flushPending(note.id);
       final queued = await database.select(database.recordSnapshots).get();
       check(queued).isNotEmpty();
     },
   );
 
   test('togglePinned updates the note and notifies listeners', () async {
-    final note = await noteRepository.createNote();
+    final note = await noteService.createNote();
     final session = await EditorSession.open(
       noteId: note.id,
-      noteRepository: noteRepository,
-      labelRepository: labelRepository,
-      documentRepository: documentRepository,
+      noteService: noteService,
+      labelService: labelService,
     );
     addTearDown(session.dispose);
 
@@ -111,12 +97,11 @@ void main() {
   });
 
   test('dispose() flushes any pending buffered document change', () async {
-    final note = await noteRepository.createNote();
+    final note = await noteService.createNote();
     final session = await EditorSession.open(
       noteId: note.id,
-      noteRepository: noteRepository,
-      labelRepository: labelRepository,
-      documentRepository: documentRepository,
+      noteService: noteService,
+      labelService: labelService,
     );
 
     final editorState = session.editorState;

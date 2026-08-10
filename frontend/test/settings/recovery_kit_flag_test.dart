@@ -2,11 +2,11 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
-import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/settings_snapshot.dart';
 
-import '../support/test_keys.dart';
+import '../support/test_services.dart';
 
 /// The "have you saved your recovery kit" answer, which is account state
 /// rather than device state: it rides in the settings record so answering it
@@ -14,12 +14,12 @@ import '../support/test_keys.dart';
 void main() {
   late AppDatabase database;
   late SnapshotQueue queue;
-  late SettingsRepository settings;
+  late SettingsService settings;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
     queue = SnapshotQueue(database, debounce: const Duration(milliseconds: 5));
-    settings = SettingsRepository(database, queue, recordIds: testRecordIds);
+    settings = TestServices(database, queue).settings;
   });
 
   tearDown(() async {
@@ -42,27 +42,27 @@ void main() {
     await queue.flushAll();
 
     final queued = await database.select(database.recordSnapshots).get();
-    check(queued.map((row) => row.recordId)).contains(
-      settings.settingsRecordId,
-    );
+    check(
+      queued.map((row) => row.recordId),
+    ).contains(settings.settingsRecordId);
   });
 
   test('answering twice does not queue a second push', () async {
     await settings.markRecoveryKitSaved();
     await queue.flushAll();
-    final after = (await database.select(database.recordSnapshots).get()).length;
+    final after =
+        (await database.select(database.recordSnapshots).get()).length;
 
     await settings.markRecoveryKitSaved();
     await queue.flushAll();
 
-    check((await database.select(database.recordSnapshots).get()).length)
-        .equals(after);
+    check(
+      (await database.select(database.recordSnapshots).get()).length,
+    ).equals(after);
   });
 
   test('another device answering the prompt stops it here', () async {
-    await settings.applyRemote(
-      const SettingsSnapshot(recoveryKitSaved: true),
-    );
+    await settings.applyRemote(const SettingsSnapshot(recoveryKitSaved: true));
 
     check(await settings.recoveryKitSaved()).isTrue();
   });
@@ -90,14 +90,17 @@ void main() {
     check(decoded.labelsRecordId).equals('labels-1');
   });
 
-  test('a snapshot from a build without the flag reads as unanswered', () async {
-    final old = SettingsSnapshot.fromJson({
-      'kind': 'settings',
-      'labels_record_id': 'labels-1',
-    });
+  test(
+    'a snapshot from a build without the flag reads as unanswered',
+    () async {
+      final old = SettingsSnapshot.fromJson({
+        'kind': 'settings',
+        'labels_record_id': 'labels-1',
+      });
 
-    check(old.recoveryKitSaved).isFalse();
-  });
+      check(old.recoveryKitSaved).isFalse();
+    },
+  );
 
   test('moving a pointer leaves the answer alone', () async {
     await settings.markRecoveryKitSaved();

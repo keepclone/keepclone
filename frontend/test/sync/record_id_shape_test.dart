@@ -2,12 +2,12 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
-import 'package:keepclone/notes/data/label_repository.dart';
-import 'package:keepclone/notes/data/note_repository.dart';
-import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/notes/domain/label_service.dart';
+import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/record_ids.dart';
-import '../support/test_keys.dart';
+import '../support/test_services.dart';
 
 /// Every id an account puts on the wire has to be shaped like every other
 /// one, or the odd one out identifies itself to anyone holding a database
@@ -20,16 +20,17 @@ import '../support/test_keys.dart';
 void main() {
   late AppDatabase database;
   late SnapshotQueue queue;
-  late NoteRepository notes;
-  late LabelRepository labels;
-  late SettingsRepository settings;
+  late NoteService notes;
+  late LabelService labels;
+  late SettingsService settings;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
     queue = SnapshotQueue(database, debounce: Duration.zero);
-    settings = SettingsRepository(database, queue, recordIds: testRecordIds);
-    notes = NoteRepository(database, queue);
-    labels = LabelRepository(database, queue, settings);
+    final services = TestServices(database, queue);
+    settings = services.settings;
+    notes = services.notes;
+    labels = services.labels;
   });
 
   tearDown(() {

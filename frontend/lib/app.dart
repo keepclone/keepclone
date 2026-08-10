@@ -5,16 +5,16 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
 
 import 'auth/auth_module.dart';
-import 'auth/data/device_name_repository.dart';
 import 'auth/data/session_store.dart';
 import 'core/crypto/crypto_suite.dart';
 import 'core/lifecycle/on_leaving_foreground.dart';
-import 'notes/data/document_repository.dart';
-import 'notes/data/label_repository.dart';
-import 'notes/data/note_repository.dart';
-import 'settings/data/settings_repository.dart';
+import 'core/transactor.dart';
+import 'database/app_database.dart';
+import 'notes/notes_module.dart';
+import 'settings/settings_module.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/data/sync_repository.dart';
+import 'sync/domain/record_ids.dart';
 import 'sync/sync_module.dart';
 import 'auth/domain/auth_service.dart';
 import 'auth/presentation/login_screen.dart';
@@ -26,35 +26,39 @@ import 'core/theme/app_theme.dart';
 /// there is a session.
 ///
 /// It wires; it does not implement
-/// (`doc/adr/0022-features-are-modules.md`). Sync in particular lives
-/// entirely in [SyncModule] — the timer, the codec, the `ApiClient` and the
-/// policy for a failed sync are all in there — and what happens when the
-/// server refuses this device's token lives entirely in [AuthModule]. This
-/// file only constructs them, publishes their providers and disposes them.
+/// (`doc/adr/0022-features-are-modules.md`). Each feature builds its own
+/// service and repository inside its `Module`; this file constructs the four
+/// modules in dependency order, flattens their providers into one
+/// `MultiProvider` and disposes them. What is not on a module's provider list
+/// is that feature's own business, which is why no repository is reachable
+/// from a widget.
 class App extends StatefulWidget {
   const App({
     super.key,
+    required this.database,
+    required this.deviceId,
     required this.cryptoSuite,
-    required this.noteRepository,
-    required this.labelRepository,
-    required this.documentRepository,
-    required this.syncRepository,
-    required this.settingsRepository,
-    required this.deviceNameRepository,
     required this.snapshotQueue,
     required this.authService,
+    required this.recordIds,
     this.createApiClient,
   });
 
+  final AppDatabase database;
+  final String deviceId;
   final CryptoSuite cryptoSuite;
-  final NoteRepository noteRepository;
-  final LabelRepository labelRepository;
-  final DocumentRepository documentRepository;
-  final SyncRepository syncRepository;
-  final SettingsRepository settingsRepository;
-  final DeviceNameRepository deviceNameRepository;
+
+  /// Built before the modules and outliving all of them, because what it
+  /// holds has to survive signing out and back in.
   final SnapshotQueue snapshotQueue;
+
   final AuthService authService;
+
+  /// The account's derived record ids, resolved when something asks for one.
+  ///
+  /// Late rather than eager because the modules are built at startup and the
+  /// keys arrive at sign-in.
+  final RecordIds Function() recordIds;
 
   /// How every authenticated `ApiClient` in the app is built, or null for the
   /// real one over a real socket.
@@ -76,25 +80,57 @@ class App extends StatefulWidget {
 }
 
 class _AppState extends State<App> {
+  late final SettingsModule _settingsModule;
+  late final NotesModule _notesModule;
   late final AuthModule _authModule;
   late final SyncModule _syncModule;
 
   @override
   void initState() {
     super.initState();
-    // Before the sync module, which takes its client factory from this one:
-    // that is what puts every authenticated call in the app behind the same
-    // reaction to a refused token.
+    // One boundary for the whole app, so a service calling another feature's
+    // service nests inside the transaction that is already open rather than
+    // opening a second one beside it.
+    final transactor = DatabaseTransactor(widget.database);
+
+    // Settings first: the other three features read the account's pointers
+    // through it. Then notes, then auth — which is before sync, because the
+    // sync module takes its client factory from that one, and that is what
+    // puts every authenticated call in the app behind the same reaction to a
+    // refused token.
+    _settingsModule = SettingsModule(
+      database: widget.database,
+      snapshotQueue: widget.snapshotQueue,
+      transactor: transactor,
+      recordIds: widget.recordIds,
+    );
+    _notesModule = NotesModule(
+      database: widget.database,
+      snapshotQueue: widget.snapshotQueue,
+      transactor: transactor,
+      settingsService: _settingsModule.settingsService,
+    );
     _authModule = AuthModule(
       authService: widget.authService,
+      database: widget.database,
+      snapshotQueue: widget.snapshotQueue,
+      transactor: transactor,
+      settingsService: _settingsModule.settingsService,
       createApiClient: widget.createApiClient,
     );
     _syncModule = SyncModule(
       session: widget.authService.session,
       keyring: () => widget.authService.keyring,
       cryptoSuite: widget.cryptoSuite,
-      syncRepository: widget.syncRepository,
-      settingsRepository: widget.settingsRepository,
+      syncRepository: SyncRepository(
+        widget.database,
+        deviceId: widget.deviceId,
+        noteService: _notesModule.noteService,
+        labelService: _notesModule.labelService,
+        settingsService: _settingsModule.settingsService,
+        deviceNameService: _authModule.deviceNameService,
+      ),
+      settingsService: _settingsModule.settingsService,
       snapshotQueue: widget.snapshotQueue,
       createApiClient: _authModule.authenticatedClient,
     );
@@ -111,6 +147,8 @@ class _AppState extends State<App> {
   void dispose() {
     _syncModule.dispose();
     _authModule.dispose();
+    _notesModule.dispose();
+    _settingsModule.dispose();
     super.dispose();
   }
 
@@ -126,17 +164,13 @@ class _AppState extends State<App> {
       // These providers wrap MaterialApp itself, not just its `home`, because
       // MaterialApp owns the Navigator: a screen pushed with Navigator.push is
       // inserted as a sibling of `home` in the Navigator's overlay, not as its
-      // descendant. A provider placed inside `home` (as this used to be) is
-      // therefore invisible to every pushed route, e.g. NoteEditorScreen.
+      // descendant. A provider placed inside `home` is therefore invisible to
+      // every pushed route, e.g. NoteEditorScreen — so anything a pushed
+      // route needs belongs on this list and nowhere else.
       child: MultiProvider(
         providers: [
-          Provider<NoteRepository>.value(value: widget.noteRepository),
-          Provider<LabelRepository>.value(value: widget.labelRepository),
-          Provider<DocumentRepository>.value(value: widget.documentRepository),
-          Provider<SyncRepository>.value(value: widget.syncRepository),
-          Provider<DeviceNameRepository>.value(
-            value: widget.deviceNameRepository,
-          ),
+          ..._settingsModule.providers,
+          ..._notesModule.providers,
           ..._authModule.providers,
           ..._syncModule.providers,
         ],
@@ -166,13 +200,7 @@ class _AppState extends State<App> {
               // subtree rather than showing the previous session's list while
               // the queries re-run. The sync stack is keyed on the same
               // identity, inside SyncModule.
-              return _SignedInApp(
-                key: ValueKey(session.token),
-                noteRepository: widget.noteRepository,
-                labelRepository: widget.labelRepository,
-                syncRepository: widget.syncRepository,
-                settingsRepository: widget.settingsRepository,
-              );
+              return _SignedInApp(key: ValueKey(session.token));
             },
           ),
         ),
@@ -182,35 +210,21 @@ class _AppState extends State<App> {
 }
 
 /// The app as it exists once there is a session.
+///
+/// It adds the notes list's cubit and nothing else: everything the cubit
+/// needs is already on the context above `MaterialApp`, where a pushed route
+/// can see it too.
 class _SignedInApp extends StatelessWidget {
-  const _SignedInApp({
-    super.key,
-    required this.noteRepository,
-    required this.labelRepository,
-    required this.syncRepository,
-    required this.settingsRepository,
-  });
-
-  final NoteRepository noteRepository;
-  final LabelRepository labelRepository;
-  final SyncRepository syncRepository;
-  final SettingsRepository settingsRepository;
+  const _SignedInApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MultiProvider(
-      providers: [
-        Provider<LabelRepository>.value(value: labelRepository),
-        Provider<SettingsRepository>.value(value: settingsRepository),
-        BlocProvider<NotesListCubit>(
-          create: (context) => NotesListCubit(
-            noteRepository: noteRepository,
-            labelRepository: labelRepository,
-            syncRepository: syncRepository,
-            syncModule: context.read<SyncModule>(),
-          ),
-        ),
-      ],
+    return BlocProvider<NotesListCubit>(
+      create: (context) => NotesListCubit(
+        noteService: context.read(),
+        labelService: context.read(),
+        syncModule: context.read(),
+      ),
       child: const NotesListScreen(),
     );
   }

@@ -2,12 +2,11 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../../sync/data/sync_repository.dart';
 import '../../../sync/sync_module.dart';
-import '../../data/label_repository.dart';
-import '../../data/note_repository.dart';
 import '../../domain/label_index.dart';
+import '../../domain/label_service.dart';
 import '../../domain/note.dart';
+import '../../domain/note_service.dart';
 import '../../domain/note_sort_order.dart';
 import 'notes_list_state.dart';
 
@@ -19,13 +18,11 @@ import 'notes_list_state.dart';
 /// returns fewer notes (`doc/adr/0018-records-on-the-wire.md`).
 class NotesListCubit extends Cubit<NotesListState> {
   NotesListCubit({
-    required NoteRepository noteRepository,
-    required LabelRepository labelRepository,
-    required SyncRepository syncRepository,
+    required NoteService noteService,
+    required LabelService labelService,
     required SyncModule syncModule,
-  }) : _noteRepository = noteRepository,
-       _labelRepository = labelRepository,
-       _syncRepository = syncRepository,
+  }) : _noteService = noteService,
+       _labelService = labelService,
        _syncModule = syncModule,
        super(
          NotesListState(
@@ -39,13 +36,12 @@ class NotesListCubit extends Cubit<NotesListState> {
          ),
        ) {
     _subscribeToNotes();
-    _labelsSubscription = _labelRepository.watchIndex().listen(_onLabels);
+    _labelsSubscription = _labelService.watchIndex().listen(_onLabels);
     unawaited(refreshPendingCount());
   }
 
-  final NoteRepository _noteRepository;
-  final LabelRepository _labelRepository;
-  final SyncRepository _syncRepository;
+  final NoteService _noteService;
+  final LabelService _labelService;
   final SyncModule _syncModule;
   StreamSubscription<List<Note>>? _notesSubscription;
   StreamSubscription<LabelIndex>? _labelsSubscription;
@@ -57,7 +53,7 @@ class NotesListCubit extends Cubit<NotesListState> {
 
   void _subscribeToNotes() {
     unawaited(_notesSubscription?.cancel());
-    _notesSubscription = _noteRepository
+    _notesSubscription = _noteService
         .watchNotes(
           archived: state.view == NotesView.archived,
           order: state.sortOrder,
@@ -127,13 +123,12 @@ class NotesListCubit extends Cubit<NotesListState> {
     _subscribeToNotes();
   }
 
-  Future<Note> createNote() => _noteRepository.createNote();
+  Future<Note> createNote() => _noteService.createNote();
 
-  Future<void> togglePinned(String noteId) =>
-      _noteRepository.togglePinned(noteId);
+  Future<void> togglePinned(String noteId) => _noteService.togglePinned(noteId);
 
   Future<void> toggleArchived(String noteId) async {
-    await _noteRepository.toggleArchived(noteId);
+    await _noteService.toggleArchived(noteId);
     await refreshPendingCount();
   }
 
@@ -148,7 +143,7 @@ class NotesListCubit extends Cubit<NotesListState> {
   }
 
   Future<void> refreshPendingCount() async {
-    final count = await _syncRepository.pendingChangeCount();
+    final count = await _syncModule.pendingChangeCount();
     emit(state.copyWith(pendingSyncCount: count));
   }
 

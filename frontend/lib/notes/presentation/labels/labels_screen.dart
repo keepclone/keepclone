@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../data/label_repository.dart';
-import '../../data/note_repository.dart';
 import '../../domain/label_entry.dart';
 import '../../domain/label_index.dart';
+import '../../domain/label_service.dart';
+import '../../domain/note_service.dart';
 
 /// What the labels page is for on this visit.
 ///
@@ -66,7 +66,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
     final noteId = widget.noteId;
     if (noteId == null) return;
     unawaited(
-      context.read<NoteRepository>().getNote(noteId).then((note) {
+      context.read<NoteService>().getNote(noteId).then((note) {
         if (!mounted || note == null) return;
         setState(() => _noteLabelIds = note.labelIds);
       }),
@@ -94,7 +94,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
-    final created = await context.read<LabelRepository>().create(name);
+    final created = await context.read<LabelService>().create(name);
     if (!mounted) return;
     if (created == null) {
       messenger.showSnackBar(SnackBar(content: Text('"$name" already exists')));
@@ -110,7 +110,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
   ) async {
     final noteId = widget.noteId;
     if (noteId == null) return;
-    final notes = context.read<NoteRepository>();
+    final notes = context.read<NoteService>();
 
     if (selected) {
       await notes.addLabel(noteId: noteId, labelId: labelId);
@@ -128,7 +128,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
   }
 
   Future<void> _confirmTrash(ActiveLabel label) async {
-    final labels = context.read<LabelRepository>();
+    final labels = context.read<LabelService>();
     final confirmed = await _confirm(
       title: 'Delete "${label.name}"?',
       // Honest about what actually happens: nothing is rewritten and nothing
@@ -145,7 +145,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
   }
 
   Future<void> _confirmPurge(TrashedLabel label) async {
-    final labels = context.read<LabelRepository>();
+    final labels = context.read<LabelService>();
     final confirmed = await _confirm(
       title: 'Delete "${label.name}" forever?',
       message:
@@ -184,7 +184,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final labels = context.read<LabelRepository>();
+    final labels = context.read<LabelService>();
     final selecting = widget.mode == LabelsMode.select;
 
     return Scaffold(

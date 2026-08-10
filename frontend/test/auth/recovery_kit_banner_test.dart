@@ -26,7 +26,7 @@ void main() {
 
   testWidgets('the prompt is gone once the kit is saved', (tester) async {
     final harness = TestHarness();
-    await harness.settingsRepository.markRecoveryKitSaved();
+    await harness.settingsService.markRecoveryKitSaved();
 
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
@@ -40,7 +40,7 @@ void main() {
     tester,
   ) async {
     final harness = TestHarness();
-    await harness.noteRepository.createNote();
+    await harness.noteService.createNote();
 
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
@@ -66,7 +66,7 @@ void main() {
 
     check(find.text('Show my kit').evaluate()).isEmpty();
     // Unanswered, so the next launch asks again.
-    check(await harness.settingsRepository.recoveryKitSaved()).isFalse();
+    check(await harness.settingsService.recoveryKitSaved()).isFalse();
 
     await tearDownHarness(tester, harness);
   });

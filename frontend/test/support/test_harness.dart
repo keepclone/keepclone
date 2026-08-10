@@ -2,19 +2,18 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/auth/data/session_store.dart';
+import 'package:keepclone/auth/domain/device_name_service.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/database/app_database.dart';
-import 'package:keepclone/notes/data/document_repository.dart';
-import 'package:keepclone/notes/data/label_repository.dart';
-import 'package:keepclone/notes/data/note_repository.dart';
-import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/notes/domain/label_service.dart';
+import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/sync_module.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_cubit.dart';
-import 'test_keys.dart';
+import 'test_services.dart';
 import 'package:provider/provider.dart';
 
 /// Unmounts the widget tree (so `BlocProvider`/cubit disposal cancels its
@@ -41,7 +40,11 @@ Future<void> tearDownHarness(WidgetTester tester, TestHarness harness) async {
 }
 
 /// Everything a widget test needs to exercise the app's presentation layer
-/// against an in-memory database, mirroring the wiring in `presentation/app.dart`.
+/// against an in-memory database, mirroring the wiring in `app.dart`.
+///
+/// It publishes services and no repository, which is the point: a screen that
+/// could reach a repository from the context here could reach one in the app
+/// too (`doc/adr/0022-features-are-modules.md`).
 class TestHarness {
   factory TestHarness() {
     final database = AppDatabase(NativeDatabase.memory());
@@ -49,29 +52,14 @@ class TestHarness {
       database,
       debounce: const Duration(milliseconds: 20),
     );
-    final settingsRepository = SettingsRepository(
-      database,
-      snapshotQueue,
-      recordIds: testRecordIds,
-    );
-    final noteRepository = NoteRepository(database, snapshotQueue);
-    final labelRepository = LabelRepository(
-      database,
-      snapshotQueue,
-      settingsRepository,
-    );
-    final documentRepository = DocumentRepository(database, snapshotQueue);
+    final services = TestServices(database, snapshotQueue);
     final syncRepository = SyncRepository(
       database,
       deviceId: 'test-device',
-      noteRepository: noteRepository,
-      labelRepository: labelRepository,
-      settingsRepository: settingsRepository,
-      deviceNameRepository: DeviceNameRepository(
-        database,
-        snapshotQueue,
-        settingsRepository,
-      ),
+      noteService: services.notes,
+      labelService: services.labels,
+      settingsService: services.settings,
+      deviceNameService: services.devices,
     );
     // Suspended, and deliberately: with no session it assembles no stack
     // and starts no timer, which is all a presentation test needs from it.
@@ -82,7 +70,7 @@ class TestHarness {
       keyring: () => null,
       cryptoSuite: Aead1CryptoSuite(),
       syncRepository: syncRepository,
-      settingsRepository: settingsRepository,
+      settingsService: services.settings,
       snapshotQueue: snapshotQueue,
       // Never called, and it fails loudly rather than opening a socket if
       // that ever stops being true: a presentation test reaching the
@@ -93,10 +81,7 @@ class TestHarness {
     return TestHarness._(
       database: database,
       snapshotQueue: snapshotQueue,
-      settingsRepository: settingsRepository,
-      noteRepository: noteRepository,
-      labelRepository: labelRepository,
-      documentRepository: documentRepository,
+      services: services,
       syncRepository: syncRepository,
       syncModule: syncModule,
     );
@@ -105,37 +90,34 @@ class TestHarness {
   TestHarness._({
     required this.database,
     required this.snapshotQueue,
-    required this.settingsRepository,
-    required this.noteRepository,
-    required this.labelRepository,
-    required this.documentRepository,
+    required this.services,
     required this.syncRepository,
     required this.syncModule,
   });
 
   final AppDatabase database;
   final SnapshotQueue snapshotQueue;
-  final SettingsRepository settingsRepository;
-  final NoteRepository noteRepository;
-  final LabelRepository labelRepository;
-  final DocumentRepository documentRepository;
+  final TestServices services;
   final SyncRepository syncRepository;
   final SyncModule syncModule;
+
+  SettingsService get settingsService => services.settings;
+  NoteService get noteService => services.notes;
+  LabelService get labelService => services.labels;
+  DeviceNameService get deviceNameService => services.devices;
 
   Widget wrap(Widget child) {
     return MultiProvider(
       providers: [
-        Provider<NoteRepository>.value(value: noteRepository),
-        Provider<LabelRepository>.value(value: labelRepository),
-        Provider<DocumentRepository>.value(value: documentRepository),
-        Provider<SyncRepository>.value(value: syncRepository),
-        Provider<SettingsRepository>.value(value: settingsRepository),
+        Provider<SettingsService>.value(value: settingsService),
+        Provider<NoteService>.value(value: noteService),
+        Provider<LabelService>.value(value: labelService),
+        Provider<DeviceNameService>.value(value: deviceNameService),
         ...syncModule.providers,
         BlocProvider<NotesListCubit>(
           create: (_) => NotesListCubit(
-            noteRepository: noteRepository,
-            labelRepository: labelRepository,
-            syncRepository: syncRepository,
+            noteService: noteService,
+            labelService: labelService,
             syncModule: syncModule,
           ),
         ),

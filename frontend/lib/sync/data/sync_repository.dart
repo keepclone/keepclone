@@ -9,18 +9,18 @@ import '../domain/settings_snapshot.dart';
 import '../domain/sync_transport.dart';
 import '../../core/database/key_value_table.dart';
 import '../../database/app_database.dart';
-import '../../auth/data/device_name_repository.dart';
-import '../../notes/data/label_repository.dart';
-import '../../notes/data/note_repository.dart';
-import '../../settings/data/settings_repository.dart';
+import '../../auth/domain/device_name_service.dart';
+import '../../notes/domain/label_service.dart';
+import '../../notes/domain/note_service.dart';
+import '../../settings/domain/settings_service.dart';
 
 /// Read/write access to the outgoing queue, the pull cursor, and the local
 /// application of remote records -- everything the sync layer touches and
 /// nothing the UI does.
 ///
-/// Kept separate from the domain repositories: those own the *write* side of
+/// Kept separate from the feature services: those own the *write* side of
 /// the queue, this owns the drain side. It does not write domain state
-/// itself -- each kind is handed to the repository that owns it, so a record
+/// itself -- each kind is handed to the service that owns it, so a record
 /// lands through the same code the UI writes through. What every one of
 /// those `applyRemote` methods has in common is that none re-enters
 /// [SnapshotQueue]: a device that queued everything it received would push
@@ -29,20 +29,20 @@ class SyncRepository {
   SyncRepository(
     this._db, {
     required this.deviceId,
-    required NoteRepository noteRepository,
-    required LabelRepository labelRepository,
-    required SettingsRepository settingsRepository,
-    required DeviceNameRepository deviceNameRepository,
-  }) : _notes = noteRepository,
-       _labels = labelRepository,
-       _settings = settingsRepository,
-       _deviceNames = deviceNameRepository;
+    required NoteService noteService,
+    required LabelService labelService,
+    required SettingsService settingsService,
+    required DeviceNameService deviceNameService,
+  }) : _notes = noteService,
+       _labels = labelService,
+       _settings = settingsService,
+       _deviceNames = deviceNameService;
 
   final AppDatabase _db;
-  final NoteRepository _notes;
-  final LabelRepository _labels;
-  final SettingsRepository _settings;
-  final DeviceNameRepository _deviceNames;
+  final NoteService _notes;
+  final LabelService _labels;
+  final SettingsService _settings;
+  final DeviceNameService _deviceNames;
   final String deviceId;
 
   /// Everything the outbox still holds, oldest first.

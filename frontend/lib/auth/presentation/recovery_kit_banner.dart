@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/network/api_client.dart';
-import '../../settings/data/settings_repository.dart';
+import '../../settings/domain/settings_service.dart';
 import '../auth_module.dart';
 import '../domain/auth_service.dart';
 import 'recovery_kit_dialog.dart';
@@ -41,7 +41,7 @@ class _RecoveryKitBannerState extends State<RecoveryKitBanner> {
   }
 
   Future<void> _load() async {
-    final saved = await context.read<SettingsRepository>().recoveryKitSaved();
+    final saved = await context.read<SettingsService>().recoveryKitSaved();
     if (mounted) setState(() => _saved = saved);
   }
 
@@ -53,7 +53,7 @@ class _RecoveryKitBannerState extends State<RecoveryKitBanner> {
   /// (`doc/encryption.md`).
   Future<void> _showKit() async {
     final authService = context.read<AuthService>();
-    final settings = context.read<SettingsRepository>();
+    final settings = context.read<SettingsService>();
     final account = context.read<AuthModule>().accountApi;
     final session = authService.session.value;
     final recoveryCode = authService.keyring?.recoveryCode;

@@ -1,7 +1,7 @@
 import 'package:logging/logging.dart';
 
 import '../data/sync_repository.dart';
-import '../../settings/data/settings_repository.dart';
+import '../../settings/domain/settings_service.dart';
 import 'sync_transport.dart';
 
 /// Drains the local queue through a [SyncTransport] and applies what comes
@@ -15,18 +15,18 @@ import 'sync_transport.dart';
 class SyncEngine {
   SyncEngine({
     required SyncRepository syncRepository,
-    required SettingsRepository settingsRepository,
+    required SettingsService settingsService,
     required SyncTransport transport,
     Duration trashRetention = const Duration(days: 7),
     Logger? logger,
   }) : _syncRepository = syncRepository,
-       _settings = settingsRepository,
+       _settings = settingsService,
        _transport = transport,
        _trashRetention = trashRetention,
        _logger = logger ?? Logger('SyncEngine');
 
   final SyncRepository _syncRepository;
-  final SettingsRepository _settings;
+  final SettingsService _settings;
   final SyncTransport _transport;
   final Duration _trashRetention;
   final Logger _logger;

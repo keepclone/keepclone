@@ -9,21 +9,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/data/database_local_account_data.dart';
 import 'package:keepclone/auth/data/keyring_store.dart';
 import 'package:keepclone/auth/data/session_store.dart';
-import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/auth/domain/keyring.dart';
 import 'package:keepclone/auth/domain/keyring_vault.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
-import 'package:keepclone/notes/data/document_repository.dart';
-import 'package:keepclone/notes/data/label_repository.dart';
-import 'package:keepclone/notes/data/note_repository.dart';
-import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
-import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/app.dart';
 import 'support/test_keys.dart';
+import 'support/test_services.dart';
 
 /// A session store pre-loaded with a session, so [AuthService.restore]
 /// signs the app straight in without a real login round trip.
@@ -111,7 +107,7 @@ class _FakeServer extends http.BaseClient {
 void main() {
   late AppDatabase database;
   late SnapshotQueue snapshotQueue;
-  late NoteRepository noteRepository;
+  late NoteService noteService;
   late _FakeServer server;
 
   /// The whole app over an in-memory database, signed in, mirroring the
@@ -128,22 +124,9 @@ void main() {
     database = reusing ?? AppDatabase(NativeDatabase.memory());
     server = _FakeServer();
     snapshotQueue = SnapshotQueue(database, debounce: debounce);
-    noteRepository = NoteRepository(database, snapshotQueue);
-    final settingsRepository = SettingsRepository(
-      database,
-      snapshotQueue,
-      recordIds: testRecordIds,
-    );
-    final labelRepository = LabelRepository(
-      database,
-      snapshotQueue,
-      settingsRepository,
-    );
-    final deviceNameRepository = DeviceNameRepository(
-      database,
-      snapshotQueue,
-      settingsRepository,
-    );
+    // The app builds its own services inside its modules; this one is only
+    // so the test can write a note without going through the UI.
+    noteService = TestServices(database, snapshotQueue).notes;
     final authService = AuthService(
       sessionStore: _SignedInSessionStore(
         Session(
@@ -162,22 +145,12 @@ void main() {
 
     await tester.pumpWidget(
       App(
+        database: database,
+        deviceId: 'device-1',
         cryptoSuite: Aead1CryptoSuite(),
-        noteRepository: noteRepository,
-        labelRepository: labelRepository,
-        documentRepository: DocumentRepository(database, snapshotQueue),
-        syncRepository: SyncRepository(
-          database,
-          deviceId: 'device-1',
-          noteRepository: noteRepository,
-          labelRepository: labelRepository,
-          settingsRepository: settingsRepository,
-          deviceNameRepository: deviceNameRepository,
-        ),
-        settingsRepository: settingsRepository,
-        deviceNameRepository: deviceNameRepository,
         snapshotQueue: snapshotQueue,
         authService: authService,
+        recordIds: testRecordIds,
         // The whole app's network, in one place. The hook is forwarded
         // rather than replaced, so a refused token still reaches
         // `AuthService` exactly as it would in production.
@@ -216,7 +189,7 @@ void main() {
   }
 
   testWidgets(
-    'opening a note from the FAB finds the repositories the editor needs',
+    'opening a note from the FAB finds the services the editor needs',
     (tester) async {
       await pumpApp(tester);
 
@@ -259,10 +232,10 @@ void main() {
   testWidgets('leaving the foreground sends the note, not only queues it', (
     tester,
   ) async {
-    // Through the repository rather than the FAB: this is about the exit, and
+    // Through the service rather than the FAB: this is about the exit, and
     // closing the editor flushes on its own.
     await pumpApp(tester, debounce: const Duration(minutes: 5));
-    final note = await noteRepository.createNote();
+    final note = await noteService.createNote();
     await tester.pumpAndSettle();
     check(server.pushedRecordIds).isEmpty();
 
@@ -282,11 +255,11 @@ void main() {
   testWidgets('a snapshot the last process never took is resumed', (
     tester,
   ) async {
-    // Through the repository rather than the FAB: opening the editor and
+    // Through the service rather than the FAB: opening the editor and
     // closing it flushes on its own, which would leave nothing to resume
     // and a test that passed without the thing it is about.
     await pumpApp(tester, debounce: const Duration(minutes: 5));
-    await noteRepository.createNote();
+    await noteService.createNote();
     await tester.pumpAndSettle();
     await unmountApp(tester);
     check(

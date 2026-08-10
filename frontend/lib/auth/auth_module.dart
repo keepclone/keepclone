@@ -3,9 +3,15 @@ import 'package:provider/single_child_widget.dart';
 
 import '../core/module.dart';
 import '../core/network/api_client.dart';
+import '../core/transactor.dart';
+import '../database/app_database.dart';
+import '../settings/domain/settings_service.dart';
+import '../sync/data/snapshot_queue.dart';
 import 'data/auth_api_client.dart';
+import 'data/device_name_repository.dart';
 import 'data/session_store.dart';
 import 'domain/auth_service.dart';
+import 'domain/device_name_service.dart';
 
 /// Builds an [ApiClient] carrying [token], which reports a refusal of that
 /// token by calling [onSessionRejected] with it.
@@ -33,11 +39,26 @@ typedef AuthenticatedApiClientFactory =
 /// signs in: it needs a server address and a token. So the module follows
 /// the authentication state, building [accountApi] when a session arrives
 /// and closing it when the session goes or changes.
+///
+/// [deviceNameService] is the exception to all of that: what the account's
+/// devices are called is content, stored locally and synced like a note, so
+/// it is built once and does not follow the session. It lives here because
+/// naming a device is only ever done from this feature's screen.
 class AuthModule implements Module {
   AuthModule({
     required AuthService authService,
+    required AppDatabase database,
+    required SnapshotQueue snapshotQueue,
+    required Transactor transactor,
+    required SettingsService settingsService,
     AuthenticatedApiClientFactory? createApiClient,
   }) : _authService = authService,
+       deviceNameService = DeviceNameService(
+         repository: DeviceNameRepository(database),
+         snapshots: snapshotQueue,
+         transactor: transactor,
+         settings: settingsService,
+       ),
        _createApiClient = createApiClient ?? _httpApiClient {
     _authService.session.addListener(_onSessionChanged);
     // With whatever it already holds: `main.dart` restores a session before
@@ -47,6 +68,12 @@ class AuthModule implements Module {
   }
 
   final AuthService _authService;
+
+  /// What the account's devices are called — storage-backed, and therefore
+  /// the one part of this module that outlives the session rather than being
+  /// rebuilt with it.
+  final DeviceNameService deviceNameService;
+
   final AuthenticatedApiClientFactory _createApiClient;
 
   ApiClient? _client;
@@ -58,6 +85,7 @@ class AuthModule implements Module {
   @override
   late final List<SingleChildWidget> providers = [
     Provider<AuthService>.value(value: _authService),
+    Provider<DeviceNameService>.value(value: deviceNameService),
     Provider<AuthModule>.value(value: this),
   ];
 

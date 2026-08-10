@@ -1,33 +1,19 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../database/app_database.dart';
 import '../domain/note.dart';
 import '../domain/note_sort_order.dart';
-import '../../sync/data/snapshot_queue.dart';
 import '../../sync/domain/note_snapshot.dart';
 
-/// The single funnel that mutates Note-domain state: every method here
-/// updates the `notes` row and then asks [SnapshotQueue] to queue the note,
-/// so the sync queue can never drift out of sync with what the UI reads.
+/// The `notes` table and the note-to-label relation.
 ///
-/// [applyRemote] is the one exception, and only to the queueing half: a
-/// version another device already pushed is written here and deliberately
-/// not queued back.
-///
-/// What gets queued is the *whole* note, content included -- the Note and
-/// Document domains stay separate locally but travel together
-/// (`doc/adr/0011-one-snapshot-per-note.md`). That is why this class needs
-/// the queue rather than writing change rows itself.
+/// Rows and queries only. When a note is owed to the account, and what a
+/// toggle means, are [NoteService]'s
+/// (`doc/adr/0022-features-are-modules.md`).
 class NoteRepository {
-  NoteRepository(this._db, this._snapshots, {Uuid? uuid})
-    : _uuid = uuid ?? const Uuid();
+  NoteRepository(this._db);
 
   final AppDatabase _db;
-  final SnapshotQueue _snapshots;
-  final Uuid _uuid;
 
   /// The notes list, ordered as the UI is showing it.
   ///
@@ -70,6 +56,101 @@ class NoteRepository {
     return notes.isEmpty ? null : notes.single;
   }
 
+  /// Writes a brand new note.
+  Future<void> insert(Note note) async {
+    await _db
+        .into(_db.notes)
+        .insert(
+          NotesCompanion.insert(
+            id: note.id,
+            title: Value(note.title),
+            createdAt: note.createdAt,
+            updatedAt: note.updatedAt,
+          ),
+        );
+  }
+
+  /// Applies the fields the caller named, stamps `updatedAt`, and says
+  /// whether a row was there to change.
+  ///
+  /// A field left null is left alone, so `update(noteId)` naming nothing is
+  /// the stamp for a change that happened in another table.
+  Future<bool> update(
+    String noteId, {
+    String? title,
+    bool? pinned,
+    bool? archived,
+    bool? trashed,
+  }) async {
+    final updated =
+        await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
+          NotesCompanion(
+            title: Value.absentIfNull(title),
+            pinned: Value.absentIfNull(pinned),
+            archived: Value.absentIfNull(archived),
+            trashed: Value.absentIfNull(trashed),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+    return updated > 0;
+  }
+
+  /// Records that a note carries a label, and says whether that was news.
+  ///
+  /// The id is stored exactly as given rather than canonicalised --
+  /// normalising here would show label edits nobody made in a note's retained
+  /// history (`doc/adr/0018-records-on-the-wire.md`).
+  Future<bool> linkLabel({
+    required String noteId,
+    required String labelId,
+  }) async {
+    final inserted = await _db
+        .into(_db.noteLabels)
+        .insert(
+          NoteLabelsCompanion.insert(noteId: noteId, labelId: labelId),
+          mode: InsertMode.insertOrIgnore,
+        );
+    return inserted > 0;
+  }
+
+  Future<bool> unlinkLabel({
+    required String noteId,
+    required String labelId,
+  }) async {
+    final removed = await (_db.delete(
+      _db.noteLabels,
+    )..where((t) => t.noteId.equals(noteId) & t.labelId.equals(labelId))).go();
+    return removed > 0;
+  }
+
+  /// Overwrites the note row and its label set with a version another device
+  /// pushed.
+  ///
+  /// Blind and total, because a snapshot *is* the whole note as of its
+  /// version (`doc/adr/0011-one-snapshot-per-note.md`): anything kept from
+  /// the local row would be a field nobody chose to keep. Records arrive in
+  /// sequence order, so last-write-wins needs no comparison here.
+  ///
+  /// The document half is written by [NoteService], which owns the
+  /// transaction the two share.
+  Future<void> replace(String noteId, NoteSnapshot snapshot) async {
+    await _db
+        .into(_db.notes)
+        .insertOnConflictUpdate(
+          NotesCompanion.insert(
+            id: noteId,
+            title: Value(snapshot.title),
+            pinned: Value(snapshot.pinned),
+            archived: Value(snapshot.archived),
+            rank: Value(snapshot.rank),
+            trashed: Value(snapshot.trashed),
+            createdAt: snapshot.createdAt,
+            updatedAt: snapshot.updatedAt,
+          ),
+        );
+    await _replaceLabels(noteId, snapshot.labelIds);
+  }
+
   /// Joins each note to the labels it carries.
   ///
   /// A left join, so a note with no labels is still a row -- an inner join
@@ -106,127 +187,6 @@ class NoteRepository {
     ];
   }
 
-  Future<Note> createNote() async {
-    final now = DateTime.now();
-    final note = Note(
-      id: _uuid.v4(),
-      title: '',
-      pinned: false,
-      archived: false,
-      labelIds: const [],
-      createdAt: now,
-      updatedAt: now,
-    );
-    await _db.transaction(() async {
-      await _db
-          .into(_db.notes)
-          .insert(
-            NotesCompanion.insert(
-              id: note.id,
-              title: Value(note.title),
-              createdAt: note.createdAt,
-              updatedAt: note.updatedAt,
-            ),
-          );
-      await _snapshots.scheduleNote(note.id);
-    });
-    return note;
-  }
-
-  Future<void> updateTitle(String noteId, String title) =>
-      _write(noteId, NotesCompanion(title: Value(title)));
-
-  Future<void> togglePinned(String noteId) async {
-    final note = await getNote(noteId);
-    if (note == null) return;
-    await _write(noteId, NotesCompanion(pinned: Value(!note.pinned)));
-  }
-
-  Future<void> toggleArchived(String noteId) async {
-    final note = await getNote(noteId);
-    if (note == null) return;
-    await _write(noteId, NotesCompanion(archived: Value(!note.archived)));
-  }
-
-  /// Moves a note to the trash.
-  ///
-  /// This is an ordinary edit, not a deletion: it syncs as a snapshot like
-  /// any other, so every device learns about it through normal sync and runs
-  /// its own retention timer. Only once that elapses does a client ask the
-  /// server to purge the note
-  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
-  Future<void> trash(String noteId) =>
-      _write(noteId, const NotesCompanion(trashed: Value(true)));
-
-  /// Restores a trashed note, with its history intact.
-  Future<void> restore(String noteId) =>
-      _write(noteId, const NotesCompanion(trashed: Value(false)));
-
-  /// Attaches a label to a note by id.
-  ///
-  /// The label itself is `LabelRepository`'s to create; this only records the
-  /// reference, and stores the id exactly as given rather than canonicalising
-  /// it -- normalising here would show label edits nobody made in a note's
-  /// retained history (`doc/adr/0018-records-on-the-wire.md`).
-  Future<void> addLabel({required String noteId, required String labelId}) {
-    return _db.transaction(() async {
-      final inserted = await _db
-          .into(_db.noteLabels)
-          .insert(
-            NoteLabelsCompanion.insert(noteId: noteId, labelId: labelId),
-            mode: InsertMode.insertOrIgnore,
-          );
-      if (inserted > 0) await _touch(noteId);
-    });
-  }
-
-  Future<void> removeLabel({required String noteId, required String labelId}) {
-    return _db.transaction(() async {
-      final removed =
-          await (_db.delete(_db.noteLabels)..where(
-                (t) => t.noteId.equals(noteId) & t.labelId.equals(labelId),
-              ))
-              .go();
-      if (removed > 0) await _touch(noteId);
-    });
-  }
-
-  /// Overwrites a note with a version another device pushed.
-  ///
-  /// Nothing is queued: a device that queued what it received would push it
-  /// straight back and never settle. That is why this cannot go through
-  /// [_write], and why it is the only write here that leaves the outbox
-  /// untouched.
-  ///
-  /// The overwrite is blind and total -- every column, the label set and the
-  /// document -- because a snapshot *is* the whole note as of its version
-  /// (`doc/adr/0011-one-snapshot-per-note.md`), so anything kept from the
-  /// local row would be a field nobody chose to keep. Records arrive in
-  /// sequence order, so last-write-wins needs no comparison here.
-  ///
-  /// One transaction, so a note can never end up with one version's title
-  /// and another's labels.
-  Future<void> applyRemote(String noteId, NoteSnapshot snapshot) {
-    return _db.transaction(() async {
-      await _db
-          .into(_db.notes)
-          .insertOnConflictUpdate(
-            NotesCompanion.insert(
-              id: noteId,
-              title: Value(snapshot.title),
-              pinned: Value(snapshot.pinned),
-              archived: Value(snapshot.archived),
-              rank: Value(snapshot.rank),
-              trashed: Value(snapshot.trashed),
-              createdAt: snapshot.createdAt,
-              updatedAt: snapshot.updatedAt,
-            ),
-          );
-      await _replaceLabels(noteId, snapshot.labelIds);
-      await _replaceDocument(noteId, snapshot);
-    });
-  }
-
   /// Replaced wholesale rather than diffed: the labels a snapshot names are
   /// the complete set as of that version.
   Future<void> _replaceLabels(String noteId, List<String> labelIds) async {
@@ -240,45 +200,6 @@ class NoteRepository {
       ], mode: InsertMode.insertOrIgnore);
     });
   }
-
-  /// Writes the snapshot's document, if it carries one.
-  ///
-  /// A snapshot with no document is a note nobody has opened, which is not
-  /// the same as one whose content was emptied -- so the local row is left
-  /// alone rather than cleared.
-  Future<void> _replaceDocument(String noteId, NoteSnapshot snapshot) async {
-    final document = snapshot.document;
-    if (document == null) return;
-    await _db
-        .into(_db.documents)
-        .insertOnConflictUpdate(
-          DocumentsCompanion.insert(
-            noteId: noteId,
-            contentJson: jsonEncode(document),
-            updatedAt: snapshot.updatedAt,
-          ),
-        );
-  }
-
-  /// Applies one field change, stamps `updatedAt`, and queues the note.
-  ///
-  /// Every mutation goes through here so that "write the row, then queue" is
-  /// one step rather than a pairing each caller has to remember -- and one
-  /// transaction, so that a process ending between the two cannot leave an
-  /// edit nothing will ever push
-  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
-  Future<void> _write(String noteId, NotesCompanion change) {
-    return _db.transaction(() async {
-      final updated =
-          await (_db.update(_db.notes)..where((t) => t.id.equals(noteId)))
-              .write(change.copyWith(updatedAt: Value(DateTime.now())));
-      if (updated > 0) await _snapshots.scheduleNote(noteId);
-    });
-  }
-
-  /// Records that something about the note changed even though no column of
-  /// its own did -- a label came or went, which lives in another table.
-  Future<void> _touch(String noteId) => _write(noteId, const NotesCompanion());
 
   Note _toNote(NoteRow row, List<String> labelIds) {
     return Note(

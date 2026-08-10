@@ -4,12 +4,10 @@ import 'package:checks/checks.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/database/app_database.dart';
-import 'package:keepclone/notes/data/label_repository.dart';
-import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
-import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/notes/domain/label_service.dart';
+import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/labels_snapshot.dart';
@@ -20,6 +18,7 @@ import 'package:keepclone/sync/domain/settings_snapshot.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 import '../support/test_keys.dart';
+import '../support/test_services.dart';
 
 /// A server that allocates sequences the way the real one does: one
 /// contiguous counter per account, and a pull that hands back everything
@@ -181,8 +180,8 @@ NoteSnapshot snapshotOf(String title, {bool trashed = false}) {
 void main() {
   late AppDatabase database;
   late SnapshotQueue queue;
-  late SettingsRepository settingsRepository;
-  late LabelRepository labelRepository;
+  late SettingsService settingsService;
+  late LabelService labelService;
   late SyncRepository syncRepository;
   late _FakeServer server;
   late SyncEngine syncEngine;
@@ -190,28 +189,21 @@ void main() {
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
     queue = SnapshotQueue(database, debounce: Duration.zero);
-    settingsRepository = SettingsRepository(
-      database,
-      queue,
-      recordIds: testRecordIds,
-    );
-    labelRepository = LabelRepository(database, queue, settingsRepository);
+    final services = TestServices(database, queue);
+    settingsService = services.settings;
+    labelService = services.labels;
     syncRepository = SyncRepository(
       database,
       deviceId: 'test-device',
-      noteRepository: NoteRepository(database, queue),
-      labelRepository: labelRepository,
-      settingsRepository: settingsRepository,
-      deviceNameRepository: DeviceNameRepository(
-        database,
-        queue,
-        settingsRepository,
-      ),
+      noteService: services.notes,
+      labelService: labelService,
+      settingsService: settingsService,
+      deviceNameService: services.devices,
     );
     server = _FakeServer();
     syncEngine = SyncEngine(
       syncRepository: syncRepository,
-      settingsRepository: settingsRepository,
+      settingsService: settingsService,
       transport: server,
     );
   });
@@ -316,7 +308,7 @@ void main() {
 
     final restarted = SyncEngine(
       syncRepository: syncRepository,
-      settingsRepository: settingsRepository,
+      settingsService: settingsService,
       transport: server,
     );
     server.calls.clear();
@@ -457,11 +449,11 @@ void main() {
 
   test('pushing a labels record purges the version it replaced', () async {
     // Labels have no history requirement, so their steady state is one row.
-    await labelRepository.create('work');
+    await labelService.create('work');
     await pumpEventQueue();
     await syncEngine.flush();
 
-    await labelRepository.create('home');
+    await labelService.create('home');
     await pumpEventQueue();
     await syncEngine.flush();
 
@@ -493,7 +485,7 @@ void main() {
     await syncEngine.flush();
     final siblingSeq = server.log.single.seq;
 
-    await labelRepository.create('home');
+    await labelService.create('home');
     await pumpEventQueue();
     await syncEngine.flush();
 
@@ -525,9 +517,7 @@ void main() {
     await syncEngine.flush();
 
     check(server.calls.take(2)).deepEquals(['fetch', 'fetch']);
-    check(
-      await settingsRepository.knownLabelsRecordId(),
-    ).equals(labelsRecordId);
+    check(await settingsService.knownLabelsRecordId()).equals(labelsRecordId);
   });
 
   test('bootstrap runs once, not on every flush', () async {

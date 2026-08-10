@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../sync/data/sync_repository.dart';
 import '../../sync/domain/sync_outcome.dart';
 import '../../sync/sync_module.dart';
 import '../domain/auth_service.dart';
@@ -28,7 +27,7 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _refreshPending() async {
-    final count = await context.read<SyncRepository>().pendingChangeCount();
+    final count = await context.read<SyncModule>().pendingChangeCount();
     if (!mounted) return;
     setState(() => _pending = count);
   }

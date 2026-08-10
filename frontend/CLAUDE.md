@@ -132,14 +132,14 @@ rather than hand-editing `pubspec.yaml`.
   network calls or complex computations, directly within `build()` methods.
 
 ## Application Architecture
-* **Separation of Concerns:** Aim for separation of concerns similar to MVC/MVVM, with defined Model,
+* **Separation of Concerns:** Aim for vertical slices and separation of concerns similar to MVC/MVVM, with defined Model,
   View, and ViewModel/Controller roles.
 * **Logical Layers:** Organize the project into logical layers:
     * Presentation (widgets, screens)
     * Domain (business logic classes)
     * Data (model classes, API clients)
     * Core (shared classes, utilities, and extension types)
-* **Feature-based Organization:** For larger projects, organize code by feature,
+* **Feature-based Organization:** For larger projects, organize code by feature (vertical slices),
   where each feature has its own presentation, domain, and data subfolders. This
   improves navigability and scalability.
 
@@ -285,9 +285,7 @@ the root `CLAUDE.md`. Dart specifics:
   List compares identity and will pass or fail for the wrong reason.
 * **Unit tests:** `package:test`. **Widget tests:** `package:flutter_test`.
 * **Databases:** `AppDatabase(NativeDatabase.memory())` per test, closed in
-  `tearDown`. Cancel anything holding a timer first — see
-  `DocumentRepository.dispose()`, which exists because a debounce timer
-  firing after `close()` crashes the test.
+  `tearDown`.
 * **Widget tests** tear down through `tearDownHarness` in
   `test/support/test_harness.dart`; read the comment there before
   changing it, as the ordering is load-bearing.

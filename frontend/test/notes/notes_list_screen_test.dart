@@ -23,7 +23,7 @@ void main() {
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
-    await harness.noteRepository.createNote();
+    await harness.noteService.createNote();
     await tester.pumpAndSettle();
 
     check(find.text('Untitled note').evaluate()).isNotEmpty();
@@ -37,15 +37,15 @@ void main() {
   ) async {
     final harness = TestHarness();
 
-    final note = await harness.noteRepository.createNote();
-    await harness.noteRepository.createNote();
+    final note = await harness.noteService.createNote();
+    await harness.noteService.createNote();
 
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
     check(find.byIcon(Icons.push_pin).evaluate()).isEmpty();
 
-    await harness.noteRepository.togglePinned(note.id);
+    await harness.noteService.togglePinned(note.id);
     await tester.pumpAndSettle();
 
     check(find.byIcon(Icons.push_pin).evaluate()).isNotEmpty();

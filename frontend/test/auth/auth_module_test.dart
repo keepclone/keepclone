@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:keepclone/auth/auth_module.dart';
@@ -12,6 +13,11 @@ import 'package:keepclone/auth/domain/keyring_vault.dart';
 import 'package:keepclone/auth/domain/local_account_data.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/core/network/api_client.dart';
+import 'package:keepclone/core/transactor.dart';
+import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/settings/domain/settings_service.dart';
+import 'package:keepclone/sync/data/snapshot_queue.dart';
 
 import '../support/test_keys.dart';
 
@@ -120,8 +126,21 @@ class _Fixture {
       localAccountData: _FakeLocalAccountData(),
       deviceId: 'device-1',
     );
+    // A real database, because the module builds the device-name service:
+    // nothing here drives it, but a module that cannot be constructed
+    // without one is worth saying out loud rather than faking away.
+    snapshotQueue = SnapshotQueue(database, debounce: const Duration(hours: 1));
     module = AuthModule(
       authService: authService,
+      database: database,
+      snapshotQueue: snapshotQueue,
+      transactor: DatabaseTransactor(database),
+      settingsService: SettingsService(
+        repository: SettingsRepository(database),
+        snapshots: snapshotQueue,
+        transactor: DatabaseTransactor(database),
+        recordIds: testRecordIds,
+      ),
       createApiClient: (baseUrl, token, onSessionRejected) {
         final server = _FakeServer(statusCode: statusCode, body: body);
         servers.add(server);
@@ -138,6 +157,8 @@ class _Fixture {
   final _FakeSessionStore sessionStore = _FakeSessionStore();
   final _FakeKeyringStore keyringStore = _FakeKeyringStore();
   final List<_FakeServer> servers = [];
+  final AppDatabase database = AppDatabase(NativeDatabase.memory());
+  late final SnapshotQueue snapshotQueue;
 
   late final AuthService authService;
   late final AuthModule module;
@@ -148,9 +169,11 @@ class _Fixture {
     await authService.restore();
   }
 
-  void close() {
+  Future<void> close() async {
     module.dispose();
     authService.dispose();
+    snapshotQueue.dispose();
+    await database.close();
   }
 }
 
@@ -163,7 +186,7 @@ void main() {
 
     check(fixture.authService.session.value).isNull();
 
-    fixture.close();
+    await fixture.close();
   });
 
   test('a revocation keeps the keyring, which alone can read what is '
@@ -178,7 +201,7 @@ void main() {
     check(fixture.keyringStore.clearCount).equals(0);
     check(fixture.authService.keyring).isNotNull();
 
-    fixture.close();
+    await fixture.close();
   });
 
   test('a 401 on a request that carried no token clears nothing', () async {
@@ -212,7 +235,7 @@ void main() {
 
     check(fixture.authService.session.value).isNotNull();
 
-    fixture.close();
+    await fixture.close();
   });
 
   test(
@@ -230,7 +253,7 @@ void main() {
 
       check(fixture.authService.session.value?.token).equals('token-new');
 
-      fixture.close();
+      await fixture.close();
     },
   );
 
@@ -253,7 +276,7 @@ void main() {
       fixture.servers.last.authorizations,
     ).every((it) => it.equals('Bearer token-2'));
 
-    fixture.close();
+    await fixture.close();
   });
 
   test('signing out leaves no client behind', () async {
@@ -265,6 +288,6 @@ void main() {
     check(fixture.module.accountApi).isNull();
     check(fixture.servers.single.closed).isTrue();
 
-    fixture.close();
+    await fixture.close();
   });
 }

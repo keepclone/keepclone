@@ -6,18 +6,16 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/auth/data/session_store.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
-import 'package:keepclone/notes/data/label_repository.dart';
-import 'package:keepclone/notes/data/note_repository.dart';
-import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/sync_outcome.dart';
 import 'package:keepclone/sync/sync_module.dart';
 import '../support/test_keys.dart';
+import '../support/test_services.dart';
 
 /// A server that answers every sync call the same way, and remembers what it
 /// was asked and whether its client was closed.
@@ -111,35 +109,22 @@ class _Fixture {
     // A debounce long enough never to fire on its own: a test that wants the
     // buffer taken calls the thing that takes it, rather than racing a timer.
     snapshotQueue = SnapshotQueue(database, debounce: const Duration(hours: 1));
-    final settingsRepository = SettingsRepository(
-      database,
-      snapshotQueue,
-      recordIds: testRecordIds,
-    );
-    final labelRepository = LabelRepository(
-      database,
-      snapshotQueue,
-      settingsRepository,
-    );
-    notes = NoteRepository(database, snapshotQueue);
+    final services = TestServices(database, snapshotQueue);
+    notes = services.notes;
     syncRepository = SyncRepository(
       database,
       deviceId: 'test-device',
-      noteRepository: notes,
-      labelRepository: labelRepository,
-      settingsRepository: settingsRepository,
-      deviceNameRepository: DeviceNameRepository(
-        database,
-        snapshotQueue,
-        settingsRepository,
-      ),
+      noteService: notes,
+      labelService: services.labels,
+      settingsService: services.settings,
+      deviceNameService: services.devices,
     );
     module = SyncModule(
       session: sessions,
       keyring: () => loadKeyring ? testKeyring() : null,
       cryptoSuite: testSuite(),
       syncRepository: syncRepository,
-      settingsRepository: settingsRepository,
+      settingsService: services.settings,
       snapshotQueue: snapshotQueue,
       // Standing in for `AuthModule.authenticatedClient`, which is what
       // `app.dart` passes: the module has no revocation policy of its own
@@ -173,7 +158,7 @@ class _Fixture {
   final List<_FakeServer> servers = [];
 
   late final SnapshotQueue snapshotQueue;
-  late final NoteRepository notes;
+  late final NoteService notes;
   late final SyncRepository syncRepository;
   late final SyncModule module;
   int rejections = 0;

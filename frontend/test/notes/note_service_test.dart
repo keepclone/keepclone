@@ -1,0 +1,269 @@
+import 'dart:convert';
+
+import 'package:checks/checks.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/sync/domain/note_snapshot.dart';
+import 'package:keepclone/sync/domain/record_payload.dart';
+import 'package:keepclone/core/transactor.dart';
+import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/sync/data/snapshot_queue.dart';
+
+import '../support/test_services.dart';
+
+/// A queue whose schedule cannot be written, which is the failure the
+/// transaction rule exists for: a row saved on this device and owed to
+/// nobody (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+class _FailingQueue extends SnapshotQueue {
+  _FailingQueue(super.database);
+
+  @override
+  Future<void> scheduleNote(String noteId) async =>
+      throw StateError('the schedule could not be written');
+}
+
+/// A transactor that runs nothing at all.
+///
+/// Anything that reaches the database with one of these in place got there
+/// without a transaction, which is the thing no service may do.
+class _RefusingTransactor implements Transactor {
+  @override
+  Future<T> run<T>(Future<T> Function() work) async =>
+      throw StateError('nothing writes outside a transaction');
+}
+
+void main() {
+  late AppDatabase database;
+  late SnapshotQueue queue;
+  late NoteService service;
+
+  setUp(() {
+    database = AppDatabase(NativeDatabase.memory());
+    // Zero debounce so a queued snapshot is observable without waiting; the
+    // coalescing window itself is covered in snapshot_queue_test.dart.
+    queue = SnapshotQueue(database, debounce: Duration.zero);
+    service = TestServices(database, queue).notes;
+  });
+
+  tearDown(() {
+    queue.dispose();
+    return database.close();
+  });
+
+  Future<NoteSnapshot> latestQueued() async {
+    final rows = await database.select(database.recordSnapshots).get();
+    return NoteSnapshot.fromJson(
+      RecordPayload.decode(rows.last.contentJson).json,
+    );
+  }
+
+  test('creating a note persists it and queues a snapshot', () async {
+    final note = await service.createNote();
+    await pumpEventQueue();
+
+    final fetched = await service.getNote(note.id);
+    check(fetched).isNotNull().has((n) => n.id, 'id').equals(note.id);
+
+    final queued = await database.select(database.recordSnapshots).get();
+    check(queued).single.has((s) => s.recordId, 'recordId').equals(note.id);
+  });
+
+  test('a queued snapshot carries the whole note, not a field delta', () async {
+    final note = await service.createNote();
+    await service.updateTitle(note.id, 'Groceries');
+    await service.togglePinned(note.id);
+    await pumpEventQueue();
+
+    final latest = await latestQueued();
+    check(latest.title).equals('Groceries');
+    check(latest.pinned).equals(true);
+  });
+
+  test('trashing hides a note without deleting it', () async {
+    final note = await service.createNote();
+    await service.trash(note.id);
+    await pumpEventQueue();
+
+    check(await service.watchNotes(archived: false).first).isEmpty();
+    check(
+      (await service.watchTrash().first).map((n) => n.id),
+    ).deepEquals([note.id]);
+
+    // Deletion converges through this flag, so it has to reach the wire.
+    check((await latestQueued()).trashed).equals(true);
+  });
+
+  test('restoring brings a note back', () async {
+    final note = await service.createNote();
+    await service.trash(note.id);
+    await service.restore(note.id);
+    await pumpEventQueue();
+
+    check(
+      (await service.watchNotes(archived: false).first).map((n) => n.id),
+    ).deepEquals([note.id]);
+  });
+
+  test('addLabel and removeLabel record label ids, unchanged', () async {
+    // Stored exactly as given: canonicalising an id here would show label
+    // edits nobody made in the note's retained history. A set, not a list --
+    // nothing stores an order, because the UI sorts them by name.
+    final note = await service.createNote();
+    await service.addLabel(noteId: note.id, labelId: 'label-work');
+    await service.addLabel(noteId: note.id, labelId: 'label-urgent');
+
+    var fetched = await service.getNote(note.id);
+    check(fetched!.labelIds.toSet()).deepEquals({'label-work', 'label-urgent'});
+
+    await service.removeLabel(noteId: note.id, labelId: 'label-work');
+    fetched = await service.getNote(note.id);
+    check(fetched!.labelIds).deepEquals(['label-urgent']);
+  });
+
+  test('a note with no labels still appears in the list', () async {
+    // The join has to be a left join: an inner one would silently drop
+    // every unlabelled note, which is most of them.
+    final labelled = await service.createNote();
+    final bare = await service.createNote();
+    await service.addLabel(noteId: labelled.id, labelId: 'label-work');
+
+    final notes = await service.watchNotes(archived: false).first;
+
+    check(notes.map((n) => n.id).toSet()).deepEquals({labelled.id, bare.id});
+  });
+
+  test('adding a label queues the note that changed', () async {
+    // The label lives in another table, so nothing on the note's own row
+    // moved -- but the snapshot it syncs as did.
+    final note = await service.createNote();
+    await pumpEventQueue();
+    // Simulates the creation snapshot having been delivered: an acked row
+    // leaves the outbox, so what remains is what the label change queued.
+    await database.delete(database.recordSnapshots).go();
+
+    await service.addLabel(noteId: note.id, labelId: 'label-work');
+    await pumpEventQueue();
+
+    check((await latestQueued()).labelIds).deepEquals(['label-work']);
+  });
+
+  test('watchNotes only emits notes matching the archived filter', () async {
+    final active = await service.createNote();
+    final archived = await service.createNote();
+    await service.toggleArchived(archived.id);
+
+    final activeNotes = await service.watchNotes(archived: false).first;
+    final archivedNotes = await service.watchNotes(archived: true).first;
+
+    check(activeNotes.map((n) => n.id)).deepEquals([active.id]);
+    check(archivedNotes.map((n) => n.id)).deepEquals([archived.id]);
+  });
+
+  test('pinned notes are ordered before unpinned notes', () async {
+    final first = await service.createNote();
+    final second = await service.createNote();
+    await service.togglePinned(second.id);
+
+    final notes = await service.watchNotes(archived: false).first;
+
+    check(notes.first.id).equals(second.id);
+    check(notes.last.id).equals(first.id);
+  });
+
+  test('a remote note applies without queueing anything', () async {
+    // The property the whole intake path rests on: a device that queued what
+    // it received would push it straight back and never settle.
+    await service.applyRemote('note-from-sibling', remoteSnapshot());
+    await pumpEventQueue();
+
+    final fetched = await service.getNote('note-from-sibling');
+    check(fetched).isNotNull().has((n) => n.title, 'title').equals('Groceries');
+    check(await database.select(database.recordSnapshots).get()).isEmpty();
+    check(await database.select(database.scheduledSnapshots).get()).isEmpty();
+  });
+
+  test('a remote note overwrites the local one wholesale', () async {
+    final note = await service.createNote();
+    await service.updateTitle(note.id, 'local');
+    await service.addLabel(noteId: note.id, labelId: 'label-dropped');
+    await pumpEventQueue();
+
+    await service.applyRemote(
+      note.id,
+      remoteSnapshot(labelIds: const ['label-kept']),
+    );
+
+    final fetched = await service.getNote(note.id);
+    check(fetched!.title).equals('Groceries');
+    // Labels are replaced, not merged: the ids a snapshot names are the
+    // complete set as of that version.
+    check(fetched.labelIds).deepEquals(['label-kept']);
+  });
+
+  test('a remote note carries its document with it', () async {
+    await service.applyRemote(
+      'note-from-sibling',
+      remoteSnapshot(document: const {'document': 'content'}),
+    );
+
+    final row = await (database.select(
+      database.documents,
+    )..where((t) => t.noteId.equals('note-from-sibling'))).getSingle();
+    final content = jsonDecode(row.contentJson) as Map<String, Object?>;
+    check(content).deepEquals({'document': 'content'});
+  });
+
+  test('an edit whose schedule fails leaves the note unedited', () async {
+    final note = await service.createNote();
+    final failing = NoteService(
+      notes: NoteRepository(database),
+      documents: DocumentRepository(database),
+      snapshots: _FailingQueue(database),
+      transactor: DatabaseTransactor(database),
+    );
+
+    await check(failing.updateTitle(note.id, 'typed')).throws<StateError>();
+
+    // The one outcome the shared transaction exists to make impossible: a
+    // title the user can see on this device that no other device will ever
+    // be told about.
+    check(
+      await service.getNote(note.id),
+    ).isNotNull().has((n) => n.title, 'title').equals('');
+  });
+
+  test('nothing is written when the transaction cannot be opened', () async {
+    final unguarded = NoteService(
+      notes: NoteRepository(database),
+      documents: DocumentRepository(database),
+      snapshots: queue,
+      transactor: _RefusingTransactor(),
+    );
+
+    await check(unguarded.createNote()).throws<StateError>();
+
+    // Not one row: the whole write path is inside the transaction, so there
+    // is no half of it that can run beside one.
+    check(await database.select(database.notes).get()).isEmpty();
+    check(await database.select(database.scheduledSnapshots).get()).isEmpty();
+  });
+}
+
+NoteSnapshot remoteSnapshot({
+  List<String> labelIds = const [],
+  Map<String, Object?>? document,
+}) {
+  final now = DateTime.now();
+  return NoteSnapshot(
+    title: 'Groceries',
+    pinned: false,
+    archived: false,
+    labelIds: labelIds,
+    createdAt: now,
+    updatedAt: now,
+    document: document,
+  );
+}

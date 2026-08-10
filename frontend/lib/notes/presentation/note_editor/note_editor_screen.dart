@@ -2,10 +2,9 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../data/document_repository.dart';
-import '../../data/label_repository.dart';
-import '../../data/note_repository.dart';
 import '../../domain/editor_session.dart';
+import '../../domain/label_service.dart';
+import '../../domain/note_service.dart';
 import '../labels/labels_screen.dart';
 import 'note_editor_style.dart';
 import 'widgets/label_chip_input.dart';
@@ -35,9 +34,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     super.initState();
     _sessionFuture = EditorSession.open(
       noteId: widget.noteId,
-      noteRepository: context.read<NoteRepository>(),
-      labelRepository: context.read<LabelRepository>(),
-      documentRepository: context.read<DocumentRepository>(),
+      noteService: context.read<NoteService>(),
+      labelService: context.read<LabelService>(),
     ).then(_adoptSession);
   }
 

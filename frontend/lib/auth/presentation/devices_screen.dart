@@ -5,10 +5,10 @@ import 'package:provider/provider.dart';
 import '../../core/network/api_client.dart';
 import '../auth_module.dart';
 import '../data/auth_api_client.dart';
-import '../data/device_name_repository.dart';
 import '../data/dto/auth_dtos.dart';
 import '../data/session_store.dart';
 import '../domain/auth_service.dart';
+import '../domain/device_name_service.dart';
 import 'recovery_kit_dialog.dart';
 
 /// The devices connected to this account, and the keys that can add more.
@@ -50,7 +50,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     if (account == null) return;
     // Names come from the account's own record rather than the server, which
     // never sees them (`doc/adr/0019-api-keys-not-passwords.md`).
-    final names = await context.read<DeviceNameRepository>().names();
+    final names = await context.read<DeviceNameService>().names();
     try {
       final devices = await account.devices();
       final keys = await account.apiKeys();
@@ -102,7 +102,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     controller.dispose();
     if (name == null || name.trim().isEmpty || !mounted) return;
 
-    await context.read<DeviceNameRepository>().rename(
+    await context.read<DeviceNameService>().rename(
       deviceId: device.deviceId,
       name: name,
     );

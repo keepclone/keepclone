@@ -1,0 +1,199 @@
+import 'package:uuid/uuid.dart';
+
+import '../../core/transactor.dart';
+import '../../sync/data/snapshot_queue.dart';
+import '../../sync/domain/note_snapshot.dart';
+import '../data/document_repository.dart';
+import '../data/note_repository.dart';
+import 'note.dart';
+import 'note_sort_order.dart';
+
+/// The single funnel that mutates note-domain state.
+///
+/// Every method here writes the row and then asks [SnapshotQueue] to queue
+/// the note, in one transaction, so the sync queue can never drift out of
+/// sync with what the UI reads and a process ending between the two cannot
+/// leave an edit nothing will ever push
+/// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+///
+/// [applyRemote] is the one exception, and only to the queueing half: a
+/// version another device already pushed is written here and deliberately
+/// not queued back, or the device would push it straight back and never
+/// settle.
+///
+/// **It covers the document half too.** The note and document domains stay
+/// separate locally -- pinning does not touch the content, and typing does
+/// not touch the note row -- but they travel as one record
+/// (`doc/adr/0011-one-snapshot-per-note.md`), so no caller wants one without
+/// the other and there is nothing for a second service to own.
+class NoteService {
+  NoteService({
+    required NoteRepository notes,
+    required DocumentRepository documents,
+    required SnapshotQueue snapshots,
+    required Transactor transactor,
+    Uuid? uuid,
+  }) : _notes = notes,
+       _documents = documents,
+       _snapshots = snapshots,
+       _transactor = transactor,
+       _uuid = uuid ?? const Uuid();
+
+  final NoteRepository _notes;
+  final DocumentRepository _documents;
+  final SnapshotQueue _snapshots;
+  final Transactor _transactor;
+  final Uuid _uuid;
+
+  Stream<List<Note>> watchNotes({
+    required bool archived,
+    NoteSortOrder order = NoteSortOrder.lastEdited,
+  }) => _notes.watchNotes(archived: archived, order: order);
+
+  Stream<List<Note>> watchTrash() => _notes.watchTrash();
+
+  Future<Note?> getNote(String id) => _notes.getNote(id);
+
+  Future<Note> createNote() async {
+    final now = DateTime.now();
+    final note = Note(
+      id: _uuid.v4(),
+      title: '',
+      pinned: false,
+      archived: false,
+      labelIds: const [],
+      createdAt: now,
+      updatedAt: now,
+    );
+    await _transactor.run(() async {
+      await _notes.insert(note);
+      await _snapshots.scheduleNote(note.id);
+    });
+    return note;
+  }
+
+  Future<void> updateTitle(String noteId, String title) =>
+      _write(noteId, title: title);
+
+  Future<void> togglePinned(String noteId) async {
+    final note = await getNote(noteId);
+    if (note == null) return;
+    await _write(noteId, pinned: !note.pinned);
+  }
+
+  Future<void> toggleArchived(String noteId) async {
+    final note = await getNote(noteId);
+    if (note == null) return;
+    await _write(noteId, archived: !note.archived);
+  }
+
+  /// Moves a note to the trash.
+  ///
+  /// This is an ordinary edit, not a deletion: it syncs as a snapshot like
+  /// any other, so every device learns about it through normal sync and runs
+  /// its own retention timer. Only once that elapses does a client ask the
+  /// server to purge the note
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  Future<void> trash(String noteId) => _write(noteId, trashed: true);
+
+  /// Restores a trashed note, with its history intact.
+  Future<void> restore(String noteId) => _write(noteId, trashed: false);
+
+  /// Attaches a label to a note by id.
+  ///
+  /// The label itself is [LabelService]'s to create; this only records the
+  /// reference.
+  Future<void> addLabel({required String noteId, required String labelId}) {
+    return _transactor.run(() async {
+      if (await _notes.linkLabel(noteId: noteId, labelId: labelId)) {
+        await touch(noteId);
+      }
+    });
+  }
+
+  Future<void> removeLabel({required String noteId, required String labelId}) {
+    return _transactor.run(() async {
+      if (await _notes.unlinkLabel(noteId: noteId, labelId: labelId)) {
+        await touch(noteId);
+      }
+    });
+  }
+
+  /// Records that something about the note changed even though no column of
+  /// its own did -- a label came or went, which lives in another table.
+  Future<void> touch(String noteId) => _write(noteId);
+
+  /// Overwrites a note with a version another device pushed.
+  ///
+  /// One transaction, so a note can never end up with one version's title
+  /// and another's labels -- or with a body from a version whose title never
+  /// arrived.
+  ///
+  /// A snapshot with no document is a note nobody has opened, which is not
+  /// the same as one whose content was emptied -- so the local row is left
+  /// alone rather than cleared.
+  Future<void> applyRemote(String noteId, NoteSnapshot snapshot) {
+    return _transactor.run(() async {
+      await _notes.replace(noteId, snapshot);
+      final document = snapshot.document;
+      if (document == null) return;
+      await _documents.store(
+        noteId: noteId,
+        documentJson: document,
+        updatedAt: snapshot.updatedAt,
+      );
+    });
+  }
+
+  Future<String?> loadDocumentJson(String noteId) =>
+      _documents.loadDocumentJson(noteId);
+
+  /// Overwrites the note's document and queues the note.
+  ///
+  /// What gets queued is the *whole* note, title and labels included, because
+  /// that is the unit the wire deals in.
+  Future<void> recordTransaction({
+    required String noteId,
+    required Map<String, Object?> documentJson,
+  }) {
+    return _transactor.run(() async {
+      await _documents.store(
+        noteId: noteId,
+        documentJson: documentJson,
+        updatedAt: DateTime.now(),
+      );
+      await _snapshots.scheduleNote(noteId);
+    });
+  }
+
+  /// Queues any pending snapshot immediately, bypassing the debounce window.
+  ///
+  /// Called when an `EditorSession` closes so a change isn't lost to a timer
+  /// that never got to fire -- and so the version a user would recognise as
+  /// "what I wrote" is the one that reaches their history.
+  Future<void> flushPending(String noteId) => _snapshots.flush(noteId);
+
+  /// Applies one field change, stamps `updatedAt`, and queues the note when a
+  /// row actually changed.
+  ///
+  /// Every mutation goes through here so that "write the row, then queue" is
+  /// one step rather than a pairing each caller has to remember.
+  Future<void> _write(
+    String noteId, {
+    String? title,
+    bool? pinned,
+    bool? archived,
+    bool? trashed,
+  }) {
+    return _transactor.run(() async {
+      final changed = await _notes.update(
+        noteId,
+        title: title,
+        pinned: pinned,
+        archived: archived,
+        trashed: trashed,
+      );
+      if (changed) await _snapshots.scheduleNote(noteId);
+    });
+  }
+}

@@ -4,10 +4,10 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../../data/document_repository.dart';
 import '../../../domain/document_text_preview.dart';
 import '../../../domain/label_index.dart';
 import '../../../domain/note.dart';
+import '../../../domain/note_service.dart';
 
 /// A note's card in the list: title, a plain-text preview of its document
 /// content, and pin/archive actions. The preview is loaded lazily per card
@@ -37,7 +37,7 @@ class NoteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final documentRepository = context.read<DocumentRepository>();
+    final notes = context.read<NoteService>();
     final labels = labelIndex.activeOf(note.labelIds);
     return Card(
       child: InkWell(
@@ -68,7 +68,7 @@ class NoteCard extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               FutureBuilder<String?>(
-                future: documentRepository.loadDocumentJson(note.id),
+                future: notes.loadDocumentJson(note.id),
                 builder: (context, snapshot) {
                   final json = snapshot.data;
                   final preview = json == null

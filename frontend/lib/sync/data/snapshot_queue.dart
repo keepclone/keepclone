@@ -25,11 +25,10 @@ class _Scheduled {
 
 /// The single place local state becomes something to sync.
 ///
-/// Every kind of record passes through here: notes queued by
-/// `NoteRepository` and `DocumentRepository`, the label set by
-/// `LabelRepository`, device names by `DeviceNameRepository`, settings by
-/// `SettingsRepository`. Each schedules by record id, and this reads the
-/// domain tables at flush time to build the payload.
+/// Every kind of record passes through here: notes queued by `NoteService`,
+/// the label set by `LabelService`, device names by `DeviceNameService`,
+/// settings by `SettingsService`. Each schedules by record id, and this reads
+/// the domain tables at flush time to build the payload.
 ///
 /// Assembling at flush time rather than at schedule time matters: a burst of
 /// edits coalesces into a single record holding the latest of everything,
@@ -43,11 +42,11 @@ class _Scheduled {
 /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
 ///
 /// **Schedule inside the transaction that wrote the change.** Every
-/// `scheduleX` writes a row and is awaited for that reason: a repository that
+/// `scheduleX` writes a row and is awaited for that reason: a service that
 /// commits its own write and its schedule separately can be killed between
 /// them, and the version it wrote would then wait for the next edit to be
 /// noticed. Drift resolves a statement through the current zone, so a caller
-/// only has to wrap both in `_db.transaction` -- nothing has to be handed to
+/// only has to wrap both in `Transactor.run` -- nothing has to be handed to
 /// this class for its write to join.
 class SnapshotQueue {
   SnapshotQueue(

@@ -30,7 +30,7 @@ lib/
   database/       AppDatabase and the migration history
   notes/          data/ domain/ presentation/  (notes, labels, editor)
   auth/           data/ domain/ presentation/
-  settings/       data/                  (one row: the labels record id)
+  settings/       data/ domain/          (one row: the account's pointers)
   sync/           data/ domain/          (no UI: this one is infrastructure)
 ```
 
@@ -46,22 +46,13 @@ disposes what it built. `app.dart` constructs the modules in dependency
 order, flattens their providers into one `MultiProvider`, and disposes
 them — it wires, it does not implement.
 
-`core/module.dart` holds the interface. There are two modules so far:
-`sync/sync_module.dart`, which moved the flush timer out of `app.dart`, and
-`auth/auth_module.dart`, which owns the session's authenticated clients and
-the single reaction to a refused token. They are constructed in that
-dependency order — auth first, because sync takes its client factory from
-it. `notes` and `settings` follow when they are next touched; until then
-`main.dart` keeps building their repositories directly.
-
-What a module will contain when they do is now decided and unbuilt:
-`presentation → service → repository`, plus the feature's record handler,
-with the service owning the business rules and the transaction boundary and
-the repository never leaving its feature
-([ADR-0022](../../doc/adr/0022-features-are-modules.md)'s 2026-08-10
-revision). Today the services do not exist — `AuthService` and
-`EditorSession` are the closest things to one — and screens read
-repositories from the provider context.
+`core/module.dart` holds the interface. There are four modules, constructed
+in dependency order in `app.dart`: `settings/settings_module.dart` first,
+because the other three read the account's pointers through it; then
+`notes/notes_module.dart`; then `auth/auth_module.dart`, which owns the
+session's authenticated clients and the single reaction to a refused token;
+then `sync/sync_module.dart`, which moved the flush timer out of `app.dart`
+and takes its client factory from auth.
 
 **A table definition lives with the domain that owns it**, not in a schema
 folder: `notes/data/notes_table.dart`, `sync/data/record_snapshots_table.dart`.
@@ -76,6 +67,39 @@ that Drift routes all runtime access through the generated `AppDatabase`
 (`_db.notes`, `NotesCompanion`), so repositories import *it* rather than the
 table files -- moving a table changes where you read the schema, not who
 depends on it.
+
+## The service layer
+
+A feature is `presentation → service → data`
+([ADR-0022](../../doc/adr/0022-features-are-modules.md)'s 2026-08-10
+revision). **The service holds the business rules and owns the transaction
+boundary; the repository holds rows and queries and does not leave its
+feature.** There are four — `NoteService`, `LabelService`, `SettingsService`
+and `DeviceNameService` — and a module publishes only its service, so no
+repository is reachable from a widget.
+
+The reason is not tidiness. **A change and the promise to sync it have to
+commit together** ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)),
+and before this layer existed that was an unwritten convention five
+repositories each happened to remember: a caller that forgot lost the edit
+silently, and no layer existed that could see both the write and its
+publication. Now exactly one kind of class opens transactions, and it is the
+same kind that schedules.
+
+`core/transactor.dart` is what it opens them with. `Transactor.run` is one
+method backed by `AppDatabase.transaction`, injected so a service never
+imports the database — business logic that can reach `AppDatabase` can reach
+every table in the app — and so a test can prove a rollback without owning a
+database. `DatabaseTransactor` also marks its zone, which is how code several
+calls further down can tell that a transaction is open; `T015` reads that
+marker before it lets a record be scheduled.
+
+`NoteService` covers notes *and* documents. The two domains stay separate
+locally (see below), but they travel as one record
+([ADR-0011](../../doc/adr/0011-one-snapshot-per-note.md)), so no caller wants
+one without the other and there is nothing for a second service to own.
+`AuthService` predates the layer and is not one of the four: it owns the
+session and the keyring rather than a table.
 
 ## Two domains, one document editor — locally only
 
@@ -130,7 +154,7 @@ Two things fall out of this almost for free:
   `EditorState`, so closing a note and reopening it starts a fresh, empty
   history — no manual bookkeeping required.
 - **One funnel.** Every keystroke flows through
-  `EditorSession._onTransaction` → `DocumentRepository.recordTransaction`,
+  `EditorSession._onTransaction` → `NoteService.recordTransaction`,
   the single place that (a) overwrites the `documents` row and
   (b) schedules the note for sync — in one transaction, so text can never
   end up safe on this device and unknown to every other. A future
@@ -157,7 +181,7 @@ a session on arrival, because it is the last code that will ever hold it.
 | `key_value` | device id, and the persisted pull cursor |
 
 The first five are the **domain tables**: the account's own content, written
-directly by the feature repositories and read by the UI. The four below them
+through the feature services and read by the UI. The four below them
 are sync's bookkeeping. `## Sync` states which way the relationship runs —
 the domain tables are what a snapshot is built *from*.
 
@@ -192,11 +216,11 @@ seconds before the app died reaches the server at all
 ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)).
 
 The row is written **in the caller's transaction**, which is why every
-`SnapshotQueue.schedule*` returns a future the repositories await inside
-their own `_db.transaction` block: a change and the promise to sync it
-commit together, or neither does. Drift resolves a statement through the
-current zone, so nothing is handed to the queue to make that work — the
-repository only has to open the transaction.
+`SnapshotQueue.schedule*` returns a future the services await inside their
+own `Transactor.run` block: a change and the promise to sync it commit
+together, or neither does. Drift resolves a statement through the current
+zone, so nothing is handed to the queue to make that work — the service only
+has to open the transaction.
 
 **The record abstraction stops at the wire.** These are real tables with real
 columns, and feature work never sees a record — that view exists only in the
@@ -310,8 +334,8 @@ SyncEngine.flush()
 ```
 
 **The domain tables are primary, and the client keeps no local change log.**
-`notes`, `documents`, `labels` and `settings` are written directly by their
-repositories; a snapshot is assembled *from* those rows at flush time, never
+`notes`, `documents`, `labels` and `settings` are written through their
+services; a snapshot is assembled *from* those rows at flush time, never
 the other way round. History lives on the server
 ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)), so there
 is nothing local to replay — a pulled record is applied and discarded.
@@ -444,8 +468,8 @@ both directions until the hold clears. Not built.
 
 **A pulled record is applied by the feature that owns its kind.**
 `SyncRepository` reads the kind out of the payload and dispatches to that
-feature's `applyRemote` — `NoteRepository`, `LabelRepository`,
-`SettingsRepository`, `DeviceNameRepository` — so a record lands through the
+feature's `applyRemote` — `NoteService`, `LabelService`, `SettingsService`,
+`DeviceNameService` — so a record lands through the
 same code the UI writes through, and adding a field to a note is one file's
 work rather than two that do not import each other. What every one of those
 methods has in common is that none re-enters `SnapshotQueue`: a device that
@@ -455,7 +479,7 @@ Two narrow exceptions to that last part are recorded in
 conditional on a divergence and remove it.
 
 The dispatch itself still lives in `sync/`, which is why it imports four
-feature repositories, and why `_applySettings` carries a rule about
+feature services, and why `_applySettings` carries a rule about
 republishing labels. The outgoing direction is the same fault with a worse
 symptom: `SnapshotQueue` reads five feature tables to assemble payloads, and
 `sync/domain/labels_snapshot.dart` imports `notes/domain/label_entry.dart`.
@@ -622,15 +646,15 @@ independently: signing out drops both, while a *revocation* drops the session
 and keeps the keyring, because the unsynced notes on the device can only be
 read with it.
 
-**The codec sits at the transport boundary**, so `SyncEngine`, the
-repositories and the UI never see ciphertext. The cost of that placement is
+**The codec sits at the transport boundary**, so `SyncEngine`, the services
+and the UI never see ciphertext. The cost of that placement is
 recorded in `doc/encryption.md`: a device that cannot decrypt would advance
 its cursor past records it might later read, so the app treats "session but no
 keyring" as not-enrolled and sends the user to the gate rather than syncing
 blind. A biometric gate needs undecryptable snapshots quarantined for a second
 pass first.
 
-**Record ids are derived per call, not held.** `SettingsRepository` takes a
+**Record ids are derived per call, not held.** `SettingsService` takes a
 `RecordIds Function()`: it is built at startup and the keys arrive at sign-in,
 so a value captured at construction would be the wrong one for the account
 that eventually signs in.
@@ -688,7 +712,7 @@ Worth knowing if you're setting this up fresh:
   the *schedule*, not the result — see `scheduled_snapshots` above.
 - **A drift transaction travels by `Zone`, in both directions.** That is what
   lets `SnapshotQueue` write its schedule into whatever transaction the
-  calling repository opened, without being handed anything. It is also why a
+  calling service opened, without being handed anything. It is also why a
   debounce timer armed inside that call is a bug: the timer inherits the
   transaction's zone, so its flush resolves to a transaction that committed
   minutes earlier and drift throws "Cannot use the database after the
@@ -728,9 +752,10 @@ Worth knowing if you're setting this up fresh:
 
 ## Testing
 
-`fvm flutter test` covers the database, repositories, `EditorSession`,
-`SyncEngine`, `SyncScheduler`, `SyncModule`, `HttpSyncTransport`,
-`SyncCodec`, `AuthService`, `AuthModule`, and the screens. The two sync components are
+`fvm flutter test` covers the database, the four feature services,
+`Transactor`, `EditorSession`, `SyncEngine`, `SyncScheduler`, `SyncModule`,
+`HttpSyncTransport`, `SyncCodec`, `AuthService`, `AuthModule`, and the
+screens. The two sync components are
 driven directly, with hand-written fakes and `fake_async` for the timer and
 no widget tree at all — which is the point of their having been extracted. Label resolution has tests of its own (`label_index_test.dart`,
 `label_merge_test.dart`) because its failures are silent — a filter that

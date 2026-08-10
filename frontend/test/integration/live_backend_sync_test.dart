@@ -22,17 +22,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:keepclone/auth/data/keyring_store.dart';
 import 'package:keepclone/auth/data/session_store.dart';
-import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/auth/domain/keyring.dart';
 import 'package:keepclone/auth/domain/keyring_vault.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
-import 'package:keepclone/notes/data/document_repository.dart';
-import 'package:keepclone/notes/data/label_repository.dart';
-import 'package:keepclone/notes/data/note_repository.dart';
-import 'package:keepclone/settings/data/settings_repository.dart';
+import 'package:keepclone/notes/domain/label_service.dart';
+import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/auth/data/database_local_account_data.dart';
@@ -42,6 +40,8 @@ import 'package:keepclone/sync/domain/record_ids.dart';
 import 'package:keepclone/sync/domain/sync_codec.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
+
+import '../support/test_services.dart';
 
 const _defaultServerUrl = String.fromEnvironment(
   'KEEPCLONE_SERVER_URL',
@@ -96,28 +96,21 @@ class _Device {
   // Derived from this device's own keyring, so the two devices agree on the
   // settings record id only because they share an account's keys -- which is
   // the property worth checking against a real server.
-  late final SettingsRepository settings = SettingsRepository(
+  late final TestServices services = TestServices(
     database,
     snapshots,
     recordIds: () => RecordIds.forAccount(auth.keyring!),
   );
-  late final NoteRepository notes = NoteRepository(database, snapshots);
-  late final LabelRepository labels = LabelRepository(
-    database,
-    snapshots,
-    settings,
-  );
-  late final DocumentRepository documents = DocumentRepository(
-    database,
-    snapshots,
-  );
+  late final SettingsService settings = services.settings;
+  late final NoteService notes = services.notes;
+  late final LabelService labels = services.labels;
   late final SyncRepository sync = SyncRepository(
     database,
     deviceId: deviceId,
-    noteRepository: notes,
-    labelRepository: labels,
-    settingsRepository: settings,
-    deviceNameRepository: DeviceNameRepository(database, snapshots, settings),
+    noteService: notes,
+    labelService: labels,
+    settingsService: settings,
+    deviceNameService: services.devices,
   );
 
   late final AuthService auth = AuthService(
@@ -172,7 +165,7 @@ class _Device {
     );
     _engine = SyncEngine(
       syncRepository: sync,
-      settingsRepository: settings,
+      settingsService: settings,
       transport: _transport!,
     );
   }
@@ -243,7 +236,7 @@ void main() {
       // Device A writes a note the way the UI does.
       final note = await deviceA.notes.createNote();
       await deviceA.notes.updateTitle(note.id, 'Groceries');
-      await deviceA.documents.recordTransaction(
+      await deviceA.notes.recordTransaction(
         noteId: note.id,
         documentJson: {
           'document': {
@@ -261,7 +254,7 @@ void main() {
           },
         },
       );
-      await deviceA.documents.flushPending(note.id);
+      await deviceA.notes.flushPending(note.id);
 
       await deviceA.flush();
 
@@ -276,7 +269,7 @@ void main() {
         landed,
       ).isNotNull().has((n) => n.title, 'title').equals('Groceries');
       check(
-        await deviceB.documents.loadDocumentJson(note.id),
+        await deviceB.notes.loadDocumentJson(note.id),
       ).isNotNull().contains('oat milk');
 
       // The server hands a device its own writes back -- it records no device

@@ -10,7 +10,7 @@ import '../auth/domain/keyring.dart';
 import '../core/crypto/crypto_suite.dart';
 import '../core/module.dart';
 import '../core/network/api_client.dart';
-import '../settings/data/settings_repository.dart';
+import '../settings/domain/settings_service.dart';
 import 'data/snapshot_queue.dart';
 import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
@@ -41,7 +41,7 @@ class SyncModule implements Module {
     required Keyring? Function() keyring,
     required CryptoSuite cryptoSuite,
     required SyncRepository syncRepository,
-    required SettingsRepository settingsRepository,
+    required SettingsService settingsService,
     required SnapshotQueue snapshotQueue,
     required ApiClient Function(Uri baseUrl, String token) createApiClient,
     Duration interval = const Duration(seconds: 5),
@@ -51,7 +51,7 @@ class SyncModule implements Module {
        _keyring = keyring,
        _cryptoSuite = cryptoSuite,
        _syncRepository = syncRepository,
-       _settingsRepository = settingsRepository,
+       _settingsService = settingsService,
        _snapshotQueue = snapshotQueue,
        _createApiClient = createApiClient,
        _exitPushTimeout = exitPushTimeout {
@@ -71,7 +71,7 @@ class SyncModule implements Module {
   final Keyring? Function() _keyring;
   final CryptoSuite _cryptoSuite;
   final SyncRepository _syncRepository;
-  final SettingsRepository _settingsRepository;
+  final SettingsService _settingsService;
 
   /// Not part of the per-session stack: the queue outlives every session,
   /// because what it holds has to survive signing out and back in. It is
@@ -112,6 +112,15 @@ class SyncModule implements Module {
   /// What each flush attempt did — the periodic ones and the requested ones
   /// alike. Broadcast and without replay; `F001`'s indicator reads this.
   Stream<SyncOutcome> get outcomes => _scheduler.outcomes;
+
+  /// How many changes this device still owes the server.
+  ///
+  /// Read through the module rather than through `SyncRepository`, because
+  /// the outbox is sync's own bookkeeping and no screen has any business
+  /// holding a repository (`doc/adr/0022-features-are-modules.md`). It
+  /// answers with no session too — what is queued does not depend on there
+  /// being one.
+  Future<int> pendingChangeCount() => _syncRepository.pendingChangeCount();
 
   /// Asks for a flush now, joining one already in flight rather than
   /// starting a second.
@@ -224,7 +233,7 @@ class SyncModule implements Module {
     return SyncActive(
       engine: SyncEngine(
         syncRepository: _syncRepository,
-        settingsRepository: _settingsRepository,
+        settingsService: _settingsService,
         transport: HttpSyncTransport(
           apiClient: SyncApiClient(apiClient),
           codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),

@@ -8,7 +8,7 @@ import '../support/test_harness.dart';
 void main() {
   testWidgets('deleting a label says what it actually does', (tester) async {
     final harness = TestHarness();
-    await harness.labelRepository.create('work');
+    await harness.labelService.create('work');
 
     await tester.pumpWidget(harness.wrap(const LabelsScreen.edit()));
     await tester.pumpAndSettle();
@@ -32,7 +32,7 @@ void main() {
     tester,
   ) async {
     final harness = TestHarness();
-    await harness.labelRepository.create('work');
+    await harness.labelService.create('work');
 
     await tester.pumpWidget(harness.wrap(const LabelsScreen.edit()));
     await tester.pumpAndSettle();
@@ -52,7 +52,7 @@ void main() {
 
     check(find.text('Deleted labels').evaluate()).isEmpty();
     check(
-      (await harness.labelRepository.index()).active.single.name,
+      (await harness.labelService.index()).active.single.name,
     ).equals('work');
 
     await tearDownHarness(tester, harness);
@@ -62,8 +62,8 @@ void main() {
     tester,
   ) async {
     final harness = TestHarness();
-    final labelId = (await harness.labelRepository.create('work'))!;
-    await harness.labelRepository.trash(labelId);
+    final labelId = (await harness.labelService.create('work'))!;
+    await harness.labelService.trash(labelId);
 
     await tester.pumpWidget(harness.wrap(const LabelsScreen.edit()));
     await tester.pumpAndSettle();
@@ -85,12 +85,12 @@ void main() {
     tester,
   ) async {
     final harness = TestHarness();
-    final note = await harness.noteRepository.createNote();
-    final labelId = (await harness.labelRepository.create('work'))!;
-    await harness.noteRepository.addLabel(noteId: note.id, labelId: labelId);
+    final note = await harness.noteService.createNote();
+    final labelId = (await harness.labelService.create('work'))!;
+    await harness.noteService.addLabel(noteId: note.id, labelId: labelId);
 
-    await harness.labelRepository.trash(labelId);
-    await harness.labelRepository.restore(labelId);
+    await harness.labelService.trash(labelId);
+    await harness.labelService.restore(labelId);
 
     await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
     await tester.pumpAndSettle();
