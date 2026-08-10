@@ -11,6 +11,7 @@ import '../core/crypto/crypto_suite.dart';
 import '../core/module.dart';
 import '../core/network/api_client.dart';
 import '../settings/data/settings_repository.dart';
+import 'data/snapshot_queue.dart';
 import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
 import 'domain/http_sync_transport.dart';
@@ -29,10 +30,11 @@ import 'domain/sync_scheduler.dart';
 /// authentication state: it assembles when a session and a keyring exist,
 /// releases when either goes, and publishes what each attempt did.
 ///
-/// [syncNow] is the only way to ask for a flush. `SyncEngine` deliberately
-/// does not go on the provider context: a caller reaching it directly walks
-/// around the scheduler's in-flight guard, which is what made the guard
-/// worth owning in the first place.
+/// [syncNow] is the only way to ask for a flush, and [deliverOnTheWayOut]
+/// is the app leaving the foreground asking for one. `SyncEngine`
+/// deliberately does not go on the provider context: a caller reaching it
+/// directly walks around the scheduler's in-flight guard, which is what made
+/// the guard worth owning in the first place.
 class SyncModule implements Module {
   SyncModule({
     required ValueListenable<Session?> session,
@@ -40,15 +42,19 @@ class SyncModule implements Module {
     required CryptoSuite cryptoSuite,
     required SyncRepository syncRepository,
     required SettingsRepository settingsRepository,
+    required SnapshotQueue snapshotQueue,
     required ApiClient Function(Uri baseUrl, String token) createApiClient,
     Duration interval = const Duration(seconds: 5),
+    Duration exitPushTimeout = const Duration(seconds: 2),
     Logger? logger,
   }) : _session = session,
        _keyring = keyring,
        _cryptoSuite = cryptoSuite,
        _syncRepository = syncRepository,
        _settingsRepository = settingsRepository,
-       _createApiClient = createApiClient {
+       _snapshotQueue = snapshotQueue,
+       _createApiClient = createApiClient,
+       _exitPushTimeout = exitPushTimeout {
     _scheduler = SyncScheduler(
       activation: _activations.stream,
       interval: interval,
@@ -66,6 +72,16 @@ class SyncModule implements Module {
   final CryptoSuite _cryptoSuite;
   final SyncRepository _syncRepository;
   final SettingsRepository _settingsRepository;
+
+  /// Not part of the per-session stack: the queue outlives every session,
+  /// because what it holds has to survive signing out and back in. It is
+  /// here only so that leaving the foreground can make the buffer durable
+  /// before asking for the push that carries it out.
+  final SnapshotQueue _snapshotQueue;
+
+  /// How long the app is willing to wait for the exit push, on the one path
+  /// that waits at all. See [deliverOnTheWayOut].
+  final Duration _exitPushTimeout;
 
   /// Required, and deliberately: the client it builds carries the session's
   /// token and the hook that reports it being refused
@@ -110,6 +126,43 @@ class SyncModule implements Module {
   /// [SyncSkipReason.suspended]; real callers are button presses, which are
   /// frames later, and the periodic loop covers the gap regardless.
   Future<SyncOutcome> syncNow() => _scheduler.syncNow();
+
+  /// Makes what is buffered durable, then tries to deliver it, as the app
+  /// leaves the foreground
+  /// (`doc/adr/0021-foreground-sync-and-best-effort-delivery.md`).
+  ///
+  /// **The order is the point.** Flushing the queue turns the debounce
+  /// buffer into rows; the push reads rows. A push that ran first would
+  /// carry the previous version and leave the edit the user just typed
+  /// waiting for the next launch, which is the whole bug this closes.
+  ///
+  /// The flush happens even with nobody signed in. Durability does not
+  /// depend on there being a session — the rows simply wait — so the push is
+  /// what gets skipped, not the write.
+  ///
+  /// **Who waits is the caller's decision, not this method's.**
+  /// `OnLeavingForeground` starts this without awaiting when the platform is
+  /// merely telling the app it is going, and awaits it on the desktop exit
+  /// request, where the platform is asking. The timeout exists for that
+  /// second case: `ApiClient` sets no request timeout of its own, so an
+  /// unbounded wait would let a server that accepts a connection and then
+  /// says nothing hold the window open indefinitely.
+  ///
+  /// Never throws, and reports rather than returns: a timed-out or failed
+  /// exit push is an ordinary outcome on a best-effort path. Nothing is lost
+  /// when it does not finish, because a queue row is forgotten only once the
+  /// server has acknowledged it — so the next launch sends it.
+  ///
+  /// Safe to call more than once for a single exit, which the caller relies
+  /// on: `flushAll` is a no-op with an empty buffer, and [syncNow] joins a
+  /// flush already in flight rather than starting a second.
+  Future<void> deliverOnTheWayOut() async {
+    await _snapshotQueue.flushAll();
+    await _scheduler.syncNow().timeout(
+      _exitPushTimeout,
+      onTimeout: () => const SyncSkipped(SyncSkipReason.timedOut),
+    );
+  }
 
   /// Completes once the scheduler has stopped and the last stack is
   /// released.

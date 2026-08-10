@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
@@ -10,6 +11,7 @@ import 'package:keepclone/auth/data/session_store.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
+import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
@@ -25,26 +27,67 @@ import '../support/test_keys.dart';
 /// wired to the wrong URL or without a token would still pass against a
 /// faked transport.
 class _FakeServer extends http.BaseClient {
-  _FakeServer({this.statusCode = 200});
+  _FakeServer({this.statusCode = 200, this.pushStatusCode, this.gate});
 
   final int statusCode;
 
+  /// What `/sync/push` answers, when that has to differ from the rest — a
+  /// server that pulls fine and refuses what this device sends.
+  final int? pushStatusCode;
+
+  /// When set, every call waits on it before answering: a server that has
+  /// accepted the connection and then says nothing. `ApiClient` sets no
+  /// request timeout, so this hangs until the test releases it.
+  final Future<void>? gate;
+
   final List<Uri> requests = [];
   final List<String?> authorizations = [];
+
+  /// The record id of every snapshot this server was pushed, in order.
+  final List<String> pushed = [];
+
   bool closed = false;
 
   static const _emptyPull = '{"snapshots":[],"next_cursor":{"value":null}}';
+
+  /// An ack that allocated nothing, which is the shape the backend sends
+  /// for a replay. Enough for these tests: what a real sequence range does
+  /// to the cursor is `SyncEngine`'s test, not the module's.
+  static const _emptyAck = '{"seq_by_client_change_id":{}}';
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request.url);
     authorizations.add(request.headers['Authorization']);
-    final body = statusCode >= 400 ? '{"error":"invalid_token"}' : _emptyPull;
+
+    final isPush = request.url.path == '/sync/push';
+    if (isPush) pushed.addAll(await _recordIdsOf(request));
+
+    await gate;
+
+    final code = isPush ? (pushStatusCode ?? statusCode) : statusCode;
+    final String body;
+    if (code >= 400) {
+      body = '{"error":"invalid_token"}';
+    } else {
+      body = isPush ? _emptyAck : _emptyPull;
+    }
     return http.StreamedResponse(
       Stream.value(utf8.encode(body)),
-      statusCode,
+      code,
       request: request,
     );
+  }
+
+  Future<List<String>> _recordIdsOf(http.BaseRequest request) async {
+    final body = await request.finalize().transform(utf8.decoder).join();
+    final snapshots =
+        (jsonDecode(body) as Map<String, dynamic>)['snapshots']
+            as List<Object?>;
+    return [
+      for (final snapshot in snapshots)
+        (snapshot! as Map<String, dynamic>)['record_id'] as String,
+    ];
   }
 
   @override
@@ -57,9 +100,17 @@ class _FakeServer extends http.BaseClient {
 /// A [SyncModule] over an in-memory database, with the pieces a test needs
 /// to drive and observe it.
 class _Fixture {
-  _Fixture({Session? session, bool loadKeyring = true, int statusCode = 200})
-    : sessions = ValueNotifier<Session?>(session) {
-    final snapshotQueue = SnapshotQueue(database);
+  _Fixture({
+    Session? session,
+    bool loadKeyring = true,
+    int statusCode = 200,
+    int? pushStatusCode,
+    Future<void>? gate,
+    Duration exitPushTimeout = const Duration(seconds: 2),
+  }) : sessions = ValueNotifier<Session?>(session) {
+    // A debounce long enough never to fire on its own: a test that wants the
+    // buffer taken calls the thing that takes it, rather than racing a timer.
+    snapshotQueue = SnapshotQueue(database, debounce: const Duration(hours: 1));
     final settingsRepository = SettingsRepository(
       database,
       snapshotQueue,
@@ -70,7 +121,8 @@ class _Fixture {
       snapshotQueue,
       settingsRepository,
     );
-    final syncRepository = SyncRepository(
+    notes = NoteRepository(database, snapshotQueue);
+    syncRepository = SyncRepository(
       database,
       deviceId: 'test-device',
       labelRepository: labelRepository,
@@ -87,11 +139,16 @@ class _Fixture {
       cryptoSuite: testSuite(),
       syncRepository: syncRepository,
       settingsRepository: settingsRepository,
+      snapshotQueue: snapshotQueue,
       // Standing in for `AuthModule.authenticatedClient`, which is what
       // `app.dart` passes: the module has no revocation policy of its own
       // any more, it only syncs through whatever client it is handed.
       createApiClient: (baseUrl, token) {
-        final server = _FakeServer(statusCode: statusCode);
+        final server = _FakeServer(
+          statusCode: statusCode,
+          pushStatusCode: pushStatusCode,
+          gate: gate,
+        );
         servers.add(server);
         return ApiClient.authenticated(
           baseUrl: baseUrl,
@@ -106,6 +163,7 @@ class _Fixture {
       // Long enough never to fire: these tests drive `syncNow`, and what
       // the timer does is the scheduler's test.
       interval: const Duration(hours: 1),
+      exitPushTimeout: exitPushTimeout,
     );
   }
 
@@ -113,6 +171,9 @@ class _Fixture {
   final ValueNotifier<Session?> sessions;
   final List<_FakeServer> servers = [];
 
+  late final SnapshotQueue snapshotQueue;
+  late final NoteRepository notes;
+  late final SyncRepository syncRepository;
   late final SyncModule module;
   int rejections = 0;
 
@@ -232,5 +293,102 @@ void main() {
     check(fixture.servers.single.closed).isTrue();
 
     await fixture.close();
+  });
+
+  group('on the way out', () {
+    test(
+      'an edit still in the debounce buffer goes out with the app',
+      () async {
+        final fixture = _Fixture(session: _session());
+        await fixture.settle();
+        final note = await fixture.notes.createNote();
+        // Buffered and not yet a queue row, which is what makes this test about
+        // the order: a push that ran before the flush would find the outbox
+        // empty and carry nothing.
+        check(await fixture.syncRepository.queuedSnapshots()).isEmpty();
+
+        await fixture.module.deliverOnTheWayOut();
+
+        check(fixture.servers.single.pushed).deepEquals([note.id]);
+        check(await fixture.syncRepository.queuedSnapshots()).isEmpty();
+
+        await fixture.close();
+      },
+    );
+
+    test('a server that never answers is abandoned, not waited on', () async {
+      final gate = Completer<void>();
+      final fixture = _Fixture(
+        session: _session(),
+        gate: gate.future,
+        exitPushTimeout: const Duration(milliseconds: 20),
+      );
+      await fixture.settle();
+      final note = await fixture.notes.createNote();
+
+      // The assertion is that this returns at all: without the timeout it
+      // waits as long as the server stays silent, which is forever here.
+      await fixture.module.deliverOnTheWayOut();
+
+      check(await fixture.syncRepository.queuedSnapshots())
+          .has((rows) => rows.map((it) => it.recordId), 'record ids')
+          .deepEquals([note.id]);
+
+      // Let the abandoned flush finish, so teardown is not waiting on it.
+      gate.complete();
+      await fixture.close();
+    });
+
+    test('a push the server refuses leaves its row queued', () async {
+      final fixture = _Fixture(session: _session(), pushStatusCode: 500);
+      await fixture.settle();
+      final note = await fixture.notes.createNote();
+
+      await fixture.module.deliverOnTheWayOut();
+
+      // Sent, refused, and still owed: a row is forgotten on the ack, so a
+      // push that failed cannot lose one.
+      check(fixture.servers.single.pushed).deepEquals([note.id]);
+      check(await fixture.syncRepository.queuedSnapshots())
+          .has((rows) => rows.map((it) => it.recordId), 'record ids')
+          .deepEquals([note.id]);
+
+      await fixture.close();
+    });
+
+    test(
+      'leaving with nobody signed in still makes the edit durable',
+      () async {
+        final fixture = _Fixture();
+        await fixture.settle();
+        final note = await fixture.notes.createNote();
+
+        await fixture.module.deliverOnTheWayOut();
+
+        check(fixture.servers).isEmpty();
+        check(await fixture.syncRepository.queuedSnapshots())
+            .has((rows) => rows.map((it) => it.recordId), 'record ids')
+            .deepEquals([note.id]);
+
+        await fixture.close();
+      },
+    );
+
+    test(
+      'a second call for the same exit does not send the edit twice',
+      () async {
+        // `hidden` and then an exit request is one exit, and both fire.
+        final fixture = _Fixture(session: _session());
+        await fixture.settle();
+        final note = await fixture.notes.createNote();
+
+        await fixture.module.deliverOnTheWayOut();
+        await fixture.module.deliverOnTheWayOut();
+
+        check(fixture.servers.single.pushed).deepEquals([note.id]);
+
+        await fixture.close();
+      },
+    );
   });
 }

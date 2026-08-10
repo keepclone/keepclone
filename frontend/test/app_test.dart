@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:checks/checks.dart';
+import 'package:http/http.dart' as http;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +13,7 @@ import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/auth/domain/keyring.dart';
 import 'package:keepclone/auth/domain/keyring_vault.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
+import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
@@ -52,10 +57,62 @@ class _LoadedKeyringStore implements KeyringStore {
   Future<void> clear() async => keyring = null;
 }
 
+/// The backend, as far as a widget test is concerned: it answers every sync
+/// call and records what it was asked.
+///
+/// Without one of these, `App` builds a real `ApiClient` over a real socket
+/// and the app's own exit push dials `Session.serverUrl` for real. Nothing
+/// here would notice — `TestWidgetsFlutterBinding` installs an
+/// `HttpOverrides` that answers 400 to everything — which is exactly why a
+/// test must not depend on it: the safety net is invisible, and a test that
+/// leans on it is asserting against a 400 nobody wrote.
+class _FakeServer extends http.BaseClient {
+  final List<String> requestedPaths = [];
+  final List<String> pushedRecordIds = [];
+
+  /// Settable mid-test, so a test can decide whether the exit push succeeds.
+  int statusCode = 200;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    requestedPaths.add(request.url.path);
+    final body = await request.finalize().transform(utf8.decoder).join();
+
+    if (statusCode >= 400) {
+      return http.StreamedResponse(
+        Stream.value(utf8.encode('{"error":"unavailable"}')),
+        statusCode,
+        request: request,
+      );
+    }
+
+    final String response;
+    if (request.url.path == '/sync/push') {
+      final snapshots =
+          (jsonDecode(body) as Map<String, dynamic>)['snapshots']
+              as List<Object?>;
+      for (final snapshot in snapshots) {
+        pushedRecordIds.add(
+          (snapshot! as Map<String, dynamic>)['record_id'] as String,
+        );
+      }
+      response = '{"seq_by_client_change_id":{}}';
+    } else {
+      response = '{"snapshots":[],"next_cursor":{"value":null}}';
+    }
+    return http.StreamedResponse(
+      Stream.value(utf8.encode(response)),
+      200,
+      request: request,
+    );
+  }
+}
+
 void main() {
   late AppDatabase database;
   late SnapshotQueue snapshotQueue;
   late NoteRepository noteRepository;
+  late _FakeServer server;
 
   /// The whole app over an in-memory database, signed in, mirroring the
   /// wiring in `main.dart`.
@@ -69,6 +126,7 @@ void main() {
     AppDatabase? reusing,
   }) async {
     database = reusing ?? AppDatabase(NativeDatabase.memory());
+    server = _FakeServer();
     snapshotQueue = SnapshotQueue(database, debounce: debounce);
     noteRepository = NoteRepository(database, snapshotQueue);
     final settingsRepository = SettingsRepository(
@@ -119,6 +177,16 @@ void main() {
         deviceNameRepository: deviceNameRepository,
         snapshotQueue: snapshotQueue,
         authService: authService,
+        // The whole app's network, in one place. The hook is forwarded
+        // rather than replaced, so a refused token still reaches
+        // `AuthService` exactly as it would in production.
+        createApiClient: (baseUrl, token, onSessionRejected) =>
+            ApiClient.authenticated(
+              baseUrl: baseUrl,
+              token: token,
+              httpClient: server,
+              onSessionRejected: onSessionRejected,
+            ),
       ),
     );
     await tester.pumpAndSettle();
@@ -171,11 +239,41 @@ void main() {
     await tester.pumpAndSettle();
     check(await database.select(database.recordSnapshots).get()).isEmpty();
 
+    // With delivery failing, deliberately: the row is what this test is
+    // about, and durability must not depend on the server being there. A
+    // successful push would forget the row on its ack and leave nothing to
+    // assert on -- which is the *other* test.
+    server.statusCode = 503;
+
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     await tester.pumpAndSettle();
+    await settleBackgroundWork(tester);
 
     check(await database.select(database.recordSnapshots).get()).isNotEmpty();
+
+    await tearDownApp(tester);
+  });
+
+  testWidgets('leaving the foreground sends the note, not only queues it', (
+    tester,
+  ) async {
+    // Through the repository rather than the FAB: this is about the exit, and
+    // closing the editor flushes on its own.
+    await pumpApp(tester, debounce: const Duration(minutes: 5));
+    final note = await noteRepository.createNote();
+    await tester.pumpAndSettle();
+    check(server.pushedRecordIds).isEmpty();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pumpAndSettle();
+    await settleBackgroundWork(tester);
+
+    // End to end, through the app's own wiring: buffered edit, durable row,
+    // and out. A callback wired only to the queue makes the row and stops
+    // there.
+    check(server.pushedRecordIds).deepEquals([note.id]);
+    check(await database.select(database.recordSnapshots).get()).isEmpty();
 
     await tearDownApp(tester);
   });

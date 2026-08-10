@@ -261,10 +261,10 @@ That coalescing buffer is also the one place an edit exists nowhere else,
 which is what `scheduled_snapshots` and `SnapshotQueue.resumeScheduled()`
 answer for. The lifecycle half is `OnLeavingForeground` in
 `core/lifecycle/`: a small widget that turns the app leaving the screen into
-a callback, so `app.dart` wires the flush in one line rather than growing a
+a callback, so `app.dart` wires the exit in one line rather than growing a
 `WidgetsBindingObserver` of its own
 ([ADR-0022](../../doc/adr/0022-features-are-modules.md)). It sits inside
-`App` because `F039` hangs the exit push off the same callback, and the sync
+`App` because what it calls is `SyncModule.deliverOnTheWayOut`, and the sync
 module is only reachable there.
 
 **It listens on `hidden`, not on `paused`.** `AppLifecycleState.paused` is
@@ -331,11 +331,25 @@ the app closes usually reaches the server rather than waiting for the next
 launch. Best-effort means exactly that — when the platform's grace window
 closes first, the queue rows stay intact and go out next time.
 
-Of that exit pair, only the durable half is built. Leaving the foreground
-flushes the queue, and a schedule the process never got to take is resumed
-at the next launch, so nothing is lost; the push that would carry those rows
-out in the same moment is `F039` and is not built, so today they wait for the
-next launch's ordinary loop.
+Both halves of that exit are built, and both are one method:
+`SyncModule.deliverOnTheWayOut` flushes the queue and then asks the
+scheduler to sync. The order is load-bearing rather than incidental — the
+flush makes queue rows and the push reads them, so a push that ran first
+would carry the previous version. The flush happens even with nobody signed
+in, because durability does not depend on there being a session; only the
+push is skipped. A schedule the process never got to take is still resumed
+at the next launch, which is what covers the exits nothing is told about.
+
+**One of the two exits actually waits.** `hidden` is the platform telling
+the app it is going, so the attempt is started and never awaited — nothing
+may delay the app leaving. `didRequestAppExit`, the desktop close button, is
+the platform *asking*, and `OnLeavingForeground` awaits it. So the exit push
+is bounded by a two-second timeout there: `ApiClient` sets no request
+timeout of its own, and an unbounded wait would turn a server that accepts a
+connection and then says nothing into a window that will not close. A
+timed-out attempt reports `SyncSkipReason.timedOut` rather than a failure —
+the flush it started may still be running, and a queue row is forgotten only
+on the server's acknowledgement, so nothing is lost either way.
 
 **Two components own the loop, and `app.dart` owns neither.**
 
@@ -397,9 +411,12 @@ from a session the user has already left is not one anyone can act on — and
 only then is the `ApiClient` closed. `Module.dispose()` is `void`, so the
 module starts that without blocking the widget tree.
 
-The exit push (`F039`) and the sync-state indicator (`F001`) both belong on
-`SyncModule`: the first as another caller of `syncNow()`, the second as a
-listener on `outcomes`.
+The exit push lives here too, as another caller of `syncNow()`
+(`deliverOnTheWayOut`, above), and the sync-state indicator (`F001`) will as
+a listener on `outcomes`. The module holds the `SnapshotQueue` for the first
+of those, and it is the one dependency it has that is not per-session: the
+queue outlives every session, because what it holds has to survive signing
+out and back in.
 
 `HttpSyncTransport` talks to the real backend; `MockSyncTransport` remains
 for tests. Swapping the real one in required no change to `SyncEngine` or
@@ -490,6 +507,14 @@ introduced no new state. `AuthModule` owns it, and
 `AuthModule.authenticatedClient` is the only place in `lib/` the hook is
 installed — `SyncModule` takes that method as its client factory rather
 than building clients of its own policy.
+
+That single choke point is also the app's only network seam. `App` takes an
+optional `AuthenticatedApiClientFactory` — `null` in `main.dart`, a fake
+transport in a widget test — and because every authenticated client is
+built through `AuthModule`, supplying it replaces the transport for the
+account API and for sync at once. The factory is *handed* the revocation
+hook rather than installing one, so a faked transport still runs the real
+reaction to a refused token.
 
 **A client is anonymous or authenticated, and says which.** The status code
 is not what distinguishes a revocation: a 401 means "your token is gone"
@@ -640,6 +665,16 @@ Worth knowing if you're setting this up fresh:
   real microtask queue, which `fake_async` (and therefore every widget test)
   never turns. `SyncScheduler`'s teardown hung on exactly this. The cancel
   itself takes effect synchronously, so do not await it.
+- **`flutter_test` hides a widget test's real network calls rather than
+  preventing them.** `TestWidgetsFlutterBinding` installs an `HttpOverrides`
+  whose client answers 400 to everything, so a widget test that reaches for
+  the network neither fails nor connects — it quietly asserts against a 400
+  nobody wrote. `app_test.dart` signs in with a real session, so once the
+  lifecycle callback began asking for a push (`F039`) it was doing exactly
+  that. The fix is a seam, not a note: `App` takes an optional
+  `AuthenticatedApiClientFactory`, `null` in `main.dart` and a fake transport
+  in the test. Configuring `Session.serverUrl` is not the same thing — the
+  address is still dialled for real.
 - **An Argon2 tag length is an input, not a window.** A 24-byte tag is not the
   first 24 bytes of the 32-byte one. `test/core/argon2id_vector_test.dart`
   pins both against the C library's vectors; keep it, because a `cryptography`

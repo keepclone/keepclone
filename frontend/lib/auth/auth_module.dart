@@ -36,9 +36,9 @@ typedef AuthenticatedApiClientFactory =
 class AuthModule implements Module {
   AuthModule({
     required AuthService authService,
-    AuthenticatedApiClientFactory createApiClient = _httpApiClient,
+    AuthenticatedApiClientFactory? createApiClient,
   }) : _authService = authService,
-       _createApiClient = createApiClient {
+       _createApiClient = createApiClient ?? _httpApiClient {
     _authService.session.addListener(_onSessionChanged);
     // With whatever it already holds: `main.dart` restores a session before
     // `runApp`, so a returning user must not wait for a transition that

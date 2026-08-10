@@ -55,6 +55,16 @@ enum SyncSkipReason {
 
   /// The scheduler has been torn down.
   disposed,
+
+  /// The app was leaving and the flush did not finish in the window it was
+  /// given (`SyncModule.deliverOnTheWayOut`).
+  ///
+  /// A skip rather than a failure, and deliberately: the flush was started
+  /// and may well still be running — the caller merely stopped waiting for
+  /// it. Nothing is lost either way, because a row is forgotten only once
+  /// the server has acknowledged it
+  /// (`doc/adr/0021-foreground-sync-and-best-effort-delivery.md`).
+  timedOut,
 }
 
 /// The flush threw something that is neither offline nor a rejection.

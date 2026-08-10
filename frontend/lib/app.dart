@@ -43,6 +43,7 @@ class App extends StatefulWidget {
     required this.deviceNameRepository,
     required this.snapshotQueue,
     required this.authService,
+    this.createApiClient,
   });
 
   final CryptoSuite cryptoSuite;
@@ -54,6 +55,21 @@ class App extends StatefulWidget {
   final DeviceNameRepository deviceNameRepository;
   final SnapshotQueue snapshotQueue;
   final AuthService authService;
+
+  /// How every authenticated `ApiClient` in the app is built, or null for the
+  /// real one over a real socket.
+  ///
+  /// The one seam a test has on this app's network. Everything authenticated
+  /// is built through [AuthModule], so supplying this replaces the transport
+  /// for the account API and for sync alike — and because the factory is
+  /// handed the revocation hook rather than installing it, a fake transport
+  /// still goes through the real reaction to a refused token.
+  ///
+  /// It exists because a widget test cannot otherwise avoid the network:
+  /// leaving the foreground now asks for a push, and `Session.serverUrl`
+  /// being configurable does not help when the address is still dialled for
+  /// real.
+  final AuthenticatedApiClientFactory? createApiClient;
 
   @override
   State<App> createState() => _AppState();
@@ -69,13 +85,17 @@ class _AppState extends State<App> {
     // Before the sync module, which takes its client factory from this one:
     // that is what puts every authenticated call in the app behind the same
     // reaction to a refused token.
-    _authModule = AuthModule(authService: widget.authService);
+    _authModule = AuthModule(
+      authService: widget.authService,
+      createApiClient: widget.createApiClient,
+    );
     _syncModule = SyncModule(
       session: widget.authService.session,
       keyring: () => widget.authService.keyring,
       cryptoSuite: widget.cryptoSuite,
       syncRepository: widget.syncRepository,
       settingsRepository: widget.settingsRepository,
+      snapshotQueue: widget.snapshotQueue,
       createApiClient: _authModule.authenticatedClient,
     );
     // After the first frame, never before it: recovering a snapshot the last
@@ -97,12 +117,12 @@ class _AppState extends State<App> {
   @override
   Widget build(BuildContext context) {
     // Everything buffered becomes a durable queue row before the platform
-    // may kill the process. The push that carries those rows out is `F039`,
-    // which hangs off this same callback -- which is why the observer sits
-    // here, where `_syncModule` is reachable, rather than in `main.dart`
-    // (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+    // may kill the process, and then goes out if the window allows. Both
+    // halves live in the sync module; the observer sits here because that is
+    // where the module is reachable
+    // (`doc/adr/0021-foreground-sync-and-best-effort-delivery.md`).
     return OnLeavingForeground(
-      onLeaving: widget.snapshotQueue.flushAll,
+      onLeaving: _syncModule.deliverOnTheWayOut,
       // These providers wrap MaterialApp itself, not just its `home`, because
       // MaterialApp owns the Navigator: a screen pushed with Navigator.push is
       // inserted as a sibling of `home` in the Navigator's overlay, not as its

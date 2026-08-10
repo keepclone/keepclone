@@ -43,7 +43,9 @@ top of it:
   rows and asks the scheduler to push, inside whatever grace the platform
   gives a backgrounding app — seconds on iOS, varying on Android. It is
   best-effort by construction: when the window closes first, the rows stay
-  queued and intact.
+  queued and intact. The order within it is not optional — the flush makes
+  rows, the push carries rows, so a push that ran first would carry the
+  previous version and leave the edit that prompted it behind.
 - **On the way in.** The ordinary foreground loop, which is what actually
   guarantees delivery.
 
@@ -102,6 +104,32 @@ unattended push needs the keys the strong form withholds. Decide that pair
 together or not at all.
 
 ## Revisions
+
+- **2026-08-10** — Not every exit is the same window, and one of them waits.
+
+  The decision above describes a single grace window the app takes what it
+  can from. Building it (`F039`) found two, and they differ in kind rather
+  than in length.
+
+  When the platform *tells* the app it is going — `AppLifecycleState.hidden`
+  — the attempt is started and never awaited, exactly as described. But the
+  desktop close button *asks*, through `didRequestAppExit`, and that one the
+  app can genuinely wait for. So it does, bounded by a two-second timeout,
+  which makes it the only exit here with a real chance of delivering.
+
+  The bound is not a style choice. `ApiClient` sets no request timeout of
+  its own, so an unbounded wait would let a server that accepts a connection
+  and then says nothing hold the window open indefinitely — a lost edit
+  turned into a window that will not close, which is a worse trade than the
+  one this decision accepts. A timed-out attempt is reported as a skip, not
+  a failure: the flush it started may well still be running, and nothing is
+  lost either way, because a queue row is forgotten only on the server's
+  acknowledgement.
+
+  This changes no cost accepted below. The web still has no exit grace, and
+  now has a second reason to be its own question: `beforeunload` is
+  synchronous, so it cannot await a push at all — it can only ask the user
+  to wait. That is `U006`'s to answer.
 
 - **2026-08-05** — Best-effort applies to *delivery*, not to intake.
 
