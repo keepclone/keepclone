@@ -64,6 +64,7 @@ Future<void> main() async {
   final syncRepository = SyncRepository(
     database,
     deviceId: deviceId,
+    noteRepository: noteRepository,
     labelRepository: labelRepository,
     settingsRepository: settingsRepository,
     deviceNameRepository: deviceNameRepository,

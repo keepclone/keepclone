@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 
 import '../domain/devices_snapshot.dart';
@@ -13,6 +11,7 @@ import '../../core/database/key_value_table.dart';
 import '../../database/app_database.dart';
 import '../../auth/data/device_name_repository.dart';
 import '../../notes/data/label_repository.dart';
+import '../../notes/data/note_repository.dart';
 import '../../settings/data/settings_repository.dart';
 
 /// Read/write access to the outgoing queue, the pull cursor, and the local
@@ -20,22 +19,27 @@ import '../../settings/data/settings_repository.dart';
 /// nothing the UI does.
 ///
 /// Kept separate from the domain repositories: those own the *write* side of
-/// the queue, this owns the drain side. Crucially, applying a remote record
-/// here writes materialized rows and does not re-enter [SnapshotQueue] -- a
-/// device that queued everything it received would push it straight back and
-/// never settle.
+/// the queue, this owns the drain side. It does not write domain state
+/// itself -- each kind is handed to the repository that owns it, so a record
+/// lands through the same code the UI writes through. What every one of
+/// those `applyRemote` methods has in common is that none re-enters
+/// [SnapshotQueue]: a device that queued everything it received would push
+/// it straight back and never settle.
 class SyncRepository {
   SyncRepository(
     this._db, {
     required this.deviceId,
+    required NoteRepository noteRepository,
     required LabelRepository labelRepository,
     required SettingsRepository settingsRepository,
     required DeviceNameRepository deviceNameRepository,
-  }) : _labels = labelRepository,
+  }) : _notes = noteRepository,
+       _labels = labelRepository,
        _settings = settingsRepository,
        _deviceNames = deviceNameRepository;
 
   final AppDatabase _db;
+  final NoteRepository _notes;
   final LabelRepository _labels;
   final SettingsRepository _settings;
   final DeviceNameRepository _deviceNames;
@@ -123,7 +127,10 @@ class SyncRepository {
 
     switch (payload.kind) {
       case RecordKind.note:
-        await _applyNote(remote.recordId, NoteSnapshot.fromJson(payload.json));
+        await _notes.applyRemote(
+          remote.recordId,
+          NoteSnapshot.fromJson(payload.json),
+        );
       case RecordKind.labels:
         await _applyLabels(remote, LabelsSnapshot.fromJson(payload.json));
       case RecordKind.settings:
@@ -135,50 +142,6 @@ class SyncRepository {
     if (payload.kind.keepsOnlyNewestVersion) {
       await trackServerVersion(remote.recordId, remote.seq);
     }
-  }
-
-  Future<void> _applyNote(String noteId, NoteSnapshot snapshot) async {
-    await _db.transaction(() async {
-      await _db
-          .into(_db.notes)
-          .insertOnConflictUpdate(
-            NotesCompanion.insert(
-              id: noteId,
-              title: Value(snapshot.title),
-              pinned: Value(snapshot.pinned),
-              archived: Value(snapshot.archived),
-              rank: Value(snapshot.rank),
-              trashed: Value(snapshot.trashed),
-              createdAt: snapshot.createdAt,
-              updatedAt: snapshot.updatedAt,
-            ),
-          );
-
-      // Replaced wholesale rather than diffed: a snapshot is the whole note,
-      // so the labels it names are the complete set as of that version.
-      await (_db.delete(
-        _db.noteLabels,
-      )..where((t) => t.noteId.equals(noteId))).go();
-      await _db.batch((batch) {
-        batch.insertAll(_db.noteLabels, [
-          for (final labelId in snapshot.labelIds)
-            NoteLabelsCompanion.insert(noteId: noteId, labelId: labelId),
-        ], mode: InsertMode.insertOrIgnore);
-      });
-
-      final document = snapshot.document;
-      if (document != null) {
-        await _db
-            .into(_db.documents)
-            .insertOnConflictUpdate(
-              DocumentsCompanion.insert(
-                noteId: noteId,
-                contentJson: jsonEncode(document),
-                updatedAt: snapshot.updatedAt,
-              ),
-            );
-      }
-    });
   }
 
   /// Applies the labels record, and adopts its id when this device does not

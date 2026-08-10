@@ -125,6 +125,7 @@ class _Fixture {
     syncRepository = SyncRepository(
       database,
       deviceId: 'test-device',
+      noteRepository: notes,
       labelRepository: labelRepository,
       settingsRepository: settingsRepository,
       deviceNameRepository: DeviceNameRepository(

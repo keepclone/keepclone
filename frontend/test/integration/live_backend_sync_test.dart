@@ -114,6 +114,7 @@ class _Device {
   late final SyncRepository sync = SyncRepository(
     database,
     deviceId: deviceId,
+    noteRepository: notes,
     labelRepository: labels,
     settingsRepository: settings,
     deviceNameRepository: DeviceNameRepository(database, snapshots, settings),

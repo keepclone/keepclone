@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/data/device_name_repository.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
+import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
@@ -198,6 +199,7 @@ void main() {
     syncRepository = SyncRepository(
       database,
       deviceId: 'test-device',
+      noteRepository: NoteRepository(database, queue),
       labelRepository: labelRepository,
       settingsRepository: settingsRepository,
       deviceNameRepository: DeviceNameRepository(

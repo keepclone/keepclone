@@ -433,19 +433,24 @@ past it.
 that it should be held for a later pass instead, with the record frozen in
 both directions until the hold clears. Not built.
 
-**Applying a pulled record goes through `SyncRepository`, not the
-repositories.** It reads the kind out of the payload, dispatches, writes the
-materialized rows directly, and deliberately does *not* re-enter
-`SnapshotQueue`: a device that queued everything it received would push it
-straight back and never settle. Two narrow exceptions to that last part are
-recorded in [ADR-0018](../../doc/adr/0018-records-on-the-wire.md)'s
-revisions; both are conditional on a divergence and remove it.
+**A pulled record is applied by the feature that owns its kind.**
+`SyncRepository` reads the kind out of the payload and dispatches to that
+feature's `applyRemote` — `NoteRepository`, `LabelRepository`,
+`SettingsRepository`, `DeviceNameRepository` — so a record lands through the
+same code the UI writes through, and adding a field to a note is one file's
+work rather than two that do not import each other. What every one of those
+methods has in common is that none re-enters `SnapshotQueue`: a device that
+queued everything it received would push it straight back and never settle.
+Two narrow exceptions to that last part are recorded in
+[ADR-0018](../../doc/adr/0018-records-on-the-wire.md)'s revisions; both are
+conditional on a divergence and remove it.
 
-That dispatch is why `sync/` imports three feature repositories, and why
-`_applySettings` carries a rule about republishing labels.
-[ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md) inverts it —
-each feature registers a handler for its kind and applies its own records —
-which also moves the labels rule to the labels domain. Not built.
+The dispatch itself still lives in `sync/`, which is why it imports four
+feature repositories, and why `_applySettings` carries a rule about
+republishing labels.
+[ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md) inverts that
+remainder — each feature registers a handler for its kind, and the labels
+rule moves to the labels domain. The registry is not built.
 
 **Notes are overwritten; the label set is merged.** Union by id,
 last-write-wins per entry, so two devices creating labels offline both keep

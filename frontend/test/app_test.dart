@@ -169,6 +169,7 @@ void main() {
         syncRepository: SyncRepository(
           database,
           deviceId: 'device-1',
+          noteRepository: noteRepository,
           labelRepository: labelRepository,
           settingsRepository: settingsRepository,
           deviceNameRepository: deviceNameRepository,

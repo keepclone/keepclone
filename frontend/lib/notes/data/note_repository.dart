@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -5,10 +7,15 @@ import '../../database/app_database.dart';
 import '../domain/note.dart';
 import '../domain/note_sort_order.dart';
 import '../../sync/data/snapshot_queue.dart';
+import '../../sync/domain/note_snapshot.dart';
 
 /// The single funnel that mutates Note-domain state: every method here
 /// updates the `notes` row and then asks [SnapshotQueue] to queue the note,
 /// so the sync queue can never drift out of sync with what the UI reads.
+///
+/// [applyRemote] is the one exception, and only to the queueing half: a
+/// version another device already pushed is written here and deliberately
+/// not queued back.
 ///
 /// What gets queued is the *whole* note, content included -- the Note and
 /// Document domains stay separate locally but travel together
@@ -182,6 +189,75 @@ class NoteRepository {
               .go();
       if (removed > 0) await _touch(noteId);
     });
+  }
+
+  /// Overwrites a note with a version another device pushed.
+  ///
+  /// Nothing is queued: a device that queued what it received would push it
+  /// straight back and never settle. That is why this cannot go through
+  /// [_write], and why it is the only write here that leaves the outbox
+  /// untouched.
+  ///
+  /// The overwrite is blind and total -- every column, the label set and the
+  /// document -- because a snapshot *is* the whole note as of its version
+  /// (`doc/adr/0011-one-snapshot-per-note.md`), so anything kept from the
+  /// local row would be a field nobody chose to keep. Records arrive in
+  /// sequence order, so last-write-wins needs no comparison here.
+  ///
+  /// One transaction, so a note can never end up with one version's title
+  /// and another's labels.
+  Future<void> applyRemote(String noteId, NoteSnapshot snapshot) {
+    return _db.transaction(() async {
+      await _db
+          .into(_db.notes)
+          .insertOnConflictUpdate(
+            NotesCompanion.insert(
+              id: noteId,
+              title: Value(snapshot.title),
+              pinned: Value(snapshot.pinned),
+              archived: Value(snapshot.archived),
+              rank: Value(snapshot.rank),
+              trashed: Value(snapshot.trashed),
+              createdAt: snapshot.createdAt,
+              updatedAt: snapshot.updatedAt,
+            ),
+          );
+      await _replaceLabels(noteId, snapshot.labelIds);
+      await _replaceDocument(noteId, snapshot);
+    });
+  }
+
+  /// Replaced wholesale rather than diffed: the labels a snapshot names are
+  /// the complete set as of that version.
+  Future<void> _replaceLabels(String noteId, List<String> labelIds) async {
+    await (_db.delete(
+      _db.noteLabels,
+    )..where((t) => t.noteId.equals(noteId))).go();
+    await _db.batch((batch) {
+      batch.insertAll(_db.noteLabels, [
+        for (final labelId in labelIds)
+          NoteLabelsCompanion.insert(noteId: noteId, labelId: labelId),
+      ], mode: InsertMode.insertOrIgnore);
+    });
+  }
+
+  /// Writes the snapshot's document, if it carries one.
+  ///
+  /// A snapshot with no document is a note nobody has opened, which is not
+  /// the same as one whose content was emptied -- so the local row is left
+  /// alone rather than cleared.
+  Future<void> _replaceDocument(String noteId, NoteSnapshot snapshot) async {
+    final document = snapshot.document;
+    if (document == null) return;
+    await _db
+        .into(_db.documents)
+        .insertOnConflictUpdate(
+          DocumentsCompanion.insert(
+            noteId: noteId,
+            contentJson: jsonEncode(document),
+            updatedAt: snapshot.updatedAt,
+          ),
+        );
   }
 
   /// Applies one field change, stamps `updatedAt`, and queues the note.

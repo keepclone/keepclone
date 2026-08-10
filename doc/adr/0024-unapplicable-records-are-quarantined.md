@@ -37,7 +37,8 @@ already shipping, in different branches of the same `try`.
 
 **1. Apply is atomic per record.** One record, one transaction. Without it a
 throw mid-apply leaves materialized rows holding half a version, which is a
-state no version ever had and nothing can reconcile. `_applyNote` is already
+state no version ever had and nothing can reconcile.
+`NoteRepository.applyRemote` is already
 transactional; the merged kinds are not — `LabelRepository.applyRemote`
 batches and then calls `_collapseDuplicateNames()` as a second write, and
 each adoption path writes settings before delegating. Atomicity is the

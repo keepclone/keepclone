@@ -99,4 +99,12 @@ depends on where the apply lives; collapsing the registry back into a
 
 ## Revisions
 
-None yet.
+- **2026-08-10** — Half of "what is wrong today" is gone. A note record now
+  applies through `NoteRepository.applyRemote`, so every kind reaches its
+  own domain's repository and the sync layer no longer writes note rows
+  itself. What this decision still asks for is unbuilt: the dispatch is
+  a `switch` in `SyncRepository` rather than a registry, id adoption for
+  the labels and devices records happens on the way past it, and the
+  labels/settings divergence rule is still in `_applySettings`. Status
+  stays *unbuilt* for that reason — the routing exists, the inversion
+  does not.

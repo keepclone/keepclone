@@ -64,6 +64,7 @@ class TestHarness {
     final syncRepository = SyncRepository(
       database,
       deviceId: 'test-device',
+      noteRepository: noteRepository,
       labelRepository: labelRepository,
       settingsRepository: settingsRepository,
       deviceNameRepository: DeviceNameRepository(
