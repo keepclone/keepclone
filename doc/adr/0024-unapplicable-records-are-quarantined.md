@@ -158,6 +158,27 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   "update this device" from "report a bug" — the severity split this
   decision's §6 wanted but could not name.
 
+- **2026-08-12** — There is now a second inbound hold, and it is not this
+  one ([ADR-0030](0030-versions-arriving-under-a-live-editor.md)).
+
+  A version arriving for a note whose editor is open with an unassembled
+  edit is held until the session ends. It looks like a quarantine and obeys
+  opposite rules, so the two must not be collapsed into one meaning while
+  building either:
+
+  - This one holds what **cannot** be applied, and freezes the record's
+    outbox rows with it (§2), because a queued row provably excludes content
+    this device could not read.
+  - That one holds what must not be applied **yet**, and deliberately lets
+    the outbox run: the session's own commit is what becomes the conflict
+    copy.
+  - This one keeps the whole chain (§4). That one keeps one row per record,
+    because a note is a whole snapshot and the newest held version says
+    everything the earlier ones said.
+
+  Sharing a table is an implementation choice. Sharing a reason code, or a
+  release rule, is a bug.
+
 - **2026-08-11** — Decision 1's prerequisite is met.
 
   "Apply is atomic per record" described two kinds that were not: the merged

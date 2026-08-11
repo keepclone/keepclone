@@ -115,8 +115,9 @@ automatic, so the mandatory UX is a notice, never a modal. Cleanup —
 compare, merge by hand, keep one (trash the other, undoable for the trash
 window) — is optional, works on any device because both sides are ordinary
 synced notes, and is F013's surface. What happens to an editor open on the
-note at that moment is U001's decision; this ADR supplies its vocabulary
-and guarantees the commit is gated.
+note at that moment is settled in
+[ADR-0030](0030-versions-arriving-under-a-live-editor.md); this ADR supplies
+its vocabulary and guarantees the commit is gated.
 
 ## Considered and rejected
 
@@ -162,4 +163,22 @@ every future conflict mechanism at once.
 
 ## Revisions
 
-None yet.
+- **2026-08-12** — §5's open case is closed, and §3's "resolution is the
+  domain's" acquired a second caller
+  ([ADR-0030](0030-versions-arriving-under-a-live-editor.md)).
+
+  A version arriving for a note with an open editor is **held** while that
+  session has an unassembled edit, and keep-both runs when the session ends
+  — so the gate is no longer the only trigger for it. Keep-both is therefore
+  a method of the notes domain that the gate calls, rather than a branch
+  inside the gate, and it has to exist before either caller can be built.
+
+  §4's mechanics are unchanged, including which side becomes the copy. What
+  ADR-0030 adds to them is that the note's *queued* rows go with the copy:
+  rows frozen during the session hold the local branch, and a note payload
+  carries no record id, so they change address rather than being rewritten.
+
+  One suggestion in §5 did not survive contact with the case it was written
+  for. Re-fetching a parked version by id returns the record's newest
+  version, which after the session's own commit is this device's own text;
+  ADR-0030 stores the held payload instead.

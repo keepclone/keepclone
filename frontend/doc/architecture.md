@@ -189,6 +189,41 @@ while it is still loading produces a session no screen is left to own.
 `NoteEditorScreen._adoptSession` is where that is caught — it disposes such
 a session on arrival, because it is the last code that will ever hold it.
 
+### A live session is a writer, so sync waits for it
+
+Decided in
+[ADR-0030](../../doc/adr/0030-versions-arriving-under-a-live-editor.md),
+built after the outbox gate (tasks `B010` then `U001`). Today
+`NoteService.applyRemote` writes the `notes` and `documents` rows underneath
+an open session, and the session's next transaction writes its in-memory
+document back over them — so whichever side survives is decided by whether
+the user happens to type again, silently either way.
+
+The rule that replaces it turns on what the note *owes*, not on what the
+screen is doing, and "owes" means one thing: a row in `scheduled_snapshots`.
+
+| The note | What happens to the arriving version |
+|---|---|
+| no session | its pending snapshot is flushed, then the version applies |
+| session, nothing scheduled | applies, and the session reloads |
+| session, scheduled edit | held until the session ends |
+
+The first row is not about editors. A snapshot is assembled from the domain
+tables when the edits stop, so between a change and its flush the edit
+exists *only* there — and the outbox gate cannot help, because there is no
+queued row for it to hold yet. Flushing before applying is what makes that
+edit visible to the gate.
+
+The third row is where the editor differs from everything else: it keeps
+writing. Applying underneath it would be undone by the next keystroke, and
+reloading it would delete text under a cursor, so the version waits — held
+with its payload, durably, because the pull cursor has already moved past
+it. When the session ends the held version becomes the note and what was on
+screen becomes the conflict copy, taking the note's queued rows with it (a
+note payload carries no record id, so those rows change address rather than
+content). Keep-both itself belongs to the note domain, called from two
+places: the gate, for a queued row, and the closing session, for a held one.
+
 ## Persistence (Drift / SQLite)
 
 | Table | Purpose |
@@ -573,7 +608,9 @@ push it straight back — in the same transaction.
 
 **Notes are overwritten; the label set is merged.** Union by id,
 last-write-wins per entry, so two devices creating labels offline both keep
-theirs.
+theirs. A note whose editor is open with an unsaved edit is the one case
+where the overwrite does not happen at all — the version is held until the
+session ends ("A live session is a writer", above).
 
 There are exactly two places `applyRemote` is not a blind overwrite, which
 makes them exactly the places someone will "fix" to match the pattern

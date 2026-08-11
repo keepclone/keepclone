@@ -165,6 +165,25 @@ deletes a record's only remaining content" structurally impossible.
   opens is what a user notices, and an edit reaching the server a few
   hundred milliseconds later is not.
 
+- **2026-08-12** — Assembling at flush time has a cost this entry did not
+  name, and it is now closed rather than merely accepted
+  ([ADR-0030](0030-versions-arriving-under-a-live-editor.md)).
+
+  Between a change and its flush, the edit exists **only in the domain
+  tables** — the dirty row says a record is owed, not what it would say. So
+  an arriving version applied over those tables destroys an edit that was
+  never assembled, and no outbox rule can see it: the gate
+  ([ADR-0028](0028-outbox-gate.md)) inspects queued rows, and there is no
+  queued row yet. The window is small for a pinned note and is the whole
+  session for an open editor.
+
+  The rule that closes it does not change the cadence: a record's pending
+  snapshot is flushed **before** an arriving version is applied to it, which
+  turns the unassembled edit into a queued row the gate can resolve. The
+  exception is a note whose editor is open and dirty, where the arriving
+  version is held instead — a live session would only overwrite the applied
+  version with its next keystroke.
+
 - **2026-08-10** — The cadence is unchanged; who assembles the snapshot is
   not, and the transaction rule got an owner and a guard
   ([ADR-0023](0023-records-route-to-their-domain.md)).

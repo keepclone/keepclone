@@ -227,6 +227,24 @@ local edit becomes a labelled conflict copy — a new record whose
 `forkedFrom` points at the shared base, its pre-fork history referenced,
 never duplicated. Merge-kinds re-assemble instead, and settings proceeds.
 
+**A record is flushed before an arriving version is applied to it**
+([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)). A snapshot
+is assembled from the domain tables when the edits stop, so between a change
+and its flush the edit exists only in those tables — and applying over them
+would destroy it where no outbox rule can see it. Flushing first turns it
+into a queued row, which the gate can resolve.
+
+**A note with a live editor is the exception, because a live editor is a
+writer.** While its session holds an unassembled edit the arriving version
+is *held* — kept durably, not applied — since applying it would only be
+overwritten by the next keystroke, and reloading the editor would delete
+text under a cursor. When the session ends, the held version becomes the
+note and the text that was on screen becomes the conflict copy, taking the
+note's queued rows with it. A session with nothing unassembled applies and
+reloads normally, so a note being read stays live. Keep-both is one
+resolution with two triggers: the gate for a queued row, a closing session
+for a held version.
+
 **A push is atomic per record, and preserves order within one.** The server
 groups a batch by record and rejects a group whole if any snapshot in it is
 invalid, storing the rest and naming what it refused
@@ -372,9 +390,13 @@ it closes quietly.
 - **Client-side conflict handling.** Decided, not built: fork detection at
   the outbox gate with keep-both for notes
   ([ADR-0027](adr/0027-fork-detection-and-resolution.md),
-  [ADR-0028](adr/0028-outbox-gate.md)). Until it lands, a concurrent edit
-  still silently loses one side, and a remote snapshot landing under an
-  open editor is still lost — the editor half is U001's rule to decide.
+  [ADR-0028](adr/0028-outbox-gate.md)), and the hold that keeps an arriving
+  version off a note somebody is typing into
+  ([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)). Until
+  they land, a concurrent edit still silently loses one side, and a snapshot
+  arriving under an open editor still loses whichever side the user's next
+  keystroke does not save. The gate is built first: keep-both is the
+  resolution both triggers call.
 - **Payload format versioning.** The envelope fields and the reader ladder
   of [ADR-0026](adr/0026-payload-format-versioning.md), and the API version
   handshake of [ADR-0029](adr/0029-api-version-negotiation.md).

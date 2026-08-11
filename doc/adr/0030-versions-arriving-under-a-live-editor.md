@@ -1,0 +1,211 @@
+# ADR-0030: A version arriving under a live editor is held, not applied
+
+- **Status:** Accepted, unbuilt
+- **Decided:** 2026-08-12
+- **Refines:** [ADR-0027](0027-fork-detection-and-resolution.md) (settles
+  what its §5 left open), [ADR-0016](0016-snapshot-cadence-and-retention.md)
+  (names the window deferred assembly opens)
+- **Depends on:** [ADR-0028](0028-outbox-gate.md),
+  [ADR-0011](0011-one-snapshot-per-note.md)
+- **Mirrors:** [ADR-0024](0024-unapplicable-records-are-quarantined.md), for
+  a different reason — see the cost below
+- **Detail:** [`doc/architecture.md`](../architecture.md),
+  [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
+
+[ADR-0027](0027-fork-detection-and-resolution.md) resolves a fork between
+two edits that have been *committed*. It named one case it did not settle:
+what an editor open on the note does while the other side arrives. This is
+that decision.
+
+## The defect this closes
+
+`EditorSession` holds an `EditorState` built by `open()`;
+`NoteService.applyRemote` writes the `notes` and `documents` rows underneath
+it. Which side survives is decided by whether the user happens to type
+again:
+
+- **They type.** The next transaction writes the in-memory document back
+  over the version that just arrived. The arriving edit is gone from this
+  device, and the local text later pushes as the record's newest version.
+- **They stop.** The note's pending snapshot assembles from the domain
+  tables, which now hold the arrived version, and the user's unsaved text is
+  gone.
+
+Both are silent, and neither is a choice anybody made.
+
+**The gate cannot reach this**, which is the part worth writing down.
+Assembly is deferred ([ADR-0016](0016-snapshot-cadence-and-retention.md)):
+`markDirty` writes a dirty-set row, and the payload is read from the domain
+tables at flush — five seconds of quiet, editor close, app background. Until
+that flush, the edit exists only in those tables and in the editor's memory.
+[ADR-0028](0028-outbox-gate.md)'s gate inspects *queued rows*, so its
+guarantee begins at the flush; the window before it is nobody's, and it is
+exactly where an open editor lives.
+
+## What is decided
+
+**1. A record with a live writer is not settled on this device.** A session
+is a continuous writer: everything it types goes into the same two rows an
+apply would overwrite. So applying underneath it is undone by the next
+keystroke, and reloading the editor over a live cursor is the interruption
+[ADR-0027](0027-fork-detection-and-resolution.md) §5 forbids. That leaves
+one shape — the arriving version waits for the writer to stop — and it is
+the reason "apply and let it settle" is not among the options.
+
+**2. The rule has three branches**, by what the note owes, not by what the
+screen is doing:
+
+- **No session.** The note's pending snapshot is **flushed before the
+  version is applied**. That turns an edit which existed only in the domain
+  tables into a queued row, which is a thing the gate can see and resolve.
+  This branch is not about editors at all — a note pinned two seconds before
+  a pull is the same defect — and it is stated here because it is the same
+  window.
+- **A session with nothing unassembled.** Applied as usual, and the session
+  reloads the note and its document. A note you are reading stays live, as
+  it does in Keep. Nothing is lost: what the editor holds is what was
+  already committed.
+- **A session with an unassembled edit.** **Held**: not applied, kept until
+  the session ends.
+
+"Unassembled edit" means the note has a row in the dirty set
+(`scheduled_snapshots`) — the fact the queue already keeps, not a second
+notion of dirtiness beside it. Two notions would eventually disagree, and
+the disagreement would be a lost edit.
+
+**3. The hold is durable, and it holds the payload.** The pull cursor
+advances as each page is applied, so a hold that lives only in memory is a
+permanent loss the moment the process dies — the version would never be
+offered again.
+
+It stores the payload rather than a "re-fetch this record" marker, which is
+what [ADR-0027](0027-fork-detection-and-resolution.md) §5 suggested in
+passing. `records:fetch` ([ADR-0018](0018-records-on-the-wire.md)) returns a
+record's *newest* version, and by the time the session ends this device has
+pushed its own text; the fetch would hand back the local branch, and the
+held version would be unreachable exactly where it was needed. Storing it
+also works offline, which is a normal state here and not an error.
+
+**One row per record, superseded by the next version of the same note.**
+[ADR-0024](0024-unapplicable-records-are-quarantined.md) §4 keeps the whole
+chain because a merged kind's intermediate version can carry entries the
+newest does not. A note is a whole snapshot
+([ADR-0011](0011-one-snapshot-per-note.md)), so the newest held version says
+everything the ones before it said.
+
+**4. The hold clears when the session ends, and the divergence resolves
+exactly once.** The held version becomes the note; the text that was on
+screen becomes the conflict copy —
+[ADR-0027](0027-fork-detection-and-resolution.md) §4's keep-both,
+unchanged, reached from a second trigger. Nothing is
+interrupted, because by then there is no cursor to interrupt.
+
+**The note's queued rows go with the copy.** Rows frozen during the session
+hold the local branch, and pushing them would overwrite the version just
+applied. They are the copy's versions, not the note's. A note payload
+carries no record id — the id is a column on the outbox row — so this is a
+change of address, not a rewrite of content.
+
+**5. An open editor is the one fork a device can see without causal
+metadata.** The session opened on version X, version Y arrived, and the text
+on screen descends from X: a fork by construction, with no `parentChangeId`
+and no head tracking involved. This does not replace the gate — a fork
+between two committed edits is still invisible without parents — but it is
+why this rule can be stated, and tested, in its own terms.
+
+**6. Keep-both is one resolution with two triggers.**
+[ADR-0027](0027-fork-detection-and-resolution.md) §3 puts resolution in the
+domain that owns the kind; this makes that concrete. The notes domain owns
+keep-both; the outbox gate calls it for a forked queued row, and a closing
+session calls it for a held version. Two implementations would be two
+answers to "which side is the note".
+
+## What the user sees
+
+- **Reading a note another device edits:** it updates in place, like Keep,
+  with no notice. Nothing of theirs was at stake.
+- **Typing while another device edits:** nothing at all until they close the
+  note; then a notice that a copy was kept. Never a modal, never text
+  vanishing under the cursor.
+- **While the editor is open**, the note is this device's own text — which
+  is what the editor and the notes list were already showing. It is stale
+  against the account, and honest about being what the user is typing.
+
+## Considered and rejected
+
+**Apply and reload, always.** One rule and almost no code, and it deletes a
+sentence out from under a cursor mid-word.
+[ADR-0027](0027-fork-detection-and-resolution.md) §5 already forbids it.
+
+**Apply always; let the session's own flushes fork at the gate.** The
+cheapest complete-looking option: flush before applying, apply, and let each
+subsequent commit be caught by the gate. Rejected because the session keeps
+writing: the device never converges to the arrived version while the editor
+is open, and the record only settles once the screen closes anyway — having
+diverged from its own push in the meantime. Its one good idea is kept as
+branch 1 of decision 2, where there is no writer to fight.
+
+**Hold while the editor is open, regardless of unassembled edits.** One rule
+instead of two branches, and no reload path to build. Rejected on product
+grounds: a note open and idle would sit there stale with no hint, and every
+other device would disagree with it. Keep updates a note you are looking at,
+and being worse than Keep at reading in order to be simpler at writing is
+the wrong trade.
+
+**Hold a re-fetch marker rather than the payload.** See decision 3: it
+returns the wrong version, and only when online.
+
+**Re-point the session at the copy**, so the divergence could resolve
+immediately instead of waiting for the close. Rejected: the record id under
+a live cursor would change mid-edit, and every screen and controller holding
+that id would have to follow. The wait costs nothing — the note is on one
+device, unsent, and the account is not waiting for it.
+
+**Keep the local text as the note and make the arriving version the copy.**
+It would spare the change of address in decision 4.
+[ADR-0027](0027-fork-detection-and-resolution.md) §4 rejected it already and
+the reason holds here: every other device already shows the arriving
+version, so this flips their note to this device's text and re-parents a
+fork nobody else was part of.
+
+## Cost accepted
+
+- **A note with an unsaved edit under an open editor is knowingly stale on
+  that device.** Bounded by the session: nobody else is affected, and the
+  moment the screen closes the account's version lands.
+- **A second inbound hold, beside
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md)'s quarantine, with
+  opposite rules.** That one holds what *cannot* be applied and freezes the
+  outbox with it, because this device's queued row provably excludes content
+  it could not read. This one holds what must not be applied *yet* and
+  deliberately lets the outbox run, because the session's own commit is what
+  becomes the copy. Whether the two share a table is an implementation
+  question. Sharing their rules is a bug.
+- **One more place note plaintext sits at rest.** No new exposure —
+  `record_snapshots` already holds assembled payloads — and encrypting the
+  local database covers both or neither.
+- **Conflict copies acquire two triggers**, so keep-both has to exist as a
+  method of the notes domain before either trigger can be built.
+
+## Build order
+
+Recorded because it changed the plan. The milestone builds
+[ADR-0027](0027-fork-detection-and-resolution.md) and
+[ADR-0028](0028-outbox-gate.md) — parents, head tracking, the gate, and
+keep-both — *before* this rule's mechanics. The other order offers only two
+outcomes: write keep-both twice, or ship an interim where a closing session
+applies the held version locally while pushing the local one, which is a
+device disagreeing with its own push — precisely the defect ADR-0027 exists
+to remove.
+
+## To change
+
+Client-only: no wire field, no server behaviour, no cursor semantics.
+Reverting to apply-always means accepting that an edit still in the domain
+tables is destroyed by an arriving version — invisible to the gate, because
+it was never assembled — and that which side survives is settled by whether
+the user happens to press another key.
+
+## Revisions
+
+None yet.
