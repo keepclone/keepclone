@@ -54,7 +54,7 @@ class TestHarness {
       debounce: const Duration(milliseconds: 20),
     );
     final services = TestServices(database, snapshotQueue);
-    final syncRepository = SyncRepository(database, deviceId: 'test-device');
+    final syncRepository = SyncRepository(database);
     // Suspended, and deliberately: with no session it assembles no stack
     // and starts no timer, which is all a presentation test needs from it.
     // Anything asserting about syncing belongs in test/sync/, against the

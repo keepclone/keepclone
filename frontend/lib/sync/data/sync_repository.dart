@@ -12,10 +12,9 @@ import '../../database/app_database.dart';
 /// (`doc/adr/0023-records-route-to-their-domain.md`); nothing here reaches
 /// into a domain, and no feature reaches in here.
 class SyncRepository {
-  SyncRepository(this._db, {required this.deviceId});
+  SyncRepository(this._db);
 
   final AppDatabase _db;
-  final String deviceId;
 
   /// Everything the outbox still holds, oldest first.
   ///

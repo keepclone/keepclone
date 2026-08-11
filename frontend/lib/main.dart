@@ -45,7 +45,6 @@ Future<void> main() async {
   runApp(
     App(
       database: database,
-      deviceId: deviceId,
       cryptoSuite: cryptoSuite,
       snapshotQueue: snapshotQueue,
       authService: authService,

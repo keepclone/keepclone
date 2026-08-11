@@ -111,7 +111,7 @@ class _Fixture {
     snapshotQueue = SnapshotQueue(database, debounce: const Duration(hours: 1));
     final services = TestServices(database, snapshotQueue);
     notes = services.notes;
-    syncRepository = SyncRepository(database, deviceId: 'test-device');
+    syncRepository = SyncRepository(database);
     module = SyncModule(
       session: sessions,
       keyring: () => loadKeyring ? testKeyring() : null,

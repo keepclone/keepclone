@@ -201,7 +201,7 @@ void main() {
     transactor = services.transactor;
     settingsService = services.settings;
     labelService = services.labels;
-    syncRepository = SyncRepository(database, deviceId: 'test-device');
+    syncRepository = SyncRepository(database);
     server = _FakeServer();
     syncEngine = SyncEngine(
       syncRepository: syncRepository,

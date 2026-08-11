@@ -38,7 +38,6 @@ class App extends StatefulWidget {
   const App({
     super.key,
     required this.database,
-    required this.deviceId,
     required this.cryptoSuite,
     required this.snapshotQueue,
     required this.authService,
@@ -47,7 +46,6 @@ class App extends StatefulWidget {
   });
 
   final AppDatabase database;
-  final String deviceId;
   final CryptoSuite cryptoSuite;
 
   /// Built before the modules and outliving all of them, because what it
@@ -130,10 +128,7 @@ class _AppState extends State<App> {
       session: widget.authService.session,
       keyring: () => widget.authService.keyring,
       cryptoSuite: widget.cryptoSuite,
-      syncRepository: SyncRepository(
-        widget.database,
-        deviceId: widget.deviceId,
-      ),
+      syncRepository: SyncRepository(widget.database),
       recordGateway: recordGateway,
       beforeFirstPull: AccountBootstrap(recordGateway),
       transactor: transactor,

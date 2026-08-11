@@ -146,7 +146,6 @@ void main() {
     await tester.pumpWidget(
       App(
         database: database,
-        deviceId: 'device-1',
         cryptoSuite: Aead1CryptoSuite(),
         snapshotQueue: snapshotQueue,
         authService: authService,

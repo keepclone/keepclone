@@ -104,7 +104,7 @@ class _Device {
   late final SettingsService settings = services.settings;
   late final NoteService notes = services.notes;
   late final LabelService labels = services.labels;
-  late final SyncRepository sync = SyncRepository(database, deviceId: deviceId);
+  late final SyncRepository sync = SyncRepository(database);
 
   late final AuthService auth = AuthService(
     sessionStore: _sessionStore,
