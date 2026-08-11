@@ -19,10 +19,14 @@ class Notes extends Table {
   /// note is also the unit of sync.
   TextColumn get rank => text().nullable()();
 
-  /// In the trash, awaiting the retention period. Kept locally so the note
-  /// can be restored with its history intact; only after the period elapses
-  /// does a client ask the server to purge it.
-  BoolColumn get trashed => boolean().withDefault(const Constant(false))();
+  /// When the note went to the trash, or null while it is live.
+  ///
+  /// A stamp rather than a flag because the retention period is measured
+  /// from it. `updatedAt` cannot serve: it means *last edited*, so any later
+  /// write to a trashed row -- a label unlinked, or the rewrite a label
+  /// deleted for good forces -- would restart the period
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  DateTimeColumn get trashedAt => dateTime().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};

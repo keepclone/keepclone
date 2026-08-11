@@ -492,3 +492,24 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
 
   **Device names are now bootstrapped too.** They answer `afterEntryPoint`
   like the label set, which the old hard-coded pair omitted.
+
+- **2026-08-11** — The note payload's trash field changed shape.
+
+  `trashed: true` became `trashed_at`, an ISO-8601 stamp present only while
+  the note is in the trash, because the retention period has to be measured
+  from when it was trashed rather than from its last edit
+  ([ADR-0013](0013-deletion-via-tombstone-and-purge.md), which carries the
+  reasoning and the rule that **an absent `trashed_at` is a live note**).
+
+  Recorded here because this decision owns what crosses the wire, and
+  because of what the change is *not*: no envelope field moved, no kind was
+  added, and nothing about record ids or the log changed. It is one field
+  inside one kind's payload — the kind of change that
+  [ADR-0026](0026-payload-format-versioning.md) will make a versioned event
+  once the envelope it specifies is built and there is data written before
+  it. Until then a payload shape can still change outright, and this is the
+  last comfortable moment to do it.
+
+  Note that the labels record's `trashed(name)` state is a different thing
+  that shares a word: it is an entry state inside a merged set, not a note's,
+  and it is untouched.

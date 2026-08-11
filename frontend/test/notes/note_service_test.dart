@@ -100,8 +100,43 @@ void main() {
       (await service.watchTrash().first).map((n) => n.id),
     ).deepEquals([note.id]);
 
-    // Deletion converges through this flag, so it has to reach the wire.
-    check((await latestQueued()).trashed).equals(true);
+    // Deletion converges through this stamp, so it has to reach the wire.
+    check((await latestQueued()).trashedAt).isNotNull();
+  });
+
+  test('a later write to a trashed note leaves its stamp alone', () async {
+    // The stamp is what retention is measured from. A label unlinked from a
+    // trashed note, or the rewrite a label deleted for good forces, moves
+    // `updatedAt` -- and must not postpone the purge by seven more days.
+    final note = await service.createNote();
+    await service.trash(note.id);
+    await pumpEventQueue();
+    final trashedAt = (await latestQueued()).trashedAt;
+
+    await service.touch(note.id);
+    await pumpEventQueue();
+
+    check((await latestQueued()).trashedAt).equals(trashedAt);
+  });
+
+  test('trashing a note already in the trash keeps its stamp', () async {
+    // Re-stamping would postpone a purge that is already due, and there is
+    // no version to push for an edit that did not happen.
+    final note = await service.createNote();
+    await service.trash(note.id);
+    await pumpEventQueue();
+    final firstStamp = (await latestQueued()).trashedAt;
+    final queuedAfterTrashing = await database
+        .select(database.recordSnapshots)
+        .get();
+
+    await service.trash(note.id);
+    await pumpEventQueue();
+
+    check((await latestQueued()).trashedAt).equals(firstStamp);
+    check(
+      await database.select(database.recordSnapshots).get(),
+    ).length.equals(queuedAfterTrashing.length);
   });
 
   test('restoring brings a note back', () async {
@@ -109,6 +144,10 @@ void main() {
     await service.trash(note.id);
     await service.restore(note.id);
     await pumpEventQueue();
+
+    // A sibling reads the cleared stamp as a live note, so the restore has
+    // to reach the wire as an absent field rather than as nothing at all.
+    check((await latestQueued()).trashedAt).isNull();
 
     check(
       (await service.watchNotes(archived: false).first).map((n) => n.id),

@@ -32,7 +32,7 @@ That is the entire protocol. Everything below is a consequence.
 ### One note, one snapshot
 
 A note syncs as a single snapshot carrying both its metadata (title,
-pinned, archived, labels, rank, trashed) and its document content
+pinned, archived, labels, rank, `trashed_at`) and its document content
 ([ADR-0011](adr/0011-one-snapshot-per-note.md)).
 
 The client still separates Note from Document as a UI and state boundary —
@@ -275,10 +275,21 @@ must seal and therefore needs one.
 Two stages, easy to confuse
 ([ADR-0013](adr/0013-deletion-via-tombstone-and-purge.md)):
 
-**Trashing** is an ordinary snapshot with `trashed` inside the payload. The
-server learns nothing special, every device picks it up through normal sync,
-and restoring during the trash window (7 days, a client-side constant until
-there is a settings screen to change it) keeps the note's full history.
+**Trashing** is an ordinary snapshot with `trashed_at` inside the payload —
+*when* the note was trashed, not merely that it was. The server learns
+nothing special, every device picks it up through normal sync, and restoring
+during the trash window (7 days, a client-side constant until there is a
+settings screen to change it) clears the stamp and keeps the note's full
+history.
+
+The window runs from that stamp, and this is a place to be careful: every
+device runs its own timer, so the clock has to be a property of the note that
+they all read out of the same snapshot. `updated_at` looks like it would do
+and does not — it means *last edited*, so unlinking a label from a trashed
+note, or the rewrite that deleting a label for good forces, would quietly
+grant it another seven days. **A payload with no `trashed_at` is a live
+note**; absence is the only way a live note is expressed, so nothing else is
+read into it.
 
 **Purging** happens when a client observes the window has elapsed.
 `DELETE /sync/records/{recordId}` drops every row and writes a tombstone —
@@ -371,7 +382,7 @@ it closes quietly.
   client must do when it re-logs-in holding stale edits; that half is not
   built.
 - **Trash, ordering, history and search in the UI.** The model carries
-  `trashed` and `rank` and the sync layer honours them, but no screen
+  `trashedAt` and `rank` and the sync layer honours them, but no screen
   surfaces a trash view, drag-to-reorder, version history or search. Search
   in particular needs a local index, since the server never sees plaintext.
 - **The blind storage-metrics endpoint** the history UI and cleanup job need.
@@ -420,6 +431,12 @@ architecture docs.
   higher sequence first would advance its cursor past a change it never
   received. The advisory lock plus a counter column is the fix; both halves
   matter.
+- **A nearby timestamp is not the timestamp.** Trash retention was measured
+  from `updated_at` because trashing happened to stamp it, so the two agreed
+  on the day the code was written and nothing held them together afterwards:
+  any later write to a trashed note silently restarted its seven days. Where
+  a deadline is derived from a time, the record has to carry *that* time —
+  `trashed_at` — rather than one that usually resembles it.
 - **An unpredictable id is not an anonymous one.** The derived settings id
   was rendered as bare hex while every other record id was a v4 UUID, so a
   host with a dump could pick it out of any account with `where record_id

@@ -125,15 +125,21 @@ class SyncRepository {
 
   /// Notes trashed longer ago than [retention], which a client may now ask
   /// the server to purge.
+  ///
+  /// Measured from `trashedAt`, which every device reads out of the same
+  /// snapshot, so siblings reach the same conclusion without comparing
+  /// clocks. `updatedAt` cannot serve: it means *last edited*, so a later
+  /// write to a trashed row would postpone the purge, and a snapshot whose
+  /// last edit predates its trashing would bring it forward
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// A live note has no stamp, and null never compares less than the cutoff,
+  /// so nothing outside the trash is selected.
   Future<List<String>> notesPastTrashRetention(Duration retention) async {
     final cutoff = DateTime.now().subtract(retention);
-    final rows =
-        await (_db.select(_db.notes)..where(
-              (t) =>
-                  t.trashed.equals(true) &
-                  t.updatedAt.isSmallerThanValue(cutoff),
-            ))
-            .get();
+    final rows = await (_db.select(
+      _db.notes,
+    )..where((t) => t.trashedAt.isSmallerThanValue(cutoff))).get();
     return rows.map((row) => row.id).toList(growable: false);
   }
 

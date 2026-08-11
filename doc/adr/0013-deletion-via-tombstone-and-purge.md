@@ -1,15 +1,16 @@
 # ADR-0013: Deletion converges through trashed state; purge is a separate act
 
 - **Status:** Accepted
-- **Decided:** 2026-08-01 (revised 2026-08-07)
+- **Decided:** 2026-08-01 (revised 2026-08-11)
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 
 Deleting a note has two stages that are easy to confuse:
 
-1. **Trashing** is an ordinary snapshot. `trashed` lives inside the
-   encrypted payload; the server learns nothing special. Every device picks
-   it up through normal sync, and restoring during the trash window is a
-   local flag flip that keeps the note's full history.
+1. **Trashing** is an ordinary snapshot. `trashed_at` — *when* the note was
+   trashed, not merely that it was — lives inside the encrypted payload; the
+   server learns nothing special. Every device picks it up through normal
+   sync, and restoring during the trash window clears the stamp and keeps
+   the note's full history.
 2. **Purging** happens when a client observes the trash period has elapsed.
    `DELETE /sync/records/{recordId}` drops every row for that note and writes a
    tombstone — one row, `deleted = true`, no content — in one transaction.
@@ -21,6 +22,18 @@ note is due to be purged — and it is Keep's 7 days. Today that is a constant,
 the `Duration(days: 7)` `SyncEngine` takes as a constructor argument. It is
 shaped to become a user-visible setting carried in the settings record, but
 it is not one until a settings screen exists to change it.
+
+It runs **from `trashed_at`**, which is why the payload carries a stamp
+rather than a flag. The clock has to be a property of the note that every
+device reads out of the same snapshot: each one runs its own timer, and they
+must reach the same conclusion without comparing clocks or asking the server.
+`updated_at` cannot serve, because it answers a different question — *last
+edited* — and the two only coincide by accident. Any later write to a
+trashed note moves it: a label unlinked, or the rewrite this ADR's sibling
+[ADR-0018](0018-records-on-the-wire.md) requires when a label is deleted for
+good, would silently grant every trashed note carrying it another seven days.
+In the other direction, a snapshot whose last edit predates its trashing
+would come due before anyone had a chance to see it in a trash view.
 
 ## Why convergence must not depend on the purge
 
@@ -108,3 +121,27 @@ cost of a permanent trail. That trade was rejected.
   one for a device that enrolled and never pulled, dropping one whose device
   is gone. The promise is unchanged; what changed is that keeping it no longer
   requires anything to be announced.
+
+- **2026-08-11** — The trash state became a stamp, and the retention clock
+  moved onto it.
+
+  `trashed` was a boolean, and retention was measured from `updated_at`
+  because that was the only time a trashed note carried. The reasoning above
+  now says why that was wrong; what this entry records is that the payload
+  field is **`trashed_at`**, a nullable timestamp, and that the boolean is
+  gone rather than kept beside it — two fields for one state would let them
+  disagree, and "trashed, with no stamp" is exactly the state with no honest
+  retention answer.
+
+  **A payload without `trashed_at` is a live note.** That is the whole
+  reading, and it is the only coherent one: absence is how a live note is
+  expressed on the wire, so there is nothing else to infer. It can be said
+  plainly because nothing has shipped —
+  [ADR-0026](0026-payload-format-versioning.md) records that there is no
+  legacy generation to grandfather — and it fails towards showing a note
+  rather than hiding or purging one. Recognising a payload too old to carry
+  a field is the envelope's job once that envelope exists, not this field's.
+
+  The stamp is written once, on the way in: trashing a note already in the
+  trash leaves it alone and pushes nothing, since re-stamping would postpone
+  a purge that is already due. Restoring clears it.

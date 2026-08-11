@@ -92,13 +92,18 @@ class NoteService {
   ///
   /// This is an ordinary edit, not a deletion: it syncs as a snapshot like
   /// any other, so every device learns about it through normal sync and runs
-  /// its own retention timer. Only once that elapses does a client ask the
-  /// server to purge the note
+  /// its own retention timer from the stamp the snapshot carries. Only once
+  /// that elapses does a client ask the server to purge the note
   /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
-  Future<void> trash(String noteId) => _write(noteId, trashed: true);
+  ///
+  /// A note already in the trash keeps the stamp it has, and queues nothing:
+  /// re-trashing would postpone a purge that is already due.
+  Future<void> trash(String noteId) =>
+      _writeThenQueue(noteId, () => _notes.trash(noteId));
 
   /// Restores a trashed note, with its history intact.
-  Future<void> restore(String noteId) => _write(noteId, trashed: false);
+  Future<void> restore(String noteId) =>
+      _writeThenQueue(noteId, () => _notes.restore(noteId));
 
   /// Attaches a label to a note by id.
   ///
@@ -184,26 +189,33 @@ class NoteService {
   Future<void> flushPending(String noteId) =>
       _gateway.flush(RecordKind.note, subject: noteId);
 
-  /// Applies one field change, stamps `updatedAt`, and queues the note when a
-  /// row actually changed.
-  ///
-  /// Every mutation goes through here so that "write the row, then queue" is
-  /// one step rather than a pairing each caller has to remember.
+  /// Applies the fields the caller named and stamps `updatedAt`.
   Future<void> _write(
     String noteId, {
     String? title,
     bool? pinned,
     bool? archived,
-    bool? trashed,
   }) {
-    return _transactor.run(() async {
-      final changed = await _notes.update(
+    return _writeThenQueue(
+      noteId,
+      () => _notes.update(
         noteId,
         title: title,
         pinned: pinned,
         archived: archived,
-        trashed: trashed,
-      );
+      ),
+    );
+  }
+
+  /// Runs one row write and queues the note when it reports a change.
+  ///
+  /// Every mutation goes through here so that "write the row, then queue" is
+  /// one step rather than a pairing each caller has to remember. A write that
+  /// changed nothing queues nothing: there is no version to push for an edit
+  /// that did not happen.
+  Future<void> _writeThenQueue(String noteId, Future<bool> Function() write) {
+    return _transactor.run(() async {
+      final changed = await write();
       if (changed) await _gateway.markDirty(RecordKind.note, subject: noteId);
     });
   }

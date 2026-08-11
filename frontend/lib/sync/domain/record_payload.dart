@@ -43,3 +43,12 @@ DateTime parseRecordTime(Object? value) {
   }
   return DateTime.parse(value).toLocal();
 }
+
+/// Reads a timestamp a payload may legitimately omit.
+///
+/// Absent means the writer had nothing to say -- a note that is not in the
+/// trash carries no trash stamp -- so it reads as null. A value that is
+/// present but not a timestamp still throws: an omission is a fact, a
+/// malformed field is a broken record.
+DateTime? parseOptionalRecordTime(Object? value) =>
+    value == null ? null : parseRecordTime(value);

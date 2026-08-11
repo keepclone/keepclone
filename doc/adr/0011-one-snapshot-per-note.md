@@ -6,8 +6,8 @@
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 
 A note syncs as **one snapshot** carrying both its metadata (title, pinned,
-archived, labels, rank, trashed) and its document content. The server stores
-one kind of row and knows of no domains.
+archived, labels, rank, `trashed_at`) and its document content. The server
+stores one kind of row and knows of no domains.
 
 The client keeps the Note/Document split as a UI and state boundary — the
 notes list reads note state without touching document blobs, and

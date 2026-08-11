@@ -25,7 +25,7 @@ class NoteSnapshot {
     required this.updatedAt,
     required this.document,
     this.rank,
-    this.trashed = false,
+    this.trashedAt,
   });
 
   final String title;
@@ -49,25 +49,36 @@ class NoteSnapshot {
   /// Lexicographic manual-order key; null until the note is first reordered.
   final String? rank;
 
-  /// Whether the note sits in the trash.
+  /// When the note went to the trash, or null while it is live.
   ///
-  /// Deletion converges through this flag, not through the server: siblings
+  /// Deletion converges through this stamp, not through the server: siblings
   /// learn a note is trashed by ordinary sync and run their own retention
-  /// timer. The server-side purge that follows is only garbage collection.
-  final bool trashed;
+  /// timer from the moment it was trashed rather than from whenever they
+  /// heard about it. The server-side purge that follows is only garbage
+  /// collection.
+  ///
+  /// **A payload without it is a live note.** That is the whole reading:
+  /// absence is how a live note is expressed, and nothing else is inferred
+  /// from it. Recognising a payload too old to carry a field is the
+  /// envelope's job, not this field's
+  /// (`doc/adr/0026-payload-format-versioning.md`).
+  final DateTime? trashedAt;
 
-  Map<String, Object?> toJson() => {
-    'kind': RecordKind.note.wireName,
-    'title': title,
-    'pinned': pinned,
-    'archived': archived,
-    'label_ids': labelIds,
-    'created_at': createdAt.toUtc().toIso8601String(),
-    'updated_at': updatedAt.toUtc().toIso8601String(),
-    if (rank != null) 'rank': rank,
-    if (trashed) 'trashed': true,
-    if (document != null) 'document': document,
-  };
+  Map<String, Object?> toJson() {
+    final trashedStamp = trashedAt?.toUtc().toIso8601String();
+    return {
+      'kind': RecordKind.note.wireName,
+      'title': title,
+      'pinned': pinned,
+      'archived': archived,
+      'label_ids': labelIds,
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+      if (rank != null) 'rank': rank,
+      if (trashedStamp != null) 'trashed_at': trashedStamp,
+      if (document != null) 'document': document,
+    };
+  }
 
   String encode() => jsonEncode(toJson());
 
@@ -86,7 +97,7 @@ class NoteSnapshot {
       createdAt: parseRecordTime(json['created_at']),
       updatedAt: parseRecordTime(json['updated_at']),
       rank: json['rank'] as String?,
-      trashed: json['trashed'] as bool? ?? false,
+      trashedAt: parseOptionalRecordTime(json['trashed_at']),
       document: (json['document'] as Map?)?.cast<String, Object?>(),
     );
   }

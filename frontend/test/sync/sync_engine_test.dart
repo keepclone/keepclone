@@ -165,7 +165,7 @@ class _FakeServer implements SyncTransport {
   }
 }
 
-NoteSnapshot snapshotOf(String title, {bool trashed = false}) {
+NoteSnapshot snapshotOf(String title, {DateTime? trashedAt}) {
   final now = DateTime.now();
   return NoteSnapshot(
     title: title,
@@ -174,7 +174,7 @@ NoteSnapshot snapshotOf(String title, {bool trashed = false}) {
     labelIds: const [],
     createdAt: now,
     updatedAt: now,
-    trashed: trashed,
+    trashedAt: trashedAt,
     document: {'text': title},
   );
 }
@@ -383,7 +383,7 @@ void main() {
         .insert(
           NotesCompanion.insert(
             id: 'note-1',
-            trashed: const Value(true),
+            trashedAt: Value(longAgo),
             createdAt: longAgo,
             updatedAt: longAgo,
           ),
@@ -401,9 +401,74 @@ void main() {
         .insert(
           NotesCompanion.insert(
             id: 'note-1',
-            trashed: const Value(true),
+            trashedAt: Value(DateTime.now()),
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
+          ),
+        );
+
+    await syncEngine.flush();
+
+    check(server.purged).isEmpty();
+    check(await localNote('note-1')).isNotNull();
+  });
+
+  test('retention runs from the trashing, not from the last edit', () async {
+    // A note trashed long ago and written to since -- a label unlinked, or
+    // the rewrite a label deleted for good forces -- is still due. Measured
+    // from `updatedAt` it would get seven more days for a change nobody made
+    // to it.
+    final longAgo = DateTime.now().subtract(const Duration(days: 30));
+    await database
+        .into(database.notes)
+        .insert(
+          NotesCompanion.insert(
+            id: 'note-1',
+            trashedAt: Value(longAgo),
+            createdAt: longAgo,
+            updatedAt: DateTime.now(),
+          ),
+        );
+
+    await syncEngine.flush();
+
+    check(server.purged).deepEquals(['note-1']);
+  });
+
+  test('a note trashed just now survives an old last edit', () async {
+    // The other direction: a snapshot carries its writer's `updatedAt`, so a
+    // note untouched for a month and trashed today would otherwise be purged
+    // on the first sync that saw it -- without ever appearing in a trash view.
+    final longAgo = DateTime.now().subtract(const Duration(days: 30));
+    await database
+        .into(database.notes)
+        .insert(
+          NotesCompanion.insert(
+            id: 'note-1',
+            trashedAt: Value(DateTime.now()),
+            createdAt: longAgo,
+            updatedAt: longAgo,
+          ),
+        );
+
+    await syncEngine.flush();
+
+    check(server.purged).isEmpty();
+    check(await localNote('note-1')).isNotNull();
+  });
+
+  test('a live note is never past its retention', () async {
+    // No stamp is how a live note is expressed, and a null never compares
+    // less than the cutoff -- but the note this protects is one nobody
+    // touched for a month, so it is worth pinning.
+    final longAgo = DateTime.now().subtract(const Duration(days: 30));
+    await database
+        .into(database.notes)
+        .insert(
+          NotesCompanion.insert(
+            id: 'note-1',
+            createdAt: longAgo,
+            updatedAt: longAgo,
           ),
         );
 
@@ -422,7 +487,7 @@ void main() {
           .insert(
             NotesCompanion.insert(
               id: 'note-1',
-              trashed: const Value(true),
+              trashedAt: Value(longAgo),
               createdAt: longAgo,
               updatedAt: longAgo,
             ),

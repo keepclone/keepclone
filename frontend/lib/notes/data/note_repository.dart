@@ -27,7 +27,7 @@ class NoteRepository {
   }) {
     return _withLabels(
       _db.select(_db.notes)
-        ..where((t) => t.archived.equals(archived) & t.trashed.equals(false))
+        ..where((t) => t.archived.equals(archived) & t.trashedAt.isNull())
         ..orderBy([
           // Pinned first always: pinning exists to override the ordering.
           (t) => OrderingTerm.desc(t.pinned),
@@ -43,7 +43,7 @@ class NoteRepository {
   Stream<List<Note>> watchTrash() {
     return _withLabels(
       _db.select(_db.notes)
-        ..where((t) => t.trashed.equals(true))
+        ..where((t) => t.trashedAt.isNotNull())
         ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]),
     ).watch().map(_groupByNote);
   }
@@ -88,7 +88,7 @@ class NoteRepository {
       createdAt: note.createdAt,
       updatedAt: note.updatedAt,
       rank: note.rank,
-      trashed: note.trashed,
+      trashedAt: note.trashedAt,
       document: document,
     );
   }
@@ -112,12 +112,15 @@ class NoteRepository {
   ///
   /// A field left null is left alone, so `update(noteId)` naming nothing is
   /// the stamp for a change that happened in another table.
+  ///
+  /// Trash state is deliberately not among them: it is a transition rather
+  /// than a value, and one nullable parameter cannot say both "leave it
+  /// alone" and "clear it". [trash] and [restore] own it.
   Future<bool> update(
     String noteId, {
     String? title,
     bool? pinned,
     bool? archived,
-    bool? trashed,
   }) async {
     final updated =
         await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
@@ -125,11 +128,45 @@ class NoteRepository {
             title: Value.absentIfNull(title),
             pinned: Value.absentIfNull(pinned),
             archived: Value.absentIfNull(archived),
-            trashed: Value.absentIfNull(trashed),
             updatedAt: Value(DateTime.now()),
           ),
         );
     return updated > 0;
+  }
+
+  /// Moves a note to the trash, stamping when, and says whether it moved.
+  ///
+  /// A note already in the trash is left with the stamp it has: the
+  /// retention period runs from the moment the note was trashed, so
+  /// re-stamping would postpone a purge that is already due. It reports no
+  /// change, which is also true -- nothing about the note is different.
+  Future<bool> trash(String noteId) async {
+    final now = DateTime.now();
+    final trashed =
+        await (_db.update(
+          _db.notes,
+        )..where((t) => t.id.equals(noteId) & t.trashedAt.isNull())).write(
+          NotesCompanion(trashedAt: Value(now), updatedAt: Value(now)),
+        );
+    return trashed > 0;
+  }
+
+  /// Takes a note back out of the trash, and says whether it came out.
+  ///
+  /// The note keeps everything else, including its history: restoring is a
+  /// cleared stamp and nothing more
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  Future<bool> restore(String noteId) async {
+    final restored =
+        await (_db.update(
+          _db.notes,
+        )..where((t) => t.id.equals(noteId) & t.trashedAt.isNotNull())).write(
+          NotesCompanion(
+            trashedAt: const Value(null),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+    return restored > 0;
   }
 
   /// Records that a note carries a label, and says whether that was news.
@@ -180,7 +217,7 @@ class NoteRepository {
             pinned: Value(snapshot.pinned),
             archived: Value(snapshot.archived),
             rank: Value(snapshot.rank),
-            trashed: Value(snapshot.trashed),
+            trashedAt: Value(snapshot.trashedAt),
             createdAt: snapshot.createdAt,
             updatedAt: snapshot.updatedAt,
           ),
