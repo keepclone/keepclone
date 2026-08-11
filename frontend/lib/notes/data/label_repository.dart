@@ -46,14 +46,19 @@ class LabelRepository {
   }
 
   /// Removes [labelIds] from every note carrying any of them, and returns the
-  /// notes that changed so the caller can queue exactly those.
+  /// notes those rows named.
   ///
   /// The affected notes are asked for rather than searched for: `note_labels`
   /// is indexed by label, so this costs what it changes instead of a pass
   /// over every note in the account.
   ///
-  /// Writing note rows from the labels repository is the last side door
-  /// around the note funnel; closing it is `T005`.
+  /// **No `notes` row is written here.** What a changed label means for the
+  /// note carrying it -- the `updatedAt` stamp, and whether the note is owed
+  /// to the account at all -- is the note domain's, and `NoteService.touch`
+  /// is where every other cross-table change goes through
+  /// (`doc/adr/0022-features-are-modules.md`). A returned id is therefore a
+  /// note to offer that funnel, not one already updated: `note_labels` has no
+  /// foreign key, so one of them may name a note that no longer exists.
   Future<Set<String>> stripFromNotes(Set<String> labelIds) async {
     final affected = await (_db.select(
       _db.noteLabels,
@@ -64,13 +69,7 @@ class LabelRepository {
       _db.noteLabels,
     )..where((t) => t.labelId.isIn(labelIds))).go();
 
-    final touched = affected.map((row) => row.noteId).toSet();
-    for (final noteId in touched) {
-      await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
-        NotesCompanion(updatedAt: Value(DateTime.now())),
-      );
-    }
-    return touched;
+    return affected.map((row) => row.noteId).toSet();
   }
 
   LabelIndex _indexOf(List<LabelRow> rows) =>

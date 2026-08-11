@@ -5,10 +5,21 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/notes/domain/labels_snapshot.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import '../support/test_services.dart';
+
+/// A note id that no `notes` row answers to. Shaped like every other record
+/// id, because the outbox rejects one that is not.
+const missingNote = '2c5f39cb-3fb2-4e4c-b406-dd3c8a0f2b12';
+
+const trashedNote = '3d6a4adc-4ac3-4f5d-8b57-ee4d9b1a3c04';
+
+/// A note id the outbox refuses, because it is shaped unlike every other
+/// record id (`B005`). Nothing normalises what reaches `note_labels`.
+const malformedNote = 'note-1';
 
 void main() {
   late AppDatabase database;
@@ -230,5 +241,90 @@ void main() {
 
     final pending = await database.select(database.recordSnapshots).get();
     check(pending.map((row) => row.recordId)).contains(note.id);
+  });
+
+  test('purging queues nothing for a note that is not there', () async {
+    // `note_labels` carries no foreign key, deliberately, so a row can name a
+    // note that no longer exists. Queueing it promises the account a record
+    // the assembler has nothing to build.
+    //
+    // Checked on the promise rather than on the outbox: a flush finds nothing
+    // to assemble for a missing note, writes no snapshot and tidies the
+    // promise away, so an outbox that has flushed looks the same either way.
+    // Hence the long debounce -- it holds the promise still to be read.
+    final debounced = SnapshotQueue(
+      database,
+      debounce: const Duration(days: 1),
+    );
+    addTearDown(debounced.dispose);
+    final service = TestServices(database, debounced).labels;
+
+    final id = (await service.create('work'))!;
+    await database
+        .into(database.noteLabels)
+        .insert(NoteLabelsCompanion.insert(noteId: missingNote, labelId: id));
+
+    await service.purge(id);
+
+    final promised = await database.select(database.scheduledSnapshots).get();
+    check(
+      promised.map((row) => row.recordId),
+    ).not((it) => it.contains(missingNote));
+  });
+
+  test('purging a label leaves a trashed note as due as it was', () async {
+    // Retention runs from `trashedAt`, never from `updatedAt` (`B004`). A
+    // label purge is an ordinary note edit, so it stamps `updatedAt` and
+    // leaves the trash stamp alone: a note already due stays due.
+    final id = (await labels.create('work'))!;
+    final longAgo = DateTime.now().subtract(const Duration(days: 8));
+    await notes.applyRemote(
+      trashedNote,
+      NoteSnapshot(
+        title: 'old',
+        pinned: false,
+        archived: false,
+        labelIds: [id],
+        createdAt: longAgo,
+        updatedAt: longAgo,
+        trashedAt: longAgo,
+        document: null,
+      ),
+    );
+
+    await labels.purge(id);
+
+    check(await notes.trashedPastRetention()).deepEquals([trashedNote]);
+  });
+
+  test('a purge that cannot finish leaves the label carried', () async {
+    // A purge that half-commits is the worst outcome available: the label
+    // reads as gone and every note still carries an id resolving only to a
+    // marker, with nothing left to strip it later.
+    //
+    // The failure is a real one rather than a fake: `note_labels` has no
+    // foreign key and nothing normalises what goes into it, so it can name a
+    // note whose id is not shaped like a record id -- which the outbox
+    // refuses (`B005`).
+    final note = await notes.createNote();
+    final id = (await labels.create('work'))!;
+    await notes.addLabel(noteId: note.id, labelId: id);
+    await database
+        .into(database.notes)
+        .insert(
+          NotesCompanion.insert(
+            id: malformedNote,
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+    await database
+        .into(database.noteLabels)
+        .insert(NoteLabelsCompanion.insert(noteId: malformedNote, labelId: id));
+
+    await check(labels.purge(id)).throws<ArgumentError>();
+
+    check((await labels.index()).resolve(id)).isA<ActiveLabel>();
+    check(await labelIdsOf(note.id)).deepEquals([id]);
   });
 }

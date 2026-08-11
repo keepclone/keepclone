@@ -37,12 +37,17 @@ class NotesModule implements Module {
          documents: DocumentRepository(database),
          gateway: recordGateway,
          transactor: transactor,
-       ),
-       labelService = LabelService(
-         repository: LabelRepository(database),
-         gateway: recordGateway,
-         transactor: transactor,
        ) {
+    // In the body rather than beside `noteService`: purging a label reaches
+    // notes through the note service, so one has to exist before the other.
+    // The dependency runs one way only -- nothing in the note domain holds a
+    // label service -- so there is no cycle to break.
+    labelService = LabelService(
+      repository: LabelRepository(database),
+      notes: noteService,
+      gateway: recordGateway,
+      transactor: transactor,
+    );
     final notes = NoteRecordHandler(notes: noteService);
     final labels = LabelsRecordHandler(settings: settingsService);
     recordGateway.register(notes);
@@ -60,7 +65,7 @@ class NotesModule implements Module {
   }
 
   final NoteService noteService;
-  final LabelService labelService;
+  late final LabelService labelService;
 
   /// What the two bindings undo.
   ///

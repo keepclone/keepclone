@@ -109,6 +109,21 @@ one without the other and there is nothing for a second service to own.
 `AuthService` predates the layer and is not one of the four: it owns the
 session and the keyring rather than a table.
 
+**One service holds another, once.** `LabelService` takes `NoteService`,
+because purging a label strips its id from every note carrying it and that
+is a note write. It calls `NoteService.touch`, the funnel's entry for a
+change that happened in another table — the same one `addLabel` and
+`removeLabel` use — inside the transaction the purge opens, so the marker,
+the `note_labels` deletions and every touch commit together and the note
+domain decides what a touched note owes the account. Open-coding that in the
+labels domain meant re-deciding it:
+the funnel queues only when a row actually changed, and `note_labels` has no
+foreign key, so a row can name a note that no longer exists — which the
+labels domain queued a record for, and there was nothing to assemble. The
+dependency runs one way — nothing in the note domain holds a `LabelService`
+— which is why `NotesModule` can build one before the other and no binding
+is needed.
+
 ## Two domains, one document editor — locally only
 
 Two things happen when you open a note, kept deliberately separate **in the
@@ -782,6 +797,16 @@ Worth knowing if you're setting this up fresh:
   minutes earlier and drift throws "Cannot use the database after the
   transaction completed". The queue captures the zone it was *built* in and
   creates its timers there.
+- **A transaction around each helper is not a transaction around the
+  operation.** `LabelService.purge` writes the `purged` marker and then
+  strips the id from every note carrying it. Each half opened one of its own
+  — enough for either alone, and it reads as covered — so the operation had
+  no boundary at all: a process ending between them left the label reading as
+  gone while every note still carried an id that resolved only to a marker,
+  and nothing came back to strip it. Transactions nest, so
+  the fix is one `Transactor.run` around the caller. The boundary belongs
+  where the invariant is, and an invariant spanning two writes is never
+  inside either one.
 - **A `pull` whose cursor does not advance is an infinite loop.** The loop
   ends on an empty page, so a server handing back rows beyond the cursor it
   returns spins forever. `SyncEngine` now breaks and warns instead; it was a

@@ -7,6 +7,7 @@ import '../data/label_repository.dart';
 import 'label_entry.dart';
 import 'label_index.dart';
 import 'labels_snapshot.dart';
+import 'note_service.dart';
 
 /// The single funnel for label-domain state.
 ///
@@ -19,19 +20,30 @@ import 'labels_snapshot.dart';
 ///   would otherwise resurrect it.
 /// - **Only a purge touches notes.** Renaming and trashing are one small
 ///   write here; stripping an id from every note is the price of a delete the
-///   user explicitly asked for.
+///   user explicitly asked for. Even then this class writes no note row: it
+///   hands each note to [NoteService], which is the funnel every other change
+///   to a note goes through.
 class LabelService {
   LabelService({
     required LabelRepository repository,
+    required NoteService notes,
     required RecordGateway gateway,
     required Transactor transactor,
     Uuid? uuid,
   }) : _repository = repository,
+       _notes = notes,
        _gateway = gateway,
        _transactor = transactor,
        _uuid = uuid ?? const Uuid();
 
   final LabelRepository _repository;
+
+  /// The note half of this feature, for the one operation that reaches it.
+  ///
+  /// One-way: nothing in the note domain holds a [LabelService], which is why
+  /// this can be a plain constructor argument rather than a binding.
+  final NoteService _notes;
+
   final RecordGateway _gateway;
   final Transactor _transactor;
   final Uuid _uuid;
@@ -109,6 +121,13 @@ class LabelService {
   /// The entry itself stays as a bare `purged` marker so that a note on a
   /// device which has not caught up still resolves. Aliases pointing at it
   /// are stripped from notes too, so nothing is left dangling.
+  ///
+  /// **The marker and the stripping commit together.** Each half opens a
+  /// transaction of its own, which is enough for either alone but not for a
+  /// purge: a process ending between them would leave the label reading as
+  /// gone while every note still carried an id resolving only to a marker,
+  /// and nothing would ever come back to strip it. The two nest inside this
+  /// one, so the purge either happens or does not.
   Future<void> purge(String id) async {
     final current = await index();
     final target = current.resolve(id);
@@ -119,8 +138,10 @@ class LabelService {
         if (current.resolve(entry.id)?.id == target.id) entry.id,
     };
 
-    await _write(PurgedLabel(id: target.id, updatedAt: DateTime.now()));
-    await _stripFromNotes(strippable);
+    await _transactor.run(() async {
+      await _write(PurgedLabel(id: target.id, updatedAt: DateTime.now()));
+      await _stripFromNotes(strippable);
+    });
   }
 
   /// Makes [loserId] an alias for [winnerId].
@@ -220,15 +241,20 @@ class LabelService {
     });
   }
 
-  /// Strips the ids from the notes carrying them and marks each note that
-  /// changed, in one transaction for the same reason [_write] is.
+  /// Strips the ids from the notes carrying them and offers each of those
+  /// notes to the note funnel, in one transaction for the same reason
+  /// [_write] is -- [NoteService.touch] opens its own, which nests inside
+  /// this one, so a purge is not N transactions.
   ///
-  /// The one place this feature's label half reaches into its note half.
-  /// Closing that is `T005`'s.
+  /// The one place this feature's label half reaches into its note half, and
+  /// it reaches through the note service rather than around it: what a touched
+  /// note owes the account is decided once, for every write, there. A note
+  /// that no longer exists is one of them -- `note_labels` has no foreign key
+  /// -- and the funnel queues nothing for a row it did not change.
   Future<void> _stripFromNotes(Set<String> labelIds) {
     return _transactor.run(() async {
       for (final noteId in await _repository.stripFromNotes(labelIds)) {
-        await _gateway.markDirty(RecordKind.note, subject: noteId);
+        await _notes.touch(noteId);
       }
     });
   }

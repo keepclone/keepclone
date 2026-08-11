@@ -55,6 +55,7 @@ class TestServices {
     );
     final labels = LabelService(
       repository: LabelRepository(database),
+      notes: notes,
       gateway: gateway,
       transactor: transactor,
     );
