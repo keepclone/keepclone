@@ -1,48 +1,21 @@
 import 'package:drift/drift.dart';
 
-import '../domain/devices_snapshot.dart';
-import '../domain/labels_snapshot.dart';
-import '../domain/note_snapshot.dart';
-import '../domain/record_kind.dart';
-import '../domain/record_payload.dart';
-import '../domain/settings_snapshot.dart';
 import '../domain/sync_transport.dart';
 import '../../core/database/key_value_table.dart';
 import '../../database/app_database.dart';
-import '../../auth/domain/device_name_service.dart';
-import '../../notes/domain/label_service.dart';
-import '../../notes/domain/note_service.dart';
-import '../../settings/domain/settings_service.dart';
 
-/// Read/write access to the outgoing queue, the pull cursor, and the local
-/// application of remote records -- everything the sync layer touches and
-/// nothing the UI does.
+/// The sync layer's own rows: the outbox, the pull cursor, the ledger of
+/// server-side versions owed a purge, and the local traces of a record the
+/// account has deleted.
 ///
-/// Kept separate from the feature services: those own the *write* side of
-/// the queue, this owns the drain side. It does not write domain state
-/// itself -- each kind is handed to the service that owns it, so a record
-/// lands through the same code the UI writes through. What every one of
-/// those `applyRemote` methods has in common is that none re-enters
-/// [SnapshotQueue]: a device that queued everything it received would push
-/// it straight back and never settle.
+/// Rows and queries only. Which feature owns a record, how one is applied and
+/// how its payload is built are `RecordGateway`'s
+/// (`doc/adr/0023-records-route-to-their-domain.md`); nothing here reaches
+/// into a domain, and no feature reaches in here.
 class SyncRepository {
-  SyncRepository(
-    this._db, {
-    required this.deviceId,
-    required NoteService noteService,
-    required LabelService labelService,
-    required SettingsService settingsService,
-    required DeviceNameService deviceNameService,
-  }) : _notes = noteService,
-       _labels = labelService,
-       _settings = settingsService,
-       _deviceNames = deviceNameService;
+  SyncRepository(this._db, {required this.deviceId});
 
   final AppDatabase _db;
-  final NoteService _notes;
-  final LabelService _labels;
-  final SettingsService _settings;
-  final DeviceNameService _deviceNames;
   final String deviceId;
 
   /// Everything the outbox still holds, oldest first.
@@ -102,90 +75,6 @@ class SyncRepository {
         .insertOnConflictUpdate(
           KeyValueEntriesCompanion.insert(key: syncCursorKey, value: value),
         );
-  }
-
-  /// Applies one record another device pushed.
-  ///
-  /// The kind comes out of the payload, because nothing on the row says what
-  /// it is (`doc/adr/0018-records-on-the-wire.md`). Notes and settings are
-  /// blind last-write-wins overwrites -- records arrive in sequence order, so
-  /// the newest is simply the last one written. The label set and device names
-  /// are the exceptions and merge, because two devices editing either while
-  /// offline would otherwise clobber each other.
-  ///
-  /// Throws [FormatException] for a payload this build cannot read, which the
-  /// caller skips rather than retries.
-  Future<void> applyRemote(RemoteSnapshot remote) async {
-    if (remote.deleted) {
-      await _forget(remote.recordId);
-      return;
-    }
-
-    final contentJson = remote.contentJson;
-    if (contentJson == null) return;
-    final payload = RecordPayload.decode(contentJson);
-
-    switch (payload.kind) {
-      case RecordKind.note:
-        await _notes.applyRemote(
-          remote.recordId,
-          NoteSnapshot.fromJson(payload.json),
-        );
-      case RecordKind.labels:
-        await _applyLabels(remote, LabelsSnapshot.fromJson(payload.json));
-      case RecordKind.settings:
-        await _applySettings(SettingsSnapshot.fromJson(payload.json));
-      case RecordKind.devices:
-        await _applyDevices(remote, DevicesSnapshot.fromJson(payload.json));
-    }
-
-    if (payload.kind.keepsOnlyNewestVersion) {
-      await trackServerVersion(remote.recordId, remote.seq);
-    }
-  }
-
-  /// Applies the labels record, and adopts its id when this device does not
-  /// have one yet.
-  ///
-  /// Without the adoption a device that sees the label set before the
-  /// settings record explaining it would mint a second id for a set that
-  /// already has one, and the account would end up carrying two labels
-  /// records with no way to tell which is current.
-  Future<void> _applyLabels(
-    RemoteSnapshot remote,
-    LabelsSnapshot snapshot,
-  ) async {
-    if (await _settings.knownLabelsRecordId() == null) {
-      await _settings.adoptLabelsRecordId(remote.recordId);
-    }
-    await _labels.applyRemote(snapshot);
-  }
-
-  /// Applies device names, adopting the record's id when this device does not
-  /// have one yet -- the same reason the labels record adopts.
-  Future<void> _applyDevices(
-    RemoteSnapshot remote,
-    DevicesSnapshot snapshot,
-  ) async {
-    if (await _settings.knownDevicesRecordId() == null) {
-      await _settings.adoptDevicesRecordId(remote.recordId);
-    }
-    await _deviceNames.applyRemote(snapshot);
-  }
-
-  /// Applies the settings record, queueing the label set when the account has
-  /// moved it somewhere this device was not writing to.
-  ///
-  /// That queueing is the single exception to "applying never pushes". It
-  /// fires only when the ids actually differ, and after it the ids agree, so
-  /// it converges in one round instead of ping-ponging. Skipping it would
-  /// silently strand every label this device created under the id it lost.
-  Future<void> _applySettings(SettingsSnapshot snapshot) async {
-    final previous = await _settings.knownLabelsRecordId();
-    await _settings.applyRemote(snapshot);
-    if (previous != null && previous != snapshot.labelsRecordId) {
-      await _labels.scheduleFullPush();
-    }
   }
 
   /// Records a server-side version of a record that keeps only its newest.

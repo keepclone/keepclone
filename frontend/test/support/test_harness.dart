@@ -11,6 +11,7 @@ import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/sync_module.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_cubit.dart';
 import 'test_services.dart';
@@ -53,14 +54,7 @@ class TestHarness {
       debounce: const Duration(milliseconds: 20),
     );
     final services = TestServices(database, snapshotQueue);
-    final syncRepository = SyncRepository(
-      database,
-      deviceId: 'test-device',
-      noteService: services.notes,
-      labelService: services.labels,
-      settingsService: services.settings,
-      deviceNameService: services.devices,
-    );
+    final syncRepository = SyncRepository(database, deviceId: 'test-device');
     // Suspended, and deliberately: with no session it assembles no stack
     // and starts no timer, which is all a presentation test needs from it.
     // Anything asserting about syncing belongs in test/sync/, against the
@@ -70,7 +64,8 @@ class TestHarness {
       keyring: () => null,
       cryptoSuite: Aead1CryptoSuite(),
       syncRepository: syncRepository,
-      settingsService: services.settings,
+      recordGateway: services.gateway,
+      beforeFirstPull: services.beforeFirstPull,
       snapshotQueue: snapshotQueue,
       // Never called, and it fails loudly rather than opening a socket if
       // that ever stops being true: a presentation test reaching the
@@ -101,6 +96,7 @@ class TestHarness {
   final SyncRepository syncRepository;
   final SyncModule syncModule;
 
+  RecordGateway get recordGateway => services.gateway;
   SettingsService get settingsService => services.settings;
   NoteService get noteService => services.notes;
   LabelService get labelService => services.labels;

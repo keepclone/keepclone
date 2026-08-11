@@ -1,24 +1,25 @@
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
-import '../../sync/data/snapshot_queue.dart';
-import '../../sync/domain/note_snapshot.dart';
+import '../../sync/domain/record_gateway.dart';
+import '../../sync/domain/record_kind.dart';
 import '../data/document_repository.dart';
 import '../data/note_repository.dart';
 import 'note.dart';
+import 'note_snapshot.dart';
 import 'note_sort_order.dart';
 
 /// The single funnel that mutates note-domain state.
 ///
-/// Every method here writes the row and then asks [SnapshotQueue] to queue
-/// the note, in one transaction, so the sync queue can never drift out of
-/// sync with what the UI reads and a process ending between the two cannot
-/// leave an edit nothing will ever push
+/// Every method here writes the row and then tells [RecordGateway] the note
+/// is owed to the account, in one transaction, so the sync queue can never
+/// drift out of sync with what the UI reads and a process ending between the
+/// two cannot leave an edit nothing will ever push
 /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
 ///
-/// [applyRemote] is the one exception, and only to the queueing half: a
+/// [applyRemote] is the one exception, and only to the publishing half: a
 /// version another device already pushed is written here and deliberately
-/// not queued back, or the device would push it straight back and never
+/// not marked dirty, or the device would push it straight back and never
 /// settle.
 ///
 /// **It covers the document half too.** The note and document domains stay
@@ -30,18 +31,18 @@ class NoteService {
   NoteService({
     required NoteRepository notes,
     required DocumentRepository documents,
-    required SnapshotQueue snapshots,
+    required RecordGateway gateway,
     required Transactor transactor,
     Uuid? uuid,
   }) : _notes = notes,
        _documents = documents,
-       _snapshots = snapshots,
+       _gateway = gateway,
        _transactor = transactor,
        _uuid = uuid ?? const Uuid();
 
   final NoteRepository _notes;
   final DocumentRepository _documents;
-  final SnapshotQueue _snapshots;
+  final RecordGateway _gateway;
   final Transactor _transactor;
   final Uuid _uuid;
 
@@ -67,7 +68,7 @@ class NoteService {
     );
     await _transactor.run(() async {
       await _notes.insert(note);
-      await _snapshots.scheduleNote(note.id);
+      await _gateway.markDirty(RecordKind.note, subject: note.id);
     });
     return note;
   }
@@ -145,6 +146,15 @@ class NoteService {
     });
   }
 
+  /// The note as the record it becomes, or null when it no longer exists --
+  /// a note deleted between the edit and the snapshot has nothing to say.
+  ///
+  /// Both halves, because they travel as one record
+  /// (`doc/adr/0011-one-snapshot-per-note.md`). Read when the edits stop
+  /// rather than when they happen, so a burst of them becomes one version.
+  Future<NoteSnapshot?> snapshot(String noteId) async =>
+      _notes.snapshot(noteId, document: await _documents.loadDocument(noteId));
+
   Future<String?> loadDocumentJson(String noteId) =>
       _documents.loadDocumentJson(noteId);
 
@@ -162,7 +172,7 @@ class NoteService {
         documentJson: documentJson,
         updatedAt: DateTime.now(),
       );
-      await _snapshots.scheduleNote(noteId);
+      await _gateway.markDirty(RecordKind.note, subject: noteId);
     });
   }
 
@@ -171,7 +181,8 @@ class NoteService {
   /// Called when an `EditorSession` closes so a change isn't lost to a timer
   /// that never got to fire -- and so the version a user would recognise as
   /// "what I wrote" is the one that reaches their history.
-  Future<void> flushPending(String noteId) => _snapshots.flush(noteId);
+  Future<void> flushPending(String noteId) =>
+      _gateway.flush(RecordKind.note, subject: noteId);
 
   /// Applies one field change, stamps `updatedAt`, and queues the note when a
   /// row actually changed.
@@ -193,7 +204,7 @@ class NoteService {
         archived: archived,
         trashed: trashed,
       );
-      if (changed) await _snapshots.scheduleNote(noteId);
+      if (changed) await _gateway.markDirty(RecordKind.note, subject: noteId);
     });
   }
 }

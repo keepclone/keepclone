@@ -1,0 +1,247 @@
+import 'dart:convert';
+
+import '../../core/transactor.dart';
+import '../data/snapshot_queue.dart';
+import 'record_fetch.dart';
+import 'record_handler.dart';
+import 'record_kind.dart';
+import 'record_payload.dart';
+
+/// The one crossing between every feature and the wire
+/// (`doc/adr/0023-records-route-to-their-domain.md`).
+///
+/// It holds the registry and carries records in both directions. Inbound,
+/// [receive] reads the kind out of the payload and hands the record to the
+/// handler registered for it. Outbound, a service calls [markDirty] inside
+/// the transaction that wrote the change, and the payload is assembled later,
+/// when the edits stop -- which is what coalesces a burst of edits into one
+/// record (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+///
+/// The sync layer knows how to get bytes on and off the wire, which
+/// [RecordKind] a payload declares, and which handler is registered for it.
+/// It knows nothing else about any domain.
+class RecordGateway {
+  /// Builds the gateway over the queue that carries its records out, and
+  /// tells that queue how to assemble one.
+  ///
+  /// **That tie is the knot in this wiring, and it is made here on purpose.**
+  /// The two need each other -- the gateway marks a record dirty, the queue
+  /// asks back for the payload when the quiet ends -- so one of them has to
+  /// exist first, and a queue left half-wired would fail at the first flush
+  /// rather than at startup. A queue outlives the widget tree, so a rebuilt
+  /// app replaces the gateway carrying it.
+  RecordGateway(this._queue, {required Transactor transactor})
+    : _transactor = transactor {
+    _queue.assembleWith(_assembleRecord);
+  }
+
+  final SnapshotQueue _queue;
+  final Transactor _transactor;
+  final Map<RecordKind, RecordHandler> _handlers = {};
+
+  /// Claims [handler]'s kind for it.
+  ///
+  /// Throws [StateError] when that kind already has a handler: a second
+  /// registration is a wiring mistake, and overwriting silently would leave
+  /// the losing feature's records applied by somebody else's code.
+  void register(RecordHandler handler) {
+    if (_handlers.containsKey(handler.kind)) {
+      throw StateError(
+        '${handler.kind.wireName} records already have a handler; one kind is '
+        'owned by exactly one feature',
+      );
+    }
+    _handlers[handler.kind] = handler;
+    handler.setGateway(this);
+  }
+
+  /// Fails unless every kind can cross in both directions.
+  ///
+  /// Two things, because the `switch` this replaced gave both of them free
+  /// and a registry gives neither: every kind has a handler, and every
+  /// handler has a binding. A handler registered and never bound would
+  /// otherwise fail at the first record of its kind -- on a user's device,
+  /// long after the run that broke it.
+  ///
+  /// Called by the composition root once the modules are built.
+  void requireComposed() {
+    for (final kind in RecordKind.values) {
+      final handler = _handlers[kind];
+      if (handler == null) {
+        throw StateError(
+          'no feature registered a handler for ${kind.wireName} records',
+        );
+      }
+      if (!handler.isBound) {
+        throw StateError(
+          'the handler for ${kind.wireName} records is registered but no '
+          'service bound how it is applied and assembled',
+        );
+      }
+    }
+    _requireOneEntryPoint();
+  }
+
+  /// One record's address is derived and the rest are inside it, which is
+  /// what makes a device that has only just enrolled able to start at all
+  /// (`doc/adr/0018-records-on-the-wire.md`). Two entry points would leave
+  /// the order between them undefined; none would leave nothing to start
+  /// from.
+  void _requireOneEntryPoint() {
+    final entryPoints = _handlers.values
+        .where(
+          (handler) => handler.fetchedWhen == RecordFetch.accountEntryPoint,
+        )
+        .map((handler) => handler.kind.wireName)
+        .toList();
+    if (entryPoints.length == 1) return;
+    throw StateError(
+      'exactly one kind is the account entry point, and ${entryPoints.length} '
+      'claim it: $entryPoints',
+    );
+  }
+
+  /// Whether the account keeps only the newest version of [kind].
+  bool keepsOnlyNewestVersion(RecordKind kind) =>
+      _handlerFor(kind).keepsOnlyNewestVersion;
+
+  /// Every address this device knows for the records fetched at [fetch].
+  ///
+  /// Skips what the account has not written yet, so a device with no label
+  /// set asks for nothing rather than for null. The *order* between two of
+  /// these is the caller's; see `BeforeFirstPull`.
+  Future<List<String>> addressesFor(RecordFetch fetch) async {
+    final addresses = <String>[];
+    for (final handler in _handlers.values) {
+      if (handler.fetchedWhen != fetch) continue;
+      final address = await handler.knownAddress();
+      if (address == null) continue;
+      addresses.add(address);
+    }
+    return addresses;
+  }
+
+  /// Applies one record another device pushed, and says what it turned out
+  /// to be.
+  ///
+  /// The kind comes out of the payload, because nothing on the row says what
+  /// it is (`doc/adr/0018-records-on-the-wire.md`). The whole apply is one
+  /// transaction, so a record either lands or does not
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`) -- including
+  /// anything the handler does about its own addressing, which is the one
+  /// place applying a record may queue one.
+  ///
+  /// Throws [FormatException] for a payload this build cannot read, which the
+  /// caller skips rather than retries.
+  Future<RecordKind> receive(String recordId, String contentJson) async {
+    final payload = RecordPayload.decode(contentJson);
+    final handler = _handlerFor(payload.kind);
+
+    await _transactor.run(() async {
+      // Only the entry point can move another record's address, because it
+      // is the record the other addresses live inside
+      // (`doc/adr/0018-records-on-the-wire.md`). Every other kind skips the
+      // reads on one comparison.
+      final carriesAddresses =
+          handler.fetchedWhen == RecordFetch.accountEntryPoint;
+      final before = carriesAddresses
+          ? await _knownAddresses()
+          : const <RecordKind, String>{};
+
+      await handler.applyRecord(recordId, payload.json);
+      await _reportMovedAddresses(before);
+    });
+
+    return payload.kind;
+  }
+
+  /// Says the record [kind] holds for [subject] has changed and is owed to
+  /// the account.
+  ///
+  /// A trigger and never a payload: what goes out is assembled when the edits
+  /// stop, so a burst of them coalesces into one record and a process that
+  /// dies in between still owes the record at its next launch
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  ///
+  /// Must be called inside the transaction that wrote the change. A change
+  /// saved on this device and owed to nobody is the failure that rule exists
+  /// for, and it is silent, so this refuses rather than trusting the caller.
+  Future<void> markDirty(RecordKind kind, {String? subject}) async {
+    _requireTransaction(kind);
+    final handler = _handlerFor(kind);
+    await _queue.markDirty(await handler.addressOf(subject), kind);
+  }
+
+  /// Takes the record's snapshot now rather than waiting out the quiet.
+  ///
+  /// Cadence, not scheduling: it writes down what is already owed. A no-op
+  /// when the record has nothing outstanding, and outside any transaction,
+  /// because the callers are an editor closing and the app leaving the
+  /// foreground.
+  Future<void> flush(RecordKind kind, {String? subject}) async =>
+      _queue.flush(await _handlerFor(kind).addressOf(subject));
+
+  /// Every address this device knows, by the kind that owns it.
+  ///
+  /// A kind with no address yet is absent rather than null, which is what
+  /// makes a first sighting distinguishable from a move.
+  Future<Map<RecordKind, String>> _knownAddresses() async {
+    final addresses = <RecordKind, String>{};
+    for (final handler in _handlers.values) {
+      final address = await handler.knownAddress();
+      if (address == null) continue;
+      addresses[handler.kind] = address;
+    }
+    return addresses;
+  }
+
+  /// Tells each handler whose address the record just applied has moved.
+  ///
+  /// A kind absent from [before] is never reported: an address this device
+  /// did not have strands nothing, because it published nothing under the
+  /// old one. What being moved *costs* is the receiving handler's to decide
+  /// -- for a domain that merges by union it means republishing everything
+  /// it wrote (`doc/adr/0018-records-on-the-wire.md`).
+  ///
+  /// **No handler names another's kind for this.** The registry already
+  /// knows which record carries the addresses and which handler owns each
+  /// one, so a domain added later is included by answering the two members
+  /// every handler answers.
+  Future<void> _reportMovedAddresses(Map<RecordKind, String> before) async {
+    for (final entry in before.entries) {
+      final handler = _handlerFor(entry.key);
+      final now = await handler.knownAddress();
+      if (now == null || now == entry.value) continue;
+      await handler.onAddressMoved();
+    }
+  }
+
+  /// The payload for a record that has gone quiet, encoded for the outbox.
+  Future<String?> _assembleRecord(String recordId, RecordKind kind) async {
+    final json = await _handlerFor(kind).assembleRecord(recordId);
+    return json == null ? null : jsonEncode(json);
+  }
+
+  void _requireTransaction(RecordKind kind) {
+    if (Transactor.inTransaction) return;
+    throw StateError(
+      'markDirty(${kind.wireName}) ran outside a transaction. The change and '
+      'the promise to sync it have to commit together, or a process ending '
+      'between them loses the edit '
+      '(doc/adr/0016-snapshot-cadence-and-retention.md)',
+    );
+  }
+
+  RecordHandler _handlerFor(RecordKind kind) {
+    final handler = _handlers[kind];
+    if (handler == null) {
+      throw StateError(
+        'no handler claims ${kind.wireName} records. A record this build '
+        'cannot place belongs in quarantine rather than in an exception '
+        '(doc/adr/0024-unapplicable-records-are-quarantined.md, task B003); '
+        'until that exists it is loud',
+      );
+    }
+    return handler;
+  }
+}

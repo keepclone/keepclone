@@ -2,8 +2,8 @@ import 'package:drift/drift.dart';
 
 import '../../database/app_database.dart';
 import '../domain/note.dart';
+import '../domain/note_snapshot.dart';
 import '../domain/note_sort_order.dart';
-import '../../sync/domain/note_snapshot.dart';
 
 /// The `notes` table and the note-to-label relation.
 ///
@@ -54,6 +54,43 @@ class NoteRepository {
     ).get();
     final notes = _groupByNote(rows);
     return notes.isEmpty ? null : notes.single;
+  }
+
+  /// The note as the record it becomes, or null when the row is gone.
+  ///
+  /// [document] is handed in rather than read here, because the content is
+  /// another repository's rows -- the two domains stay apart locally and
+  /// travel as one record (`doc/adr/0011-one-snapshot-per-note.md`), and
+  /// [NoteService] owns that joining.
+  Future<NoteSnapshot?> snapshot(
+    String noteId, {
+    required Map<String, Object?>? document,
+  }) async {
+    final note = await (_db.select(
+      _db.notes,
+    )..where((t) => t.id.equals(noteId))).getSingleOrNull();
+    if (note == null) return null;
+
+    // Sorted, so a note whose labels did not change encodes byte for byte
+    // the same on every device. An unordered set would otherwise show up as
+    // an edit nobody made in a history diff.
+    final labels =
+        await (_db.select(_db.noteLabels)
+              ..where((t) => t.noteId.equals(noteId))
+              ..orderBy([(t) => OrderingTerm.asc(t.labelId)]))
+            .get();
+
+    return NoteSnapshot(
+      title: note.title,
+      pinned: note.pinned,
+      archived: note.archived,
+      labelIds: labels.map((row) => row.labelId).toList(growable: false),
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      rank: note.rank,
+      trashed: note.trashed,
+      document: document,
+    );
   }
 
   /// Writes a brand new note.

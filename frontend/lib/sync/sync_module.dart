@@ -10,11 +10,12 @@ import '../auth/domain/keyring.dart';
 import '../core/crypto/crypto_suite.dart';
 import '../core/module.dart';
 import '../core/network/api_client.dart';
-import '../settings/domain/settings_service.dart';
 import 'data/snapshot_queue.dart';
 import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
+import 'domain/before_first_pull.dart';
 import 'domain/http_sync_transport.dart';
+import 'domain/record_gateway.dart';
 import 'domain/sync_activation.dart';
 import 'domain/sync_codec.dart';
 import 'domain/sync_engine.dart';
@@ -41,7 +42,8 @@ class SyncModule implements Module {
     required Keyring? Function() keyring,
     required CryptoSuite cryptoSuite,
     required SyncRepository syncRepository,
-    required SettingsService settingsService,
+    required RecordGateway recordGateway,
+    required BeforeFirstPull beforeFirstPull,
     required SnapshotQueue snapshotQueue,
     required ApiClient Function(Uri baseUrl, String token) createApiClient,
     Duration interval = const Duration(seconds: 5),
@@ -51,7 +53,8 @@ class SyncModule implements Module {
        _keyring = keyring,
        _cryptoSuite = cryptoSuite,
        _syncRepository = syncRepository,
-       _settingsService = settingsService,
+       _recordGateway = recordGateway,
+       _beforeFirstPull = beforeFirstPull,
        _snapshotQueue = snapshotQueue,
        _createApiClient = createApiClient,
        _exitPushTimeout = exitPushTimeout {
@@ -71,7 +74,8 @@ class SyncModule implements Module {
   final Keyring? Function() _keyring;
   final CryptoSuite _cryptoSuite;
   final SyncRepository _syncRepository;
-  final SettingsService _settingsService;
+  final RecordGateway _recordGateway;
+  final BeforeFirstPull _beforeFirstPull;
 
   /// Not part of the per-session stack: the queue outlives every session,
   /// because what it holds has to survive signing out and back in. It is
@@ -233,7 +237,8 @@ class SyncModule implements Module {
     return SyncActive(
       engine: SyncEngine(
         syncRepository: _syncRepository,
-        settingsService: _settingsService,
+        recordGateway: _recordGateway,
+        beforeFirstPull: _beforeFirstPull,
         transport: HttpSyncTransport(
           apiClient: SyncApiClient(apiClient),
           codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),

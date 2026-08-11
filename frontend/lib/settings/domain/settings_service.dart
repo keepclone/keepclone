@@ -1,18 +1,20 @@
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
-import '../../sync/data/snapshot_queue.dart';
-import '../../sync/domain/record_ids.dart';
-import '../../sync/domain/settings_snapshot.dart';
+import '../../sync/domain/record_gateway.dart';
+import '../../sync/domain/record_kind.dart';
 import '../data/settings_repository.dart';
+import 'settings_snapshot.dart';
 
 /// What the account knows about itself: where its other records live, and
 /// whether anyone has answered the recovery-kit prompt.
 ///
-/// The settings record's own id is derived rather than stored
-/// (`sync/domain/record_ids.dart`), so it is the only record a fresh device
-/// can find without being told. Everything reachable from it -- the label set
-/// and the account's device names -- is found by fetching it first.
+/// The settings record's own id is derived rather than stored, so it is the
+/// only record a fresh device can find without being told; everything
+/// reachable from it -- the label set and the account's device names -- is
+/// found by fetching it first. Deriving it is `SettingsRecordHandler`'s, like
+/// every other address (`doc/adr/0023-records-route-to-their-domain.md`);
+/// what this service owns is the pointers, which are rows.
 ///
 /// Each pointer is minted on first use rather than at account creation. A
 /// settings record that exists from the account's first moment is its lowest
@@ -21,28 +23,19 @@ import '../data/settings_repository.dart';
 class SettingsService {
   SettingsService({
     required SettingsRepository repository,
-    required SnapshotQueue snapshots,
+    required RecordGateway gateway,
     required Transactor transactor,
-    required RecordIds Function() recordIds,
     Uuid? uuid,
   }) : _repository = repository,
-       _snapshots = snapshots,
+       _gateway = gateway,
        _transactor = transactor,
-       _recordIds = recordIds,
        _uuid = uuid ?? const Uuid();
 
   final SettingsRepository _repository;
-  final SnapshotQueue _snapshots;
+  final RecordGateway _gateway;
   final Transactor _transactor;
 
-  /// Resolved per call rather than held, because the ids come from the
-  /// account's keys — which this service outlives: it is built at startup,
-  /// and the keys arrive when someone signs in.
-  final RecordIds Function() _recordIds;
   final Uuid _uuid;
-
-  /// The id of the settings record itself, computed on demand.
-  String get settingsRecordId => _recordIds().settings;
 
   /// Where the label set syncs, minting an id if this is the first label.
   Future<String> labelsRecordId() async => _mintIfAbsent(
@@ -68,6 +61,13 @@ class SettingsService {
 
   Future<String?> knownDevicesRecordId() async =>
       (await _repository.snapshot())?.devicesRecordId;
+
+  /// The settings row as the record it becomes, or null before anything has
+  /// written one.
+  ///
+  /// Null is not an empty record: an account that has never created a label
+  /// or named a device has no row at all, and has nothing to push.
+  Future<SettingsSnapshot?> snapshot() => _repository.snapshot();
 
   /// Records a labels record id learned from the account rather than minted
   /// here, without queueing anything.
@@ -111,7 +111,7 @@ class SettingsService {
         devicesRecordId: current?.devicesRecordId,
         recoveryKitSaved: true,
       );
-      await _snapshots.scheduleSettings(settingsRecordId);
+      await _gateway.markDirty(RecordKind.settings);
     });
   }
 
@@ -139,9 +139,11 @@ class SettingsService {
 
   /// Reads a pointer, minting and publishing one when it is not there yet.
   ///
-  /// The mint and its schedule commit together, so an account never ends up
-  /// with a pointer no device will ever push
-  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  /// The mint and the promise to push it commit together, so an account never
+  /// ends up with a pointer no device will ever publish
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`). The caller is the
+  /// handler that owns the address being read, resolving it inside whatever
+  /// transaction that record's own change opened.
   Future<String> _mintIfAbsent(
     String? Function(SettingsSnapshot? current) read,
     Future<void> Function(String id, SettingsSnapshot? current) write,
@@ -153,7 +155,7 @@ class SettingsService {
     final id = _uuid.v4();
     await _transactor.run(() async {
       await write(id, current);
-      await _snapshots.scheduleSettings(settingsRecordId);
+      await _gateway.markDirty(RecordKind.settings);
     });
     return id;
   }

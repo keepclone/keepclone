@@ -48,8 +48,8 @@ exactly what the ADR process is meant to prevent.
 ## What the gap actually costs
 
 Less than it sounds. Labels **in use** travel inside the notes carrying
-them, and `SyncRepository.applyRemote` registers them on arrival, so a
-device learns a label as soon as one of its notes lands. The list heals
+them, and a note record registers them as it lands, so a device learns a
+label as soon as one of its notes does. The list heals
 itself; only an empty label is device-local.
 
 The visible symptom: create a label on the phone, touch no note with it, and

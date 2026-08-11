@@ -4,8 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
-import 'package:keepclone/sync/domain/settings_snapshot.dart';
+import 'package:keepclone/settings/domain/settings_snapshot.dart';
 
+import '../support/test_keys.dart';
 import '../support/test_services.dart';
 
 /// The "have you saved your recovery kit" answer, which is account state
@@ -42,9 +43,7 @@ void main() {
     await queue.flushAll();
 
     final queued = await database.select(database.recordSnapshots).get();
-    check(
-      queued.map((row) => row.recordId),
-    ).contains(settings.settingsRecordId);
+    check(queued.map((row) => row.recordId)).contains(testRecordIds().settings);
   });
 
   test('answering twice does not queue a second push', () async {

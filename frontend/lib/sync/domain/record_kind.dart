@@ -6,6 +6,13 @@
 /// only way to tell a note from the labels record, which is why every
 /// payload carries it and a payload without one is refused rather than
 /// guessed at.
+///
+/// A name and nothing else. What a kind *implies* -- where its record lives,
+/// how its payload is shaped, whether the account keeps its older versions --
+/// belongs to the feature that owns it, on its `RecordHandler`
+/// (`doc/adr/0023-records-route-to-their-domain.md`). What it stays is a
+/// closed set, which is what lets composition assert that every kind has an
+/// owner.
 enum RecordKind {
   note('note'),
   labels('labels'),
@@ -19,13 +26,6 @@ enum RecordKind {
   /// Spelled out rather than derived from [name] so renaming the Dart
   /// identifier cannot silently change the wire format.
   final String wireName;
-
-  /// Whether the record's steady state is a single row.
-  ///
-  /// Notes keep every retained version; labels and settings do not, so a
-  /// client purges the predecessor in the same flush that pushes a new
-  /// version ([ADR-0016](../../../doc/adr/0016-snapshot-cadence-and-retention.md)).
-  bool get keepsOnlyNewestVersion => this != RecordKind.note;
 
   /// Reads a `kind` field written by another device.
   ///

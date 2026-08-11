@@ -374,11 +374,13 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   With it, the second of the *two places where applying a record does queue a
   push*, recorded in the 2026-08-01 revision, moves to where it belongs. A
   settings record naming a different labels record id still causes the local
-  label set to be republished; that recovery is now the labels domain's,
-  observing the pointer it cares about, rather than `_applySettings` reaching
-  into labels. The rule and its reason are unchanged — the device that lost
-  the settings race must not strand its labels under an id nobody reads —
-  only its owner is. The first place, collapsing two entries that share a
+  label set to be republished; that recovery is now the labels handler's,
+  reached through the gateway when the address it owns is seen to have
+  moved, rather than `_applySettings` reaching into labels. The rule
+  and its reason are unchanged — the device that lost the settings race must
+  not strand its labels under an id nobody reads — only its owner is. Device
+  names merge by union for the same reason and had no such recovery at all;
+  they get the identical one, from the same report. The first place, collapsing two entries that share a
   visible name, was already inside the labels domain.
 
   **The settings pointer map stays**, and it was reconsidered rather than
@@ -440,9 +442,9 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   entry above says the local set is republished by "the labels domain,
   observing the pointer it cares about". It is not: a domain that observes a
   settings pointer is a domain that knows record ids exist, which is the
-  coupling being removed. The settings handler reports that the address
-  moved, the gateway tells the handler that owns that address, and the
-  labels handler decides it means republish. Same rule, same reason —
+  coupling being removed. The gateway sees that the address moved, tells
+  the handler that owns it, and the labels handler decides it means
+  republish. Same rule, same reason —
   whichever device lost the settings race must not strand its labels under
   an id nobody reads — and the observation never reaches the labels domain
   at all.
@@ -451,3 +453,42 @@ it to make ad-hoc SQL nicer; build the decrypting replica instead.
   this device's names exactly as a moved `labelsRecordId` strands its
   labels, and nothing handled that. It was an asymmetry of where the rule
   happened to be written, not a decision.
+
+- **2026-08-11** — Prioritised bootstrap stops being sync's, and each domain
+  says whether it is in it.
+
+  "Fetch settings, then what it names" was a private method in `SyncEngine`.
+  Two things were wrong with that. It is a **startup** sequence, not a
+  property of syncing, and burying it below the record layer meant that the
+  one fact worth reading — that the order exists because the second address
+  is inside the first record — was reconstructed rather than stated. And the
+  set of records it fetched was a list in the sync layer, which a domain
+  added later would have to be remembered into.
+
+  The sequence is now `AccountBootstrap`, at the composition layer, and it is
+  two statements in order. **Sync keeps only the *when*:** it is the only
+  layer that knows there is connectivity, so it runs the step before its
+  first pull and again if it failed, through an interface (`BeforeFirstPull`)
+  whose single method is handed a fetch-and-apply function and can do nothing
+  else.
+
+  **Membership is declared per kind, and cannot be skipped.** Each
+  `RecordHandler` answers `RecordFetch` — `accountEntryPoint`,
+  `afterEntryPoint`, or `withTheCursorScan` — as an abstract member with no
+  default, so joining record-based sync means answering. Composition asserts
+  exactly one kind claims the entry point, which is what makes the two-step
+  order well defined rather than conventional.
+
+  Two shapes were rejected on the way. A **fixpoint** — fetch every known
+  address, repeat until nothing new appears — is correct and shorter, and it
+  hides a dependency that is static, documented and one level deep, which is
+  the opposite of what this decision is for. **`RecordKind` carrying the
+  attribute** is the obvious chokepoint, and was rejected because the enum is
+  the wire's vocabulary — its values are serialised — while whether a
+  domain's state is wanted before the shell renders is that domain's
+  property, for the same reason `keepsOnlyNewestVersion` sits on the handler
+  ([ADR-0023](0023-records-route-to-their-domain.md)). The handler is the
+  same chokepoint one step later and in the right layer.
+
+  **Device names are now bootstrapped too.** They answer `afterEntryPoint`
+  like the label set, which the old hard-coded pair omitted.

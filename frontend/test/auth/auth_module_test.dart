@@ -18,6 +18,7 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/record_gateway.dart';
 
 import '../support/test_keys.dart';
 
@@ -130,16 +131,17 @@ class _Fixture {
     // nothing here drives it, but a module that cannot be constructed
     // without one is worth saying out loud rather than faking away.
     snapshotQueue = SnapshotQueue(database, debounce: const Duration(hours: 1));
+    final transactor = DatabaseTransactor(database);
+    final recordGateway = RecordGateway(snapshotQueue, transactor: transactor);
     module = AuthModule(
       authService: authService,
       database: database,
-      snapshotQueue: snapshotQueue,
-      transactor: DatabaseTransactor(database),
+      recordGateway: recordGateway,
+      transactor: transactor,
       settingsService: SettingsService(
         repository: SettingsRepository(database),
-        snapshots: snapshotQueue,
-        transactor: DatabaseTransactor(database),
-        recordIds: testRecordIds,
+        gateway: recordGateway,
+        transactor: transactor,
       ),
       createApiClient: (baseUrl, token, onSessionRejected) {
         final server = _FakeServer(statusCode: statusCode, body: body);

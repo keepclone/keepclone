@@ -6,12 +6,13 @@ import '../core/network/api_client.dart';
 import '../core/transactor.dart';
 import '../database/app_database.dart';
 import '../settings/domain/settings_service.dart';
-import '../sync/data/snapshot_queue.dart';
+import '../sync/domain/record_gateway.dart';
 import 'data/auth_api_client.dart';
 import 'data/device_name_repository.dart';
 import 'data/session_store.dart';
 import 'domain/auth_service.dart';
 import 'domain/device_name_service.dart';
+import 'domain/devices_record_handler.dart';
 
 /// Builds an [ApiClient] carrying [token], which reports a refusal of that
 /// token by calling [onSessionRejected] with it.
@@ -48,18 +49,23 @@ class AuthModule implements Module {
   AuthModule({
     required AuthService authService,
     required AppDatabase database,
-    required SnapshotQueue snapshotQueue,
+    required RecordGateway recordGateway,
     required Transactor transactor,
     required SettingsService settingsService,
     AuthenticatedApiClientFactory? createApiClient,
   }) : _authService = authService,
        deviceNameService = DeviceNameService(
          repository: DeviceNameRepository(database),
-         snapshots: snapshotQueue,
+         gateway: recordGateway,
          transactor: transactor,
-         settings: settingsService,
        ),
        _createApiClient = createApiClient ?? _httpApiClient {
+    final handler = DevicesRecordHandler(settings: settingsService);
+    recordGateway.register(handler);
+    _unbind = handler.bind(
+      apply: (recordId, payload) => deviceNameService.applyRemote(payload),
+      assemble: (_) async => deviceNameService.snapshot(),
+    );
     _authService.session.addListener(_onSessionChanged);
     // With whatever it already holds: `main.dart` restores a session before
     // `runApp`, so a returning user must not wait for a transition that
@@ -75,6 +81,9 @@ class AuthModule implements Module {
   final DeviceNameService deviceNameService;
 
   final AuthenticatedApiClientFactory _createApiClient;
+
+  /// What the devices binding undoes.
+  late final void Function() _unbind;
 
   ApiClient? _client;
   AccountApiClient? _accountApi;
@@ -121,6 +130,7 @@ class AuthModule implements Module {
 
   @override
   void dispose() {
+    _unbind();
     _authService.session.removeListener(_onSessionChanged);
     _release();
   }

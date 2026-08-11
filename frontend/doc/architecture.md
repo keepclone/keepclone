@@ -78,21 +78,29 @@ feature.** There are four — `NoteService`, `LabelService`, `SettingsService`
 and `DeviceNameService` — and a module publishes only its service, so no
 repository is reachable from a widget.
 
+**A slice has a fourth part where it touches the wire: its `RecordHandler`**
+([ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md)). It is the
+only class in the feature that knows a record exists — what the kind is
+called, where the record lives, how its payload turns into JSON — and the
+service declares how a record of that kind is applied and assembled by
+binding both onto it in one call. The module builds it, registers it and
+holds the closure that unbinds it. See Sync, below.
+
 The reason is not tidiness. **A change and the promise to sync it have to
 commit together** ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)),
 and before this layer existed that was an unwritten convention five
 repositories each happened to remember: a caller that forgot lost the edit
 silently, and no layer existed that could see both the write and its
 publication. Now exactly one kind of class opens transactions, and it is the
-same kind that schedules.
+same kind that says a record is owed.
 
 `core/transactor.dart` is what it opens them with. `Transactor.run` is one
 method backed by `AppDatabase.transaction`, injected so a service never
 imports the database — business logic that can reach `AppDatabase` can reach
 every table in the app — and so a test can prove a rollback without owning a
 database. `DatabaseTransactor` also marks its zone, which is how code several
-calls further down can tell that a transaction is open; `T015` reads that
-marker before it lets a record be scheduled.
+calls further down can tell that a transaction is open; `RecordGateway`
+reads that marker and refuses to mark a record dirty outside one.
 
 `NoteService` covers notes *and* documents. The two domains stay separate
 locally (see below), but they travel as one record
@@ -156,7 +164,7 @@ Two things fall out of this almost for free:
 - **One funnel.** Every keystroke flows through
   `EditorSession._onTransaction` → `NoteService.recordTransaction`,
   the single place that (a) overwrites the `documents` row and
-  (b) schedules the note for sync — in one transaction, so text can never
+  (b) marks the note dirty — in one transaction, so text can never
   end up safe on this device and unknown to every other. A future
   remote-accepted change would go through the same funnel.
 
@@ -206,21 +214,23 @@ the other is what it owes the server a *delete* of.
 
 `scheduled_snapshots` is the third of that family, and the one that is not
 about the server at all: it is what this device still owes *itself* a
-snapshot of. `SnapshotQueue` buffers a scheduled record in memory until the
-debounce window closes, and a process the system kills takes that buffer
-with it — so the schedule is written down (id and kind, no content) and
+snapshot of. `SnapshotQueue` buffers a record marked dirty in memory until
+the debounce window closes, and a process the system kills takes that buffer
+with it — so the dirty record is written down (id and kind, no content) and
 deleted in the same transaction that writes the queue row. Whatever is left
 there at the next launch is exactly what the last process never got to take,
 and `resumeScheduled()` takes it, which is the only reason a note typed
 seconds before the app died reaches the server at all
 ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)).
 
-The row is written **in the caller's transaction**, which is why every
-`SnapshotQueue.schedule*` returns a future the services await inside their
+The row is written **in the caller's transaction**, which is why
+`RecordGateway.markDirty` returns a future the services await inside their
 own `Transactor.run` block: a change and the promise to sync it commit
 together, or neither does. Drift resolves a statement through the current
 zone, so nothing is handed to the queue to make that work — the service only
-has to open the transaction.
+has to open the transaction. It is a rail rather than a convention:
+`markDirty` reads `Transactor.inTransaction` and refuses outside one, because
+the failure it prevents is silent.
 
 **The record abstraction stops at the wire.** These are real tables with real
 columns, and feature work never sees a record — that view exists only in the
@@ -466,34 +476,18 @@ past it.
 that it should be held for a later pass instead, with the record frozen in
 both directions until the hold clears. Not built.
 
-**A pulled record is applied by the feature that owns its kind.**
-`SyncRepository` reads the kind out of the payload and dispatches to that
-feature's `applyRemote` — `NoteService`, `LabelService`, `SettingsService`,
-`DeviceNameService` — so a record lands through the
-same code the UI writes through, and adding a field to a note is one file's
-work rather than two that do not import each other. What every one of those
-methods has in common is that none re-enters `SnapshotQueue`: a device that
-queued everything it received would push it straight back and never settle.
-Two narrow exceptions to that last part are recorded in
-[ADR-0018](../../doc/adr/0018-records-on-the-wire.md)'s revisions; both are
-conditional on a divergence and remove it.
-
-The dispatch itself still lives in `sync/`, which is why it imports four
-feature services, and why `_applySettings` carries a rule about
-republishing labels. The outgoing direction is the same fault with a worse
-symptom: `SnapshotQueue` reads five feature tables to assemble payloads, and
-`sync/domain/labels_snapshot.dart` imports `notes/domain/label_entry.dart`.
-[ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md) replaces both
-with one `RecordGateway` — a feature registers one handler for its kind,
-triggers a push with `markDirty()` inside its own transaction, assembles its
-own payload when the edits stop, and owns the labels rule. Not built.
+**Every record crosses through one gateway, in both directions**
+([ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md)).
+`sync/domain/record_gateway.dart` holds the registry; each feature registers
+one `RecordHandler` for the kind it owns, and that handler is the only class
+in the feature that knows a record exists. A record lands through the same
+service the UI writes through, so adding a field to a note is one file's work
+rather than two that do not import each other.
 
 ![The record gateway: one feature slice, one crossing](record-gateway.svg)
 
-**The shape above is decided, not shipped.** It is here because it is what
-the next work builds towards; everything described before it is what runs
-today. Four slices exist — notes, labels, settings, devices — and each is
-this picture with its own names.
+Four slices exist — notes, labels, settings, devices — and each is this
+picture with its own names.
 
 **Outbound.** A service writes through its repository and calls
 `markDirty()` in the same transaction. That writes a dirty row — record id
@@ -508,13 +502,47 @@ a burst of edits into one record
 **Inbound.** `SyncEngine` hands a pulled record to the gateway, which reads
 the kind out of the payload and looks up the handler registered for it. The
 handler turns JSON into the domain's own payload type and calls the apply
-the service bound, which writes through its repository. A kind no handler
-claims is held rather than skipped
-([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)).
+the service bound, which writes through its repository. The whole apply is
+one transaction, so a record either lands or does not — including the two
+reactions a handler may have to its own addressing, which are the only places
+applying a record queues one. A kind no handler claims throws today, naming
+`B003`; holding it instead is
+[ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)'s and
+is not built.
 
-The handler is the only class in a feature that knows a record exists, and
-the gateway is the only thing from `sync/` a feature holds. That is the one
-crossing in the picture, and it is the point of it.
+**Addressing is the handler's, and it is why the coupling went.** A note's
+record id is its own id. The label set, the device names and the settings
+record are found through the account's pointers, which stay where they were
+(prioritised bootstrap is built on them) but are now read only by handlers.
+No service and no repository names a record id, and `LabelService` and
+`DeviceNameService` no longer hold `SettingsService` to learn one.
+
+**Three things follow from a record arriving, and all three live in a
+handler.** A labels or devices record whose id this device does not know yet
+is *adopted* as the account's pointer, or the device would mint a second id
+for a set that already has one. A settings record naming a *different*
+pointer moves it, and the gateway — which compares the addresses either side
+of that apply — tells the handler that owns the one that changed; labels and
+devices both republish, because both merge by union and everything this
+device wrote is still under the id it lost
+([ADR-0018](../../doc/adr/0018-records-on-the-wire.md)). The republish fires
+once per divergence — after it the ids agree — and not at all for a snapshot
+naming no pointer, because the apply keeps this device's own in that case and
+so nothing moved.
+
+**Composition is asserted at startup, not discovered at the first record.**
+A registry loses two things the `switch` it replaced gave free, so `app.dart`
+checks both once the modules are built: every `RecordKind` has a handler, and
+every handler has a binding. Registering one kind twice is an error at
+registration rather than a silent overwrite. The module holds the closure
+that undoes its binding and calls it in `dispose` — after the service layer
+landed, no service in this app has a lifetime of its own.
+
+`RecordKind` stays an enum in `sync/`: it is the wire's own vocabulary, the
+payload declares it and both ends read it, and a closed set is what makes the
+startup assert possible at all. What a kind *implies* is not on the enum —
+`keepsOnlyNewestVersion` sits on the handler, because a note's history is a
+feature notes have and a label set's is not.
 
 **Notes are overwritten; the label set is merged.** Union by id,
 last-write-wins per entry, so two devices creating labels offline both keep
@@ -533,12 +561,36 @@ with what is already stored instead of taking the newer side. The two
 pointers beside it keep the ordinary rule, except that an absent one leaves
 this device's own alone rather than clearing it.
 
-**Bootstrap runs before the first pull.** The settings record id is derived,
-so a fresh device fetches it by id, reads the labels record id from inside
-it, and fetches that too — rendering the shell without waiting on a cursor
-scan of the whole account. It is a prioritisation, not a correctness
-mechanism: the same records arrive again during the pull and apply
-idempotently.
+**Bootstrap runs before the first pull, and does not live in sync.** The
+settings record id is derived, so a device that has just enrolled fetches it
+by id and then fetches the addresses inside it — rendering the shell without
+waiting on a cursor scan of the whole account. It is a prioritisation, not a
+correctness mechanism: the same records arrive again during the pull and
+apply idempotently.
+
+The sequence is `account_bootstrap.dart`, beside `app.dart`, and it is two
+statements in the order they happen. **Sync owns the *when*, the account owns
+the *what*.** `SyncEngine` runs it once before its first pull, behind a flag
+set only on success so a launch that starts offline still gets the fetch when
+the network returns; what it runs it through is `BeforeFirstPull`, whose one
+method is handed a fetch-and-apply function and can therefore do nothing
+else. Putting the sequence in the engine is what the first attempt did, and
+it buried a two-step dependency inside a private method in the wrong layer.
+
+**Which records belong to which step is each domain's answer, and it cannot
+be skipped.** Every `RecordHandler` declares a `RecordFetch` — the account
+entry point, after the entry point, or with the cursor scan — as an abstract
+member with no default, so a domain added in a year is asked at the moment it
+joins record-based sync rather than by someone remembering to edit the
+sequence. Composition asserts exactly one kind claims the entry point: two
+would leave the order between the steps undefined, none would leave nothing
+to start from.
+
+It deliberately does *not* live on `RecordKind`, which the same instinct
+suggests, because the enum is the wire's vocabulary — its values are
+serialised — and whether a domain's state is wanted before the shell renders
+is a property of that domain, not of its wire label. It is the same reason
+`keepsOnlyNewestVersion` sits on the handler.
 
 ## Auth
 
@@ -711,7 +763,7 @@ Worth knowing if you're setting this up fresh:
   retained version of each one. What is durable enough to compare against is
   the *schedule*, not the result — see `scheduled_snapshots` above.
 - **A drift transaction travels by `Zone`, in both directions.** That is what
-  lets `SnapshotQueue` write its schedule into whatever transaction the
+  lets `SnapshotQueue` write its dirty row into whatever transaction the
   calling service opened, without being handed anything. It is also why a
   debounce timer armed inside that call is a bug: the timer inherits the
   transaction's zone, so its flush resolves to a transaction that committed
@@ -753,9 +805,9 @@ Worth knowing if you're setting this up fresh:
 ## Testing
 
 `fvm flutter test` covers the database, the four feature services,
-`Transactor`, `EditorSession`, `SyncEngine`, `SyncScheduler`, `SyncModule`,
-`HttpSyncTransport`, `SyncCodec`, `AuthService`, `AuthModule`, and the
-screens. The two sync components are
+`Transactor`, `EditorSession`, `RecordGateway`, `SyncEngine`,
+`SyncScheduler`, `SyncModule`, `HttpSyncTransport`, `SyncCodec`,
+`AuthService`, `AuthModule`, and the screens. The two sync components are
 driven directly, with hand-written fakes and `fake_async` for the timer and
 no widget tree at all — which is the point of their having been extracted. Label resolution has tests of its own (`label_index_test.dart`,
 `label_merge_test.dart`) because its failures are silent — a filter that

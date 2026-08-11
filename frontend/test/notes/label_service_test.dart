@@ -6,7 +6,7 @@ import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
-import 'package:keepclone/sync/domain/labels_snapshot.dart';
+import 'package:keepclone/notes/domain/labels_snapshot.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import '../support/test_services.dart';
 

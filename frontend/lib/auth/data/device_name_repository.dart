@@ -1,5 +1,5 @@
 import '../../database/app_database.dart';
-import '../../sync/domain/devices_snapshot.dart';
+import '../domain/devices_snapshot.dart';
 
 /// The `device_names` table: what the account's devices are called.
 ///

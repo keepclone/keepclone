@@ -157,3 +157,14 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   rather than by a decode failure, which lets the surface distinguish
   "update this device" from "report a bug" — the severity split this
   decision's §6 wanted but could not name.
+
+- **2026-08-11** — Decision 1's prerequisite is met.
+
+  "Apply is atomic per record" described two kinds that were not: the merged
+  ones wrote a batch and then collapsed duplicates, and each adoption path
+  wrote settings before delegating. `RecordGateway.receive`
+  ([ADR-0023](0023-records-route-to-their-domain.md), task `T015`) now runs
+  the whole apply — the adoption, the payload, and any republish the move of
+  an address implies — inside one transaction, so a throw mid-apply leaves
+  nothing behind. Nothing about the decision changes; what was a prerequisite
+  to build is now one to keep.

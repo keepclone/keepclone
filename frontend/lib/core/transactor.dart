@@ -32,11 +32,12 @@ abstract class Transactor {
   /// transaction and none of the calls in between has any other reason to
   /// carry it — which is also how drift resolves its own statements.
   ///
-  /// `T015` reads this: a change and the promise to sync it have to commit
-  /// together (`doc/adr/0016-snapshot-cadence-and-retention.md`), and
-  /// scheduling one outside the transaction that wrote the change is a
-  /// silent way to lose an edit. Being able to see the boundary from below
-  /// is what turns that convention into a rail.
+  /// `RecordGateway.markDirty` reads this: a change and the promise to sync
+  /// it have to commit together
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`), and making a record
+  /// dirty outside the transaction that wrote the change is a silent way to
+  /// lose an edit. Being able to see the boundary from below is what turns
+  /// that convention into a rail.
   static bool get inTransaction => Zone.current[_openTransaction] == true;
 }
 

@@ -1,0 +1,169 @@
+import 'record_fetch.dart';
+import 'record_gateway.dart';
+import 'record_kind.dart';
+
+/// Everything one feature knows about its state being a record
+/// (`doc/adr/0023-records-route-to-their-domain.md`).
+///
+/// One handler per kind, living in the feature that owns the kind. It says
+/// what the record is called on the wire, where it lives, how its payload
+/// turns into JSON and back, and whether the account keeps its older
+/// versions. What it deliberately does *not* say is how the record is applied
+/// or assembled: the service declares both of those at once through [bind],
+/// which is what inverts the dependency -- the handler holds two closures
+/// rather than the service it took them from.
+///
+/// [P] is the domain's own payload type, and it stops at this class. The
+/// gateway reaches a handler only through members that do not mention it, so
+/// one registry can hold four handlers with four unrelated payloads.
+///
+/// A handler with something to do about its own addressing overrides
+/// [applyRecord] or [onAddressMoved]; the four in this app between them
+/// adopt an id they did not mint and republish a set the account has moved.
+/// Neither override names another kind: noticing that an address moved is
+/// the gateway's, because the registry is what knows who owns which.
+abstract class RecordHandler<P> {
+  RecordGateway? _gateway;
+  ApplyRecord<P>? _apply;
+  AssembleRecord<P>? _assemble;
+
+  /// What this record is called inside its payload, and nowhere else.
+  RecordKind get kind;
+
+  /// Whether the account keeps only this record's newest version.
+  ///
+  /// It lives here rather than on [RecordKind] because it is a property of
+  /// the domain -- a note's history is the feature it has, a label set's is
+  /// not -- while the kind is only the wire's name for the record
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  bool get keepsOnlyNewestVersion;
+
+  /// Where the record for [subject] lives, minting an address if the account
+  /// has none yet.
+  ///
+  /// [subject] names which thing of this kind is meant, for a kind that has
+  /// more than one of them: a note passes its own id, and the three records
+  /// the account has exactly one of ignore it.
+  Future<String> addressOf(String? subject);
+
+  /// When a device fetches this record, relative to its first cursor scan.
+  ///
+  /// Abstract and without a default on purpose. Whether a domain's state has
+  /// to be there before the shell renders is that domain's to answer, and a
+  /// domain added later must not be able to acquire an answer by inheriting
+  /// one (`doc/adr/0018-records-on-the-wire.md`).
+  RecordFetch get fetchedWhen;
+
+  /// The address this device already knows, without minting one.
+  ///
+  /// Null means there is nothing to prioritise: either the account has never
+  /// written this record, or -- for a kind with one record per thing -- there
+  /// is no single address in the first place. Abstract for the reason
+  /// [fetchedWhen] is: a kind that says it is fetched early and then answers
+  /// null by default would be silently left out.
+  Future<String?> knownAddress();
+
+  Map<String, Object?> payloadToJson(P payload);
+
+  P jsonToPayload(Map<String, Object?> json);
+
+  /// Whether a service has said how this kind is applied and assembled.
+  bool get isBound => _apply != null;
+
+  /// Declares both halves of the crossing at once, and returns the closure
+  /// that undoes it.
+  ///
+  /// One binding per kind, because applying a record is one transaction
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`): two owners
+  /// would mean two writes to coordinate. The caller is the
+  /// feature's module, which holds the returned closure and calls it when it
+  /// tears down what it built (`core/module.dart`).
+  void Function() bind({
+    required ApplyRecord<P> apply,
+    required AssembleRecord<P> assemble,
+  }) {
+    if (_apply != null) {
+      throw StateError(
+        '${kind.wireName} records are already bound; one kind is applied and '
+        'assembled by exactly one service',
+      );
+    }
+    _apply = apply;
+    _assemble = assemble;
+    return () {
+      _apply = null;
+      _assemble = null;
+    };
+  }
+
+  /// Applies a record of this kind, exactly as the gateway received it.
+  ///
+  /// Override to do what this kind's addressing implies -- adopting an id
+  /// this device did not mint, reporting that a pointer moved -- and call
+  /// `super` for the apply itself. The gateway runs this inside one
+  /// transaction, so anything an override writes commits with the record.
+  Future<void> applyRecord(String recordId, Map<String, Object?> json) async {
+    final apply = _apply;
+    if (apply == null) throw StateError(_unbound);
+    await apply(recordId, jsonToPayload(json));
+  }
+
+  /// The record's payload as JSON, or null when there is nothing to say.
+  Future<Map<String, Object?>?> assembleRecord(String recordId) async {
+    final assemble = _assemble;
+    if (assemble == null) throw StateError(_unbound);
+    final payload = await assemble(recordId);
+    return payload == null ? null : payloadToJson(payload);
+  }
+
+  /// What this kind does when the account moves its record somewhere this
+  /// device was not writing to.
+  ///
+  /// Nothing, unless the kind has something stranded to recover. A domain
+  /// that merges by union does: everything it wrote is still under the id it
+  /// lost, so it republishes (`doc/adr/0018-records-on-the-wire.md`).
+  Future<void> onAddressMoved() async {}
+
+  /// Points this handler back at the gateway that just claimed its kind.
+  ///
+  /// `RecordGateway.register` is the only caller, and registration is the
+  /// only moment: a handler cannot reach the gateway before the gateway
+  /// knows about it, and cannot be moved to a second one afterwards.
+  void setGateway(RecordGateway gateway) {
+    if (_gateway != null && !identical(_gateway, gateway)) {
+      throw StateError(
+        'the handler for ${kind.wireName} records is already registered with '
+        'another gateway',
+      );
+    }
+    _gateway = gateway;
+  }
+
+  /// Says this kind's record has changed, from inside the handler.
+  ///
+  /// The handler's whole reach back into the gateway. Anything a handler
+  /// wants to know *about another kind* it does not get to ask for: the
+  /// registry knows that, and the handler is told.
+  Future<void> markDirty({String? subject}) {
+    final gateway = _gateway;
+    if (gateway == null) {
+      throw StateError(
+        'the handler for ${kind.wireName} records is not registered with any '
+        'gateway',
+      );
+    }
+    return gateway.markDirty(kind, subject: subject);
+  }
+
+  String get _unbound =>
+      'no service has bound ${kind.wireName} records. Composition is asserted '
+      'at startup, so reaching this means the gateway was assembled by hand';
+}
+
+/// How a record of one kind is written into the domain that owns it.
+typedef ApplyRecord<P> = Future<void> Function(String recordId, P payload);
+
+/// How a record of one kind is built out of the domain that owns it, or null
+/// when there is nothing left to say -- a note deleted between the edit and
+/// the snapshot, an account with no settings row yet.
+typedef AssembleRecord<P> = Future<P?> Function(String recordId);

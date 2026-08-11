@@ -6,9 +6,10 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
-import 'package:keepclone/sync/domain/note_snapshot.dart';
+import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
+import '../support/test_services.dart';
 
 // Record ids are v4 UUIDs and `SnapshotQueue` refuses anything else, because
 // an id shaped unlike its neighbours is a landmark on the server
@@ -28,6 +29,10 @@ void main() {
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
     queue = SnapshotQueue(database, debounce: debounce);
+    // A queue asks a gateway for the payload when a record goes quiet, so one
+    // has to be carrying it. These tests are about the debounce and the
+    // durable row; what a record *says* belongs to its own feature's tests.
+    TestServices(database, queue);
   });
 
   tearDown(() async {
@@ -75,7 +80,7 @@ void main() {
   test('rapid edits coalesce into one snapshot', () async {
     await givenNote(noteOne);
     for (var i = 0; i < 4; i++) {
-      await queue.scheduleNote(noteOne);
+      await queue.markDirty(noteOne, RecordKind.note);
     }
     await Future<void>.delayed(debounce * 3);
 
@@ -86,7 +91,7 @@ void main() {
     // The two domains stay separate locally but travel as one payload, so
     // whichever side triggered the queue, both must be in what goes out.
     await givenNote(noteOne, title: 'Groceries', body: 'milk');
-    await queue.scheduleNote(noteOne);
+    await queue.markDirty(noteOne, RecordKind.note);
     await queue.flush(noteOne);
 
     final snapshot = await queuedNote();
@@ -98,7 +103,7 @@ void main() {
     'the payload is assembled at flush time, not at schedule time',
     () async {
       await givenNote(noteOne, title: 'draft');
-      await queue.scheduleNote(noteOne);
+      await queue.markDirty(noteOne, RecordKind.note);
       await givenNote(noteOne, title: 'final');
       await Future<void>.delayed(debounce * 3);
 
@@ -111,8 +116,8 @@ void main() {
   test('edits to different notes queue separately', () async {
     await givenNote(noteOne);
     await givenNote(noteTwo);
-    await queue.scheduleNote(noteOne);
-    await queue.scheduleNote(noteTwo);
+    await queue.markDirty(noteOne, RecordKind.note);
+    await queue.markDirty(noteTwo, RecordKind.note);
     await Future<void>.delayed(debounce * 3);
 
     check(
@@ -122,9 +127,9 @@ void main() {
 
   test('each snapshot gets its own client change id', () async {
     await givenNote(noteOne);
-    await queue.scheduleNote(noteOne);
+    await queue.markDirty(noteOne, RecordKind.note);
     await queue.flush(noteOne);
-    await queue.scheduleNote(noteOne);
+    await queue.markDirty(noteOne, RecordKind.note);
     await queue.flush(noteOne);
 
     // The server keys idempotency on this, so a repeat would silently drop
@@ -134,7 +139,7 @@ void main() {
   });
 
   test('a note deleted before the flush queues nothing', () async {
-    await queue.scheduleNote(missingNote);
+    await queue.markDirty(missingNote, RecordKind.note);
     await Future<void>.delayed(debounce * 3);
 
     check(await queued()).isEmpty();
@@ -154,9 +159,9 @@ void main() {
     // Nothing on the wire says what a record holds, so the kind is carried
     // locally too: the push path needs it to know which predecessors go.
     await givenNote(noteOne);
-    await queue.scheduleNote(noteOne);
+    await queue.markDirty(noteOne, RecordKind.note);
     await queue.flush(noteOne);
-    await queue.scheduleLabels(labelsRecord);
+    await queue.markDirty(labelsRecord, RecordKind.labels);
     await queue.flush(labelsRecord);
 
     check(
@@ -166,7 +171,7 @@ void main() {
 
   test('dispose drops pending work without writing it', () async {
     await givenNote(noteOne);
-    await queue.scheduleNote(noteOne);
+    await queue.markDirty(noteOne, RecordKind.note);
     queue.dispose();
     await Future<void>.delayed(debounce * 3);
 
@@ -181,7 +186,7 @@ void main() {
 
     await check(
       database.transaction(() async {
-        await queue.scheduleNote(noteOne);
+        await queue.markDirty(noteOne, RecordKind.note);
         throw StateError('the write this schedule belongs to failed');
       }),
     ).throws<StateError>();
@@ -196,13 +201,15 @@ void main() {
     /// it.
     SnapshotQueue restart() {
       queue.dispose();
-      return queue = SnapshotQueue(database, debounce: debounce);
+      queue = SnapshotQueue(database, debounce: debounce);
+      TestServices(database, queue);
+      return queue;
     }
 
     test('an edit killed inside the debounce window is taken at the '
         'next start', () async {
       await givenNote(noteOne, title: 'written but never queued');
-      await queue.scheduleNote(noteOne);
+      await queue.markDirty(noteOne, RecordKind.note);
 
       await restart().resumeScheduled();
 
@@ -213,7 +220,7 @@ void main() {
       // Every version of a note is retained, so a launch that re-queued
       // settled notes would fill the user's history with edits nobody made.
       await givenNote(noteOne);
-      await queue.scheduleNote(noteOne);
+      await queue.markDirty(noteOne, RecordKind.note);
       await queue.flush(noteOne);
 
       await restart().resumeScheduled();
@@ -222,7 +229,7 @@ void main() {
     });
 
     test('a record of any kind is recovered, not only a note', () async {
-      await queue.scheduleLabels(labelsRecord);
+      await queue.markDirty(labelsRecord, RecordKind.labels);
 
       await restart().resumeScheduled();
 
@@ -231,7 +238,7 @@ void main() {
 
     test('a note deleted before the next start is forgotten', () async {
       // Nothing left to say, and nothing left to keep asking about.
-      await queue.scheduleNote(missingNote);
+      await queue.markDirty(missingNote, RecordKind.note);
 
       await restart().resumeScheduled();
 
@@ -242,7 +249,7 @@ void main() {
     test('a resumed snapshot says what the note is now, not what it was '
         'when it was scheduled', () async {
       await givenNote(noteOne, title: 'draft');
-      await queue.scheduleNote(noteOne);
+      await queue.markDirty(noteOne, RecordKind.note);
       final resumed = restart();
       await givenNote(noteOne, title: 'edited while nothing was watching');
 

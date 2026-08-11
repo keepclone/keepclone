@@ -104,14 +104,7 @@ class _Device {
   late final SettingsService settings = services.settings;
   late final NoteService notes = services.notes;
   late final LabelService labels = services.labels;
-  late final SyncRepository sync = SyncRepository(
-    database,
-    deviceId: deviceId,
-    noteService: notes,
-    labelService: labels,
-    settingsService: settings,
-    deviceNameService: services.devices,
-  );
+  late final SyncRepository sync = SyncRepository(database, deviceId: deviceId);
 
   late final AuthService auth = AuthService(
     sessionStore: _sessionStore,
@@ -165,7 +158,8 @@ class _Device {
     );
     _engine = SyncEngine(
       syncRepository: sync,
-      settingsService: settings,
+      recordGateway: services.gateway,
+      beforeFirstPull: services.beforeFirstPull,
       transport: _transport!,
     );
   }

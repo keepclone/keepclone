@@ -132,11 +132,13 @@ deletes a record's only remaining content" structurally impossible.
   that wrote the change it describes.** A repository committing its
   own rows and its schedule separately can be killed between the two, and
   the version it wrote would then wait for the next edit to that record to
-  be noticed at all; so every `SnapshotQueue.schedule*` writes a row and is
-  awaited, inside the caller's `transaction` block. Drift resolves a
+  be noticed at all; so `RecordGateway.markDirty` writes a row and is
+  awaited, inside the caller's `Transactor.run` block. Drift resolves a
   statement through the current zone, which is what makes the price a
-  wrapper in the five repositories and nothing more — the queue does not
-  have to be handed anything for its write to join.
+  wrapper in the four services and nothing more — the queue does not
+  have to be handed anything for its write to join. `markDirty` reads the
+  zone marker and refuses outside a transaction, so the rule is a rail
+  rather than a convention each caller has to remember.
 
   That same zone mechanism is a trap in the other direction, recorded
   because it cost real time to find: a debounce timer armed inside the

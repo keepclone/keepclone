@@ -1,12 +1,12 @@
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
-import '../../settings/domain/settings_service.dart';
-import '../../sync/data/snapshot_queue.dart';
-import '../../sync/domain/labels_snapshot.dart';
+import '../../sync/domain/record_gateway.dart';
+import '../../sync/domain/record_kind.dart';
 import '../data/label_repository.dart';
 import 'label_entry.dart';
 import 'label_index.dart';
+import 'labels_snapshot.dart';
 
 /// The single funnel for label-domain state.
 ///
@@ -23,20 +23,17 @@ import 'label_index.dart';
 class LabelService {
   LabelService({
     required LabelRepository repository,
-    required SnapshotQueue snapshots,
+    required RecordGateway gateway,
     required Transactor transactor,
-    required SettingsService settings,
     Uuid? uuid,
   }) : _repository = repository,
-       _snapshots = snapshots,
+       _gateway = gateway,
        _transactor = transactor,
-       _settings = settings,
        _uuid = uuid ?? const Uuid();
 
   final LabelRepository _repository;
-  final SnapshotQueue _snapshots;
+  final RecordGateway _gateway;
   final Transactor _transactor;
-  final SettingsService _settings;
   final Uuid _uuid;
 
   Stream<LabelIndex> watchIndex() => _repository.watchIndex();
@@ -161,13 +158,15 @@ class LabelService {
     await _collapseDuplicateNames();
   }
 
-  /// Queues the label set as it stands, without changing it.
+  /// The whole set as the record it becomes.
   ///
-  /// Used when the account's labels record has moved: this device's entries
-  /// are still only in the record it was writing to, and pushing them to the
-  /// new one is what merges the two sets back together.
-  Future<void> scheduleFullPush() async =>
-      _snapshots.scheduleLabels(await _settings.labelsRecordId());
+  /// Every state included, and an empty set is still worth pushing: it is how
+  /// the last label being trashed reaches a sibling. Dropping the trashed,
+  /// merged and purged entries would let the merge on the other side
+  /// resurrect them from a device holding an older copy.
+  Future<LabelsSnapshot> snapshot() async => LabelsSnapshot({
+    for (final entry in (await index()).entries) entry.id: entry,
+  });
 
   /// Aliases away labels that ended up sharing a name, which happens when two
   /// devices created the same one offline.
@@ -204,28 +203,32 @@ class LabelService {
     return id;
   }
 
-  /// Writes one entry and queues the label set for sync.
+  /// Writes one entry and says the label set is owed to the account.
   ///
-  /// Every mutation goes through here so that "write the row, then queue" is
-  /// one step rather than a pairing each caller has to remember -- and one
+  /// Every mutation goes through here so that "write the row, then publish"
+  /// is one step rather than a pairing each caller has to remember -- and one
   /// transaction, so that a process ending between the two cannot leave a
   /// label nothing will ever push
-  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`). Minting the record
-  /// id joins that transaction too, so an account never ends up with a label
-  /// pointing at a record id no device kept.
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`). Where the set lives
+  /// is resolved inside that transaction too, by the handler that owns the
+  /// address, so an account never ends up with a label pointing at a record
+  /// id no device kept.
   Future<void> _write(LabelEntry entry) {
     return _transactor.run(() async {
       await _repository.write(entry);
-      await _snapshots.scheduleLabels(await _settings.labelsRecordId());
+      await _gateway.markDirty(RecordKind.labels);
     });
   }
 
-  /// Strips the ids from the notes carrying them and queues each note that
+  /// Strips the ids from the notes carrying them and marks each note that
   /// changed, in one transaction for the same reason [_write] is.
+  ///
+  /// The one place this feature's label half reaches into its note half.
+  /// Closing that is `T005`'s.
   Future<void> _stripFromNotes(Set<String> labelIds) {
     return _transactor.run(() async {
       for (final noteId in await _repository.stripFromNotes(labelIds)) {
-        await _snapshots.scheduleNote(noteId);
+        await _gateway.markDirty(RecordKind.note, subject: noteId);
       }
     });
   }

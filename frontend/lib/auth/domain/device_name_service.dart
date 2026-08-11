@@ -1,8 +1,8 @@
 import '../../core/transactor.dart';
-import '../../settings/domain/settings_service.dart';
-import '../../sync/data/snapshot_queue.dart';
-import '../../sync/domain/devices_snapshot.dart';
+import '../../sync/domain/record_gateway.dart';
+import '../../sync/domain/record_kind.dart';
 import '../data/device_name_repository.dart';
+import 'devices_snapshot.dart';
 
 /// What the account's devices are called.
 ///
@@ -13,18 +13,15 @@ import '../data/device_name_repository.dart';
 class DeviceNameService {
   DeviceNameService({
     required DeviceNameRepository repository,
-    required SnapshotQueue snapshots,
+    required RecordGateway gateway,
     required Transactor transactor,
-    required SettingsService settings,
   }) : _repository = repository,
-       _snapshots = snapshots,
-       _transactor = transactor,
-       _settings = settings;
+       _gateway = gateway,
+       _transactor = transactor;
 
   final DeviceNameRepository _repository;
-  final SnapshotQueue _snapshots;
+  final RecordGateway _gateway;
   final Transactor _transactor;
-  final SettingsService _settings;
 
   /// Every name this device knows, keyed by device id.
   Future<Map<String, String>> names() => _repository.names();
@@ -34,13 +31,14 @@ class DeviceNameService {
   /// Everything this device would push, as the record it becomes.
   Future<DevicesSnapshot> snapshot() => _repository.snapshot();
 
-  /// Names a device and queues the change for the account.
+  /// Names a device and says the record is owed to the account.
   ///
   /// Minting the record id on the first rename is what keeps an account that
-  /// has never named anything from writing a settings record at all.
+  /// has never named anything from writing a settings record at all. It
+  /// happens inside this transaction, in the handler that owns the address.
   ///
-  /// The name and its schedule commit together, so that a process ending
-  /// between the two cannot leave this device renamed only for itself
+  /// The name and the promise to push it commit together, so that a process
+  /// ending between the two cannot leave this device renamed only for itself
   /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
   Future<void> rename({required String deviceId, required String name}) {
     return _transactor.run(() async {
@@ -51,7 +49,7 @@ class DeviceNameService {
           updatedAt: DateTime.now(),
         ),
       );
-      await _snapshots.scheduleDevices(await _settings.devicesRecordId());
+      await _gateway.markDirty(RecordKind.devices);
     });
   }
 

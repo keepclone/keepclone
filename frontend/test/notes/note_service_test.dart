@@ -4,25 +4,31 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
-import 'package:keepclone/sync/domain/note_snapshot.dart';
+import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/record_gateway.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
 
 import '../support/test_services.dart';
 
-/// A queue whose schedule cannot be written, which is the failure the
+/// A gateway whose promise cannot be written, which is the failure the
 /// transaction rule exists for: a row saved on this device and owed to
 /// nobody (`doc/adr/0016-snapshot-cadence-and-retention.md`).
-class _FailingQueue extends SnapshotQueue {
-  _FailingQueue(super.database);
+///
+/// Over a queue of its own, so that the shared queue keeps answering to the
+/// gateway the rest of these tests drive.
+class _FailingGateway extends RecordGateway {
+  _FailingGateway(AppDatabase database)
+    : super(SnapshotQueue(database), transactor: DatabaseTransactor(database));
 
   @override
-  Future<void> scheduleNote(String noteId) async =>
-      throw StateError('the schedule could not be written');
+  Future<void> markDirty(RecordKind kind, {String? subject}) async =>
+      throw StateError('the promise could not be written');
 }
 
 /// A transactor that runs nothing at all.
@@ -38,6 +44,7 @@ class _RefusingTransactor implements Transactor {
 void main() {
   late AppDatabase database;
   late SnapshotQueue queue;
+  late TestServices services;
   late NoteService service;
 
   setUp(() {
@@ -45,7 +52,8 @@ void main() {
     // Zero debounce so a queued snapshot is observable without waiting; the
     // coalescing window itself is covered in snapshot_queue_test.dart.
     queue = SnapshotQueue(database, debounce: Duration.zero);
-    service = TestServices(database, queue).notes;
+    services = TestServices(database, queue);
+    service = services.notes;
   });
 
   tearDown(() {
@@ -221,7 +229,7 @@ void main() {
     final failing = NoteService(
       notes: NoteRepository(database),
       documents: DocumentRepository(database),
-      snapshots: _FailingQueue(database),
+      gateway: _FailingGateway(database),
       transactor: DatabaseTransactor(database),
     );
 
@@ -239,7 +247,7 @@ void main() {
     final unguarded = NoteService(
       notes: NoteRepository(database),
       documents: DocumentRepository(database),
-      snapshots: queue,
+      gateway: services.gateway,
       transactor: _RefusingTransactor(),
     );
 

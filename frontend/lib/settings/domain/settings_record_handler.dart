@@ -1,0 +1,57 @@
+import '../../sync/domain/record_fetch.dart';
+import '../../sync/domain/record_handler.dart';
+import '../../sync/domain/record_ids.dart';
+import '../../sync/domain/record_kind.dart';
+import 'settings_snapshot.dart';
+
+/// How the account's settings record crosses the wire
+/// (`doc/adr/0023-records-route-to-their-domain.md`).
+///
+/// The one record whose address is derived rather than stored, which is what
+/// makes it the entry point a fresh device can find on its own
+/// (`doc/adr/0018-records-on-the-wire.md`).
+///
+/// It is also the record that carries where the *other* records live — and
+/// nothing about that is written here. Being the entry point is declared
+/// once, in [fetchedWhen], and the gateway draws the consequence: when this
+/// record lands it compares the addresses either side of the apply and tells
+/// whichever handler owns one that moved. Naming labels and devices here
+/// would be one feature knowing two others by name, and would go stale the
+/// day a third pointer appeared.
+class SettingsRecordHandler extends RecordHandler<SettingsSnapshot> {
+  SettingsRecordHandler({required RecordIds Function() recordIds})
+    : _recordIds = recordIds;
+
+  /// Resolved per call rather than held, because the ids come from the
+  /// account's keys — which this handler outlives: it is built at startup,
+  /// and the keys arrive when someone signs in.
+  final RecordIds Function() _recordIds;
+
+  @override
+  RecordKind get kind => RecordKind.settings;
+
+  @override
+  bool get keepsOnlyNewestVersion => true;
+
+  /// The account's entry point, and the only kind that may be: its address
+  /// is derived from the keys rather than stored, and every other address is
+  /// inside its payload.
+  @override
+  RecordFetch get fetchedWhen => RecordFetch.accountEntryPoint;
+
+  /// Derived from the account's keys rather than stored anywhere, which is
+  /// what makes it findable by a device that has only just enrolled.
+  @override
+  Future<String> addressOf(String? subject) async => _recordIds().settings;
+
+  @override
+  Future<String?> knownAddress() async => _recordIds().settings;
+
+  @override
+  Map<String, Object?> payloadToJson(SettingsSnapshot payload) =>
+      payload.toJson();
+
+  @override
+  SettingsSnapshot jsonToPayload(Map<String, Object?> json) =>
+      SettingsSnapshot.fromJson(json);
+}

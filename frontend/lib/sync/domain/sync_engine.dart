@@ -1,7 +1,8 @@
 import 'package:logging/logging.dart';
 
 import '../data/sync_repository.dart';
-import '../../settings/domain/settings_service.dart';
+import 'before_first_pull.dart';
+import 'record_gateway.dart';
 import 'sync_transport.dart';
 
 /// Drains the local queue through a [SyncTransport] and applies what comes
@@ -15,18 +16,21 @@ import 'sync_transport.dart';
 class SyncEngine {
   SyncEngine({
     required SyncRepository syncRepository,
-    required SettingsService settingsService,
+    required RecordGateway recordGateway,
+    required BeforeFirstPull beforeFirstPull,
     required SyncTransport transport,
     Duration trashRetention = const Duration(days: 7),
     Logger? logger,
   }) : _syncRepository = syncRepository,
-       _settings = settingsService,
+       _gateway = recordGateway,
+       _beforeFirstPull = beforeFirstPull,
        _transport = transport,
        _trashRetention = trashRetention,
        _logger = logger ?? Logger('SyncEngine');
 
   final SyncRepository _syncRepository;
-  final SettingsService _settings;
+  final RecordGateway _gateway;
+  final BeforeFirstPull _beforeFirstPull;
   final SyncTransport _transport;
   final Duration _trashRetention;
   final Logger _logger;
@@ -39,39 +43,36 @@ class SyncEngine {
   /// push, so they are dropped on arrival instead.
   final Set<int> _ownSequences = {};
 
-  bool _bootstrapped = false;
+  bool _fetchedFirst = false;
 
   Future<void> flush() async {
-    await _bootstrap();
+    await _fetchFirst();
     var cursor = await _pullAll();
     cursor = await _pushQueued(cursor);
     await _purgeSuperseded();
     await _purgeExpiredTrash();
   }
 
-  /// Fetches the records needed to render, before the cursor scan that would
-  /// otherwise have to reach them.
+  /// Runs the account's prioritised fetch, once, before anything is pulled.
   ///
-  /// The settings record's id is derived, so it is the one record a device
-  /// can ask for without being told where it is; the labels record id is
-  /// inside it (`doc/adr/0018-records-on-the-wire.md`). The cursor is
-  /// untouched, so the same records arrive again during the pull and are
-  /// applied idempotently -- this is about *when* they land, not whether.
-  Future<void> _bootstrap() async {
-    if (_bootstrapped) return;
+  /// **What is fetched and in what order is not decided here.** That is
+  /// `AccountBootstrap`, above this layer, because it is a startup sequence
+  /// rather than a property of syncing (`BeforeFirstPull`). What this owns is
+  /// the *when*: nothing else knows there is connectivity, and the flag is
+  /// set only after the step succeeds, so a first launch with no network
+  /// still gets its prioritised fetch when the network comes back.
+  Future<void> _fetchFirst() async {
+    if (_fetchedFirst) return;
+    await _beforeFirstPull.run(_fetchAndApply);
+    _fetchedFirst = true;
+  }
 
-    await _applyAll(
-      await _transport.fetchRecords([_settings.settingsRecordId]),
-    );
-
-    final labelsRecordId = await _settings.knownLabelsRecordId();
-    if (labelsRecordId != null) {
-      await _applyAll(await _transport.fetchRecords([labelsRecordId]));
-    }
-
-    // Only once it worked: a first launch with no network should still get
-    // its prioritised fetch when the network comes back.
-    _bootstrapped = true;
+  /// Fetches records by id and applies them, which is what the step before
+  /// the first pull is allowed to do and all it is allowed to do.
+  Future<void> _fetchAndApply(List<String> recordIds) async {
+    if (recordIds.isEmpty) return;
+    final records = await _transport.fetchRecords(recordIds);
+    await _applyAll(records);
   }
 
   /// Pulls until the server stops handing back a full page, applying as it
@@ -120,7 +121,7 @@ class SyncEngine {
     var applied = 0;
     for (final snapshot in snapshots) {
       try {
-        await _syncRepository.applyRemote(snapshot);
+        await _apply(snapshot);
         applied++;
       } on FormatException catch (error) {
         _logger.warning(
@@ -129,6 +130,27 @@ class SyncEngine {
       }
     }
     return applied;
+  }
+
+  /// Applies one record: a tombstone forgets what is left of it locally,
+  /// anything else goes to the feature that owns its kind.
+  ///
+  /// Remembering where a record landed stays here rather than moving with
+  /// the apply, because the purge ledger is the sync layer's own bookkeeping
+  /// -- and it is written from both directions, this one and the ack.
+  Future<void> _apply(RemoteSnapshot remote) async {
+    if (remote.deleted) {
+      await _syncRepository.forgetPurgedNote(remote.recordId);
+      return;
+    }
+
+    final contentJson = remote.contentJson;
+    if (contentJson == null) return;
+
+    final kind = await _gateway.receive(remote.recordId, contentJson);
+    if (_gateway.keepsOnlyNewestVersion(kind)) {
+      await _syncRepository.trackServerVersion(remote.recordId, remote.seq);
+    }
   }
 
   Future<SyncCursor> _pushQueued(SyncCursor cursor) async {
@@ -142,7 +164,7 @@ class SyncEngine {
     // Records with no history requirement keep only their newest version, so
     // remembering where this one landed is what lets the predecessor go.
     for (final snapshot in queued) {
-      if (!snapshot.kind.keepsOnlyNewestVersion) continue;
+      if (!_gateway.keepsOnlyNewestVersion(snapshot.kind)) continue;
       final seq = ack.seqByClientChangeId[snapshot.clientChangeId];
       if (seq != null) {
         await _syncRepository.trackServerVersion(snapshot.recordId, seq);

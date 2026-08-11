@@ -19,6 +19,18 @@ class DocumentRepository {
     return row?.contentJson;
   }
 
+  /// The document as the record carries it, or null for a note nobody has
+  /// opened.
+  ///
+  /// Decoded here rather than by the caller: this is the only place that
+  /// knows the column holds AppFlowy's `Document.toJson()` as text, which is
+  /// also where it is encoded on the way in.
+  Future<Map<String, Object?>?> loadDocument(String noteId) async {
+    final contentJson = await loadDocumentJson(noteId);
+    if (contentJson == null) return null;
+    return (jsonDecode(contentJson) as Map).cast<String, Object?>();
+  }
+
   /// Overwrites the note's document.
   ///
   /// [updatedAt] is the caller's rather than `now`, because a document

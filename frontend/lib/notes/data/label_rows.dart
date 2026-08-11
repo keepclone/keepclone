@@ -5,9 +5,8 @@ import '../domain/label_entry.dart';
 
 /// Translation between a `labels` row and a [LabelEntry].
 ///
-/// Shared by `LabelRepository`, which owns the table, and `SnapshotQueue`,
-/// which assembles the labels record from it at flush time. Kept in one place
-/// so the two can never disagree about what a row means.
+/// Both directions in one file so that reading a row and writing one can
+/// never disagree about what a state means.
 LabelEntry labelEntryFromRow(LabelRow row) {
   return switch (row.state) {
     LabelState.active => ActiveLabel(

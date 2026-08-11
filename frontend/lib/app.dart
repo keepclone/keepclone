@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
 
+import 'account_bootstrap.dart';
 import 'auth/auth_module.dart';
 import 'auth/data/session_store.dart';
 import 'core/crypto/crypto_suite.dart';
@@ -14,6 +15,7 @@ import 'notes/notes_module.dart';
 import 'settings/settings_module.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/data/sync_repository.dart';
+import 'sync/domain/record_gateway.dart';
 import 'sync/domain/record_ids.dart';
 import 'sync/sync_module.dart';
 import 'auth/domain/auth_service.dart';
@@ -92,28 +94,34 @@ class _AppState extends State<App> {
     // service nests inside the transaction that is already open rather than
     // opening a second one beside it.
     final transactor = DatabaseTransactor(widget.database);
+    // Built before the modules, because every one of them registers a record
+    // handler with it (`doc/adr/0023-records-route-to-their-domain.md`).
+    final recordGateway = RecordGateway(
+      widget.snapshotQueue,
+      transactor: transactor,
+    );
 
-    // Settings first: the other three features read the account's pointers
-    // through it. Then notes, then auth — which is before sync, because the
-    // sync module takes its client factory from that one, and that is what
-    // puts every authenticated call in the app behind the same reaction to a
-    // refused token.
+    // Settings first: the other three features find their records through
+    // the account's pointers. Then notes, then auth — which is before sync,
+    // because the sync module takes its client factory from that one, and
+    // that is what puts every authenticated call in the app behind the same
+    // reaction to a refused token.
     _settingsModule = SettingsModule(
       database: widget.database,
-      snapshotQueue: widget.snapshotQueue,
+      recordGateway: recordGateway,
       transactor: transactor,
       recordIds: widget.recordIds,
     );
     _notesModule = NotesModule(
       database: widget.database,
-      snapshotQueue: widget.snapshotQueue,
+      recordGateway: recordGateway,
       transactor: transactor,
       settingsService: _settingsModule.settingsService,
     );
     _authModule = AuthModule(
       authService: widget.authService,
       database: widget.database,
-      snapshotQueue: widget.snapshotQueue,
+      recordGateway: recordGateway,
       transactor: transactor,
       settingsService: _settingsModule.settingsService,
       createApiClient: widget.createApiClient,
@@ -125,15 +133,15 @@ class _AppState extends State<App> {
       syncRepository: SyncRepository(
         widget.database,
         deviceId: widget.deviceId,
-        noteService: _notesModule.noteService,
-        labelService: _notesModule.labelService,
-        settingsService: _settingsModule.settingsService,
-        deviceNameService: _authModule.deviceNameService,
       ),
-      settingsService: _settingsModule.settingsService,
+      recordGateway: recordGateway,
+      beforeFirstPull: AccountBootstrap(recordGateway),
       snapshotQueue: widget.snapshotQueue,
       createApiClient: _authModule.authenticatedClient,
     );
+    // Every kind has an owner and every owner has a binding, asserted here
+    // rather than discovered at the first record of some kind nobody claimed.
+    recordGateway.requireComposed();
     // After the first frame, never before it: recovering a snapshot the last
     // process never took is bookkeeping nothing on screen waits for, and how
     // fast the app opens is the thing a user actually notices

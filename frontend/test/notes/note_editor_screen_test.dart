@@ -9,7 +9,7 @@ import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
-import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:provider/provider.dart';
 
@@ -25,11 +25,11 @@ import '../support/test_harness.dart';
 /// gone leaves nothing else behind to look at, no widget, no listener, no
 /// row, so it is the one visible sign that it was disposed at all.
 class PendingNoteService extends NoteService {
-  PendingNoteService(AppDatabase database, SnapshotQueue snapshots)
+  PendingNoteService(AppDatabase database, RecordGateway gateway)
     : super(
         notes: NoteRepository(database),
         documents: DocumentRepository(database),
-        snapshots: snapshots,
+        gateway: gateway,
         transactor: DatabaseTransactor(database),
       );
 
@@ -111,7 +111,7 @@ void main() {
   ) async {
     final harness = TestHarness();
     final note = await harness.noteService.createNote();
-    final pending = PendingNoteService(harness.database, harness.snapshotQueue);
+    final pending = PendingNoteService(harness.database, harness.recordGateway);
 
     await tester.pumpWidget(
       harness.wrap(

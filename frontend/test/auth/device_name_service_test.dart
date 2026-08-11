@@ -7,7 +7,7 @@ import 'package:keepclone/auth/domain/device_name_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
-import 'package:keepclone/sync/domain/devices_snapshot.dart';
+import 'package:keepclone/auth/domain/devices_snapshot.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import '../support/test_services.dart';
 

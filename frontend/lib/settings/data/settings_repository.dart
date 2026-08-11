@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../../database/app_database.dart';
-import '../../sync/domain/settings_snapshot.dart';
+import '../domain/settings_snapshot.dart';
 import 'settings_table.dart';
 
 /// The account's settings row: the pointers that make bootstrap possible.

@@ -111,20 +111,14 @@ class _Fixture {
     snapshotQueue = SnapshotQueue(database, debounce: const Duration(hours: 1));
     final services = TestServices(database, snapshotQueue);
     notes = services.notes;
-    syncRepository = SyncRepository(
-      database,
-      deviceId: 'test-device',
-      noteService: notes,
-      labelService: services.labels,
-      settingsService: services.settings,
-      deviceNameService: services.devices,
-    );
+    syncRepository = SyncRepository(database, deviceId: 'test-device');
     module = SyncModule(
       session: sessions,
       keyring: () => loadKeyring ? testKeyring() : null,
       cryptoSuite: testSuite(),
       syncRepository: syncRepository,
-      settingsService: services.settings,
+      recordGateway: services.gateway,
+      beforeFirstPull: services.beforeFirstPull,
       snapshotQueue: snapshotQueue,
       // Standing in for `AuthModule.authenticatedClient`, which is what
       // `app.dart` passes: the module has no revocation policy of its own

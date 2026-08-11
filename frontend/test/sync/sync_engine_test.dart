@@ -10,11 +10,13 @@ import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
-import 'package:keepclone/sync/domain/labels_snapshot.dart';
-import 'package:keepclone/sync/domain/note_snapshot.dart';
+import 'package:keepclone/notes/domain/labels_snapshot.dart';
+import 'package:keepclone/notes/domain/note_snapshot.dart';
+import 'package:keepclone/sync/domain/before_first_pull.dart';
+import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
-import 'package:keepclone/sync/domain/settings_snapshot.dart';
+import 'package:keepclone/settings/domain/settings_snapshot.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 import '../support/test_keys.dart';
@@ -180,6 +182,8 @@ NoteSnapshot snapshotOf(String title, {bool trashed = false}) {
 void main() {
   late AppDatabase database;
   late SnapshotQueue queue;
+  late RecordGateway gateway;
+  late BeforeFirstPull beforeFirstPull;
   late SettingsService settingsService;
   late LabelService labelService;
   late SyncRepository syncRepository;
@@ -190,20 +194,16 @@ void main() {
     database = AppDatabase(NativeDatabase.memory());
     queue = SnapshotQueue(database, debounce: Duration.zero);
     final services = TestServices(database, queue);
+    gateway = services.gateway;
+    beforeFirstPull = services.beforeFirstPull;
     settingsService = services.settings;
     labelService = services.labels;
-    syncRepository = SyncRepository(
-      database,
-      deviceId: 'test-device',
-      noteService: services.notes,
-      labelService: labelService,
-      settingsService: settingsService,
-      deviceNameService: services.devices,
-    );
+    syncRepository = SyncRepository(database, deviceId: 'test-device');
     server = _FakeServer();
     syncEngine = SyncEngine(
       syncRepository: syncRepository,
-      settingsService: settingsService,
+      recordGateway: services.gateway,
+      beforeFirstPull: services.beforeFirstPull,
       transport: server,
     );
   });
@@ -308,7 +308,8 @@ void main() {
 
     final restarted = SyncEngine(
       syncRepository: syncRepository,
-      settingsService: settingsService,
+      recordGateway: gateway,
+      beforeFirstPull: beforeFirstPull,
       transport: server,
     );
     server.calls.clear();

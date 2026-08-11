@@ -5,11 +5,13 @@ import '../core/module.dart';
 import '../core/transactor.dart';
 import '../database/app_database.dart';
 import '../settings/domain/settings_service.dart';
-import '../sync/data/snapshot_queue.dart';
+import '../sync/domain/record_gateway.dart';
 import 'data/document_repository.dart';
 import 'data/label_repository.dart';
 import 'data/note_repository.dart';
 import 'domain/label_service.dart';
+import 'domain/labels_record_handler.dart';
+import 'domain/note_record_handler.dart';
 import 'domain/note_service.dart';
 
 /// The notes feature, as one thing
@@ -20,27 +22,52 @@ import 'domain/note_service.dart';
 /// documents are not — they travel as one record
 /// (`doc/adr/0011-one-snapshot-per-note.md`) and no caller wants one without
 /// the other.
+///
+/// Two services means two record kinds, and therefore two handlers: this is
+/// the only module that registers more than one
+/// (`doc/adr/0023-records-route-to-their-domain.md`).
 class NotesModule implements Module {
   NotesModule({
     required AppDatabase database,
-    required SnapshotQueue snapshotQueue,
+    required RecordGateway recordGateway,
     required Transactor transactor,
     required SettingsService settingsService,
   }) : noteService = NoteService(
          notes: NoteRepository(database),
          documents: DocumentRepository(database),
-         snapshots: snapshotQueue,
+         gateway: recordGateway,
          transactor: transactor,
        ),
        labelService = LabelService(
          repository: LabelRepository(database),
-         snapshots: snapshotQueue,
+         gateway: recordGateway,
          transactor: transactor,
-         settings: settingsService,
-       );
+       ) {
+    final notes = NoteRecordHandler();
+    final labels = LabelsRecordHandler(settings: settingsService);
+    recordGateway.register(notes);
+    recordGateway.register(labels);
+    _unbind = [
+      notes.bind(
+        apply: noteService.applyRemote,
+        assemble: noteService.snapshot,
+      ),
+      labels.bind(
+        apply: (recordId, payload) => labelService.applyRemote(payload),
+        assemble: (_) async => labelService.snapshot(),
+      ),
+    ];
+  }
 
   final NoteService noteService;
   final LabelService labelService;
+
+  /// What the two bindings undo.
+  ///
+  /// Held here rather than by the services: after the service layer landed,
+  /// nothing in this feature has a lifetime of its own, and a module disposes
+  /// what its constructor built (`core/module.dart`).
+  late final List<void Function()> _unbind;
 
   @override
   late final List<SingleChildWidget> providers = [
@@ -48,8 +75,12 @@ class NotesModule implements Module {
     Provider<LabelService>.value(value: labelService),
   ];
 
-  /// Nothing to release. The editor's own session holds the only thing in
-  /// this feature with a lifetime, and `NoteEditorScreen` disposes it.
+  /// Only the bindings. The editor's own session holds the only other thing
+  /// in this feature with a lifetime, and `NoteEditorScreen` disposes it.
   @override
-  void dispose() {}
+  void dispose() {
+    for (final unbind in _unbind) {
+      unbind();
+    }
+  }
 }

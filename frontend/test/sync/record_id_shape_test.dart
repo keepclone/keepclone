@@ -7,6 +7,8 @@ import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/record_ids.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
+import '../support/test_keys.dart';
 import '../support/test_services.dart';
 
 /// Every id an account puts on the wire has to be shaped like every other
@@ -57,7 +59,7 @@ void main() {
   });
 
   test('the derived settings record id is shaped like a record id', () async {
-    check(isRecordIdShape(settings.settingsRecordId)).isTrue();
+    check(isRecordIdShape(testRecordIds().settings)).isTrue();
   });
 
   // An id of the wrong shape has to be refused in the shipped app, not only
@@ -70,13 +72,17 @@ void main() {
   // `AssertionError`, and demanding an `ArgumentError` passes only while the
   // rule is an ordinary `if` that no build mode strips.
   test('the queue refuses a record id of the wrong shape', () async {
-    await check(queue.scheduleNote('note-1')).throws<ArgumentError>(
+    await check(
+      queue.markDirty('note-1', RecordKind.note),
+    ).throws<ArgumentError>(
       (error) => error.has((it) => it.invalidValue, 'id').equals('note-1'),
     );
   });
 
   test('a refused record id leaves nothing scheduled', () async {
-    await check(queue.scheduleNote('note-1')).throws<ArgumentError>();
+    await check(
+      queue.markDirty('note-1', RecordKind.note),
+    ).throws<ArgumentError>();
 
     final scheduled = await database.select(database.scheduledSnapshots).get();
 

@@ -1,6 +1,6 @@
 # ADR-0023: Features reach the wire through one record gateway
 
-- **Status:** Accepted, unbuilt
+- **Status:** Accepted, built
 - **Decided:** 2026-08-05; widened to both directions 2026-08-10
 - **Refines:** [ADR-0016](0016-snapshot-cadence-and-retention.md),
   [ADR-0018](0018-records-on-the-wire.md),
@@ -131,3 +131,53 @@ back into two switches is a mechanical edit.
   — but the owner is now the labels handler, reached through the gateway,
   rather than the labels domain observing a settings pointer. The rule and
   its reason are unchanged; only its owner is.
+
+- **2026-08-11** — The handler answers one more question, and it is not the
+  gateway's.
+
+  Each handler now declares a `RecordFetch`: whether its record is the
+  account's entry point, is named by the entry point, or is reached by the
+  ordinary cursor scan. Abstract, with no default, so a domain joining
+  record-based sync is asked rather than defaulted
+  ([ADR-0018](0018-records-on-the-wire.md)).
+
+  This is the second per-kind property to land on the handler rather than on
+  `RecordKind`, and for the same reason as the first: the enum is the wire's
+  own vocabulary and its values are serialised, while whether a domain's
+  state is wanted before the shell renders is a property of that domain.
+  Putting it on the enum was proposed — it is the chokepoint a new kind
+  cannot pass — and rejected because the handler is that same chokepoint one
+  step later, and in the layer that has the answer.
+
+  **The gateway does not gain a startup concern.** It answers "which
+  addresses are fetched at this point", which is the address lookup it
+  already had, and knows nothing about the order or about an app being
+  ready. The sequence that uses it sits above sync, where it can be read in
+  one file.
+
+- **2026-08-11** — Noticing that an address moved is the gateway's, not the
+  entry point's.
+
+  "Cross-domain reactions go through the gateway" was half true in the code:
+  the *routing* went through it, but the **detection** sat in the settings
+  handler, which compared its two pointers either side of an apply and named
+  `RecordKind.labels` and `RecordKind.devices` to report them. One feature
+  knowing two others by name, and stale the day a third pointer appears.
+
+  Detection moves in. `receive` snapshots the addresses before an apply and
+  compares after — but only when the record being applied is the account
+  entry point, which is *by definition* the record the other addresses live
+  inside ([ADR-0018](0018-records-on-the-wire.md)). Every other kind skips it
+  on one comparison. No handler names another's kind, and a domain added
+  later gets the recovery by answering the two members every handler already
+  answers.
+
+  `RecordGateway.addressMoved` stops being public with it, and
+  `SettingsRecordHandler` stops holding `SettingsService` — it had it for
+  that comparison and nothing else.
+
+  This is the second use of `RecordFetch.accountEntryPoint`, and it is the
+  same fact rather than an overload: the value already means "the record
+  every other address is inside". A record kind that carried addresses
+  without being the entry point would be a new decision, and composition
+  already asserts there is exactly one.
