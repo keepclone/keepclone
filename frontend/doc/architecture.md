@@ -429,7 +429,7 @@ unreachable server is quiet — `ApiClient` turns every transport failure
 into an `ApiException` with no status code, which is what makes "offline"
 distinguishable from "broken". Everything else — a `SyncCodecException`
 from encode, a `StateError` from deriving a record id with no keyring,
-anything out of the trash purge loop — is logged at severe with its stack.
+anything out of the purge loop — is logged at severe with its stack.
 Before this, the widget that owned the timer caught only `ApiException`, so
 all of that became an unhandled async error with no handler and no log,
 every five seconds.
@@ -543,6 +543,18 @@ payload declares it and both ends read it, and a closed set is what makes the
 startup assert possible at all. What a kind *implies* is not on the enum —
 `keepsOnlyNewestVersion` sits on the handler, because a note's history is a
 feature notes have and a label set's is not.
+
+**Deleting a record is the same split.** Purging is a sync capability;
+*which* records have outlived their usefulness is a domain rule, and only
+notes have one — the trash's retention window, which `NoteService` owns
+along with the seven days it measures
+([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)). Sync
+asks the gateway what every domain has finished with, purges each server-side
+and then forgets it locally. Forgetting is a **broadcast**: a tombstone
+carries no payload and therefore no kind, so every handler is asked and only
+the owner has rows under that id. Sync drops its own rows for the record —
+the outbox row above all, since one outliving the note it describes would
+push it straight back — in the same transaction.
 
 **Notes are overwritten; the label set is merged.** Union by id,
 last-write-wins per entry, so two devices creating labels offline both keep

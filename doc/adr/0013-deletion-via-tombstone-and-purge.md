@@ -19,9 +19,13 @@ Deleting a note has two stages that are easy to confuse:
 
 The trash period is client-side metadata — the server never learns when a
 note is due to be purged — and it is Keep's 7 days. Today that is a constant,
-the `Duration(days: 7)` `SyncEngine` takes as a constructor argument. It is
-shaped to become a user-visible setting carried in the settings record, but
-it is not one until a settings screen exists to change it.
+the `Duration(days: 7)` `NoteService` takes as a constructor argument. It
+lives with the notes domain rather than with sync, because *when a note has
+outlived its trash* is a notes rule; sync asks each domain what it has
+finished with and is told a list of record ids
+([ADR-0023](0023-records-route-to-their-domain.md)). It is shaped to become a
+user-visible setting carried in the settings record, but it is not one until
+a settings screen exists to change it.
 
 It runs **from `trashed_at`**, which is why the payload carries a stamp
 rather than a flag. The clock has to be a property of the note that every

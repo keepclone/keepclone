@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/domain/devices_snapshot.dart';
@@ -45,6 +46,12 @@ class _StubHandler extends RecordHandler<String> {
 
   @override
   Future<String?> knownAddress() async => null;
+
+  @override
+  Future<List<String>> purgeable() async => const [];
+
+  @override
+  Future<void> forget(String recordId) async {}
 
   @override
   Map<String, Object?> payloadToJson(String payload) => {'value': payload};
@@ -209,6 +216,44 @@ void main() {
     final entry = (entries['device-a']! as Map).cast<String, Object?>();
     check(entry.keys).deepEquals(['name', 'updated_at']);
     check(entry['name']).equals('Pixel 8');
+  });
+
+  group('records the account has finished with', () {
+    test('the domain decides what is purgeable, not sync', () async {
+      // The rule -- a note whose time in the trash has run out -- is the
+      // notes domain's. The gateway collects, and the three account-wide
+      // kinds have nothing to offer because their records are the account.
+      final note = await services.notes.createNote();
+      await services.notes.trash(note.id);
+      await services.labels.create('work');
+      await services.devices.rename(deviceId: 'device-a', name: 'Pixel 8');
+
+      check(await gateway.purgeableRecords()).isEmpty();
+
+      await database
+          .update(database.notes)
+          .write(
+            NotesCompanion(
+              trashedAt: Value(
+                DateTime.now().subtract(const Duration(days: 30)),
+              ),
+            ),
+          );
+
+      check(await gateway.purgeableRecords()).deepEquals([note.id]);
+    });
+
+    test('forgetting reaches the owner and nobody else', () async {
+      // Broadcast rather than routed, because a tombstone carries no kind.
+      // Only the handler that owns the id has anything under it.
+      final note = await services.notes.createNote();
+      await services.labels.create('work');
+
+      await gateway.forget(note.id);
+
+      check(await services.notes.getNote(note.id)).isNull();
+      check((await services.labels.index()).active).isNotEmpty();
+    });
   });
 
   group('marking a record dirty', () {

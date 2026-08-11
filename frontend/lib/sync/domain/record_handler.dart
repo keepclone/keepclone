@@ -108,6 +108,24 @@ abstract class RecordHandler<P> {
     await apply(recordId, jsonToPayload(json));
   }
 
+  /// Records of this kind the account may now drop entirely, if any.
+  ///
+  /// The rule for *when* a record has outlived its usefulness is the
+  /// domain's: only notes have one, and only because the trash has a
+  /// retention window (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  /// Sync asks the server to drop what this returns; it does not know what
+  /// made a record eligible.
+  Future<List<String>> purgeable();
+
+  /// Drops this domain's local trace of a record the account has deleted.
+  ///
+  /// **Broadcast, not routed.** A tombstone carries no payload and therefore
+  /// no kind, so every handler is asked and only the owner has anything to
+  /// drop. Sync deletes its own rows for the record separately, in the same
+  /// transaction -- an outbox row outliving the note it describes would push
+  /// it straight back.
+  Future<void> forget(String recordId);
+
   /// The record's payload as JSON, or null when there is nothing to say.
   Future<Map<String, Object?>?> assembleRecord(String recordId) async {
     final assemble = _assemble;

@@ -43,7 +43,7 @@ class NotesModule implements Module {
          gateway: recordGateway,
          transactor: transactor,
        ) {
-    final notes = NoteRecordHandler();
+    final notes = NoteRecordHandler(notes: noteService);
     final labels = LabelsRecordHandler(settings: settingsService);
     recordGateway.register(notes);
     recordGateway.register(labels);

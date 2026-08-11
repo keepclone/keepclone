@@ -33,17 +33,24 @@ class NoteService {
     required DocumentRepository documents,
     required RecordGateway gateway,
     required Transactor transactor,
+    Duration trashRetention = const Duration(days: 7),
     Uuid? uuid,
   }) : _notes = notes,
        _documents = documents,
        _gateway = gateway,
        _transactor = transactor,
+       _trashRetention = trashRetention,
        _uuid = uuid ?? const Uuid();
 
   final NoteRepository _notes;
   final DocumentRepository _documents;
   final RecordGateway _gateway;
   final Transactor _transactor;
+
+  /// How long a trashed note is kept before the account may drop it. Seven
+  /// days, like Keep's.
+  final Duration _trashRetention;
+
   final Uuid _uuid;
 
   Stream<List<Note>> watchNotes({
@@ -162,6 +169,30 @@ class NoteService {
 
   Future<String?> loadDocumentJson(String noteId) =>
       _documents.loadDocumentJson(noteId);
+
+  /// Notes whose time in the trash has run out.
+  ///
+  /// Every device runs the same window against the same `trashedAt`, which it
+  /// read out of the same snapshot, so they agree on what has expired without
+  /// comparing clocks or coordinating
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). Deletion has
+  /// already converged by then; dropping the record only reclaims storage.
+  Future<List<String>> trashedPastRetention() {
+    final cutoff = DateTime.now().subtract(_trashRetention);
+    return _notes.trashedBefore(cutoff);
+  }
+
+  /// Drops every local trace of a note the account has deleted.
+  ///
+  /// One transaction, so a note cannot lose its row and keep its content.
+  /// Nothing is marked dirty: the account has already decided, and a snapshot
+  /// of a purged note would resurrect it on the next device to see it.
+  Future<void> forget(String noteId) {
+    return _transactor.run(() async {
+      await _notes.forget(noteId);
+      await _documents.forget(noteId);
+    });
+  }
 
   /// Overwrites the note's document and queues the note.
   ///

@@ -136,6 +136,7 @@ class _AppState extends State<App> {
       ),
       recordGateway: recordGateway,
       beforeFirstPull: AccountBootstrap(recordGateway),
+      transactor: transactor,
       snapshotQueue: widget.snapshotQueue,
       createApiClient: _authModule.authenticatedClient,
     );

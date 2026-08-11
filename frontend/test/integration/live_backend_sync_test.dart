@@ -160,6 +160,7 @@ class _Device {
       syncRepository: sync,
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
+      transactor: services.transactor,
       transport: _transport!,
     );
   }

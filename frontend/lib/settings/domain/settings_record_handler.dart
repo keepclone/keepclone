@@ -47,6 +47,15 @@ class SettingsRecordHandler extends RecordHandler<SettingsSnapshot> {
   @override
   Future<String?> knownAddress() async => _recordIds().settings;
 
+  /// Never: one record for the whole account, which the account keeps for as
+  /// long as it exists. There is no trash for it to fall out of.
+  @override
+  Future<List<String>> purgeable() async => const [];
+
+  /// Nothing, for the same reason -- no tombstone for this kind can arrive.
+  @override
+  Future<void> forget(String recordId) async {}
+
   @override
   Map<String, Object?> payloadToJson(SettingsSnapshot payload) =>
       payload.toJson();

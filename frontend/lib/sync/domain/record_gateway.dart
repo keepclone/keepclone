@@ -181,6 +181,36 @@ class RecordGateway {
   Future<void> flush(RecordKind kind, {String? subject}) async =>
       _queue.flush(await _handlerFor(kind).addressOf(subject));
 
+  /// Every record the account may now drop entirely, from every domain that
+  /// has a rule for one.
+  ///
+  /// Sync asks the server to drop what this returns and knows nothing about
+  /// what made a record eligible: today only notes have such a rule, and it
+  /// is the trash's retention window
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  Future<List<String>> purgeableRecords() async {
+    final purgeable = <String>[];
+    for (final handler in _handlers.values) {
+      final records = await handler.purgeable();
+      purgeable.addAll(records);
+    }
+    return purgeable;
+  }
+
+  /// Drops every domain's local trace of a record the account has deleted.
+  ///
+  /// **Broadcast, not routed.** A tombstone carries no payload and therefore
+  /// no kind, so there is nothing to route on; every handler is asked and
+  /// only the owner has anything under that id. Sync's own rows for the
+  /// record are not this method's -- the caller drops those in the same
+  /// transaction, because an outbox row outliving the note it describes
+  /// would push it straight back.
+  Future<void> forget(String recordId) async {
+    for (final handler in _handlers.values) {
+      await handler.forget(recordId);
+    }
+  }
+
   /// Every address this device knows, by the kind that owns it.
   ///
   /// A kind with no address yet is absent rather than null, which is what

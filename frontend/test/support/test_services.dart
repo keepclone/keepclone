@@ -65,7 +65,7 @@ class TestServices {
     );
 
     final settingsHandler = SettingsRecordHandler(recordIds: recordIds);
-    final noteHandler = NoteRecordHandler();
+    final noteHandler = NoteRecordHandler(notes: notes);
     final labelsHandler = LabelsRecordHandler(settings: settings);
     final devicesHandler = DevicesRecordHandler(settings: settings);
     gateway.register(settingsHandler);

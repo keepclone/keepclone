@@ -119,6 +119,7 @@ class _Fixture {
       syncRepository: syncRepository,
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
+      transactor: services.transactor,
       snapshotQueue: snapshotQueue,
       // Standing in for `AuthModule.authenticatedClient`, which is what
       // `app.dart` passes: the module has no revocation policy of its own

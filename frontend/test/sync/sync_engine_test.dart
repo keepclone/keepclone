@@ -4,6 +4,7 @@ import 'package:checks/checks.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
@@ -184,6 +185,7 @@ void main() {
   late SnapshotQueue queue;
   late RecordGateway gateway;
   late BeforeFirstPull beforeFirstPull;
+  late Transactor transactor;
   late SettingsService settingsService;
   late LabelService labelService;
   late SyncRepository syncRepository;
@@ -196,6 +198,7 @@ void main() {
     final services = TestServices(database, queue);
     gateway = services.gateway;
     beforeFirstPull = services.beforeFirstPull;
+    transactor = services.transactor;
     settingsService = services.settings;
     labelService = services.labels;
     syncRepository = SyncRepository(database, deviceId: 'test-device');
@@ -205,6 +208,7 @@ void main() {
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
       transport: server,
+      transactor: services.transactor,
     );
   });
 
@@ -311,6 +315,7 @@ void main() {
       recordGateway: gateway,
       beforeFirstPull: beforeFirstPull,
       transport: server,
+      transactor: transactor,
     );
     server.calls.clear();
     await restarted.flush();

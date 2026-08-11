@@ -26,7 +26,7 @@ class MockSyncTransport implements SyncTransport {
 
     for (final snapshot in snapshots) {
       _logger.info(
-        'push snapshot: note=${snapshot.recordId} '
+        'push snapshot: recordId=${snapshot.recordId} '
         'bytes=${snapshot.contentJson.length}',
       );
       final seq = ++_nextSeq;

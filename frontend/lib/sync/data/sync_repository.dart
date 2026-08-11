@@ -4,9 +4,8 @@ import '../domain/sync_transport.dart';
 import '../../core/database/key_value_table.dart';
 import '../../database/app_database.dart';
 
-/// The sync layer's own rows: the outbox, the pull cursor, the ledger of
-/// server-side versions owed a purge, and the local traces of a record the
-/// account has deleted.
+/// The sync layer's own rows: the outbox, the pull cursor, and the ledger of
+/// server-side versions owed a purge.
 ///
 /// Rows and queries only. Which feature owns a record, how one is applied and
 /// how its payload is built are `RecordGateway`'s
@@ -123,51 +122,21 @@ class SyncRepository {
     )..where((t) => t.seq.isIn(seqs))).go();
   }
 
-  /// Notes trashed longer ago than [retention], which a client may now ask
-  /// the server to purge.
+  /// Drops sync's own rows for a record the account has deleted.
   ///
-  /// Measured from `trashedAt`, which every device reads out of the same
-  /// snapshot, so siblings reach the same conclusion without comparing
-  /// clocks. `updatedAt` cannot serve: it means *last edited*, so a later
-  /// write to a trashed row would postpone the purge, and a snapshot whose
-  /// last edit predates its trashing would bring it forward
-  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  /// The outbox deletion is the point of this: a push still waiting to go out
+  /// for a record the account has deleted would resurrect it on arrival. It
+  /// is also the one place a queue row dies without having been delivered.
   ///
-  /// A live note has no stamp, and null never compares less than the cutoff,
-  /// so nothing outside the trash is selected.
-  Future<List<String>> notesPastTrashRetention(Duration retention) async {
-    final cutoff = DateTime.now().subtract(retention);
-    final rows = await (_db.select(
-      _db.notes,
-    )..where((t) => t.trashedAt.isSmallerThanValue(cutoff))).get();
-    return rows.map((row) => row.id).toList(growable: false);
-  }
-
-  /// Drops every trace of a note locally, without queueing anything.
-  Future<void> forgetPurgedNote(String noteId) => _forget(noteId);
-
-  /// Drops the note's own rows, anything still queued for it, and any
-  /// snapshot of it still owed.
-  ///
-  /// The queue deletion is the reason this is not a plain cascade: a push
-  /// still waiting to go out for a note the account has deleted would
-  /// resurrect it on arrival. It is also the one place a queue row dies
-  /// without having been delivered.
-  Future<void> _forget(String noteId) async {
-    await _db.transaction(() async {
-      await (_db.delete(_db.notes)..where((t) => t.id.equals(noteId))).go();
-      await (_db.delete(
-        _db.documents,
-      )..where((t) => t.noteId.equals(noteId))).go();
-      await (_db.delete(
-        _db.noteLabels,
-      )..where((t) => t.noteId.equals(noteId))).go();
-      await (_db.delete(
-        _db.recordSnapshots,
-      )..where((t) => t.recordId.equals(noteId))).go();
-      await (_db.delete(
-        _db.scheduledSnapshots,
-      )..where((t) => t.recordId.equals(noteId))).go();
-    });
+  /// The record's *domain* rows are its own feature's to drop, through its
+  /// handler (`doc/adr/0023-records-route-to-their-domain.md`). The caller
+  /// runs both in one transaction.
+  Future<void> forgetRecord(String recordId) async {
+    await (_db.delete(
+      _db.recordSnapshots,
+    )..where((t) => t.recordId.equals(recordId))).go();
+    await (_db.delete(
+      _db.scheduledSnapshots,
+    )..where((t) => t.recordId.equals(recordId))).go();
   }
 }

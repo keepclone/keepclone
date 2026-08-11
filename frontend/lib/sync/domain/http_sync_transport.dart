@@ -79,7 +79,7 @@ class HttpSyncTransport implements SyncTransport {
   @override
   Future<void> purgeRecord(String recordId) async {
     await _apiClient.purgeRecord(recordId);
-    _logger.info('purged note $recordId');
+    _logger.info('purged record $recordId');
   }
 
   @override

@@ -31,6 +31,13 @@ class DocumentRepository {
     return (jsonDecode(contentJson) as Map).cast<String, Object?>();
   }
 
+  /// Drops the note's content.
+  Future<void> forget(String noteId) async {
+    await (_db.delete(
+      _db.documents,
+    )..where((t) => t.noteId.equals(noteId))).go();
+  }
+
   /// Overwrites the note's document.
   ///
   /// [updatedAt] is the caller's rather than `now`, because a document

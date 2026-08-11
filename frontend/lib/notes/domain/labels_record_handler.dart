@@ -37,6 +37,15 @@ class LabelsRecordHandler extends RecordHandler<LabelsSnapshot> {
   @override
   Future<String?> knownAddress() => _settings.knownLabelsRecordId();
 
+  /// Never: one record for the whole account, which the account keeps for as
+  /// long as it exists. There is no trash for it to fall out of.
+  @override
+  Future<List<String>> purgeable() async => const [];
+
+  /// Nothing, for the same reason -- no tombstone for this kind can arrive.
+  @override
+  Future<void> forget(String recordId) async {}
+
   @override
   Map<String, Object?> payloadToJson(LabelsSnapshot payload) =>
       payload.toJson();

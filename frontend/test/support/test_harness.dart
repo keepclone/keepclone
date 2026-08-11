@@ -66,6 +66,7 @@ class TestHarness {
       syncRepository: syncRepository,
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
+      transactor: services.transactor,
       snapshotQueue: snapshotQueue,
       // Never called, and it fails loudly rather than opening a socket if
       // that ever stops being true: a presentation test reaching the

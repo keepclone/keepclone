@@ -2,6 +2,7 @@ import 'package:keepclone/sync/domain/record_handler.dart';
 
 import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_kind.dart';
+import 'note_service.dart';
 import 'note_snapshot.dart';
 
 /// How a note crosses the wire
@@ -10,6 +11,10 @@ import 'note_snapshot.dart';
 /// The only kind with one record per thing rather than one per account, which
 /// is why it is the only one that needs a subject to address.
 class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
+  NoteRecordHandler({required NoteService notes}) : _notes = notes;
+
+  final NoteService _notes;
+
   @override
   RecordKind get kind => RecordKind.note;
 
@@ -43,6 +48,15 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   /// None, for the same reason.
   @override
   Future<String?> knownAddress() async => null;
+
+  /// The only kind with records that outlive their usefulness: a note whose
+  /// time in the trash has run out. What "run out" means is the notes
+  /// domain's, and sync never learns it.
+  @override
+  Future<List<String>> purgeable() => _notes.trashedPastRetention();
+
+  @override
+  Future<void> forget(String recordId) => _notes.forget(recordId);
 
   @override
   Map<String, Object?> payloadToJson(NoteSnapshot payload) => payload.toJson();

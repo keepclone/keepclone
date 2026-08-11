@@ -93,6 +93,37 @@ class NoteRepository {
     );
   }
 
+  /// Notes trashed longer ago than [cutoff], which the account may now drop.
+  ///
+  /// Measured from `trashedAt`, which every device reads out of the same
+  /// snapshot, so siblings reach the same conclusion without comparing
+  /// clocks. `updatedAt` cannot serve: it means *last edited*, so a later
+  /// write to a trashed row would postpone the purge, and a snapshot whose
+  /// last edit predates its trashing would bring it forward
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// A live note has no stamp, and null never compares less than the cutoff,
+  /// so nothing outside the trash is selected.
+  Future<List<String>> trashedBefore(DateTime cutoff) async {
+    final rows = await (_db.select(
+      _db.notes,
+    )..where((t) => t.trashedAt.isSmallerThanValue(cutoff))).get();
+    return rows.map((row) => row.id).toList(growable: false);
+  }
+
+  /// Drops the note row and its label links.
+  ///
+  /// A real delete rather than a state, unlike a label: a purged note is one
+  /// the account has finished with, and every device reaches that conclusion
+  /// from the same retention window rather than from a record it has to keep
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  Future<void> forget(String noteId) async {
+    await (_db.delete(_db.notes)..where((t) => t.id.equals(noteId))).go();
+    await (_db.delete(
+      _db.noteLabels,
+    )..where((t) => t.noteId.equals(noteId))).go();
+  }
+
   /// Writes a brand new note.
   Future<void> insert(Note note) async {
     await _db

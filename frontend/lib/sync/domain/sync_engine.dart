@@ -1,5 +1,6 @@
 import 'package:logging/logging.dart';
 
+import '../../core/transactor.dart';
 import '../data/sync_repository.dart';
 import 'before_first_pull.dart';
 import 'record_gateway.dart';
@@ -19,20 +20,20 @@ class SyncEngine {
     required RecordGateway recordGateway,
     required BeforeFirstPull beforeFirstPull,
     required SyncTransport transport,
-    Duration trashRetention = const Duration(days: 7),
+    required Transactor transactor,
     Logger? logger,
   }) : _syncRepository = syncRepository,
        _gateway = recordGateway,
        _beforeFirstPull = beforeFirstPull,
        _transport = transport,
-       _trashRetention = trashRetention,
+       _transactor = transactor,
        _logger = logger ?? Logger('SyncEngine');
 
   final SyncRepository _syncRepository;
   final RecordGateway _gateway;
   final BeforeFirstPull _beforeFirstPull;
   final SyncTransport _transport;
-  final Duration _trashRetention;
+  final Transactor _transactor;
   final Logger _logger;
 
   /// Sequences this device wrote and has not yet passed with its cursor.
@@ -50,7 +51,7 @@ class SyncEngine {
     var cursor = await _pullAll();
     cursor = await _pushQueued(cursor);
     await _purgeSuperseded();
-    await _purgeExpiredTrash();
+    await _purgeFinishedRecords();
   }
 
   /// Runs the account's prioritised fetch, once, before anything is pulled.
@@ -140,7 +141,7 @@ class SyncEngine {
   /// -- and it is written from both directions, this one and the ack.
   Future<void> _apply(RemoteSnapshot remote) async {
     if (remote.deleted) {
-      await _syncRepository.forgetPurgedNote(remote.recordId);
+      await _forget(remote.recordId);
       return;
     }
 
@@ -208,19 +209,36 @@ class SyncEngine {
     _logger.info('purged ${seqs.length} superseded version(s)');
   }
 
-  /// Asks the server to purge notes whose trash period has elapsed.
+  /// Asks the server to drop the records their own domains have finished
+  /// with.
   ///
-  /// Deletion has already converged by this point -- every device saw the
-  /// trashed snapshot through normal sync. This only reclaims storage, so a
-  /// failure here is logged and retried next time rather than surfaced.
-  Future<void> _purgeExpiredTrash() async {
-    final expired = await _syncRepository.notesPastTrashRetention(
-      _trashRetention,
-    );
-    for (final noteId in expired) {
-      await _transport.purgeRecord(noteId);
-      await _syncRepository.forgetPurgedNote(noteId);
-      _logger.info('purged expired note $noteId');
+  /// **Which records those are is never decided here.** Each domain answers
+  /// for its own kind through its handler; today only notes have such a rule,
+  /// and it is the trash's retention window. Deletion has already converged
+  /// by this point -- every device saw the trashed snapshot through normal
+  /// sync and ran the same window against the same stamp -- so this only
+  /// reclaims storage.
+  ///
+  /// Purged one at a time, each paired with its local forget, so a failure
+  /// part-way leaves what did go consistent and the rest for the next flush.
+  Future<void> _purgeFinishedRecords() async {
+    final finished = await _gateway.purgeableRecords();
+    for (final recordId in finished) {
+      await _transport.purgeRecord(recordId);
+      await _forget(recordId);
+      _logger.info('purged $recordId');
     }
+  }
+
+  /// Drops every local trace of a record the account has deleted: each
+  /// domain's own rows, and sync's.
+  ///
+  /// One transaction, because an outbox row outliving the record it describes
+  /// would push it straight back on the next flush.
+  Future<void> _forget(String recordId) {
+    return _transactor.run(() async {
+      await _gateway.forget(recordId);
+      await _syncRepository.forgetRecord(recordId);
+    });
   }
 }

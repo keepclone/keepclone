@@ -10,6 +10,7 @@ import '../auth/domain/keyring.dart';
 import '../core/crypto/crypto_suite.dart';
 import '../core/module.dart';
 import '../core/network/api_client.dart';
+import '../core/transactor.dart';
 import 'data/snapshot_queue.dart';
 import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
@@ -44,6 +45,7 @@ class SyncModule implements Module {
     required SyncRepository syncRepository,
     required RecordGateway recordGateway,
     required BeforeFirstPull beforeFirstPull,
+    required Transactor transactor,
     required SnapshotQueue snapshotQueue,
     required ApiClient Function(Uri baseUrl, String token) createApiClient,
     Duration interval = const Duration(seconds: 5),
@@ -55,6 +57,7 @@ class SyncModule implements Module {
        _syncRepository = syncRepository,
        _recordGateway = recordGateway,
        _beforeFirstPull = beforeFirstPull,
+       _transactor = transactor,
        _snapshotQueue = snapshotQueue,
        _createApiClient = createApiClient,
        _exitPushTimeout = exitPushTimeout {
@@ -76,6 +79,7 @@ class SyncModule implements Module {
   final SyncRepository _syncRepository;
   final RecordGateway _recordGateway;
   final BeforeFirstPull _beforeFirstPull;
+  final Transactor _transactor;
 
   /// Not part of the per-session stack: the queue outlives every session,
   /// because what it holds has to survive signing out and back in. It is
@@ -239,6 +243,7 @@ class SyncModule implements Module {
         syncRepository: _syncRepository,
         recordGateway: _recordGateway,
         beforeFirstPull: _beforeFirstPull,
+        transactor: _transactor,
         transport: HttpSyncTransport(
           apiClient: SyncApiClient(apiClient),
           codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),
