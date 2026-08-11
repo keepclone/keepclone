@@ -1,19 +1,26 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:drift/drift.dart';
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/record_ids.dart';
 import '../domain/record_kind.dart';
+import '../domain/record_payload.dart';
 import '../../database/app_database.dart';
 
 /// Turns a record that has gone quiet into the payload that goes out, or null
 /// when there is nothing left to say.
 ///
 /// Supplied by `RecordGateway`, which is the only thing that knows which
-/// feature owns which kind.
+/// feature owns which kind. It hands back the payload as a map rather than as
+/// encoded JSON, because the queue still has one thing to add to it: which
+/// version the edit started from
+/// (`doc/adr/0027-fork-detection-and-resolution.md`), which is sync's
+/// bookkeeping and no domain's business.
 typedef RecordAssembler =
-    Future<String?> Function(String recordId, RecordKind kind);
+    Future<Map<String, Object?>?> Function(String recordId, RecordKind kind);
 
 class _DirtyRecord {
   _DirtyRecord(this.kind);
@@ -127,7 +134,7 @@ class SnapshotQueue {
     if (dirty == null) return;
     dirty.timer?.cancel();
 
-    final contentJson = await _assembler(recordId, dirty.kind);
+    final payload = await _assembler(recordId, dirty.kind);
 
     await _db.transaction(() async {
       // Not while the record is dirty again: assembling is asynchronous, so
@@ -139,8 +146,11 @@ class SnapshotQueue {
           _db.scheduledSnapshots,
         )..where((t) => t.recordId.equals(recordId))).go();
       }
-      if (contentJson == null) return;
+      if (payload == null) return;
 
+      // Read inside the transaction the row is written in, so the version
+      // this one claims to follow is the one it actually follows.
+      final parentChangeId = await _parentOf(recordId);
       await _db
           .into(_db.recordSnapshots)
           .insert(
@@ -148,11 +158,39 @@ class SnapshotQueue {
               clientChangeId: _uuid.v4(),
               recordId: recordId,
               kind: dirty.kind,
-              contentJson: contentJson,
+              contentJson: jsonEncode({
+                ...payload,
+                if (parentChangeId != null) parentChangeIdKey: parentChangeId,
+              }),
               createdAt: DateTime.now(),
+              parentChangeId: Value(parentChangeId),
             ),
           );
     });
+  }
+
+  /// The version an edit taken now started from.
+  ///
+  /// The newest row this device has already queued for the record, if there
+  /// is one: an offline stretch chains versions, and each is based on the one
+  /// before it rather than on anything the server holds. Otherwise the
+  /// record's head, which is where the local tables came from. Null for a
+  /// record nobody has pushed and nothing has queued -- a root, which by
+  /// definition cannot conflict
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  Future<String?> _parentOf(String recordId) async {
+    final queued =
+        await (_db.select(_db.recordSnapshots)
+              ..where((t) => t.recordId.equals(recordId))
+              ..orderBy([(t) => OrderingTerm.desc(t.id)])
+              ..limit(1))
+            .getSingleOrNull();
+    if (queued != null) return queued.clientChangeId;
+
+    final head = await (_db.select(
+      _db.recordHeads,
+    )..where((t) => t.recordId.equals(recordId))).getSingleOrNull();
+    return head?.clientChangeId;
   }
 
   /// Flushes every record with work outstanding, e.g. as the app backgrounds.
@@ -205,7 +243,7 @@ class SnapshotQueue {
         ScheduledSnapshotsCompanion.insert(recordId: recordId, kind: kind),
       );
 
-  Future<String?> _assembler(String recordId, RecordKind kind) {
+  Future<Map<String, Object?>?> _assembler(String recordId, RecordKind kind) {
     final assemble = _assemble;
     if (assemble == null) {
       throw StateError(

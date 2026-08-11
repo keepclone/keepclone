@@ -1,6 +1,7 @@
 import 'package:keepclone/sync/domain/record_handler.dart';
 
 import '../../settings/domain/settings_service.dart';
+import '../../sync/domain/fork_outcome.dart';
 import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_kind.dart';
 import 'labels_snapshot.dart';
@@ -36,6 +37,22 @@ class LabelsRecordHandler extends RecordHandler<LabelsSnapshot> {
 
   @override
   Future<String?> knownAddress() => _settings.knownLabelsRecordId();
+
+  /// A stale label set is rebuilt rather than pushed.
+  ///
+  /// Applying this record already merged the account's entries into the
+  /// local set, so a payload assembled now carries both sides — the
+  /// re-assembly *is* the resolution, and the frozen row is superseded by it
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`). Nothing is lost that
+  /// the union did not already hold.
+  @override
+  Future<ForkOutcome> resolveFork(
+    String recordId,
+    Map<String, Object?> json,
+  ) async {
+    await markDirty();
+    return ForkOutcome.resolved;
+  }
 
   /// Never: one record for the whole account, which the account keeps for as
   /// long as it exists. There is no trash for it to fall out of.

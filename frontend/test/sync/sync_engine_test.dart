@@ -6,8 +6,10 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:logging/logging.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
+import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
@@ -46,32 +48,45 @@ class _FakeServer implements SyncTransport {
   final Map<String, int> _storedSeqByClientChangeId = {};
   int _nextSeq = 0;
 
-  /// Simulates another device having written while we were away.
-  void writeFromSibling(String noteId, NoteSnapshot snapshot) {
-    log.add(
-      RemoteSnapshot(
-        seq: ++_nextSeq,
-        recordId: noteId,
-        deleted: false,
-        contentJson: snapshot.encode(),
-      ),
+  /// Simulates another device having written while we were away, and hands
+  /// back the change id that version is known by -- which is what a later
+  /// edit names as its parent.
+  String writeFromSibling(
+    String noteId,
+    NoteSnapshot snapshot, {
+    String? parentChangeId,
+  }) {
+    final json = Map<String, Object?>.from(
+      jsonDecode(snapshot.encode()) as Map<String, Object?>,
     );
+    if (parentChangeId != null) json[parentChangeIdKey] = parentChangeId;
+    return writeRecordFromSibling(noteId, jsonEncode(json));
   }
 
   /// Simulates a record of any kind already being on the server.
-  void writeRecordFromSibling(String recordId, String contentJson) {
+  String writeRecordFromSibling(String recordId, String contentJson) {
+    final clientChangeId = 'sibling-change-${_nextSeq + 1}';
     log.add(
       RemoteSnapshot(
         seq: ++_nextSeq,
         recordId: recordId,
         deleted: false,
+        clientChangeId: clientChangeId,
         contentJson: contentJson,
       ),
     );
+    return clientChangeId;
   }
 
   void tombstoneFromSibling(String noteId) {
-    log.add(RemoteSnapshot(seq: ++_nextSeq, recordId: noteId, deleted: true));
+    log.add(
+      RemoteSnapshot(
+        seq: ++_nextSeq,
+        recordId: noteId,
+        deleted: true,
+        clientChangeId: 'tombstone-$_nextSeq',
+      ),
+    );
   }
 
   @override
@@ -101,6 +116,7 @@ class _FakeServer implements SyncTransport {
           seq: seq,
           recordId: snapshot.recordId,
           deleted: false,
+          clientChangeId: snapshot.clientChangeId,
           contentJson: snapshot.contentJson,
         ),
       );
@@ -191,6 +207,8 @@ void main() {
   late SyncRepository syncRepository;
   late _FakeServer server;
   late SyncEngine syncEngine;
+  late NoteService noteService;
+  late List<LogRecord> logged;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
@@ -201,14 +219,20 @@ void main() {
     transactor = services.transactor;
     settingsService = services.settings;
     labelService = services.labels;
+    noteService = services.notes;
     syncRepository = SyncRepository(database);
     server = _FakeServer();
+    logged = [];
+    final logger = Logger.detached('test.SyncEngine')
+      ..level = Level.ALL
+      ..onRecord.listen(logged.add);
     syncEngine = SyncEngine(
       syncRepository: syncRepository,
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
       transport: server,
       transactor: services.transactor,
+      logger: logger,
     );
   });
 
@@ -597,5 +621,193 @@ void main() {
     await syncEngine.flush();
 
     check(server.calls).not((it) => it.contains('fetch'));
+  });
+
+  group('a concurrent edit forks, and both sides are kept', () {
+    // Record ids are v4 UUIDs, and the funnel these tests drive refuses
+    // anything else: an id shaped unlike its neighbours is a landmark in a
+    // server-side dump (`doc/security.md`).
+    const sharedNoteId = '1b4e28ba-2fa1-4d3b-a3f5-cc2b7f9e1a01';
+    const labelsOneId = '2c5f39cb-3ab2-4e4c-9a46-dd3c8a0b2b02';
+    const labelsTwoId = '4e7b0d1c-5b2a-4d8e-9f1a-0b1c2d3e4f06';
+
+    /// The state both devices start from: a note the account already has,
+    /// and the change id its version is known by.
+    Future<String> aSharedNote(String title) async {
+      final base = server.writeFromSibling(sharedNoteId, snapshotOf(title));
+      await syncEngine.flush();
+      return base;
+    }
+
+    Future<List<NoteRow>> notesTitled(String title) => (database.select(
+      database.notes,
+    )..where((t) => t.title.equals(title))).get();
+
+    Map<String, Object?> newestPayloadFor(String recordId) {
+      final newest = server.log
+          .where((snapshot) => snapshot.recordId == recordId)
+          .last;
+      return RecordPayload.decode(newest.contentJson!).json;
+    }
+
+    test('the account keeps its version and this device keeps its own', () async {
+      // D1 edits offline; D2 edits the same note later and syncs first.
+      final base = await aSharedNote('shared');
+      await noteService.updateTitle(sharedNoteId, 'typed here');
+      await pumpEventQueue();
+      server.writeFromSibling(
+        sharedNoteId,
+        snapshotOf('typed there'),
+        parentChangeId: base,
+      );
+
+      await syncEngine.flush();
+      await pumpEventQueue();
+      await syncEngine.flush();
+
+      // The version the account moved on to stands as the note...
+      check(
+        await localNote(sharedNoteId),
+      ).isNotNull().has((n) => n.title, 'title').equals('typed there');
+      // ...this device's own text is a note of its own...
+      check(await notesTitled('Conflicted copy: typed here')).length.equals(1);
+      // ...and nothing this device pushed claims to be a newer note-1.
+      check(newestPayloadFor(sharedNoteId)['title']).equals('typed there');
+    });
+
+    test('the copy is a root that names what it forked from', () async {
+      final base = await aSharedNote('shared');
+      await noteService.updateTitle(sharedNoteId, 'typed here');
+      await pumpEventQueue();
+      server.writeFromSibling(
+        sharedNoteId,
+        snapshotOf('typed there'),
+        parentChangeId: base,
+      );
+
+      await syncEngine.flush();
+      await pumpEventQueue();
+      await syncEngine.flush();
+
+      final copyId = (await notesTitled(
+        'Conflicted copy: typed here',
+      )).single.id;
+      final payload = newestPayloadFor(copyId);
+      // A root: it forked off a record, not off a version of itself, so
+      // there is nothing for the gate to hold it against.
+      check(payload[parentChangeIdKey]).isNull();
+      check(payload['forked_from']).isA<Map<String, Object?>>().deepEquals({
+        'record_id': sharedNoteId,
+        'change_id': base,
+      });
+    });
+
+    test('chained offline edits of one note are not a conflict', () async {
+      // Each follows the one before it, so the chain is linear by
+      // construction however long the device was away.
+      await aSharedNote('shared');
+      await noteService.updateTitle(sharedNoteId, 'first');
+      await pumpEventQueue();
+      await noteService.updateTitle(sharedNoteId, 'second');
+      await pumpEventQueue();
+
+      await syncEngine.flush();
+      await pumpEventQueue();
+
+      check(await notesTitled('Conflicted copy: first')).isEmpty();
+      check(await notesTitled('Conflicted copy: second')).isEmpty();
+      check(newestPayloadFor(sharedNoteId)['title']).equals('second');
+    });
+
+    test('a forked label set is rebuilt rather than pushed', () async {
+      // Its apply already merged the account's entries into the local set,
+      // so a payload assembled now holds both sides and the frozen one is
+      // simply out of date.
+      const labelsRecordId = '6f1c9d2a-3b4e-4a71-9c8d-0e5f2a7b6c31';
+      server.writeRecordFromSibling(
+        labelsRecordId,
+        labelsFrom({'work'}).encode(),
+      );
+      await syncEngine.flush();
+
+      await labelService.create('home');
+      await pumpEventQueue();
+      server.writeRecordFromSibling(
+        labelsRecordId,
+        labelsFrom({'work', 'chores'}).encode(),
+      );
+
+      await syncEngine.flush();
+      await pumpEventQueue();
+      await syncEngine.flush();
+
+      final names = LabelsSnapshot.fromJson(
+        newestPayloadFor(labelsRecordId),
+      ).entries.values.whereType<ActiveLabel>().map((entry) => entry.name);
+      check(names).unorderedEquals(['work', 'home', 'chores']);
+    });
+
+    test('a forked settings record goes out as it stands', () async {
+      // Pointer-and-flag fields, write-once or monotonic, so a version
+      // assembled before the account moved on says the same thing.
+      final settingsRecord = testRecordIds().settings;
+      server.writeRecordFromSibling(
+        settingsRecord,
+        const SettingsSnapshot(labelsRecordId: labelsOneId).encode(),
+      );
+      await syncEngine.flush();
+
+      await settingsService.markRecoveryKitSaved();
+      await pumpEventQueue();
+      server.writeRecordFromSibling(
+        settingsRecord,
+        const SettingsSnapshot(labelsRecordId: labelsTwoId).encode(),
+      );
+
+      await syncEngine.flush();
+
+      check(newestPayloadFor(settingsRecord)['recovery_kit_saved']).equals(
+        true,
+      );
+    });
+
+    test(
+      'a version superseding one it does not name is applied and reported',
+      () async {
+        // Defence in depth: a client without the gate pushed it. Seq order
+        // is still the wire contract, so it lands -- loudly.
+        final base = await aSharedNote('one');
+        server.writeFromSibling(
+          sharedNoteId,
+          snapshotOf('two'),
+          parentChangeId: base,
+        );
+        await syncEngine.flush();
+        server.writeFromSibling(
+          sharedNoteId,
+          snapshotOf('three'),
+          parentChangeId: base,
+        );
+
+        await syncEngine.flush();
+
+        check(
+          await localNote(sharedNoteId),
+        ).isNotNull().has((n) => n.title, 'title').equals('three');
+        final warnings = logged
+            .where((record) => record.level >= Level.WARNING)
+            .map((record) => record.message);
+        check(warnings.where((m) => m.contains(sharedNoteId))).isNotEmpty();
+      },
+    );
+  });
+}
+
+/// A label set as a sibling would have published it.
+LabelsSnapshot labelsFrom(Set<String> names) {
+  final now = DateTime.now();
+  return LabelsSnapshot({
+    for (final name in names)
+      'label-$name': ActiveLabel(id: 'label-$name', name: name, updatedAt: now),
   });
 }

@@ -193,11 +193,11 @@ a session on arrival, because it is the last code that will ever hold it.
 
 Decided in
 [ADR-0030](../../doc/adr/0030-versions-arriving-under-a-live-editor.md),
-built after the outbox gate (tasks `B010` then `U001`). Today
-`NoteService.applyRemote` writes the `notes` and `documents` rows underneath
-an open session, and the session's next transaction writes its in-memory
-document back over them — so whichever side survives is decided by whether
-the user happens to type again, silently either way.
+still to be built (task `U001`); the keep-both it resolves through is in
+place. Today `NoteService.applyRemote` writes the `notes` and `documents`
+rows underneath an open session, and the session's next transaction writes
+its in-memory document back over them — so whichever side survives is
+decided by whether the user happens to type again, silently either way.
 
 The rule that replaces it turns on what the note *owes*, not on what the
 screen is doing, and "owes" means one thing: a row in `scheduled_snapshots`.
@@ -219,9 +219,8 @@ writing. Applying underneath it would be undone by the next keystroke, and
 reloading it would delete text under a cursor, so the version waits — held
 with its payload, durably, because the pull cursor has already moved past
 it. When the session ends the held version becomes the note and what was on
-screen becomes the conflict copy, taking the note's queued rows with it (a
-note payload carries no record id, so those rows change address rather than
-content). Keep-both itself belongs to the note domain, called from two
+screen becomes the conflict copy, and the note's queued rows leave the
+outbox with it. Keep-both itself belongs to the note domain, called from two
 places: the gate, for a queued row, and the closing session, for a held one.
 
 ## Persistence (Drift / SQLite)
@@ -234,12 +233,13 @@ places: the gate, for a queued row, and the closing session, for a held one.
 | `note_labels` | which labels a note carries, one row per pair |
 | `settings` | one row; today, where the labels record lives |
 | `record_snapshots` | the outgoing sync queue, for records of every kind |
+| `record_heads` | where each record currently is on the server |
 | `scheduled_snapshots` | records whose next snapshot has not been taken yet |
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `key_value` | device id, and the persisted pull cursor |
 
 The first five are the **domain tables**: the account's own content, written
-through the feature services and read by the UI. The four below them
+through the feature services and read by the UI. The five below them
 are sync's bookkeeping. `## Sync` states which way the relationship runs —
 the domain tables are what a snapshot is built *from*.
 
@@ -253,6 +253,16 @@ an empty one, rename it and delete it, none of which a list derived from
 notes can express. **Rows are never deleted from it.** A label leaves through
 its state, because the labels record merges by union on arrival and any
 device holding an older copy would otherwise resurrect it.
+
+`record_heads` is one row per record — the `seq` and change id of the newest
+version this device knows the server holds — written from both directions,
+for every kind. It is what a queued row's `parentChangeId` is compared
+against ([ADR-0027](../../doc/adr/0027-fork-detection-and-resolution.md)).
+It looks like `pending_snapshot_purges` and is not: that one has a row per
+*superseded* version and only for the two kinds that keep no history, this
+one has a row per record and nothing is ever owed on it. Folding them
+together would mean a `kind` column, a filter in the purge query, and a
+pruning rule to stop note heads accumulating forever.
 
 `pending_snapshot_purges` is the memory that makes purge-on-push possible.
 Labels and settings keep only their newest version, so the client needs the
@@ -403,6 +413,33 @@ is nothing local to replay — a pulled record is applied and discarded.
 **Pull before push is load-bearing, not tidiness.** A device that hasn't
 caught up ships a stale body inside its next metadata write and reverts
 someone else's typing.
+
+**Pull before push is not enough on its own**, which is why the push path
+gates its own rows
+([ADR-0027](../../doc/adr/0027-fork-detection-and-resolution.md)). A queued
+row is a payload frozen at flush time; a pull landing afterwards updates the
+domain tables and leaves that row exactly as it was. So every row records
+`parentChangeId` — the change id of the version its edit started from,
+mirrored into the payload for siblings — and every applied or acked version
+updates `record_heads`. A row whose parent is neither one of this device's
+own queued change ids nor the record's head is a fork, and
+`RecordGateway.resolveFork` hands it to the domain that owns its kind.
+
+**Resolution is per record, and that is the part worth reading twice.** An
+offline stretch leaves a *chain* of rows for one note, each following the
+one before it, so only the chain's first row is a fork by the rule above —
+and pushing the rest would put the local branch on the account's note
+regardless. `SyncEngine._released` therefore drops the whole branch together
+and hands the domain its newest payload. For notes that payload becomes a
+conflict copy: a new record, a root, carrying `forkedFrom` and a
+`Conflicted copy:` title, queued in the branch's place. The merged kinds
+re-assemble instead — their apply already merged the account's entries in,
+so a fresh payload *is* the resolution — and settings pushes as it stands.
+
+The check sits in `_pushQueued` rather than behind a seam of its own,
+because the seam is the outbox gate
+([ADR-0028](../../doc/adr/0028-outbox-gate.md), task `F043`) and two more
+reasons to hold a row are due to join it there.
 
 **The pull position is auth's to drop, not sync's.** `AuthService.enrol` is
 the only place that can tell a device rejoining an account it was signed out
@@ -777,7 +814,10 @@ that eventually signs in.
 
 ## What's not here (yet)
 
-Reminders, background colors/images, FTS search, real conflict resolution.
+Reminders, background colors/images, FTS search. Concurrent edits now fork
+and keep both sides; what is missing is the surface for *reviewing* a
+conflict copy — comparing the two, merging by hand, collapsing back to one
+(F013).
 Background sync is not missing but declined
 ([ADR-0021](../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md));
 what is genuinely unbuilt is the exit push that decision relies on, and the

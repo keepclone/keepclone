@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../../database/app_database.dart';
+import '../domain/fork_origin.dart';
 import '../domain/note.dart';
 import '../domain/note_snapshot.dart';
 import '../domain/note_sort_order.dart';
@@ -89,8 +90,19 @@ class NoteRepository {
       updatedAt: note.updatedAt,
       rank: note.rank,
       trashedAt: note.trashedAt,
+      forkedFrom: _forkOriginOf(note),
       document: document,
     );
+  }
+
+  /// The pair of columns as the one thing they describe, or null when the
+  /// note never forked. Half a pair is not representable: both are written
+  /// together and cleared together.
+  ForkOrigin? _forkOriginOf(NoteRow note) {
+    final recordId = note.forkedFromRecordId;
+    final changeId = note.forkedFromChangeId;
+    if (recordId == null || changeId == null) return null;
+    return ForkOrigin(recordId: recordId, changeId: changeId);
   }
 
   /// Notes trashed longer ago than [cutoff], which the account may now drop.
@@ -228,13 +240,16 @@ class NoteRepository {
     return removed > 0;
   }
 
-  /// Overwrites the note row and its label set with a version another device
-  /// pushed.
+  /// Makes the note row and its label set exactly what [snapshot] says.
   ///
   /// Blind and total, because a snapshot *is* the whole note as of its
   /// version (`doc/adr/0011-one-snapshot-per-note.md`): anything kept from
   /// the local row would be a field nobody chose to keep. Records arrive in
   /// sequence order, so last-write-wins needs no comparison here.
+  ///
+  /// Two callers, and the totality is what lets them share it: a version
+  /// another device pushed, and a conflict copy being written for the first
+  /// time (`doc/adr/0027-fork-detection-and-resolution.md`).
   ///
   /// The document half is written by [NoteService], which owns the
   /// transaction the two share.
@@ -251,6 +266,8 @@ class NoteRepository {
             trashedAt: Value(snapshot.trashedAt),
             createdAt: snapshot.createdAt,
             updatedAt: snapshot.updatedAt,
+            forkedFromRecordId: Value(snapshot.forkedFrom?.recordId),
+            forkedFromChangeId: Value(snapshot.forkedFrom?.changeId),
           ),
         );
     await _replaceLabels(noteId, snapshot.labelIds);

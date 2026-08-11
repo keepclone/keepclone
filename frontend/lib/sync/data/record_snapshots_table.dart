@@ -43,4 +43,14 @@ class RecordSnapshots extends Table {
   /// (`doc/adr/0012-blind-append-only-log.md`). The timestamps the UI needs
   /// travel inside [contentJson].
   DateTimeColumn get createdAt => dateTime()();
+
+  /// The change id of the version this row's edit started from, or null for
+  /// a record's first version -- a root, which by definition cannot conflict
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// Mirrored here for the reason [kind] is: deciding whether a row may go
+  /// out is a question about the row, and answering it should not mean
+  /// re-opening a note-sized payload to read one field. The copy inside
+  /// [contentJson] is the one siblings read.
+  TextColumn get parentChangeId => text().nullable()();
 }

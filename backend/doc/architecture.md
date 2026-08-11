@@ -279,6 +279,17 @@ can be written.
 with their own cursor to skip their own writes without the server filtering
 by device — see the root architecture doc on echo suppression.
 
+**Reads hand back `client_change_id`.** It is the idempotency key the
+pushing device minted, and it comes back on both read paths because clients
+name the version an edit was based on by it: without it a device cannot map
+a payload's parent onto a version it has actually seen, and every concurrent
+edit looks like a fork
+([ADR-0027](../../doc/adr/0027-fork-detection-and-resolution.md)). It is a
+plaintext column the server already stores and already deduplicates on, so
+returning it reveals nothing new. Both paths answer with the same shape on
+purpose — a record must apply identically whether it arrived by cursor scan
+or by id.
+
 **Both opaque blobs are capped.** `content_json` may be at most **1 MiB**
 per snapshot and `material_json` at most **16 KiB**, enforced by
 `jakarta.validation` on the request DTOs, so an oversized push comes back as

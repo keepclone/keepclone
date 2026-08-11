@@ -90,12 +90,18 @@ class PullRequestDto {
 ///
 /// [contentJson] is absent on a tombstone, so callers must branch on
 /// [deleted] rather than on the field being present.
+///
+/// [clientChangeId] is the id the device that wrote this version minted for
+/// it. It comes back so that a payload naming its parent by change id can be
+/// matched against a version this device has actually seen
+/// (`doc/adr/0027-fork-detection-and-resolution.md`).
 @JsonSerializable(fieldRename: FieldRename.snake)
 class RemoteSnapshotDto {
   const RemoteSnapshotDto({
     required this.seq,
     required this.recordId,
     required this.deleted,
+    required this.clientChangeId,
     this.contentJson,
   });
 
@@ -106,6 +112,7 @@ class RemoteSnapshotDto {
   final String recordId;
   final String? contentJson;
   final bool deleted;
+  final String clientChangeId;
 
   Map<String, dynamic> toJson() => _$RemoteSnapshotDtoToJson(this);
 }

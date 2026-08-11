@@ -3,7 +3,11 @@ import 'package:logging/logging.dart';
 import '../../core/transactor.dart';
 import '../data/sync_repository.dart';
 import 'before_first_pull.dart';
+import 'fork_outcome.dart';
 import 'record_gateway.dart';
+import 'record_head.dart';
+import 'record_kind.dart';
+import 'record_payload.dart';
 import 'sync_transport.dart';
 
 /// Drains the local queue through a [SyncTransport] and applies what comes
@@ -137,8 +141,8 @@ class SyncEngine {
   /// anything else goes to the feature that owns its kind.
   ///
   /// Remembering where a record landed stays here rather than moving with
-  /// the apply, because the purge ledger is the sync layer's own bookkeeping
-  /// -- and it is written from both directions, this one and the ack.
+  /// the apply, because that bookkeeping is the sync layer's own -- and it
+  /// is written from both directions, this one and the ack.
   Future<void> _apply(RemoteSnapshot remote) async {
     if (remote.deleted) {
       await _forget(remote.recordId);
@@ -148,28 +152,89 @@ class SyncEngine {
     final contentJson = remote.contentJson;
     if (contentJson == null) return;
 
-    final kind = await _gateway.receive(remote.recordId, contentJson);
-    if (_gateway.keepsOnlyNewestVersion(kind)) {
-      await _syncRepository.trackServerVersion(remote.recordId, remote.seq);
-    }
+    // Read before the apply, because applying is what moves it.
+    final head = await _syncRepository.headOf(remote.recordId);
+    final payload = await _gateway.receive(remote.recordId, contentJson);
+    _reportInboundFork(remote, payload, head);
+    await _rememberVersion(
+      recordId: remote.recordId,
+      kind: payload.kind,
+      seq: remote.seq,
+      clientChangeId: remote.clientChangeId,
+    );
+  }
+
+  /// Remembers where a version landed: the record's head for every kind, and
+  /// the purge ledger for the kinds that keep only their newest version.
+  ///
+  /// Two ledgers because they answer different questions. The head says
+  /// which version an edit taken now would follow, which every kind needs
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`); the purge list says
+  /// which versions the server may drop, which only the kinds without a
+  /// history requirement have (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  Future<void> _rememberVersion({
+    required String recordId,
+    required RecordKind kind,
+    required int seq,
+    required String clientChangeId,
+  }) async {
+    await _syncRepository.trackHead(
+      recordId,
+      seq: seq,
+      clientChangeId: clientChangeId,
+    );
+    if (!_gateway.keepsOnlyNewestVersion(kind)) return;
+    await _syncRepository.trackServerVersion(recordId, seq);
+  }
+
+  /// Says so when an arriving version supersedes one it does not name as its
+  /// parent.
+  ///
+  /// Defence in depth against a client without the outbox gate: the version
+  /// is applied regardless, because `seq` order is the wire contract and the
+  /// overwritten side is recoverable from retained history, which is F013's
+  /// job. What this owes is not being silent about it
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// Only for a version that actually moves the head forward. A record
+  /// fetched by id and then met again in the cursor scan is the same
+  /// version arriving twice, and reading that as an anomaly would make every
+  /// bootstrap look like a fork.
+  void _reportInboundFork(
+    RemoteSnapshot remote,
+    RecordPayload payload,
+    RecordHead? head,
+  ) {
+    if (head == null || remote.seq <= head.seq) return;
+    final parent = payload.parentChangeId;
+    if (parent == null || parent == head.clientChangeId) return;
+    _logger.warning(
+      'record ${remote.recordId} version ${remote.seq} follows $parent but '
+      'supersedes ${head.clientChangeId}: it was pushed by a client without '
+      'the outbox gate, and the version it replaced is only in history',
+    );
   }
 
   Future<SyncCursor> _pushQueued(SyncCursor cursor) async {
-    final queued = await _syncRepository.queuedSnapshots();
+    final all = await _syncRepository.queuedSnapshots();
+    if (all.isEmpty) return cursor;
+
+    final queued = await _released(all);
     if (queued.isEmpty) return cursor;
 
     final ack = await _transport.push(queued);
     await _syncRepository.forgetDelivered(queued.map((s) => s.localId));
     _logger.info('flushed ${queued.length} record(s)');
 
-    // Records with no history requirement keep only their newest version, so
-    // remembering where this one landed is what lets the predecessor go.
     for (final snapshot in queued) {
-      if (!_gateway.keepsOnlyNewestVersion(snapshot.kind)) continue;
       final seq = ack.seqByClientChangeId[snapshot.clientChangeId];
-      if (seq != null) {
-        await _syncRepository.trackServerVersion(snapshot.recordId, seq);
-      }
+      if (seq == null) continue;
+      await _rememberVersion(
+        recordId: snapshot.recordId,
+        kind: snapshot.kind,
+        seq: seq,
+        clientChangeId: snapshot.clientChangeId,
+      );
     }
 
     final firstSeq = ack.firstSeq;
@@ -192,6 +257,96 @@ class SyncEngine {
     // Remember our own sequences so they are dropped rather than applied.
     _ownSequences.addAll(ack.seqByClientChangeId.values);
     return cursor;
+  }
+
+  /// The queued rows that may go out, having sent the rest back to the
+  /// domain that owns them.
+  ///
+  /// **A fork is resolved per record, not per row.** A device that edited
+  /// offline leaves a chain of versions of one record, and only the chain's
+  /// first row is a fork by the rule -- the rest follow it and are linear.
+  /// Pushing them would put the local branch on the account's copy of the
+  /// record anyway, which is the overwrite this exists to prevent, so the
+  /// whole branch goes to the resolution and the newest of it is what the
+  /// domain is handed (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// The intermediate versions of a branch are dropped rather than kept.
+  /// They were never delivered, so they are nobody's history yet, and the
+  /// copy's own history starts at the fork by decision.
+  ///
+  /// Inline here rather than behind a seam of its own: the outbox gate
+  /// (`doc/adr/0028-outbox-gate.md`, task F043) is where this belongs, and
+  /// two more reasons to hold a row are due to join it there.
+  Future<List<QueuedSnapshot>> _released(List<QueuedSnapshot> queued) async {
+    final forked = await _forkedRecords(queued);
+    if (forked.isEmpty) return queued;
+
+    final resolved = <String>{};
+    for (final recordId in forked) {
+      final branch = queued
+          .where((snapshot) => snapshot.recordId == recordId)
+          .toList(growable: false);
+      if (await _resolveFork(recordId, branch)) resolved.add(recordId);
+    }
+    return queued
+        .where((snapshot) => !resolved.contains(snapshot.recordId))
+        .toList(growable: false);
+  }
+
+  /// The records among [queued] whose local branch is based on a version the
+  /// account has moved past.
+  Future<Set<String>> _forkedRecords(List<QueuedSnapshot> queued) async {
+    final ownChangeIds = queued
+        .map((snapshot) => snapshot.clientChangeId)
+        .toSet();
+    final forked = <String>{};
+    for (final snapshot in queued) {
+      if (forked.contains(snapshot.recordId)) continue;
+      if (await _isFork(snapshot, ownChangeIds)) forked.add(snapshot.recordId);
+    }
+    return forked;
+  }
+
+  /// Whether this row is based on a version that is no longer the record's
+  /// head.
+  ///
+  /// Three ways not to be, and each is a fact rather than a guess: a root
+  /// has nothing to conflict with; a row following one of this device's own
+  /// queued rows is part of a chain that is linear by construction; and a
+  /// record this device has never seen on the server has no head to differ
+  /// from (`doc/adr/0027-fork-detection-and-resolution.md`).
+  Future<bool> _isFork(
+    QueuedSnapshot snapshot,
+    Set<String> ownChangeIds,
+  ) async {
+    final parent = snapshot.parentChangeId;
+    if (parent == null) return false;
+    if (ownChangeIds.contains(parent)) return false;
+    final head = await _syncRepository.headOf(snapshot.recordId);
+    if (head == null) return false;
+    return head.clientChangeId != parent;
+  }
+
+  /// Hands one record's forked branch to the domain that owns its kind, and
+  /// says whether the branch left the outbox.
+  ///
+  /// The resolution and the drop are one transaction. A process ending
+  /// between them would either lose a branch nothing had taken over, or
+  /// leave a copy behind and push the branch as well.
+  Future<bool> _resolveFork(
+    String recordId,
+    List<QueuedSnapshot> branch,
+  ) async {
+    final newest = branch.last;
+    _logger.info('record $recordId forked; resolving ${branch.length} row(s)');
+    return _transactor.run(() async {
+      final outcome = await _gateway.resolveFork(recordId, newest.contentJson);
+      if (outcome == ForkOutcome.pushAnyway) return false;
+      await _syncRepository.discardQueued(
+        branch.map((snapshot) => snapshot.localId),
+      );
+      return true;
+    });
   }
 
   /// Drops the predecessors of records that keep only their newest version,

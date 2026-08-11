@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import '../../core/transactor.dart';
 import '../data/snapshot_queue.dart';
+import 'fork_outcome.dart';
 import 'record_fetch.dart';
 import 'record_handler.dart';
 import 'record_kind.dart';
@@ -133,7 +132,7 @@ class RecordGateway {
   ///
   /// Throws [FormatException] for a payload this build cannot read, which the
   /// caller skips rather than retries.
-  Future<RecordKind> receive(String recordId, String contentJson) async {
+  Future<RecordPayload> receive(String recordId, String contentJson) async {
     final payload = RecordPayload.decode(contentJson);
     final handler = _handlerFor(payload.kind);
 
@@ -152,7 +151,24 @@ class RecordGateway {
       await _reportMovedAddresses(before);
     });
 
-    return payload.kind;
+    return payload;
+  }
+
+  /// Hands a queued row the account has moved past to the feature that owns
+  /// its kind, and says what that feature did with it.
+  ///
+  /// The detection is uniform and lives in the sync layer -- a parent that is
+  /// no longer the head is the same fact whatever the record holds -- while
+  /// the *resolution* is per kind and lives in the domain, because what a
+  /// fork costs is exactly what sync does not know
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// The caller runs this inside the transaction that drops the row, so a
+  /// process ending between the two cannot lose an edit that nothing has
+  /// taken over.
+  Future<ForkOutcome> resolveFork(String recordId, String contentJson) async {
+    final payload = RecordPayload.decode(contentJson);
+    return _handlerFor(payload.kind).resolveFork(recordId, payload.json);
   }
 
   /// Says the record [kind] holds for [subject] has changed and is owed to
@@ -246,11 +262,15 @@ class RecordGateway {
     }
   }
 
-  /// The payload for a record that has gone quiet, encoded for the outbox.
-  Future<String?> _assembleRecord(String recordId, RecordKind kind) async {
-    final json = await _handlerFor(kind).assembleRecord(recordId);
-    return json == null ? null : jsonEncode(json);
-  }
+  /// The payload for a record that has gone quiet.
+  ///
+  /// Handed over unencoded, because the queue still adds the version this
+  /// one follows before it becomes a row
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  Future<Map<String, Object?>?> _assembleRecord(
+    String recordId,
+    RecordKind kind,
+  ) => _handlerFor(kind).assembleRecord(recordId);
 
   void _requireTransaction(RecordKind kind) {
     if (Transactor.inTransaction) return;

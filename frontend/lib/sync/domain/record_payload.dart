@@ -15,6 +15,10 @@ class RecordPayload {
   final RecordKind kind;
   final Map<String, Object?> json;
 
+  /// The version this payload's edit started from, or null for a record's
+  /// first version.
+  String? get parentChangeId => parentChangeIdIn(json);
+
   /// Reads the envelope's contents far enough to route them.
   ///
   /// Throws [FormatException] when the payload is not an object or names a
@@ -31,6 +35,21 @@ class RecordPayload {
     );
   }
 }
+
+/// Where a payload names the version its edit started from.
+///
+/// In the envelope beside the kind rather than inside each kind's own
+/// fields: causality is a property of the record crossing the wire, not of
+/// what the record happens to hold, and one place to write it is one place
+/// to read it (`doc/adr/0027-fork-detection-and-resolution.md`).
+const parentChangeIdKey = 'parent_change_id';
+
+/// The change id a payload names as its parent, or null when it is a root.
+///
+/// **Absence is a fact, not a gap.** A record's first version has no parent
+/// and cannot conflict, so nothing reads a missing field as "unknown".
+String? parentChangeIdIn(Map<String, Object?> json) =>
+    json[parentChangeIdKey] as String?;
 
 /// Reads an ISO-8601 timestamp from a payload, in local time.
 ///

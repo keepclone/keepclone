@@ -1,3 +1,4 @@
+import '../../sync/domain/fork_outcome.dart';
 import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_handler.dart';
 import '../../sync/domain/record_ids.dart';
@@ -46,6 +47,17 @@ class SettingsRecordHandler extends RecordHandler<SettingsSnapshot> {
 
   @override
   Future<String?> knownAddress() async => _recordIds().settings;
+
+  /// A stale settings version goes out as it stands.
+  ///
+  /// Three pointer-and-flag fields, write-once or monotonic in practice, and
+  /// `recovery_kit_saved` already merges by OR — so a version assembled
+  /// before the account moved on says the same thing the newer one does
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`). Revisit the moment
+  /// this record grows a field where that stops being true.
+  @override
+  Future<ForkOutcome> resolveFork(String recordId, Map<String, Object?> json) =>
+      Future.value(ForkOutcome.pushAnyway);
 
   /// Never: one record for the whole account, which the account keeps for as
   /// long as it exists. There is no trash for it to fall out of.

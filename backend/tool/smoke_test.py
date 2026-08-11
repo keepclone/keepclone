@@ -224,6 +224,14 @@ def run(api: Api) -> Checks:
         bool(snapshots) and snapshots[0]["content_json"] == content,
         snapshots[0]["content_json"] if snapshots else "",
     )
+    # Clients name the version an edit was based on by its change id, so a
+    # pull that does not say which version is which makes a parent
+    # unmatchable and every concurrent edit look like a fork.
+    check(
+        "a pulled version says which change it was pushed as",
+        bool(snapshots) and snapshots[0].get("client_change_id") == change_one,
+        snapshots[0].get("client_change_id", "absent") if snapshots else "",
+    )
     cursor_b = pulled["next_cursor"]["value"]
     check(
         "the cursor stops at the last snapshot delivered",

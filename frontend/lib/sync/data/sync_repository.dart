@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../domain/record_head.dart';
 import '../domain/sync_transport.dart';
 import '../../core/database/key_value_table.dart';
 import '../../database/app_database.dart';
@@ -29,6 +30,7 @@ class SyncRepository {
           (row) => QueuedSnapshot(
             localId: row.id,
             clientChangeId: row.clientChangeId,
+            parentChangeId: row.parentChangeId,
             recordId: row.recordId,
             kind: row.kind,
             contentJson: row.contentJson,
@@ -43,6 +45,22 @@ class SyncRepository {
   /// leaves its row queued, and the resend is deduplicated server-side on
   /// `client_change_id`. Losing the row first would lose the change.
   Future<void> forgetDelivered(Iterable<int> localIds) async {
+    if (localIds.isEmpty) return;
+    await (_db.delete(
+      _db.recordSnapshots,
+    )..where((t) => t.id.isIn(localIds))).go();
+  }
+
+  /// Drops rows whose content the domain has taken somewhere else.
+  ///
+  /// The other place a queue row dies without having been delivered, beside
+  /// [forgetRecord]. It is not a loss: a forked note's text is in the
+  /// conflict copy queued in its stead, and a merged kind's is in the
+  /// payload re-assembled from the domain tables
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`). The caller runs this
+  /// in the same transaction as the resolution, so a process ending between
+  /// the two cannot drop rows nothing took over.
+  Future<void> discardQueued(Iterable<int> localIds) async {
     if (localIds.isEmpty) return;
     await (_db.delete(
       _db.recordSnapshots,
@@ -93,6 +111,47 @@ class SyncRepository {
         PendingSnapshotPurgesCompanion.insert(recordId: recordId, seq: seq),
       );
 
+  /// Remembers where a record now is, for every kind.
+  ///
+  /// Called from the same two directions [trackServerVersion] is, and for
+  /// the same reason: a device learns a version either by applying one or by
+  /// having its own acked. What this adds is the version's *name*, which is
+  /// what an edit's parent is compared against
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// Ignores anything that is not newer. A record fetched by id arrives
+  /// outside cursor order, so a head that moved backwards would make the
+  /// next local edit look like a fork against a version the account has
+  /// already left behind.
+  Future<void> trackHead(
+    String recordId, {
+    required int seq,
+    required String clientChangeId,
+  }) async {
+    final known = await headOf(recordId);
+    if (known != null && known.seq >= seq) return;
+    await _db
+        .into(_db.recordHeads)
+        .insertOnConflictUpdate(
+          RecordHeadsCompanion.insert(
+            recordId: recordId,
+            seq: seq,
+            clientChangeId: clientChangeId,
+          ),
+        );
+  }
+
+  /// The newest version of [recordId] this device knows the server holds, or
+  /// null when it has never seen one -- a record this device minted and has
+  /// not managed to push is the ordinary case.
+  Future<RecordHead?> headOf(String recordId) async {
+    final row = await (_db.select(
+      _db.recordHeads,
+    )..where((t) => t.recordId.equals(recordId))).getSingleOrNull();
+    if (row == null) return null;
+    return RecordHead(seq: row.seq, clientChangeId: row.clientChangeId);
+  }
+
   /// Versions the server still holds that a newer one has replaced.
   ///
   /// The newest of each record is excluded, which is also what the server
@@ -136,6 +195,9 @@ class SyncRepository {
     )..where((t) => t.recordId.equals(recordId))).go();
     await (_db.delete(
       _db.scheduledSnapshots,
+    )..where((t) => t.recordId.equals(recordId))).go();
+    await (_db.delete(
+      _db.recordHeads,
     )..where((t) => t.recordId.equals(recordId))).go();
   }
 }

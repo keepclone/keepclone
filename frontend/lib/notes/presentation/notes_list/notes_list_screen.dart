@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -12,8 +14,54 @@ import 'widgets/note_card.dart';
 import 'widgets/notes_search_bar.dart';
 import 'widgets/sort_order_sheet.dart';
 
-class NotesListScreen extends StatelessWidget {
+class NotesListScreen extends StatefulWidget {
   const NotesListScreen({super.key});
+
+  @override
+  State<NotesListScreen> createState() => _NotesListScreenState();
+}
+
+class _NotesListScreenState extends State<NotesListScreen> {
+  StreamSubscription<String>? _conflictCopies;
+
+  /// Says a conflict copy was kept, and offers to open it.
+  ///
+  /// A notice and never a modal: keep-both is automatic and already durable,
+  /// so there is nothing to decide and nothing to interrupt
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`). Missing it costs
+  /// nothing either — the copy is in the list, titled as one.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _conflictCopies ??= context.read<NotesListCubit>().conflictCopies.listen(
+      _announceConflictCopy,
+    );
+  }
+
+  void _announceConflictCopy(String noteId) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text(
+          'This note was edited in two places. Both versions were kept.',
+        ),
+        action: SnackBarAction(
+          label: 'Open copy',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => NoteEditorScreen(noteId: noteId),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_conflictCopies?.cancel());
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

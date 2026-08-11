@@ -123,6 +123,14 @@ class NotesListCubit extends Cubit<NotesListState> {
     _subscribeToNotes();
   }
 
+  /// Notes kept because the same note was edited in two places, as they are
+  /// created.
+  ///
+  /// Passed through rather than folded into the state: it is an event, and a
+  /// state field would have to be cleared again by whoever showed it
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  Stream<String> get conflictCopies => _noteService.conflictCopies;
+
   Future<Note> createNote() => _noteService.createNote();
 
   Future<void> togglePinned(String noteId) => _noteService.togglePinned(noteId);

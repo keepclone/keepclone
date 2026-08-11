@@ -100,11 +100,14 @@ screen becomes the conflict copy —
 unchanged, reached from a second trigger. Nothing is
 interrupted, because by then there is no cursor to interrupt.
 
-**The note's queued rows go with the copy.** Rows frozen during the session
-hold the local branch, and pushing them would overwrite the version just
-applied. They are the copy's versions, not the note's. A note payload
-carries no record id — the id is a column on the outbox row — so this is a
-change of address, not a rewrite of content.
+**The note's queued rows leave with the copy.** Rows frozen during the
+session hold the local branch, and pushing any of them would overwrite the
+version just applied. The copy is materialized from the newest of them —
+the text the user actually last had — and the branch leaves the outbox with
+it. The intermediate rows are not kept: they were never delivered, so they
+are nobody's history, and
+[ADR-0027](0027-fork-detection-and-resolution.md) §4 already has the copy's
+own history starting at the fork.
 
 **5. An open editor is the one fork a device can see without causal
 metadata.** The session opened on version X, version Y arrived, and the text
@@ -208,4 +211,19 @@ the user happens to press another key.
 
 ## Revisions
 
-None yet.
+- **2026-08-12** — Decision 4's mechanism was wrong, and building the gate
+  found it (task `B010`).
+
+  It said the note's queued rows *change address* to the copy: same
+  payloads, new record id, no content rewritten. That does not work. Those
+  payloads carry the note's own title and no `forkedFrom`, so the copy's
+  newest synced version would arrive at every sibling as an unmarked note
+  while this device's tables held a marked one — the two would disagree
+  about what the copy is. Rewriting them to fix that is the content rewrite
+  the paragraph was claiming to avoid.
+
+  What the fork gate does instead, and what this decision now says: the copy
+  is materialized from the branch's newest payload and queued fresh, and the
+  branch leaves the outbox. Nothing the user wrote is lost — the newest
+  payload is the newest text — and the intermediate versions were never
+  delivered, so no history goes with them.

@@ -176,6 +176,7 @@ void main() {
               'seq': 4,
               'record_id': 'note-9',
               'deleted': false,
+              'client_change_id': 'change-4',
               'content_json': jsonEncode(_envelope('{"title":"remote"}')),
             },
           ],
@@ -203,7 +204,12 @@ void main() {
       final server = _FakeServer({
         '/sync/pull': {
           'snapshots': [
-            {'seq': 9, 'record_id': 'note-1', 'deleted': true},
+            {
+              'seq': 9,
+              'record_id': 'note-1',
+              'deleted': true,
+              'client_change_id': 'change-9',
+            },
           ],
           'next_cursor': {'value': '9'},
         },
@@ -226,6 +232,7 @@ void main() {
                 'seq': 1,
                 'record_id': 'encrypted-note',
                 'deleted': false,
+                'client_change_id': 'change-1',
                 'content_json': jsonEncode({
                   'v': 1,
                   'enc': 'age-x25519',
@@ -236,6 +243,7 @@ void main() {
                 'seq': 2,
                 'record_id': 'readable-note',
                 'deleted': false,
+                'client_change_id': 'change-2',
                 'content_json': jsonEncode(_envelope('plain')),
               },
             ],

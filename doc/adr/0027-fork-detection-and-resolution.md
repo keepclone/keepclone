@@ -1,6 +1,6 @@
 # ADR-0027: Concurrent edits fork and are kept — never silently lost
 
-- **Status:** Accepted, unbuilt
+- **Status:** Accepted, revised, built
 - **Decided:** 2026-08-09
 - **Refines:** [ADR-0002](0002-notes-sync-as-whole-snapshots.md) (retires
   its accepted silent loss), [ADR-0018](0018-records-on-the-wire.md)
@@ -162,6 +162,32 @@ field itself should outlive any such change — removing it would blind
 every future conflict mechanism at once.
 
 ## Revisions
+
+- **2026-08-12** — Built (task `B010`), and the rule needed one more
+  sentence than it had.
+
+  §2 says a queued row is a fork iff its parent is neither an own queued
+  change id nor the record's head. A device that edited offline leaves a
+  *chain* of rows for one record, and under that rule only the chain's first
+  row is a fork — the rest follow it and are linear by construction. They
+  still must not be pushed: putting the local branch on the account's copy
+  of the record is exactly the overwrite this decision exists to prevent.
+
+  So **a fork is resolved per record, not per row.** The whole branch leaves
+  the outbox together, and what the domain is handed is its *newest*
+  payload — the text the user actually last had. The intermediate versions
+  are dropped rather than kept: they were never delivered, so they are
+  nobody's history, and §4 already has the copy's own history starting at
+  the fork.
+
+  Two implementation notes that are not decisions. The check lives inline in
+  the push path, because the gate it belongs in
+  ([ADR-0028](0028-outbox-gate.md)) is still unbuilt and has two more reasons
+  to hold a row due to join it (task `F043`). And each record's head is
+  tracked in a table of its own rather than in the purge ledger: the ledger
+  has a row per superseded version for the two kinds that keep only their
+  newest, while a head is one row per record for every kind, and conflating
+  them would have meant a pruning rule to keep note heads from accumulating.
 
 - **2026-08-12** — §5's open case is closed, and §3's "resolution is the
   domain's" acquired a second caller

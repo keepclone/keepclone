@@ -115,12 +115,20 @@ data class PullRequest(
  * no content, only the fact that this note is gone. Being null, it is
  * omitted from the JSON entirely, so clients should branch on [deleted]
  * rather than on the field being present.
+ *
+ * [clientChangeId] is handed back rather than kept private because clients
+ * name the version an edit was based on by it, and a device can only map
+ * that name onto a version it pulled if the pull says which one it is
+ * (`doc/adr/0027-fork-detection-and-resolution.md`). It is the same
+ * idempotency key the pusher minted, and reading it teaches the server
+ * nothing it did not already store.
  */
 data class RemoteSnapshotDto(
     val seq: Long,
     val recordId: String,
     val contentJson: String?,
     val deleted: Boolean,
+    val clientChangeId: UUID,
 )
 
 data class PullResponse(

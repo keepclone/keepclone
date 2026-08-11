@@ -28,6 +28,16 @@ class Notes extends Table {
   /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
   DateTimeColumn get trashedAt => dateTime().nullable()();
 
+  /// The note this one forked off, and the version its edit was based on --
+  /// both null for a note that is not a conflict copy, which is nearly all
+  /// of them (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// Two columns rather than one, because they are read separately: the
+  /// record id is what a comparison view fetches, and the change id is what
+  /// tells it which version the two sides last agreed on.
+  TextColumn get forkedFromRecordId => text().nullable()();
+  TextColumn get forkedFromChangeId => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {id};
 }

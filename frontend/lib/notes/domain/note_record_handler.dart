@@ -1,7 +1,9 @@
 import 'package:keepclone/sync/domain/record_handler.dart';
 
+import '../../sync/domain/fork_outcome.dart';
 import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_kind.dart';
+import '../../sync/domain/record_payload.dart';
 import 'note_service.dart';
 import 'note_snapshot.dart';
 
@@ -48,6 +50,31 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   /// None, for the same reason.
   @override
   Future<String?> knownAddress() async => null;
+
+  /// Keeps both sides: the account's version stays the note, and the edit
+  /// that was based on the version it replaced becomes a copy.
+  ///
+  /// The one kind where a stale-based version is a blind overwrite of
+  /// someone's text, and the only one that has somewhere to put the loser --
+  /// a note is a whole snapshot, so the copy functions on its own
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  @override
+  Future<ForkOutcome> resolveFork(
+    String recordId,
+    Map<String, Object?> json,
+  ) async {
+    final basedOn = parentChangeIdIn(json);
+    if (basedOn == null) {
+      throw StateError(
+        'note $recordId was resolved as a fork with no parent. A first '
+        'version is a root and cannot conflict, so reaching this means the '
+        'fork rule was applied to a row it does not describe '
+        '(doc/adr/0027-fork-detection-and-resolution.md)',
+      );
+    }
+    await _notes.keepBoth(recordId, jsonToPayload(json), basedOn: basedOn);
+    return ForkOutcome.resolved;
+  }
 
   /// The only kind with records that outlive their usefulness: a note whose
   /// time in the trash has run out. What "run out" means is the notes

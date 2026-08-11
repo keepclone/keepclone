@@ -33,7 +33,7 @@ supersede links pointing both ways, and update
 | [0023](0023-records-route-to-their-domain.md) | Features reach the wire through one record gateway | Accepted, revised, built |
 | [0024](0024-unapplicable-records-are-quarantined.md) | A record that cannot be applied is quarantined, not skipped | Accepted, revised, unbuilt |
 | [0026](0026-payload-format-versioning.md) | Payload formats are versioned; readers degrade deliberately | Accepted, unbuilt |
-| [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | Accepted, revised, unbuilt |
+| [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | Accepted, revised, built |
 | [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | Accepted, unbuilt |
 | [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | Accepted, unbuilt |
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | Accepted, unbuilt |

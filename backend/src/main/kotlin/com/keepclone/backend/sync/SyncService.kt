@@ -124,14 +124,7 @@ class SyncService(
         )
 
         return PullResponse(
-            snapshots = rows.map {
-                RemoteSnapshotDto(
-                    seq = it.seq,
-                    recordId = it.recordId,
-                    contentJson = it.contentJson,
-                    deleted = it.deleted,
-                )
-            },
+            snapshots = rows.map { it.toDto() },
             nextCursor = SyncCursorDto(value = nextCursor.toString()),
         )
     }
@@ -175,14 +168,7 @@ class SyncService(
     ): PullResponse {
         val rows = snapshots.latestByRecordIds(caller.accountId, request.recordIds)
         return PullResponse(
-            snapshots = rows.map {
-                RemoteSnapshotDto(
-                    seq = it.seq,
-                    recordId = it.recordId,
-                    contentJson = it.contentJson,
-                    deleted = it.deleted,
-                )
-            },
+            snapshots = rows.map { it.toDto() },
             nextCursor = SyncCursorDto(value = null),
         )
     }
@@ -220,3 +206,17 @@ class SyncService(
         return snapshots.purgeDeliveredTombstones(accountId, lowest)
     }
 }
+
+/**
+ * Both read paths answer with the same shape, and that is a contract rather
+ * than a coincidence: a client applies a record the same way whether it
+ * arrived by cursor scan or by id, so a field present in one answer and
+ * missing from the other would make the two disagree.
+ */
+private fun Snapshot.toDto() = RemoteSnapshotDto(
+    seq = seq,
+    recordId = recordId,
+    contentJson = contentJson,
+    deleted = deleted,
+    clientChangeId = clientChangeId,
+)

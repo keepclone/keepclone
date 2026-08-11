@@ -87,6 +87,35 @@ class SyncApiTest @Autowired constructor(
     }
 
     @Test
+    fun `a pulled version says which change it was pushed as`() {
+        // A client names the version an edit was based on by its change id,
+        // so a device can only recognise a parent if the pull says which
+        // version is which.
+        val recordId = UUID.randomUUID().toString()
+        val clientChangeId = UUID.randomUUID()
+        api.push(deviceA, pushBody(recordId, clientChangeId))
+
+        val snapshots = pulledSnapshots(deviceB)
+
+        assertThat(snapshots[0]["client_change_id"].asString())
+            .isEqualTo(clientChangeId.toString())
+    }
+
+    @Test
+    fun `a record fetched by id says which change it was pushed as`() {
+        // The same answer either way in: a record applies identically
+        // whether it arrived by cursor scan or by id.
+        val recordId = UUID.randomUUID().toString()
+        val clientChangeId = UUID.randomUUID()
+        api.push(deviceA, pushBody(recordId, clientChangeId))
+
+        val result = api.readJson(api.fetchRecords(deviceB, listOf(recordId)))
+
+        assertThat(result["snapshots"][0]["client_change_id"].asString())
+            .isEqualTo(clientChangeId.toString())
+    }
+
+    @Test
     fun `a pull includes the caller's own writes`() {
         // The log records no device, so the server cannot filter them out.
         // Suppressing the echo is the client's job, using the sequences the

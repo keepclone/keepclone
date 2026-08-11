@@ -221,11 +221,31 @@ holds it with a typed reason: `conflict` (its parent is no longer the
 record's head, [ADR-0027](adr/0027-fork-detection-and-resolution.md)),
 `rejected-permanently` (the server said never — one poison row must not
 wedge the rest), or `frozen-by-inbound-hold`
-([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)). A forked
-note resolves by keeping both sides: the pulled version stays the note, the
-local edit becomes a labelled conflict copy — a new record whose
-`forkedFrom` points at the shared base, its pre-fork history referenced,
-never duplicated. Merge-kinds re-assemble instead, and settings proceeds.
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)). Only the
+first of the three is built; the check sits in the push path until the other
+two join it there.
+
+**Every payload names the version its edit started from**, as
+`parent_change_id` in the envelope beside the kind, and every device
+remembers each record's current head — the `seq` and the change id of the
+newest version it knows the server holds. A queued row whose parent is
+neither one of this device's own queued change ids nor that head is a fork,
+and it does not go out as it stands.
+
+**A fork is resolved per record, not per row.** A device that edited offline
+leaves a chain of versions for one record, and only the chain's first row is
+a fork by that rule — but pushing the rest would put the local branch on the
+account's record all the same. So the whole branch leaves the outbox
+together and the domain is handed its newest payload. A forked note keeps
+both sides: the pulled version stays the note, and that newest payload
+becomes a conflict copy — a new record, a root, whose `forkedFrom` points at
+the shared base, with its pre-fork history referenced rather than
+duplicated. Merge-kinds re-assemble instead, and settings proceeds.
+
+**Inbound, a version whose parent is not the head it supersedes is applied
+anyway** and the anomaly is reported: `seq` order is the wire contract, the
+pusher was a client without the gate, and the overwritten side is in
+retained history.
 
 **A record is flushed before an arriving version is applied to it**
 ([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)). A snapshot
@@ -240,10 +260,10 @@ is *held* — kept durably, not applied — since applying it would only be
 overwritten by the next keystroke, and reloading the editor would delete
 text under a cursor. When the session ends, the held version becomes the
 note and the text that was on screen becomes the conflict copy, taking the
-note's queued rows with it. A session with nothing unassembled applies and
-reloads normally, so a note being read stays live. Keep-both is one
-resolution with two triggers: the gate for a queued row, a closing session
-for a held version.
+note's queued rows out of the outbox with it. A session with nothing
+unassembled applies and reloads normally, so a note being read stays live.
+Keep-both is one resolution with two triggers: the gate for a queued row, a
+closing session for a held version.
 
 **A push is atomic per record, and preserves order within one.** The server
 groups a batch by record and rejects a group whole if any snapshot in it is
@@ -387,16 +407,20 @@ it closes quietly.
 
 ## What is not built yet
 
-- **Client-side conflict handling.** Decided, not built: fork detection at
-  the outbox gate with keep-both for notes
-  ([ADR-0027](adr/0027-fork-detection-and-resolution.md),
-  [ADR-0028](adr/0028-outbox-gate.md)), and the hold that keeps an arriving
-  version off a note somebody is typing into
-  ([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)). Until
-  they land, a concurrent edit still silently loses one side, and a snapshot
-  arriving under an open editor still loses whichever side the user's next
-  keystroke does not save. The gate is built first: keep-both is the
-  resolution both triggers call.
+- **The rest of the outbox gate.** Fork detection and keep-both are built
+  ([ADR-0027](adr/0027-fork-detection-and-resolution.md)); the seam they sit
+  in is not ([ADR-0028](adr/0028-outbox-gate.md)) — a permanently rejected
+  row and a record frozen by an inbound hold have nowhere to be held yet, and
+  push is still atomic per request rather than per record.
+- **The hold that keeps an arriving version off a note somebody is typing
+  into** ([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)).
+  Until it lands, a version arriving under an open editor still loses
+  whichever side the user's next keystroke does not save. Its resolution is
+  keep-both, which now exists.
+- **Reviewing a conflict copy.** The copy is created, titled and synced, and
+  the user is told it exists. Comparing the two sides, merging by hand, or
+  collapsing back to one note is F013 — as is recovering the overwritten
+  side of an *inbound* fork, which is reported today and nothing more.
 - **Payload format versioning.** The envelope fields and the reader ladder
   of [ADR-0026](adr/0026-payload-format-versioning.md), and the API version
   handshake of [ADR-0029](adr/0029-api-version-negotiation.md).

@@ -103,6 +103,7 @@ class HttpSyncTransport implements SyncTransport {
             seq: snapshot.seq,
             recordId: snapshot.recordId,
             deleted: true,
+            clientChangeId: snapshot.clientChangeId,
           ),
         );
         continue;
@@ -114,6 +115,7 @@ class HttpSyncTransport implements SyncTransport {
             seq: snapshot.seq,
             recordId: snapshot.recordId,
             deleted: false,
+            clientChangeId: snapshot.clientChangeId,
             contentJson: await _codec.decode(
               snapshot.contentJson ?? '',
               recordId: snapshot.recordId,

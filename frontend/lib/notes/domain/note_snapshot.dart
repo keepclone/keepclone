@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../sync/domain/record_kind.dart';
 import '../../sync/domain/record_payload.dart';
+import 'fork_origin.dart';
 
 /// A whole note as it crosses the network: metadata and document content in
 /// one payload.
@@ -26,6 +27,7 @@ class NoteSnapshot {
     required this.document,
     this.rank,
     this.trashedAt,
+    this.forkedFrom,
   });
 
   final String title;
@@ -64,6 +66,14 @@ class NoteSnapshot {
   /// (`doc/adr/0026-payload-format-versioning.md`).
   final DateTime? trashedAt;
 
+  /// The note this one forked off, for a conflict copy, and null for every
+  /// other note.
+  ///
+  /// It travels in the payload so the copy is recognisable as one on every
+  /// device, not only on the one that resolved the fork
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  final ForkOrigin? forkedFrom;
+
   Map<String, Object?> toJson() {
     final trashedStamp = trashedAt?.toUtc().toIso8601String();
     return {
@@ -76,6 +86,7 @@ class NoteSnapshot {
       'updated_at': updatedAt.toUtc().toIso8601String(),
       if (rank != null) 'rank': rank,
       if (trashedStamp != null) 'trashed_at': trashedStamp,
+      if (forkedFrom != null) 'forked_from': forkedFrom?.toJson(),
       if (document != null) 'document': document,
     };
   }
@@ -98,6 +109,7 @@ class NoteSnapshot {
       updatedAt: parseRecordTime(json['updated_at']),
       rank: json['rank'] as String?,
       trashedAt: parseOptionalRecordTime(json['trashed_at']),
+      forkedFrom: ForkOrigin.fromJson(json['forked_from']),
       document: (json['document'] as Map?)?.cast<String, Object?>(),
     );
   }

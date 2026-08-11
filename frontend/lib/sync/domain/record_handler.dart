@@ -1,3 +1,4 @@
+import 'fork_outcome.dart';
 import 'record_fetch.dart';
 import 'record_gateway.dart';
 import 'record_kind.dart';
@@ -107,6 +108,24 @@ abstract class RecordHandler<P> {
     if (apply == null) throw StateError(_unbound);
     await apply(recordId, jsonToPayload(json));
   }
+
+  /// What this kind does with a queued version whose parent is no longer the
+  /// record's head.
+  ///
+  /// [json] is the payload as it was frozen: the local branch's newest
+  /// version, which is the only place that branch still exists — the domain
+  /// tables were overwritten by whatever arrived from the account.
+  ///
+  /// Abstract and without a default, for the reason [fetchedWhen] is. A fork
+  /// costs each kind something different — a note loses text, a merged set
+  /// loses entries, a record of write-once fields loses nothing — and a kind
+  /// added later that silently inherited somebody else's answer would lose
+  /// content on a path nobody was looking at
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// Runs inside the transaction that drops the row, so anything written
+  /// here commits with that drop or not at all.
+  Future<ForkOutcome> resolveFork(String recordId, Map<String, Object?> json);
 
   /// Records of this kind the account may now drop entirely, if any.
   ///

@@ -2,6 +2,7 @@ package com.keepclone.backend.sync
 
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
+import java.sql.ResultSet
 import java.util.UUID
 
 data class Snapshot(
@@ -9,6 +10,7 @@ data class Snapshot(
     val recordId: String,
     val contentJson: String?,
     val deleted: Boolean,
+    val clientChangeId: UUID,
 )
 
 /**
@@ -120,7 +122,7 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
      */
     fun after(accountId: UUID, afterSeq: Long, limit: Int): List<Snapshot> = jdbc.sql(
         """
-        select seq, record_id, content_json, deleted from sync_snapshots
+        select seq, record_id, content_json, deleted, client_change_id from sync_snapshots
         where account_id = :accountId and seq > :afterSeq
         order by seq
         limit :limit
@@ -129,14 +131,7 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         .param("accountId", accountId)
         .param("afterSeq", afterSeq)
         .param("limit", limit)
-        .query { rs, _ ->
-            Snapshot(
-                seq = rs.getLong("seq"),
-                recordId = rs.getString("record_id"),
-                contentJson = rs.getString("content_json"),
-                deleted = rs.getBoolean("deleted"),
-            )
-        }
+        .query { rs, _ -> rs.toSnapshot() }
         .list()
 
     /**
@@ -150,7 +145,7 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         if (recordIds.isEmpty()) return emptyList()
         return jdbc.sql(
             """
-            select distinct on (record_id) seq, record_id, content_json, deleted
+            select distinct on (record_id) seq, record_id, content_json, deleted, client_change_id
             from sync_snapshots
             where account_id = :accountId and record_id in (:recordIds)
             order by record_id, seq desc
@@ -158,14 +153,7 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         )
             .param("accountId", accountId)
             .param("recordIds", recordIds)
-            .query { rs, _ ->
-                Snapshot(
-                    seq = rs.getLong("seq"),
-                    recordId = rs.getString("record_id"),
-                    contentJson = rs.getString("content_json"),
-                    deleted = rs.getBoolean("deleted"),
-                )
-            }
+            .query { rs, _ -> rs.toSnapshot() }
             .list()
     }
 
@@ -293,3 +281,17 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         .param("minPulledSeq", minPulledSeq)
         .update()
 }
+
+/**
+ * The two read paths return the same columns and must keep returning the
+ * same ones: a field added to one and forgotten in the other is a record
+ * that behaves differently depending on whether a client reached it by
+ * cursor scan or by id.
+ */
+private fun ResultSet.toSnapshot() = Snapshot(
+    seq = getLong("seq"),
+    recordId = getString("record_id"),
+    contentJson = getString("content_json"),
+    deleted = getBoolean("deleted"),
+    clientChangeId = getObject("client_change_id", UUID::class.java),
+)

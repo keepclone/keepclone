@@ -80,12 +80,14 @@ class NotesModule implements Module {
     Provider<LabelService>.value(value: labelService),
   ];
 
-  /// Only the bindings. The editor's own session holds the only other thing
-  /// in this feature with a lifetime, and `NoteEditorScreen` disposes it.
+  /// The bindings, and the notice the note service publishes. The editor's
+  /// own session holds the only other thing in this feature with a lifetime,
+  /// and `NoteEditorScreen` disposes it.
   @override
   void dispose() {
     for (final unbind in _unbind) {
       unbind();
     }
+    noteService.dispose();
   }
 }

@@ -9,6 +9,12 @@ import 'record_kind.dart';
 /// [kind] never leaves the device -- the server must not learn what it is
 /// storing. It rides along because the push path has to know which records
 /// keep only their newest version.
+///
+/// [parentChangeId] names the version this one's edit started from, and is
+/// null for a record's first version. It is what the push path checks a row
+/// against before releasing it
+/// (`doc/adr/0027-fork-detection-and-resolution.md`); the payload carries
+/// the same value for siblings to read.
 class QueuedSnapshot {
   const QueuedSnapshot({
     required this.localId,
@@ -16,6 +22,7 @@ class QueuedSnapshot {
     required this.recordId,
     required this.kind,
     required this.contentJson,
+    this.parentChangeId,
   });
 
   final int localId;
@@ -23,6 +30,7 @@ class QueuedSnapshot {
   final String recordId;
   final RecordKind kind;
   final String contentJson;
+  final String? parentChangeId;
 }
 
 /// What the server assigned, and where it put it.
@@ -56,11 +64,16 @@ class SyncCursor {
 ///
 /// [contentJson] is null exactly when [deleted] is true. Branch on
 /// [deleted]: the field is omitted from the wire rather than sent as null.
+///
+/// [clientChangeId] names this version. A payload names the version its edit
+/// started from by the same id, which is what lets a device tell a fork from
+/// a linear edit (`doc/adr/0027-fork-detection-and-resolution.md`).
 class RemoteSnapshot {
   const RemoteSnapshot({
     required this.seq,
     required this.recordId,
     required this.deleted,
+    required this.clientChangeId,
     this.contentJson,
   });
 
@@ -68,6 +81,7 @@ class RemoteSnapshot {
   final String recordId;
   final String? contentJson;
   final bool deleted;
+  final String clientChangeId;
 }
 
 class PullResult {

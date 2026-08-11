@@ -12,6 +12,7 @@ import 'package:keepclone/notes/domain/labels_snapshot.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/settings/domain/settings_snapshot.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/fork_outcome.dart';
 import 'package:keepclone/sync/domain/record_fetch.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_handler.dart';
@@ -46,6 +47,10 @@ class _StubHandler extends RecordHandler<String> {
 
   @override
   Future<String?> knownAddress() async => null;
+
+  @override
+  Future<ForkOutcome> resolveFork(String recordId, Map<String, Object?> json) =>
+      Future.value(ForkOutcome.pushAnyway);
 
   @override
   Future<List<String>> purgeable() async => const [];

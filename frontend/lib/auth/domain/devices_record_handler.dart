@@ -1,6 +1,7 @@
 import 'package:keepclone/sync/domain/record_handler.dart';
 
 import '../../settings/domain/settings_service.dart';
+import '../../sync/domain/fork_outcome.dart';
 import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_kind.dart';
 import 'devices_snapshot.dart';
@@ -34,6 +35,18 @@ class DevicesRecordHandler extends RecordHandler<DevicesSnapshot> {
 
   @override
   Future<String?> knownAddress() => _settings.knownDevicesRecordId();
+
+  /// Rebuilt rather than pushed, for the labels record's reason: the names
+  /// merge by union on arrival, so a payload assembled now already holds
+  /// both sides.
+  @override
+  Future<ForkOutcome> resolveFork(
+    String recordId,
+    Map<String, Object?> json,
+  ) async {
+    await markDirty();
+    return ForkOutcome.resolved;
+  }
 
   /// Never: one record for the whole account, which the account keeps for as
   /// long as it exists. There is no trash for it to fall out of.
