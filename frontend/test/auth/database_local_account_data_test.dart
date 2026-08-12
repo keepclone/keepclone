@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/data/database_local_account_data.dart';
 import 'package:keepclone/core/database/key_value_table.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 
@@ -11,9 +12,14 @@ void main() {
   late AppDatabase database;
   late DatabaseLocalAccountData localAccountData;
 
+  /// The reader of what this adapter writes: the mark is auth's to set and
+  /// sync's to act on, so a test that only wrote it would prove nothing.
+  late SyncRepository syncRepository;
+
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
     localAccountData = DatabaseLocalAccountData(database);
+    syncRepository = SyncRepository(database);
   });
 
   tearDown(() => database.close());
@@ -91,5 +97,46 @@ void main() {
     await scheduleSnapshot();
 
     check(await localAccountData.hasUndeliveredChanges()).isTrue();
+  });
+
+  test('a rejoin is marked for the account it happened on', () async {
+    await localAccountData.bindTo('acc-1');
+
+    await localAccountData.markRejoinReconciliation();
+
+    check(await syncRepository.rejoinNeedsReconciling()).isTrue();
+  });
+
+  test('the mark goes when a different account takes the device', () async {
+    // The wipe is what keeps one account's notes away from the next, and the
+    // mark that would re-create some of them has to go with it -- otherwise
+    // a pass could run against a database that now belongs to somebody else.
+    await localAccountData.bindTo('acc-1');
+    await localAccountData.markRejoinReconciliation();
+
+    await localAccountData.clear();
+    await localAccountData.bindTo('acc-2');
+
+    check(await syncRepository.rejoinNeedsReconciling()).isFalse();
+  });
+
+  test('a mark naming another account is not this one to act on', () async {
+    await database
+        .into(database.keyValueEntries)
+        .insert(
+          KeyValueEntriesCompanion.insert(
+            key: rejoinReconciliationKey,
+            value: 'acc-1',
+          ),
+        );
+    await localAccountData.bindTo('acc-2');
+
+    check(await syncRepository.rejoinNeedsReconciling()).isFalse();
+  });
+
+  test('an unmarked database has nothing to reconcile', () async {
+    await localAccountData.bindTo('acc-1');
+
+    check(await syncRepository.rejoinNeedsReconciling()).isFalse();
   });
 }

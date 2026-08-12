@@ -6,6 +6,7 @@ import '../../../sync/sync_module.dart';
 import '../../domain/label_index.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note.dart';
+import '../../domain/note_copy_notice.dart';
 import '../../domain/note_service.dart';
 import '../../domain/note_sort_order.dart';
 import 'notes_list_state.dart';
@@ -123,13 +124,12 @@ class NotesListCubit extends Cubit<NotesListState> {
     _subscribeToNotes();
   }
 
-  /// Notes kept because the same note was edited in two places, as they are
-  /// created.
+  /// Copies this device made without asking, as they are created.
   ///
   /// Passed through rather than folded into the state: it is an event, and a
   /// state field would have to be cleared again by whoever showed it
   /// (`doc/adr/0027-fork-detection-and-resolution.md`).
-  Stream<String> get conflictCopies => _noteService.conflictCopies;
+  Stream<NoteCopyNotice> get copyNotices => _noteService.copyNotices;
 
   Future<Note> createNote() => _noteService.createNote();
 

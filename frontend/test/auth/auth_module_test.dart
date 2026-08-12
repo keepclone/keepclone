@@ -76,6 +76,9 @@ class _FakeLocalAccountData implements LocalAccountData {
 
   @override
   Future<void> forgetPullPosition() async {}
+
+  @override
+  Future<void> markRejoinReconciliation() async {}
 }
 
 /// A server that answers everything the same way, and remembers what it was

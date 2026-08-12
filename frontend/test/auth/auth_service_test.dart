@@ -56,6 +56,7 @@ class _FakeLocalAccountData implements LocalAccountData {
   String? boundAccountId;
   int clearCount = 0;
   int forgetPullPositionCount = 0;
+  int rejoinReconciliationCount = 0;
   bool undeliveredChanges = false;
 
   @override
@@ -75,6 +76,9 @@ class _FakeLocalAccountData implements LocalAccountData {
 
   @override
   Future<void> forgetPullPosition() async => forgetPullPositionCount++;
+
+  @override
+  Future<void> markRejoinReconciliation() async => rejoinReconciliationCount++;
 }
 
 class _FakeServer {
@@ -351,26 +355,49 @@ void main() {
     'enrolling into a different account wipes rather than rewinds',
     () async {
       localData.boundAccountId = 'someone-else';
+      // Undelivered work belonging to the *other* account. Nothing about it
+      // may be carried into this one: it is wiped, never reconciled.
+      localData.undeliveredChanges = true;
 
       await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
 
       check(localData.clearCount).equals(1);
       check(localData.forgetPullPositionCount).equals(0);
+      check(localData.rejoinReconciliationCount).equals(0);
     },
   );
 
-  test('undelivered work keeps the pull position where it is', () async {
+  test('undelivered work is marked for reconciliation, not skipped', () async {
     localData.boundAccountId = 'acc-1';
-    // Re-reading the log would rewrite the tables that queued snapshot was
-    // assembled from, leaving this device showing an older version than the
-    // one it is about to push. Staying behind on deletions is the lesser
-    // harm until `F012` reconciles the case.
+    // Those edits may be for notes the account deleted while this device was
+    // gone, and pushing one under its old id would undo the delete. The log
+    // is still re-read; sync filters the edits against what it delivers.
     localData.undeliveredChanges = true;
 
     await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
 
-    check(localData.forgetPullPositionCount).equals(0);
+    check(localData.forgetPullPositionCount).equals(1);
+    check(localData.rejoinReconciliationCount).equals(1);
     check(localData.clearCount).equals(0);
+  });
+
+  test('a rejoin owing the account nothing needs no reconciling', () async {
+    localData.boundAccountId = 'acc-1';
+
+    await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+
+    check(localData.forgetPullPositionCount).equals(1);
+    check(localData.rejoinReconciliationCount).equals(0);
+  });
+
+  test('a first enrolment marks nothing to reconcile', () async {
+    // Nothing was signed out, so there is no undelivered work to filter --
+    // and the marker must not be left where a fresh account would act on it.
+    localData.undeliveredChanges = true;
+
+    await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+
+    check(localData.rejoinReconciliationCount).equals(0);
   });
 
   test('server info is readable before anything is stored', () async {

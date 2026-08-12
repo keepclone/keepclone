@@ -31,4 +31,13 @@ abstract class LocalAccountData {
   /// Nothing else is touched: the notes stay, and re-applying the log over
   /// them is idempotent.
   Future<void> forgetPullPosition();
+
+  /// Records that this device rejoined the account still owing it work, so
+  /// the next sync reconciles that work against a fresh read of the log
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// Durable rather than a flag on the sync stack, because the re-read it
+  /// belongs to can be interrupted and finished by a later flush — or by a
+  /// later launch.
+  Future<void> markRejoinReconciliation();
 }

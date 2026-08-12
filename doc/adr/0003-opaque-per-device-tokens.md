@@ -1,7 +1,7 @@
 # ADR-0003: Auth is opaque per-device tokens, not JWT
 
 - **Status:** Accepted
-- **Decided:** 2026-07-30 (revised 2026-08-09)
+- **Decided:** 2026-07-30 (revised 2026-08-12)
 - **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
 
 Login issues 256 random bits; the server stores their SHA-256 on the device
@@ -109,3 +109,30 @@ re-authenticates and bootstraps fresh.
   offering to re-create the ones whose notes are gone, as
   [ADR-0013](0013-deletion-via-tombstone-and-purge.md) requires — and lifts
   the exception when it lands.
+
+- **2026-08-12** — The exception above is gone (task `F012`). **Every device
+  rejoining its account re-reads the log**, whether or not it owes the
+  account work.
+
+  What made it safe is that the re-read stopped rewriting anything. A version
+  at or below the record's head is one this device has already applied — it
+  is where the local tables came from — so re-applying it says nothing new
+  and only overwrites the undelivered edit living in those tables. The
+  re-read now leaves those alone, and with them the tombstone of a record
+  this device still owes work for: applying that would drop the outbox row
+  along with the record, destroying the edit before anything could keep it.
+  Both are handed to the pass that runs between the pull and the push, where
+  [ADR-0013](0013-deletion-via-tombstone-and-purge.md)'s filtering happens.
+
+  Nothing the sign-out made the re-read necessary for is skipped by that:
+  everything written while the device was gone is above its head by
+  definition, tombstones included.
+
+  Two smaller consequences. Enrolment now leaves a durable mark rather than
+  making a decision, because the pass may be finished by a later flush than
+  the one that started it — and while the mark stands the pull starts from
+  the beginning each time, since a re-read resumed halfway would let the pass
+  call every record it had not reached deleted. And a rejoining device pushes
+  nothing until one of those reads reaches the end, which is the same
+  reasoning one step further: an edit released on a partial reading could
+  resurrect a note the device cannot yet see is gone.

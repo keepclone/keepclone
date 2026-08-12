@@ -1,5 +1,6 @@
 import '../../core/transactor.dart';
 import '../data/snapshot_queue.dart';
+import 'deleted_record.dart';
 import 'fork_outcome.dart';
 import 'payload_format.dart';
 import 'record_fetch.dart';
@@ -247,6 +248,24 @@ class RecordGateway {
     return _handlerFor(payload.kind).resolveFork(recordId, payload.json);
   }
 
+  /// Hands the [kind] records the account has deleted to the feature that
+  /// owns them, and says which of them may now go.
+  ///
+  /// The split is the one [resolveFork] makes: sync establishes the fact — a
+  /// complete re-read of the log did not mention these records — and the
+  /// domain decides what that costs. A note goes, and an undelivered edit for
+  /// one becomes a note of its own rather than being lost or pushed back
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// [kind] comes from the record's head rather than from a payload, for the
+  /// reason `SyncModule.retryHeldRecord` takes one: what is being resolved
+  /// may have no payload at all, and sync does not decide which feature owns
+  /// a record (`doc/adr/0023-records-route-to-their-domain.md`).
+  Future<List<String>> resolveDeleted(
+    RecordKind kind,
+    List<DeletedRecord> deleted,
+  ) => _handlerFor(kind).resolveDeleted(deleted);
+
   /// Says the record [kind] holds for [subject] has changed and is owed to
   /// the account.
   ///
@@ -298,6 +317,15 @@ class RecordGateway {
   /// foreground.
   Future<void> flush(RecordKind kind, {String? subject}) async =>
       _queue.flush(await _handlerFor(kind).addressOf(subject));
+
+  /// Takes every snapshot the account is still owed, whatever the record.
+  ///
+  /// For a caller about to reason about what this device has not delivered.
+  /// An edit still inside the debounce window lives only in the domain
+  /// tables, where no rule about the outbox can see it — and a record dropped
+  /// while one was outstanding would take that edit with it
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  Future<void> flushAll() => _queue.flushAll();
 
   /// Every record the account may now drop entirely, from every domain that
   /// has a rule for one.

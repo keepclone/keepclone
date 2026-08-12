@@ -23,7 +23,7 @@ supersede links pointing both ways, and update
 | [0002](0002-notes-sync-as-whole-snapshots.md) | Notes sync as whole snapshots, not editor operations | Accepted, revised |
 | [0011](0011-one-snapshot-per-note.md) | One snapshot per note — no note/document split on the wire | Accepted |
 | [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | Accepted, revised, built |
-| [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | Accepted, revised |
+| [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | Accepted, revised, built |
 | [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | Accepted, unbuilt |
 | [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | Accepted |
 | [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | Accepted, policy deferred |

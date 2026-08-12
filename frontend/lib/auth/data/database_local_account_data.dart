@@ -54,4 +54,22 @@ class DatabaseLocalAccountData implements LocalAccountData {
       _database.keyValueEntries,
     )..where((t) => t.key.equals(syncCursorKey))).go();
   }
+
+  /// Written with the account it is for, which is the binding this database
+  /// already holds — the caller only reaches here on the branch where the two
+  /// are the same. Sync reads both back before acting on the marker, so a row
+  /// that outlived a wipe cannot make one account's edits go out to another.
+  @override
+  Future<void> markRejoinReconciliation() async {
+    final account = await accountId();
+    if (account == null) return;
+    await _database
+        .into(_database.keyValueEntries)
+        .insertOnConflictUpdate(
+          KeyValueEntriesCompanion.insert(
+            key: rejoinReconciliationKey,
+            value: account,
+          ),
+        );
+  }
 }

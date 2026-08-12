@@ -32,3 +32,13 @@ const accountIdKey = 'account_id';
 /// because enrolment drops it: a device rejoining an account it was signed
 /// out of has to re-read the log from the start.
 const syncCursorKey = 'sync_cursor';
+
+/// That this device rejoined its account still owing it work, so the next
+/// sync has a reconciliation to run
+/// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+///
+/// Written by enrolment and cleared by sync, which is why it is here rather
+/// than in either feature's own file. The value is the account it was written
+/// for: wiping the database on an account switch takes it, and the account id
+/// beside it is what makes that check possible rather than merely likely.
+const rejoinReconciliationKey = 'rejoin_reconciliation';

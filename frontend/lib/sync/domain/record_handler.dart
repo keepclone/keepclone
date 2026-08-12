@@ -1,3 +1,4 @@
+import 'deleted_record.dart';
 import 'fork_outcome.dart';
 import 'record_fetch.dart';
 import 'record_gateway.dart';
@@ -220,6 +221,33 @@ abstract class RecordHandler<P> {
   /// Runs inside the transaction that drops the row, so anything written
   /// here commits with that drop or not at all.
   Future<ForkOutcome> resolveFork(String recordId, Map<String, Object?> json);
+
+  /// What this kind makes of the records the account has deleted, and which
+  /// of them it is finished with.
+  ///
+  /// Asked once per pass with every deleted record of this kind, so a domain
+  /// that tells the user what it did says it once rather than once per
+  /// record. Most of them carry no branch: they are records this device had
+  /// and the account dropped while it was signed out, and keeping them would
+  /// leave a note on screen that no longer exists anywhere else.
+  ///
+  /// **Nothing by default, and the default is a fact rather than a guess.**
+  /// A record is deleted outright only at the end of a purge, and [purgeable]
+  /// is where a domain says which of its records are due — only notes have
+  /// such a rule (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). For
+  /// every other kind, a record a complete re-read of the log did not mention
+  /// is not a deletion to act on: a merged set the account has moved past is
+  /// republished rather than dropped
+  /// (`doc/adr/0027-fork-detection-and-resolution.md` §3).
+  ///
+  /// Returns the records this domain has finished with; the caller drops
+  /// every local trace of each. **A record left out is left alone**, which is
+  /// what makes the default safe: it keeps nothing and agrees to nothing.
+  ///
+  /// Runs inside the transaction that drops those records, so anything
+  /// written here commits with the drop or not at all.
+  Future<List<String>> resolveDeleted(List<DeletedRecord> deleted) async =>
+      const [];
 
   /// Records of this kind the account may now drop entirely, if any.
   ///

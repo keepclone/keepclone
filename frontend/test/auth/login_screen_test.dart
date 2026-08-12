@@ -59,6 +59,9 @@ class _FakeLocalAccountData implements LocalAccountData {
 
   @override
   Future<void> forgetPullPosition() async {}
+
+  @override
+  Future<void> markRejoinReconciliation() async {}
 }
 
 AuthService _authServiceWith({

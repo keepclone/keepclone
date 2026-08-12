@@ -1,7 +1,7 @@
 # ADR-0013: Deletion converges through trashed state; purge is a separate act
 
-- **Status:** Accepted
-- **Decided:** 2026-08-01 (revised 2026-08-11)
+- **Status:** Accepted, revised, built
+- **Decided:** 2026-08-01 (revised 2026-08-12)
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 
 Deleting a note has two stages that are easy to confuse:
@@ -70,8 +70,8 @@ being signed out for inactivity and bootstrapping fresh
 ([ADR-0003](0003-opaque-per-device-tokens.md)). The trash window is already
 the review window, and it preserves everything.
 
-After a purge, a returning device with local edits is offered **restore as a
-new note**, under a new UUID. Its own content is intact; only the
+After a purge, a returning device with local edits **restores them as new
+notes**, under new UUIDs, and says so. Their content is intact; only the
 server-side version history is gone, which is what the user asked to delete.
 
 ## Resurrection, and why "keep my edits" must be filtered
@@ -83,6 +83,17 @@ the client: on reconnect, push edits for notes the fresh pull still knows
 about, and re-create the rest under new UUIDs rather than resurrecting them.
 Silently discarding them is not acceptable; neither is silently undoing a
 delete.
+
+**The fresh pull is the only evidence there is.** A purged note leaves
+nothing behind once its tombstone is collected, so no local bookkeeping can
+answer "is this note gone" — only a complete re-read of the log can, and only
+one that actually reached the end. What that leaves is a rule per record,
+which the client can state as a set difference: the records it knows the
+account had, minus the records the re-read delivered. A record it has never
+seen on the server is a note made here and not yet pushed, and is not in that
+subtraction at all; a record the re-read delivered is live; what remains is
+deleted, and goes — carrying any edit this device never delivered into a note
+of its own.
 
 A tombstone that lived forever would prevent resurrection outright, at the
 cost of a permanent trail. That trade was rejected.
@@ -149,3 +160,44 @@ cost of a permanent trail. That trade was rejected.
   The stamp is written once, on the way in: trashing a note already in the
   trash leaves it alone and pushes nothing, since re-stamping would postpone
   a purge that is already due. Restoring clears it.
+
+- **2026-08-12** — The resurrection half was built (task `F012`), and it
+  **restores without asking** rather than offering to.
+
+  The reasoning above said "offered". Asking would put a modal in front of
+  someone who has just signed back in, and leave the edits in limbo until
+  they answered — while the thing being offered is one this decision already
+  requires either way, since the alternative is undoing a delete. It is also
+  out of step with its sibling: keep-both under
+  [ADR-0027](0027-fork-detection-and-resolution.md) §5 is automatic and
+  announced, for the same reason, and this reuses that copy path and that
+  notice. So the restore happens, and the user is told plainly afterwards —
+  once for the pass, with a count, and never as a modal.
+
+  Three things the building settled that the reasoning did not say:
+
+  **An edit that is itself a trashing is dropped, not restored.** The
+  account deleted the note and the edit agrees with it; a copy would be a
+  note in the trash nobody asked to see again.
+
+  **The filtering is the smaller half of a deletion the device missed.** The
+  reasoning above is written about the returning device's *edits*, which is
+  where the harm of getting it wrong is worst — but the same absence says
+  something about every note it holds. A note the re-read did not mention
+  that this device had only read is equally deleted, and keeping it leaves a
+  note on screen that exists nowhere else and that nothing will ever correct,
+  since the tombstone was collected while the device was away. So the pass is
+  a set difference — the records this device knows the account had, minus the
+  records the re-read delivered — and an undelivered edit is what one of those
+  records may additionally be carrying. **Notes only.** For any other kind an
+  absence is not a deletion to act on
+  ([ADR-0027](0027-fork-detection-and-resolution.md) §3), which the client
+  expresses by asking the domain rather than by naming notes in the sync
+  layer.
+
+  **What the pass will not act on.** It runs only after a re-read that
+  reached the end, and while one is owed nothing is pushed at all: an edit
+  released on a half-read log could resurrect a note this device cannot yet
+  see is gone. `F012`'s log records the mechanism —
+  [ADR-0003](0003-opaque-per-device-tokens.md)'s revision of the same date
+  covers the re-read itself.

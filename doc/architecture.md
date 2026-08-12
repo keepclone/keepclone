@@ -354,9 +354,36 @@ server dropped its cursor, so tombstone collection stopped waiting for it
 ([ADR-0003](adr/0003-opaque-per-device-tokens.md)). Its pull position is
 therefore worth nothing: tombstones above it may already be collected, and
 no later pull would mention the notes they deleted. It forgets the position
-and re-reads from the start, which is idempotent. The exception is a device
-that still owes the account work — re-reading would rewrite the tables its
-queued snapshot was assembled from — and that case is reconciled separately.
+and re-reads from the start, which is idempotent.
+
+**The re-read applies nothing it has applied before.** A version at or below
+a record's head is where the local tables came from, so re-applying it says
+nothing new — and it would overwrite an edit this device has not delivered
+yet, which lives in exactly those tables. That overwrite is why a device
+with work outstanding used to keep its position instead. Everything the
+re-read exists for is above the head by definition, tombstones included.
+
+**And what the re-read did not mention, the account has deleted.** A purge
+takes every version of a record, and the tombstone that announced it is
+collected once every device has passed it — which for a device that was gone
+means without it. So absence is the only evidence there is, and a device that
+rejoined subtracts one set from another between the pull and the push: the
+records it knows the account had, minus the records the re-read delivered.
+What is left is gone ([ADR-0013](adr/0013-deletion-via-tombstone-and-purge.md)).
+
+Most of those are notes it had only read, and they simply go — keeping one
+would leave a note on screen that exists nowhere else, which is the whole
+reason a rejoining device re-reads at all. The ones it *edited* are the case
+with something to rescue: pushing that edit under its old id would quietly
+undo the delete, so the edit becomes a note of its own under a new id. An
+edit that was itself a trashing agrees with the account and is dropped with
+it. Only notes are ever resolved this way — a record of another kind missing
+from the log is not a deletion to act on
+([ADR-0027](adr/0027-fork-detection-and-resolution.md) §3).
+
+The pass runs only on a reading that reached the end, and until one does the
+device pushes nothing at all: an edit released on a partial reading could
+resurrect a note it cannot yet see is gone.
 
 **The loop runs in the foreground only.** There is no background sync: a
 device syncs while its app is open, plus a best-effort push as the app
@@ -400,9 +427,13 @@ the trashed snapshot; the purge is garbage collection.
 
 **Resurrection.** A device offline past the trash window with an unpushed
 edit will otherwise bring the note back. On reconnect the client pushes
-edits for notes the fresh pull still knows about, and offers to re-create
-the rest under new UUIDs — never silently discarding them, never silently
-undoing a delete.
+edits for notes the fresh pull still knows about and re-creates the rest
+under new UUIDs — never silently discarding them, never silently undoing a
+delete. It restores rather than asking, and says afterwards how many notes
+it affected: what it would be asking about is a choice this decision has
+already made either way, and a modal in front of someone who has just signed
+back in would leave the edits in limbo until they answered. See the rejoin
+paragraphs under Sync for how the pass decides which is which.
 
 ## History
 

@@ -83,13 +83,19 @@ class _InMemoryKeyringStore implements KeyringStore {
 /// executor, so there is no shared database to race on -- which is exactly
 /// what makes this a believable stand-in for two phones.
 class _Device {
-  _Device(this.deviceId)
+  _Device(this.deviceId, {this.trashRetention = const Duration(days: 7)})
     : database = AppDatabase(NativeDatabase.memory()),
       _sessionStore = _InMemorySessionStore();
 
   final String deviceId;
   final AppDatabase database;
   final _InMemorySessionStore _sessionStore;
+
+  /// How long this device keeps a trashed note before asking the account to
+  /// drop it. Zero is a device that purges as soon as the trashed snapshot
+  /// has been through sync, which is the only way to test a purge without
+  /// waiting a week.
+  final Duration trashRetention;
 
   late final SnapshotQueue snapshots = SnapshotQueue(
     database,
@@ -102,6 +108,7 @@ class _Device {
     database,
     snapshots,
     recordIds: () => RecordIds.forAccount(auth.keyring!),
+    trashRetention: trashRetention,
   );
   late final SettingsService settings = services.settings;
   late final NoteService notes = services.notes;
@@ -438,7 +445,7 @@ void main() {
     ).isNotNull().has((n) => n.title, 'title').equals('Survives a sign-out');
   });
 
-  test('a returning device with undelivered work keeps its place', () async {
+  test('a returning device with undelivered work re-reads too', () async {
     if (!await _backendIsUp(serverUrl)) {
       markTestSkipped('no backend at $serverUrl');
       return;
@@ -458,12 +465,13 @@ void main() {
 
     await deviceB.snapshots.flushAll();
     await deviceB.flush();
-    final before = (await deviceB.sync.loadCursor()).position;
-    check(before).isGreaterThan(0);
+    check((await deviceB.sync.loadCursor()).position).isGreaterThan(0);
 
-    // An edit that never reached the account. Re-reading the log would
-    // rewrite the tables this snapshot was assembled from, so the position
-    // stands until `F012` can reconcile the two.
+    // An edit that never reached the account. It used to keep this device at
+    // its position, because re-reading the log would rewrite the tables the
+    // snapshot was assembled from; the re-read now leaves versions this
+    // device has already applied alone, so the position goes with everyone
+    // else's.
     final note = await deviceB.notes.createNote();
     await deviceB.notes.updateTitle(note.id, 'Never pushed');
     await deviceB.snapshots.flush(note.id);
@@ -476,7 +484,92 @@ void main() {
       recoveryCode: recoveryCode,
     );
 
-    check((await deviceB.sync.loadCursor()).position).equals(before);
+    check((await deviceB.sync.loadCursor()).position).equals(0);
+    check(await deviceB.sync.rejoinNeedsReconciling()).isTrue();
+
+    await deviceB.flush();
+
+    // A note this device made and the account never had is pushed as it
+    // stands, not re-created: nothing deleted it, because nothing had it.
+    check(
+      await deviceB.notes.getNote(note.id),
+    ).isNotNull().has((n) => n.title, 'title').equals('Never pushed');
+    check(await deviceB.sync.rejoinNeedsReconciling()).isFalse();
+    await deviceA.flush();
+    check(
+      await deviceA.notes.getNote(note.id),
+    ).isNotNull().has((n) => n.title, 'title').equals('Never pushed');
+  });
+
+  test('an edit for a note the account deleted comes back new', () async {
+    if (!await _backendIsUp(serverUrl)) {
+      markTestSkipped('no backend at $serverUrl');
+      return;
+    }
+
+    // The device that deletes keeps nothing in its trash, so the purge is due
+    // as soon as the note is trashed rather than in a week. Negative rather
+    // than zero: `trashed_at` is stored to the second, so a note trashed in
+    // the same second as the check is not yet strictly older than a window of
+    // none.
+    final deviceC = _Device(
+      'integration-device-c',
+      trashRetention: const Duration(seconds: -2),
+    );
+    addTearDown(deviceC.dispose);
+
+    final apiKey = await deviceC.createAccount(serverUrl);
+    final recoveryCode = deviceC.auth.keyring!.recoveryCode;
+    await deviceB.enrol(
+      serverUrl: serverUrl,
+      apiKey: apiKey,
+      recoveryCode: recoveryCode,
+    );
+
+    final note = await deviceC.notes.createNote();
+    await deviceC.notes.updateTitle(note.id, 'Weekend plans');
+    await deviceC.snapshots.flush(note.id);
+    await deviceC.flush();
+    await deviceB.flush();
+    check(await deviceB.notes.getNote(note.id)).isNotNull();
+
+    // B edits it offline and never gets to deliver that edit.
+    await deviceB.notes.updateTitle(note.id, 'Weekend plans, edited offline');
+    await deviceB.snapshots.flush(note.id);
+    check(await deviceB.sync.pendingChangeCount()).isGreaterThan(0);
+
+    // C deletes it for good, which drops every row of the note and leaves a
+    // tombstone.
+    await deviceC.notes.trash(note.id);
+    await deviceC.snapshots.flush(note.id);
+    await deviceC.flush();
+    check(await deviceC.notes.getNote(note.id)).isNull();
+
+    // The server signs B out for inactivity, and B comes back.
+    await deviceB.auth.signOutAfterRevocation();
+    await deviceB.enrol(
+      serverUrl: serverUrl,
+      apiKey: apiKey,
+      recoveryCode: recoveryCode,
+    );
+    await deviceB.flush();
+
+    // B's text is a note of its own...
+    const restoredTitle = 'Conflicted copy: Weekend plans, edited offline';
+    final visible = await deviceB.notes.watchNotes(archived: false).first;
+    final restored = visible.where((n) => n.title == restoredTitle);
+    check(restored).length.equals(1);
+    // ...the note the account deleted stays deleted here...
+    check(await deviceB.notes.getNote(note.id)).isNull();
+    // ...and the account never sees that id again, while the copy reaches
+    // the device that deleted it.
+    await deviceB.snapshots.flushAll();
+    await deviceB.flush();
+    await deviceC.flush();
+    check(await deviceC.notes.getNote(note.id)).isNull();
+    check(
+      (await deviceC.notes.watchNotes(archived: false).first).map((n) => n.id),
+    ).contains(restored.single.id);
   });
 
   test('a second push of the same queue is harmless', () async {

@@ -102,6 +102,34 @@ Anyone able to recover your notes would also be able to read them.
 If you run the server yourself, this applies to you too: being the
 administrator gives you no way in.
 
+## What if I lose the server?
+
+**Today this is the weak spot, and it is worth knowing before it happens.**
+Your devices hold every note, but they treat the server's log as the truth
+about what still exists — they have to, because that is the only way a note
+you delete on one device stays deleted on the others. A server that has lost
+notes therefore looks exactly like an account whose notes were deleted.
+
+What that means in practice:
+
+- **A brand new server is a different account.** Enrolling into one wipes the
+  device, on the rule that keeps one account's notes from surfacing under
+  another. There is no "point my phone at the new server and re-upload"
+  today, and pointing it at one will not rescue your notes — it will destroy
+  the copy on that device.
+- **A server restored from an older backup** may be missing notes your device
+  has. If your device signs in again after that, it takes the restored log as
+  the truth and drops what the log no longer mentions.
+
+So **the server is not your backup, and neither is a device**. Back up the
+server's database, the way you would for anything you self-host, and keep
+your recovery kit — the kit alone cannot bring notes back that no longer
+exist anywhere.
+
+A backup you own, as a file, exported from the app, is the answer to this and
+it is not built yet (task `F045`). Until it is, the server's database is the
+only copy that can be restored, and losing it loses the account.
+
 ## What happens when I sign out?
 
 **Signing out deletes the local copy on that device**, including its keys. The

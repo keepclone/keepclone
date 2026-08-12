@@ -197,20 +197,20 @@ class AuthService {
     await _localAccountData.bindTo(accountId);
   }
 
-  /// Asks for the log to be re-read from the start, unless doing so would
-  /// rewind work this device has not delivered.
+  /// Asks for the log to be re-read from the start, and says so when this
+  /// device is coming back with work the account never received.
   ///
-  /// Re-reading rewrites the tables a queued snapshot was assembled from, so
-  /// a device carrying an undelivered edit would end up showing its last
-  /// pushed version while the account holds the newer one it is about to
-  /// push — the divergence
-  /// `doc/adr/0027-fork-detection-and-resolution.md` describes, arriving
-  /// from the inbound side. Keeping the position is the conservative half of
-  /// that trade: the device stays behind on deletions instead of disagreeing
-  /// with itself. `F012` reconciles the case properly and lifts this
-  /// condition.
+  /// The position goes either way. What undelivered work adds is a
+  /// reconciliation: those edits may be for notes the account deleted while
+  /// this device was gone, and pushing one under its old id would quietly
+  /// undo the delete, so they are filtered against the fresh read of the log
+  /// before anything goes out
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). Sync runs that
+  /// pass and clears the mark; enrolment only records that it is owed.
   Future<void> _rejoinAfterSignOut() async {
-    if (await _localAccountData.hasUndeliveredChanges()) return;
+    if (await _localAccountData.hasUndeliveredChanges()) {
+      await _localAccountData.markRejoinReconciliation();
+    }
     await _localAccountData.forgetPullPosition();
   }
 

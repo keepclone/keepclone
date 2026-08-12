@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
+import '../../sync/domain/deleted_record.dart';
 import '../../sync/domain/record_gateway.dart';
 import '../../sync/domain/record_kind.dart';
 import '../data/document_repository.dart';
@@ -12,6 +13,7 @@ import '../data/note_repository.dart';
 import 'fork_origin.dart';
 import 'held_note_version.dart';
 import 'note.dart';
+import 'note_copy_notice.dart';
 import 'note_snapshot.dart';
 import 'note_sort_order.dart';
 
@@ -62,8 +64,8 @@ class NoteService {
 
   final Uuid _uuid;
 
-  final StreamController<String> _conflictCopies =
-      StreamController<String>.broadcast();
+  final StreamController<NoteCopyNotice> _copyNotices =
+      StreamController<NoteCopyNotice>.broadcast();
 
   final StreamController<String> _remoteApplies =
       StreamController<String>.broadcast();
@@ -88,7 +90,7 @@ class NoteService {
   /// Closes what this service publishes. Called by `NotesModule`, which
   /// built it.
   void dispose() {
-    unawaited(_conflictCopies.close());
+    unawaited(_copyNotices.close());
     unawaited(_remoteApplies.close());
   }
 
@@ -306,7 +308,9 @@ class NoteService {
     });
     _heldNotes.remove(noteId);
     final announced = copyId;
-    if (announced != null) _conflictCopies.add(announced);
+    if (announced != null) {
+      _copyNotices.add(NoteCopyNotice.editedInTwoPlaces(announced));
+    }
     if (_openNotes.contains(noteId)) _remoteApplies.add(noteId);
   }
 
@@ -331,7 +335,46 @@ class NoteService {
     final copyId = await _transactor.run(
       () => _writeConflictCopy(noteId, forked, basedOn: basedOn),
     );
-    _conflictCopies.add(copyId);
+    _copyNotices.add(NoteCopyNotice.editedInTwoPlaces(copyId));
+  }
+
+  /// Settles the notes the account deleted while this device was signed out.
+  ///
+  /// Every one of them goes: the account has decided, and a note left behind
+  /// here is one that exists nowhere else and that nothing would ever correct
+  /// again — the versions went with the purge, and the tombstone that
+  /// announced it was collected while this device was away
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// **What does not go is an edit this device never delivered.** Pushing one
+  /// under its old id would undo the delete, and dropping it would destroy
+  /// the only copy of something the user wrote, so it becomes a note of its
+  /// own. The exception is an edit that is itself a trashing: the account
+  /// deleted the note and the edit agrees with it, and a copy would be a note
+  /// in the trash nobody asked to see again.
+  ///
+  /// Returns every note it is finished with, which is all of them — the
+  /// caller drops what is left. Runs in the caller's transaction for that
+  /// reason: a copy that committed without the original going would push the
+  /// branch straight back.
+  Future<List<String>> resolveDeleted(List<DeletedRecord> deleted) async {
+    final copies = <String>[];
+    for (final record in deleted) {
+      final branch = record.branch;
+      if (branch == null) continue;
+      final edit = NoteSnapshot.fromJson(branch);
+      if (edit.trashedAt != null) continue;
+      final copyId = await _writeConflictCopy(
+        record.recordId,
+        edit,
+        basedOn: record.basedOn,
+      );
+      copies.add(copyId);
+    }
+    if (copies.isNotEmpty) {
+      _copyNotices.add(NoteCopyNotice.restoredAfterDeletion(copies));
+    }
+    return deleted.map((record) => record.recordId).toList(growable: false);
   }
 
   /// Writes the copy and queues it, inside the caller's transaction.
@@ -374,14 +417,14 @@ class NoteService {
     return copyId;
   }
 
-  /// Says a conflict copy now exists, so the shell can tell the user
-  /// without interrupting them.
+  /// Says copies now exist that nobody asked for, so the shell can tell the
+  /// user without interrupting them.
   ///
-  /// Broadcast and without replay: keep-both is automatic and already
-  /// durable by the time this fires, so a notice nobody was around to see is
-  /// a missed notice rather than a lost edit. The copy itself is the durable
-  /// surface (`doc/adr/0027-fork-detection-and-resolution.md`).
-  Stream<String> get conflictCopies => _conflictCopies.stream;
+  /// Broadcast and without replay: every cause of one is automatic and
+  /// already durable by the time this fires, so a notice nobody was around to
+  /// see is a missed notice rather than a lost edit. The copies themselves
+  /// are the durable surface (`doc/adr/0027-fork-detection-and-resolution.md`).
+  Stream<NoteCopyNotice> get copyNotices => _copyNotices.stream;
 
   /// Marks a copy as one, without hiding what it holds.
   ///

@@ -292,7 +292,7 @@ above, so there is nothing of the user's in that history to lose.
 | `note_labels` | which labels a note carries, one row per pair |
 | `settings` | one row; today, where the labels record lives |
 | `record_snapshots` | the outgoing sync queue, for records of every kind |
-| `record_heads` | where each record currently is on the server |
+| `record_heads` | where each record currently is on the server, and its kind |
 | `applied_record_formats` | what an applied version declared, where it declared anything |
 | `scheduled_snapshots` | records whose next snapshot has not been taken yet |
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
@@ -335,14 +335,22 @@ its state, because the labels record merges by union on arrival and any
 device holding an older copy would otherwise resurrect it.
 
 `record_heads` is one row per record — the `seq` and change id of the newest
-version this device knows the server holds — written from both directions,
-for every kind. It is what a queued row's `parentChangeId` is compared
-against ([ADR-0027](../../doc/adr/0027-fork-detection-and-resolution.md)).
+version this device knows the server holds, and the record's kind — written
+from both directions, for every kind. It answers two questions. Per row, it
+is what a queued row's `parentChangeId` is compared against
+([ADR-0027](../../doc/adr/0027-fork-detection-and-resolution.md)). Read as a
+*set*, it is the records this device knows the account had, which is the only
+thing a rejoining device can subtract a complete re-read of the log from to
+find what was deleted while it was gone
+([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)) — and
+that is what the `kind` column is for, since a deletion found that way has no
+tombstone and therefore nothing else to say whom to ask about it.
+
 It looks like `pending_snapshot_purges` and is not: that one has a row per
 *superseded* version and only for the two kinds that keep no history, this
 one has a row per record and nothing is ever owed on it. Folding them
-together would mean a `kind` column, a filter in the purge query, and a
-pruning rule to stop note heads accumulating forever.
+together would still mean a filter in the purge query and a pruning rule to
+stop note heads accumulating forever.
 
 `applied_record_formats` is the other row-per-record table, and it is sparse
 where `record_heads` is not: it exists only for records whose newest applied
@@ -591,6 +599,14 @@ queued in the branch's place. The merged kinds re-assemble instead — their
 apply already merged the account's entries in, so a fresh payload *is* the
 resolution — and settings pushes as it stands.
 
+**One notice covers every copy this device makes without asking.**
+`NoteService.copyNotices` carries a `NoteCopyNotice`: which cause — a note
+edited in two places, or notes restored after the account deleted them while
+this device was signed out — and the copies it produced. The notes list shows
+it as a `SnackBar`, offering "Open copy" only when there is a single one to
+open, and it counts rather than repeating itself, because a rejoining device
+settles every note it owes in one pass.
+
 **Every one of those checks is the same seam now**: `SyncEngine._gate`, run
 between the pull and the push, which reads the whole outbox and answers per
 record with one of four reasons or with nothing
@@ -629,11 +645,49 @@ of from an ordinary restart — a restart goes through `restore()` and never
 reaches it — so it is where the cursor row is deleted, through
 `LocalAccountData` rather than by reaching into sync's table. Why the log has
 to be re-read at all is in the root
-[`doc/architecture.md`](../../doc/architecture.md); what is client-shaped is
-that a device with anything in `record_snapshots` or `scheduled_snapshots`
-keeps its position instead. Re-reading rewrites the tables those snapshots
-are assembled from, and the device would end up displaying an older version
-than the one it is about to push.
+[`doc/architecture.md`](../../doc/architecture.md). What is client-shaped is
+what enrolment does about work this device never delivered — anything in
+`record_snapshots` or `scheduled_snapshots`: it writes a mark
+(`rejoin_reconciliation` in `key_value`) and drops the position anyway. The
+mark is durable because the pass it asks for may be finished by a later
+flush, or a later launch, than the one that started it. Its value is the
+account it was written for, so a mark that somehow outlived the wipe an
+account switch performs names an account the database is no longer bound to
+and is ignored — enrolment elsewhere empties every table first, but this pass
+re-creates notes and hands them to the push, which is not a thing to do on a
+probability.
+
+**`RejoinReconciler` is the pass, and `SyncEngine` runs it between the pull
+and the push.** Three things around it are load-bearing and none of them is
+in the reconciler:
+
+- Everything owed is assembled first (`RecordGateway.flushAll`), so the
+  branch being classified is entirely in the outbox rather than partly in
+  the debounce buffer.
+- `_pullAll` starts at zero while the mark stands, and reports whether it
+  *drained* — an empty page, not the cursor-did-not-advance rail. A re-read
+  resumed halfway would hand the pass a log it had only seen the end of, and
+  a pass on a partial reading would call every record it had not reached
+  deleted. Until one reaches the end the flush returns without pushing.
+- `_applyAll` skips what the re-read would destroy: a version at or below its
+  record's head, and a tombstone for a record with rows still in the outbox.
+  The first would overwrite an undelivered edit in the domain tables; the
+  second would drop that edit's row along with the record, before anything
+  could keep it as a note of its own.
+
+The reconciler itself only subtracts: the records `record_heads` says the
+account had, minus the records the re-read delivered, is what the account has
+deleted. Most of those carry nothing — they are notes this device had only
+read — and the ones that carry a branch are the edits it never delivered.
+
+What that costs is the domain's to say. `RecordHandler.resolveDeleted` is
+handed the record and its branch, if any, and returns the records it is
+finished with; sync drops exactly those and leaves the rest alone. Its
+default keeps nothing and names nothing, which is why a labels record missing
+from the log is not deleted — only a note is ever dropped outright, and a
+merged set the account has moved past is republished
+([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md),
+[ADR-0027](../../doc/adr/0027-fork-detection-and-resolution.md) §3).
 
 **When the loop runs is a decision, not an accident**
 ([ADR-0021](../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md)).
@@ -988,8 +1042,9 @@ out the session just created.
 
 Two things a revocation deliberately does **not** do: it does not touch
 local data or the keyring (see Keys, below), and it does not explain
-itself on the gate — the message is `F001`'s, and what becomes of unsynced
-edits after re-login is `F012`.
+itself on the gate — the message is `F001`'s. What becomes of unsynced edits
+after re-login is settled: enrolment marks them, and the rejoin pass
+described under Sync filters them against a fresh reading of the log.
 
 ## Keys
 
@@ -1044,8 +1099,11 @@ Background sync is not missing but declined
 ([ADR-0021](../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md));
 what is genuinely unbuilt is the exit push that decision relies on, and the
 scheduled job that would make delivery independent of the app being opened.
-Trash/soft-delete, ordering, and attachments are now designed but unbuilt
-(ADRs [0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md),
+Deletion is built end to end
+([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)) —
+trashing, retention, the purge, and the rejoin filtering above — but there is
+no trash *screen* to restore from or empty (F011). Ordering and attachments
+are designed and unbuilt (ADRs
 [0015](../../doc/adr/0015-ordering-via-rank-strings.md),
 [0014](../../doc/adr/0014-attachments-as-content-addressed-blobs.md)); note
 that `rank_between.dart` is in place ahead of the UI that will use it. See

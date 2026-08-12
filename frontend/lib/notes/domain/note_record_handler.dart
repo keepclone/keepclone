@@ -1,5 +1,6 @@
 import 'package:keepclone/sync/domain/record_handler.dart';
 
+import '../../sync/domain/deleted_record.dart';
 import '../../sync/domain/fork_outcome.dart';
 import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_kind.dart';
@@ -110,6 +111,17 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
     await _notes.keepBoth(recordId, jsonToPayload(json), basedOn: basedOn);
     return ForkOutcome.resolved;
   }
+
+  /// Lets go of the notes the account deleted while this device was signed
+  /// out, keeping what it never delivered for them as notes of their own.
+  ///
+  /// The one kind this is ever asked of, and for the same reason it is the
+  /// only kind with [purgeable]: a note is the only record the account drops
+  /// outright, so it is the only one whose absence from a complete re-read is
+  /// a deletion (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  @override
+  Future<List<String>> resolveDeleted(List<DeletedRecord> deleted) =>
+      _notes.resolveDeleted(deleted);
 
   /// The only kind with records that outlive their usefulness: a note whose
   /// time in the trash has run out. What "run out" means is the notes

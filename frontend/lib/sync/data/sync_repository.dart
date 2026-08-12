@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../domain/outbox_hold.dart';
 import '../domain/record_head.dart';
+import '../domain/record_kind.dart';
 import '../domain/sync_transport.dart';
 import '../../core/database/key_value_table.dart';
 import '../../database/app_database.dart';
@@ -116,6 +117,21 @@ class SyncRepository {
         .go();
   }
 
+  /// Whether this record still owes the account a version nobody has taken.
+  ///
+  /// Held rows count: a row is in the outbox because it was not delivered,
+  /// and why it stayed does not change that dropping it would lose the edit
+  /// it holds. Asked rather than counted, so the query stops at the first
+  /// row.
+  Future<bool> hasUndeliveredRows(String recordId) async {
+    final row =
+        await (_db.select(_db.recordSnapshots)
+              ..where((t) => t.recordId.equals(recordId))
+              ..limit(1))
+            .getSingleOrNull();
+    return row != null;
+  }
+
   /// How many rows the gate is holding back.
   Future<int> heldRowCount() async {
     final count = _db.recordSnapshots.id.count();
@@ -194,10 +210,42 @@ class SyncRepository {
   /// The last position this device pulled, persisted so a restart resumes
   /// rather than replaying the account's whole history.
   Future<SyncCursor> loadCursor() async {
+    final position = await _valueOf(syncCursorKey);
+    return SyncCursor(value: position);
+  }
+
+  /// Whether this device rejoined its account owing it work that has not been
+  /// reconciled against a fresh read of the log yet.
+  ///
+  /// Written by enrolment, cleared by the pass
+  /// ([forgetRejoinReconciliation]). It survives an interrupted pull on
+  /// purpose: the pass has to run on a log that was read whole, and the flush
+  /// that reads it may not be the one that was marked.
+  ///
+  /// **The mark names the account it was written for, and a mark for another
+  /// account is not one.** Enrolling elsewhere empties this table before
+  /// binding, so the row cannot normally survive — but the pass re-creates
+  /// notes and hands them to the push, and that is not a thing to do on a
+  /// probability.
+  Future<bool> rejoinNeedsReconciling() async {
+    final marked = await _valueOf(rejoinReconciliationKey);
+    if (marked == null) return false;
+    final account = await _valueOf(accountIdKey);
+    return marked == account;
+  }
+
+  /// Says the pass has run, so ordinary syncing resumes.
+  Future<void> forgetRejoinReconciliation() async {
+    await (_db.delete(
+      _db.keyValueEntries,
+    )..where((t) => t.key.equals(rejoinReconciliationKey))).go();
+  }
+
+  Future<String?> _valueOf(String key) async {
     final row = await (_db.select(
       _db.keyValueEntries,
-    )..where((t) => t.key.equals(syncCursorKey))).getSingleOrNull();
-    return SyncCursor(value: row?.value);
+    )..where((t) => t.key.equals(key))).getSingleOrNull();
+    return row?.value;
   }
 
   Future<void> saveCursor(SyncCursor cursor) async {
@@ -242,6 +290,7 @@ class SyncRepository {
   /// already left behind.
   Future<void> trackHead(
     String recordId, {
+    required RecordKind kind,
     required int seq,
     required String clientChangeId,
   }) async {
@@ -254,8 +303,22 @@ class SyncRepository {
             recordId: recordId,
             seq: seq,
             clientChangeId: clientChangeId,
+            kind: kind,
           ),
         );
+  }
+
+  /// Every record this device knows the account had, with where it was.
+  ///
+  /// Read as a set, this is the evidence a deletion leaves nothing else of:
+  /// a record here that a *complete* re-read of the log did not deliver is
+  /// one the account no longer has, because a purge takes the versions and
+  /// the tombstone that announced it is collected once every device has
+  /// passed it (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). The
+  /// caller owes the completeness; this only reports what was seen.
+  Future<List<RecordHead>> heads() async {
+    final rows = await _db.select(_db.recordHeads).get();
+    return rows.map(_toRecordHead).toList(growable: false);
   }
 
   /// The newest version of [recordId] this device knows the server holds, or
@@ -266,8 +329,15 @@ class SyncRepository {
       _db.recordHeads,
     )..where((t) => t.recordId.equals(recordId))).getSingleOrNull();
     if (row == null) return null;
-    return RecordHead(seq: row.seq, clientChangeId: row.clientChangeId);
+    return _toRecordHead(row);
   }
+
+  RecordHead _toRecordHead(RecordHeadRow row) => RecordHead(
+    recordId: row.recordId,
+    kind: row.kind,
+    seq: row.seq,
+    clientChangeId: row.clientChangeId,
+  );
 
   /// Remembers what the version just applied to [recordId] declared about
   /// its format, and what of it this build could not represent.

@@ -11,9 +11,32 @@ import 'record_gateway.dart';
 import 'record_head.dart';
 import 'record_kind.dart';
 import 'record_payload.dart';
+import 'rejoin_reconciler.dart';
 import 'sync_failure.dart';
 import 'sync_transport.dart';
 import 'unreadable_record.dart';
+
+/// What one pass over the account's log came back with.
+///
+/// [drained] is the difference between the two exits the pull has: a page
+/// that was empty because there is nothing left, and one that arrived without
+/// moving the cursor. Only the first says the log was read whole, which is
+/// what a reader deciding a record no longer exists has to have
+/// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+///
+/// [delivered] holds the records the account still has, and is collected only
+/// for a re-read that has something to compare it against.
+class _PulledLog {
+  const _PulledLog({
+    required this.cursor,
+    required this.drained,
+    required this.delivered,
+  });
+
+  final SyncCursor cursor;
+  final bool drained;
+  final Set<String> delivered;
+}
 
 /// Drains the local queue through a [SyncTransport] and applies what comes
 /// back.
@@ -66,11 +89,41 @@ class SyncEngine {
 
   bool _fetchedFirst = false;
 
+  late final RejoinReconciler _rejoin = RejoinReconciler(
+    syncRepository: _syncRepository,
+    recordGateway: _gateway,
+    transactor: _transactor,
+    forgetRecord: _forget,
+    logger: _logger,
+  );
+
   Future<void> flush() async {
     await _replayHeld();
     await _fetchFirst();
-    var cursor = await _pullAll();
-    cursor = await _pushQueued(cursor);
+
+    final reconciling = await _syncRepository.rejoinNeedsReconciling();
+    // Before the log is read, so that what this device has not delivered is
+    // entirely in the outbox by the time anything is decided about it.
+    if (reconciling) await _gateway.flushAll();
+
+    final pull = await _pullAll(reReading: reconciling);
+    if (reconciling) {
+      // Only a log that drained says what the account still holds. The
+      // no-advance rail means a page never arrived, and an edit pushed on the
+      // strength of that could resurrect a note this device cannot yet see is
+      // gone -- so nothing goes out until the reading is one the pass can be
+      // run on.
+      if (!pull.drained) {
+        _logger.warning(
+          'the log did not drain, so the work this device came back with '
+          'cannot be filtered against it yet; nothing was pushed',
+        );
+        return;
+      }
+      await _rejoin.run(pull.delivered);
+    }
+
+    await _pushQueued(pull.cursor);
     await _purgeSuperseded();
     await _purgeFinishedRecords();
   }
@@ -102,9 +155,20 @@ class SyncEngine {
   ///
   /// Persisting per page rather than at the end means an interrupted sync
   /// resumes where it stopped instead of replaying.
-  Future<SyncCursor> _pullAll() async {
-    var cursor = await _syncRepository.loadCursor();
+  ///
+  /// [reReading] is a device rejoining its account reading the log again from
+  /// the beginning. It starts at position zero **on every attempt** until the
+  /// pass that needs it has run: the cursor is saved per page, so a re-read
+  /// that died halfway and resumed would hand the pass a log it had only seen
+  /// the second half of — and every record in the first half would look
+  /// deleted.
+  Future<_PulledLog> _pullAll({bool reReading = false}) async {
+    var cursor = reReading
+        ? const SyncCursor()
+        : await _syncRepository.loadCursor();
+    final delivered = <String>{};
     var applied = 0;
+    var drained = false;
 
     while (true) {
       final result = await _transport.pull(cursor);
@@ -112,13 +176,17 @@ class SyncEngine {
       final incoming = result.snapshots
           .where((snapshot) => !_ownSequences.remove(snapshot.seq))
           .toList(growable: false);
-      applied += await _applyAll(incoming);
+      applied += await _applyAll(incoming, reReading: reReading);
+      if (reReading) _rememberDelivered(result.snapshots, delivered);
 
       final previous = cursor;
       cursor = result.nextCursor;
       await _syncRepository.saveCursor(cursor);
 
-      if (result.snapshots.isEmpty) break;
+      if (result.snapshots.isEmpty) {
+        drained = true;
+        break;
+      }
       if (cursor.position <= previous.position) {
         // A page that does not move the cursor would be requested forever.
         // The server is contracted to advance it even on an empty page; this
@@ -131,15 +199,36 @@ class SyncEngine {
 
     if (applied > 0) _logger.info('applied $applied remote record(s)');
     _ownSequences.removeWhere((seq) => seq <= cursor.position);
-    return cursor;
+    return _PulledLog(cursor: cursor, drained: drained, delivered: delivered);
+  }
+
+  /// Notes which records a page proves the account still holds.
+  ///
+  /// Every snapshot counts, including this device's own writes coming back
+  /// and versions the re-read skipped: what is being collected is the
+  /// account's *contents*, not what this pass did. A tombstone is the one
+  /// exclusion, because it says the opposite — and the record it names has
+  /// already been forgotten locally by the time it is applied.
+  void _rememberDelivered(
+    List<RemoteSnapshot> snapshots,
+    Set<String> delivered,
+  ) {
+    for (final snapshot in snapshots) {
+      if (snapshot.deleted) continue;
+      delivered.add(snapshot.recordId);
+    }
   }
 
   /// Applies records, holding any this build cannot apply.
   ///
-  /// Returns how many landed. Nothing is skipped: the cursor is
-  /// forward-only, so a record passed over is a record lost, which is what
-  /// [_hold] exists to stop
-  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+  /// Returns how many landed. Nothing is skipped for being unreadable: the
+  /// cursor is forward-only, so a record passed over is a record lost, which
+  /// is what [_hold] exists to stop
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`). The rejoin
+  /// re-read passes over versions of its own, and that is a different act —
+  /// see [_leftToTheRejoinPass]: they are versions this device already has,
+  /// on a reading of the log that is going over old ground rather than
+  /// moving the cursor into new.
   ///
   /// **A record with anything held is frozen inbound as well as outbound.**
   /// A later version of it is held rather than applied, so the versions go
@@ -147,10 +236,17 @@ class SyncEngine {
   /// merged kind's intermediate can carry entries its successor does not.
   /// The set grows as this page is walked, because the version that starts
   /// a hold and the version behind it can arrive in the same page.
-  Future<int> _applyAll(Iterable<RemoteSnapshot> snapshots) async {
+  ///
+  /// [reReading] is the rejoin re-read, where some of what arrives is left
+  /// for the pass that follows it. See [_leftToTheRejoinPass].
+  Future<int> _applyAll(
+    Iterable<RemoteSnapshot> snapshots, {
+    bool reReading = false,
+  }) async {
     final frozen = await _quarantine.heldRecordIds();
     var applied = 0;
     for (final snapshot in snapshots) {
+      if (reReading && await _leftToTheRejoinPass(snapshot)) continue;
       final content = snapshot.content;
       if (!snapshot.deleted &&
           content != null &&
@@ -165,6 +261,38 @@ class SyncEngine {
       applied++;
     }
     return applied;
+  }
+
+  /// Whether the rejoin re-read leaves this one alone, because applying it
+  /// would destroy work the pass has not had a chance to rescue.
+  ///
+  /// **This is what lets a rejoining device re-read the log while still
+  /// owing the account work**, and both halves of it are that same sentence
+  /// ([ADR-0003](../../../doc/adr/0003-opaque-per-device-tokens.md)).
+  ///
+  /// A version this device has already applied says nothing new — it is
+  /// where the local tables came from — but re-applying it overwrites them,
+  /// and an undelivered edit lives in exactly those tables until it is
+  /// pushed. That overwrite is the whole reason a device with work
+  /// outstanding used to keep its pull position instead.
+  ///
+  /// A tombstone for a record this device still owes work for is the same
+  /// hazard sharpened: applying it drops the outbox row along with the
+  /// record, so the edit would be gone before anything could keep it as a
+  /// note of its own. The pass drops the record itself a moment later, once
+  /// the domain has taken what it wants of the branch
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// Nothing the re-read exists for is skipped. The head is the newest
+  /// version the account is known to hold, so everything written while this
+  /// device was gone is above it — a tombstone for a record with nothing
+  /// outstanding included.
+  Future<bool> _leftToTheRejoinPass(RemoteSnapshot snapshot) async {
+    if (snapshot.deleted) {
+      return _syncRepository.hasUndeliveredRows(snapshot.recordId);
+    }
+    final head = await _syncRepository.headOf(snapshot.recordId);
+    return head != null && snapshot.seq <= head.seq;
   }
 
   /// Applies one snapshot, or holds it, and says which it did.
@@ -368,6 +496,7 @@ class SyncEngine {
   }) async {
     await _syncRepository.trackHead(
       recordId,
+      kind: kind,
       seq: seq,
       clientChangeId: clientChangeId,
     );
@@ -403,9 +532,9 @@ class SyncEngine {
     );
   }
 
-  Future<SyncCursor> _pushQueued(SyncCursor cursor) async {
+  Future<void> _pushQueued(SyncCursor cursor) async {
     final queued = await _gate();
-    if (queued.isEmpty) return cursor;
+    if (queued.isEmpty) return;
 
     final ack = await _deliver(queued);
     final delivered = queued
@@ -442,7 +571,7 @@ class SyncEngine {
     if (firstSeq == null || lastSeq == null) {
       // Every snapshot was an idempotent replay, so nothing was allocated
       // and the cursor has nothing to skip.
-      return cursor;
+      return;
     }
 
     if (firstSeq == cursor.position + 1) {
@@ -450,13 +579,12 @@ class SyncEngine {
       // we can skip our own writes without downloading them back.
       final advanced = SyncCursor(value: lastSeq.toString());
       await _syncRepository.saveCursor(advanced);
-      return advanced;
+      return;
     }
 
     // Another device wrote in the gap, so the next pull has to fetch it.
     // Remember our own sequences so they are dropped rather than applied.
     _ownSequences.addAll(ack.seqByClientChangeId.values);
-    return cursor;
   }
 
   /// Sends a batch, holding it if the server refuses the request whole.

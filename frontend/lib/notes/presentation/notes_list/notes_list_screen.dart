@@ -6,6 +6,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../auth/presentation/account_screen.dart';
 import '../../../auth/presentation/recovery_kit_banner.dart';
 import '../../../sync/presentation/update_required_banner.dart';
+import '../../domain/note_copy_notice.dart';
 import '../note_editor/note_editor_screen.dart';
 import '../search/search_screen.dart';
 import 'notes_list_cubit.dart';
@@ -23,44 +24,62 @@ class NotesListScreen extends StatefulWidget {
 }
 
 class _NotesListScreenState extends State<NotesListScreen> {
-  StreamSubscription<String>? _conflictCopies;
+  StreamSubscription<NoteCopyNotice>? _copyNotices;
 
-  /// Says a conflict copy was kept, and offers to open it.
+  /// Says copies were kept, and offers to open one when there is one.
   ///
-  /// A notice and never a modal: keep-both is automatic and already durable,
-  /// so there is nothing to decide and nothing to interrupt
+  /// A notice and never a modal: both causes are automatic and already
+  /// durable, so there is nothing to decide and nothing to interrupt
   /// (`doc/adr/0027-fork-detection-and-resolution.md`). Missing it costs
-  /// nothing either — the copy is in the list, titled as one.
+  /// nothing either — the copies are in the list, titled as copies.
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _conflictCopies ??= context.read<NotesListCubit>().conflictCopies.listen(
-      _announceConflictCopy,
+    _copyNotices ??= context.read<NotesListCubit>().copyNotices.listen(
+      _announceCopies,
     );
   }
 
-  void _announceConflictCopy(String noteId) {
+  void _announceCopies(NoteCopyNotice notice) {
     if (!mounted) return;
+    final copyId = notice.openableCopyId;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Text(
-          'This note was edited in two places. Both versions were kept.',
-        ),
-        action: SnackBarAction(
-          label: 'Open copy',
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => NoteEditorScreen(noteId: noteId),
-            ),
-          ),
-        ),
+        content: Text(_sentenceFor(notice)),
+        action: copyId == null
+            ? null
+            : SnackBarAction(
+                label: 'Open copy',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => NoteEditorScreen(noteId: copyId),
+                  ),
+                ),
+              ),
       ),
     );
   }
 
+  /// What happened, in the user's terms rather than the protocol's.
+  ///
+  /// The deletion case names the count because a rejoining device settles
+  /// every note it owes in one pass, and "another device" rather than "the
+  /// account": what the user did elsewhere is what they will remember.
+  String _sentenceFor(NoteCopyNotice notice) {
+    switch (notice.cause) {
+      case NoteCopyCause.editedInTwoPlaces:
+        return 'This note was edited in two places. Both versions were kept.';
+      case NoteCopyCause.deletedElsewhere:
+        final notes = notice.count == 1 ? 'note' : 'notes';
+        final were = notice.count == 1 ? 'was' : 'were';
+        return '${notice.count} $notes you edited $were deleted on another '
+            'device. Restored as new $notes.';
+    }
+  }
+
   @override
   void dispose() {
-    unawaited(_conflictCopies?.cancel());
+    unawaited(_copyNotices?.cancel());
     super.dispose();
   }
 

@@ -208,3 +208,25 @@ every future conflict mechanism at once.
   for. Re-fetching a parked version by id returns the record's newest
   version, which after the session's own commit is this device's own text;
   ADR-0030 stores the held payload instead.
+
+- **2026-08-12** — The copy path acquired a third caller, and the notice
+  learned to count (task `F012`).
+
+  A device the server signed out comes back with edits for notes the account
+  deleted meanwhile ([ADR-0013](0013-deletion-via-tombstone-and-purge.md)).
+  That is not a fork — there is no version to be behind, because there is no
+  record — but the resolution is the one §4 already specifies: the edit
+  becomes a note of its own, a root, with `forked_from` naming what it came
+  from. The pointer dangles by construction there, since the original has
+  been purged, which §4 already accepts.
+
+  §5's "notice, never a modal" now covers both causes, and the notice
+  carries which cause and **how many notes**: a rejoining device settles
+  every note it owes in one pass, and one interruption per note would be a
+  worse answer than the modal §5 rejected. It offers "open copy" only when
+  there is a single one to open.
+
+  What is *not* shared is the deletion case's own rule — an edit that is
+  itself a trashing is dropped rather than copied, because the account and
+  the edit agree. A fork has no equivalent: both sides of one are content
+  somebody still wants.

@@ -35,10 +35,14 @@ import 'test_keys.dart';
 /// (`doc/adr/0023-records-route-to-their-domain.md`). The bindings are not
 /// undone: nothing here has a lifetime, and the gateway goes with the test.
 class TestServices {
+  /// [trashRetention] is how long a trashed note is kept before the account
+  /// may drop it. Left at the shipped seven days unless a test is about the
+  /// purge itself, where waiting a week is not an option.
   factory TestServices(
     AppDatabase database,
     SnapshotQueue snapshots, {
     RecordIds Function() recordIds = testRecordIds,
+    Duration trashRetention = const Duration(days: 7),
   }) {
     final transactor = DatabaseTransactor(database);
     final gateway = RecordGateway(snapshots, transactor: transactor);
@@ -54,6 +58,7 @@ class TestServices {
       heldVersions: HeldNoteVersionRepository(database),
       gateway: gateway,
       transactor: transactor,
+      trashRetention: trashRetention,
     );
     final labels = LabelService(
       repository: LabelRepository(database),
