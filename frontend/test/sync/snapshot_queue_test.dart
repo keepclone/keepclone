@@ -246,6 +246,29 @@ void main() {
       check(await database.select(database.scheduledSnapshots).get()).isEmpty();
     });
 
+    test(
+      'one row that cannot be recovered leaves the rest recovered',
+      () async {
+        // A row an older build wrote under an id today's rules refuse. It
+        // fails on its own, and the recovery of everything behind it must not
+        // fail with it (`doc/adr/0028-outbox-gate.md` §7).
+        await database
+            .into(database.scheduledSnapshots)
+            .insert(
+              ScheduledSnapshotsCompanion.insert(
+                recordId: 'legacy-id-shape',
+                kind: RecordKind.note,
+              ),
+            );
+        await givenNote(noteOne, title: 'recovered anyway');
+        await queue.markDirty(noteOne, RecordKind.note);
+
+        await restart().resumeScheduled();
+
+        check((await queuedNote()).title).equals('recovered anyway');
+      },
+    );
+
     test('a resumed snapshot says what the note is now, not what it was '
         'when it was scheduled', () async {
       await givenNote(noteOne, title: 'draft');

@@ -60,6 +60,11 @@ class _AccountScreenState extends State<AccountScreen> {
           'server is reachable again.',
     SyncSessionRejected() =>
       'This device was signed out. Sign in again to sync.',
+    SyncRejected() =>
+      'The server would not accept some of your changes. They are kept '
+          'here and go out again the next time you edit them.',
+    SyncUpdateRequired() =>
+      'This app is too old for the server. Update it to sync again.',
     SyncSkipped(reason: SyncSkipReason.alreadyRunning) =>
       'A sync is already running.',
     SyncSkipped() => 'Not signed in, so there is nothing to sync.',

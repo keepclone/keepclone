@@ -240,17 +240,28 @@ a poison record — a full disk, a corrupt database — aborts the flush
 instead, because retrying the same record is the right behaviour for a
 broken device.
 
-**The gate** ([ADR-0028](adr/0028-outbox-gate.md)) releases a queued row or
-holds it with a typed reason: `conflict` (its parent is no longer the
-record's head, [ADR-0027](adr/0027-fork-detection-and-resolution.md)),
+**The gate** ([ADR-0028](adr/0028-outbox-gate.md)) releases a record's
+queued rows or holds them with a typed reason: `conflict` (its parent is no
+longer the record's head,
+[ADR-0027](adr/0027-fork-detection-and-resolution.md)),
 `rejected-permanently` (the server said never — one poison row must not
-wedge the rest), or `frozen-by-inbound-hold` — which has two sources: a
+wedge the rest), `frozen-by-inbound-hold` — which has two sources: a
 quarantined record
 ([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)) and a version
 waiting on a live editor
-([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)). Those two
-are built and sit in the push path; they move behind the gate when
-`rejected-permanently` joins them.
+([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)) — or
+`needs-a-newer-writer`, the read-only rung of the format ladder
+([ADR-0026](adr/0026-payload-format-versioning.md)).
+
+**Three of the four are recomputed on every pass** from the facts that
+cause them, so a keyring that arrived or an app that was upgraded releases
+the rows without anything having to remember it.
+`rejected-permanently` is the exception: nothing this device can observe
+changes the server's answer, so the row waits until a newer version of the
+same record is delivered — which supersedes it, since a snapshot is the
+whole record — or until a retry re-assembles that record from the domain
+tables. Held depth and reasons are readable state, because a gate nobody
+can see is a silent drop with extra steps.
 
 **Every payload names the version its edit started from**, as
 `parent_change_id` in the envelope beside the kind, and every device
@@ -295,13 +306,18 @@ normally, so a note being read stays live. Keep-both is one resolution with
 two triggers: the gate for a queued row, a closing session for a held
 version.
 
-**A push is atomic per record, and preserves order within one.** The server
+**A push is atomic per record, and preserves the batch's order.** The server
 groups a batch by record and rejects a group whole if any snapshot in it is
-invalid, storing the rest and naming what it refused
-([ADR-0012](adr/0012-blind-append-only-log.md)). So a record the server
-will never accept — one over the size ceiling — costs that record its
+invalid, storing the rest and naming what it refused — a 200 carrying
+`rejected: [{client_change_id, field, reason}]`, since part of the request
+succeeded ([ADR-0012](adr/0012-blind-append-only-log.md)). So a record the
+server will never accept — one over the size ceiling — costs that record its
 delivery and costs no other record anything. Per record rather than per
-snapshot, so a version chain is never half stored.
+snapshot, so a version chain is never half stored. The batch is walked once
+in the order it arrived and refused records are stepped over, so request
+order becomes `seq` order exactly, interleaved records included. The client
+deletes only the rows the ack named: on this contract "the push succeeded"
+is no longer a single fact.
 
 **Echo suppression without a device id.** After pushing, a client may skip
 straight past its own writes when the returned range starts exactly where
@@ -437,11 +453,12 @@ it closes quietly.
 
 ## What is not built yet
 
-- **The rest of the outbox gate.** Fork detection and keep-both are built
-  ([ADR-0027](adr/0027-fork-detection-and-resolution.md)); the seam they sit
-  in is not ([ADR-0028](adr/0028-outbox-gate.md)) — a permanently rejected
-  row and a record frozen by an inbound hold have nowhere to be held yet, and
-  push is still atomic per request rather than per record.
+- **A surface for what the gate is holding.** The rows, their reasons and
+  the depth are readable state ([ADR-0028](adr/0028-outbox-gate.md) §7), and
+  the retry that re-assembles a held record exists; what no screen yet says
+  is that an edit is waiting, or offers the retry. That is `F001`, and the
+  severity split it presents — "update this device" against "report a bug" —
+  is what the reason vocabulary exists for.
 - **Reviewing a conflict copy.** The copy is created, titled and synced, and
   the user is told it exists. Comparing the two sides, merging by hand, or
   collapsing back to one note is F013 — as is recovering the overwritten

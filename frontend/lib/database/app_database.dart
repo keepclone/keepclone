@@ -14,6 +14,7 @@ import '../notes/data/note_labels_table.dart';
 // table files because the generated code is a `part` of this library, and a
 // part sees only what its parent imports.
 import '../notes/domain/label_entry.dart';
+import '../sync/domain/outbox_hold.dart';
 import '../sync/domain/record_kind.dart';
 import '../core/database/key_value_table.dart';
 import '../settings/data/settings_table.dart';

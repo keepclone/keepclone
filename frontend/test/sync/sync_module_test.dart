@@ -49,10 +49,7 @@ class _FakeServer extends http.BaseClient {
 
   static const _emptyPull = '{"snapshots":[],"next_cursor":{"value":null}}';
 
-  /// An ack that allocated nothing, which is the shape the backend sends
-  /// for a replay. Enough for these tests: what a real sequence range does
-  /// to the cursor is `SyncEngine`'s test, not the module's.
-  static const _emptyAck = '{"seq_by_client_change_id":{}}';
+  int _nextSeq = 0;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -60,7 +57,14 @@ class _FakeServer extends http.BaseClient {
     authorizations.add(request.headers['Authorization']);
 
     final isPush = request.url.path == '/sync/push';
-    if (isPush) pushed.addAll(await _recordIdsOf(request));
+    var ack = '{"seq_by_client_change_id":{}}';
+    if (isPush) {
+      final snapshots = await _snapshotsOf(request);
+      pushed.addAll([
+        for (final snapshot in snapshots) snapshot['record_id'] as String,
+      ]);
+      ack = _ackFor(snapshots);
+    }
 
     await gate;
 
@@ -69,7 +73,7 @@ class _FakeServer extends http.BaseClient {
     if (code >= 400) {
       body = '{"error":"invalid_token"}';
     } else {
-      body = isPush ? _emptyAck : _emptyPull;
+      body = isPush ? ack : _emptyPull;
     }
     return http.StreamedResponse(
       Stream.value(utf8.encode(body)),
@@ -78,16 +82,31 @@ class _FakeServer extends http.BaseClient {
     );
   }
 
-  Future<List<String>> _recordIdsOf(http.BaseRequest request) async {
+  Future<List<Map<String, dynamic>>> _snapshotsOf(
+    http.BaseRequest request,
+  ) async {
     final body = await request.finalize().transform(utf8.decoder).join();
     final snapshots =
         (jsonDecode(body) as Map<String, dynamic>)['snapshots']
             as List<Object?>;
     return [
-      for (final snapshot in snapshots)
-        (snapshot! as Map<String, dynamic>)['record_id'] as String,
+      for (final snapshot in snapshots) snapshot! as Map<String, dynamic>,
     ];
   }
+
+  /// An ack that names every snapshot it stored, the way the backend does.
+  ///
+  /// It has to: the client deletes only the rows the answer acknowledged,
+  /// because a push is atomic per record and part of one can be refused
+  /// (`doc/adr/0028-outbox-gate.md`). No sequence range, which is the shape
+  /// a replay gets — what a range does to the cursor is `SyncEngine`'s test,
+  /// not the module's.
+  String _ackFor(List<Map<String, dynamic>> snapshots) => jsonEncode({
+    'seq_by_client_change_id': {
+      for (final snapshot in snapshots)
+        snapshot['client_change_id'] as String: ++_nextSeq,
+    },
+  });
 
   @override
   void close() {

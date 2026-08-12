@@ -38,18 +38,46 @@ class PushRequestDto {
   Map<String, dynamic> toJson() => _$PushRequestDtoToJson(this);
 }
 
+/// One snapshot the server refused.
+///
+/// [field] is absent when the snapshot is fine on its own and was refused
+/// because another version of the same record was not: a push is atomic per
+/// record (`doc/adr/0028-outbox-gate.md`).
+@JsonSerializable(fieldRename: FieldRename.snake)
+class RejectedSnapshotDto {
+  const RejectedSnapshotDto({
+    required this.clientChangeId,
+    required this.reason,
+    this.field,
+  });
+
+  factory RejectedSnapshotDto.fromJson(Map<String, dynamic> json) =>
+      _$RejectedSnapshotDtoFromJson(json);
+
+  final String clientChangeId;
+  final String reason;
+  final String? field;
+
+  Map<String, dynamic> toJson() => _$RejectedSnapshotDtoToJson(this);
+}
+
 /// The push ack.
 ///
 /// [firstSeq] and [lastSeq] are **absent** from the JSON when the push
 /// stored nothing new, because the backend omits null fields. They are
 /// nullable here for exactly that reason, and a missing range means "nothing
 /// was allocated", never zero.
+///
+/// [rejected] is absent when the server stored everything, which is why it
+/// defaults to empty rather than being required. It names what was *not*
+/// stored, and the other three fields describe the stored snapshots only.
 @JsonSerializable(fieldRename: FieldRename.snake)
 class PushResponseDto {
   const PushResponseDto({
     required this.seqByClientChangeId,
     this.firstSeq,
     this.lastSeq,
+    this.rejected = const [],
   });
 
   factory PushResponseDto.fromJson(Map<String, dynamic> json) =>
@@ -58,6 +86,7 @@ class PushResponseDto {
   final Map<String, int> seqByClientChangeId;
   final int? firstSeq;
   final int? lastSeq;
+  final List<RejectedSnapshotDto> rejected;
 
   Map<String, dynamic> toJson() => _$PushResponseDtoToJson(this);
 }

@@ -42,11 +42,25 @@ class HttpSyncTransport implements SyncTransport {
     final response = await _apiClient.push(PushRequestDto(snapshots: outgoing));
 
     _logger.info('pushed ${snapshots.length} snapshot(s)');
+    if (response.rejected.isNotEmpty) {
+      _logger.warning(
+        'the server refused ${response.rejected.length} snapshot(s)',
+      );
+    }
 
     return PushAck(
       seqByClientChangeId: response.seqByClientChangeId,
       firstSeq: response.firstSeq,
       lastSeq: response.lastSeq,
+      rejected: response.rejected
+          .map(
+            (rejected) => RejectedSnapshot(
+              clientChangeId: rejected.clientChangeId,
+              reason: rejected.reason,
+              field: rejected.field,
+            ),
+          )
+          .toList(growable: false),
     );
   }
 

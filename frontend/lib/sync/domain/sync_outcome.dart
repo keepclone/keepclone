@@ -28,13 +28,40 @@ final class SyncUnreachable extends SyncOutcome {
 /// scheduler stops because the session went null. This outcome exists so a
 /// user who asked for a sync is told why nothing happened.
 ///
-/// Named for the session because two unrelated refusals are due in this
-/// same classifier, and neither is this one: a row the server will never
-/// accept is held
-/// (`doc/adr/0028-outbox-gate.md`), and a client below the API floor is
-/// stopped (`doc/adr/0029-api-version-negotiation.md`).
+/// Named for the session because two unrelated refusals share this
+/// classifier and neither is this one: content the server will never accept
+/// is [SyncRejected], and a client below the API floor is
+/// [SyncUpdateRequired].
 final class SyncSessionRejected extends SyncOutcome {
   const SyncSessionRejected();
+}
+
+/// The server refused content it will never accept, and the rows it named
+/// are held (`doc/adr/0028-outbox-gate.md`).
+///
+/// Apart from [SyncFailed] because it is neither a defect in this app nor
+/// something a later tick can fix: retrying the same bytes is what wedged
+/// the outbox before the gate existed. The user's work is not lost — a
+/// snapshot is assembled from the domain tables, so the next edit of the
+/// record supersedes the held row — but the edit *is* undelivered until
+/// then, and the shell has to be able to say so rather than look synced.
+///
+/// Reported for a refusal of the whole request. A server that answers per
+/// record refuses inside a 200, so the ordinary partial rejection is a
+/// completed flush with rows held, which the held depth describes.
+final class SyncRejected extends SyncOutcome {
+  const SyncRejected();
+}
+
+/// This client is below the server's API floor and has to be updated
+/// (`doc/adr/0029-api-version-negotiation.md` §4).
+///
+/// Not a failure to classify and not a row to blame: local editing carries
+/// on, and the queue drains after the upgrade. What the app *does* about it
+/// — the preflight, halting server operations, telling the user — is `F044`;
+/// this is the fact the classifier can already state.
+final class SyncUpdateRequired extends SyncOutcome {
+  const SyncUpdateRequired();
 }
 
 /// Nothing ran, because a precondition did not hold.

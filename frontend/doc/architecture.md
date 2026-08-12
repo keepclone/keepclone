@@ -438,7 +438,15 @@ mirror that matters locally is the domain tables above.
 
 Deleting *after* the ack rather than before is what makes that safe: a lost
 ack leaves the row queued, and the resend is deduplicated server-side on
-`client_change_id`.
+`client_change_id`. Only the rows the ack **named** are deleted: a push is
+atomic per record, so part of one can come back refused
+([ADR-0028](../../doc/adr/0028-outbox-gate.md)).
+
+The table carries the row's status as `hold_reason`, null while the row may
+go out. It is one nullable column rather than a status beside a reason
+because the two could disagree, and a held row's whole status is which fact
+holds it; `error_type` beside it keeps the server's code for a refusal, and
+nothing else — never a message, which could quote the payload.
 
 One deliberate performance detail: the queue coalesces rapid keystrokes on
 the same note into a single row (debounced 5s, flushed immediately when a
@@ -479,7 +487,11 @@ platform, and a closing browser tab may report nothing at all — so where a
 trigger is missing, the next launch is what makes the edit whole.
 `resumeScheduled()` runs from a post-frame callback in `App.initState`, not
 before `runApp`: nothing on screen reads a queue row, and how fast the app
-opens is what a user notices.
+opens is what a user notices. It **fails one row at a time**: a record whose
+payload cannot be assembled — an id an older build wrote that today's rules
+refuse — is logged and stepped over, because one such row must not abort the
+recovery of every edit behind it
+([ADR-0028](../../doc/adr/0028-outbox-gate.md) §7).
 
 ## Sync
 
@@ -490,7 +502,8 @@ The protocol, the cursor rules and the conflict model are in the root
 SyncEngine.flush()
   -> replay quarantined_records    retry what earlier passes could not apply
   -> SyncTransport.pull(cursor)    drain first, then
-  -> SyncTransport.push(snapshots) ack carries the seq range it occupied
+  -> gate the outbox               release a record's rows, or hold them
+  -> SyncTransport.push(snapshots) ack names what it stored and what it refused
   -> advance and persist the cursor
 ```
 
@@ -570,27 +583,44 @@ own queued change ids nor the record's head is a fork, and
 offline stretch leaves a *chain* of rows for one note, each following the
 one before it, so only the chain's first row is a fork by the rule above —
 and pushing the rest would put the local branch on the account's note
-regardless. `SyncEngine._released` therefore drops the whole branch together
-and hands the domain its newest payload. For notes that payload becomes a
-conflict copy: a new record, a root, carrying `forkedFrom` and a
-`Conflicted copy:` title, queued in the branch's place. The merged kinds
-re-assemble instead — their apply already merged the account's entries in,
-so a fresh payload *is* the resolution — and settings pushes as it stands.
+regardless. The gate therefore holds the whole branch together and hands the
+domain its newest payload. For notes that payload becomes a conflict copy: a
+new record, a root, carrying `forkedFrom` and a `Conflicted copy:` title,
+queued in the branch's place. The merged kinds re-assemble instead — their
+apply already merged the account's entries in, so a fresh payload *is* the
+resolution — and settings pushes as it stands.
 
-**A record with a held version is frozen outbound too**, and that check sits
-beside the fork one: `SyncEngine._frozenRecords` asks the ledger, the domains
-and the format table, and no answer says which reason it was, because on the
-way out it makes no difference. A queued snapshot was assembled from domain
-tables that provably exclude the held version, so pushing it overwrites
-content this device knows about and chose to wait on
-([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md) §2) —
-and for a read-only record it overwrites content it was never able to hold in
-those tables at all.
+**Every one of those checks is the same seam now**: `SyncEngine._gate`, run
+between the pull and the push, which reads the whole outbox and answers per
+record with one of four reasons or with nothing
+([ADR-0028](../../doc/adr/0028-outbox-gate.md)) —
 
-Both checks sit in `_pushQueued` rather than behind a seam of their own,
-because the seam is the outbox gate
-([ADR-0028](../../doc/adr/0028-outbox-gate.md), task `F043`), and the
-reason still due there is `rejected-permanently`.
+- `frozen-by-inbound-hold`, from the quarantine ledger or from a domain
+  holding a version under a live editor. A queued snapshot was assembled
+  from domain tables that provably exclude the held version, so pushing it
+  overwrites content this device knows about and chose to wait on
+  ([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)
+  §2).
+- `needs-a-newer-writer`, from `applied_record_formats`: the record's newest
+  version asked for a writer this build is not
+  ([ADR-0026](../../doc/adr/0026-payload-format-versioning.md)).
+- `conflict`, from the fork rule above. Written down *before* the domain is
+  asked to resolve it, so a resolution that fails leaves a row saying why it
+  stayed rather than one that looks queued and is silently re-examined every
+  five seconds.
+- `rejected-permanently`, from the server: the rows a push's `rejected` list
+  named, or — from a server that refuses the whole request rather than
+  answering per record — the batch that provoked it.
+
+The first three are recomputed on every pass, so nothing has to remember
+that a hold cleared. The fourth is not, and its two ways out are the
+supersede rule (a newer version of the record is delivered, which makes the
+held row redundant, since a snapshot is the whole record) and
+`SyncModule.retryHeldRecord`, which drops the record's held rows and marks
+it dirty so the next flush assembles it again from the domain tables.
+`SyncModule.heldOutboxDepth` and `heldOutboxRows` are the read paths F001
+needs; like the quarantine's, the detail type has no field that could carry
+a payload.
 
 **The pull position is auth's to drop, not sync's.** `AuthService.enrol` is
 the only place that can tell a device rejoining an account it was signed out
@@ -672,19 +702,29 @@ Before this, the widget that owned the timer caught only `ApiException`, so
 all of that became an unhandled async error with no handler and no log,
 every five seconds.
 
-**Every branch of that policy tests a type, never a status code.** What a
-401 means depends on which kind of client sent it, and only the API
-boundary knows that (see Auth): it raises `SessionRejected`, which the
-classifier reports as `SyncSessionRejected` and does not act on — the
-session has already ended, and the scheduler stops because the session went
-null. The
-outcome exists so a user who pressed "Sync now" is told why nothing
-happened. It is named for the *session* because two unrelated refusals are
-due in this same classifier and neither is this one: a row the server will
-never accept is held
-([ADR-0028](../../doc/adr/0028-outbox-gate.md), task `F043`), and a client
-below the API floor is stopped
-([ADR-0029](../../doc/adr/0029-api-version-negotiation.md), task `F044`).
+**What a failure *is* lives apart from what is reported about it.**
+`classifySyncFailure` answers the first — unreachable, temporary,
+permanent, update-required, a refused session, or a defect — and both
+`SyncEngine` and `SyncScheduler` ask it: the engine to decide whether to
+hold the rows a push carried, the scheduler to decide what to publish. Two
+classifiers would have drifted, and the drift would be an outbox replaying
+a batch the user was told was refused
+([ADR-0028](../../doc/adr/0028-outbox-gate.md) §3).
+
+**A 401 is the one that cannot be read off a status code.** What it means
+depends on which kind of client sent it, and only the API boundary knows
+that (see Auth): it raises `SessionRejected`, which the classifier reports
+as `SyncSessionRejected` and does not act on — the session has already
+ended, and the scheduler stops because the session went null. The outcome
+exists so a user who pressed "Sync now" is told why nothing happened. It is
+named for the *session* because two other refusals share this classifier
+and neither is this one: content the server will never accept is
+`SyncRejected`, with the rows it named already held, and a client below the
+API floor is `SyncUpdateRequired`, which blames no row
+([ADR-0029](../../doc/adr/0029-api-version-negotiation.md) §4 — halting and
+telling the user is `F044`). The permanent class is listed rather than
+taken as "any 4xx", because the rest of that class says something else
+entirely: a 404 is the wrong address and a 429 is "not now".
 
 **On teardown the loop stops before its stack goes.** A flush already in
 flight finishes, its outcome is dropped rather than reported — a failure

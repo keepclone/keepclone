@@ -18,8 +18,10 @@ import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
 import 'domain/before_first_pull.dart';
 import 'domain/http_sync_transport.dart';
+import 'domain/outbox_hold.dart';
 import 'domain/quarantined_record.dart';
 import 'domain/record_gateway.dart';
+import 'domain/record_kind.dart';
 import 'domain/sync_activation.dart';
 import 'domain/sync_codec.dart';
 import 'domain/sync_engine.dart';
@@ -150,8 +152,41 @@ class SyncModule implements Module {
   /// app whose users report their own. Each entry names the record, the
   /// version, the kind, why it failed and the build it failed in — and
   /// nothing else, deliberately.
-  Future<List<QuarantineDetail>> quarantinedRecords() =>
-      _quarantine.details();
+  Future<List<QuarantineDetail>> quarantinedRecords() => _quarantine.details();
+
+  /// How many outgoing rows the gate is holding back.
+  ///
+  /// The outward mirror of [quarantineDepth], and readable for the same
+  /// reason: a gate nobody can see is a silent drop with extra steps
+  /// (`doc/adr/0028-outbox-gate.md` §7). Each of these is an edit of the
+  /// user's that has *not* been delivered, which is what `F001` has to be
+  /// able to say rather than looking synced.
+  Future<int> heldOutboxDepth() => _syncRepository.heldRowCount();
+
+  /// What is being held on the way out, in a shape with no payload in it.
+  ///
+  /// Each entry names the record, its kind, the reason and — for a row the
+  /// server refused — the code it refused it with.
+  Future<List<OutboxHoldDetail>> heldOutboxRows() =>
+      _syncRepository.heldRowDetails();
+
+  /// Drops what a record still owes the server so it is assembled again.
+  ///
+  /// The retry ADR-0028 §5 offers: a snapshot is built from the domain
+  /// tables, so discarding a held row loses nothing and the record goes out
+  /// as it stands *now* — which is the version worth sending anyway. The two
+  /// halves are one transaction, because a promise written without the drop
+  /// would leave the old row to be pushed beside the new one.
+  ///
+  /// The caller passes the kind from [heldOutboxRows]; sync does not decide
+  /// which feature owns a record
+  /// (`doc/adr/0023-records-route-to-their-domain.md`).
+  Future<void> retryHeldRecord(String recordId, RecordKind kind) {
+    return _transactor.run(() async {
+      await _syncRepository.discardHeldRows(recordId);
+      await _recordGateway.markDirty(kind, subject: recordId);
+    });
+  }
 
   /// Asks for a flush now, joining one already in flight rather than
   /// starting a second.

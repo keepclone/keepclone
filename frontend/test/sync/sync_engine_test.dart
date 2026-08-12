@@ -18,6 +18,7 @@ import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/notes/domain/labels_snapshot.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/before_first_pull.dart';
+import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
@@ -853,12 +854,16 @@ void main() {
       await engine.flush();
 
       // The row this device already froze would overwrite the version it
-      // deliberately waited on, so it stays where it is.
+      // deliberately waited on, so it stays where it is -- held, under the
+      // reason that says which fact holds it
+      // (`doc/adr/0028-outbox-gate.md`).
       check(await patient.notes.isHolding(sharedNoteId)).isTrue();
       check(
         server.log.where((snapshot) => snapshot.recordId == sharedNoteId),
       ).length.equals(2);
-      check(await syncRepository.queuedSnapshots()).isNotEmpty();
+      check(await syncRepository.queuedSnapshots()).isEmpty();
+      final held = await syncRepository.outboxRows();
+      check(held.single.hold).equals(OutboxHold.frozenByInboundHold);
     });
 
     test(

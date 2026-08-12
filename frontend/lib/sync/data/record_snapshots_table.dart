@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../domain/outbox_hold.dart';
 import '../domain/record_kind.dart';
 
 /// The outgoing sync queue: whole records waiting to be pushed.
@@ -13,6 +14,10 @@ import '../domain/record_kind.dart';
 /// still here is one this device owes the server. Nothing reads a delivered
 /// row -- what this device already sent is described by the domain tables,
 /// not by a second copy kept here.
+///
+/// A row with a [holdReason] is the deliberate exception: it survives
+/// precisely because it was *not* delivered, and it leaves every batch until
+/// the fact that holds it goes away (`doc/adr/0028-outbox-gate.md`).
 ///
 /// Deleting after the ack rather than before is what makes that safe: a lost
 /// ack leaves the row queued, and the resend is deduplicated server-side on
@@ -53,4 +58,22 @@ class RecordSnapshots extends Table {
   /// re-opening a note-sized payload to read one field. The copy inside
   /// [contentJson] is the one siblings read.
   TextColumn get parentChangeId => text().nullable()();
+
+  /// Why this row may not go out, or null while it may
+  /// (`doc/adr/0028-outbox-gate.md`).
+  ///
+  /// The row status, encoded as the reason itself. A status column beside a
+  /// reason column could disagree -- a `queued` row carrying `conflict` is a
+  /// state every reader would then need a rule for -- and a held row's whole
+  /// status is which fact holds it.
+  TextColumn get holdReason => textEnum<OutboxHold>().nullable()();
+
+  /// What the server called its refusal, for the row it refused.
+  ///
+  /// Its reason code and nothing else: a constant the report shows and a bug
+  /// report can be matched on, never the payload and never a message quoting
+  /// one (`doc/adr/0024-unapplicable-records-are-quarantined.md` §9). Null
+  /// for the three holds this device decided on its own, which the
+  /// [holdReason] already explains.
+  TextColumn get errorType => text().nullable()();
 }

@@ -240,17 +240,23 @@ def run(api: Api) -> Checks:
     )
 
     # One row per version and no limit on versions, so the snapshot blob is
-    # what decides whether the log can be used as free storage.
+    # what decides whether the log can be used as free storage. The refusal
+    # arrives inside a 200 because a push is atomic per record and part of one
+    # can succeed (doc/adr/0028-outbox-gate.md).
     oversized = "x" * (1024 * 1024 + 1)
+    oversized_change = str(uuid.uuid4())
     status, refused = api.post(
         "/sync/push",
-        push_payload(str(uuid.uuid4()), str(uuid.uuid4()), oversized),
+        push_payload(str(uuid.uuid4()), oversized_change, oversized),
         token_a,
     )
+    rejected = (refused or {}).get("rejected", [])
     check(
-        "a snapshot over the size ceiling is refused",
-        status == 400 and "contentJson" in (refused or {}).get("error", ""),
-        f"status={status}",
+        "a snapshot over the size ceiling is refused by name",
+        status == 200
+        and [r["client_change_id"] for r in rejected] == [oversized_change]
+        and rejected[0]["field"] == "contentJson",
+        f"status={status} rejected={json.dumps(rejected)}",
     )
 
     print("4. echo suppression and cursors")
@@ -354,7 +360,53 @@ def run(api: Api) -> Checks:
         json.dumps(refused),
     )
 
-    print("9. keys, isolation and authentication")
+    print("9. partial rejection")
+    # A record the server will never accept must not take the batch with it:
+    # before per-record atomicity, one such snapshot blocked every other
+    # record's delivery for as long as the client kept retrying it.
+    refused_record = str(uuid.uuid4())
+    refused_change = str(uuid.uuid4())
+    stored_record = str(uuid.uuid4())
+    stored_change = str(uuid.uuid4())
+    status, mixed = api.post(
+        "/sync/push",
+        {
+            "snapshots": [
+                {
+                    "client_change_id": refused_change,
+                    "record_id": refused_record,
+                    "content_json": "x" * (1024 * 1024 + 1),
+                },
+                {
+                    "client_change_id": stored_change,
+                    "record_id": stored_record,
+                    "content_json": json.dumps({"v": "fuenf"}),
+                },
+            ]
+        },
+        token_a,
+    )
+    mixed = mixed or {}
+    check(
+        "a refused record leaves the rest of the batch stored",
+        status == 200 and stored_change in mixed.get("seq_by_client_change_id", {}),
+        json.dumps(mixed.get("seq_by_client_change_id", {})),
+    )
+    check(
+        "the ack names only the refused record",
+        [r["client_change_id"] for r in mixed.get("rejected", [])] == [refused_change],
+        json.dumps(mixed.get("rejected", [])),
+    )
+    status, after_partial = api.post(
+        "/sync/records:fetch", {"record_ids": [refused_record, stored_record]}, token_b
+    )
+    check(
+        "a sibling sees the stored record and not the refused one",
+        [s["record_id"] for s in after_partial["snapshots"]] == [stored_record],
+        json.dumps(after_partial),
+    )
+
+    print("10. keys, isolation and authentication")
     _, other = api.post("/accounts", {})
     _, x = api.post("/auth/enrol", {"api_key": other["api_key"], "device_id": "dev-x"})
     _, stranger = api.post("/sync/pull", {"cursor": {"value": None}}, x["token"])

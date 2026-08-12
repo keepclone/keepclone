@@ -67,4 +67,12 @@ and record it here when it comes.
 
 ## Revisions
 
-None yet.
+- **2026-08-12** — §4's half that belongs to the classifier exists.
+
+  The outbox gate ([ADR-0028](0028-outbox-gate.md), task `F043`) gave the
+  sync classifier its permanent-versus-temporary axis, and a 426 had to be
+  placed on it to be excluded from it: it maps to an update-required
+  outcome, blames no queued row, and is neither held nor retried as a
+  content refusal. Everything else here — the header, the floor, the
+  `/server/info` fields, the preflight and what the user is told — is still
+  unbuilt and is task `F044`.

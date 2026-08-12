@@ -143,6 +143,73 @@ void main() {
     });
   });
 
+  test('content the server will never accept is not a defect', () {
+    // The permanent axis: the request was fine and the answer was "never",
+    // so the rows the engine held are the story rather than a stack trace
+    // (`doc/adr/0028-outbox-gate.md` §3).
+    fakeAsync((async) {
+      final harness = _Harness();
+      harness.activate(
+        _FakeEngine(
+          throws: const ApiException(message: 'too large', statusCode: 400),
+        ),
+      );
+      async.flushMicrotasks();
+
+      async.elapse(const Duration(seconds: 5));
+      async.flushMicrotasks();
+
+      check(harness.outcomes.first).isA<SyncRejected>();
+      check(harness.severe).isEmpty();
+
+      harness.disposeWith(async);
+    });
+  });
+
+  test('a client below the API floor is told to update, not blamed', () {
+    // Neither temporary nor permanent: it blames no queued row, and the
+    // queue drains after the upgrade
+    // (`doc/adr/0029-api-version-negotiation.md` §4).
+    fakeAsync((async) {
+      final harness = _Harness();
+      harness.activate(
+        _FakeEngine(
+          throws: const ApiException(message: 'too old', statusCode: 426),
+        ),
+      );
+      async.flushMicrotasks();
+
+      async.elapse(const Duration(seconds: 5));
+      async.flushMicrotasks();
+
+      check(harness.outcomes.first).isA<SyncUpdateRequired>();
+      check(harness.severe).isEmpty();
+
+      harness.disposeWith(async);
+    });
+  });
+
+  test('a server that is merely broken is reported as before', () {
+    // Temporary behaviour is unchanged by the permanent axis: a 5xx is a
+    // defect from this side and the rows stay queued for the next tick.
+    fakeAsync((async) {
+      final harness = _Harness();
+      harness.activate(
+        _FakeEngine(
+          throws: const ApiException(message: 'oops', statusCode: 500),
+        ),
+      );
+      async.flushMicrotasks();
+
+      async.elapse(const Duration(seconds: 5));
+      async.flushMicrotasks();
+
+      check(harness.outcomes.first).isA<SyncFailed>();
+
+      harness.disposeWith(async);
+    });
+  });
+
   test('a 401 the boundary did not raise is an ordinary failure', () {
     // The status code alone means nothing here. Only `ApiClient` knows
     // whether a token was sent, so a bare 401 reaching the classifier is a

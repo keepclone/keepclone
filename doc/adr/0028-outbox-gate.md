@@ -1,6 +1,6 @@
 # ADR-0028: The outbox is gated; a held row carries a typed reason
 
-- **Status:** Accepted, unbuilt
+- **Status:** Accepted, revised, built
 - **Decided:** 2026-08-09
 - **Refines:** [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)
   (what best-effort delivery does with a row it must not deliver), and the
@@ -39,10 +39,13 @@ releases it or sets it aside with a typed reason:
 conflict               (ADR-0027: parent is not the record's head)
 rejected-permanently   (the server said never; see classification)
 frozen-by-inbound-hold (ADR-0024: the record is quarantined on pull)
+needs-a-newer-writer   (ADR-0026: the record's read-only rung)
 ```
 
 The catch never widens beyond these. A reason is a fact about the row,
-recorded on the row.
+recorded on the row. The fourth was added when the ladder was built; see
+the 2026-08-12 revision below for why it is its own reason rather than a
+fourth cause of the third.
 
 **2. The outbox is one table with a row status.** `queued` rows are what
 U002 decided — deleted on ack, no row outlives delivery. A `held(reason)`
@@ -142,6 +145,47 @@ overwrite, and ADR-0024's outbox freeze has no mechanism. Name which of
 those is being accepted back before touching it.
 
 ## Revisions
+
+- **2026-08-12** — Built (task `F043`), and the catch has a fourth reason.
+
+  The gate is `SyncEngine._gate`, run between the pull and the push. It
+  reads the whole outbox — held rows included — and answers **per record**,
+  because a snapshot is the whole record and releasing part of a branch
+  would push the local branch anyway. Three of the reasons are *recomputed*
+  on every pass from the facts that cause them, so a quarantine that
+  cleared or an app that was upgraded releases its rows without anything
+  having to remember them. `rejected-permanently` is the one that is not:
+  no fact this device can observe changes the server's answer, so it stays
+  until a newer version supersedes the row or a retry re-assembles the
+  record from the domain tables.
+
+  **The fourth reason is `needs-a-newer-writer`**, and it is the ladder's
+  read-only rung ([ADR-0026](0026-payload-format-versioning.md)): the
+  record's newest version declared a `minWrite` above what this build's
+  decoders support, so this device may show the record and not write one.
+  That freeze existed before this gate did — the rung was built by task
+  `F042` — and it needed a name here because every withheld row now carries
+  one. Folding it into `frozen-by-inbound-hold` was rejected: nothing
+  inbound is held (the record applied fine), and the release rules are
+  opposite — an app upgrade clears this one, where a hold clearing clears
+  that one. The distinction is the same one
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md)'s revision
+  wanted on the inbound side: "update this device" reads differently from
+  "report a bug".
+
+  Two things decision 3 left open turned out to have one answer. What a
+  failure *is* — permanent, temporary, unreachable, update-required — is
+  now `classifySyncFailure` in the sync domain, because the engine asks it
+  to decide whether to hold rows and the scheduler asks it to decide what
+  to report; two classifiers would have drifted, and the drift would be an
+  outbox replaying a batch the user was told was refused.
+
+  And a **permanent refusal that names no row holds the batch that
+  provoked it**. Decision 4 makes a server answer per record, so this is
+  what is left for one that does not — an older deployment answering 400.
+  Holding the batch is the containment the client can still provide, and
+  it costs nothing that is not recoverable: the content is in the domain
+  tables, so the next edit of each record supersedes its held row.
 
 - **2026-08-12** — The third reason has a mechanism now; this decision is
   what will move it.

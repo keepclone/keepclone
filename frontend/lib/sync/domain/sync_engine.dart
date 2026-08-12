@@ -5,11 +5,13 @@ import '../data/quarantine_repository.dart';
 import '../data/sync_repository.dart';
 import 'before_first_pull.dart';
 import 'fork_outcome.dart';
+import 'outbox_hold.dart';
 import 'quarantined_record.dart';
 import 'record_gateway.dart';
 import 'record_head.dart';
 import 'record_kind.dart';
 import 'record_payload.dart';
+import 'sync_failure.dart';
 import 'sync_transport.dart';
 import 'unreadable_record.dart';
 
@@ -402,17 +404,23 @@ class SyncEngine {
   }
 
   Future<SyncCursor> _pushQueued(SyncCursor cursor) async {
-    final all = await _syncRepository.queuedSnapshots();
-    if (all.isEmpty) return cursor;
-
-    final queued = await _released(all);
+    final queued = await _gate();
     if (queued.isEmpty) return cursor;
 
-    final ack = await _transport.push(queued);
-    await _syncRepository.forgetDelivered(queued.map((s) => s.localId));
-    _logger.info('flushed ${queued.length} record(s)');
+    final ack = await _deliver(queued);
+    final delivered = queued
+        .where((s) => ack.seqByClientChangeId.containsKey(s.clientChangeId))
+        .toList(growable: false);
 
-    for (final snapshot in queued) {
+    // Only what the server acknowledged. A push is atomic per record now, so
+    // "the push succeeded" is no longer one fact, and deleting a row the
+    // answer did not mention would lose the change it holds
+    // (`doc/adr/0028-outbox-gate.md`).
+    await _syncRepository.forgetDelivered(delivered.map((s) => s.localId));
+    await _holdRejected(queued, ack.rejected);
+    _logger.info('flushed ${delivered.length} record(s)');
+
+    for (final snapshot in delivered) {
       final seq = ack.seqByClientChangeId[snapshot.clientChangeId];
       if (seq == null) continue;
       await _rememberVersion(
@@ -420,6 +428,12 @@ class SyncEngine {
         kind: snapshot.kind,
         seq: seq,
         clientChangeId: snapshot.clientChangeId,
+      );
+      // A newer version of the record reached the server, so anything held
+      // for it says nothing the account does not already have.
+      await _syncRepository.discardSuperseded(
+        snapshot.recordId,
+        upTo: snapshot.localId,
       );
     }
 
@@ -445,84 +459,186 @@ class SyncEngine {
     return cursor;
   }
 
-  /// The queued rows that may go out, having sent the rest back to the
-  /// domain that owns them.
+  /// Sends a batch, holding it if the server refuses the request whole.
   ///
-  /// **A fork is resolved per record, not per row.** A device that edited
-  /// offline leaves a chain of versions of one record, and only the chain's
-  /// first row is a fork by the rule -- the rest follow it and are linear.
-  /// Pushing them would put the local branch on the account's copy of the
-  /// record anyway, which is the overwrite this exists to prevent, so the
-  /// whole branch goes to the resolution and the newest of it is what the
-  /// domain is handed (`doc/adr/0027-fork-detection-and-resolution.md`).
+  /// A permanent refusal that names no row is what an old server answers,
+  /// and there is nothing to hold but the batch that provoked it: replaying
+  /// it unchanged on every tick is precisely the wedge this gate exists to
+  /// end. Nothing is lost by holding it — a snapshot is assembled from the
+  /// domain tables, so the next edit of each record supersedes its held row
+  /// (`doc/adr/0028-outbox-gate.md` §5).
   ///
-  /// The intermediate versions of a branch are dropped rather than kept.
-  /// They were never delivered, so they are nobody's history yet, and the
-  /// copy's own history starts at the fork by decision.
-  ///
-  /// Inline here rather than behind a seam of its own: the outbox gate
-  /// (`doc/adr/0028-outbox-gate.md`, task F043) is where this belongs, and
-  /// two more reasons to hold a row are due to join it there.
-  Future<List<QueuedSnapshot>> _released(List<QueuedSnapshot> queued) async {
-    final held = await _frozenRecords(queued);
-    final releasable = queued
-        .where((snapshot) => !held.contains(snapshot.recordId))
-        .toList(growable: false);
-
-    final forked = await _forkedRecords(releasable);
-    if (forked.isEmpty) return releasable;
-
-    final resolved = <String>{};
-    for (final recordId in forked) {
-      final branch = releasable
-          .where((snapshot) => snapshot.recordId == recordId)
-          .toList(growable: false);
-      if (await _resolveFork(recordId, branch)) resolved.add(recordId);
+  /// A temporary failure is left alone: the rows stay queued and the next
+  /// tick sends them again, which is what being offline should cost.
+  Future<PushAck> _deliver(List<QueuedSnapshot> queued) async {
+    try {
+      return await _transport.push(queued);
+    } on Object catch (error) {
+      if (classifySyncFailure(error) != SyncFailure.permanent) rethrow;
+      await _syncRepository.holdRows(
+        queued.map((snapshot) => snapshot.localId),
+        OutboxHold.rejectedPermanently,
+        errorType: refusedWholeRequest,
+      );
+      _logger.warning(
+        'the server refused the whole push; ${queued.length} row(s) held',
+      );
+      rethrow;
     }
-    return releasable
-        .where((snapshot) => !resolved.contains(snapshot.recordId))
-        .toList(growable: false);
   }
 
-  /// The records whose queued rows may not go out yet, from all three
-  /// reasons there are.
+  /// Holds the rows the server named, and only those.
   ///
-  /// Two of them are holds: a version quarantined because it could not be
-  /// read, and one a domain took because an editor is open. Their rows stay
-  /// queued because a snapshot assembled without a version this device *has*
-  /// is a whole record built from tables that provably exclude it, so
-  /// pushing it would overwrite content this device knows about
-  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §2). The rows
-  /// go out, or leave with a conflict copy, once the hold clears.
+  /// The refusal is kept as the server's own reason code — a constant, never
+  /// its prose and never anything derived from the payload
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §9).
+  Future<void> _holdRejected(
+    List<QueuedSnapshot> pushed,
+    List<RejectedSnapshot> rejected,
+  ) async {
+    if (rejected.isEmpty) return;
+    final byChangeId = {for (final row in pushed) row.clientChangeId: row};
+    for (final refusal in rejected) {
+      final row = byChangeId[refusal.clientChangeId];
+      if (row == null) continue;
+      await _syncRepository.holdRows(
+        [row.localId],
+        OutboxHold.rejectedPermanently,
+        errorType: refusal.reason,
+      );
+      _logger.warning(
+        'record ${row.recordId} (${row.kind.wireName}) was refused: '
+        '${refusal.reason}',
+      );
+    }
+  }
+
+  /// The gate every row passes before a push
+  /// (`doc/adr/0028-outbox-gate.md`).
   ///
-  /// The third is the ladder's read-only rung: the record's writer declared
-  /// a `minWrite` above what this build's decoders support, so this device
-  /// may show the record and not push one it assembled
-  /// (`doc/adr/0026-payload-format-versioning.md`). That one clears on an
-  /// app upgrade rather than on anything arriving, which is why it is a
-  /// comparison against a stored number and not a hold.
+  /// It releases a record's rows or sets them aside under one typed reason,
+  /// and there is no third answer. **Per record, not per row**, because a
+  /// snapshot is the whole record: a device that edited offline leaves a
+  /// chain of versions, and releasing part of one would put the local branch
+  /// on the account's copy anyway
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
   ///
-  /// **Which reason it was makes no difference here, and only here.** All
-  /// three have opposite release rules and the same consequence on the way
-  /// out.
-  Future<Set<String>> _frozenRecords(List<QueuedSnapshot> queued) async {
-    final held = await _quarantine.heldRecordIds();
+  /// Every hold but one is recomputed here from the facts that cause it, so
+  /// a quarantine that cleared or an app that was upgraded releases its rows
+  /// without anything having to remember them. The exception is a row the
+  /// server refused: no fact this device can observe will change that
+  /// answer, so it stays held until a newer version supersedes it or a retry
+  /// re-assembles the record.
+  Future<List<QueuedSnapshot>> _gate() async {
+    final rows = await _syncRepository.outboxRows();
+    if (rows.isEmpty) return const [];
+
+    final ownChangeIds = rows.map((row) => row.clientChangeId).toSet();
+    final quarantined = await _quarantine.heldRecordIds();
     final minWrite = await _syncRepository.minWriteOf(
-      queued.map((snapshot) => snapshot.recordId),
+      rows.map((row) => row.recordId),
     );
-    final frozen = <String>{};
-    for (final snapshot in queued) {
-      if (frozen.contains(snapshot.recordId)) continue;
-      if (held.contains(snapshot.recordId) ||
-          _needsANewerWriter(snapshot, minWrite[snapshot.recordId]) ||
-          await _gateway.isFrozen(snapshot.kind, snapshot.recordId)) {
-        frozen.add(snapshot.recordId);
-      }
+
+    final released = <QueuedSnapshot>[];
+    for (final entry in _byRecord(rows).entries) {
+      final branch = entry.value
+          .where((row) => row.hold != OutboxHold.rejectedPermanently)
+          .toList(growable: false);
+      if (branch.isEmpty) continue;
+      released.addAll(
+        await _passGate(
+          entry.key,
+          branch,
+          quarantined: quarantined,
+          minWrite: minWrite,
+          ownChangeIds: ownChangeIds,
+        ),
+      );
     }
-    if (frozen.isNotEmpty) {
-      _logger.info('${frozen.length} record(s) held back from the push');
+    return released;
+  }
+
+  /// One record's rows through the gate: what of them may go out.
+  ///
+  /// A fork is the one reason whose hold is meant to be brief. It is written
+  /// down before the domain is asked to resolve it, so a resolution that
+  /// fails leaves a row that says why it stayed rather than one that looks
+  /// queued and is silently re-examined every five seconds.
+  Future<List<QueuedSnapshot>> _passGate(
+    String recordId,
+    List<QueuedSnapshot> branch, {
+    required Set<String> quarantined,
+    required Map<String, int> minWrite,
+    required Set<String> ownChangeIds,
+  }) async {
+    final hold = await _holdFor(
+      recordId,
+      branch,
+      quarantined: quarantined,
+      minWrite: minWrite,
+      ownChangeIds: ownChangeIds,
+    );
+    if (hold == null) return _releaseBranch(branch);
+
+    await _holdBranch(branch, hold);
+    if (hold != OutboxHold.conflict) return const [];
+
+    // The domain either takes the branch's content somewhere safe, and the
+    // rows go with it, or says a stale-based version costs its kind nothing.
+    if (await _resolveFork(recordId, branch)) return const [];
+    return _releaseBranch(branch);
+  }
+
+  /// Why this record's rows may not go out, or null when they may.
+  ///
+  /// The order is the precedence, and it is the order of how little this
+  /// device can do about each: a record with a version it could not read is
+  /// frozen whatever else is true of it, a build too old to write the record
+  /// cannot resolve anything about it either, and only then is a fork worth
+  /// asking the domain to resolve.
+  Future<OutboxHold?> _holdFor(
+    String recordId,
+    List<QueuedSnapshot> branch, {
+    required Set<String> quarantined,
+    required Map<String, int> minWrite,
+    required Set<String> ownChangeIds,
+  }) async {
+    final kind = branch.first.kind;
+    if (quarantined.contains(recordId) ||
+        await _gateway.isFrozen(kind, recordId)) {
+      return OutboxHold.frozenByInboundHold;
     }
-    return frozen;
+    if (_needsANewerWriter(branch.first, minWrite[recordId])) {
+      return OutboxHold.needsANewerWriter;
+    }
+    for (final row in branch) {
+      if (await _isFork(row, ownChangeIds)) return OutboxHold.conflict;
+    }
+    return null;
+  }
+
+  Future<List<QueuedSnapshot>> _releaseBranch(
+    List<QueuedSnapshot> branch,
+  ) async {
+    final held = branch.where((row) => row.hold != null);
+    await _syncRepository.releaseRows(held.map((row) => row.localId));
+    return branch;
+  }
+
+  Future<void> _holdBranch(List<QueuedSnapshot> branch, OutboxHold hold) async {
+    final changed = branch.where((row) => row.hold != hold);
+    if (changed.isEmpty) return;
+    await _syncRepository.holdRows(changed.map((row) => row.localId), hold);
+    _logger.info('${changed.length} outbox row(s) held: ${hold.name}');
+  }
+
+  /// The outbox grouped by record, each record's rows in queue order.
+  Map<String, List<QueuedSnapshot>> _byRecord(List<QueuedSnapshot> rows) {
+    final byRecord = <String, List<QueuedSnapshot>>{};
+    for (final row in rows) {
+      byRecord.putIfAbsent(row.recordId, () => []).add(row);
+    }
+    return byRecord;
   }
 
   /// Whether this record's newest version asked for a writer newer than the
@@ -539,20 +655,6 @@ class SyncEngine {
       'this build writes $supported',
     );
     return true;
-  }
-
-  /// The records among [queued] whose local branch is based on a version the
-  /// account has moved past.
-  Future<Set<String>> _forkedRecords(List<QueuedSnapshot> queued) async {
-    final ownChangeIds = queued
-        .map((snapshot) => snapshot.clientChangeId)
-        .toSet();
-    final forked = <String>{};
-    for (final snapshot in queued) {
-      if (forked.contains(snapshot.recordId)) continue;
-      if (await _isFork(snapshot, ownChangeIds)) forked.add(snapshot.recordId);
-    }
-    return forked;
   }
 
   /// Whether this row is based on a version that is no longer the record's

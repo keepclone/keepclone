@@ -146,6 +146,17 @@ naive `DateTime` unparseable by the server.
 
 ## Revisions
 
+- **2026-08-12** — Per-record atomicity is built (task `F043`).
+
+  `SyncService.push` walks the batch once in request order and steps over
+  the records it refuses, so order preservation is exact rather than
+  approximate: an interleaved batch keeps its full request order, not
+  merely the order within each record. The refusals are named in the
+  response — `rejected: [{client_change_id, field, reason}]` — and the
+  status stays 200, because part of the request succeeded. Snapshot
+  validation moved out of `@Valid` at the binding edge and into the service
+  to make that possible; bean validation can only refuse a whole request.
+
 - **2026-08-09** — The push contract says what it guarantees.
 
   Order preservation and per-record atomicity were added above. The first

@@ -264,21 +264,38 @@ class SnapshotQueue {
   /// snapshots immediately rather than re-arming a debounce, because the
   /// quiet these records were waiting out ended when the process did.
   ///
-  /// Never throws. There is no caller that could act on a failure, and the
-  /// rows that did not make it are still there for the next launch.
+  /// Never throws, and **fails one row at a time**. One record whose payload
+  /// cannot be assembled — a malformed id, a domain that throws — must not
+  /// abort the recovery of every other record that was owed
+  /// (`doc/adr/0028-outbox-gate.md` §7). Nothing above can act on a failure
+  /// either way, and no edit is lost by one: the rows that did not make it
+  /// stay where they are and the next launch tries again. Loud rather than
+  /// swallowed, matching how the sync loop reports what it cannot fix
+  /// (`frontend/doc/architecture.md`).
   Future<void> resumeScheduled() async {
+    final List<ScheduledSnapshotRow> rows;
     try {
-      final rows = await _db.select(_db.scheduledSnapshots).get();
-      for (final row in rows) {
+      rows = await _db.select(_db.scheduledSnapshots).get();
+    } catch (error, stackTrace) {
+      _logger.severe(
+        'reading the scheduled snapshots failed',
+        error,
+        stackTrace,
+      );
+      return;
+    }
+
+    for (final row in rows) {
+      try {
         await markDirty(row.recordId, row.kind);
         await flush(row.recordId);
+      } catch (error, stackTrace) {
+        _logger.severe(
+          'resuming the scheduled snapshot for ${row.recordId} failed',
+          error,
+          stackTrace,
+        );
       }
-    } catch (error, stackTrace) {
-      // Nothing above can act on this and no edit is lost by it: the rows
-      // that did not make it stay where they are and the next launch tries
-      // again. Loud rather than swallowed, matching how the sync loop
-      // reports what it cannot fix (`frontend/doc/architecture.md`).
-      _logger.severe('resuming scheduled snapshots failed', error, stackTrace);
     }
   }
 

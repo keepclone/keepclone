@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
+import '../domain/outbox_hold.dart';
 import '../domain/record_head.dart';
 import '../domain/sync_transport.dart';
 import '../../core/database/key_value_table.dart';
@@ -20,27 +21,140 @@ class SyncRepository {
 
   final AppDatabase _db;
 
-  /// Everything the outbox still holds, oldest first.
+  /// The rows that may go out, oldest first.
   ///
-  /// No filter is needed: a delivered row is deleted, so every row here is
-  /// one the server has not confirmed.
+  /// Held rows are absent: they are in the outbox precisely because they were
+  /// not delivered, and a batch that carried one would push what the gate set
+  /// aside (`doc/adr/0028-outbox-gate.md`). Nothing else filters, because a
+  /// delivered row is deleted.
   Future<List<QueuedSnapshot>> queuedSnapshots() async {
+    final rows =
+        await (_db.select(_db.recordSnapshots)
+              ..where((t) => t.holdReason.isNull())
+              ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+            .get();
+    return rows.map(_toQueuedSnapshot).toList(growable: false);
+  }
+
+  /// Every outbox row, held or not, oldest first.
+  ///
+  /// What the gate reads: a hold is recomputed from the facts on every pass,
+  /// so a row it set aside last time has to be looked at again -- otherwise a
+  /// quarantine that cleared would leave the row frozen for good.
+  Future<List<QueuedSnapshot>> outboxRows() async {
     final rows = await (_db.select(
       _db.recordSnapshots,
     )..orderBy([(t) => OrderingTerm.asc(t.id)])).get();
+    return rows.map(_toQueuedSnapshot).toList(growable: false);
+  }
+
+  /// Sets [localIds] aside under [hold], with the server's [errorType] when
+  /// it named one.
+  ///
+  /// Writing the reason is the point: two of these used to be filters that
+  /// left nothing behind, so nothing could say "your edit is waiting" or why
+  /// (`doc/adr/0028-outbox-gate.md` §7).
+  Future<void> holdRows(
+    Iterable<int> localIds,
+    OutboxHold hold, {
+    String? errorType,
+  }) async {
+    if (localIds.isEmpty) return;
+    await (_db.update(
+      _db.recordSnapshots,
+    )..where((t) => t.id.isIn(localIds))).write(
+      RecordSnapshotsCompanion(
+        holdReason: Value(hold),
+        errorType: Value(errorType),
+      ),
+    );
+  }
+
+  /// Puts [localIds] back in the queue, the fact that held them having gone.
+  Future<void> releaseRows(Iterable<int> localIds) async {
+    if (localIds.isEmpty) return;
+    await (_db.update(
+      _db.recordSnapshots,
+    )..where((t) => t.id.isIn(localIds))).write(
+      const RecordSnapshotsCompanion(
+        holdReason: Value(null),
+        errorType: Value(null),
+      ),
+    );
+  }
+
+  /// Drops the rows a newer delivered version of the same record has
+  /// superseded.
+  ///
+  /// A snapshot is the whole record assembled from the domain tables, so the
+  /// moment a later version of it reaches the server, an undelivered earlier
+  /// one says nothing the account does not already have
+  /// (`doc/adr/0028-outbox-gate.md` §5). Only held rows: an unheld one older
+  /// than a delivered row cannot exist, since it would have been in the same
+  /// batch.
+  Future<void> discardSuperseded(String recordId, {required int upTo}) async {
+    await (_db.delete(_db.recordSnapshots)..where(
+          (t) =>
+              t.recordId.equals(recordId) &
+              t.id.isSmallerThanValue(upTo) &
+              t.holdReason.isNotNull(),
+        ))
+        .go();
+  }
+
+  /// Drops what a record still owes the server, so the retry can assemble it
+  /// again from the domain tables.
+  ///
+  /// The content is not lost with the row: a snapshot is built out of those
+  /// tables when the record next goes quiet, which is what makes discarding
+  /// a held row the safe half of the retry
+  /// (`doc/adr/0028-outbox-gate.md` §5).
+  Future<void> discardHeldRows(String recordId) async {
+    await (_db.delete(
+          _db.recordSnapshots,
+        )..where((t) => t.recordId.equals(recordId) & t.holdReason.isNotNull()))
+        .go();
+  }
+
+  /// How many rows the gate is holding back.
+  Future<int> heldRowCount() async {
+    final count = _db.recordSnapshots.id.count();
+    return (_db.selectOnly(_db.recordSnapshots)
+          ..addColumns([count])
+          ..where(_db.recordSnapshots.holdReason.isNotNull()))
+        .map((row) => row.read(count) ?? 0)
+        .getSingle();
+  }
+
+  /// What is being held, in a shape that cannot carry a payload.
+  Future<List<OutboxHoldDetail>> heldRowDetails() async {
+    final rows =
+        await (_db.select(_db.recordSnapshots)
+              ..where((t) => t.holdReason.isNotNull())
+              ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+            .get();
     return rows
         .map(
-          (row) => QueuedSnapshot(
-            localId: row.id,
-            clientChangeId: row.clientChangeId,
-            parentChangeId: row.parentChangeId,
+          (row) => OutboxHoldDetail(
             recordId: row.recordId,
             kind: row.kind,
-            contentJson: row.contentJson,
+            hold: row.holdReason!,
+            errorType: row.errorType,
           ),
         )
         .toList(growable: false);
   }
+
+  QueuedSnapshot _toQueuedSnapshot(RecordSnapshotRow row) => QueuedSnapshot(
+    localId: row.id,
+    clientChangeId: row.clientChangeId,
+    parentChangeId: row.parentChangeId,
+    recordId: row.recordId,
+    kind: row.kind,
+    contentJson: row.contentJson,
+    hold: row.holdReason,
+    errorType: row.errorType,
+  );
 
   /// Drops rows the server has acked.
   ///

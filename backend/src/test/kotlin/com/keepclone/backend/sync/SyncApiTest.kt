@@ -55,6 +55,19 @@ class SyncApiTest @Autowired constructor(
     private fun push(token: String, recordId: String, contentJson: String) =
         api.readJson(api.push(token, pushBody(recordId, contentJson = contentJson)))
 
+    /** One snapshot as it appears inside a batch body. */
+    private fun snapshotJson(
+        recordId: String,
+        clientChangeId: UUID,
+        contentJson: String = """{\"document\":\"v1\"}""",
+    ) = """
+        {"client_change_id": "$clientChangeId", "record_id": "$recordId",
+         "content_json": "$contentJson"}
+    """.trimIndent()
+
+    private fun batchBody(vararg snapshots: String) =
+        """{"snapshots": [${snapshots.joinToString(",")}]}"""
+
     private fun pulledSnapshots(token: String, cursor: String? = null) =
         api.readJson(api.pull(token, cursor))["snapshots"]
 
@@ -409,10 +422,27 @@ class SyncApiTest @Autowired constructor(
 
         val result = api.push(deviceA, body)
 
-        assertThat(result.response.status).isEqualTo(HttpStatus.BAD_REQUEST.value())
+        // 200 with the refusal named, not a 400: part of a push can succeed,
+        // and a refused record must not take the batch with it.
+        assertThat(result.response.status).isEqualTo(HttpStatus.OK.value())
+        val rejected = api.readJson(result)["rejected"]
         // Naming the field is what lets a client tell an oversized snapshot
-        // apart from a malformed record id, which fails the same way.
-        assertThat(api.readJson(result)["error"].asString()).contains("contentJson")
+        // apart from a malformed record id, which is refused the same way.
+        assertThat(rejected).hasSize(1)
+        assertThat(rejected[0]["field"].asString()).isEqualTo("contentJson")
+        assertThat(rejected[0]["reason"].asString()).isEqualTo("content_too_large")
+        assertThat(pulledSnapshots(deviceB)).isEmpty()
+    }
+
+    @Test
+    fun `an empty snapshot is refused`() {
+        // The rule that used to be `@NotBlank` at the binding edge: an
+        // envelope with nothing in it decrypts to nothing on every sibling.
+        val result = api.push(deviceA, pushBody(UUID.randomUUID().toString(), contentJson = ""))
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.OK.value())
+        assertThat(api.readJson(result)["rejected"][0]["reason"].asString())
+            .isEqualTo("content_blank")
         assertThat(pulledSnapshots(deviceB)).isEmpty()
     }
 
@@ -425,8 +455,9 @@ class SyncApiTest @Autowired constructor(
 
         val result = api.push(deviceA, pushBody(bareHex))
 
-        assertThat(result.response.status)
-            .isEqualTo(HttpStatus.BAD_REQUEST.value())
+        assertThat(api.readJson(result)["rejected"][0]["reason"].asString())
+            .isEqualTo("record_id_malformed")
+        assertThat(pulledSnapshots(deviceB)).isEmpty()
     }
 
     @Test
@@ -437,8 +468,109 @@ class SyncApiTest @Autowired constructor(
 
         val result = api.push(deviceA, pushBody(versionOne))
 
-        assertThat(result.response.status)
-            .isEqualTo(HttpStatus.BAD_REQUEST.value())
+        assertThat(api.readJson(result)["rejected"][0]["field"].asString())
+            .isEqualTo("recordId")
+        assertThat(pulledSnapshots(deviceB)).isEmpty()
+    }
+
+    @Test
+    fun `a refused record leaves every other record of the batch stored`() {
+        // The case per-record atomicity exists for: one snapshot the server
+        // will never accept used to refuse the whole request, so it blocked
+        // every other record's delivery for as long as the client retried.
+        val first = UUID.randomUUID().toString()
+        val second = UUID.randomUUID().toString()
+        val oversized = UUID.randomUUID().toString()
+        val refusedChange = UUID.randomUUID()
+        val body = batchBody(
+            snapshotJson(first, UUID.randomUUID()),
+            snapshotJson(oversized, refusedChange, contentJson = "x".repeat(1_048_577)),
+            snapshotJson(second, UUID.randomUUID()),
+        )
+
+        val result = api.push(deviceA, body)
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.OK.value())
+        val ack = api.readJson(result)
+        assertThat(ack["rejected"]).hasSize(1)
+        assertThat(ack["rejected"][0]["client_change_id"].asString())
+            .isEqualTo(refusedChange.toString())
+        // The ack describes the stored groups only, so a client that deletes
+        // what was acknowledged keeps exactly the refused row.
+        assertThat(ack["seq_by_client_change_id"].has(refusedChange.toString())).isFalse()
+        val delivered = mutableListOf<String>()
+        for (snapshot in pulledSnapshots(deviceB)) {
+            delivered += snapshot["record_id"].asString()
+        }
+        assertThat(delivered).containsExactly(first, second)
+    }
+
+    @Test
+    fun `a refused record keeps its whole chain out of the log`() {
+        // Storing the version that passes would leave a sibling pulling a
+        // chain with a hole in it, which fork detection reads as an anomaly.
+        val recordId = UUID.randomUUID().toString()
+        val valid = UUID.randomUUID()
+        val oversized = UUID.randomUUID()
+        val body = batchBody(
+            snapshotJson(recordId, valid),
+            snapshotJson(recordId, oversized, contentJson = "x".repeat(1_048_577)),
+        )
+
+        val ack = api.readJson(api.push(deviceA, body))
+
+        assertThat(ack["rejected"]).hasSize(2)
+        assertThat(ack["seq_by_client_change_id"]).isEmpty()
+        assertThat(pulledSnapshots(deviceB)).isEmpty()
+        // The version that is fine on its own says so: it went down with its
+        // record rather than for a fault of its own.
+        val sibling = ack["rejected"].single { it["client_change_id"].asString() == valid.toString() }
+        assertThat(sibling["reason"].asString()).isEqualTo("record_group_refused")
+        assertThat(sibling.has("field")).isFalse()
+    }
+
+    @Test
+    fun `a multi-snapshot batch receives its sequences in request order`() {
+        // Request order becomes seq order, which is the order every device
+        // applies in: reordering two versions of one record would let the
+        // older one win everywhere. Refusing per record must not disturb it,
+        // so another record sits between the two versions here.
+        val recordId = UUID.randomUUID().toString()
+        val other = UUID.randomUUID().toString()
+        val firstVersion = UUID.randomUUID()
+        val interleaved = UUID.randomUUID()
+        val secondVersion = UUID.randomUUID()
+        val body = batchBody(
+            snapshotJson(recordId, firstVersion, contentJson = """{\"v\":\"1\"}"""),
+            snapshotJson(other, interleaved),
+            snapshotJson(recordId, secondVersion, contentJson = """{\"v\":\"2\"}"""),
+        )
+
+        val seqs = api.readJson(api.push(deviceA, body))["seq_by_client_change_id"]
+
+        assertThat(seqs[firstVersion.toString()].asLong())
+            .isLessThan(seqs[interleaved.toString()].asLong())
+        assertThat(seqs[interleaved.toString()].asLong())
+            .isLessThan(seqs[secondVersion.toString()].asLong())
+    }
+
+    @Test
+    fun `replaying a partly refused push stores and allocates nothing new`() {
+        val stored = UUID.randomUUID().toString()
+        val oversized = UUID.randomUUID().toString()
+        val body = batchBody(
+            snapshotJson(stored, UUID.randomUUID()),
+            snapshotJson(oversized, UUID.randomUUID(), contentJson = "x".repeat(1_048_577)),
+        )
+        val first = api.readJson(api.push(deviceA, body))
+
+        val second = api.readJson(api.push(deviceA, body))
+
+        assertThat(second["seq_by_client_change_id"])
+            .isEqualTo(first["seq_by_client_change_id"])
+        assertThat(second.has("first_seq")).isFalse()
+        assertThat(second["rejected"]).hasSize(1)
+        assertThat(pulledSnapshots(deviceB)).hasSize(1)
     }
 
     @Test

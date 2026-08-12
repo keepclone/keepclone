@@ -69,6 +69,8 @@ class _FakeServer extends http.BaseClient {
   /// Settable mid-test, so a test can decide whether the exit push succeeds.
   int statusCode = 200;
 
+  int _nextSeq = 0;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requestedPaths.add(request.url.path);
@@ -87,12 +89,16 @@ class _FakeServer extends http.BaseClient {
       final snapshots =
           (jsonDecode(body) as Map<String, dynamic>)['snapshots']
               as List<Object?>;
+      // Named one by one, the way the backend does: a client deletes only
+      // the rows the ack acknowledged, because a push is atomic per record
+      // (`doc/adr/0028-outbox-gate.md`).
+      final seqByClientChangeId = <String, int>{};
       for (final snapshot in snapshots) {
-        pushedRecordIds.add(
-          (snapshot! as Map<String, dynamic>)['record_id'] as String,
-        );
+        final row = snapshot! as Map<String, dynamic>;
+        pushedRecordIds.add(row['record_id'] as String);
+        seqByClientChangeId[row['client_change_id'] as String] = ++_nextSeq;
       }
-      response = '{"seq_by_client_change_id":{}}';
+      response = jsonEncode({'seq_by_client_change_id': seqByClientChangeId});
     } else {
       response = '{"snapshots":[],"next_cursor":{"value":null}}';
     }

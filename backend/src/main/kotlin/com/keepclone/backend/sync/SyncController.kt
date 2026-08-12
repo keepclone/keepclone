@@ -29,10 +29,20 @@ import org.springframework.web.bind.annotation.RestController
 @RequestMapping("/sync")
 class SyncController(private val syncService: SyncService) {
 
+    /**
+     * Stores a batch and answers with what it refused.
+     *
+     * The one endpoint here that does **not** validate at the binding edge:
+     * a push is atomic per record, so an invalid snapshot has to take its own
+     * record down and leave the others stored, which `@Valid` cannot express
+     * -- it refuses the whole request or nothing. The rules moved into
+     * `SyncService.push` for that reason and are answered in the body
+     * (`doc/adr/0028-outbox-gate.md`).
+     */
     @PostMapping("/push")
     fun push(
         @AuthenticationPrincipal caller: AuthenticatedDevice,
-        @Valid @RequestBody request: PushRequest,
+        @RequestBody request: PushRequest,
     ): PushResponse = syncService.push(caller, request)
 
     @PostMapping("/pull")

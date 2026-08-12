@@ -132,6 +132,19 @@ misreads across versions — name what replaces it first.
 
 ## Revisions
 
+- **2026-08-12** — The read-only rung's outbox freeze has a name of its
+  own.
+
+  §2's table says a record on the read-only rung has its outbox frozen, and
+  that was built as an unnamed filter beside the other two. The outbox gate
+  ([ADR-0028](0028-outbox-gate.md), task `F043`) records a typed reason on
+  every withheld row, so this one is now `needs-a-newer-writer` — its own
+  reason rather than a fourth cause of `frozen-by-inbound-hold`, because
+  nothing inbound is held here and the release is an app upgrade rather
+  than a hold clearing. Nothing about the ladder changes; what changes is
+  that a surface can now tell "update this device to edit it" from "a
+  version of this is waiting".
+
 - **2026-08-12** — §6's warning channel is withdrawn. It was built with the
   rest of this decision and removed before shipping, because the premise it
   rested on is false.

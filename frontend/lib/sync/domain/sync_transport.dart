@@ -1,6 +1,7 @@
+import 'outbox_hold.dart';
 import 'record_kind.dart';
 
-/// One queued record version, ready to push.
+/// One record version in the outbox.
 ///
 /// [localId] is the outbox row, used only to delete it once the server has
 /// acked it. [clientChangeId] is the UUID the server keys idempotency on, so
@@ -11,10 +12,15 @@ import 'record_kind.dart';
 /// keep only their newest version.
 ///
 /// [parentChangeId] names the version this one's edit started from, and is
-/// null for a record's first version. It is what the push path checks a row
+/// null for a record's first version. It is what the gate checks a row
 /// against before releasing it
 /// (`doc/adr/0027-fork-detection-and-resolution.md`); the payload carries
 /// the same value for siblings to read.
+///
+/// [hold] is null for a row that may go out and names the fact holding it
+/// back otherwise (`doc/adr/0028-outbox-gate.md`). Every snapshot handed to
+/// [SyncTransport.push] has none: the gate is what decides, and the
+/// transport only carries.
 class QueuedSnapshot {
   const QueuedSnapshot({
     required this.localId,
@@ -23,6 +29,8 @@ class QueuedSnapshot {
     required this.kind,
     required this.contentJson,
     this.parentChangeId,
+    this.hold,
+    this.errorType,
   });
 
   final int localId;
@@ -31,23 +39,54 @@ class QueuedSnapshot {
   final RecordKind kind;
   final String contentJson;
   final String? parentChangeId;
+  final OutboxHold? hold;
+
+  /// What the server called its refusal, for a row it refused. Null for
+  /// every other row, held or not.
+  final String? errorType;
 }
 
-/// What the server assigned, and where it put it.
+/// One snapshot the server refused, and why.
+///
+/// [field] names the part of the snapshot that failed, and is null for a
+/// snapshot that was fine on its own and went down with its record's group
+/// -- a push is atomic per record, so a version chain is never half stored
+/// (`doc/adr/0028-outbox-gate.md`). [reason] is the server's code for the
+/// refusal, kept on the held row as its error type.
+class RejectedSnapshot {
+  const RejectedSnapshot({
+    required this.clientChangeId,
+    required this.reason,
+    this.field,
+  });
+
+  final String clientChangeId;
+  final String reason;
+  final String? field;
+}
+
+/// What the server assigned, where it put it, and what it refused.
 ///
 /// [firstSeq] and [lastSeq] are null when every snapshot in the push was an
 /// idempotent replay, so nothing new was stored. A caller must read that as
 /// "nothing was allocated" rather than as zero.
+///
+/// [seqByClientChangeId] describes the stored snapshots only, so a row
+/// missing from it was **not** delivered: the caller deletes what was
+/// acknowledged and holds what [rejected] names, rather than reading a 200
+/// as "the whole batch landed".
 class PushAck {
   const PushAck({
     required this.seqByClientChangeId,
     this.firstSeq,
     this.lastSeq,
+    this.rejected = const [],
   });
 
   final Map<String, int> seqByClientChangeId;
   final int? firstSeq;
   final int? lastSeq;
+  final List<RejectedSnapshot> rejected;
 }
 
 /// A cursor for [SyncTransport.pull], opaque to the caller: a position in

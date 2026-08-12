@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 
-import '../../core/network/api_client.dart';
 import 'sync_activation.dart';
+import 'sync_failure.dart';
 import 'sync_outcome.dart';
 
 /// Says *when* a flush runs, next to the engine that says what one does.
@@ -171,22 +171,26 @@ class SyncScheduler {
 
   /// The failure policy, in one place.
   ///
-  /// Every branch tests a *type*, never a status code. What a 401 means
-  /// depends on what the request carried, and only the API boundary knows
-  /// that: it raises [SessionRejected] for a token the server refused, and
-  /// nothing else here has to re-derive it.
+  /// What each failure *is* lives in [classifySyncFailure], because
+  /// `SyncEngine` asks the same question for a different purpose: a
+  /// permanent refusal decides whether rows are held, and two answers to
+  /// that would eventually disagree (`doc/adr/0028-outbox-gate.md` §3). What
+  /// this owns is the other half — which of those facts is worth reporting
+  /// as what.
   ///
-  /// `ApiClient` turns *every* transport failure into an [ApiException] with
-  /// no status code, so a missing code is exactly "could not reach the
-  /// server" and needs no new exception type. Everything that is none of
-  /// these is a real defect and says so.
-  SyncOutcome _classify(Object error, StackTrace stackTrace) {
-    if (error is SessionRejected) return const SyncSessionRejected();
-    if (error is ApiException && error.statusCode == null) {
-      return const SyncUnreachable();
-    }
-    return SyncFailed(error, stackTrace);
-  }
+  /// A temporary failure is reported exactly as it always was. It is a
+  /// defect from this side's point of view: the request was well-formed and
+  /// the server could not answer it, and the queue keeps its rows either
+  /// way.
+  SyncOutcome _classify(Object error, StackTrace stackTrace) =>
+      switch (classifySyncFailure(error)) {
+        SyncFailure.sessionRejected => const SyncSessionRejected(),
+        SyncFailure.unreachable => const SyncUnreachable(),
+        SyncFailure.updateRequired => const SyncUpdateRequired(),
+        SyncFailure.permanent => const SyncRejected(),
+        SyncFailure.temporary ||
+        SyncFailure.defect => SyncFailed(error, stackTrace),
+      };
 
   /// Reports [outcome], unless it belongs to a stack that has already been
   /// released.
@@ -213,6 +217,12 @@ class SyncScheduler {
         _logger.severe('sync failed', error, stackTrace);
       case SyncUnreachable():
         _logger.fine('server unreachable; the queue keeps its rows');
+      case SyncRejected():
+        // Not severe: the server answered, the answer was "never", and the
+        // rows it named are held rather than replayed.
+        _logger.warning('the server refused content it will not accept');
+      case SyncUpdateRequired():
+        _logger.warning('this client is below the server API floor');
       case SyncCompleted():
       case SyncSessionRejected():
       case SyncSkipped():

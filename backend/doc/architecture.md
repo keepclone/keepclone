@@ -254,7 +254,7 @@ bridges them via one property in `application.yml`).
 | `DELETE /auth/keys/{id}` | revoke a key |
 | `GET /account/key-material` | the account's wrapped keyring, for a device that is unlocking |
 | `PUT /account/key-material` | replace it, after a passphrase change |
-| `POST /sync/push` | store snapshots, get back the `seq` range they occupied |
+| `POST /sync/push` | store snapshots, get back the `seq` range they occupied and what was refused |
 | `POST /sync/pull` | get snapshots after a cursor |
 | `POST /sync/records:fetch` | get named records by id, for bootstrap |
 | `DELETE /sync/records/{recordId}` | purge a record: all its rows, plus a tombstone |
@@ -290,10 +290,29 @@ returning it reveals nothing new. Both paths answer with the same shape on
 purpose — a record must apply identically whether it arrived by cursor scan
 or by id.
 
+**A push is atomic per record, not per request.** The batch is walked once
+in request order — so request order becomes `seq` order exactly — and every
+snapshot of a record that has any invalid snapshot in the batch is stepped
+over, including the ones that would pass on their own, so a version chain is
+never half stored. The answer is a **200** carrying
+`rejected: [{client_change_id, field, reason}]`, because part of the request
+succeeded and the client holds precisely the rows named
+([ADR-0028](../../doc/adr/0028-outbox-gate.md)). `seq_by_client_change_id`,
+`first_seq` and `last_seq` describe the stored snapshots only.
+
+**Push is therefore the one endpoint that does not validate at the binding
+edge.** `@Valid` can refuse a request or nothing, which is the opposite of
+what per-record atomicity needs, so the two snapshot rules — the record-id
+shape and the content ceiling — moved into `SyncService`. The constants stay
+in `SyncDtos.kt` with the reasoning that argues them, and the service
+imports them, so there is one definition rather than two that can drift.
+
 **Both opaque blobs are capped.** `content_json` may be at most **1 MiB**
-per snapshot and `material_json` at most **16 KiB**, enforced by
-`jakarta.validation` on the request DTOs, so an oversized push comes back as
-a 400 naming the field. The snapshot ceiling is the one that matters: the log
+per snapshot and `material_json` at most **16 KiB** — the first checked in
+`SyncService.push` and named in `rejected`, the second by
+`jakarta.validation` on its request DTO, which still answers 400 because
+key material has no per-record answer to give. The snapshot ceiling is the
+one that matters: the log
 takes a row per version and caps versions at nothing, so it is what decides
 whether an account can use the server as free storage. 1 MiB is roughly 17×
 the largest note a client could legitimately send — see
@@ -386,8 +405,10 @@ itself when no backend is reachable.
   favour of the type argument, `List<@Valid SnapshotDto>` — but Kotlin drops
   `TYPE_USE` annotations when writing bytecode unless the build passes
   `-Xemit-jvm-type-annotations`. Without the flag the annotation compiles,
-  disappears, and every nested constraint on a pushed snapshot silently stops
-  firing. The size and record-id tests in `SyncApiTest` are what catch it.
+  disappears, and every nested constraint silently stops firing. Push no
+  longer uses that form — its snapshot rules are service code now, for the
+  reason above — so the trap is only waiting for the next endpoint that
+  takes a list of objects. Keep the flag, and keep a test that would notice.
 - **Constructor injection in a test class wants `@Autowired` on the
   constructor, not the parameters.** Spring's default
   `TestConstructor.AutowireMode.ANNOTATED` accepts either, but Kotlin 2.3

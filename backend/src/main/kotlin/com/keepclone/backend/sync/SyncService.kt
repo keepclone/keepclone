@@ -8,7 +8,15 @@ import com.keepclone.backend.sync.dto.PurgeResponse
 import com.keepclone.backend.sync.dto.PurgeSnapshotsRequest
 import com.keepclone.backend.sync.dto.PushRequest
 import com.keepclone.backend.sync.dto.PushResponse
+import com.keepclone.backend.sync.dto.RECORD_GROUP_REFUSED
+import com.keepclone.backend.sync.dto.RECORD_ID_MALFORMED
+import com.keepclone.backend.sync.dto.RECORD_ID_PATTERN
+import com.keepclone.backend.sync.dto.RejectedSnapshotDto
 import com.keepclone.backend.sync.dto.RemoteSnapshotDto
+import com.keepclone.backend.sync.dto.SNAPSHOT_CONTENT_BLANK
+import com.keepclone.backend.sync.dto.SNAPSHOT_CONTENT_MAX_LENGTH
+import com.keepclone.backend.sync.dto.SNAPSHOT_CONTENT_TOO_LARGE
+import com.keepclone.backend.sync.dto.SnapshotDto
 import com.keepclone.backend.sync.dto.SyncCursorDto
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -30,7 +38,22 @@ class SyncService(
 ) {
 
     /**
-     * Stores a batch, assigning each new snapshot a sequence.
+     * Stores a batch, assigning each new snapshot a sequence, and names what
+     * it refused.
+     *
+     * **A push is atomic per record, not per request**
+     * (`doc/adr/0028-outbox-gate.md`). A record with any invalid snapshot in
+     * the batch is refused whole -- including its snapshots that would pass
+     * on their own, so a version chain is never half stored -- while every
+     * other record is stored and the answer stays a 200. Refusing the whole
+     * request instead would let one snapshot the server will never accept
+     * block every other record's delivery for as long as the client kept
+     * retrying.
+     *
+     * Sequences follow request order exactly: the batch is walked once, in
+     * the order it arrived, and refused records are stepped over rather than
+     * gathered. Order is what carries causality into the log
+     * (`doc/adr/0012-blind-append-only-log.md`).
      *
      * A replayed push stores nothing new and consumes no sequence: the
      * existing row's sequence is looked up and returned unchanged, so a
@@ -41,36 +64,71 @@ class SyncService(
     fun push(caller: AuthenticatedDevice, request: PushRequest): PushResponse {
         snapshots.lockAccount(caller.accountId)
 
+        val refused = refusedRecords(request.snapshots)
         val seqByClientChangeId = mutableMapOf<UUID, Long>()
         val allocated = mutableListOf<Long>()
 
         for (snapshot in request.snapshots) {
-            val existing = snapshots.findSeq(caller.accountId, snapshot.clientChangeId)
-            if (existing != null) {
-                seqByClientChangeId[snapshot.clientChangeId] = existing
-                continue
-            }
-
-            val seq = snapshots.nextSeq(caller.accountId)
-            val stored = snapshots.appendSnapshot(
-                accountId = caller.accountId,
-                seq = seq,
-                recordId = snapshot.recordId,
-                contentJson = snapshot.contentJson,
-                clientChangeId = snapshot.clientChangeId,
-            ) ?: snapshots.findSeq(caller.accountId, snapshot.clientChangeId)
-
-            if (stored != null) {
-                seqByClientChangeId[snapshot.clientChangeId] = stored
-                if (stored == seq) allocated += seq
-            }
+            if (refused.containsKey(snapshot.recordId)) continue
+            val stored = store(caller.accountId, snapshot) ?: continue
+            seqByClientChangeId[snapshot.clientChangeId] = stored.seq
+            if (stored.wasAllocated) allocated += stored.seq
         }
 
         return PushResponse(
             seqByClientChangeId = seqByClientChangeId,
             firstSeq = allocated.minOrNull(),
             lastSeq = allocated.maxOrNull(),
+            rejected = refused.values.flatten(),
         )
+    }
+
+    /**
+     * The records this request may not store, each with every one of its
+     * snapshots named.
+     *
+     * Grouping is by `record_id` rather than per snapshot because a batch can
+     * carry several versions of one record: storing v3 while refusing v2
+     * would leave a sibling pulling a version whose parent does not exist,
+     * which fork detection reads as an anomaly
+     * (`doc/adr/0027-fork-detection-and-resolution.md`). Every snapshot of a
+     * refused record is named so the client can hold exactly those rows.
+     */
+    private fun refusedRecords(
+        batch: List<SnapshotDto>,
+    ): Map<String, List<RejectedSnapshotDto>> {
+        val refused = linkedMapOf<String, List<RejectedSnapshotDto>>()
+        for ((recordId, group) in batch.groupBy(SnapshotDto::recordId)) {
+            val faults = group.map { it to it.fault() }
+            if (faults.none { (_, fault) -> fault != null }) continue
+            refused[recordId] = faults.map { (snapshot, fault) ->
+                fault ?: snapshot.refusal(RECORD_GROUP_REFUSED, field = null)
+            }
+        }
+        return refused
+    }
+
+    /**
+     * Stores one snapshot, or finds where a replay of it already sits.
+     *
+     * Null when the row could be neither stored nor found, which a concurrent
+     * push of the same change id could produce and which leaves the snapshot
+     * out of the ack entirely -- so the client keeps its row and retries.
+     */
+    private fun store(accountId: UUID, snapshot: SnapshotDto): StoredSnapshot? {
+        val existing = snapshots.findSeq(accountId, snapshot.clientChangeId)
+        if (existing != null) return StoredSnapshot(existing, wasAllocated = false)
+
+        val seq = snapshots.nextSeq(accountId)
+        val stored = snapshots.appendSnapshot(
+            accountId = accountId,
+            seq = seq,
+            recordId = snapshot.recordId,
+            contentJson = snapshot.contentJson,
+            clientChangeId = snapshot.clientChangeId,
+        ) ?: snapshots.findSeq(accountId, snapshot.clientChangeId) ?: return null
+
+        return StoredSnapshot(stored, wasAllocated = stored == seq)
     }
 
     /**
@@ -206,6 +264,39 @@ class SyncService(
         return snapshots.purgeDeliveredTombstones(accountId, lowest)
     }
 }
+
+/** Where a snapshot ended up, and whether this push is what put it there. */
+private data class StoredSnapshot(val seq: Long, val wasAllocated: Boolean)
+
+private val recordIdShape = Regex(RECORD_ID_PATTERN)
+
+/**
+ * What is wrong with this snapshot, or null when nothing is.
+ *
+ * Both rules are about shape, never about content: an id that is not a
+ * lowercase v4 UUID (`doc/adr/0018-records-on-the-wire.md`) and an envelope
+ * past the ceiling (`doc/adr/0012-blind-append-only-log.md`). Measuring a
+ * string is the furthest this server may go into one -- anything that reads
+ * *inside* `contentJson` belongs on the client, whatever it would buy.
+ *
+ * Checked here rather than by bean validation at the binding edge, because
+ * `@Valid` can only refuse the whole request and this has to refuse one
+ * record and store the rest (`doc/adr/0028-outbox-gate.md`).
+ */
+private fun SnapshotDto.fault(): RejectedSnapshotDto? = when {
+    !recordIdShape.matches(recordId) -> refusal(RECORD_ID_MALFORMED, "recordId")
+    contentJson.isBlank() -> refusal(SNAPSHOT_CONTENT_BLANK, "contentJson")
+    contentJson.length > SNAPSHOT_CONTENT_MAX_LENGTH ->
+        refusal(SNAPSHOT_CONTENT_TOO_LARGE, "contentJson")
+    else -> null
+}
+
+private fun SnapshotDto.refusal(reason: String, field: String?) =
+    RejectedSnapshotDto(
+        clientChangeId = clientChangeId,
+        field = field,
+        reason = reason,
+    )
 
 /**
  * Both read paths answer with the same shape, and that is a contract rather

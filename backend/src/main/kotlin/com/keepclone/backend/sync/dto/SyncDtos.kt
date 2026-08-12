@@ -1,14 +1,17 @@
 package com.keepclone.backend.sync.dto
 
-import jakarta.validation.Valid
-import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
-import jakarta.validation.constraints.Pattern
-import jakarta.validation.constraints.Size
 import java.util.UUID
 
 /**
  * The shape every record id has on the wire: a lowercase version-4 UUID.
+ *
+ * Checked in `SyncService.push` rather than by `@Pattern` here, because a
+ * push is now refused per record instead of per request
+ * (`doc/adr/0028-outbox-gate.md`): bean validation cannot reject one group
+ * and store the others. The rule and its reasoning stay at the wire shape
+ * they describe, which is why the constant lives here and the service
+ * imports it.
  *
  * Stated as a rule rather than left to convention because it is a
  * **uniformity** requirement, not a parsing convenience. Clients derive some
@@ -26,7 +29,7 @@ import java.util.UUID
  * Applied to pushes alone. Reads and purges stay permissive so that anything
  * already in a log remains fetchable and, more importantly, removable.
  */
-private const val RECORD_ID_PATTERN =
+const val RECORD_ID_PATTERN =
     "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 
 /**
@@ -47,11 +50,11 @@ private const val RECORD_ID_PATTERN =
  *
  * A size check and not a format check: the server still never looks inside.
  *
- * `@Size` counts UTF-16 code units rather than bytes. The envelope is JSON
+ * Measured in UTF-16 code units rather than bytes. The envelope is JSON
  * wrapping base64url, so it is ASCII and the two coincide -- that is a
- * property of the envelope (`doc/encryption.md`), not of the annotation.
+ * property of the envelope (`doc/encryption.md`), not of how it is counted.
  */
-private const val SNAPSHOT_CONTENT_MAX_LENGTH = 1_048_576
+const val SNAPSHOT_CONTENT_MAX_LENGTH = 1_048_576
 
 /**
  * One whole-note snapshot: metadata and document content together, in a
@@ -65,23 +68,50 @@ private const val SNAPSHOT_CONTENT_MAX_LENGTH = 1_048_576
  */
 data class SnapshotDto(
     val clientChangeId: UUID,
-    @field:NotBlank
-    @field:Pattern(
-        regexp = RECORD_ID_PATTERN,
-        message = "recordId must be a lowercase v4 UUID",
-    )
     val recordId: String,
-    @field:NotBlank
-    @field:Size(max = SNAPSHOT_CONTENT_MAX_LENGTH)
     val contentJson: String,
 )
 
 data class PushRequest(
-    val snapshots: List<@Valid SnapshotDto> = emptyList(),
+    val snapshots: List<SnapshotDto> = emptyList(),
 )
 
 /**
- * What the server assigned, and where it put it.
+ * Why a snapshot was refused.
+ *
+ * Codes rather than prose, because the client keeps one on the held row and
+ * shows it in a bug report: a message that varied with wording would be an
+ * error type nothing could match on
+ * (`doc/adr/0024-unapplicable-records-are-quarantined.md` §9).
+ */
+const val RECORD_ID_MALFORMED = "record_id_malformed"
+const val SNAPSHOT_CONTENT_BLANK = "content_blank"
+const val SNAPSHOT_CONTENT_TOO_LARGE = "content_too_large"
+
+/**
+ * The reason carried by a snapshot that is valid on its own and was refused
+ * because another version of the same record was not.
+ */
+const val RECORD_GROUP_REFUSED = "record_group_refused"
+
+/**
+ * One snapshot the server refused, named so the client can hold its row.
+ *
+ * [field] is the DTO field that failed, or null for a snapshot that is fine
+ * on its own and went down with its record's group -- a push is atomic per
+ * record, so a version chain is never half stored
+ * (`doc/adr/0028-outbox-gate.md`). [reason] is a stable code rather than
+ * prose: the client stores it on the held row and shows it in a report, and
+ * a message that varied would be an error type nothing could match on.
+ */
+data class RejectedSnapshotDto(
+    val clientChangeId: UUID,
+    val field: String?,
+    val reason: String,
+)
+
+/**
+ * What the server assigned, where it put it, and what it refused.
  *
  * [seqByClientChangeId] lets a client recognise its own writes if it has to
  * pull them back. [firstSeq] and [lastSeq] bound the range this push newly
@@ -91,12 +121,21 @@ data class PushRequest(
  *
  * A client whose cursor sits at `firstSeq - 1` knows nothing interleaved and
  * may jump straight to [lastSeq] without downloading its own snapshots.
- * That test is only exact because sequence allocation is contiguous.
+ * That test is only exact because sequence allocation is contiguous, which
+ * a partial rejection does not disturb: the stored groups still occupy one
+ * range allocated under the account lock.
+ *
+ * [rejected] names the snapshots that were **not** stored, and the three
+ * fields describe the stored groups only. It is why the status is 200 and
+ * not 400: part of the request succeeded, and a client that deletes its
+ * whole outbox on a 2xx would lose the refused rows
+ * (`doc/adr/0028-outbox-gate.md`).
  */
 data class PushResponse(
     val seqByClientChangeId: Map<UUID, Long>,
     val firstSeq: Long?,
     val lastSeq: Long?,
+    val rejected: List<RejectedSnapshotDto> = emptyList(),
 )
 
 /** Opaque to the client; the account's sequence position here. */
