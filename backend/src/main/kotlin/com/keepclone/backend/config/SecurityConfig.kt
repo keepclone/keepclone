@@ -1,6 +1,7 @@
 package com.keepclone.backend.config
 
 import com.keepclone.backend.auth.DeviceTokenAuthFilter
+import com.keepclone.backend.server.ApiVersionFilter
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod
@@ -23,7 +24,11 @@ class SecurityConfig {
      * nothing to defend here.
      */
     @Bean
-    fun filterChain(http: HttpSecurity, deviceTokenAuthFilter: DeviceTokenAuthFilter): SecurityFilterChain {
+    fun filterChain(
+        http: HttpSecurity,
+        deviceTokenAuthFilter: DeviceTokenAuthFilter,
+        apiVersionFilter: ApiVersionFilter,
+    ): SecurityFilterChain {
         http
             .csrf { it.disable() }
             .cors { it.disable() }
@@ -43,6 +48,11 @@ class SecurityConfig {
                 it.authenticationEntryPoint(HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED))
             }
             .addFilterBefore(deviceTokenAuthFilter, UsernamePasswordAuthenticationFilter::class.java)
+            // Before the token filter, and therefore before every
+            // authorization rule: a client too old to be served is told so,
+            // rather than handed a 401 for a token this server was never
+            // going to honour (`doc/adr/0029-api-version-negotiation.md`).
+            .addFilterBefore(apiVersionFilter, DeviceTokenAuthFilter::class.java)
         return http.build()
     }
 }

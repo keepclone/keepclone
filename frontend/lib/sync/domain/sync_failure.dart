@@ -1,4 +1,5 @@
 import '../../core/network/api_client.dart';
+import '../../core/network/api_version.dart';
 
 /// What went wrong with a flush, as a fact about the failure rather than as
 /// something to display (`doc/adr/0028-outbox-gate.md` §3).
@@ -34,10 +35,6 @@ enum SyncFailure {
   /// the server.
   defect,
 }
-
-/// The status a server sends a client below its API floor
-/// (`doc/adr/0029-api-version-negotiation.md`).
-const int upgradeRequiredStatus = 426;
 
 /// The 4xx statuses that mean *this content* will never be accepted.
 ///

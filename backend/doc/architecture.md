@@ -31,7 +31,7 @@ keeping them there is what makes everything else hang together.
 ```
 com.keepclone.backend
   config/     security chain, error mapping — composition, no wire contract
-  server/     GET /server/info, aggregating what each slice publishes
+  server/     GET /server/info and the API version floor it enforces
   account/    the account and its opaque documents; registration
   auth/       credentials in both forms, and the act of proving one
   sync/       push, pull, purge, the snapshot log, and its own device cursors
@@ -244,7 +244,7 @@ bridges them via one property in `application.yml`).
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /server/info` | identify the server, and whether it creates accounts |
+| `GET /server/info` | identify the server, whether it creates accounts, and the API versions it speaks and requires |
 | `POST /accounts` | create an account, returning its first API key |
 | `POST /auth/enrol` | trade an API key for this device's token |
 | `GET /auth/devices` | the account's devices, without their names |
@@ -269,6 +269,21 @@ while the two credential-management routes beside it are not. The chain lists
 every public path individually and by method; a `/auth/**` permitAll would
 hand an anonymous caller the account's keys, so
 `CredentialManagementApiTest` asserts the 401 and says so in the test names.
+
+**Every request declares the client's API version, and the floor is
+enforced before authentication.** `ApiVersionFilter` reads
+`Keepclone-Api-Version` and answers **426** to anything below
+`keepclone.server.api.min-version` (default 1) — including a request that
+declares nothing, which is every build predating the header
+([ADR-0029](../../doc/adr/0029-api-version-negotiation.md)). It sits before
+`DeviceTokenAuthFilter` so a client too old to be served is told that
+instead of being handed a 401 for a token this server was never going to
+honour. Two paths are exempt: `/server/info`, which carries the explanation
+and must stay reachable by exactly the client that can reach nothing else,
+and `/actuator/health`, because a liveness probe is the operator's and not
+a client's. The 426 body is the only error carrying more than a code —
+`{"error": "api_version_too_old", "api_version", "min_api_version"}` — since
+a client cannot act on the floor without knowing what it is.
 
 **The account always comes from the token, never from the request body.**
 There is no parameter a client could set to reach another account's data;
@@ -396,6 +411,17 @@ itself when no backend is reachable.
   `org.testcontainers.postgresql`, and dropped its generic parameter.
 - **`pg_advisory_xact_lock` returns `void`**, which the JDBC driver cannot
   read as a number; the row has to be read untyped.
+- **A servlet filter is outside `@RestControllerAdvice`'s reach.** Anything
+  it throws unwinds past `DispatcherServlet`, so `ApiExceptionHandler` never
+  sees it and the container renders its own error page — a different body
+  shape than the whole API otherwise has. `ApiVersionFilter` injects the
+  `handlerExceptionResolver` bean and resolves through it, which puts the
+  failure back on the ordinary path. The alternative, writing the JSON by
+  hand in the filter, gives the client two error shapes to parse.
+- **Jackson's `SNAKE_CASE` strategy renames bean properties, not map keys.**
+  A handler returning `mapOf("minApiVersion" to 1)` sends camelCase, silently
+  breaking the wire convention that every DTO follows. Error bodies carrying
+  more than the `error` code are data classes for that reason.
 - **pgjdbc will not hand you an `Instant` for a `timestamptz`.** Hibernate
   maps one fine, so entity fields hide this; raw `JdbcClient` code does not.
   Read the column as an `OffsetDateTime` and convert, and bind parameters the

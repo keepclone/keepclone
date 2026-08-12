@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_client.dart';
+import '../../core/network/api_version.dart';
 import '../data/dto/auth_dtos.dart';
 import '../domain/auth_service.dart';
 import '../domain/keyring_vault.dart';
@@ -51,6 +52,17 @@ class _LoginScreenState extends State<LoginScreen> {
   Uri? get _serverUrl {
     final text = _serverUrlController.text.trim();
     return text.isEmpty ? null : Uri.tryParse(text);
+  }
+
+  /// Whether this build is below the floor the server just named.
+  ///
+  /// Checked here rather than left to the first refused call, which is the
+  /// whole point of the preflight: enrolling would fail with 426 anyway, and
+  /// "your key was refused" is the wrong thing to tell someone whose key is
+  /// fine (`doc/adr/0029-api-version-negotiation.md` §3).
+  bool get _tooOldForServer {
+    final info = _serverInfo;
+    return info != null && apiVersion < info.minApiVersion;
   }
 
   /// Checks the address before any secret is typed into it.
@@ -142,14 +154,20 @@ class _LoginScreenState extends State<LoginScreen> {
     // nothing to do here -- and no setState on a widget about to be disposed.
   }
 
-  String _messageFor(ApiException exception) => switch (exception.error) {
-    'invalid_api_key' =>
-      'That key was not recognised. Check it, or generate a new one from a '
-          'device that is already signed in.',
-    'registration_closed' =>
-      'This server does not create accounts. Ask whoever runs it for a key.',
-    _ => exception.message,
-  };
+  /// The upgrade case is tested before the error code, because it is the one
+  /// answer that is about the *build* rather than about what was typed: a
+  /// refused call here would otherwise read as a bad key.
+  String _messageFor(ApiException exception) {
+    if (exception.isUpgradeRequired) return _tooOldForServerMessage;
+    return switch (exception.error) {
+      'invalid_api_key' =>
+        'That key was not recognised. Check it, or generate a new one from a '
+            'device that is already signed in.',
+      'registration_closed' =>
+        'This server does not create accounts. Ask whoever runs it for a key.',
+      _ => exception.message,
+    };
+  }
 
   /// Says which of the two secrets is missing or wrong, without hinting at
   /// how close a wrong one was -- there is nothing useful to say about that.
@@ -206,6 +224,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           ? const _ButtonSpinner()
                           : const Text('Test connection'),
                     )
+                  // Instead of the form, not beside it: there is nothing
+                  // useful to type into a form whose every call is refused.
+                  else if (_tooOldForServer)
+                    _TooOldForServerNotice(info: info)
                   else ...[
                     _ConnectedBanner(info: info),
                     const SizedBox(height: 16),
@@ -275,6 +297,60 @@ class _LoginScreenState extends State<LoginScreen> {
       return 'Enter a full address, including http:// or https://';
     }
     return null;
+  }
+}
+
+/// What a user below the floor is told, wherever they meet it.
+///
+/// One sentence for the fact and one for the remedy, and no "try again":
+/// nothing on this device can change the answer, so offering an action would
+/// only invite the same refusal (`doc/adr/0029-api-version-negotiation.md`
+/// §4).
+const String _tooOldForServerMessage =
+    'This app is too old for this server. Update KeepClone to connect this '
+    'device.';
+
+/// The floor, in place of the enrolment form.
+///
+/// It names both numbers under the sentence. This is a self-hosted app whose
+/// users report their own problems and often run the server themselves, and
+/// "which version does it want" is the first thing either of them needs —
+/// the same reason a quarantined record carries the build it failed in
+/// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+class _TooOldForServerNotice extends StatelessWidget {
+  const _TooOldForServerNotice({required this.info});
+
+  final ServerInfoDto info;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.system_update_alt, color: theme.colorScheme.error),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _tooOldForServerMessage,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'It needs version ${info.minApiVersion} or newer; this build '
+                'speaks $apiVersion.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 

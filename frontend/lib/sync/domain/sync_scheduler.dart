@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 
 import 'sync_activation.dart';
@@ -13,14 +14,16 @@ import 'sync_outcome.dart';
 /// arrives through the constructor; this builds none of them, which is what
 /// lets it be tested without a widget tree or a network.
 ///
-/// The four preconditions are the whole of its state:
+/// The preconditions are the whole of its state:
 ///
 /// - **a session and a keyring exist** — [SyncActive] has arrived and no
 ///   [SyncSuspended] has followed it;
 /// - **no flush is already running** — a tick during one is skipped, never
 ///   queued, because the work is idempotent and the next tick is one
 ///   interval away;
-/// - **not disposed** — a flush must not run against a released stack.
+/// - **not disposed** — a flush must not run against a released stack;
+/// - **this build is not below the server's API floor** — see
+///   [updateRequired].
 ///
 /// A tick that fails one publishes [SyncSkipped] and returns.
 class SyncScheduler {
@@ -53,6 +56,8 @@ class SyncScheduler {
   bool _disposed = false;
   Future<void>? _teardown;
 
+  final ValueNotifier<bool> _updateRequired = ValueNotifier<bool>(false);
+
   /// Activation handling, serialised.
   ///
   /// Releasing a stack awaits an in-flight flush, and a re-enrolment emits
@@ -63,6 +68,20 @@ class SyncScheduler {
   /// What each attempt did. Broadcast, and without replay: a listener sees
   /// attempts made after it subscribed.
   Stream<SyncOutcome> get outcomes => _outcomes.stream;
+
+  /// Whether this build is below the server's API floor, and sync has
+  /// therefore stopped (`doc/adr/0029-api-version-negotiation.md` §4).
+  ///
+  /// A value rather than another outcome to catch, because it is a standing
+  /// state and not an event: what the user is told has to keep being true
+  /// while it is, and the loop has to keep not running.
+  ///
+  /// **It stays set until the next activation.** Nothing this process can do
+  /// changes the answer — only a newer build does, which means a restart —
+  /// so retrying every five seconds would provoke the identical 426 forever
+  /// and tell the user nothing new. Re-enrolling clears it, because that may
+  /// be a different server with a different floor.
+  ValueListenable<bool> get updateRequired => _updateRequired;
 
   /// Flushes now, joining a flush already in flight rather than starting a
   /// second one.
@@ -76,6 +95,9 @@ class SyncScheduler {
     }
     final inFlight = _inFlight;
     if (inFlight != null) return inFlight;
+    if (_updateRequired.value) {
+      return Future.value(const SyncSkipped(SyncSkipReason.updateRequired));
+    }
     final active = _active;
     if (active == null) {
       return Future.value(const SyncSkipped(SyncSkipReason.suspended));
@@ -104,6 +126,8 @@ class SyncScheduler {
     await _pending;
     await _release();
     await _outcomes.close();
+    // Last, once nothing can still publish an outcome into it.
+    _updateRequired.dispose();
   }
 
   void _onActivation(SyncActivation activation) {
@@ -121,6 +145,9 @@ class SyncScheduler {
     switch (activation) {
       case SyncActive():
         _active = activation;
+        // A new stack may be pointed at a different server, so the floor
+        // that stopped the last one says nothing about this one.
+        _updateRequired.value = false;
         _timer = Timer.periodic(_interval, (_) => unawaited(_tick()));
       case SyncSuspended():
         break;
@@ -142,6 +169,12 @@ class SyncScheduler {
     if (_disposed) return;
     if (_inFlight != null) {
       _publish(_active, const SyncSkipped(SyncSkipReason.alreadyRunning));
+      return;
+    }
+    if (_updateRequired.value) {
+      // Reachable only if a tick was already scheduled when the 426 landed;
+      // publishing the reason beats a silent no-op.
+      _publish(_active, const SyncSkipped(SyncSkipReason.updateRequired));
       return;
     }
     final active = _active;
@@ -223,6 +256,11 @@ class SyncScheduler {
         _logger.warning('the server refused content it will not accept');
       case SyncUpdateRequired():
         _logger.warning('this client is below the server API floor');
+        // The loop stops here rather than on the next tick, so the 426 is
+        // provoked once and not every interval until the app is updated.
+        _timer?.cancel();
+        _timer = null;
+        _updateRequired.value = true;
       case SyncCompleted():
       case SyncSessionRejected():
       case SyncSkipped():

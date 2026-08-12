@@ -30,6 +30,14 @@ management:
         enabled: true
 
 keepclone:
+  server:
+    api:
+      # The oldest client contract this server still answers. Every request
+      # declares its own in `Keepclone-Api-Version`; anything below this gets
+      # 426 and is told to update. Raising it is how a catastrophically
+      # broken client build is retired without touching devices, and the only
+      # reason to touch it.
+      min-version: 1
   account:
     registration:
       # Whether a stranger who can reach this server may create an account. Open

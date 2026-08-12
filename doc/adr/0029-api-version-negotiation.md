@@ -1,6 +1,6 @@
 # ADR-0029: The API version rides every request; /server/info names the floor
 
-- **Status:** Accepted, unbuilt
+- **Status:** Accepted, revised, built
 - **Decided:** 2026-08-09
 - **Relates to:** [ADR-0018](0018-records-on-the-wire.md) (which reserved
   "a versioned wire change" without a mechanism),
@@ -76,3 +76,37 @@ and record it here when it comes.
   content refusal. Everything else here — the header, the floor, the
   `/server/info` fields, the preflight and what the user is told — is still
   unbuilt and is task `F044`.
+
+- **2026-08-12** — Built, and three things this ADR left open were settled by
+  building them (`F044`).
+
+  **Two paths are exempt from enforcement.** `/server/info` by design, since
+  §3 makes it the endpoint that carries the explanation and enforcing the
+  floor there would lock out the client that needs to read it. And
+  `/actuator/health`, which this ADR did not consider: a liveness probe is
+  the operator's, not a client's, and failing an orchestrator's healthcheck
+  over a *client* contract would take a correctly-running server out of
+  rotation. Everything else is enforced, before authentication — a client
+  too old to be served is told that rather than handed a 401 for a token the
+  server was never going to honour.
+
+  **The floor is `keepclone.server.api.min-version`.** Default 1, beside the
+  registration property, and the one thing an operator touches to retire a
+  build. A header that is not an integer reads as absent, and means the same
+  thing.
+
+  **The halt is sync's loop, not every call.** §4 says "halts server
+  operations", which was read as: a 426 stops the periodic flush and keeps
+  it stopped until the next activation — one refusal per launch rather than
+  one every five seconds — while user-initiated calls on other screens still
+  go out and surface their own message. The alternative, an app-wide gate at
+  the `ApiClient` boundary mirroring the refused-token hook, was rejected as
+  machinery for calls that already have a screen showing the error. A
+  standing banner in the notes list is what tells the user; below the floor
+  the login screen renders the explanation in place of the enrolment form,
+  naming both numbers, since a self-hosted user is often also the operator.
+
+  **A server that names neither number is read as speaking version 1**,
+  which is what such a server does. Requiring the fields would have made an
+  older server fail to parse and so read as "that is not a keepclone
+  server" — the one failure `/server/info` exists to prevent.

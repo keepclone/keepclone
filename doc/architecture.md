@@ -77,6 +77,19 @@ none of these fields, deliberately. The client–server contract is versioned
 separately: a `Keepclone-Api-Version` header on every request, with the floor
 on `/server/info` ([ADR-0029](adr/0029-api-version-negotiation.md)).
 
+**That floor is enforced per request, before authentication.** A client
+below it — or one declaring nothing, which is every build that predates the
+header — gets **426** naming `min_api_version` and `api_version`, so it can
+say *update the app* rather than *something went wrong*. Two paths are
+exempt: `/server/info`, because enforcing the floor on the endpoint that
+carries the explanation would lock out the client that needs it, and
+`/actuator/health`, because a liveness probe is the operator's business and
+not a client's. The floor is `keepclone.server.api.min-version`, default 1,
+and raising it is how a self-hosted operator retires a broken build without
+touching devices. The client checks it once before enrolment and stops its
+sync loop if one arrives mid-session — below-floor is a stop, never a retry,
+and it blames no queued row.
+
 The three format fields are **required on every payload**, from the first
 release, so that "absent" never has to be given a meaning: a payload without
 them is malformed and is held rather than guessed at. A reader compares them
@@ -463,12 +476,14 @@ it closes quietly.
   the user is told it exists. Comparing the two sides, merging by hand, or
   collapsing back to one note is F013 — as is recovering the overwritten
   side of an *inbound* fork, which is reported today and nothing more.
-- **The API version handshake** of
-  [ADR-0029](adr/0029-api-version-negotiation.md). The payload envelope and
-  the reader ladder beside it in
-  [ADR-0026](adr/0026-payload-format-versioning.md) are built; what is not
-  is the surface that says "this record needs a newer app", which belongs to
-  the sync-status work (F001).
+- **The surface that says "this record needs a newer app".** The API version
+  handshake ([ADR-0029](adr/0029-api-version-negotiation.md)) is built and
+  says it for the *client* as a whole — a standing banner, and the login
+  screen's explanation before enrolment. What no screen yet says is the
+  per-record form of it: the reader ladder in
+  [ADR-0026](adr/0026-payload-format-versioning.md) holds a record a newer
+  writer produced, and naming that one record belongs to the sync-status
+  work (F001).
 - **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
   client must do when it re-logs-in holding stale edits; that half is not
   built.

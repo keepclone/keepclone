@@ -1,6 +1,9 @@
 package com.keepclone.backend.support
 
+import com.keepclone.backend.server.API_VERSION
+import com.keepclone.backend.server.API_VERSION_HEADER
 import org.springframework.http.MediaType
+import org.springframework.test.web.servlet.MockHttpServletRequestDsl
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.MvcResult
 import org.springframework.test.web.servlet.delete
@@ -11,13 +14,23 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
 /**
- * Drives the API the way the Flutter client does -- JSON in, JSON out -- so
- * tests exercise the real wire contract, including its snake_case naming,
- * rather than bypassing serialization.
+ * Drives the API the way the Flutter client does -- JSON in, JSON out, with
+ * the API version declared on every call -- so tests exercise the real wire
+ * contract, including its snake_case naming, rather than bypassing
+ * serialization.
  */
 class ApiTestClient(
     private val mockMvc: MockMvc,
     private val objectMapper: ObjectMapper,
+    /**
+     * The contract every call declares, or null for a client old enough to
+     * predate the header.
+     *
+     * A parameter rather than a constant because the floor is only testable
+     * from below: the tests that matter are the ones sending an old version
+     * or none at all (`doc/adr/0029-api-version-negotiation.md` §2).
+     */
+    private val apiVersion: Int? = API_VERSION,
 ) {
 
     fun createAccount(): MvcResult = postJson("/accounts", emptyMap())
@@ -32,12 +45,14 @@ class ApiTestClient(
     fun enrolResult(apiKey: String, deviceId: String): MvcResult =
         postJson("/auth/enrol", mapOf("api_key" to apiKey, "device_id" to deviceId))
 
-    fun serverInfo(): MvcResult = mockMvc.get("/server/info").andReturn()
+    fun serverInfo(): MvcResult =
+        mockMvc.get("/server/info") { declareApiVersion() }.andReturn()
 
     fun listDevices(token: String): MvcResult = getJson("/auth/devices", token)
 
     fun revokeDevice(token: String, deviceRowId: String): MvcResult =
         mockMvc.delete("/auth/devices/{deviceRowId}", deviceRowId) {
+            declareApiVersion()
             header("Authorization", "Bearer $token")
         }.andReturn()
 
@@ -47,6 +62,7 @@ class ApiTestClient(
 
     fun revokeKey(token: String, keyId: String): MvcResult =
         mockMvc.delete("/auth/keys/{keyId}", keyId) {
+            declareApiVersion()
             header("Authorization", "Bearer $token")
         }.andReturn()
 
@@ -59,6 +75,7 @@ class ApiTestClient(
     /** Sends no `Authorization` header at all when [token] is null. */
     fun getJson(path: String, token: String? = null): MvcResult =
         mockMvc.get(path) {
+            declareApiVersion()
             token?.let { header("Authorization", "Bearer $it") }
         }.andReturn()
 
@@ -69,6 +86,7 @@ class ApiTestClient(
 
     fun purgeRecord(token: String, recordId: String): MvcResult =
         mockMvc.delete("/sync/records/{recordId}", recordId) {
+            declareApiVersion()
             header("Authorization", "Bearer $token")
         }.andReturn()
 
@@ -80,6 +98,7 @@ class ApiTestClient(
 
     fun putJson(path: String, body: Map<String, Any?>, token: String? = null): MvcResult =
         mockMvc.put(path) {
+            declareApiVersion()
             contentType = MediaType.APPLICATION_JSON
             content = objectMapper.writeValueAsString(body)
             token?.let { header("Authorization", "Bearer $it") }
@@ -90,6 +109,7 @@ class ApiTestClient(
 
     fun postJson(path: String, body: String, token: String? = null): MvcResult =
         mockMvc.post(path) {
+            declareApiVersion()
             contentType = MediaType.APPLICATION_JSON
             content = body
             token?.let { header("Authorization", "Bearer $it") }
@@ -97,4 +117,9 @@ class ApiTestClient(
 
     fun readJson(result: MvcResult): JsonNode =
         objectMapper.readTree(result.response.contentAsString)
+
+    /** Declares [apiVersion], as every real request does, unless it is null. */
+    private fun MockHttpServletRequestDsl.declareApiVersion() {
+        apiVersion?.let { header(API_VERSION_HEADER, it) }
+    }
 }

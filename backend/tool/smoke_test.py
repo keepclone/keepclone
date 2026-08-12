@@ -33,13 +33,23 @@ import urllib.error
 import urllib.request
 import uuid
 
+# The client-server contract this script speaks, declared on every request the
+# way the Flutter client declares it (doc/adr/0029-api-version-negotiation.md).
+API_VERSION = 1
+API_VERSION_HEADER = "Keepclone-Api-Version"
+
 
 class Api:
     """Minimal JSON client for the backend's HTTP API."""
 
-    def __init__(self, base_url: str, timeout: float) -> None:
+    def __init__(self, base_url: str, timeout: float, api_version: int | None = API_VERSION) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.api_version = api_version
+
+    def as_version(self, api_version: int | None) -> Api:
+        """The same server, addressed by a client declaring something else."""
+        return Api(self.base_url, self.timeout, api_version)
 
     def post(self, path: str, body: dict, token: str | None = None) -> tuple[int, dict | None]:
         return self.request("POST", path, body, token)
@@ -62,6 +72,8 @@ class Api:
             headers={"Content-Type": "application/json"},
             method=method,
         )
+        if self.api_version is not None:
+            request.add_header(API_VERSION_HEADER, str(self.api_version))
         if token:
             request.add_header("Authorization", f"Bearer {token}")
         try:
@@ -453,6 +465,41 @@ def run(api: Api) -> Checks:
     check("listing keys anonymously is refused", status == 401, f"status={status}")
     status, _ = api.get("/auth/devices", None)
     check("listing devices anonymously is refused", status == 401, f"status={status}")
+
+    print("11. api version negotiation")
+    status, info = api.get("/server/info")
+    check(
+        "server/info names what it speaks and what it requires",
+        status == 200 and info["api_version"] >= 1 and info["min_api_version"] >= 1,
+        f"status={status} info={info}",
+    )
+
+    # A client from before the header existed. It is below every floor by
+    # definition, and has to be told so rather than failing mid-sync.
+    old = api.as_version(None)
+    status, body = old.post("/accounts", {})
+    check(
+        "a client declaring no version gets 426",
+        status == 426,
+        f"status={status}",
+    )
+    check(
+        "the refusal names the floor and the server's own version",
+        status == 426
+        and body["error"] == "api_version_too_old"
+        and "min_api_version" in body
+        and "api_version" in body,
+        f"body={body}",
+    )
+
+    # The endpoint carrying the explanation must stay reachable by exactly the
+    # client that cannot reach anything else.
+    status, info = old.get("/server/info")
+    check(
+        "server/info answers a client that is too old for everything else",
+        status == 200 and info["service"] == "keepclone",
+        f"status={status}",
+    )
 
     return check
 

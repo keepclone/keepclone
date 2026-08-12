@@ -13,14 +13,23 @@ import org.springframework.web.bind.annotation.RestController
  * composition root, which is deliberately kept free of wire contracts
  * (`doc/adr/0025-backend-slices-own-their-tables.md`).
  *
- * Two facts in one round trip, deliberately: the client calls this before
- * anyone pastes a key, and it needs both to decide what to render -- so a typo
- * in the server address fails as "that is not a keepclone server" rather than
- * as a rejected credential.
+ * Everything in one round trip, deliberately: the client calls this before
+ * anyone pastes a key, and it needs all of it to decide what to render -- so a
+ * typo in the server address fails as "that is not a keepclone server" rather
+ * than as a rejected credential, and a client too old for this server says so
+ * instead of failing on a later call
+ * (`doc/adr/0029-api-version-negotiation.md` §3).
  */
 @RestController
-class ServerInfoController(private val registration: RegistrationPolicy) {
+class ServerInfoController(
+    private val registration: RegistrationPolicy,
+    private val apiVersion: ApiVersionPolicy,
+) {
 
     @GetMapping("/server/info")
-    fun serverInfo() = ServerInfoResponse(registrationOpen = registration.isOpen())
+    fun serverInfo() = ServerInfoResponse(
+        registrationOpen = registration.isOpen(),
+        apiVersion = apiVersion.current,
+        minApiVersion = apiVersion.floor,
+    )
 }

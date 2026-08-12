@@ -5,17 +5,38 @@ part '../../../_gen/auth/data/dto/auth_dtos.g.dart';
 /// What a server says about itself before anyone authenticates.
 ///
 /// Fetched first so a mistyped address fails as "that is not a keepclone
-/// server" rather than as a rejected key, and so the app knows whether to
-/// offer creating an account.
+/// server" rather than as a rejected key, so the app knows whether to offer
+/// creating an account, and so a build too old for this server learns it here
+/// rather than mid-sync (`doc/adr/0029-api-version-negotiation.md` §3).
 @JsonSerializable(fieldRename: FieldRename.snake)
 class ServerInfoDto {
-  const ServerInfoDto({required this.service, required this.registrationOpen});
+  const ServerInfoDto({
+    required this.service,
+    required this.registrationOpen,
+    this.apiVersion = 1,
+    this.minApiVersion = 1,
+  });
 
   factory ServerInfoDto.fromJson(Map<String, dynamic> json) =>
       _$ServerInfoDtoFromJson(json);
 
   final String service;
   final bool registrationOpen;
+
+  /// The client–server contract this server speaks.
+  ///
+  /// Defaulted rather than required, and 1 is the truth rather than a
+  /// fallback: a server built before these fields existed speaks exactly
+  /// version 1. Requiring them would make such a server fail to parse and so
+  /// read as "that is not a keepclone server" — the one failure this endpoint
+  /// exists to prevent.
+  @JsonKey(defaultValue: 1)
+  final int apiVersion;
+
+  /// The oldest contract it still answers. A build below it is refused every
+  /// call but this one.
+  @JsonKey(defaultValue: 1)
+  final int minApiVersion;
 
   Map<String, dynamic> toJson() => _$ServerInfoDtoToJson(this);
 }

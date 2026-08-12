@@ -63,8 +63,10 @@ class _AccountScreenState extends State<AccountScreen> {
     SyncRejected() =>
       'The server would not accept some of your changes. They are kept '
           'here and go out again the next time you edit them.',
-    SyncUpdateRequired() =>
-      'This app is too old for the server. Update it to sync again.',
+    SyncUpdateRequired() ||
+    SyncSkipped(
+      reason: SyncSkipReason.updateRequired,
+    ) => 'This app is too old for the server. Update it to sync again.',
     SyncSkipped(reason: SyncSkipReason.alreadyRunning) =>
       'A sync is already running.',
     SyncSkipped() => 'Not signed in, so there is nothing to sync.',

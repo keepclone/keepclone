@@ -35,7 +35,7 @@ supersede links pointing both ways, and update
 | [0026](0026-payload-format-versioning.md) | Payload formats are versioned; readers degrade deliberately | Accepted, revised, built (client) |
 | [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | Accepted, revised, built |
 | [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | Accepted, revised, built |
-| [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | Accepted, unbuilt |
+| [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | Accepted, revised, built |
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | Accepted, revised, built |
 
 ## Auth and deployment

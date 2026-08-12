@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'api_version.dart';
+
 /// Thrown when the backend rejects a call or cannot be reached.
 ///
 /// [error] carries the backend's machine-readable code (e.g.
@@ -18,6 +20,14 @@ class ApiException implements Exception {
   /// Whether the server rejected our credentials, meaning a stored token is no
   /// longer valid and the user has to sign in again.
   bool get isUnauthorized => statusCode == 401;
+
+  /// Whether this build is below the server's API floor
+  /// (`doc/adr/0029-api-version-negotiation.md`).
+  ///
+  /// Nothing the app can retry or work around: the request was well-formed,
+  /// the credential was fine, and this server has stopped speaking this
+  /// build's contract. Only a newer build fixes it.
+  bool get isUpgradeRequired => statusCode == upgradeRequiredStatus;
 
   @override
   String toString() => 'ApiException($statusCode): $message';
@@ -152,6 +162,11 @@ class ApiClient {
       final request = http.Request(method, _baseUrl.resolve(path))
         ..headers.addAll({
           'Content-Type': 'application/json',
+          // On every request, from the first release. A server enforces its
+          // floor per request, so a call that omitted this would read as a
+          // build too old to have the header at all
+          // (`doc/adr/0029-api-version-negotiation.md` §2).
+          apiVersionHeader: '$apiVersion',
           if (token != null) 'Authorization': 'Bearer $token',
         });
       if (body != null) request.body = jsonEncode(body);

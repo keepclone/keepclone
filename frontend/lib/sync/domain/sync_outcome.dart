@@ -57,9 +57,12 @@ final class SyncRejected extends SyncOutcome {
 /// (`doc/adr/0029-api-version-negotiation.md` §4).
 ///
 /// Not a failure to classify and not a row to blame: local editing carries
-/// on, and the queue drains after the upgrade. What the app *does* about it
-/// — the preflight, halting server operations, telling the user — is `F044`;
-/// this is the fact the classifier can already state.
+/// on, and the queue drains after the upgrade.
+///
+/// Reported once. Publishing it stops the loop, so every attempt after it
+/// is a [SyncSkipped] naming [SyncSkipReason.updateRequired] instead — what
+/// stays true while the build is too old is
+/// `SyncModule.updateRequired`, not a repetition of this.
 final class SyncUpdateRequired extends SyncOutcome {
   const SyncUpdateRequired();
 }
@@ -82,6 +85,14 @@ enum SyncSkipReason {
 
   /// The scheduler has been torn down.
   disposed,
+
+  /// This build is below the server's API floor, so the loop has stopped
+  /// (`doc/adr/0029-api-version-negotiation.md` §4).
+  ///
+  /// A precondition rather than a repeated failure: the answer cannot change
+  /// while this build is running, so asking again would provoke the same 426
+  /// and tell the user nothing they were not already told.
+  updateRequired,
 
   /// The app was leaving and the flush did not finish in the window it was
   /// given (`SyncModule.deliverOnTheWayOut`).

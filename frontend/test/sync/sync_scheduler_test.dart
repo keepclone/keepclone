@@ -189,6 +189,83 @@ void main() {
     });
   });
 
+  test('the loop stops after a 426 rather than provoking it every tick', () {
+    // Nothing this process can do changes the answer, so retrying would
+    // reproduce the identical refusal forever
+    // (`doc/adr/0029-api-version-negotiation.md` §4).
+    fakeAsync((async) {
+      final harness = _Harness();
+      final engine = _FakeEngine(
+        throws: const ApiException(message: 'too old', statusCode: 426),
+      );
+      harness.activate(engine);
+      async.flushMicrotasks();
+
+      async.elapse(const Duration(minutes: 5));
+      async.flushMicrotasks();
+
+      check(engine.flushes).equals(1);
+      check(harness.scheduler.updateRequired.value).isTrue();
+      check(harness.outcomes.whereType<SyncUpdateRequired>().length).equals(1);
+
+      harness.disposeWith(async);
+    });
+  });
+
+  test('a requested sync below the floor reports the precondition, and pushes '
+      'nothing', () {
+    // The user pressing "sync now" cannot fix it either, and telling them
+    // "update the app" beats a second identical refusal.
+    fakeAsync((async) {
+      final harness = _Harness();
+      final engine = _FakeEngine(
+        throws: const ApiException(message: 'too old', statusCode: 426),
+      );
+      harness.activate(engine);
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 5));
+      async.flushMicrotasks();
+
+      SyncOutcome? requested;
+      unawaited(harness.scheduler.syncNow().then((it) => requested = it));
+      async.flushMicrotasks();
+
+      check(engine.flushes).equals(1);
+      check(requested)
+          .isNotNull()
+          .isA<SyncSkipped>()
+          .has((skip) => skip.reason, 'reason')
+          .equals(SyncSkipReason.updateRequired);
+
+      harness.disposeWith(async);
+    });
+  });
+
+  test('re-enrolling clears the floor, which may belong to another server', () {
+    fakeAsync((async) {
+      final harness = _Harness();
+      harness.activate(
+        _FakeEngine(
+          throws: const ApiException(message: 'too old', statusCode: 426),
+        ),
+      );
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 5));
+      async.flushMicrotasks();
+
+      final elsewhere = _FakeEngine();
+      harness.activate(elsewhere);
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 5));
+      async.flushMicrotasks();
+
+      check(harness.scheduler.updateRequired.value).isFalse();
+      check(elsewhere.flushes).equals(1);
+
+      harness.disposeWith(async);
+    });
+  });
+
   test('a server that is merely broken is reported as before', () {
     // Temporary behaviour is unchanged by the permanent axis: a 5xx is a
     // defect from this side and the rows stay queued for the next tick.

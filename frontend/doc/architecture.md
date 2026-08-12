@@ -31,7 +31,8 @@ lib/
   notes/          data/ domain/ presentation/  (notes, labels, editor)
   auth/           data/ domain/ presentation/
   settings/       data/ domain/          (one row: the account's pointers)
-  sync/           data/ domain/          (no UI: this one is infrastructure)
+  sync/           data/ domain/ presentation/  (one banner; the rest is
+                  infrastructure)
 ```
 
 **Feature-first, matching the backend's package-by-feature layout.** Within a
@@ -682,9 +683,9 @@ on the server's acknowledgement, so nothing is lost either way.
 produce `SyncActive`, carrying the engine and the hook that releases it;
 either one going produces `SyncSuspended`. The scheduler subscribes, so a
 suspension stops the loop entirely rather than leaving it to discover a
-missing session per tick. All four preconditions are then explicit — a
-session, a keyring, no flush in flight, not disposed — and a tick that
-fails one is skipped, never queued.
+missing session per tick. The preconditions are then explicit — a session, a
+keyring, no flush in flight, not disposed, and this build not being below
+the server's API floor — and a tick that fails one is skipped, never queued.
 
 `SyncActivation` is also the seam `F031` widens: a biometric lock drops the
 keyring while keeping the session, and pulling stays safe without it, so
@@ -720,11 +721,32 @@ exists so a user who pressed "Sync now" is told why nothing happened. It is
 named for the *session* because two other refusals share this classifier
 and neither is this one: content the server will never accept is
 `SyncRejected`, with the rows it named already held, and a client below the
-API floor is `SyncUpdateRequired`, which blames no row
-([ADR-0029](../../doc/adr/0029-api-version-negotiation.md) §4 — halting and
-telling the user is `F044`). The permanent class is listed rather than
-taken as "any 4xx", because the rest of that class says something else
-entirely: a 404 is the wrong address and a 429 is "not now".
+API floor is `SyncUpdateRequired`, which blames no row. The permanent class
+is listed rather than taken as "any 4xx", because the rest of that class
+says something else entirely: a 404 is the wrong address and a 429 is "not
+now".
+
+**Below the floor, the loop stops rather than retrying.**
+`ApiClient` puts `Keepclone-Api-Version` on every request, and a server that
+answers **426** has said something no later tick can change
+([ADR-0029](../../doc/adr/0029-api-version-negotiation.md) §4). So
+publishing `SyncUpdateRequired` cancels the timer and raises
+`SyncModule.updateRequired`, a fifth precondition every subsequent attempt —
+including a pressed "Sync now" and the exit push — reports as
+`SyncSkipReason.updateRequired`. One refusal per launch, not one every five
+seconds. The next `SyncActive` clears it, because a re-enrolment may be
+pointed at a server with a different floor.
+
+Only the server half stops. Notes are still written, snapshots still queue,
+and the queue drains once the build is new enough — so the prompt is a
+standing `MaterialBanner` above the notes list
+(`sync/presentation/update_required_banner.dart`) rather than a gate or a
+dialog, and it carries no action, because every remedy is outside the app.
+Before enrolment the same fact arrives from `/server/info` instead: the
+login screen compares `apiVersion` against `minApiVersion` and renders the
+explanation in place of the key field, naming both numbers. A server that
+sends neither field is read as speaking version 1, which is exactly what a
+server predating them speaks.
 
 **On teardown the loop stops before its stack goes.** A flush already in
 flight finishes, its outcome is dropped rather than reported — a failure

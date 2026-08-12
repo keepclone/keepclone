@@ -129,6 +129,19 @@ class SyncModule implements Module {
   /// alike. Broadcast and without replay; `F001`'s indicator reads this.
   Stream<SyncOutcome> get outcomes => _scheduler.outcomes;
 
+  /// Whether this build is below the server's API floor, so sync has stopped
+  /// and the user has to update the app
+  /// (`doc/adr/0029-api-version-negotiation.md` §4).
+  ///
+  /// Forwarded from the scheduler rather than tracked here, because it is the
+  /// same fact the loop's fifth precondition reads — two copies would
+  /// eventually disagree, and the disagreement would be a banner saying
+  /// "update" over a sync that is quietly running, or the reverse.
+  ///
+  /// Only editing on the server's side stops. Notes are still written,
+  /// snapshots still queue, and the queue drains after the upgrade.
+  ValueListenable<bool> get updateRequired => _scheduler.updateRequired;
+
   /// How many changes this device still owes the server.
   ///
   /// Read through the module rather than through `SyncRepository`, because

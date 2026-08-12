@@ -3,6 +3,8 @@ package com.keepclone.backend.config
 import com.keepclone.backend.account.KeyMaterialMissingException
 import com.keepclone.backend.auth.InvalidApiKeyException
 import com.keepclone.backend.account.RegistrationClosedException
+import com.keepclone.backend.server.ApiVersionTooOldException
+import com.keepclone.backend.server.dto.ApiVersionErrorResponse
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.MethodArgumentNotValidException
@@ -32,6 +34,25 @@ class ApiExceptionHandler {
     @ExceptionHandler(KeyMaterialMissingException::class)
     fun handleMissingKeyMaterial(exception: KeyMaterialMissingException) =
         error(HttpStatus.NOT_FOUND, "no_key_material")
+
+    /**
+     * The one failure whose body carries more than a code: a client below the
+     * floor has to be told what it must reach, and what this server speaks,
+     * or it can only say "something went wrong"
+     * (`doc/adr/0029-api-version-negotiation.md` §2).
+     *
+     * Raised by a servlet filter rather than by a controller, which is why
+     * `ApiVersionFilter` resolves it through `HandlerExceptionResolver` --
+     * without that it would never reach this class.
+     */
+    @ExceptionHandler(ApiVersionTooOldException::class)
+    fun handleApiVersionTooOld(exception: ApiVersionTooOldException) =
+        ResponseEntity.status(HttpStatus.UPGRADE_REQUIRED).body(
+            ApiVersionErrorResponse(
+                apiVersion = exception.current,
+                minApiVersion = exception.floor,
+            )
+        )
 
     @ExceptionHandler(MethodArgumentNotValidException::class)
     fun handleValidation(exception: MethodArgumentNotValidException): ResponseEntity<Map<String, String>> {

@@ -66,6 +66,10 @@ AuthService _authServiceWith({
   bool registrationOpen = true,
   bool reachable = true,
   String? keyMaterialJson,
+
+  /// Null leaves the two version fields off the reply entirely, which is what
+  /// a server built before `doc/adr/0029-api-version-negotiation.md` sends.
+  int? minApiVersion,
 }) {
   var storedKeyMaterial = keyMaterialJson;
 
@@ -77,6 +81,10 @@ AuthService _authServiceWith({
         jsonEncode({
           'service': 'keepclone',
           'registration_open': registrationOpen,
+          if (minApiVersion != null) ...{
+            'api_version': minApiVersion,
+            'min_api_version': minApiVersion,
+          },
         }),
         200,
         headers: {'content-type': 'application/json'},
@@ -222,6 +230,51 @@ void main() {
     await _testConnection(tester);
 
     expect(find.text('Create a new account instead'), findsOne);
+  });
+
+  testWidgets('a server above this build says so instead of taking a key', (
+    tester,
+  ) async {
+    // The preflight is the point: enrolling would be refused with 426
+    // anyway, and "your key was wrong" is the wrong thing to tell someone
+    // whose key is fine (`doc/adr/0029-api-version-negotiation.md` §3).
+    final authService = _authServiceWith(minApiVersion: 99);
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
+
+    await _testConnection(tester);
+
+    expect(find.textContaining('too old for this server'), findsOne);
+    expect(find.textContaining('needs version 99'), findsOne);
+    expect(find.widgetWithText(TextFormField, 'API key'), findsNothing);
+    expect(find.text('Create a new account instead'), findsNothing);
+  });
+
+  testWidgets('a server this build can still speak to takes a key', (
+    tester,
+  ) async {
+    final authService = _authServiceWith(minApiVersion: 1);
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
+
+    await _testConnection(tester);
+
+    expect(find.textContaining('too old for this server'), findsNothing);
+    expect(find.widgetWithText(TextFormField, 'API key'), findsOne);
+  });
+
+  testWidgets('a server that names no floor is treated as speaking version 1', (
+    tester,
+  ) async {
+    // Additive by design: a server predating the fields speaks exactly
+    // version 1, so their absence is an answer rather than a parse failure.
+    final authService = _authServiceWith();
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
+
+    await _testConnection(tester);
+
+    expect(find.widgetWithText(TextFormField, 'API key'), findsOne);
   });
 
   testWidgets('a closed server does not offer to create an account', (

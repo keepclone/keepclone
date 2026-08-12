@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../auth/presentation/account_screen.dart';
 import '../../../auth/presentation/recovery_kit_banner.dart';
+import '../../../sync/presentation/update_required_banner.dart';
 import '../note_editor/note_editor_screen.dart';
 import '../search/search_screen.dart';
 import 'notes_list_cubit.dart';
@@ -121,6 +122,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
           ),
           body: Column(
             children: [
+              // First, because it is the one that explains why nothing is
+              // reaching the server; the kit reminder can wait behind it.
+              const UpdateRequiredBanner(),
               const RecoveryKitBanner(),
               Expanded(
                 child: _NotesBody(state: state, cubit: cubit),
