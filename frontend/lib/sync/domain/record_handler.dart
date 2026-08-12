@@ -32,6 +32,38 @@ abstract class RecordHandler<P> {
   /// What this record is called inside its payload, and nowhere else.
   RecordKind get kind;
 
+  /// The newest payload generation this kind's decoders were written for.
+  ///
+  /// It is this kind's position on the ladder: the `M` a record's `format`,
+  /// `minRead` and `minWrite` are compared against
+  /// (`doc/adr/0026-payload-format-versioning.md`). A kind whose shape has
+  /// never changed lags the project-wide generation harmlessly — a newer
+  /// writer's payload declares which older readers it is safe for, and an
+  /// unchanged shape declares all of them.
+  ///
+  /// Abstract and without a default for the reason [fetchedWhen] is, and
+  /// the failure it prevents is the worse direction: a kind that inherited
+  /// the current generation while its decoders were never updated for it
+  /// would read a payload it does not understand and apply the result.
+  int get supportedGeneration;
+
+  /// Every top-level payload field this kind understands.
+  ///
+  /// The declaration the round-trip rule needs. A reader on the edit rung
+  /// preserves the fields a newer writer added, through read → edit →
+  /// write, and "which fields are new" is answerable only against a list of
+  /// the ones that are not
+  /// (`doc/adr/0026-payload-format-versioning.md` §3).
+  ///
+  /// **Not derivable by diffing what this build would assemble.** A field a
+  /// payload legitimately omits — a note out of the trash carries no
+  /// `trashed_at` — is indistinguishable that way from one this build has
+  /// never heard of, and carrying it would put the note back in the trash.
+  ///
+  /// The envelope's own keys are not a kind's to declare; sync writes and
+  /// rewrites those (`envelopeKeys`).
+  Set<String> get payloadFields;
+
   /// Whether the account keeps only this record's newest version.
   ///
   /// It lives here rather than on [RecordKind] because it is a property of

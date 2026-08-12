@@ -1,10 +1,12 @@
 import '../../core/transactor.dart';
 import '../data/snapshot_queue.dart';
 import 'fork_outcome.dart';
+import 'payload_format.dart';
 import 'record_fetch.dart';
 import 'record_handler.dart';
 import 'record_kind.dart';
 import 'record_payload.dart';
+import 'unreadable_record.dart';
 
 /// The one crossing between every feature and the wire
 /// (`doc/adr/0023-records-route-to-their-domain.md`).
@@ -104,6 +106,43 @@ class RecordGateway {
   bool keepsOnlyNewestVersion(RecordKind kind) =>
       _handlerFor(kind).keepsOnlyNewestVersion;
 
+  /// The newest payload generation [kind]'s decoders were written for.
+  ///
+  /// The `M` of the ladder, per kind because the decoders are per kind
+  /// (`doc/adr/0026-payload-format-versioning.md` §5). Asked of the registry
+  /// rather than answered in sync, which knows no decoder.
+  int supportedGeneration(RecordKind kind) =>
+      _handlerFor(kind).supportedGeneration;
+
+  /// Which rung [payload] lands on for the build reading it.
+  ///
+  /// The generic half of the ladder is the comparison, which lives once in
+  /// [PayloadFormat.rungFor]; the per-kind half is which generation the
+  /// domain's decoders were written for. This is where the two meet, and it
+  /// is the only place either is consulted.
+  ReaderRung rungFor(RecordPayload payload) =>
+      payload.format.rungFor(supportedGeneration(payload.kind));
+
+  /// The fields of [payload] the domain that owns its kind does not
+  /// understand.
+  ///
+  /// What the round-trip rule carries: a reader on the edit rung preserves
+  /// a newer writer's additions through read → edit → write, so that a mixed
+  /// fleet keeps editing across additive changes without a version bump
+  /// (`doc/adr/0026-payload-format-versioning.md` §3).
+  ///
+  /// Sync's own envelope is never carried. It is rewritten on every
+  /// assembly, and a stale copy of it riding along inside a payload is
+  /// exactly the misread the stamp exists to prevent.
+  Map<String, Object?> unknownFieldsIn(RecordPayload payload) {
+    final known = _handlerFor(payload.kind).payloadFields;
+    return {
+      for (final field in payload.json.keys)
+        if (!known.contains(field) && !envelopeKeys.contains(field))
+          field: payload.json[field],
+    };
+  }
+
   /// Every address this device knows for the records fetched at [fetch].
   ///
   /// Skips what the account has not written yet, so a device with no label
@@ -131,20 +170,35 @@ class RecordGateway {
   /// place applying a record may queue one.
   ///
   /// Throws [UnreadableRecord] for a payload this build cannot read -- one
-  /// that is not a record object, names a kind added by a later release, or
-  /// holds something its own domain cannot parse. The caller holds that
-  /// record rather than skipping it
+  /// that is not a record object, names a kind added by a later release,
+  /// does not declare its format, was written in a generation this build is
+  /// not cleared to display, or holds something its own domain cannot parse.
+  /// The caller holds that record rather than skipping it
   /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`). Anything else
   /// out of an apply is a failing device and propagates.
+  ///
+  /// **The ladder is checked before the domain is asked anything**, because
+  /// the rung is what says whether asking is safe
+  /// (`doc/adr/0026-payload-format-versioning.md`). The three rungs that
+  /// apply all apply here; what separates them shows up later, on the way
+  /// out, where a read-only record's queued rows are held back and an edited
+  /// one carries the writer's unknown fields with it.
   Future<RecordPayload> receive(
     String recordId,
     String contentJson, {
     String? supersedes,
   }) async {
     final payload = RecordPayload.decode(contentJson);
+    if (rungFor(payload) == ReaderRung.hold) {
+      throw UnreadableRecord(newerPayloadGeneration, kind: payload.kind);
+    }
     final handler = _handlerFor(payload.kind);
 
-    if (await handler.heldInstead(recordId, payload.json, supersedes: supersedes)) {
+    if (await handler.heldInstead(
+      recordId,
+      payload.json,
+      supersedes: supersedes,
+    )) {
       return payload;
     }
 

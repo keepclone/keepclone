@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../domain/record_head.dart';
@@ -5,8 +7,9 @@ import '../domain/sync_transport.dart';
 import '../../core/database/key_value_table.dart';
 import '../../database/app_database.dart';
 
-/// The sync layer's own rows: the outbox, the pull cursor, and the ledger of
-/// server-side versions owed a purge.
+/// The sync layer's own rows: the outbox, the pull cursor, the ledger of
+/// server-side versions owed a purge, and what the versions this device
+/// applied declared about their format.
 ///
 /// Rows and queries only. Which feature owns a record, how one is applied and
 /// how its payload is built are `RecordGateway`'s
@@ -152,6 +155,64 @@ class SyncRepository {
     return RecordHead(seq: row.seq, clientChangeId: row.clientChangeId);
   }
 
+  /// Remembers what the version just applied to [recordId] declared about
+  /// its format, and what of it this build could not represent.
+  ///
+  /// Called from the inbound direction only. This device's own writes are
+  /// stamped with the generation it supports by definition, and they carry
+  /// the fields it was already told to carry, so a push has nothing new to
+  /// record (`doc/adr/0026-payload-format-versioning.md`).
+  ///
+  /// **Says nothing, and the row goes.** A version that no longer needs a
+  /// newer writer and holds nothing this build cannot read has left the
+  /// record ordinary again, and a stale row would keep freezing its outbox
+  /// after the account had moved on.
+  Future<void> trackAppliedFormat(
+    String recordId, {
+    required int minWrite,
+    required int supportedGeneration,
+    required Map<String, Object?> unknownFields,
+  }) async {
+    if (minWrite <= supportedGeneration && unknownFields.isEmpty) {
+      await forgetAppliedFormat(recordId);
+      return;
+    }
+    await _db
+        .into(_db.appliedRecordFormats)
+        .insertOnConflictUpdate(
+          AppliedRecordFormatsCompanion.insert(
+            recordId: recordId,
+            minWrite: minWrite,
+            unknownFields: jsonEncode(unknownFields),
+          ),
+        );
+  }
+
+  /// The oldest generation allowed to edit each of [recordIds], for the ones
+  /// whose newest applied version named a bar at all.
+  ///
+  /// Absent means no bar: either the record has never arrived from a writer
+  /// that set one, or the version that did has been superseded. The caller
+  /// compares each against what the kind's decoders support, because that is
+  /// per kind and this table is not.
+  Future<Map<String, int>> minWriteOf(Iterable<String> recordIds) async {
+    if (recordIds.isEmpty) return const {};
+    final rows = await (_db.select(
+      _db.appliedRecordFormats,
+    )..where((t) => t.recordId.isIn(recordIds))).get();
+    return {for (final row in rows) row.recordId: row.minWrite};
+  }
+
+  /// Forgets what a record declared, leaving it ordinary again.
+  ///
+  /// The fields themselves are read where they are written back — in
+  /// `SnapshotQueue`, beside the parent it also resolves at assembly time.
+  Future<void> forgetAppliedFormat(String recordId) async {
+    await (_db.delete(
+      _db.appliedRecordFormats,
+    )..where((t) => t.recordId.equals(recordId))).go();
+  }
+
   /// Versions the server still holds that a newer one has replaced.
   ///
   /// The newest of each record is excluded, which is also what the server
@@ -199,5 +260,6 @@ class SyncRepository {
     await (_db.delete(
       _db.recordHeads,
     )..where((t) => t.recordId.equals(recordId))).go();
+    await forgetAppliedFormat(recordId);
   }
 }

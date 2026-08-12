@@ -41,6 +41,12 @@ class _StubHandler extends RecordHandler<String> {
   final RecordFetch fetchedWhen;
 
   @override
+  int get supportedGeneration => 1;
+
+  @override
+  Set<String> get payloadFields => const {'value'};
+
+  @override
   bool get keepsOnlyNewestVersion => true;
 
   @override
@@ -220,7 +226,11 @@ void main() {
     final entries = (json['entries']! as Map).cast<String, Object?>();
     check(entries.keys).deepEquals(['device-a']);
     final entry = (entries['device-a']! as Map).cast<String, Object?>();
-    check(entry.keys).deepEquals(['name', 'updated_at']);
+    // The generation this build writes rides along on this device's own
+    // entry, which is how a sibling learns it needs an update before the
+    // first record has to be held
+    // (`doc/adr/0026-payload-format-versioning.md` §6).
+    check(entry.keys).deepEquals(['name', 'updated_at', 'payload_generation']);
     check(entry['name']).equals('Pixel 8');
   });
 
@@ -438,7 +448,7 @@ void main() {
       // added. It is held and retried after an upgrade, so it must arrive
       // as a payload this build cannot read rather than as a crash
       // (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
-      final payload = jsonEncode({'kind': 'moodboard'});
+      final payload = encodeRecordPayload({'kind': 'moodboard'});
 
       await check(
         bare.receive(noteRecord, payload),
@@ -452,7 +462,7 @@ void main() {
       // A kind this build *knows* and nobody claimed cannot come off the
       // wire -- `requireComposed` refuses that arrangement at startup -- so
       // it stays an exception rather than becoming a held record.
-      final payload = jsonEncode({'kind': RecordKind.note.wireName});
+      final payload = encodeRecordPayload({'kind': RecordKind.note.wireName});
 
       await check(bare.receive(noteRecord, payload)).throws<StateError>(
         (error) => error

@@ -21,6 +21,15 @@ class DevicesRecordHandler extends RecordHandler<DevicesSnapshot> {
   @override
   RecordKind get kind => RecordKind.devices;
 
+  /// One shape so far, and its decoder reads that first generation.
+  @override
+  int get supportedGeneration => 1;
+
+  /// The whole set is one field, as it is for labels: a device's entry is
+  /// inside `entries`, and what an entry carries is the snapshot's to say.
+  @override
+  Set<String> get payloadFields => const {'entries'};
+
   @override
   bool get keepsOnlyNewestVersion => true;
 

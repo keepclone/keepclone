@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import '../../sync/domain/record_kind.dart';
 import '../../sync/domain/record_payload.dart';
 import 'fork_origin.dart';
@@ -91,7 +89,7 @@ class NoteSnapshot {
     };
   }
 
-  String encode() => jsonEncode(toJson());
+  String encode() => encodeRecordPayload(toJson());
 
   /// Reads a note payload written by [encode], on this or another device.
   ///

@@ -1,6 +1,6 @@
 # ADR-0026: Payload formats are versioned; readers degrade deliberately
 
-- **Status:** Accepted, unbuilt
+- **Status:** Accepted, built (client)
 - **Decided:** 2026-08-09
 - **Refines:** [ADR-0018](0018-records-on-the-wire.md)
 - **Depends on:** [ADR-0024](0024-unapplicable-records-are-quarantined.md)

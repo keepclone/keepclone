@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +12,7 @@ import 'package:keepclone/sync/domain/record_fetch.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_handler.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
+import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
@@ -137,6 +136,12 @@ class _FailingHandler extends RecordHandler<Map<String, Object?>> {
   RecordKind get kind => RecordKind.note;
 
   @override
+  int get supportedGeneration => 1;
+
+  @override
+  Set<String> get payloadFields => const {};
+
+  @override
   bool get keepsOnlyNewestVersion => false;
 
   @override
@@ -177,7 +182,11 @@ class _FailingHandler extends RecordHandler<Map<String, Object?>> {
 
 /// A note whose timestamps are not timestamps: the domain's own parser
 /// refuses it, which is the boundary `readPayload` turns into a hold.
-String brokenNotePayload() => jsonEncode({
+///
+/// Its envelope is intact, so the failure is the domain's and not the
+/// ladder's — the two are separate holds and a test for one must not be
+/// answered by the other.
+String brokenNotePayload() => encodeRecordPayload({
   'kind': RecordKind.note.wireName,
   'title': 'broken',
   'created_at': 7,
@@ -284,7 +293,9 @@ void main() {
     test('a kind added by a later release is held, not skipped', () async {
       server.writeFromSibling(
         otherRecord,
-        jsonEncode({'kind': 'moodboard', 'swatches': <String>[]}),
+        // A well-formed record of a kind that does not exist here, which is
+        // what a later release adding one actually writes.
+        encodeRecordPayload({'kind': 'moodboard', 'swatches': <String>[]}),
       );
 
       await engine.flush();

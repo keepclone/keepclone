@@ -1,6 +1,5 @@
-import 'dart:convert';
-
 import '../../sync/domain/record_kind.dart';
+import '../../sync/domain/record_payload.dart';
 
 /// The account's settings, as one record.
 ///
@@ -40,7 +39,7 @@ class SettingsSnapshot {
     'recovery_kit_saved': recoveryKitSaved,
   };
 
-  String encode() => jsonEncode(toJson());
+  String encode() => encodeRecordPayload(toJson());
 
   static SettingsSnapshot fromJson(Map<String, Object?> json) {
     return SettingsSnapshot(

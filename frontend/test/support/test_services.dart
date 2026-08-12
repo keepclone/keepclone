@@ -34,6 +34,13 @@ import 'test_keys.dart';
 /// would pass against a registration the app performs and the test does not
 /// (`doc/adr/0023-records-route-to-their-domain.md`). The bindings are not
 /// undone: nothing here has a lifetime, and the gateway goes with the test.
+/// The installation the services under test are running on.
+///
+/// Named because one entry of the devices record is this device's own, and
+/// only that one may carry the payload generation this build writes
+/// (`doc/adr/0026-payload-format-versioning.md` §6).
+const String thisDevice = 'device-a';
+
 class TestServices {
   factory TestServices(
     AppDatabase database,
@@ -65,6 +72,7 @@ class TestServices {
       repository: DeviceNameRepository(database),
       gateway: gateway,
       transactor: transactor,
+      deviceId: thisDevice,
     );
 
     final settingsHandler = SettingsRecordHandler(recordIds: recordIds);

@@ -151,6 +151,7 @@ class SnapshotQueue {
       // Read inside the transaction the row is written in, so the version
       // this one claims to follow is the one it actually follows.
       final parentChangeId = await _parentOf(recordId);
+      final carried = await _carriedFieldsOf(recordId);
       await _db
           .into(_db.recordSnapshots)
           .insert(
@@ -158,8 +159,15 @@ class SnapshotQueue {
               clientChangeId: _uuid.v4(),
               recordId: recordId,
               kind: dirty.kind,
+              // **The order is the precedence.** The domain's payload wins
+              // over a carried field of the same name, so a field left out
+              // of a kind's `payloadFields` is a stale carry rather than a
+              // record whose content is overwritten by an older copy of
+              // itself; the stamp wins over both, because nothing a payload
+              // carries may declare its own generation.
               contentJson: jsonEncode({
-                ...payload,
+                ...carried,
+                ...stampRecordPayload(payload),
                 if (parentChangeId != null) parentChangeIdKey: parentChangeId,
               }),
               createdAt: DateTime.now(),
@@ -191,6 +199,22 @@ class SnapshotQueue {
       _db.recordHeads,
     )..where((t) => t.recordId.equals(recordId))).getSingleOrNull();
     return head?.clientChangeId;
+  }
+
+  /// The fields a newer writer left on this record that no domain here can
+  /// read, to be written back out unchanged.
+  ///
+  /// Read here rather than assembled by the domain, for the reason the
+  /// parent is: it is sync's bookkeeping about a record, and the feature
+  /// that owns the record is precisely the thing that does not understand
+  /// these fields (`doc/adr/0026-payload-format-versioning.md` §3). Empty
+  /// for every record until a generation newer than this build writes one.
+  Future<Map<String, Object?>> _carriedFieldsOf(String recordId) async {
+    final row = await (_db.select(
+      _db.appliedRecordFormats,
+    )..where((t) => t.recordId.equals(recordId))).getSingleOrNull();
+    if (row == null) return const {};
+    return (jsonDecode(row.unknownFields) as Map).cast<String, Object?>();
   }
 
   /// Whether this record still owes a snapshot nobody has taken.

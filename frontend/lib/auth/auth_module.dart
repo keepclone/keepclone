@@ -58,6 +58,7 @@ class AuthModule implements Module {
          repository: DeviceNameRepository(database),
          gateway: recordGateway,
          transactor: transactor,
+         deviceId: authService.deviceId,
        ),
        _createApiClient = createApiClient ?? _httpApiClient {
     final handler = DevicesRecordHandler(settings: settingsService);

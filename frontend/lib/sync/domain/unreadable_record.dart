@@ -41,6 +41,25 @@ const String unknownKind = 'unknown-kind';
 /// could not read what it holds.
 const String unreadablePayload = 'unreadable-payload';
 
+/// The payload does not declare which generation wrote it, or declares it
+/// in a shape that cannot be read: a missing field, a value that is not a
+/// generation, or a triple whose bounds contradict each other
+/// (`doc/adr/0026-payload-format-versioning.md`).
+///
+/// Corrupt rather than merely new, and the severity a surface should give
+/// it says so: nothing this build could ever be upgraded into would write
+/// this, so the hold is a bug to report rather than an update to install.
+const String malformedEnvelope = 'malformed-envelope';
+
+/// The payload was written in a generation this build is not cleared to
+/// display, so it waits for the app upgrade that can
+/// (`doc/adr/0026-payload-format-versioning.md`).
+///
+/// **Distinct from every other hold on purpose.** This one has a remedy the
+/// user can act on -- update this device -- where a corrupt record has only
+/// a bug report, and ADR-0024's retry-on-upgrade is exactly what clears it.
+const String newerPayloadGeneration = 'newer-payload-generation';
+
 /// The envelope would not open: this device has no key for it yet, or it
 /// was sealed by a scheme this build does not implement.
 const String undecryptableEnvelope = 'undecryptable-envelope';

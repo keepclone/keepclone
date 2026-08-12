@@ -31,6 +31,17 @@ class SettingsRecordHandler extends RecordHandler<SettingsSnapshot> {
   @override
   RecordKind get kind => RecordKind.settings;
 
+  /// One shape so far, and its decoder reads that first generation.
+  @override
+  int get supportedGeneration => 1;
+
+  @override
+  Set<String> get payloadFields => const {
+    'labels_record_id',
+    'devices_record_id',
+    'recovery_kit_saved',
+  };
+
   @override
   bool get keepsOnlyNewestVersion => true;
 

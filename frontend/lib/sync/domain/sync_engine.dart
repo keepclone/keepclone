@@ -226,6 +226,30 @@ class SyncEngine {
       seq: remote.seq,
       clientChangeId: remote.clientChangeId,
     );
+    await _rememberFormat(remote.recordId, payload);
+  }
+
+  /// Remembers what this version declared about its format, and what of it
+  /// this build could not represent
+  /// (`doc/adr/0026-payload-format-versioning.md`).
+  ///
+  /// Two facts with one lifetime, which is why they are one row: the bar a
+  /// writer set on editing the record, and the fields it added that no
+  /// domain here understands. Both belong to the newest version applied and
+  /// both are replaced wholesale by the next one.
+  ///
+  /// Written for a version the domain *held* as well as for one it applied.
+  /// A note taken from under a live editor is still the newest thing the
+  /// account has, and the fields this build cannot read would otherwise be
+  /// lost in exactly the window the hold exists to survive
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  Future<void> _rememberFormat(String recordId, RecordPayload payload) {
+    return _syncRepository.trackAppliedFormat(
+      recordId,
+      minWrite: payload.format.minWrite,
+      supportedGeneration: _gateway.supportedGeneration(payload.kind),
+      unknownFields: _gateway.unknownFieldsIn(payload),
+    );
   }
 
   /// Keeps a version this device could not apply, exactly as it arrived.
@@ -460,34 +484,61 @@ class SyncEngine {
         .toList(growable: false);
   }
 
-  /// The records holding a version this device has not applied, from either
-  /// of the two holds there are.
+  /// The records whose queued rows may not go out yet, from all three
+  /// reasons there are.
   ///
-  /// Their rows stay queued. A snapshot assembled without a version this
-  /// device *has* is a whole record built from tables that provably exclude
-  /// it, so pushing it would overwrite content this device knows about
+  /// Two of them are holds: a version quarantined because it could not be
+  /// read, and one a domain took because an editor is open. Their rows stay
+  /// queued because a snapshot assembled without a version this device *has*
+  /// is a whole record built from tables that provably exclude it, so
+  /// pushing it would overwrite content this device knows about
   /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §2). The rows
   /// go out, or leave with a conflict copy, once the hold clears.
   ///
-  /// **Which hold it was makes no difference here, and only here.** A
-  /// version quarantined because it could not be read and one held because
-  /// an editor is open have opposite release rules
-  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`) and the same
-  /// consequence on the way out.
+  /// The third is the ladder's read-only rung: the record's writer declared
+  /// a `minWrite` above what this build's decoders support, so this device
+  /// may show the record and not push one it assembled
+  /// (`doc/adr/0026-payload-format-versioning.md`). That one clears on an
+  /// app upgrade rather than on anything arriving, which is why it is a
+  /// comparison against a stored number and not a hold.
+  ///
+  /// **Which reason it was makes no difference here, and only here.** All
+  /// three have opposite release rules and the same consequence on the way
+  /// out.
   Future<Set<String>> _frozenRecords(List<QueuedSnapshot> queued) async {
     final held = await _quarantine.heldRecordIds();
+    final minWrite = await _syncRepository.minWriteOf(
+      queued.map((snapshot) => snapshot.recordId),
+    );
     final frozen = <String>{};
     for (final snapshot in queued) {
       if (frozen.contains(snapshot.recordId)) continue;
       if (held.contains(snapshot.recordId) ||
+          _needsANewerWriter(snapshot, minWrite[snapshot.recordId]) ||
           await _gateway.isFrozen(snapshot.kind, snapshot.recordId)) {
         frozen.add(snapshot.recordId);
       }
     }
     if (frozen.isNotEmpty) {
-      _logger.info('${frozen.length} record(s) held back by an inbound hold');
+      _logger.info('${frozen.length} record(s) held back from the push');
     }
     return frozen;
+  }
+
+  /// Whether this record's newest version asked for a writer newer than the
+  /// build that would push this row.
+  ///
+  /// A record nothing declared a bar on is writable, which is every record
+  /// until a newer generation writes one.
+  bool _needsANewerWriter(QueuedSnapshot snapshot, int? minWrite) {
+    if (minWrite == null) return false;
+    final supported = _gateway.supportedGeneration(snapshot.kind);
+    if (minWrite <= supported) return false;
+    _logger.info(
+      'record ${snapshot.recordId} needs generation $minWrite to be edited; '
+      'this build writes $supported',
+    );
+    return true;
   }
 
   /// The records among [queued] whose local branch is based on a version the

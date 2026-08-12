@@ -292,13 +292,14 @@ above, so there is nothing of the user's in that history to lose.
 | `settings` | one row; today, where the labels record lives |
 | `record_snapshots` | the outgoing sync queue, for records of every kind |
 | `record_heads` | where each record currently is on the server |
+| `applied_record_formats` | what an applied version declared, where it declared anything |
 | `scheduled_snapshots` | records whose next snapshot has not been taken yet |
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `quarantined_records` | versions this device pulled and could not apply |
 | `key_value` | device id, and the persisted pull cursor |
 
 The first six are the **domain tables**: the account's own content, written
-through the feature services and read by the UI. The six below them
+through the feature services and read by the UI. The seven below them
 are sync's bookkeeping.
 
 `held_note_versions` sits with the domain tables rather than with sync's,
@@ -341,6 +342,17 @@ It looks like `pending_snapshot_purges` and is not: that one has a row per
 one has a row per record and nothing is ever owed on it. Folding them
 together would mean a `kind` column, a filter in the purge query, and a
 pruning rule to stop note heads accumulating forever.
+
+`applied_record_formats` is the other row-per-record table, and it is sparse
+where `record_heads` is not: it exists only for records whose newest applied
+version said something this build could not fully act on — a `min_write`
+above what its decoders support, or fields the owning domain did not
+understand ([ADR-0026](../../doc/adr/0026-payload-format-versioning.md)). A
+version that says neither deletes the row rather than writing an empty one,
+so "there is a row" stays a fact. `min_write` is kept as the number the
+writer declared rather than as a frozen flag, which is what lets an app
+upgrade lift the freeze by comparison instead of by the record arriving
+again.
 
 `pending_snapshot_purges` is the memory that makes purge-on-push possible.
 Labels and settings keep only their newest version, so the client needs the
@@ -505,6 +517,33 @@ for a kind that merges. Every retry is one `SyncTransport.reopen` and no
 network, which is what makes retrying on every flush the cheap answer to
 "which event changed the answer".
 
+**Every payload declares which generation wrote it, and the reader acts on
+that rather than on hope**
+([ADR-0026](../../doc/adr/0026-payload-format-versioning.md)).
+`PayloadFormat` reads `format`, `min_read` and `min_write` out of the
+envelope — required on every payload, so a missing one is `malformed-envelope`
+and is held — and `rungFor` compares them against the generation the *kind's*
+decoders were written for, which each `RecordHandler` declares. `RecordGateway`
+resolves the rung before the domain is asked anything, because the rung is
+what says whether asking is safe. Three of the four apply; the fourth throws
+`newer-payload-generation`, which is an ordinary `UnreadableRecord` and so
+lands in the same ledger, retried on every flush and released by the upgrade
+that raises the number it was compared against.
+
+**What the two degraded rungs cost is paid on the way out, not on the way
+in.** `SyncEngine` writes what each applied version declared into
+`applied_record_formats` — a sparse table, a row only where there is
+something to remember. It keeps two things with one lifetime: the `min_write`
+the writer set, which `_frozenRecords` compares against this build to hold a
+read-only record's queued rows back, and the payload fields the owning domain
+did not understand, which `SnapshotQueue` merges back into the next payload it
+assembles for that record. That merge is where the round-trip rule actually
+happens, and its order is the precedence: carried fields first, the domain's
+payload over them, the stamp over both. Which fields are "not understood" is
+answered against each handler's `payloadFields` rather than by diffing what
+this build would assemble — a note out of the trash carries no `trashed_at`,
+and a diff would put it back.
+
 **A hold is retried forever, and nothing is dropped.** A payload from a
 record type this build has never heard of is indistinguishable from one a
 release next month will understand, so there is no rule that could safely
@@ -539,12 +578,14 @@ re-assemble instead — their apply already merged the account's entries in,
 so a fresh payload *is* the resolution — and settings pushes as it stands.
 
 **A record with a held version is frozen outbound too**, and that check sits
-beside the fork one: `SyncEngine._frozenRecords` asks the ledger and the
-domains, and neither answer says which hold it was, because on the way out it
-makes no difference. A queued snapshot was assembled from domain tables that
-provably exclude the held version, so pushing it overwrites content this
-device knows about and chose to wait on
-([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md) §2).
+beside the fork one: `SyncEngine._frozenRecords` asks the ledger, the domains
+and the format table, and no answer says which reason it was, because on the
+way out it makes no difference. A queued snapshot was assembled from domain
+tables that provably exclude the held version, so pushing it overwrites
+content this device knows about and chose to wait on
+([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md) §2) —
+and for a read-only record it overwrites content it was never able to hold in
+those tables at all.
 
 Both checks sit in `_pushQueued` rather than behind a seam of their own,
 because the seam is the outbox gate

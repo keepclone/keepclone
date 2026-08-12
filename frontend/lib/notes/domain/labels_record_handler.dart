@@ -23,6 +23,16 @@ class LabelsRecordHandler extends RecordHandler<LabelsSnapshot> {
   @override
   RecordKind get kind => RecordKind.labels;
 
+  /// One shape so far, and its decoder reads that first generation.
+  @override
+  int get supportedGeneration => 1;
+
+  /// The whole set is one field. What an entry holds is inside `entries`,
+  /// where a newer writer's addition rides along untouched rather than
+  /// needing a name here.
+  @override
+  Set<String> get payloadFields => const {'entries'};
+
   @override
   bool get keepsOnlyNewestVersion => true;
 

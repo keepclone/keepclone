@@ -65,9 +65,9 @@ rather than a defence against a hostile client;
 [`doc/security.md`](security.md) says why.
 
 Inside the ciphertext, every payload carries a small envelope beside its
-content: `kind` (which domain owns it), `format` with `minRead`/`minWrite`
+content: `kind` (which domain owns it), `format` with `min_read`/`min_write`
 (which payload generation wrote it and how an older reader may treat it,
-[ADR-0026](adr/0026-payload-format-versioning.md)), and `parentChangeId`
+[ADR-0026](adr/0026-payload-format-versioning.md)), and `parent_change_id`
 (the version this edit was based on,
 [ADR-0027](adr/0027-fork-detection-and-resolution.md)). **The format
 generation is one project-wide integer, currently 1**; it bumps only on a
@@ -76,6 +76,18 @@ instead, and the bump is recorded here and in ADR-0026. The server sees
 none of these fields, deliberately. The client–server contract is versioned
 separately: a `Keepclone-Api-Version` header on every request, with the floor
 on `/server/info` ([ADR-0029](adr/0029-api-version-negotiation.md)).
+
+The three format fields are **required on every payload**, from the first
+release, so that "absent" never has to be given a meaning: a payload without
+them is malformed and is held rather than guessed at. A reader compares them
+against the generation its decoders for *that kind* were written for and
+lands on one of four rungs — apply natively, apply and carry the writer's
+unknown fields through the next edit, apply read-only with the record's
+outbox frozen, or hold and wait for the app upgrade. What each rung costs and
+why is [ADR-0026](adr/0026-payload-format-versioning.md); how the client does
+it is in [`frontend/doc/architecture.md`](../frontend/doc/architecture.md).
+Each device also writes the generation it supports into its own entry of the
+devices record, so siblings can warn before the first hold rather than after.
 
 The client is not so abstract: it keeps real `notes`, `documents`, `labels`,
 `note_labels` and `settings` tables, with a note's labels as an ordinary
@@ -433,9 +445,12 @@ it closes quietly.
   the user is told it exists. Comparing the two sides, merging by hand, or
   collapsing back to one note is F013 — as is recovering the overwritten
   side of an *inbound* fork, which is reported today and nothing more.
-- **Payload format versioning.** The envelope fields and the reader ladder
-  of [ADR-0026](adr/0026-payload-format-versioning.md), and the API version
-  handshake of [ADR-0029](adr/0029-api-version-negotiation.md).
+- **The API version handshake** of
+  [ADR-0029](adr/0029-api-version-negotiation.md). The payload envelope and
+  the reader ladder beside it in
+  [ADR-0026](adr/0026-payload-format-versioning.md) are built; what is not
+  is the surface that says "this record needs a newer app", which belongs to
+  the sync-status work (F001).
 - **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
   client must do when it re-logs-in holding stale edits; that half is not
   built.

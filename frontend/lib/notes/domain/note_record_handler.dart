@@ -20,6 +20,25 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   @override
   RecordKind get kind => RecordKind.note;
 
+  /// A note's payload has had one shape, so its decoder reads the first
+  /// generation and nothing later has been minted to read.
+  @override
+  int get supportedGeneration => 1;
+
+  @override
+  Set<String> get payloadFields => const {
+    'title',
+    'pinned',
+    'archived',
+    'label_ids',
+    'created_at',
+    'updated_at',
+    'rank',
+    'trashed_at',
+    'forked_from',
+    'document',
+  };
+
   /// Every version of a note is retained: history is a feature notes have
   /// and the other three records do not
   /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).

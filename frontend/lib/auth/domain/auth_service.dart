@@ -58,6 +58,13 @@ class AuthService {
   final AccountApiClient Function(Uri serverUrl, String token)
   _accountApiClientFactory;
 
+  /// This installation's id, which names the device rather than the account
+  /// and therefore survives signing out (`AppDatabase.clearAccountData`).
+  ///
+  /// Readable because two features need it and only one may mint it: this
+  /// service sends it when enrolling, and device names are keyed on it.
+  String get deviceId => _deviceId;
+
   final ValueNotifier<Session?> _session = ValueNotifier<Session?>(null);
 
   Keyring? _keyring;

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import '../../sync/domain/record_kind.dart';
 import '../../sync/domain/record_payload.dart';
 
@@ -9,11 +7,31 @@ class DeviceNameEntry {
     required this.deviceId,
     required this.name,
     required this.updatedAt,
+    this.payloadGeneration,
   });
 
   final String deviceId;
   final String name;
   final DateTime updatedAt;
+
+  /// The payload generation that device writes, or null when its entry was
+  /// written by a build that predates the field
+  /// (`doc/adr/0026-payload-format-versioning.md` §6).
+  ///
+  /// **A warning channel, not an enforcement one.** Siblings read it to say
+  /// "another device writes generation N; update this one" before the first
+  /// record has to be held. It is best-effort by construction: this device
+  /// re-assembles the record from what it stored, so a generation it never
+  /// stored is one it cannot report.
+  final int? payloadGeneration;
+
+  /// The same entry, announcing [generation] as what its device writes.
+  DeviceNameEntry announcing(int generation) => DeviceNameEntry(
+    deviceId: deviceId,
+    name: name,
+    updatedAt: updatedAt,
+    payloadGeneration: generation,
+  );
 }
 
 /// Every device name the account knows, as one record.
@@ -39,11 +57,13 @@ class DevicesSnapshot {
         entry.deviceId: {
           'name': entry.name,
           'updated_at': entry.updatedAt.toUtc().toIso8601String(),
+          if (entry.payloadGeneration != null)
+            'payload_generation': entry.payloadGeneration,
         },
     },
   };
 
-  String encode() => jsonEncode(toJson());
+  String encode() => encodeRecordPayload(toJson());
 
   static DevicesSnapshot fromJson(Map<String, Object?> json) {
     final raw = json['entries'];
@@ -61,6 +81,7 @@ class DevicesSnapshot {
         deviceId: '$deviceId',
         name: _requireString(fields['name'], 'name'),
         updatedAt: parseRecordTime(fields['updated_at']),
+        payloadGeneration: _optionalGeneration(fields['payload_generation']),
       );
     }
     return DevicesSnapshot(entries);
@@ -88,6 +109,21 @@ class DevicesSnapshot {
 String _requireString(Object? value, String field) {
   if (value is! String) {
     throw FormatException('devices entry needs a string "$field", got $value');
+  }
+  return value;
+}
+
+/// A generation an entry may legitimately not carry.
+///
+/// Absent means the writing build predated the field, which is a fact about
+/// that device rather than a broken record. Present and not a generation is
+/// a broken record, and says so.
+int? _optionalGeneration(Object? value) {
+  if (value == null) return null;
+  if (value is! int || value < 1) {
+    throw const FormatException(
+      'devices entry generation must be a generation',
+    );
   }
   return value;
 }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'payload_format.dart';
 import 'record_kind.dart';
 import 'unreadable_record.dart';
 
@@ -11,9 +12,19 @@ import 'unreadable_record.dart';
 /// per-kind decoding keeps the dispatch in one place and stops each record
 /// type re-parsing the same JSON.
 class RecordPayload {
-  const RecordPayload({required this.kind, required this.json});
+  const RecordPayload({
+    required this.kind,
+    required this.format,
+    required this.json,
+  });
 
   final RecordKind kind;
+
+  /// What the writer declared about the generation it wrote in, and which
+  /// older readers it is safe for
+  /// (`doc/adr/0026-payload-format-versioning.md`).
+  final PayloadFormat format;
+
   final Map<String, Object?> json;
 
   /// The version this payload's edit started from, or null for a record's
@@ -22,10 +33,18 @@ class RecordPayload {
 
   /// Reads the envelope's contents far enough to route them.
   ///
-  /// Throws [UnreadableRecord] when the payload is not a record object or
-  /// names a kind this build does not know, so the caller holds one record
-  /// rather than applying it as the wrong thing
-  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+  /// Throws [UnreadableRecord] when the payload is not a record object,
+  /// names a kind this build does not know, or does not declare its format,
+  /// so the caller holds one record rather than applying it as the wrong
+  /// thing or guessing which generation wrote it
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`,
+  /// `doc/adr/0026-payload-format-versioning.md`).
+  ///
+  /// **The kind is read before the format, and the order is deliberate.**
+  /// Both failures hold the record, so the tie-breaker is what a held
+  /// version can be reported as: the ledger re-decodes a held payload to
+  /// name its kind, and reading the format first would leave every
+  /// malformed-envelope hold unable to say which record type it was.
   ///
   /// What went wrong is reported as a constant and never as the offending
   /// value: this is the outermost read of a payload that is somebody's
@@ -40,12 +59,32 @@ class RecordPayload {
     if (decoded is! Map<String, Object?>) {
       throw const UnreadableRecord(malformedPayload);
     }
+    final kind = RecordKind.fromWire(decoded['kind']);
     return RecordPayload(
-      kind: RecordKind.fromWire(decoded['kind']),
+      kind: kind,
+      format: PayloadFormat.fromJson(decoded),
       json: decoded,
     );
   }
 }
+
+/// [content] with this build's format stamp on it, ready to cross the wire.
+///
+/// **The one place a payload is stamped.** Every record leaving this device
+/// carries the triple, from the first release, so that a reader never has to
+/// treat an absent field as a generation of its own
+/// (`doc/adr/0026-payload-format-versioning.md`). The stamp is written last
+/// and therefore wins: a payload cannot carry a format of its own into an
+/// assembly, whether it came from a domain or was round-tripped from a
+/// newer writer.
+Map<String, Object?> stampRecordPayload(Map<String, Object?> content) => {
+  ...content,
+  ...PayloadFormat.current.toJson(),
+};
+
+/// [content] stamped and encoded, as one whole record payload.
+String encodeRecordPayload(Map<String, Object?> content) =>
+    jsonEncode(stampRecordPayload(content));
 
 /// Where a payload names the version its edit started from.
 ///

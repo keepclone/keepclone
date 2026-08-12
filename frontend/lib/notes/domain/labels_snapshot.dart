@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import '../../sync/domain/record_kind.dart';
 import '../../sync/domain/record_payload.dart';
 import 'label_entry.dart';
@@ -29,7 +27,7 @@ class LabelsSnapshot {
     },
   };
 
-  String encode() => jsonEncode(toJson());
+  String encode() => encodeRecordPayload(toJson());
 
   static LabelsSnapshot fromJson(Map<String, Object?> json) {
     final raw = json['entries'];
