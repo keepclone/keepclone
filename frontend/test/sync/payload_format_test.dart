@@ -275,7 +275,7 @@ void main() {
       final note = await services.notes.createNote();
       await services.notes.updateTitle(note.id, 'typed here');
       await services.labels.create('work');
-      await services.devices.rename(deviceId: thisDevice, name: 'Pixel 8');
+      await services.devices.rename(deviceId: 'device-a', name: 'Pixel 8');
       await services.settings.markRecoveryKitSaved();
       await queue.flushAll();
 

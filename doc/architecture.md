@@ -86,8 +86,9 @@ unknown fields through the next edit, apply read-only with the record's
 outbox frozen, or hold and wait for the app upgrade. What each rung costs and
 why is [ADR-0026](adr/0026-payload-format-versioning.md); how the client does
 it is in [`frontend/doc/architecture.md`](../frontend/doc/architecture.md).
-Each device also writes the generation it supports into its own entry of the
-devices record, so siblings can warn before the first hold rather than after.
+**The hold is the only warning** — devices do not announce their generations
+to each other, for the reason recorded in that ADR's revisions — so a held
+record names itself and its remedy, and the sync-status surface presents it.
 
 The client is not so abstract: it keeps real `notes`, `documents`, `labels`,
 `note_labels` and `settings` tables, with a note's labels as an ordinary

@@ -1,6 +1,6 @@
 # ADR-0026: Payload formats are versioned; readers degrade deliberately
 
-- **Status:** Accepted, built (client)
+- **Status:** Accepted, revised, built (client)
 - **Decided:** 2026-08-09
 - **Refines:** [ADR-0018](0018-records-on-the-wire.md)
 - **Depends on:** [ADR-0024](0024-unapplicable-records-are-quarantined.md)
@@ -87,13 +87,13 @@ decoders and upcasters, registered through the routing seam
 ([ADR-0023](0023-records-route-to-their-domain.md)); the generic ladder
 comparison lives once, in sync.
 
-**6. Devices warn each other before the wall.** Each device writes its
-supported generation into its own entry of the devices record it already
-syncs. Siblings surface "another device writes generation N; update this
-one" before the first hold is hit. Best-effort by construction: an old
-writer re-assembling the devices record drops fields it does not know until
-it upgrades — acceptable for a warning channel, and the reason this is not
-an enforcement mechanism.
+**6. ~~Devices warn each other before the wall.~~** *Withdrawn 2026-08-12,
+before it shipped; see Revisions.* Each device was to write its supported
+generation into its own entry of the devices record it already syncs, so
+siblings could surface "another device writes generation N; update this one"
+before the first hold was hit. **The hold is the warning instead**: it names
+the record, reports `newer-payload-generation` rather than a decode failure,
+and carries a remedy the user can act on.
 
 **7. The server sees none of it.** The fields live inside the ciphertext. A
 plaintext format marker would hand the server a per-record fingerprint of
@@ -132,4 +132,33 @@ misreads across versions — name what replaces it first.
 
 ## Revisions
 
-None yet.
+- **2026-08-12** — §6's warning channel is withdrawn. It was built with the
+  rest of this decision and removed before shipping, because the premise it
+  rested on is false.
+
+  A device's entry in the devices record exists only once that device has
+  been **named**, and nothing names one: not enrolment, not first launch.
+  An unnamed device is therefore the default state, not an edge case, so on
+  most accounts no device would announce anything and the warning would
+  never fire.
+
+  Making it fire means naming the device at enrolment, and that costs more
+  than the warning is worth. Naming marks the devices record dirty, which
+  mints its id, which marks the **settings** record dirty in the same
+  transaction. Every account would then push settings at `seq` 1 or 2,
+  deterministically — turning [`doc/security.md`](../security.md)'s
+  settings-identification residual, today reachable only by observing which
+  record every client fetches first, into a fact readable from a cold
+  database dump, retroactively, across every account at once. That trades a
+  documented privacy property of the whole design for advance notice of
+  something §2's hold already reports.
+
+  Keeping the field only for accounts that do name devices was rejected as
+  well: a warning that fires depending on whether the user happened to
+  rename something is worse than none, and it would leave a wire field and
+  a schema column whose governing decision had been removed.
+
+  Nothing else in this ADR depends on §6. §1–§5 and §7 are unchanged, and
+  the ladder keeps every guarantee it had. What is lost is only that the
+  notice arrives *at* the first held record rather than before it — which
+  is the sync-status surface's to present (`F001`).

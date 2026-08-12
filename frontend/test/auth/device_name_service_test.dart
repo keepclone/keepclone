@@ -8,7 +8,6 @@ import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/auth/domain/devices_snapshot.dart';
-import 'package:keepclone/sync/domain/payload_format.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import '../support/test_services.dart';
 
@@ -149,90 +148,5 @@ void main() {
     final encoded = jsonDecode((await names.snapshot()).encode()) as Map;
 
     check(encoded['kind']).equals(RecordKind.devices.wireName);
-  });
-
-  group('a device announces the payload generation it writes', () {
-    test('on its own entry, without being renamed to do it', () async {
-      // Stamped at assembly rather than stored, so an upgraded build says so
-      // in the next record it pushes for any reason
-      // (`doc/adr/0026-payload-format-versioning.md` §6).
-      await names.rename(deviceId: thisDevice, name: 'Pixel 8');
-
-      final assembled = await names.snapshot();
-
-      check(assembled.entries[thisDevice])
-          .isNotNull()
-          .has((entry) => entry.payloadGeneration, 'payloadGeneration')
-          .equals(payloadGeneration);
-    });
-
-    test('and never on somebody else\'s', () async {
-      // Renaming a sibling from this device's screen must not make this
-      // device's generation a claim about that sibling's build.
-      await names.rename(deviceId: 'device-b', name: 'Laptop');
-
-      final assembled = await names.snapshot();
-
-      check(assembled.entries['device-b'])
-          .isNotNull()
-          .has((entry) => entry.payloadGeneration, 'payloadGeneration')
-          .isNull();
-    });
-
-    test('a sibling\'s survives being re-assembled here', () async {
-      // The warning channel only works if what arrives is still there after
-      // this device rewrites the record, which is why the generation is a
-      // column rather than something derived at assembly.
-      await names.applyRemote(
-        DevicesSnapshot({
-          'device-b': DeviceNameEntry(
-            deviceId: 'device-b',
-            name: 'Laptop',
-            updatedAt: DateTime.now(),
-            payloadGeneration: 7,
-          ),
-        }),
-      );
-
-      await names.rename(deviceId: thisDevice, name: 'Pixel 8');
-      final assembled = await names.snapshot();
-
-      check(assembled.entries['device-b'])
-          .isNotNull()
-          .has((entry) => entry.payloadGeneration, 'payloadGeneration')
-          .equals(7);
-    });
-
-    test('and survives the wire in both directions', () async {
-      await names.rename(deviceId: thisDevice, name: 'Pixel 8');
-
-      final decoded = DevicesSnapshot.fromJson(
-        (jsonDecode((await names.snapshot()).encode()) as Map)
-            .cast<String, Object?>(),
-      );
-
-      check(decoded.entries[thisDevice])
-          .isNotNull()
-          .has((entry) => entry.payloadGeneration, 'payloadGeneration')
-          .equals(payloadGeneration);
-    });
-
-    test('an entry from a build that predates the field carries none', () {
-      // Absence is a fact about that device, not a broken record: the field
-      // is additive and older writers never had it.
-      final decoded = DevicesSnapshot.fromJson({
-        'entries': {
-          'device-b': {
-            'name': 'Laptop',
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          },
-        },
-      });
-
-      check(decoded.entries['device-b'])
-          .isNotNull()
-          .has((entry) => entry.payloadGeneration, 'payloadGeneration')
-          .isNull();
-    });
   });
 }

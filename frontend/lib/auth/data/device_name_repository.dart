@@ -1,5 +1,3 @@
-import 'package:drift/drift.dart' show Value;
-
 import '../../database/app_database.dart';
 import '../domain/devices_snapshot.dart';
 
@@ -38,7 +36,6 @@ class DeviceNameRepository {
           deviceId: row.deviceId,
           name: row.name,
           updatedAt: row.updatedAt,
-          payloadGeneration: row.payloadGeneration,
         ),
     });
   }
@@ -50,7 +47,6 @@ class DeviceNameRepository {
           deviceId: entry.deviceId,
           name: entry.name,
           updatedAt: entry.updatedAt,
-          payloadGeneration: Value(entry.payloadGeneration),
         ),
       );
 

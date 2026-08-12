@@ -226,11 +226,7 @@ void main() {
     final entries = (json['entries']! as Map).cast<String, Object?>();
     check(entries.keys).deepEquals(['device-a']);
     final entry = (entries['device-a']! as Map).cast<String, Object?>();
-    // The generation this build writes rides along on this device's own
-    // entry, which is how a sibling learns it needs an update before the
-    // first record has to be held
-    // (`doc/adr/0026-payload-format-versioning.md` §6).
-    check(entry.keys).deepEquals(['name', 'updated_at', 'payload_generation']);
+    check(entry.keys).deepEquals(['name', 'updated_at']);
     check(entry['name']).equals('Pixel 8');
   });
 
