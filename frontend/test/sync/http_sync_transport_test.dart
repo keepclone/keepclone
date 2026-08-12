@@ -10,6 +10,7 @@ import 'package:keepclone/sync/domain/http_sync_transport.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/sync_codec.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
+import 'package:keepclone/sync/domain/unreadable_record.dart';
 
 /// Captures what the transport put on the wire, and replies with [responses]
 /// keyed by path.
@@ -191,7 +192,10 @@ void main() {
       check(result.snapshots).single
         ..has((s) => s.seq, 'seq').equals(4)
         ..has((s) => s.recordId, 'recordId').equals('note-9')
-        ..has((s) => s.contentJson, 'contentJson').equals('{"title":"remote"}');
+        ..has(
+          (s) => (s.content! as ReadableContent).payloadJson,
+          'payloadJson',
+        ).equals('{"title":"remote"}');
       check(result.nextCursor.value).equals('42');
       check(
         (server.bodyOf('/sync/pull')['cursor']! as Map)['value'],
@@ -219,11 +223,11 @@ void main() {
 
       check(result.snapshots).single
         ..has((s) => s.deleted, 'deleted').isTrue()
-        ..has((s) => s.contentJson, 'contentJson').isNull();
+        ..has((s) => s.content, 'content').isNull();
     });
 
     test(
-      'skips a payload it cannot read rather than failing the sync',
+      'hands on a payload it cannot read rather than dropping it',
       () async {
         final server = _FakeServer({
           '/sync/pull': {
@@ -253,11 +257,35 @@ void main() {
 
         final result = await _transportFor(server).pull(const SyncCursor());
 
-        check(
-          result.snapshots,
-        ).single.has((s) => s.recordId, 'recordId').equals('readable-note');
+        // Both cross the boundary. Dropping the one that would not open is
+        // what lost it for good: the cursor moves past it either way
+        // (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+        check(result.snapshots).length.equals(2);
+        final held = result.snapshots.first;
+        check(held.recordId).equals('encrypted-note');
+        check(held.content).isA<UnreadableContent>()
+          ..has((c) => c.errorType, 'errorType').equals(undecryptableEnvelope)
+          // The envelope survives, because opening it is what a later pass
+          // with a keyring has to be able to try again.
+          ..has((c) => c.envelope, 'envelope').contains('ciphertext');
+        check(result.snapshots.last.content).isA<ReadableContent>();
       },
     );
+
+    test('reopens an envelope it kept, once it can be opened', () async {
+      // No request is made: the payload is one this device already holds,
+      // and the only question is whether the codec can open it now.
+      final server = _FakeServer({});
+      final envelope = jsonEncode(_envelope('plain'));
+
+      final content = await _transportFor(
+        server,
+      ).reopen(envelope, recordId: 'note-1');
+
+      check(content).isA<ReadableContent>()
+        ..has((c) => c.payloadJson, 'payloadJson').equals('plain')
+        ..has((c) => c.envelope, 'envelope').equals(envelope);
+    });
 
     test('sends a null cursor on a first pull', () async {
       final server = _FakeServer({

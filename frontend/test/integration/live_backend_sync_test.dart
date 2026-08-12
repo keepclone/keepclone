@@ -32,6 +32,8 @@ import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/core/app_version.dart';
+import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/auth/data/database_local_account_data.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
@@ -158,10 +160,12 @@ class _Device {
     );
     _engine = SyncEngine(
       syncRepository: sync,
+      quarantine: QuarantineRepository(database),
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
       transactor: services.transactor,
       transport: _transport!,
+      appVersion: appVersion,
     );
   }
 

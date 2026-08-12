@@ -14,6 +14,7 @@ import 'database/app_database.dart';
 import 'notes/notes_module.dart';
 import 'settings/settings_module.dart';
 import 'sync/data/snapshot_queue.dart';
+import 'sync/data/quarantine_repository.dart';
 import 'sync/data/sync_repository.dart';
 import 'sync/domain/record_gateway.dart';
 import 'sync/domain/record_ids.dart';
@@ -129,6 +130,7 @@ class _AppState extends State<App> {
       keyring: () => widget.authService.keyring,
       cryptoSuite: widget.cryptoSuite,
       syncRepository: SyncRepository(widget.database),
+      quarantine: QuarantineRepository(widget.database),
       recordGateway: recordGateway,
       beforeFirstPull: AccountBootstrap(recordGateway),
       transactor: transactor,

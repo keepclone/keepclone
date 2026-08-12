@@ -7,15 +7,18 @@ import 'package:provider/single_child_widget.dart';
 
 import '../auth/data/session_store.dart';
 import '../auth/domain/keyring.dart';
+import '../core/app_version.dart';
 import '../core/crypto/crypto_suite.dart';
 import '../core/module.dart';
 import '../core/network/api_client.dart';
 import '../core/transactor.dart';
+import 'data/quarantine_repository.dart';
 import 'data/snapshot_queue.dart';
 import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
 import 'domain/before_first_pull.dart';
 import 'domain/http_sync_transport.dart';
+import 'domain/quarantined_record.dart';
 import 'domain/record_gateway.dart';
 import 'domain/sync_activation.dart';
 import 'domain/sync_codec.dart';
@@ -43,6 +46,7 @@ class SyncModule implements Module {
     required Keyring? Function() keyring,
     required CryptoSuite cryptoSuite,
     required SyncRepository syncRepository,
+    required QuarantineRepository quarantine,
     required RecordGateway recordGateway,
     required BeforeFirstPull beforeFirstPull,
     required Transactor transactor,
@@ -55,6 +59,7 @@ class SyncModule implements Module {
        _keyring = keyring,
        _cryptoSuite = cryptoSuite,
        _syncRepository = syncRepository,
+       _quarantine = quarantine,
        _recordGateway = recordGateway,
        _beforeFirstPull = beforeFirstPull,
        _transactor = transactor,
@@ -77,6 +82,7 @@ class SyncModule implements Module {
   final Keyring? Function() _keyring;
   final CryptoSuite _cryptoSuite;
   final SyncRepository _syncRepository;
+  final QuarantineRepository _quarantine;
   final RecordGateway _recordGateway;
   final BeforeFirstPull _beforeFirstPull;
   final Transactor _transactor;
@@ -129,6 +135,23 @@ class SyncModule implements Module {
   /// answers with no session too — what is queued does not depend on there
   /// being one.
   Future<int> pendingChangeCount() => _syncRepository.pendingChangeCount();
+
+  /// How many versions this device pulled and could not apply.
+  ///
+  /// Readable rather than displayed: a quarantine nobody can see is a skip
+  /// with extra steps
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §8), and what
+  /// to say about a non-zero depth is `F001`'s to decide.
+  Future<int> quarantineDepth() => _quarantine.depth();
+
+  /// What is held, in a shape with no payload in it.
+  ///
+  /// Meant to be shown and copied into a bug report: this is a self-hosted
+  /// app whose users report their own. Each entry names the record, the
+  /// version, the kind, why it failed and the build it failed in — and
+  /// nothing else, deliberately.
+  Future<List<QuarantineDetail>> quarantinedRecords() =>
+      _quarantine.details();
 
   /// Asks for a flush now, joining one already in flight rather than
   /// starting a second.
@@ -241,9 +264,11 @@ class SyncModule implements Module {
     return SyncActive(
       engine: SyncEngine(
         syncRepository: _syncRepository,
+        quarantine: _quarantine,
         recordGateway: _recordGateway,
         beforeFirstPull: _beforeFirstPull,
         transactor: _transactor,
+        appVersion: appVersion,
         transport: HttpSyncTransport(
           apiClient: SyncApiClient(apiClient),
           codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),

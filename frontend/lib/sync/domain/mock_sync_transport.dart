@@ -53,6 +53,13 @@ class MockSyncTransport implements SyncTransport {
     );
   }
 
+  /// Nothing here seals anything, so an envelope is its own payload.
+  @override
+  Future<RemoteContent> reopen(
+    String envelope, {
+    required String recordId,
+  }) async => ReadableContent(envelope: envelope, payloadJson: envelope);
+
   @override
   Future<List<RemoteSnapshot>> fetchRecords(List<String> recordIds) async {
     // Nothing was ever stored here, so no id resolves to a record. That is

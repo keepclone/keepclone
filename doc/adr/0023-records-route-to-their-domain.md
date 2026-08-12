@@ -64,9 +64,13 @@ directions.
   **two** things a compiler used to give free on the `switch`: every kind
   has a handler, and every handler has a binding. A handler registered but
   never bound would otherwise fail at the first record of its kind rather
-  than on the developer's next run. A record whose kind has no handler at
-  all is not a wiring bug — it is a record from a newer build, which
-  [ADR-0024](0024-unapplicable-records-are-quarantined.md) holds.
+  than on the developer's next run. A record from a newer build, naming a
+  kind this one has never heard of, is not a wiring bug and is held by
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md) — at
+  `RecordKind.fromWire`, before the registry is ever consulted, because a
+  closed set is exactly what cannot represent it. What reaching the registry
+  with no handler *does* mean, therefore, is a gateway assembled by hand,
+  and that stays loud.
 
 ## The settings pointers stay
 

@@ -146,18 +146,16 @@ does not expose is in [`doc/security.md`](security.md).
 
 Every payload names its own kind — `note`, `labels`, `settings`, `devices` —
 and that is the only thing that says what a record is. A payload with no kind,
-or one this build does not recognise, is skipped with a warning rather than
-guessed at, so a record type added later is inert on an older client instead
-of being applied as the wrong thing.
+or one this build does not recognise, is **held** rather than guessed at, so a
+record type added later waits on an older client instead of being applied as
+the wrong thing.
 
-Skipping is what is built; it is not what was decided. Because the cursor is
-forward-only, inert means lost — the upgrade that would understand the record
-never sees it again.
-[ADR-0024](adr/0024-unapplicable-records-are-quarantined.md) replaces the skip
-with a hold, and [ADR-0023](adr/0023-records-route-to-their-domain.md) makes
-the kind select the feature that owns the record — in both directions,
-through one gateway — rather than a branch in the sync layer. Neither is
-built.
+Held, not skipped, because the cursor is forward-only: a record passed over is
+a record lost, and the upgrade that would understand it never sees it again
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)). The kind also
+selects the feature that owns the record — in both directions, through one
+gateway — rather than a branch in the sync layer
+([ADR-0023](adr/0023-records-route-to-their-domain.md)). Both are built.
 
 **Device names are a record** for the same reason everything else is: a name
 like "work laptop" is personal data, so the server never sees one. The devices
@@ -206,24 +204,40 @@ expensive rewrite, done once, because the user asked for it.
 
 ```
 SyncEngine.flush()
-  1. pull to drain      -> apply remote snapshots, persist cursor
-  2. gate the outbox    -> hold rows that must not push, with a reason
-  3. push queued        -> ack returns the seq range the push occupied
-  4. advance cursor     -> if firstSeq == cursor + 1
+  1. replay held        -> retry what earlier passes could not apply
+  2. pull to drain      -> apply remote snapshots, or hold them, persist cursor
+  3. gate the outbox    -> hold rows that must not push, with a reason
+  4. push queued        -> ack returns the seq range the push occupied
+  5. advance cursor     -> if firstSeq == cursor + 1
 ```
 
 **Pull before push.** A device that has not caught up will otherwise ship a
 stale body inside its next metadata write and revert someone else's typing.
 This ordering is load-bearing, not tidiness.
 
+**A record that cannot be applied is held, not skipped**
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)). A payload
+this device cannot open — no keyring yet, a scheme it does not implement —
+and one it can open but cannot read — a kind or a field a later release
+added — are both kept in a quarantine keyed by `seq`, with the record frozen
+in both directions until the hold clears. Every flush retries them before it
+pulls, which is what makes a keyring arriving or a version being installed
+repair the account without anyone pressing anything. A failure that is *not*
+a poison record — a full disk, a corrupt database — aborts the flush
+instead, because retrying the same record is the right behaviour for a
+broken device.
+
 **The gate** ([ADR-0028](adr/0028-outbox-gate.md)) releases a queued row or
 holds it with a typed reason: `conflict` (its parent is no longer the
 record's head, [ADR-0027](adr/0027-fork-detection-and-resolution.md)),
 `rejected-permanently` (the server said never — one poison row must not
-wedge the rest), or `frozen-by-inbound-hold`
-([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)). Two of the
-three are built and sit in the push path; they move behind the gate when the
-third joins them.
+wedge the rest), or `frozen-by-inbound-hold` — which has two sources: a
+quarantined record
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)) and a version
+waiting on a live editor
+([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)). Those two
+are built and sit in the push path; they move behind the gate when
+`rejected-permanently` joins them.
 
 **Every payload names the version its edit started from**, as
 `parent_change_id` in the envelope beside the kind, and every device
@@ -436,11 +450,12 @@ it closes quietly.
   [ADR-0020](adr/0020-key-management.md) records why re-encrypting an account
   is not built: rotation cannot un-expose ciphertext someone already holds.
 - **A biometric lock.** The keyring and the token are stored independently,
-  but a device that cannot read its keys is sent back to enrolment rather
-  than syncing on blind — decryption happens at the transport boundary, so
-  skipping what it cannot read would advance the cursor past it for good.
-  Quarantining undecryptable snapshots for a second pass comes first, and is
-  decided in [ADR-0024](adr/0024-unapplicable-records-are-quarantined.md).
+  and the prerequisite is now met: a device that cannot open a payload holds
+  it and reads it on the pass after the keys arrive
+  ([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)), so the
+  cursor no longer runs past what a locked device could have read. What is
+  left is the lock itself — the app still treats a session without a keyring
+  as not enrolled and sends the user to the gate.
 - **Encryption at rest on the device**, per [`doc/security.md`](security.md).
 - **Attachments**, per ADR-0014.
 - **Retention policy and the storage UI**, per ADR-0016.

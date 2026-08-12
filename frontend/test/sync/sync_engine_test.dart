@@ -11,6 +11,8 @@ import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
+import 'package:keepclone/core/app_version.dart';
+import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/notes/domain/labels_snapshot.dart';
@@ -22,6 +24,7 @@ import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/settings/domain/settings_snapshot.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
+import 'package:keepclone/sync/domain/unreadable_record.dart';
 import '../support/test_keys.dart';
 import '../support/test_services.dart';
 
@@ -44,6 +47,12 @@ class _FakeServer implements SyncTransport {
   /// looks like from the client: the server kept the write, the client never
   /// heard so.
   bool failNextPush = false;
+
+  /// Records whose envelopes this device cannot open — a keyring that has
+  /// not arrived, a scheme this build does not implement. Nothing here
+  /// encrypts, so being locked is simply declared, and removing an id from
+  /// this set is what "the key arrived" looks like.
+  final Set<String> locked = {};
 
   final Map<String, int> _storedSeqByClientChangeId = {};
   int _nextSeq = 0;
@@ -72,7 +81,7 @@ class _FakeServer implements SyncTransport {
         recordId: recordId,
         deleted: false,
         clientChangeId: clientChangeId,
-        contentJson: contentJson,
+        content: _contentOf(recordId, contentJson),
       ),
     );
     return clientChangeId;
@@ -117,7 +126,7 @@ class _FakeServer implements SyncTransport {
           recordId: snapshot.recordId,
           deleted: false,
           clientChangeId: snapshot.clientChangeId,
-          contentJson: snapshot.contentJson,
+          content: _contentOf(snapshot.recordId, snapshot.contentJson),
         ),
       );
     }
@@ -138,9 +147,43 @@ class _FakeServer implements SyncTransport {
   Future<PullResult> pull(SyncCursor cursor) async {
     calls.add('pull');
     final after = cursor.position;
+    final due = log.where((s) => s.seq > after);
     return PullResult(
-      snapshots: log.where((s) => s.seq > after).toList(),
+      // Re-read through the codec on the way out, so a record locked after
+      // it was stored arrives unreadable and one unlocked since arrives
+      // readable.
+      snapshots: due.map(_asDelivered).toList(),
       nextCursor: SyncCursor(value: _nextSeq.toString()),
+    );
+  }
+
+  @override
+  Future<RemoteContent> reopen(
+    String envelope, {
+    required String recordId,
+  }) async => _contentOf(recordId, envelope);
+
+  /// What the client sees when it opens this record's envelope.
+  ///
+  /// Nothing here seals anything, so the envelope is its own payload and
+  /// "cannot open it" is a property of the record rather than of the bytes.
+  RemoteContent _contentOf(String recordId, String envelope) =>
+      locked.contains(recordId)
+      ? UnreadableContent(
+          envelope: envelope,
+          errorType: undecryptableEnvelope,
+        )
+      : ReadableContent(envelope: envelope, payloadJson: envelope);
+
+  RemoteSnapshot _asDelivered(RemoteSnapshot stored) {
+    final content = stored.content;
+    if (content == null) return stored;
+    return RemoteSnapshot(
+      seq: stored.seq,
+      recordId: stored.recordId,
+      deleted: stored.deleted,
+      clientChangeId: stored.clientChangeId,
+      content: _contentOf(stored.recordId, content.envelope),
     );
   }
 
@@ -150,7 +193,7 @@ class _FakeServer implements SyncTransport {
     final newest = <String, RemoteSnapshot>{};
     for (final snapshot in log) {
       if (recordIds.contains(snapshot.recordId)) {
-        newest[snapshot.recordId] = snapshot;
+        newest[snapshot.recordId] = _asDelivered(snapshot);
       }
     }
     return newest.values.toList();
@@ -205,6 +248,7 @@ void main() {
   late SettingsService settingsService;
   late LabelService labelService;
   late SyncRepository syncRepository;
+  late QuarantineRepository quarantine;
   late _FakeServer server;
   late SyncEngine syncEngine;
   late NoteService noteService;
@@ -226,12 +270,15 @@ void main() {
     final logger = Logger.detached('test.SyncEngine')
       ..level = Level.ALL
       ..onRecord.listen(logged.add);
+    quarantine = QuarantineRepository(database);
     syncEngine = SyncEngine(
       syncRepository: syncRepository,
+      quarantine: quarantine,
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
       transport: server,
       transactor: services.transactor,
+      appVersion: appVersion,
       logger: logger,
     );
   });
@@ -336,10 +383,12 @@ void main() {
 
     final restarted = SyncEngine(
       syncRepository: syncRepository,
+      quarantine: quarantine,
       recordGateway: gateway,
       beforeFirstPull: beforeFirstPull,
       transport: server,
       transactor: transactor,
+      appVersion: appVersion,
     );
     server.calls.clear();
     await restarted.flush();
@@ -647,7 +696,8 @@ void main() {
       final newest = server.log
           .where((snapshot) => snapshot.recordId == recordId)
           .last;
-      return RecordPayload.decode(newest.contentJson!).json;
+      final content = newest.content! as ReadableContent;
+      return RecordPayload.decode(content.payloadJson).json;
     }
 
     test('the account keeps its version and this device keeps its own', () async {
@@ -783,10 +833,12 @@ void main() {
       final patient = TestServices(database, patientQueue);
       final engine = SyncEngine(
         syncRepository: syncRepository,
+        quarantine: quarantine,
         recordGateway: patient.gateway,
         beforeFirstPull: patient.beforeFirstPull,
         transport: server,
         transactor: patient.transactor,
+        appVersion: appVersion,
       );
 
       server.writeFromSibling(sharedNoteId, snapshotOf('shared'));

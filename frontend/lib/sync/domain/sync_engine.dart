@@ -1,14 +1,17 @@
 import 'package:logging/logging.dart';
 
 import '../../core/transactor.dart';
+import '../data/quarantine_repository.dart';
 import '../data/sync_repository.dart';
 import 'before_first_pull.dart';
 import 'fork_outcome.dart';
+import 'quarantined_record.dart';
 import 'record_gateway.dart';
 import 'record_head.dart';
 import 'record_kind.dart';
 import 'record_payload.dart';
 import 'sync_transport.dart';
+import 'unreadable_record.dart';
 
 /// Drains the local queue through a [SyncTransport] and applies what comes
 /// back.
@@ -21,23 +24,34 @@ import 'sync_transport.dart';
 class SyncEngine {
   SyncEngine({
     required SyncRepository syncRepository,
+    required QuarantineRepository quarantine,
     required RecordGateway recordGateway,
     required BeforeFirstPull beforeFirstPull,
     required SyncTransport transport,
     required Transactor transactor,
+    required String appVersion,
     Logger? logger,
   }) : _syncRepository = syncRepository,
+       _quarantine = quarantine,
        _gateway = recordGateway,
        _beforeFirstPull = beforeFirstPull,
        _transport = transport,
        _transactor = transactor,
+       _appVersion = appVersion,
        _logger = logger ?? Logger('SyncEngine');
 
   final SyncRepository _syncRepository;
+  final QuarantineRepository _quarantine;
   final RecordGateway _gateway;
   final BeforeFirstPull _beforeFirstPull;
   final SyncTransport _transport;
   final Transactor _transactor;
+
+  /// Written onto every held version, so a hold that a later build fixes
+  /// can be told from one it did not
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §7).
+  final String _appVersion;
+
   final Logger _logger;
 
   /// Sequences this device wrote and has not yet passed with its cursor.
@@ -51,6 +65,7 @@ class SyncEngine {
   bool _fetchedFirst = false;
 
   Future<void> flush() async {
+    await _replayHeld();
     await _fetchFirst();
     var cursor = await _pullAll();
     cursor = await _pushQueued(cursor);
@@ -117,24 +132,74 @@ class SyncEngine {
     return cursor;
   }
 
-  /// Applies records, skipping any this build cannot read.
+  /// Applies records, holding any this build cannot apply.
   ///
-  /// Returns how many landed. A record this build does not understand must
-  /// not stall the loop: the cursor moves past it, so it is skipped rather
-  /// than retried forever.
+  /// Returns how many landed. Nothing is skipped: the cursor is
+  /// forward-only, so a record passed over is a record lost, which is what
+  /// [_hold] exists to stop
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+  ///
+  /// **A record with anything held is frozen inbound as well as outbound.**
+  /// A later version of it is held rather than applied, so the versions go
+  /// back in the order they were written and the whole chain survives -- a
+  /// merged kind's intermediate can carry entries its successor does not.
+  /// The set grows as this page is walked, because the version that starts
+  /// a hold and the version behind it can arrive in the same page.
   Future<int> _applyAll(Iterable<RemoteSnapshot> snapshots) async {
+    final frozen = await _quarantine.heldRecordIds();
     var applied = 0;
     for (final snapshot in snapshots) {
-      try {
-        await _apply(snapshot);
-        applied++;
-      } on FormatException catch (error) {
-        _logger.warning(
-          'skipping unreadable record ${snapshot.recordId}: ${error.message}',
-        );
+      final content = snapshot.content;
+      if (!snapshot.deleted &&
+          content != null &&
+          frozen.contains(snapshot.recordId)) {
+        await _hold(snapshot, content, errorType: behindHeldVersion);
+        continue;
       }
+      if (await _applyOrHold(snapshot)) {
+        frozen.add(snapshot.recordId);
+        continue;
+      }
+      applied++;
     }
     return applied;
+  }
+
+  /// Applies one snapshot, or holds it, and says which it did.
+  ///
+  /// The one place the two failure boundaries meet. An envelope that would
+  /// not open never had a kind to route on; a payload that opened and could
+  /// not be read names the domain that refused it. Both are held, and
+  /// nothing else is caught: a failure to *write* is a broken device, and
+  /// retrying the same record after the flush aborts is the right
+  /// behaviour for one
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §5).
+  Future<bool> _applyOrHold(RemoteSnapshot remote) async {
+    if (remote.deleted) {
+      await _forget(remote.recordId);
+      return false;
+    }
+
+    switch (remote.content) {
+      case null:
+        return false;
+      case UnreadableContent content:
+        await _hold(remote, content, errorType: content.errorType);
+        return true;
+      case ReadableContent content:
+        try {
+          await _apply(remote, content.payloadJson);
+          return false;
+        } on UnreadableRecord catch (error) {
+          await _hold(
+            remote,
+            content,
+            kind: error.kind,
+            errorType: error.errorType,
+          );
+          return true;
+        }
+    }
   }
 
   /// Applies one record: a tombstone forgets what is left of it locally,
@@ -143,15 +208,7 @@ class SyncEngine {
   /// Remembering where a record landed stays here rather than moving with
   /// the apply, because that bookkeeping is the sync layer's own -- and it
   /// is written from both directions, this one and the ack.
-  Future<void> _apply(RemoteSnapshot remote) async {
-    if (remote.deleted) {
-      await _forget(remote.recordId);
-      return;
-    }
-
-    final contentJson = remote.contentJson;
-    if (contentJson == null) return;
-
+  Future<void> _apply(RemoteSnapshot remote, String payloadJson) async {
     // Read before the apply, because applying is what moves it. It is also
     // what a domain holding the version back needs: the version the two
     // sides last agreed on
@@ -159,7 +216,7 @@ class SyncEngine {
     final head = await _syncRepository.headOf(remote.recordId);
     final payload = await _gateway.receive(
       remote.recordId,
-      contentJson,
+      payloadJson,
       supersedes: head?.clientChangeId,
     );
     _reportInboundFork(remote, payload, head);
@@ -169,6 +226,104 @@ class SyncEngine {
       seq: remote.seq,
       clientChangeId: remote.clientChangeId,
     );
+  }
+
+  /// Keeps a version this device could not apply, exactly as it arrived.
+  ///
+  /// The envelope is kept sealed rather than re-encoded from what this
+  /// build made of it, so a field it does not understand survives until a
+  /// build that does (`doc/adr/0026-payload-format-versioning.md`).
+  ///
+  /// [kind] is what the record turned out to be, when anything got far
+  /// enough to say. Nothing derived from the payload is logged or stored
+  /// beyond that: the detail exists to be pasted into a bug report.
+  Future<void> _hold(
+    RemoteSnapshot remote,
+    RemoteContent content, {
+    RecordKind? kind,
+    required String errorType,
+  }) async {
+    await _quarantine.hold(
+      seq: remote.seq,
+      recordId: remote.recordId,
+      kind: kind ?? _kindOf(content),
+      clientChangeId: remote.clientChangeId,
+      envelope: content.envelope,
+      errorType: errorType,
+      failedInAppVersion: _appVersion,
+    );
+    _logger.warning(
+      'held record ${remote.recordId} version ${remote.seq}: $errorType',
+    );
+  }
+
+  /// What a held version says it is, when it opened far enough to say.
+  ///
+  /// Only the envelope's `kind` is read, and a payload that cannot even
+  /// answer that is held without one -- which is honest, and is the state
+  /// every hold at the decode boundary is in.
+  RecordKind? _kindOf(RemoteContent content) {
+    if (content is! ReadableContent) return null;
+    try {
+      return RecordPayload.decode(content.payloadJson).kind;
+    } on UnreadableRecord {
+      return null;
+    }
+  }
+
+  /// Retries what earlier passes could not apply, before anything new
+  /// arrives.
+  ///
+  /// Every flush, because the events that change the answer -- a keyring
+  /// that unlocked, an app that was upgraded -- all show up as a later
+  /// flush, and a retry costs one decode with no network
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §7). Before
+  /// the pull, so a repair lands before the versions that follow it.
+  ///
+  /// **A record's chain stops at its first failure.** The versions after it
+  /// stay held even if they would apply on their own: applying them would
+  /// put a later state on the record while an earlier one is still
+  /// missing, which for a merged kind silently drops entries.
+  Future<void> _replayHeld() async {
+    final held = await _quarantine.heldInSeqOrder();
+    if (held.isEmpty) return;
+
+    final blocked = <String>{};
+    var released = 0;
+    for (final version in held) {
+      if (blocked.contains(version.recordId)) continue;
+      if (await _retry(version)) {
+        released++;
+      } else {
+        blocked.add(version.recordId);
+      }
+    }
+    _logger.info('retried ${held.length} held version(s), released $released');
+  }
+
+  /// One held version, opened again and applied if it can be.
+  ///
+  /// The envelope goes back through the transport rather than through a
+  /// codec of this layer's own: opening one is the transport's job, and
+  /// this device may have acquired the key since
+  /// (`doc/encryption.md`).
+  Future<bool> _retry(QuarantinedRecord version) async {
+    final content = await _transport.reopen(
+      version.envelope,
+      recordId: version.recordId,
+    );
+    final held = await _applyOrHold(
+      RemoteSnapshot(
+        seq: version.seq,
+        recordId: version.recordId,
+        deleted: false,
+        clientChangeId: version.clientChangeId,
+        content: content,
+      ),
+    );
+    if (held) return false;
+    await _quarantine.release(version.seq);
+    return true;
   }
 
   /// Remembers where a version landed: the record's head for every kind, and
@@ -305,18 +460,27 @@ class SyncEngine {
         .toList(growable: false);
   }
 
-  /// The records whose owning domain is holding a version it has not applied.
+  /// The records holding a version this device has not applied, from either
+  /// of the two holds there are.
   ///
   /// Their rows stay queued. A snapshot assembled without a version this
-  /// device *has* and deliberately waited on would overwrite it on the way
-  /// out, which is the inbound hold's whole point
+  /// device *has* is a whole record built from tables that provably exclude
+  /// it, so pushing it would overwrite content this device knows about
   /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §2). The rows
   /// go out, or leave with a conflict copy, once the hold clears.
+  ///
+  /// **Which hold it was makes no difference here, and only here.** A
+  /// version quarantined because it could not be read and one held because
+  /// an editor is open have opposite release rules
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`) and the same
+  /// consequence on the way out.
   Future<Set<String>> _frozenRecords(List<QueuedSnapshot> queued) async {
+    final held = await _quarantine.heldRecordIds();
     final frozen = <String>{};
     for (final snapshot in queued) {
       if (frozen.contains(snapshot.recordId)) continue;
-      if (await _gateway.isFrozen(snapshot.kind, snapshot.recordId)) {
+      if (held.contains(snapshot.recordId) ||
+          await _gateway.isFrozen(snapshot.kind, snapshot.recordId)) {
         frozen.add(snapshot.recordId);
       }
     }
@@ -423,10 +587,15 @@ class SyncEngine {
   ///
   /// One transaction, because an outbox row outliving the record it describes
   /// would push it straight back on the next flush.
+  ///
+  /// Held versions go with it. A record the account has deleted is one
+  /// nothing will ever repair, and a held version left behind would freeze
+  /// a record that no longer exists, forever.
   Future<void> _forget(String recordId) {
     return _transactor.run(() async {
       await _gateway.forget(recordId);
       await _syncRepository.forgetRecord(recordId);
+      await _quarantine.forgetRecord(recordId);
     });
   }
 }

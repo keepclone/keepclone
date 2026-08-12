@@ -10,6 +10,7 @@ import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/sync_module.dart';
@@ -64,6 +65,7 @@ class TestHarness {
       keyring: () => null,
       cryptoSuite: Aead1CryptoSuite(),
       syncRepository: syncRepository,
+      quarantine: QuarantineRepository(database),
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
       transactor: services.transactor,

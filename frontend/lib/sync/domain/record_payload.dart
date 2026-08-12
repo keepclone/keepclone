@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'record_kind.dart';
+import 'unreadable_record.dart';
 
 /// A decoded record payload, before anything knows what it holds.
 ///
@@ -21,13 +22,23 @@ class RecordPayload {
 
   /// Reads the envelope's contents far enough to route them.
   ///
-  /// Throws [FormatException] when the payload is not an object or names a
-  /// kind this build does not know, so the caller skips one record rather
-  /// than applying it as the wrong thing.
+  /// Throws [UnreadableRecord] when the payload is not a record object or
+  /// names a kind this build does not know, so the caller holds one record
+  /// rather than applying it as the wrong thing
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+  ///
+  /// What went wrong is reported as a constant and never as the offending
+  /// value: this is the outermost read of a payload that is somebody's
+  /// private notes.
   static RecordPayload decode(String payload) {
-    final Object? decoded = jsonDecode(payload);
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(payload);
+    } on FormatException {
+      throw const UnreadableRecord(malformedPayload);
+    }
     if (decoded is! Map<String, Object?>) {
-      throw FormatException('expected a record object, got $decoded');
+      throw const UnreadableRecord(malformedPayload);
     }
     return RecordPayload(
       kind: RecordKind.fromWire(decoded['kind']),

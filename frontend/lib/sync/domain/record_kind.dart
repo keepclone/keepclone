@@ -1,3 +1,5 @@
+import 'unreadable_record.dart';
+
 /// What a record actually is.
 ///
 /// The server has one concept -- an opaque id and an opaque blob -- so the
@@ -29,13 +31,14 @@ enum RecordKind {
 
   /// Reads a `kind` field written by another device.
   ///
-  /// Throws [FormatException] for anything this build does not recognise, so
-  /// an unknown record is skipped whole rather than applied as the wrong
-  /// thing.
+  /// Throws [UnreadableRecord] for anything this build does not recognise,
+  /// so a record type a later release added is held until the upgrade that
+  /// understands it, rather than applied as the wrong thing or passed over
+  /// for good (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
   static RecordKind fromWire(Object? value) {
     for (final kind in RecordKind.values) {
       if (kind.wireName == value) return kind;
     }
-    throw FormatException('unknown record kind: $value');
+    throw const UnreadableRecord(unknownKind);
   }
 }

@@ -4,6 +4,7 @@ import '../data/dto/sync_dtos.dart';
 import '../data/sync_api_client.dart';
 import 'sync_codec.dart';
 import 'sync_transport.dart';
+import 'unreadable_record.dart';
 
 /// The real [SyncTransport]: talks to the keepclone backend over HTTP.
 ///
@@ -55,7 +56,7 @@ class HttpSyncTransport implements SyncTransport {
       PullRequestDto(cursor: SyncCursorDto(value: cursor.value)),
     );
 
-    final snapshots = await _readable(response.snapshots);
+    final snapshots = await _received(response.snapshots);
     if (snapshots.isNotEmpty) {
       _logger.info('pulled ${snapshots.length} snapshot(s)');
     }
@@ -73,8 +74,12 @@ class HttpSyncTransport implements SyncTransport {
       FetchRecordsRequestDto(recordIds: recordIds),
     );
     _logger.info('fetched ${response.snapshots.length} record(s) by id');
-    return await _readable(response.snapshots);
+    return await _received(response.snapshots);
   }
+
+  @override
+  Future<RemoteContent> reopen(String envelope, {required String recordId}) =>
+      _open(envelope, recordId: recordId);
 
   @override
   Future<void> purgeRecord(String recordId) async {
@@ -89,8 +94,15 @@ class HttpSyncTransport implements SyncTransport {
     _logger.info('purged ${seqs.length} superseded version(s)');
   }
 
-  /// Unwraps envelopes, dropping the ones this build cannot read.
-  Future<List<RemoteSnapshot>> _readable(
+  /// Unwraps envelopes, handing on the ones this build cannot open rather
+  /// than dropping them.
+  ///
+  /// Dropping is what this used to do, and the cursor is forward-only, so a
+  /// device that was merely locked lost the record for good
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`). Whether an
+  /// unopened envelope is held, and for how long, is decided inland; all
+  /// that is decided here is that it survives the boundary.
+  Future<List<RemoteSnapshot>> _received(
     List<RemoteSnapshotDto> incoming,
   ) async {
     final snapshots = <RemoteSnapshot>[];
@@ -109,29 +121,42 @@ class HttpSyncTransport implements SyncTransport {
         continue;
       }
 
-      try {
-        snapshots.add(
-          RemoteSnapshot(
-            seq: snapshot.seq,
+      snapshots.add(
+        RemoteSnapshot(
+          seq: snapshot.seq,
+          recordId: snapshot.recordId,
+          deleted: false,
+          clientChangeId: snapshot.clientChangeId,
+          content: await _open(
+            snapshot.contentJson ?? '',
             recordId: snapshot.recordId,
-            deleted: false,
-            clientChangeId: snapshot.clientChangeId,
-            contentJson: await _codec.decode(
-              snapshot.contentJson ?? '',
-              recordId: snapshot.recordId,
-            ),
           ),
-        );
-      } on SyncCodecException catch (error) {
-        // One unreadable payload (e.g. written by a device with encryption
-        // enabled) must not stall the whole sync loop. The cursor still
-        // advances past it, so this is skipped rather than retried forever.
-        _logger.warning(
-          'skipping unreadable payload for record ${snapshot.recordId}: '
-          '${error.message}',
-        );
-      }
+        ),
+      );
     }
     return snapshots;
+  }
+
+  /// One envelope, opened or reported as unopenable.
+  ///
+  /// The failure is logged without the codec's message: what it says is
+  /// mostly the scheme it met, but this is the one boundary where a
+  /// well-meaning `${error}` would put ciphertext or plaintext into a log
+  /// destined for a bug report
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §9).
+  Future<RemoteContent> _open(
+    String envelope, {
+    required String recordId,
+  }) async {
+    try {
+      final payloadJson = await _codec.decode(envelope, recordId: recordId);
+      return ReadableContent(envelope: envelope, payloadJson: payloadJson);
+    } on SyncCodecException {
+      _logger.warning('could not open the payload for record $recordId');
+      return UnreadableContent(
+        envelope: envelope,
+        errorType: undecryptableEnvelope,
+      );
+    }
   }
 }

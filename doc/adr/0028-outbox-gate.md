@@ -143,4 +143,14 @@ those is being accepted back before touching it.
 
 ## Revisions
 
-None yet.
+- **2026-08-12** — The third reason has a mechanism now; this decision is
+  what will move it.
+
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md) is built (task
+  `B003`), so "named no mechanism" above is history: a record with a
+  quarantined version has its queued rows withheld by
+  `SyncEngine._frozenRecords`, beside the fork check and in the same inline
+  place. Two of this decision's three reasons therefore exist as filters
+  rather than as reasons — nothing records *why* a row stayed, and nothing
+  can say "your edit is waiting". That is still this decision's to build;
+  what it no longer has to design is the freeze itself.

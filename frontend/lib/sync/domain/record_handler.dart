@@ -2,6 +2,7 @@ import 'fork_outcome.dart';
 import 'record_fetch.dart';
 import 'record_gateway.dart';
 import 'record_kind.dart';
+import 'unreadable_record.dart';
 
 /// Everything one feature knows about its state being a record
 /// (`doc/adr/0023-records-route-to-their-domain.md`).
@@ -103,10 +104,41 @@ abstract class RecordHandler<P> {
   /// this device did not mint, reporting that a pointer moved -- and call
   /// `super` for the apply itself. The gateway runs this inside one
   /// transaction, so anything an override writes commits with the record.
+  ///
+  /// **Reading and writing fail differently.** A payload this build cannot
+  /// read raises [UnreadableRecord] and its record is held; anything the
+  /// write raises propagates, because a device that cannot write is broken
+  /// rather than poisoned
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §5).
   Future<void> applyRecord(String recordId, Map<String, Object?> json) async {
     final apply = _apply;
     if (apply == null) throw StateError(_unbound);
-    await apply(recordId, jsonToPayload(json));
+    await apply(recordId, readPayload(json));
+  }
+
+  /// [json] as this kind's own payload type, with a failure to read it
+  /// named as one.
+  ///
+  /// The two exceptions caught are the two ways a hand-written `fromJson`
+  /// says "this is not the shape I was promised": a `FormatException` from
+  /// a field it parses, and a `TypeError` from one it casts. Neither can
+  /// come from anywhere else here -- [jsonToPayload] only reads -- which is
+  /// what keeps this from being the `catch (_)` the decision forbids.
+  ///
+  /// The reason is a constant. Neither exception's message may be reported:
+  /// both quote the value they choked on, and that value is the user's
+  /// content.
+  ///
+  /// The read seam for an override that does not delegate to
+  /// [applyRecord]; the four handlers here all do, and go through it.
+  P readPayload(Map<String, Object?> json) {
+    try {
+      return jsonToPayload(json);
+    } on FormatException {
+      throw UnreadableRecord(unreadablePayload, kind: kind);
+    } on TypeError {
+      throw UnreadableRecord(unreadablePayload, kind: kind);
+    }
   }
 
   /// Takes an arriving version this kind is not ready to apply, and says so.

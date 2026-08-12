@@ -294,15 +294,29 @@ above, so there is nothing of the user's in that history to lose.
 | `record_heads` | where each record currently is on the server |
 | `scheduled_snapshots` | records whose next snapshot has not been taken yet |
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
+| `quarantined_records` | versions this device pulled and could not apply |
 | `key_value` | device id, and the persisted pull cursor |
 
 The first six are the **domain tables**: the account's own content, written
-through the feature services and read by the UI. The five below them
+through the feature services and read by the UI. The six below them
 are sync's bookkeeping.
 
 `held_note_versions` sits with the domain tables rather than with sync's,
 and that placement is the decision: *when* a version waits is the note
 domain's rule, not the wire's ("A live session is a writer", above).
+`quarantined_records` sits on the other side of that line for the mirror
+reason: at the decode boundary a record has no known kind — it is inside the
+payload that would not open — so there is no domain to hand it to
+([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md) §6).
+
+**The two holds are not one hold**, however alike the tables look.
+`held_note_versions` holds what must not be applied *yet* and keeps one row
+per note; `quarantined_records` holds what **cannot** be applied and keeps
+one row per version, because a merged kind's intermediate version can carry
+entries its successor does not. An editor closing releases the first; a
+repair — a keyring, an upgrade — releases the second. They share exactly one
+thing, the outbox freeze, and sharing a release rule between them would be a
+bug.
 
 `## Sync` states which way the relationship runs —
 the domain tables are what a snapshot is built *from*.
@@ -462,6 +476,7 @@ The protocol, the cursor rules and the conflict model are in the root
 
 ```
 SyncEngine.flush()
+  -> replay quarantined_records    retry what earlier passes could not apply
   -> SyncTransport.pull(cursor)    drain first, then
   -> SyncTransport.push(snapshots) ack carries the seq range it occupied
   -> advance and persist the cursor
@@ -477,6 +492,29 @@ is nothing local to replay — a pulled record is applied and discarded.
 **Pull before push is load-bearing, not tidiness.** A device that hasn't
 caught up ships a stale body inside its next metadata write and reverts
 someone else's typing.
+
+**What cannot be applied is held, and the replay is why it comes first.**
+A version that would not open, or opened and could not be read, goes into
+`quarantined_records` keyed by `seq`
+([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)), and
+every flush walks that ledger before it pulls, so a repair lands ahead of the
+versions that follow it. A record's chain stops at its first failure: the
+versions after it stay held even where they would apply on their own, because
+putting a later state on a record whose earlier one is missing drops entries
+for a kind that merges. Every retry is one `SyncTransport.reopen` and no
+network, which is what makes retrying on every flush the cheap answer to
+"which event changed the answer".
+
+**A hold is retried forever, and nothing is dropped.** A payload from a
+record type this build has never heard of is indistinguishable from one a
+release next month will understand, so there is no rule that could safely
+discard either; the accepted cost is a ledger that can grow, and the
+mitigation is that its depth is readable (`SyncModule.quarantineDepth`).
+What is reported about a held version — through `SyncModule.quarantinedRecords`
+— names the record, the `seq`, the kind, the failing app version and a
+constant naming the failure. Never a message: `FormatException` prints its
+`source`, and `parseRecordTime` puts the field it choked on into its
+`message`, so the obvious implementation copies note text into a bug report.
 
 **Pull before push is not enough on its own**, which is why the push path
 gates its own rows
@@ -500,10 +538,18 @@ conflict copy: a new record, a root, carrying `forkedFrom` and a
 re-assemble instead — their apply already merged the account's entries in,
 so a fresh payload *is* the resolution — and settings pushes as it stands.
 
-The check sits in `_pushQueued` rather than behind a seam of its own,
+**A record with a held version is frozen outbound too**, and that check sits
+beside the fork one: `SyncEngine._frozenRecords` asks the ledger and the
+domains, and neither answer says which hold it was, because on the way out it
+makes no difference. A queued snapshot was assembled from domain tables that
+provably exclude the held version, so pushing it overwrites content this
+device knows about and chose to wait on
+([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md) §2).
+
+Both checks sit in `_pushQueued` rather than behind a seam of their own,
 because the seam is the outbox gate
-([ADR-0028](../../doc/adr/0028-outbox-gate.md), task `F043`) and two more
-reasons to hold a row are due to join it there.
+([ADR-0028](../../doc/adr/0028-outbox-gate.md), task `F043`), and the
+reason still due there is `rejected-permanently`.
 
 **The pull position is auth's to drop, not sync's.** `AuthService.enrol` is
 the only place that can tell a device rejoining an account it was signed out
@@ -619,13 +665,14 @@ the repositories, which is what the abstraction was for.
 **Content leaves the device inside an envelope**
 (`{"v":1,"enc":"none","data":…}`, see `SyncCodec`), which is what leaves
 end-to-end encryption as a client-only change later
-([ADR-0005](../../doc/adr/0005-end-to-end-encryption-is-always-on.md)). One
-unreadable payload is skipped with a warning rather than stalling the loop
-or corrupting a note — and skipping loses it for good, since the cursor moves
-past it.
-[ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md) decides
-that it should be held for a later pass instead, with the record frozen in
-both directions until the hold clears. Not built.
+([ADR-0005](../../doc/adr/0005-end-to-end-encryption-is-always-on.md)). A
+payload the codec cannot open crosses the boundary as `UnreadableContent`
+rather than being dropped: dropping stalls nothing, but the cursor moves past
+it either way, so it was lost for good
+([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)).
+`SyncTransport.reopen` is the other half of that — the retry hands an
+envelope the quarantine kept back to the transport, because opening one is
+the transport's job and this device may have acquired the key since.
 
 **Every record crosses through one gateway, in both directions**
 ([ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md)).
@@ -656,10 +703,18 @@ handler turns JSON into the domain's own payload type and calls the apply
 the service bound, which writes through its repository. The whole apply is
 one transaction, so a record either lands or does not — including the two
 reactions a handler may have to its own addressing, which are the only places
-applying a record queues one. A kind no handler claims throws today, naming
-`B003`; holding it instead is
-[ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)'s and
-is not built.
+applying a record queues one.
+
+**Reading and writing fail differently, and that line is drawn in the
+handler.** `RecordHandler.readPayload` wraps `jsonToPayload`, so a payload
+whose shape this build cannot parse raises `UnreadableRecord` and its record
+is held; whatever the bound *apply* raises propagates and aborts the flush,
+because a device that cannot write is broken rather than poisoned
+([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md) §5).
+A kind that arrives naming a record type this build does not know is held by
+`RecordKind.fromWire`; a *known* kind with no handler stays a `StateError`,
+because `requireComposed` refuses that arrangement at startup and it can only
+mean the gateway was assembled by hand.
 
 **Addressing is the handler's, and it is why the coupling went.** A note's
 record id is its own id. The label set, the device names and the settings
@@ -864,12 +919,12 @@ and keeps the keyring, because the unsynced notes on the device can only be
 read with it.
 
 **The codec sits at the transport boundary**, so `SyncEngine`, the services
-and the UI never see ciphertext. The cost of that placement is
-recorded in `doc/encryption.md`: a device that cannot decrypt would advance
-its cursor past records it might later read, so the app treats "session but no
-keyring" as not-enrolled and sends the user to the gate rather than syncing
-blind. A biometric gate needs undecryptable snapshots quarantined for a second
-pass first.
+and the UI never see ciphertext. The cost of that placement is recorded in
+`doc/encryption.md`, and the quarantine is what pays it: a payload this
+device cannot open is kept sealed and opened again on a later pass, so the
+cursor no longer runs past records it might later read. The app still treats
+"session but no keyring" as not-enrolled and sends the user to the gate — the
+biometric lock is `F031`'s, and it no longer waits on this.
 
 **Record ids are derived per call, not held.** `SettingsService` takes a
 `RecordIds Function()`: it is built at startup and the keys arrive at sign-in,
@@ -935,6 +990,14 @@ Worth knowing if you're setting this up fresh:
   so every note qualifies, and every launch would deposit a duplicate
   retained version of each one. What is durable enough to compare against is
   the *schedule*, not the result — see `scheduled_snapshots` above.
+- **Dart's own exceptions quote the payload that broke them.**
+  `FormatException` prints its `source` from `toString()`, and this app's
+  `parseRecordTime` puts the offending field into its `message` — so the
+  obvious "report what went wrong" on a quarantined record ships note text
+  into a field the user pastes into a bug report. What is stored and logged
+  is a constant from `sync/domain/unreadable_record.dart` and never a
+  message; `QuarantineDetail` exists as a separate type from
+  `QuarantinedRecord` so the reportable shape has no payload field to leak.
 - **A drift transaction travels by `Zone`, in both directions.** That is what
   lets `SnapshotQueue` write its dirty row into whatever transaction the
   calling service opened, without being handed anything. It is also why a

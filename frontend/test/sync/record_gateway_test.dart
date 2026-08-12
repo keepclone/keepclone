@@ -18,6 +18,7 @@ import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_handler.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
+import 'package:keepclone/sync/domain/unreadable_record.dart';
 import '../support/test_services.dart';
 
 /// Record ids are v4 UUIDs and the queue refuses anything else, because an id
@@ -432,18 +433,32 @@ void main() {
           .contains('entry point');
     });
 
-    test(
-      'a record no handler claims names the task that will hold it',
-      () async {
-        // Not a wiring bug when it happens for real -- it is a record from a
-        // newer build -- so the message points at the quarantine that is due
-        // rather than pretending this exception is the answer.
-        final payload = jsonEncode({'kind': RecordKind.note.wireName});
+    test('a record from a later build is unreadable, not a defect', () async {
+      // The case that happens for real: a record type a newer release
+      // added. It is held and retried after an upgrade, so it must arrive
+      // as a payload this build cannot read rather than as a crash
+      // (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+      final payload = jsonEncode({'kind': 'moodboard'});
 
-        await check(bare.receive(noteRecord, payload)).throws<StateError>(
-          (error) => error.has((it) => it.message, 'message').contains('B003'),
-        );
-      },
-    );
+      await check(
+        bare.receive(noteRecord, payload),
+      ).throws<UnreadableRecord>(
+        (error) =>
+            error.has((it) => it.errorType, 'errorType').equals(unknownKind),
+      );
+    });
+
+    test('a kind with no handler is a wiring mistake, and says so', () async {
+      // A kind this build *knows* and nobody claimed cannot come off the
+      // wire -- `requireComposed` refuses that arrangement at startup -- so
+      // it stays an exception rather than becoming a held record.
+      final payload = jsonEncode({'kind': RecordKind.note.wireName});
+
+      await check(bare.receive(noteRecord, payload)).throws<StateError>(
+        (error) => error
+            .has((it) => it.message, 'message')
+            .contains('composition'),
+      );
+    });
   });
 }

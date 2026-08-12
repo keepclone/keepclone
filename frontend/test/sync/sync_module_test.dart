@@ -11,6 +11,7 @@ import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/sync_outcome.dart';
 import 'package:keepclone/sync/sync_module.dart';
@@ -117,6 +118,7 @@ class _Fixture {
       keyring: () => loadKeyring ? testKeyring() : null,
       cryptoSuite: testSuite(),
       syncRepository: syncRepository,
+      quarantine: QuarantineRepository(database),
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
       transactor: services.transactor,

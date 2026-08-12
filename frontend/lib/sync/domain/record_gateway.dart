@@ -130,8 +130,12 @@ class RecordGateway {
   /// anything the handler does about its own addressing, which is the one
   /// place applying a record may queue one.
   ///
-  /// Throws [FormatException] for a payload this build cannot read, which the
-  /// caller skips rather than retries.
+  /// Throws [UnreadableRecord] for a payload this build cannot read -- one
+  /// that is not a record object, names a kind added by a later release, or
+  /// holds something its own domain cannot parse. The caller holds that
+  /// record rather than skipping it
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`). Anything else
+  /// out of an apply is a failing device and propagates.
   Future<RecordPayload> receive(
     String recordId,
     String contentJson, {
@@ -326,14 +330,20 @@ class RecordGateway {
     );
   }
 
+  /// The handler for a kind this build knows.
+  ///
+  /// A kind with no handler is a wiring mistake rather than a poison record
+  /// -- `requireComposed` refuses that arrangement at startup -- so this
+  /// stays loud. The record that *arrives* naming a kind this build does
+  /// not know never reaches here: `RecordKind.fromWire` holds it
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
   RecordHandler _handlerFor(RecordKind kind) {
     final handler = _handlers[kind];
     if (handler == null) {
       throw StateError(
-        'no handler claims ${kind.wireName} records. A record this build '
-        'cannot place belongs in quarantine rather than in an exception '
-        '(doc/adr/0024-unapplicable-records-are-quarantined.md, task B003); '
-        'until that exists it is loud',
+        'no handler claims ${kind.wireName} records, which composition '
+        'asserts at startup: reaching this means the gateway was assembled '
+        'by hand',
       );
     }
     return handler;

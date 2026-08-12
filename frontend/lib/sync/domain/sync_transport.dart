@@ -60,10 +60,43 @@ class SyncCursor {
   int get position => int.tryParse(value ?? '') ?? 0;
 }
 
+/// What a snapshot carries, once the codec has had a go at its envelope.
+///
+/// A sealed type rather than a nullable payload, because the third state is
+/// the one that used to be silently dropped: an envelope this device cannot
+/// open is a fact to carry inland and hold, not an absence
+/// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+sealed class RemoteContent {
+  const RemoteContent({required this.envelope});
+
+  /// The payload exactly as it came off the wire, still sealed.
+  ///
+  /// Kept even when it opened: a record that decodes and then cannot be
+  /// applied is held as it arrived, so the retry after an upgrade reads
+  /// what the writer wrote rather than what this build could make of it
+  /// (`doc/adr/0026-payload-format-versioning.md`).
+  final String envelope;
+}
+
+/// The envelope opened, and this is what was inside.
+final class ReadableContent extends RemoteContent {
+  const ReadableContent({required super.envelope, required this.payloadJson});
+
+  final String payloadJson;
+}
+
+/// The envelope did not open on this device, for the reason named by
+/// [errorType] -- one of the constants in `unreadable_record.dart`.
+final class UnreadableContent extends RemoteContent {
+  const UnreadableContent({required super.envelope, required this.errorType});
+
+  final String errorType;
+}
+
 /// A snapshot the server is handing back.
 ///
-/// [contentJson] is null exactly when [deleted] is true. Branch on
-/// [deleted]: the field is omitted from the wire rather than sent as null.
+/// [content] is null exactly when [deleted] is true. Branch on [deleted]:
+/// the field is omitted from the wire rather than sent as null.
 ///
 /// [clientChangeId] names this version. A payload names the version its edit
 /// started from by the same id, which is what lets a device tell a fork from
@@ -74,12 +107,12 @@ class RemoteSnapshot {
     required this.recordId,
     required this.deleted,
     required this.clientChangeId,
-    this.contentJson,
+    this.content,
   });
 
   final int seq;
   final String recordId;
-  final String? contentJson;
+  final RemoteContent? content;
   final bool deleted;
   final String clientChangeId;
 }
@@ -101,6 +134,17 @@ abstract class SyncTransport {
   Future<PushAck> push(List<QueuedSnapshot> snapshots);
 
   Future<PullResult> pull(SyncCursor cursor);
+
+  /// Opens an envelope this device already holds, without asking the server
+  /// for anything.
+  ///
+  /// The retry path for a held record: the quarantine keeps envelopes, and
+  /// the codec that could not open one the first time lives here
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`). Having the
+  /// caller come back through the transport is what keeps a decrypting
+  /// codec out of `SyncEngine` and the domains, which is the placement
+  /// `doc/encryption.md` describes.
+  Future<RemoteContent> reopen(String envelope, {required String recordId});
 
   /// Returns the newest version of each named record, bypassing the cursor.
   /// Ids the account has no record for are simply absent from the result.

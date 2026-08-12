@@ -145,8 +145,9 @@ All binary fields are base64url without padding.
 envelopes. That is not a downgrade path — nothing writes them any more — but
 an account whose history predates encryption must not become unreadable the
 day its device upgrades. An envelope naming any *other* suite is refused
-rather than guessed at, and one unreadable record is skipped rather than
-allowed to stall the sync loop.
+rather than guessed at, and the record it belongs to is held for a later
+pass rather than skipped or allowed to stall the sync loop
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)).
 
 `sync_codec.dart` is the reference implementation.
 
@@ -224,15 +225,20 @@ unsynced notes on the device can only be read with it.
 Today the app treats a session with no keyring as *not enrolled* and sends the
 user back to the gate, which is recoverable — the recovery kit re-derives
 everything. The stronger "locked but still syncing" behaviour the biometric
-gate wants is **not built**, and the reason is the cursor: this client
+gate wants is **not built**, but what stood in its way is: this client
 decrypts at the transport boundary, so a device that skipped what it could not
-read would advance its cursor permanently past records it could have read once
-unlocked. Quarantining undecryptable snapshots for a later pass is what a
-biometric gate needs first, and it is decided in
-[ADR-0024](adr/0024-unapplicable-records-are-quarantined.md): the record is
-held rather than passed over, retried when the keyring changes, and frozen in
-both directions meanwhile so a push cannot overwrite content this device could
-not read.
+read advanced its cursor permanently past records it could have read once
+unlocked.
+
+Undecryptable snapshots are now **quarantined**
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)): the envelope
+is kept exactly as it arrived, the record is frozen in both directions
+meanwhile — so a push cannot overwrite content this device could not read —
+and every flush tries to open what is held again, which is what makes a
+keyring arriving repair the account with nothing to press. The quarantine
+keeps the whole chain of a frozen record's versions, and it never stores or
+logs anything out of a payload: what it can say is the record, the `seq`, the
+kind, the failing app version, and a constant naming the failure.
 
 ## The recovery kit
 

@@ -1,6 +1,6 @@
 # ADR-0024: A record that cannot be applied is quarantined, not skipped
 
-- **Status:** Accepted, unbuilt
+- **Status:** Accepted, revised, built
 - **Decided:** 2026-08-05
 - **Refines:** [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md),
   [ADR-0018](0018-records-on-the-wire.md)
@@ -191,3 +191,39 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   an address implies — inside one transaction, so a throw mid-apply leaves
   nothing behind. Nothing about the decision changes; what was a prerequisite
   to build is now one to keep.
+
+- **2026-08-12** — Built (task `B003`), and two rules the decision left to
+  the builder are now written down.
+
+  The ledger is `quarantined_records`, keyed by `seq`, holding the envelope
+  exactly as it arrived — for both boundaries, so decode and apply share one
+  replay path and nothing new lands plaintext at rest. `SyncEngine` replays
+  it at the head of every flush, before the pull, and a record's chain stops
+  at its first failure. The freeze on the way out joins the one
+  [ADR-0030](0030-versions-arriving-under-a-live-editor.md) already had, in
+  `_frozenRecords`, which asks the ledger and the domains and does not care
+  which answered. Depth and a payload-free detail list are readable state on
+  `SyncModule`; no screen was built, because the reason vocabulary is
+  [ADR-0028](0028-outbox-gate.md)'s and the indicator is `F001`'s.
+
+  **Nothing is dropped.** §5 asked for a rule distinguishing a genuinely
+  foreign format from a temporarily unreadable device, and there is none
+  worth having: a record type this build has never heard of is
+  indistinguishable from one next month's release understands. So the rule
+  is that a hold is retried forever, the growth this decision already
+  accepted is the price, and observable depth is the mitigation.
+
+  **The line between "cannot read" and "cannot write" is drawn inside the
+  handler.** `RecordHandler.readPayload` wraps `jsonToPayload`, so a
+  `FormatException` or `TypeError` out of a decoder becomes
+  `UnreadableRecord` and the record is held, while anything the bound apply
+  raises propagates and aborts the flush. That is §5's split made
+  mechanical: the read seam is the only place a payload is parsed, so the
+  catch never had to widen.
+
+  **§9 is deeper than it looked.** It names `FormatException.source`; the
+  same trap is one layer further in, because this app's own
+  `parseRecordTime` puts the offending field into its `message`. So the
+  ledger stores a constant naming the failure and nothing else, and the
+  reportable shape (`QuarantineDetail`) is a separate type from the replay
+  shape, with no field that could carry a payload.
