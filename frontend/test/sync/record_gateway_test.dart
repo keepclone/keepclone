@@ -446,9 +446,7 @@ void main() {
       // (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
       final payload = encodeRecordPayload({'kind': 'moodboard'});
 
-      await check(
-        bare.receive(noteRecord, payload),
-      ).throws<UnreadableRecord>(
+      await check(bare.receive(noteRecord, payload)).throws<UnreadableRecord>(
         (error) =>
             error.has((it) => it.errorType, 'errorType').equals(unknownKind),
       );
@@ -461,9 +459,8 @@ void main() {
       final payload = encodeRecordPayload({'kind': RecordKind.note.wireName});
 
       await check(bare.receive(noteRecord, payload)).throws<StateError>(
-        (error) => error
-            .has((it) => it.message, 'message')
-            .contains('composition'),
+        (error) =>
+            error.has((it) => it.message, 'message').contains('composition'),
       );
     });
   });

@@ -21,12 +21,15 @@ This project pins Flutter with [fvm](https://fvm.app/), so every command
 goes through it:
 
 ```bash
+cd frontend                          # only the frontend uses fvm!
+
 fvm flutter pub get
 fvm flutter analyze                  # static analysis; keep it at zero issues
 fvm flutter test                     # unit + widget + integration tests
 fvm dart run build_runner build      # after changing @freezed/@JsonSerializable/Drift
 fvm dart format .
 ```
+
 
 `fvm flutter analyze` must be clean before you consider a change done.
 

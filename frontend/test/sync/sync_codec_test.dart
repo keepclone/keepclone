@@ -51,15 +51,18 @@ void main() {
       ).throws<SyncCodecException>();
     });
 
-    test('payloads containing JSON are not confused with the envelope', () async {
-      // The payload is itself a JSON document, so a decoder that unwrapped
-      // one layer too many would silently return the wrong thing.
-      const payload = '{"enc":"none","data":"inner"}';
+    test(
+      'payloads containing JSON are not confused with the envelope',
+      () async {
+        // The payload is itself a JSON document, so a decoder that unwrapped
+        // one layer too many would silently return the wrong thing.
+        const payload = '{"enc":"none","data":"inner"}';
 
-      final envelope = await codec.encode(payload, recordId: recordId);
+        final envelope = await codec.encode(payload, recordId: recordId);
 
-      check(await codec.decode(envelope, recordId: recordId)).equals(payload);
-    });
+        check(await codec.decode(envelope, recordId: recordId)).equals(payload);
+      },
+    );
   });
 
   group('Aead1SyncCodec', () {
@@ -133,17 +136,20 @@ void main() {
       ).throws<SyncCodecException>();
     });
 
-    test('a record from an epoch this device lacks is refused clearly', () async {
-      final future = Aead1SyncCodec(
-        suite: testSuite(),
-        keyring: testKeyring(epochNumber: 7, epochKeyByte: 0x77),
-      );
-      final envelope = await future.encode('later', recordId: recordId);
+    test(
+      'a record from an epoch this device lacks is refused clearly',
+      () async {
+        final future = Aead1SyncCodec(
+          suite: testSuite(),
+          keyring: testKeyring(epochNumber: 7, epochKeyByte: 0x77),
+        );
+        final envelope = await future.encode('later', recordId: recordId);
 
-      await check(
-        codec.decode(envelope, recordId: recordId),
-      ).throws<SyncCodecException>();
-    });
+        await check(
+          codec.decode(envelope, recordId: recordId),
+        ).throws<SyncCodecException>();
+      },
+    );
 
     test('records written before encryption existed still open', () async {
       // An account whose history predates keys must not become unreadable

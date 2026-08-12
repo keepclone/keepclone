@@ -53,10 +53,11 @@ class QuarantineRepository {
   /// of the ledger, and the caller checks it against a whole page.
   Future<Set<String>> heldRecordIds() async {
     final recordId = _db.quarantinedRecords.recordId;
-    final rows = await (_db.selectOnly(_db.quarantinedRecords)
-          ..addColumns([recordId])
-          ..groupBy([recordId]))
-        .get();
+    final rows =
+        await (_db.selectOnly(_db.quarantinedRecords)
+              ..addColumns([recordId])
+              ..groupBy([recordId]))
+            .get();
     return rows.map((row) => row.read(recordId)!).toSet();
   }
 

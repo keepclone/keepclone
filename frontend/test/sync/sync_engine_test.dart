@@ -170,10 +170,7 @@ class _FakeServer implements SyncTransport {
   /// "cannot open it" is a property of the record rather than of the bytes.
   RemoteContent _contentOf(String recordId, String envelope) =>
       locked.contains(recordId)
-      ? UnreadableContent(
-          envelope: envelope,
-          errorType: undecryptableEnvelope,
-        )
+      ? UnreadableContent(envelope: envelope, errorType: undecryptableEnvelope)
       : ReadableContent(envelope: envelope, payloadJson: envelope);
 
   RemoteSnapshot _asDelivered(RemoteSnapshot stored) {
@@ -701,30 +698,35 @@ void main() {
       return RecordPayload.decode(content.payloadJson).json;
     }
 
-    test('the account keeps its version and this device keeps its own', () async {
-      // D1 edits offline; D2 edits the same note later and syncs first.
-      final base = await aSharedNote('shared');
-      await noteService.updateTitle(sharedNoteId, 'typed here');
-      await pumpEventQueue();
-      server.writeFromSibling(
-        sharedNoteId,
-        snapshotOf('typed there'),
-        parentChangeId: base,
-      );
+    test(
+      'the account keeps its version and this device keeps its own',
+      () async {
+        // D1 edits offline; D2 edits the same note later and syncs first.
+        final base = await aSharedNote('shared');
+        await noteService.updateTitle(sharedNoteId, 'typed here');
+        await pumpEventQueue();
+        server.writeFromSibling(
+          sharedNoteId,
+          snapshotOf('typed there'),
+          parentChangeId: base,
+        );
 
-      await syncEngine.flush();
-      await pumpEventQueue();
-      await syncEngine.flush();
+        await syncEngine.flush();
+        await pumpEventQueue();
+        await syncEngine.flush();
 
-      // The version the account moved on to stands as the note...
-      check(
-        await localNote(sharedNoteId),
-      ).isNotNull().has((n) => n.title, 'title').equals('typed there');
-      // ...this device's own text is a note of its own...
-      check(await notesTitled('Conflicted copy: typed here')).length.equals(1);
-      // ...and nothing this device pushed claims to be a newer note-1.
-      check(newestPayloadFor(sharedNoteId)['title']).equals('typed there');
-    });
+        // The version the account moved on to stands as the note...
+        check(
+          await localNote(sharedNoteId),
+        ).isNotNull().has((n) => n.title, 'title').equals('typed there');
+        // ...this device's own text is a note of its own...
+        check(
+          await notesTitled('Conflicted copy: typed here'),
+        ).length.equals(1);
+        // ...and nothing this device pushed claims to be a newer note-1.
+        check(newestPayloadFor(sharedNoteId)['title']).equals('typed there');
+      },
+    );
 
     test('the copy is a root that names what it forked from', () async {
       final base = await aSharedNote('shared');
@@ -817,9 +819,9 @@ void main() {
 
       await syncEngine.flush();
 
-      check(newestPayloadFor(settingsRecord)['recovery_kit_saved']).equals(
-        true,
-      );
+      check(
+        newestPayloadFor(settingsRecord)['recovery_kit_saved'],
+      ).equals(true);
     });
 
     test('a note holding a version pushes nothing meanwhile', () async {

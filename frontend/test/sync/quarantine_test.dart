@@ -407,9 +407,7 @@ void main() {
       gateway.register(_FailingHandler(database));
       server.writeFromSibling(noteRecord, notePayload('from the laptop'));
 
-      await check(
-        engineOver(gateway, transactor).flush(),
-      ).throws<StateError>();
+      await check(engineOver(gateway, transactor).flush()).throws<StateError>();
 
       // Held nothing: retrying the same record is the right behaviour for a
       // device that cannot write, and quarantining it would make a
@@ -423,9 +421,7 @@ void main() {
       gateway.register(_FailingHandler(database));
       server.writeFromSibling(noteRecord, notePayload('from the laptop'));
 
-      await check(
-        engineOver(gateway, transactor).flush(),
-      ).throws<StateError>();
+      await check(engineOver(gateway, transactor).flush()).throws<StateError>();
 
       final rows = await database.select(database.keyValueEntries).get();
       check(rows.where((row) => row.key == 'half-applied')).isEmpty();

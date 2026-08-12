@@ -226,51 +226,48 @@ void main() {
         ..has((s) => s.content, 'content').isNull();
     });
 
-    test(
-      'hands on a payload it cannot read rather than dropping it',
-      () async {
-        final server = _FakeServer({
-          '/sync/pull': {
-            'snapshots': [
-              {
-                'seq': 1,
-                'record_id': 'encrypted-note',
-                'deleted': false,
-                'client_change_id': 'change-1',
-                'content_json': jsonEncode({
-                  'v': 1,
-                  'enc': 'age-x25519',
-                  'data': 'ciphertext',
-                }),
-              },
-              {
-                'seq': 2,
-                'record_id': 'readable-note',
-                'deleted': false,
-                'client_change_id': 'change-2',
-                'content_json': jsonEncode(_envelope('plain')),
-              },
-            ],
-            'next_cursor': {'value': '2'},
-          },
-        });
+    test('hands on a payload it cannot read rather than dropping it', () async {
+      final server = _FakeServer({
+        '/sync/pull': {
+          'snapshots': [
+            {
+              'seq': 1,
+              'record_id': 'encrypted-note',
+              'deleted': false,
+              'client_change_id': 'change-1',
+              'content_json': jsonEncode({
+                'v': 1,
+                'enc': 'age-x25519',
+                'data': 'ciphertext',
+              }),
+            },
+            {
+              'seq': 2,
+              'record_id': 'readable-note',
+              'deleted': false,
+              'client_change_id': 'change-2',
+              'content_json': jsonEncode(_envelope('plain')),
+            },
+          ],
+          'next_cursor': {'value': '2'},
+        },
+      });
 
-        final result = await _transportFor(server).pull(const SyncCursor());
+      final result = await _transportFor(server).pull(const SyncCursor());
 
-        // Both cross the boundary. Dropping the one that would not open is
-        // what lost it for good: the cursor moves past it either way
-        // (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
-        check(result.snapshots).length.equals(2);
-        final held = result.snapshots.first;
-        check(held.recordId).equals('encrypted-note');
-        check(held.content).isA<UnreadableContent>()
-          ..has((c) => c.errorType, 'errorType').equals(undecryptableEnvelope)
-          // The envelope survives, because opening it is what a later pass
-          // with a keyring has to be able to try again.
-          ..has((c) => c.envelope, 'envelope').contains('ciphertext');
-        check(result.snapshots.last.content).isA<ReadableContent>();
-      },
-    );
+      // Both cross the boundary. Dropping the one that would not open is
+      // what lost it for good: the cursor moves past it either way
+      // (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+      check(result.snapshots).length.equals(2);
+      final held = result.snapshots.first;
+      check(held.recordId).equals('encrypted-note');
+      check(held.content).isA<UnreadableContent>()
+        ..has((c) => c.errorType, 'errorType').equals(undecryptableEnvelope)
+        // The envelope survives, because opening it is what a later pass
+        // with a keyring has to be able to try again.
+        ..has((c) => c.envelope, 'envelope').contains('ciphertext');
+      check(result.snapshots.last.content).isA<ReadableContent>();
+    });
 
     test('reopens an envelope it kept, once it can be opened', () async {
       // No request is made: the payload is one this device already holds,
