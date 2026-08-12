@@ -192,15 +192,18 @@ a session on arrival, because it is the last code that will ever hold it.
 ### A live session is a writer, so sync waits for it
 
 Decided in
-[ADR-0030](../../doc/adr/0030-versions-arriving-under-a-live-editor.md),
-still to be built (task `U001`); the keep-both it resolves through is in
-place. Today `NoteService.applyRemote` writes the `notes` and `documents`
-rows underneath an open session, and the session's next transaction writes
-its in-memory document back over them — so whichever side survives is
-decided by whether the user happens to type again, silently either way.
+[ADR-0030](../../doc/adr/0030-versions-arriving-under-a-live-editor.md).
+What it replaced: `NoteService.applyRemote` wrote the `notes` and
+`documents` rows underneath an open session, and the session's next
+transaction wrote its in-memory document back over them — so whichever side
+survived was decided by whether the user happened to type again, silently
+either way.
 
-The rule that replaces it turns on what the note *owes*, not on what the
-screen is doing, and "owes" means one thing: a row in `scheduled_snapshots`.
+The rule turns on what the note *owes*, not on what the screen is doing, and
+"owes" means one thing: a row in `scheduled_snapshots`, which
+`RecordGateway.hasPendingSnapshot` is how the note domain asks. Two notions
+of dirty would eventually disagree, and the disagreement would be a lost
+edit.
 
 | The note | What happens to the arriving version |
 |---|---|
@@ -216,12 +219,41 @@ edit visible to the gate.
 
 The third row is where the editor differs from everything else: it keeps
 writing. Applying underneath it would be undone by the next keystroke, and
-reloading it would delete text under a cursor, so the version waits — held
-with its payload, durably, because the pull cursor has already moved past
-it. When the session ends the held version becomes the note and what was on
-screen becomes the conflict copy, and the note's queued rows leave the
-outbox with it. Keep-both itself belongs to the note domain, called from two
-places: the gate, for a queued row, and the closing session, for a held one.
+reloading it would delete text under a cursor, so the version waits in
+`held_note_versions` — the payload itself, durably, because the pull cursor
+has already moved past it.
+
+**A held note is frozen in both directions**, which is the part that is easy
+to leave out and expensive to leave out. A session goes on flushing every
+five seconds of quiet, and each of those rows is assembled from tables that
+provably exclude the held version — so releasing one overwrites, on the
+server, the version this device chose to wait on. `SyncEngine._released`
+asks `RecordGateway.isFrozen` first and leaves those rows queued. They are
+not lost: when the session ends they leave the outbox with the conflict
+copy.
+
+When the session ends `NoteService.endSession` settles it, in **one
+transaction whose internal order is the point**: the local text is read out
+of the domain tables, the note's queued rows and pending snapshot are
+withdrawn, the copy is written, and only then does the held version
+overwrite the tables the local text came from. Anything less atomic either
+loses that text or leaves a hold that makes a second copy at the next
+launch. Keep-both itself belongs to the note domain, called from two places:
+the gate, for a queued row, and the closing session, for a held one.
+
+**A session that never closes is why the release also runs at launch.** A
+killed process leaves the version durable and the session not, so
+`releaseHeldVersions()` runs from the same post-frame callback as
+`resumeScheduled()` and before it — releasing withdraws what the note owed,
+so resuming afterwards finds nothing stale to take a snapshot of.
+
+**Showing the arriving version means replacing the `EditorState`.**
+AppFlowy's `Document` is final on it, so a new document is a new state; the
+session swaps the field, re-subscribes its transaction listener and
+notifies, and `AppFlowyEditor.didUpdateWidget` picks the new one up. The
+undo history goes with it, which is honest — it described a document this
+note no longer has. This only ever happens on the middle row of the table
+above, so there is nothing of the user's in that history to lose.
 
 ## Persistence (Drift / SQLite)
 
@@ -229,6 +261,7 @@ places: the gate, for a queued row, and the closing session, for a held one.
 |---|---|
 | `notes` | Note-domain state |
 | `documents` | Document-domain state (one row per note) |
+| `held_note_versions` | versions waiting for an editor to close |
 | `labels` | the account's labels: one row per entry, four states |
 | `note_labels` | which labels a note carries, one row per pair |
 | `settings` | one row; today, where the labels record lives |
@@ -238,9 +271,15 @@ places: the gate, for a queued row, and the closing session, for a held one.
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `key_value` | device id, and the persisted pull cursor |
 
-The first five are the **domain tables**: the account's own content, written
+The first six are the **domain tables**: the account's own content, written
 through the feature services and read by the UI. The five below them
-are sync's bookkeeping. `## Sync` states which way the relationship runs —
+are sync's bookkeeping.
+
+`held_note_versions` sits with the domain tables rather than with sync's,
+and that placement is the decision: *when* a version waits is the note
+domain's rule, not the wire's ("A live session is a writer", above).
+
+`## Sync` states which way the relationship runs —
 the domain tables are what a snapshot is built *from*.
 
 One queue, not several: a note syncs as a single snapshot, so queueing it in

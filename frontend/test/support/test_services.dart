@@ -4,6 +4,7 @@ import 'package:keepclone/auth/domain/devices_record_handler.dart';
 import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
@@ -50,6 +51,7 @@ class TestServices {
     final notes = NoteService(
       notes: NoteRepository(database),
       documents: DocumentRepository(database),
+      heldVersions: HeldNoteVersionRepository(database),
       gateway: gateway,
       transactor: transactor,
     );

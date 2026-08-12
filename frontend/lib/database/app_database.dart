@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../auth/data/device_names_table.dart';
 import '../notes/data/documents_table.dart';
+import '../notes/data/held_note_versions_table.dart';
 import '../notes/data/labels_table.dart';
 import '../notes/data/note_labels_table.dart';
 // The enums behind `textEnum` columns. Imported here rather than only in the
@@ -31,6 +32,7 @@ part '../_gen/database/app_database.g.dart';
   tables: [
     Notes,
     Documents,
+    HeldNoteVersions,
     Labels,
     NoteLabels,
     Settings,

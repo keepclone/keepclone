@@ -152,9 +152,16 @@ class SyncEngine {
     final contentJson = remote.contentJson;
     if (contentJson == null) return;
 
-    // Read before the apply, because applying is what moves it.
+    // Read before the apply, because applying is what moves it. It is also
+    // what a domain holding the version back needs: the version the two
+    // sides last agreed on
+    // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
     final head = await _syncRepository.headOf(remote.recordId);
-    final payload = await _gateway.receive(remote.recordId, contentJson);
+    final payload = await _gateway.receive(
+      remote.recordId,
+      contentJson,
+      supersedes: head?.clientChangeId,
+    );
     _reportInboundFork(remote, payload, head);
     await _rememberVersion(
       recordId: remote.recordId,
@@ -278,19 +285,45 @@ class SyncEngine {
   /// (`doc/adr/0028-outbox-gate.md`, task F043) is where this belongs, and
   /// two more reasons to hold a row are due to join it there.
   Future<List<QueuedSnapshot>> _released(List<QueuedSnapshot> queued) async {
-    final forked = await _forkedRecords(queued);
-    if (forked.isEmpty) return queued;
+    final held = await _frozenRecords(queued);
+    final releasable = queued
+        .where((snapshot) => !held.contains(snapshot.recordId))
+        .toList(growable: false);
+
+    final forked = await _forkedRecords(releasable);
+    if (forked.isEmpty) return releasable;
 
     final resolved = <String>{};
     for (final recordId in forked) {
-      final branch = queued
+      final branch = releasable
           .where((snapshot) => snapshot.recordId == recordId)
           .toList(growable: false);
       if (await _resolveFork(recordId, branch)) resolved.add(recordId);
     }
-    return queued
+    return releasable
         .where((snapshot) => !resolved.contains(snapshot.recordId))
         .toList(growable: false);
+  }
+
+  /// The records whose owning domain is holding a version it has not applied.
+  ///
+  /// Their rows stay queued. A snapshot assembled without a version this
+  /// device *has* and deliberately waited on would overwrite it on the way
+  /// out, which is the inbound hold's whole point
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §2). The rows
+  /// go out, or leave with a conflict copy, once the hold clears.
+  Future<Set<String>> _frozenRecords(List<QueuedSnapshot> queued) async {
+    final frozen = <String>{};
+    for (final snapshot in queued) {
+      if (frozen.contains(snapshot.recordId)) continue;
+      if (await _gateway.isFrozen(snapshot.kind, snapshot.recordId)) {
+        frozen.add(snapshot.recordId);
+      }
+    }
+    if (frozen.isNotEmpty) {
+      _logger.info('${frozen.length} record(s) held back by an inbound hold');
+    }
+    return frozen;
   }
 
   /// The records among [queued] whose local branch is based on a version the

@@ -51,6 +51,22 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   @override
   Future<String?> knownAddress() async => null;
 
+  /// Holds a version arriving for a note somebody is typing into.
+  ///
+  /// The one kind that does, and the reason is that it is the one kind with
+  /// a live writer: `EditorSession` keeps writing the note's rows for as
+  /// long as its screen is open
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  @override
+  Future<bool> heldInstead(
+    String recordId,
+    Map<String, Object?> json, {
+    String? supersedes,
+  }) => _notes.holdIfEditing(recordId, json, supersedes: supersedes);
+
+  @override
+  Future<bool> isFrozen(String recordId) => _notes.isHolding(recordId);
+
   /// Keeps both sides: the account's version stays the note, and the edit
   /// that was based on the version it replaced becomes a copy.
   ///

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:uuid/uuid.dart';
 
@@ -6,8 +7,10 @@ import '../../core/transactor.dart';
 import '../../sync/domain/record_gateway.dart';
 import '../../sync/domain/record_kind.dart';
 import '../data/document_repository.dart';
+import '../data/held_note_version_repository.dart';
 import '../data/note_repository.dart';
 import 'fork_origin.dart';
+import 'held_note_version.dart';
 import 'note.dart';
 import 'note_snapshot.dart';
 import 'note_sort_order.dart';
@@ -34,12 +37,14 @@ class NoteService {
   NoteService({
     required NoteRepository notes,
     required DocumentRepository documents,
+    required HeldNoteVersionRepository heldVersions,
     required RecordGateway gateway,
     required Transactor transactor,
     Duration trashRetention = const Duration(days: 7),
     Uuid? uuid,
   }) : _notes = notes,
        _documents = documents,
+       _held = heldVersions,
        _gateway = gateway,
        _transactor = transactor,
        _trashRetention = trashRetention,
@@ -47,6 +52,7 @@ class NoteService {
 
   final NoteRepository _notes;
   final DocumentRepository _documents;
+  final HeldNoteVersionRepository _held;
   final RecordGateway _gateway;
   final Transactor _transactor;
 
@@ -59,8 +65,32 @@ class NoteService {
   final StreamController<String> _conflictCopies =
       StreamController<String>.broadcast();
 
-  /// Closes the conflict notice. Called by `NotesModule`, which built this.
-  void dispose() => unawaited(_conflictCopies.close());
+  final StreamController<String> _remoteApplies =
+      StreamController<String>.broadcast();
+
+  /// The notes with an editor open on them.
+  ///
+  /// In memory and nowhere else: a session cannot outlive the process that
+  /// holds it, so a set that survived one would only ever be wrong. What
+  /// *is* written down is the version a session made this device wait on
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  final Set<String> _openNotes = {};
+
+  /// The notes this process has held a version for.
+  ///
+  /// A shortcut, not the record: the table is. Closing an editor happens on
+  /// every screen pop and asks this question every time, and a hold can only
+  /// have been created by a session in *this* process — so anything the
+  /// table holds and this set does not was left by a previous one, and
+  /// [releaseHeldVersions] takes those at launch.
+  final Set<String> _heldNotes = {};
+
+  /// Closes what this service publishes. Called by `NotesModule`, which
+  /// built it.
+  void dispose() {
+    unawaited(_conflictCopies.close());
+    unawaited(_remoteApplies.close());
+  }
 
   Stream<List<Note>> watchNotes({
     required bool archived,
@@ -150,8 +180,128 @@ class NoteService {
   /// One transaction, so a note can never end up with one version's title
   /// and another's labels -- or with a body from a version whose title never
   /// arrived.
-  Future<void> applyRemote(String noteId, NoteSnapshot snapshot) =>
-      _transactor.run(() => _writeWholeNote(noteId, snapshot));
+  ///
+  /// A session open on the note is told, so it can show what just arrived
+  /// rather than go on displaying what it loaded. It only ever gets here
+  /// with nothing unassembled — a session mid-edit has the version held
+  /// instead (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  Future<void> applyRemote(String noteId, NoteSnapshot snapshot) async {
+    await _transactor.run(() => _writeWholeNote(noteId, snapshot));
+    if (_openNotes.contains(noteId)) _remoteApplies.add(noteId);
+  }
+
+  /// Says an editor has this note open.
+  ///
+  /// What it buys is the hold: while a session is open *and* the note owes a
+  /// snapshot nobody has taken, an arriving version waits rather than being
+  /// written under a live cursor.
+  void beginSession(String noteId) => _openNotes.add(noteId);
+
+  /// Says the editor has closed, and settles what happened while it was open.
+  ///
+  /// Either a version waited for this moment — in which case it becomes the
+  /// note and the text on screen becomes a conflict copy — or nothing did,
+  /// and this is the commit on close that has always happened here
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  Future<void> endSession(String noteId) async {
+    _openNotes.remove(noteId);
+    if (!_heldNotes.contains(noteId)) {
+      await flushPending(noteId);
+      return;
+    }
+    final held = await _held.heldFor(noteId);
+    if (held != null) await _release(held);
+  }
+
+  /// Takes an arriving version rather than letting it be applied, when the
+  /// note is one somebody is typing into. Says whether it did.
+  ///
+  /// Both halves of the test matter. A session with nothing outstanding is
+  /// not a writer — what it shows is what was already committed — so the
+  /// version applies and the editor reloads, and a note being read stays
+  /// live. A session that owes a snapshot *is* a writer, and applying
+  /// underneath it would be undone by the next keystroke
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  Future<bool> holdIfEditing(
+    String noteId,
+    Map<String, Object?> payload, {
+    String? supersedes,
+  }) async {
+    if (!_openNotes.contains(noteId)) return false;
+    final owes = await _gateway.hasPendingSnapshot(
+      RecordKind.note,
+      subject: noteId,
+    );
+    if (!owes) return false;
+    await _held.hold(
+      noteId,
+      contentJson: jsonEncode(payload),
+      supersedes: supersedes,
+    );
+    _heldNotes.add(noteId);
+    return true;
+  }
+
+  /// Whether a version is waiting on this note.
+  ///
+  /// Read by the push path: a note whose account version this device has
+  /// deliberately not applied must not push one assembled without it.
+  Future<bool> isHolding(String noteId) async =>
+      await _held.heldFor(noteId) != null;
+
+  /// Notes that changed underneath an open editor.
+  ///
+  /// Broadcast and without replay. Only a session listens, and only for its
+  /// own note.
+  Stream<String> get remoteApplies => _remoteApplies.stream;
+
+  /// Releases every version a session made this device wait on and then
+  /// never came back for.
+  ///
+  /// A process killed with an editor open leaves exactly that: the version
+  /// is durable, the session is not. Called once per launch, beside the
+  /// snapshots the last process never took.
+  Future<void> releaseHeldVersions() async {
+    for (final held in await _held.all()) {
+      if (_openNotes.contains(held.noteId)) continue;
+      await _release(held);
+    }
+  }
+
+  /// Settles a note the account moved on without: the held version becomes
+  /// the note, and the text that was on screen becomes a conflict copy.
+  ///
+  /// **One transaction, and the order inside it is the point.** The local
+  /// text lives only in the domain tables — that is what holding the version
+  /// preserved — so it has to be copied out before the held version
+  /// overwrites them, and the whole thing has to commit together or a crash
+  /// in the middle either loses that text or leaves a hold that would make a
+  /// second copy at the next launch.
+  ///
+  /// The note's queued rows leave with the copy. They hold the same local
+  /// branch, and pushing one would put it straight back over the version the
+  /// account settled on.
+  Future<void> _release(HeldNoteVersion held) async {
+    final noteId = held.noteId;
+    String? copyId;
+    await _transactor.run(() async {
+      final local = await snapshot(noteId);
+      await _gateway.withdraw(RecordKind.note, subject: noteId);
+      if (local != null) {
+        copyId = await _writeConflictCopy(
+          noteId,
+          local,
+          basedOn: held.supersedes,
+        );
+      }
+      await _writeWholeNote(noteId, NoteSnapshot.fromJson(held.payload));
+      await _held.release(noteId);
+    });
+    _heldNotes.remove(noteId);
+    final announced = copyId;
+    if (announced != null) _conflictCopies.add(announced);
+    if (_openNotes.contains(noteId)) _remoteApplies.add(noteId);
+  }
 
   /// Keeps a stale-based edit as a note of its own.
   ///
@@ -169,7 +319,25 @@ class NoteService {
   Future<void> keepBoth(
     String noteId,
     NoteSnapshot forked, {
-    required String basedOn,
+    required String? basedOn,
+  }) async {
+    final copyId = await _transactor.run(
+      () => _writeConflictCopy(noteId, forked, basedOn: basedOn),
+    );
+    _conflictCopies.add(copyId);
+  }
+
+  /// Writes the copy and queues it, inside the caller's transaction.
+  ///
+  /// Separate from [keepBoth] because the two callers differ in where the
+  /// transaction boundary is: the outbox gate resolves one record and
+  /// nothing else, while a closing session has to copy the local text out
+  /// *before* the held version overwrites the tables it lives in
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  Future<String> _writeConflictCopy(
+    String noteId,
+    NoteSnapshot forked, {
+    required String? basedOn,
   }) async {
     final copyId = _uuid.v4();
     final copy = NoteSnapshot(
@@ -185,14 +353,18 @@ class NoteService {
       // Deliberately unranked. A rank is a position among siblings, and two
       // notes claiming one position is exactly the ambiguity rank strings
       // exist to remove (`doc/adr/0015-ordering-via-rank-strings.md`).
-      forkedFrom: ForkOrigin(recordId: noteId, changeId: basedOn),
+      //
+      // No origin when this device never knew a version of the note to have
+      // forked off. The pointer is for a history view to follow, and one
+      // that dangles from birth is worse than none.
+      forkedFrom: basedOn == null
+          ? null
+          : ForkOrigin(recordId: noteId, changeId: basedOn),
       document: forked.document,
     );
-    await _transactor.run(() async {
-      await _writeWholeNote(copyId, copy);
-      await _gateway.markDirty(RecordKind.note, subject: copyId);
-    });
-    _conflictCopies.add(copyId);
+    await _writeWholeNote(copyId, copy);
+    await _gateway.markDirty(RecordKind.note, subject: copyId);
+    return copyId;
   }
 
   /// Says a conflict copy now exists, so the shell can tell the user

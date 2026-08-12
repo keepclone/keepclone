@@ -7,6 +7,7 @@ import '../database/app_database.dart';
 import '../settings/domain/settings_service.dart';
 import '../sync/domain/record_gateway.dart';
 import 'data/document_repository.dart';
+import 'data/held_note_version_repository.dart';
 import 'data/label_repository.dart';
 import 'data/note_repository.dart';
 import 'domain/label_service.dart';
@@ -35,6 +36,7 @@ class NotesModule implements Module {
   }) : noteService = NoteService(
          notes: NoteRepository(database),
          documents: DocumentRepository(database),
+         heldVersions: HeldNoteVersionRepository(database),
          gateway: recordGateway,
          transactor: transactor,
        ) {

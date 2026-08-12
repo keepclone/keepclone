@@ -8,6 +8,7 @@ import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
@@ -268,6 +269,7 @@ void main() {
     final failing = NoteService(
       notes: NoteRepository(database),
       documents: DocumentRepository(database),
+      heldVersions: HeldNoteVersionRepository(database),
       gateway: _FailingGateway(database),
       transactor: DatabaseTransactor(database),
     );
@@ -286,6 +288,7 @@ void main() {
     final unguarded = NoteService(
       notes: NoteRepository(database),
       documents: DocumentRepository(database),
+      heldVersions: HeldNoteVersionRepository(database),
       gateway: services.gateway,
       transactor: _RefusingTransactor(),
     );

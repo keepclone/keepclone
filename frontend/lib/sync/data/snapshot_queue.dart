@@ -193,6 +193,32 @@ class SnapshotQueue {
     return head?.clientChangeId;
   }
 
+  /// Whether this record still owes a snapshot nobody has taken.
+  ///
+  /// Read from the buffer rather than from `scheduled_snapshots`: the two
+  /// agree except between a process starting and [resumeScheduled] running,
+  /// and that window closes before anything syncs.
+  bool isScheduled(String recordId) => _dirty.containsKey(recordId);
+
+  /// Drops everything this record still owes: the queued rows and the
+  /// promise of another snapshot.
+  ///
+  /// For a caller whose domain has taken the content elsewhere -- a note
+  /// whose local branch has become a conflict copy. It is the one way a
+  /// pending snapshot is abandoned rather than taken, so it says so loudly
+  /// rather than looking like a flush.
+  Future<void> withdraw(String recordId) async {
+    _dirty.remove(recordId)?.timer?.cancel();
+    await _db.transaction(() async {
+      await (_db.delete(
+        _db.recordSnapshots,
+      )..where((t) => t.recordId.equals(recordId))).go();
+      await (_db.delete(
+        _db.scheduledSnapshots,
+      )..where((t) => t.recordId.equals(recordId))).go();
+    });
+  }
+
   /// Flushes every record with work outstanding, e.g. as the app backgrounds.
   Future<void> flushAll() async {
     for (final recordId in _dirty.keys.toList()) {

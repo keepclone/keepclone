@@ -1,6 +1,6 @@
 # ADR-0030: A version arriving under a live editor is held, not applied
 
-- **Status:** Accepted, unbuilt
+- **Status:** Accepted, revised, built
 - **Decided:** 2026-08-12
 - **Refines:** [ADR-0027](0027-fork-detection-and-resolution.md) (settles
   what its §5 left open), [ADR-0016](0016-snapshot-cadence-and-retention.md)
@@ -177,13 +177,14 @@ fork nobody else was part of.
   that device.** Bounded by the session: nobody else is affected, and the
   moment the screen closes the account's version lands.
 - **A second inbound hold, beside
-  [ADR-0024](0024-unapplicable-records-are-quarantined.md)'s quarantine, with
-  opposite rules.** That one holds what *cannot* be applied and freezes the
-  outbox with it, because this device's queued row provably excludes content
-  it could not read. This one holds what must not be applied *yet* and
-  deliberately lets the outbox run, because the session's own commit is what
-  becomes the copy. Whether the two share a table is an implementation
-  question. Sharing their rules is a bug.
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md)'s quarantine.**
+  That one holds what *cannot* be applied; this one holds what must not be
+  applied **yet**. They agree on freezing the record's outbox — a snapshot
+  assembled without a version this device has would overwrite it on the way
+  out, whichever reason it was withheld for — and differ on everything else:
+  what releases them, and whether the hold keeps a chain or a single row.
+  Whether they share a table is an implementation question. Sharing their
+  release rules is a bug.
 - **One more place note plaintext sits at rest.** No new exposure —
   `record_snapshots` already holds assembled payloads — and encrypting the
   local database covers both or neither.
@@ -210,6 +211,29 @@ it was never assembled — and that which side survives is settled by whether
 the user happens to press another key.
 
 ## Revisions
+
+- **2026-08-12** — Built (task `U001`), and the hold turned out to freeze
+  the outbox after all.
+
+  The cost above said this hold "deliberately lets the outbox run", on the
+  reasoning that the session's own commit is what becomes the copy. That is
+  true of the commit and false of everything before it. A session goes on
+  flushing every five seconds of quiet, and each of those rows is assembled
+  from tables that provably exclude the held version — so releasing one
+  overwrites, on the server, the very version this device chose to wait on.
+  Nothing about which side is "the note" saves it: the row wins by arriving
+  later.
+
+  So a note with a version held is **frozen in both directions**, which is
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md) §2's rule and
+  [ADR-0028](0028-outbox-gate.md)'s `frozen-by-inbound-hold` reason,
+  reached one task earlier than the seam that will name it. The rows are not
+  discarded meanwhile: when the session ends they leave with the conflict
+  copy, exactly as decision 4 says.
+
+  The cost above is corrected rather than merely annotated, because a reader
+  deciding what an inbound hold implies must not find the wrong answer
+  first. Both ADRs carried the same sentence; both are fixed.
 
 - **2026-08-12** — Decision 4's mechanism was wrong, and building the gate
   found it (task `B010`).

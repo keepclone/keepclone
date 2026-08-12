@@ -132,9 +132,27 @@ class RecordGateway {
   ///
   /// Throws [FormatException] for a payload this build cannot read, which the
   /// caller skips rather than retries.
-  Future<RecordPayload> receive(String recordId, String contentJson) async {
+  Future<RecordPayload> receive(
+    String recordId,
+    String contentJson, {
+    String? supersedes,
+  }) async {
     final payload = RecordPayload.decode(contentJson);
     final handler = _handlerFor(payload.kind);
+
+    if (await handler.heldInstead(recordId, payload.json, supersedes: supersedes)) {
+      return payload;
+    }
+
+    // **Before the apply, and outside its transaction.** A snapshot is
+    // assembled from the domain tables when the edits stop, so between a
+    // change and its flush the edit exists only in those tables -- and
+    // applying over them would destroy it where no outbox rule could ever
+    // see it, because there is no queued row yet
+    // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). Taking the
+    // snapshot first turns it into a row the fork rule can resolve. Outside,
+    // because the flush opens a transaction of its own.
+    await _queue.flush(recordId);
 
     await _transactor.run(() async {
       // Only the entry point can move another record's address, because it
@@ -187,6 +205,32 @@ class RecordGateway {
     final handler = _handlerFor(kind);
     await _queue.markDirty(await handler.addressOf(subject), kind);
   }
+
+  /// Whether [kind]'s record for [subject] still owes a snapshot nobody has
+  /// taken.
+  ///
+  /// The one fact that separates a note being read from a note being written
+  /// to (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). Asked of
+  /// the queue rather than answered again in the domain, because two notions
+  /// of "dirty" would eventually disagree and the disagreement would be a
+  /// lost edit.
+  Future<bool> hasPendingSnapshot(RecordKind kind, {String? subject}) async =>
+      _queue.isScheduled(await _handlerFor(kind).addressOf(subject));
+
+  /// Whether this record's queued rows are being held back by the domain
+  /// that owns it.
+  Future<bool> isFrozen(RecordKind kind, String recordId) =>
+      _handlerFor(kind).isFrozen(recordId);
+
+  /// Drops what [kind]'s record for [subject] still owes the account,
+  /// queued rows and pending snapshot alike.
+  ///
+  /// For a domain that has taken the content somewhere else: a note whose
+  /// local branch has just become a conflict copy owes nothing under its own
+  /// id any more, and a row left behind would push that branch back over the
+  /// version the account settled on.
+  Future<void> withdraw(RecordKind kind, {String? subject}) async =>
+      _queue.withdraw(await _handlerFor(kind).addressOf(subject));
 
   /// Takes the record's snapshot now rather than waiting out the quiet.
   ///

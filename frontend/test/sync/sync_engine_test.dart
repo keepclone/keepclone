@@ -771,6 +771,44 @@ void main() {
       );
     });
 
+    test('a note holding a version pushes nothing meanwhile', () async {
+      // Its own stack: the note has to still owe a snapshot at the moment
+      // the version arrives, and a zero debounce takes it before that can
+      // happen (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+      final patientQueue = SnapshotQueue(
+        database,
+        debounce: const Duration(hours: 1),
+      );
+      addTearDown(patientQueue.dispose);
+      final patient = TestServices(database, patientQueue);
+      final engine = SyncEngine(
+        syncRepository: syncRepository,
+        recordGateway: patient.gateway,
+        beforeFirstPull: patient.beforeFirstPull,
+        transport: server,
+        transactor: patient.transactor,
+      );
+
+      server.writeFromSibling(sharedNoteId, snapshotOf('shared'));
+      await engine.flush();
+
+      patient.notes.beginSession(sharedNoteId);
+      await patient.notes.updateTitle(sharedNoteId, 'first');
+      await patient.notes.flushPending(sharedNoteId);
+      await patient.notes.updateTitle(sharedNoteId, 'second');
+
+      server.writeFromSibling(sharedNoteId, snapshotOf('from the laptop'));
+      await engine.flush();
+
+      // The row this device already froze would overwrite the version it
+      // deliberately waited on, so it stays where it is.
+      check(await patient.notes.isHolding(sharedNoteId)).isTrue();
+      check(
+        server.log.where((snapshot) => snapshot.recordId == sharedNoteId),
+      ).length.equals(2);
+      check(await syncRepository.queuedSnapshots()).isNotEmpty();
+    });
+
     test(
       'a version superseding one it does not name is applied and reported',
       () async {

@@ -5,23 +5,43 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/record_gateway.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/notes/domain/editor_session.dart';
 import '../support/test_services.dart';
+
+/// A version as another device would have pushed it.
+String arrivingVersion(String title, String text) {
+  final now = DateTime.now();
+  final document = Document.blank()..insert([0], [paragraphNode(text: text)]);
+  return NoteSnapshot(
+    title: title,
+    pinned: false,
+    archived: false,
+    labelIds: const [],
+    createdAt: now,
+    updatedAt: now,
+    document: document.toJson(),
+  ).encode();
+}
 
 void main() {
   late AppDatabase database;
   late SnapshotQueue snapshotQueue;
+  late RecordGateway gateway;
   late NoteService noteService;
   late LabelService labelService;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
-    snapshotQueue = SnapshotQueue(
-      database,
-      debounce: const Duration(milliseconds: 20),
-    );
+    // Long enough never to fire on its own. Whether a note still owes a
+    // snapshot is the condition these tests turn on, so a timer deciding it
+    // between two lines would make them mean nothing.
+    snapshotQueue = SnapshotQueue(database, debounce: const Duration(hours: 1));
     final services = TestServices(database, snapshotQueue);
+    gateway = services.gateway;
     noteService = services.notes;
     labelService = services.labels;
   });
@@ -114,5 +134,183 @@ void main() {
 
     final queued = await database.select(database.recordSnapshots).get();
     check(queued).isNotEmpty();
+  });
+
+  group('a version arriving under a live editor', () {
+    /// A note the account already has, with nothing outstanding on it -- the
+    /// state a session opens into when the user is only reading.
+    Future<EditorSession> aSettledNote(String title) async {
+      final note = await noteService.createNote();
+      await noteService.updateTitle(note.id, title);
+      await noteService.flushPending(note.id);
+      return EditorSession.open(
+        noteId: note.id,
+        noteService: noteService,
+        labelService: labelService,
+      );
+    }
+
+    Future<void> type(EditorSession session, String text) async {
+      final transaction = session.editorState.transaction
+        ..insertNode([0], paragraphNode(text: text));
+      await session.editorState.apply(transaction);
+      // `_onTransaction` persists without being awaited, and the note is not
+      // owed a snapshot until it has.
+      await pumpEventQueue();
+    }
+
+    String documentOf(EditorSession session) =>
+        session.editorState.document.toJson().toString();
+
+    Future<List<NoteRow>> notesTitled(String title) => (database.select(
+      database.notes,
+    )..where((t) => t.title.equals(title))).get();
+
+    test('is shown when the editor has nothing outstanding', () async {
+      // A note you are reading stays live, as it does in Keep. Nothing of
+      // the user's is at stake: what the editor holds is what was committed.
+      final session = await aSettledNote('shared');
+      addTearDown(session.dispose);
+
+      await gateway.receive(
+        session.note.id,
+        arrivingVersion('from the laptop', 'their text'),
+      );
+      await pumpEventQueue();
+
+      check(session.note.title).equals('from the laptop');
+      check(documentOf(session)).contains('their text');
+    });
+
+    test('waits while the editor still owes a snapshot', () async {
+      // A live session is a writer: applying underneath it would be undone
+      // by the next keystroke, and reloading would delete text under a
+      // cursor.
+      final session = await aSettledNote('shared');
+      addTearDown(session.dispose);
+      await type(session, 'my text');
+
+      await gateway.receive(
+        session.note.id,
+        arrivingVersion('from the laptop', 'their text'),
+      );
+      await pumpEventQueue();
+
+      check(session.note.title).equals('shared');
+      check(documentOf(session)).contains('my text');
+      final stored = await noteService.getNote(session.note.id);
+      check(stored).isNotNull().has((n) => n.title, 'title').equals('shared');
+      check(await noteService.isHolding(session.note.id)).isTrue();
+    });
+
+    test('freezes what the note owes until the editor closes', () async {
+      // A snapshot assembled without a version this device has and chose to
+      // wait on would overwrite it on the way out.
+      final session = await aSettledNote('shared');
+      addTearDown(session.dispose);
+      await type(session, 'my text');
+      await gateway.receive(
+        session.note.id,
+        arrivingVersion('from the laptop', 'their text'),
+      );
+
+      check(
+        await gateway.isFrozen(RecordKind.note, session.note.id),
+      ).isTrue();
+    });
+
+    test('is superseded by a later version of the same note', () async {
+      // A note is a whole snapshot, so the newest held version says
+      // everything the ones before it said.
+      final session = await aSettledNote('shared');
+      addTearDown(session.dispose);
+      await type(session, 'my text');
+
+      await gateway.receive(
+        session.note.id,
+        arrivingVersion('first', 'their first'),
+      );
+      await gateway.receive(
+        session.note.id,
+        arrivingVersion('second', 'their second'),
+      );
+      await pumpEventQueue();
+
+      check(await database.select(database.heldNoteVersions).get()).length
+          .equals(1);
+    });
+
+    test('becomes the note when the editor closes, and keeps both', () async {
+      final session = await aSettledNote('shared');
+      await type(session, 'my text');
+      await gateway.receive(
+        session.note.id,
+        arrivingVersion('from the laptop', 'their text'),
+      );
+      final noteId = session.note.id;
+
+      session.dispose();
+      await pumpEventQueue();
+
+      // The account's version stands as the note...
+      final settled = await noteService.getNote(noteId);
+      check(
+        settled,
+      ).isNotNull().has((n) => n.title, 'title').equals('from the laptop');
+      // ...and what was on screen is a note of its own.
+      final copies = await notesTitled('Conflicted copy: shared');
+      check(copies).length.equals(1);
+      final copyDocument = await noteService.loadDocumentJson(copies.single.id);
+      check(copyDocument).isNotNull().contains('my text');
+      check(await noteService.isHolding(noteId)).isFalse();
+    });
+
+    test('leaves nothing queued that would push the local text back', () async {
+      final session = await aSettledNote('shared');
+      await type(session, 'my text');
+      await gateway.receive(
+        session.note.id,
+        arrivingVersion('from the laptop', 'their text'),
+      );
+      final noteId = session.note.id;
+
+      session.dispose();
+      await pumpEventQueue();
+
+      // Nothing outstanding under the note's own id, in either table...
+      final queued = await database.select(database.recordSnapshots).get();
+      check(queued.where((row) => row.recordId == noteId)).isEmpty();
+      final scheduled = await database.select(database.scheduledSnapshots).get();
+      check(scheduled.where((row) => row.recordId == noteId)).isEmpty();
+      // ...and the copy owes one, which is where that text went.
+      check(scheduled.where((row) => row.recordId != noteId)).length.equals(1);
+    });
+
+    test('is released at the next launch when the process died first', () async {
+      // A killed process leaves the version durable and the session not.
+      final session = await aSettledNote('shared');
+      addTearDown(session.dispose);
+      await type(session, 'my text');
+      await gateway.receive(
+        session.note.id,
+        arrivingVersion('from the laptop', 'their text'),
+      );
+      final noteId = session.note.id;
+
+      // A second stack over the same database, which is what a relaunch is.
+      final relaunchedQueue = SnapshotQueue(
+        database,
+        debounce: const Duration(hours: 1),
+      );
+      addTearDown(relaunchedQueue.dispose);
+      final relaunched = TestServices(database, relaunchedQueue);
+      await relaunched.notes.releaseHeldVersions();
+
+      final settled = await relaunched.notes.getNote(noteId);
+      check(
+        settled,
+      ).isNotNull().has((n) => n.title, 'title').equals('from the laptop');
+      check(await notesTitled('Conflicted copy: shared')).length.equals(1);
+    });
   });
 }

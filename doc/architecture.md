@@ -221,9 +221,9 @@ holds it with a typed reason: `conflict` (its parent is no longer the
 record's head, [ADR-0027](adr/0027-fork-detection-and-resolution.md)),
 `rejected-permanently` (the server said never — one poison row must not
 wedge the rest), or `frozen-by-inbound-hold`
-([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)). Only the
-first of the three is built; the check sits in the push path until the other
-two join it there.
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)). Two of the
+three are built and sit in the push path; they move behind the gate when the
+third joins them.
 
 **Every payload names the version its edit started from**, as
 `parent_change_id` in the envelope beside the kind, and every device
@@ -258,12 +258,15 @@ into a queued row, which the gate can resolve.
 writer.** While its session holds an unassembled edit the arriving version
 is *held* — kept durably, not applied — since applying it would only be
 overwritten by the next keystroke, and reloading the editor would delete
-text under a cursor. When the session ends, the held version becomes the
-note and the text that was on screen becomes the conflict copy, taking the
-note's queued rows out of the outbox with it. A session with nothing
-unassembled applies and reloads normally, so a note being read stays live.
-Keep-both is one resolution with two triggers: the gate for a queued row, a
-closing session for a held version.
+text under a cursor. **A held note is frozen in both directions**: its
+queued rows stay put too, because a snapshot assembled without the version
+this device is waiting on would overwrite that version on the way out. When
+the session ends, the held version becomes the note and the text that was on
+screen becomes the conflict copy, taking the note's queued rows out of the
+outbox with it. A session with nothing unassembled applies and reloads
+normally, so a note being read stays live. Keep-both is one resolution with
+two triggers: the gate for a queued row, a closing session for a held
+version.
 
 **A push is atomic per record, and preserves order within one.** The server
 groups a batch by record and rejects a group whole if any snapshot in it is
@@ -412,11 +415,6 @@ it closes quietly.
   in is not ([ADR-0028](adr/0028-outbox-gate.md)) — a permanently rejected
   row and a record frozen by an inbound hold have nowhere to be held yet, and
   push is still atomic per request rather than per record.
-- **The hold that keeps an arriving version off a note somebody is typing
-  into** ([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)).
-  Until it lands, a version arriving under an open editor still loses
-  whichever side the user's next keystroke does not save. Its resolution is
-  keep-both, which now exists.
 - **Reviewing a conflict copy.** The copy is created, titled and synced, and
   the user is told it exists. Comparing the two sides, merging by hand, or
   collapsing back to one note is F013 — as is recovering the overwritten

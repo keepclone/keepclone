@@ -166,12 +166,14 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   opposite rules, so the two must not be collapsed into one meaning while
   building either:
 
-  - This one holds what **cannot** be applied, and freezes the record's
-    outbox rows with it (§2), because a queued row provably excludes content
-    this device could not read.
-  - That one holds what must not be applied **yet**, and deliberately lets
-    the outbox run: the session's own commit is what becomes the conflict
-    copy.
+  - This one holds what **cannot** be applied; that one holds what must not
+    be applied **yet**.
+  - **§2's outbox freeze is common to both**, and for the same reason: a
+    queued row assembled without a version this device has provably excludes
+    it, so pushing it overwrites content the device knows about. Which of
+    the two withheld it makes no difference on the way out.
+  - What releases them differs completely — a repair here, an editor closing
+    there.
   - This one keeps the whole chain (§4). That one keeps one row per record,
     because a note is a whole snapshot and the newest held version says
     everything the earlier ones said.

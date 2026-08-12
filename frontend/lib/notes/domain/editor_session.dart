@@ -20,16 +20,21 @@ class EditorSession extends ChangeNotifier {
   EditorSession._({
     required Note note,
     required LabelIndex labelIndex,
-    required this.editorState,
+    required EditorState editorState,
     required NoteService noteService,
     required LabelService labelService,
     Logger? logger,
   }) : _note = note,
        _labelIndex = labelIndex,
+       _editorState = editorState,
        _noteService = noteService,
        _labelService = labelService,
        _logger = logger ?? Logger('EditorSession') {
-    _subscription = editorState.transactionStream.listen(_onTransaction);
+    _watchDocument();
+    _noteService.beginSession(_note.id);
+    _remoteApplies = _noteService.remoteApplies
+        .where((noteId) => noteId == _note.id)
+        .listen((_) => unawaited(_showWhatArrived()));
   }
 
   static Future<EditorSession> open({
@@ -63,11 +68,20 @@ class EditorSession extends ChangeNotifier {
 
   Note _note;
   LabelIndex _labelIndex;
-  final EditorState editorState;
+  EditorState _editorState;
   final NoteService _noteService;
   final LabelService _labelService;
   final Logger _logger;
-  late final StreamSubscription<EditorTransactionValue> _subscription;
+  late StreamSubscription<EditorTransactionValue> _subscription;
+  late final StreamSubscription<String> _remoteApplies;
+
+  /// The state the editor widget is built from.
+  ///
+  /// Not final: a version arriving from the account replaces the document,
+  /// and AppFlowy's `Document` belongs to its [EditorState] — so showing a
+  /// new one means a new state, and the widget picks it up through
+  /// `didUpdateWidget` when this session notifies.
+  EditorState get editorState => _editorState;
 
   Note get note => _note;
 
@@ -148,6 +162,41 @@ class EditorSession extends ChangeNotifier {
     await _refreshLabels();
   }
 
+  /// Shows the version the account moved on to, document included.
+  ///
+  /// Reached only when this session had nothing unassembled: a session
+  /// mid-edit has the arriving version held instead, and never gets here
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). So there is
+  /// nothing of the user's to lose in the swap, and nothing being typed for
+  /// it to interrupt.
+  ///
+  /// The document is replaced by replacing the whole [EditorState]:
+  /// AppFlowy's `Document` is final on it, and an editor built around the
+  /// old one is updated rather than rebuilt from scratch. The undo history
+  /// goes with it, which is the honest outcome — it described a document
+  /// this note no longer has.
+  Future<void> _showWhatArrived() async {
+    final documentJson = await _noteService.loadDocumentJson(_note.id);
+    if (documentJson == null) {
+      await reloadNote();
+      return;
+    }
+    await _subscription.cancel();
+    _editorState = EditorState(
+      document: Document.fromJson(
+        Map<String, Object>.from(
+          jsonDecode(documentJson) as Map<String, Object?>,
+        ),
+      ),
+    );
+    _watchDocument();
+    await reloadNote();
+  }
+
+  void _watchDocument() {
+    _subscription = _editorState.transactionStream.listen(_onTransaction);
+  }
+
   void _onTransaction(EditorTransactionValue value) {
     final (time, _, _) = value;
     if (time != TransactionTime.after) return;
@@ -158,7 +207,7 @@ class EditorSession extends ChangeNotifier {
       _noteService
           .recordTransaction(
             noteId: _note.id,
-            documentJson: editorState.document.toJson(),
+            documentJson: _editorState.document.toJson(),
           )
           .catchError(
             (Object error, StackTrace stackTrace) => _logger.severe(
@@ -170,10 +219,19 @@ class EditorSession extends ChangeNotifier {
     );
   }
 
+  /// Ends the session, which is what settles the note.
+  ///
+  /// [NoteService.endSession] either commits what was typed or, if a version
+  /// waited out the session, makes that version the note and the text on
+  /// screen a conflict copy
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). Started
+  /// rather than awaited, for the reason the flush it replaces was: nothing
+  /// may delay a screen closing.
   @override
   void dispose() {
     unawaited(_subscription.cancel());
-    unawaited(_noteService.flushPending(_note.id));
+    unawaited(_remoteApplies.cancel());
+    unawaited(_noteService.endSession(_note.id));
     super.dispose();
   }
 }

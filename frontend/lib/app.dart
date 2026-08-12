@@ -143,7 +143,14 @@ class _AppState extends State<App> {
     // fast the app opens is the thing a user actually notices
     // (`doc/adr/0016-snapshot-cadence-and-retention.md`).
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(widget.snapshotQueue.resumeScheduled());
+      // Held versions first: releasing one withdraws what the note still
+      // owed, so resuming afterwards has nothing stale to take a snapshot of
+      // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+      unawaited(
+        _notesModule.noteService.releaseHeldVersions().then(
+          (_) => widget.snapshotQueue.resumeScheduled(),
+        ),
+      );
     });
   }
 

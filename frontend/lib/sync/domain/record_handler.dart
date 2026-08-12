@@ -109,6 +109,36 @@ abstract class RecordHandler<P> {
     await apply(recordId, jsonToPayload(json));
   }
 
+  /// Takes an arriving version this kind is not ready to apply, and says so.
+  ///
+  /// Nothing by default: a record is applied when it arrives, and a kind
+  /// that wants otherwise has to say why. Only notes do, and only for a note
+  /// somebody is typing into — applying underneath a live editor is undone
+  /// by the next keystroke, and reloading the editor would delete text under
+  /// a cursor (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  ///
+  /// [supersedes] names the version this device holds that the arriving one
+  /// replaces, or null when it holds none. A handler that keeps the payload
+  /// needs it: it is what the two sides last agreed on.
+  ///
+  /// Returning true means the record is **not** applied and its pending
+  /// snapshot is **not** taken. Whoever held it owns releasing it.
+  Future<bool> heldInstead(
+    String recordId,
+    Map<String, Object?> json, {
+    String? supersedes,
+  }) async => false;
+
+  /// Whether this record is holding a version, which stops its queued rows
+  /// going out until the hold clears.
+  ///
+  /// A record whose account version this device has deliberately not applied
+  /// must not push one assembled without it: that would overwrite content
+  /// this device knows about and chose to wait on
+  /// ([ADR-0024](../../../doc/adr/0024-unapplicable-records-are-quarantined.md)
+  /// §2, and `frozen-by-inbound-hold` in ADR-0028).
+  Future<bool> isFrozen(String recordId) async => false;
+
   /// What this kind does with a queued version whose parent is no longer the
   /// record's head.
   ///

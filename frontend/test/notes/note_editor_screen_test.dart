@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
+import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
@@ -29,6 +30,7 @@ class PendingNoteService extends NoteService {
     : super(
         notes: NoteRepository(database),
         documents: DocumentRepository(database),
+        heldVersions: HeldNoteVersionRepository(database),
         gateway: gateway,
         transactor: DatabaseTransactor(database),
       );
