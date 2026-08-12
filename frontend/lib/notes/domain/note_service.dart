@@ -101,6 +101,13 @@ class NoteService {
 
   Future<Note?> getNote(String id) => _notes.getNote(id);
 
+  /// One note, and every later state of it. Null once the row is gone.
+  ///
+  /// What an open editor reads. A session that patched its own copy after a
+  /// write would fork from the row it is displaying -- and did, in
+  /// `updatedAt`, which the list sorts by.
+  Stream<Note?> watchNote(String id) => _notes.watchNote(id);
+
   Future<Note> createNote() async {
     final now = DateTime.now();
     final note = Note(

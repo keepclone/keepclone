@@ -100,15 +100,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               IconButton(
                 tooltip: 'Labels',
                 icon: const Icon(Icons.label_outline),
-                onPressed: () async {
-                  await Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          LabelsScreen.select(noteId: widget.noteId),
-                    ),
-                  );
-                  await session.reloadNote();
-                },
+                // Nothing to do on the way back: the session watches both
+                // the note and the label set, so whatever happened on that
+                // screen is already here.
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => LabelsScreen.select(noteId: widget.noteId),
+                  ),
+                ),
               ),
               IconButton(
                 tooltip: session.note.pinned ? 'Unpin' : 'Pin',

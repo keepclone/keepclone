@@ -183,6 +183,31 @@ Two things fall out of this almost for free:
   end up safe on this device and unknown to every other. A future
   remote-accepted change would go through the same funnel.
 
+### The document is owned; everything else is watched
+
+The `EditorState` is the session's own — that is the point of the class. The
+note and the label set are not: they come from `NoteService.watchNote(id)`
+and `LabelService.watchIndex()`, and a mutator writes and waits for the row
+to come back rather than patching what it just sent.
+
+The version that patched is what this replaced, and it was wrong in the one
+field the notes list sorts by: `updateTitle` stamped an `updatedAt` of its
+own — a *different* time from the one `NoteRepository.update` wrote, and to
+milliseconds where the column stores seconds — while the toggles did not
+touch it at all. The screen and the list beside it disagreed about when the
+note was last edited.
+
+Watching costs an event-loop turn: after `await session.togglePinned()` the
+pin is in the database and not yet on screen. It buys the changes a session
+cannot make for itself — a label attached on the labels screen, a label
+renamed by sync, a version pulled from the account — which used to arrive
+only when something remembered to call a `reloadNote()` that no longer
+exists.
+
+Because drift re-runs a watched query on any write to the tables it reads,
+`NoteRepository.watchNote` ends in `.distinct()`; without it, typing in one
+note would redraw every other note's open editor.
+
 "Exactly as long as the screen" is the intent, not something the types
 enforce: `open()` is asynchronous and nothing cancels it, so a note popped
 while it is still loading produces a session no screen is left to own.
@@ -881,6 +906,11 @@ Worth knowing if you're setting this up fresh:
   cursor to land — the note looks fine but is silently untappable.
 - **freezed/json_serializable output lives in `lib/_gen/`**, mirroring
   the source tree, via a `build_extensions` override — see `build.yaml`.
+- **A drift stream re-runs on any write to the tables it reads**, and emits
+  the result without comparing it to the last one. A query watching a single
+  row therefore fires for every change to every other row — so a watcher
+  whose emissions cost something (a rebuild, a notification) wants
+  `.distinct()` and a value-equal model to make it mean anything.
 - **A drift `textEnum` column needs its enum imported by `app_database.dart`**,
   not just by the table file. The generated code is a `part` of that library,
   and a part sees only what its parent imports — so the analyzer stays happy

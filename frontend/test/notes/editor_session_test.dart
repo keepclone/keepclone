@@ -111,9 +111,105 @@ void main() {
     var notified = false;
     session.addListener(() => notified = true);
     await session.togglePinned();
+    // The write is awaited; being shown it is what takes a turn of the event
+    // loop, because the session hears about it from the database.
+    await pumpEventQueue();
 
     check(session.note.pinned).isTrue();
     check(notified).isTrue();
+  });
+
+  group('the session shows the stored note, never a copy of its own', () {
+    Future<EditorSession> anOpenEditor(String noteId) => EditorSession.open(
+      noteId: noteId,
+      noteService: noteService,
+      labelService: labelService,
+    );
+
+    test('a toggle leaves the session equal to the row it wrote', () async {
+      // `updatedAt` is the field this used to get wrong -- the toggles left
+      // the session's copy at the value it loaded, in the field the notes
+      // list sorts by.
+      final note = await noteService.createNote();
+      final session = await anOpenEditor(note.id);
+      addTearDown(session.dispose);
+
+      await session.togglePinned();
+      await pumpEventQueue();
+
+      final stored = await noteService.getNote(note.id);
+      check(session.note.pinned).isTrue();
+      check(stored).isNotNull().equals(session.note);
+    });
+
+    test(
+      'a title change is stamped by the store, not by the session',
+      () async {
+        // The other half of the same defect: `updateTitle` invented a
+        // `DateTime.now()` of its own, which was never the one the row got.
+        final note = await noteService.createNote();
+        final session = await anOpenEditor(note.id);
+        addTearDown(session.dispose);
+
+        await session.updateTitle('Groceries');
+        await pumpEventQueue();
+
+        final stored = await noteService.getNote(note.id);
+        check(session.note.title).equals('Groceries');
+        check(stored).isNotNull().equals(session.note);
+      },
+    );
+
+    test('an edit made outside the editor reaches it', () async {
+      final note = await noteService.createNote();
+      final session = await anOpenEditor(note.id);
+      addTearDown(session.dispose);
+
+      await noteService.togglePinned(note.id);
+      await pumpEventQueue();
+
+      check(session.note.pinned).isTrue();
+    });
+
+    test('a label attached elsewhere shows up as a chip', () async {
+      // What the labels screen does while the editor waits behind it. The
+      // session used to see this only because the screen remembered to ask.
+      final note = await noteService.createNote();
+      final session = await anOpenEditor(note.id);
+      addTearDown(session.dispose);
+
+      final labelId = await labelService.idForName('work');
+      await noteService.addLabel(noteId: note.id, labelId: labelId);
+      await pumpEventQueue();
+
+      check(session.labels.map((label) => label.name)).deepEquals(['work']);
+    });
+
+    test('a label the session attaches shows up as a chip', () async {
+      final note = await noteService.createNote();
+      final session = await anOpenEditor(note.id);
+      addTearDown(session.dispose);
+
+      await session.addLabelNamed('work');
+      await pumpEventQueue();
+
+      check(session.note.labelIds).length.equals(1);
+      check(session.labels.map((label) => label.name)).deepEquals(['work']);
+    });
+
+    test('a label renamed elsewhere renames the chip', () async {
+      final note = await noteService.createNote();
+      final session = await anOpenEditor(note.id);
+      addTearDown(session.dispose);
+      await session.addLabelNamed('erands');
+      await pumpEventQueue();
+
+      final labelId = await labelService.idForName('erands');
+      await labelService.rename(id: labelId, name: 'errands');
+      await pumpEventQueue();
+
+      check(session.labels.map((label) => label.name)).deepEquals(['errands']);
+    });
   });
 
   test('dispose() flushes any pending buffered document change', () async {
@@ -214,9 +310,7 @@ void main() {
         arrivingVersion('from the laptop', 'their text'),
       );
 
-      check(
-        await gateway.isFrozen(RecordKind.note, session.note.id),
-      ).isTrue();
+      check(await gateway.isFrozen(RecordKind.note, session.note.id)).isTrue();
     });
 
     test('is superseded by a later version of the same note', () async {
@@ -236,8 +330,9 @@ void main() {
       );
       await pumpEventQueue();
 
-      check(await database.select(database.heldNoteVersions).get()).length
-          .equals(1);
+      check(
+        await database.select(database.heldNoteVersions).get(),
+      ).length.equals(1);
     });
 
     test('becomes the note when the editor closes, and keeps both', () async {
@@ -280,37 +375,42 @@ void main() {
       // Nothing outstanding under the note's own id, in either table...
       final queued = await database.select(database.recordSnapshots).get();
       check(queued.where((row) => row.recordId == noteId)).isEmpty();
-      final scheduled = await database.select(database.scheduledSnapshots).get();
+      final scheduled = await database
+          .select(database.scheduledSnapshots)
+          .get();
       check(scheduled.where((row) => row.recordId == noteId)).isEmpty();
       // ...and the copy owes one, which is where that text went.
       check(scheduled.where((row) => row.recordId != noteId)).length.equals(1);
     });
 
-    test('is released at the next launch when the process died first', () async {
-      // A killed process leaves the version durable and the session not.
-      final session = await aSettledNote('shared');
-      addTearDown(session.dispose);
-      await type(session, 'my text');
-      await gateway.receive(
-        session.note.id,
-        arrivingVersion('from the laptop', 'their text'),
-      );
-      final noteId = session.note.id;
+    test(
+      'is released at the next launch when the process died first',
+      () async {
+        // A killed process leaves the version durable and the session not.
+        final session = await aSettledNote('shared');
+        addTearDown(session.dispose);
+        await type(session, 'my text');
+        await gateway.receive(
+          session.note.id,
+          arrivingVersion('from the laptop', 'their text'),
+        );
+        final noteId = session.note.id;
 
-      // A second stack over the same database, which is what a relaunch is.
-      final relaunchedQueue = SnapshotQueue(
-        database,
-        debounce: const Duration(hours: 1),
-      );
-      addTearDown(relaunchedQueue.dispose);
-      final relaunched = TestServices(database, relaunchedQueue);
-      await relaunched.notes.releaseHeldVersions();
+        // A second stack over the same database, which is what a relaunch is.
+        final relaunchedQueue = SnapshotQueue(
+          database,
+          debounce: const Duration(hours: 1),
+        );
+        addTearDown(relaunchedQueue.dispose);
+        final relaunched = TestServices(database, relaunchedQueue);
+        await relaunched.notes.releaseHeldVersions();
 
-      final settled = await relaunched.notes.getNote(noteId);
-      check(
-        settled,
-      ).isNotNull().has((n) => n.title, 'title').equals('from the laptop');
-      check(await notesTitled('Conflicted copy: shared')).length.equals(1);
-    });
+        final settled = await relaunched.notes.getNote(noteId);
+        check(
+          settled,
+        ).isNotNull().has((n) => n.title, 'title').equals('from the laptop');
+        check(await notesTitled('Conflicted copy: shared')).length.equals(1);
+      },
+    );
   });
 }

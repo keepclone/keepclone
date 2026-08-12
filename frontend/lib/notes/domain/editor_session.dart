@@ -16,6 +16,14 @@ import 'note_service.dart';
 /// persisting, and undo/redo. Undo/redo needs no extra bookkeeping here —
 /// [EditorState.undoManager] is already a fresh instance per [EditorState],
 /// so disposing this session destroys the undo history for free.
+///
+/// **Everything but the document is read, never mirrored.** The note and the
+/// label set arrive from the database and are only ever replaced by what it
+/// says; a mutator writes and waits for the row to come back rather than
+/// patching what it just sent. What that buys is a session that cannot
+/// disagree with the list beside it, and one that sees a change it did not
+/// make — a label attached on the labels screen, a version pulled from the
+/// account, a note purged out from under it.
 class EditorSession extends ChangeNotifier {
   EditorSession._({
     required Note note,
@@ -32,6 +40,8 @@ class EditorSession extends ChangeNotifier {
        _logger = logger ?? Logger('EditorSession') {
     _watchDocument();
     _noteService.beginSession(_note.id);
+    _noteChanges = _noteService.watchNote(_note.id).listen(_showNote);
+    _labelChanges = _labelService.watchIndex().listen(_showLabels);
     _remoteApplies = _noteService.remoteApplies
         .where((noteId) => noteId == _note.id)
         .listen((_) => unawaited(_showWhatArrived()));
@@ -73,6 +83,8 @@ class EditorSession extends ChangeNotifier {
   final LabelService _labelService;
   final Logger _logger;
   late StreamSubscription<EditorTransactionValue> _subscription;
+  late final StreamSubscription<Note?> _noteChanges;
+  late final StreamSubscription<LabelIndex> _labelChanges;
   late final StreamSubscription<String> _remoteApplies;
 
   /// The state the editor widget is built from.
@@ -104,23 +116,12 @@ class EditorSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateTitle(String title) async {
-    await _noteService.updateTitle(_note.id, title);
-    _note = _note.copyWith(title: title, updatedAt: DateTime.now());
-    notifyListeners();
-  }
+  Future<void> updateTitle(String title) =>
+      _noteService.updateTitle(_note.id, title);
 
-  Future<void> togglePinned() async {
-    await _noteService.togglePinned(_note.id);
-    _note = _note.copyWith(pinned: !_note.pinned);
-    notifyListeners();
-  }
+  Future<void> togglePinned() => _noteService.togglePinned(_note.id);
 
-  Future<void> toggleArchived() async {
-    await _noteService.toggleArchived(_note.id);
-    _note = _note.copyWith(archived: !_note.archived);
-    notifyListeners();
-  }
+  Future<void> toggleArchived() => _noteService.toggleArchived(_note.id);
 
   /// Attaches a label by name, creating it if the account has never used it.
   ///
@@ -133,36 +134,32 @@ class EditorSession extends ChangeNotifier {
     final labelId = await _labelService.idForName(trimmed);
     if (_note.labelIds.contains(labelId)) return;
     await _noteService.addLabel(noteId: _note.id, labelId: labelId);
-    _note = _note.copyWith(labelIds: [..._note.labelIds, labelId]);
-    await _refreshLabels();
   }
 
-  Future<void> removeLabel(String labelId) async {
-    await _noteService.removeLabel(noteId: _note.id, labelId: labelId);
-    _note = _note.copyWith(
-      labelIds: _note.labelIds.where((id) => id != labelId).toList(),
-    );
-    await _refreshLabels();
-  }
+  Future<void> removeLabel(String labelId) =>
+      _noteService.removeLabel(noteId: _note.id, labelId: labelId);
 
-  Future<void> _refreshLabels() async {
-    _labelIndex = await _labelService.index();
+  /// Takes the note as the database now has it.
+  ///
+  /// A null one is a note that no longer exists -- purged under the open
+  /// editor. The last state it had is left on screen rather than blanked:
+  /// the screen is about to close, and there is nothing better to show in
+  /// the meantime.
+  void _showNote(Note? latest) {
+    if (latest == null) return;
+    _note = latest;
     notifyListeners();
   }
 
-  /// Re-reads the note from storage.
-  ///
-  /// The session keeps its own copy so an edit does not wait on a round
-  /// trip, which means a change made elsewhere -- the label picker, or a
-  /// pulled snapshot -- is invisible to it until it looks again.
-  Future<void> reloadNote() async {
-    final latest = await _noteService.getNote(_note.id);
-    if (latest == null) return;
-    _note = latest;
-    await _refreshLabels();
+  void _showLabels(LabelIndex latest) {
+    _labelIndex = latest;
+    notifyListeners();
   }
 
-  /// Shows the version the account moved on to, document included.
+  /// Shows the document of the version the account moved on to.
+  ///
+  /// Only the document: everything else about the arriving version reaches
+  /// the session through the note watch, which does not need telling.
   ///
   /// Reached only when this session had nothing unassembled: a session
   /// mid-edit has the arriving version held instead, and never gets here
@@ -177,10 +174,7 @@ class EditorSession extends ChangeNotifier {
   /// this note no longer has.
   Future<void> _showWhatArrived() async {
     final documentJson = await _noteService.loadDocumentJson(_note.id);
-    if (documentJson == null) {
-      await reloadNote();
-      return;
-    }
+    if (documentJson == null) return;
     await _subscription.cancel();
     _editorState = EditorState(
       document: Document.fromJson(
@@ -190,7 +184,7 @@ class EditorSession extends ChangeNotifier {
       ),
     );
     _watchDocument();
-    await reloadNote();
+    notifyListeners();
   }
 
   void _watchDocument() {
@@ -230,6 +224,8 @@ class EditorSession extends ChangeNotifier {
   @override
   void dispose() {
     unawaited(_subscription.cancel());
+    unawaited(_noteChanges.cancel());
+    unawaited(_labelChanges.cancel());
     unawaited(_remoteApplies.cancel());
     unawaited(_noteService.endSession(_note.id));
     super.dispose();

@@ -10,6 +10,7 @@ import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
@@ -61,6 +62,14 @@ void main() {
     queue.dispose();
     return database.close();
   });
+
+  /// A note that was written at [at], which `createNote` cannot express:
+  /// ordering by `updatedAt` needs notes whose stamps differ by more than the
+  /// second the column is stored to.
+  Future<void> seedNote(String id, DateTime at) {
+    final row = NotesCompanion.insert(id: id, createdAt: at, updatedAt: at);
+    return database.into(database.notes).insert(row);
+  }
 
   Future<NoteSnapshot> latestQueued() async {
     final rows = await database.select(database.recordSnapshots).get();
@@ -219,6 +228,74 @@ void main() {
 
     check(notes.first.id).equals(second.id);
     check(notes.last.id).equals(first.id);
+  });
+
+  test('a toggle moves a note to the front of the last-edited list', () async {
+    // Toggled twice, so the note ends up as unpinned as it started and the
+    // ordering can only have come from the stamp. Both notes are seeded with
+    // times of their own: `updatedAt` is stored to the second, so two notes
+    // written in the same one would tie and prove nothing.
+    const older = '11111111-1111-4111-8111-111111111111';
+    const newer = '22222222-2222-4222-8222-222222222222';
+    await seedNote(older, DateTime.now().subtract(const Duration(days: 2)));
+    await seedNote(newer, DateTime.now().subtract(const Duration(days: 1)));
+    final before = await service.watchNotes(archived: false).first;
+    check(before.map((n) => n.id)).deepEquals([newer, older]);
+
+    await service.togglePinned(older);
+    await service.togglePinned(older);
+
+    final after = await service.watchNotes(archived: false).first;
+    check(after.map((n) => n.id)).deepEquals([older, newer]);
+  });
+
+  test('watchNote emits the note again every time it changes', () async {
+    final note = await service.createNote();
+    final titles = <String?>[];
+    final subscription = service
+        .watchNote(note.id)
+        .listen((latest) => titles.add(latest?.title));
+    addTearDown(subscription.cancel);
+    await pumpEventQueue();
+
+    await service.updateTitle(note.id, 'Groceries');
+    await pumpEventQueue();
+    await service.addLabel(noteId: note.id, labelId: 'label-work');
+    await pumpEventQueue();
+
+    // The label is on another table, and still an emission: what the watcher
+    // is shown is the whole note, labels included.
+    check(titles).deepEquals(['', 'Groceries', 'Groceries']);
+  });
+
+  test('watchNote emits nothing new for a change to another note', () async {
+    // Drift re-runs a watched query on any write to the tables it reads, so
+    // without deduplication every editor would redraw on every keystroke in
+    // every other note.
+    final watched = await service.createNote();
+    final other = await service.createNote();
+    final seen = <Note?>[];
+    final subscription = service.watchNote(watched.id).listen(seen.add);
+    addTearDown(subscription.cancel);
+    await pumpEventQueue();
+
+    await service.updateTitle(other.id, 'somewhere else');
+    await pumpEventQueue();
+
+    check(seen).length.equals(1);
+  });
+
+  test('watchNote goes null once the note is purged', () async {
+    final note = await service.createNote();
+    final seen = <Note?>[];
+    final subscription = service.watchNote(note.id).listen(seen.add);
+    addTearDown(subscription.cancel);
+    await pumpEventQueue();
+
+    await service.forget(note.id);
+    await pumpEventQueue();
+
+    check(seen.last).isNull();
   });
 
   test('a remote note applies without queueing anything', () async {

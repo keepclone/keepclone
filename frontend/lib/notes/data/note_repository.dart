@@ -50,12 +50,22 @@ class NoteRepository {
   }
 
   Future<Note?> getNote(String id) async {
-    final rows = await _withLabels(
-      _db.select(_db.notes)..where((t) => t.id.equals(id)),
-    ).get();
-    final notes = _groupByNote(rows);
-    return notes.isEmpty ? null : notes.single;
+    final rows = await _selectNote(id).get();
+    return _onlyNote(rows);
   }
+
+  /// The note as it stands, and again every time it changes -- including
+  /// when a label comes or goes, since the join reads that table too.
+  ///
+  /// Null once the row is gone: a purge, or an id this device never had.
+  ///
+  /// **Deduplicated, deliberately.** Drift re-runs a watched query on any
+  /// write to the tables it reads and emits the result without comparing it,
+  /// so editing one note would otherwise wake every watcher of every other.
+  /// [Note] is `@freezed` and compares by value, which is what makes
+  /// `distinct` mean "this note changed" here.
+  Stream<Note?> watchNote(String id) =>
+      _selectNote(id).watch().map(_onlyNote).distinct();
 
   /// The note as the record it becomes, or null when the row is gone.
   ///
@@ -288,6 +298,20 @@ class NoteRepository {
         _db.noteLabels.noteId.equalsExp(_db.notes.id),
       ),
     ]);
+  }
+
+  /// One note by id, labels joined. Shared by the read and the watch so the
+  /// two cannot answer differently.
+  JoinedSelectStatement<HasResultSet, dynamic> _selectNote(String id) {
+    final notes = _db.select(_db.notes)..where((t) => t.id.equals(id));
+    return _withLabels(notes);
+  }
+
+  /// The single note [_selectNote] found, or null when the row is gone. More
+  /// than one is not reachable: the id is the primary key.
+  Note? _onlyNote(List<TypedResult> rows) {
+    final notes = _groupByNote(rows);
+    return notes.isEmpty ? null : notes.single;
   }
 
   /// Collapses the joined rows back into one [Note] each, keeping the order
