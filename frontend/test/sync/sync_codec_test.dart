@@ -169,7 +169,10 @@ void main() {
           jsonDecode(await codec.encode('secret', recordId: recordId))
               as Map<String, Object?>;
       final data = envelope['data']! as String;
-      envelope['data'] = 'A${data.substring(1)}';
+      // Flip a bit of the ciphertext by XOR on the low bit of the first byte
+      final bytes = base64Url.decode(base64Url.normalize(data));
+      bytes[0] ^= 0x01;
+      envelope['data'] = base64Url.encode(bytes).replaceAll('=', '');
 
       await check(
         codec.decode(jsonEncode(envelope), recordId: recordId),
