@@ -497,24 +497,25 @@ it closes quietly.
 
 ## What is not built yet
 
-- **A surface for what the gate is holding.** The rows, their reasons and
-  the depth are readable state ([ADR-0028](adr/0028-outbox-gate.md) §7), and
-  the retry that re-assembles a held record exists; what no screen yet says
-  is that an edit is waiting, or offers the retry. That is `F001`, and the
-  severity split it presents — "update this device" against "report a bug" —
-  is what the reason vocabulary exists for.
+- **A per-record view of what the gate is holding.** The aggregate is built:
+  an icon in the app bar says whether anything is outstanding and how loudly
+  ([ADR-0028](adr/0028-outbox-gate.md) §6, §7), coloured by the severity the
+  owning domain declares, with one sentence naming one remedy — sync now,
+  update the app, or report. What is not built is *which* record, and the
+  retry / discard / report actions with the sanitized detail beside them.
+  That is `F046`.
 - **Reviewing a conflict copy.** The copy is created, titled and synced, and
   the user is told it exists. Comparing the two sides, merging by hand, or
   collapsing back to one note is F013 — as is recovering the overwritten
   side of an *inbound* fork, which is reported today and nothing more.
-- **The surface that says "this record needs a newer app".** The API version
-  handshake ([ADR-0029](adr/0029-api-version-negotiation.md)) is built and
-  says it for the *client* as a whole — a standing banner, and the login
-  screen's explanation before enrolment. What no screen yet says is the
-  per-record form of it: the reader ladder in
-  [ADR-0026](adr/0026-payload-format-versioning.md) holds a record a newer
-  writer produced, and naming that one record belongs to the sync-status
-  work (F001).
+- **The surface that says *which* record needs a newer app.** The API
+  version handshake ([ADR-0029](adr/0029-api-version-negotiation.md)) is
+  built and says it for the *client* as a whole — a standing banner, and the
+  login screen's explanation before enrolment — and the sync status now says
+  it for the account as a whole, since a record held by the reader ladder in
+  [ADR-0026](adr/0026-payload-format-versioning.md) resolves to "update the
+  app" as the one remedy. Naming the individual record belongs with the
+  detail view (F046).
 - **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
   client must do when it re-logs-in holding stale edits; that half is not
   built.

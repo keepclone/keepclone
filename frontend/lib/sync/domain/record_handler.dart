@@ -3,6 +3,7 @@ import 'fork_outcome.dart';
 import 'record_fetch.dart';
 import 'record_gateway.dart';
 import 'record_kind.dart';
+import 'sync_severity.dart';
 import 'unreadable_record.dart';
 
 /// Everything one feature knows about its state being a record
@@ -64,6 +65,21 @@ abstract class RecordHandler<P> {
   /// The envelope's own keys are not a kind's to declare; sync writes and
   /// rewrites those (`envelopeKeys`).
   Set<String> get payloadFields;
+
+  /// What a hold on this kind costs the account, in either direction
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §6,
+  /// `doc/adr/0028-outbox-gate.md` §6).
+  ///
+  /// One answer for both directions, because they cost the same thing: a
+  /// version of this record the device could not apply and an edit of it the
+  /// server has not taken both leave the account and this device disagreeing
+  /// about the record.
+  ///
+  /// Abstract and without a default for the reason [fetchedWhen] is. A kind
+  /// added later that inherited `local` would be quietly under-reported, and
+  /// nobody would notice, because the failure is a warning that was not loud
+  /// enough rather than a crash.
+  SyncSeverity get holdSeverity;
 
   /// Whether the account keeps only this record's newest version.
   ///

@@ -4,6 +4,7 @@ import '../../settings/domain/settings_service.dart';
 import '../../sync/domain/fork_outcome.dart';
 import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_kind.dart';
+import '../../sync/domain/sync_severity.dart';
 import 'labels_snapshot.dart';
 
 /// How the account's label set crosses the wire
@@ -32,6 +33,12 @@ class LabelsRecordHandler extends RecordHandler<LabelsSnapshot> {
   /// needing a name here.
   @override
   Set<String> get payloadFields => const {'entries'};
+
+  /// A held label set costs the account stale chips on notes that otherwise
+  /// keep working: a label added elsewhere does not show up, and one renamed
+  /// here does not travel. Nothing stops.
+  @override
+  SyncSeverity get holdSeverity => SyncSeverity.local;
 
   @override
   bool get keepsOnlyNewestVersion => true;

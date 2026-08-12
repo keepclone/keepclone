@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../sync/domain/sync_outcome.dart';
+import '../../sync/domain/sync_status.dart';
+import '../../sync/presentation/sync_status_text.dart';
 import '../../sync/sync_module.dart';
 import '../domain/auth_service.dart';
 import 'devices_screen.dart';
@@ -17,19 +21,20 @@ class AccountScreen extends StatefulWidget {
 }
 
 class _AccountScreenState extends State<AccountScreen> {
-  int? _pending;
+  /// Whether the *button on this screen* is waiting on an answer.
+  ///
+  /// Deliberately not part of the ambient status: that one says whether
+  /// anything is outstanding, and this one says whether the user is standing
+  /// here waiting for a sync they asked for.
   bool _syncing = false;
 
   @override
   void initState() {
     super.initState();
-    _refreshPending();
-  }
-
-  Future<void> _refreshPending() async {
-    final count = await context.read<SyncModule>().pendingChangeCount();
-    if (!mounted) return;
-    setState(() => _pending = count);
+    // The status is published continuously; this only asks for a read now,
+    // so arriving here shows the effect of an edit made a moment ago rather
+    // than of the last periodic attempt.
+    unawaited(context.read<SyncModule>().refreshStatus());
   }
 
   Future<void> _syncNow() async {
@@ -45,7 +50,7 @@ class _AccountScreenState extends State<AccountScreen> {
     if (message != null) {
       messenger.showSnackBar(SnackBar(content: Text(message)));
     }
-    await _refreshPending();
+    await sync.refreshStatus();
   }
 
   /// What to tell the user, or null when the sync did what they asked.
@@ -81,11 +86,14 @@ class _AccountScreenState extends State<AccountScreen> {
   /// since that is the only part with no copy anywhere else.
   Future<void> _signOut() async {
     final auth = context.read<AuthService>();
+    final sync = context.read<SyncModule>();
     final navigator = Navigator.of(context);
-    await _refreshPending();
+    // Read now rather than trusting what is on screen: this dialog is where
+    // the count decides whether the user loses work.
+    await sync.refreshStatus();
     if (!mounted) return;
 
-    final unsynced = _pending ?? 0;
+    final unsynced = sync.status.value.pendingChanges;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -131,7 +139,6 @@ class _AccountScreenState extends State<AccountScreen> {
   @override
   Widget build(BuildContext context) {
     final session = context.read<AuthService>().session.value;
-    final pending = _pending;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Account')),
@@ -142,27 +149,7 @@ class _AccountScreenState extends State<AccountScreen> {
             title: const Text('Server'),
             subtitle: Text(session?.serverUrl.toString() ?? 'Not signed in'),
           ),
-          ListTile(
-            leading: const Icon(Icons.sync),
-            title: const Text('Sync'),
-            subtitle: Text(
-              pending == null
-                  ? 'Checking…'
-                  : pending == 0
-                  ? 'Everything is synced'
-                  : '$pending change(s) waiting to be pushed',
-            ),
-            trailing: _syncing
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : TextButton(
-                    onPressed: _syncNow,
-                    child: const Text('Sync now'),
-                  ),
-          ),
+          _SyncTile(syncing: _syncing, onSyncNow: _syncNow),
           if (session != null)
             ListTile(
               leading: const Icon(Icons.devices_outlined),
@@ -184,6 +171,50 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The same status the app bar icon shows, with room to explain it.
+///
+/// It reads `SyncModule.status` rather than being handed a count, so the
+/// tile and the icon are the same fact rendered twice rather than two facts
+/// refreshed apart.
+class _SyncTile extends StatelessWidget {
+  const _SyncTile({required this.syncing, required this.onSyncNow});
+
+  final bool syncing;
+  final VoidCallback onSyncNow;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<SyncStatus>(
+      valueListenable: context.read<SyncModule>().status,
+      builder: (context, status, _) {
+        final now = DateTime.now();
+        final holds = heldAndQuarantinedFor(status);
+        return ListTile(
+          leading: const Icon(Icons.sync),
+          title: const Text('Sync'),
+          isThreeLine: true,
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(sentenceFor(status, now)),
+              Text(lastSyncedFor(status, now)),
+              if (holds != null) Text(holds),
+            ],
+          ),
+          trailing: syncing
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : TextButton(onPressed: onSyncNow, child: const Text('Sync now')),
+        );
+      },
     );
   }
 }

@@ -33,6 +33,16 @@ const accountIdKey = 'account_id';
 /// out of has to re-read the log from the start.
 const syncCursorKey = 'sync_cursor';
 
+/// When this device last finished a sync, as an ISO-8601 UTC string.
+///
+/// Durable rather than per-process because the defect it describes is "this
+/// has been broken for a week": a timestamp that reset at every launch could
+/// only ever say "not since this app opened", which is the state a healthy
+/// device is in for its first five seconds. `SyncStatusTracker` owns it, and
+/// it lives beside the cursor because it is the same kind of fact — where
+/// this device got to with the account.
+const lastSuccessfulSyncKey = 'last_successful_sync';
+
 /// That this device rejoined its account still owing it work, so the next
 /// sync has a reconciliation to run
 /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).

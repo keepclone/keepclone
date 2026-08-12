@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../auth/presentation/account_screen.dart';
 import '../../../auth/presentation/recovery_kit_banner.dart';
+import '../../../sync/presentation/sync_status_icon.dart';
 import '../../../sync/presentation/update_required_banner.dart';
 import '../../domain/note_copy_notice.dart';
 import '../note_editor/note_editor_screen.dart';
@@ -83,6 +84,18 @@ class _NotesListScreenState extends State<NotesListScreen> {
     super.dispose();
   }
 
+  /// The account screen, and a fresh read of the status on the way back.
+  ///
+  /// Both header buttons land here: the sync icon says what is outstanding,
+  /// and the one thing to do about all of it -- sync now, sign out, look at
+  /// the devices -- is on that screen.
+  Future<void> _openAccount(BuildContext context, NotesListCubit cubit) async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const AccountScreen()));
+    await cubit.refreshStatus();
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocBuilder<NotesListCubit, NotesListState>(
@@ -108,25 +121,14 @@ class _NotesListScreenState extends State<NotesListScreen> {
               },
             ),
             actions: [
+              // Beside the account, and opening it: the state it reports is
+              // the account's, and everything it names a remedy for is
+              // actioned there.
+              SyncStatusIcon(onPressed: () => _openAccount(context, cubit)),
               IconButton(
-                tooltip: state.pendingSyncCount == 0
-                    ? 'Account'
-                    : 'Account (${state.pendingSyncCount} unsynced)',
-                // The pending count rides on the account icon so it stays
-                // glanceable after the sync button left the header.
-                icon: Badge(
-                  isLabelVisible: state.pendingSyncCount > 0,
-                  label: Text('${state.pendingSyncCount}'),
-                  child: const Icon(Icons.account_circle_outlined),
-                ),
-                onPressed: () async {
-                  await Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const AccountScreen(),
-                    ),
-                  );
-                  await cubit.refreshPendingCount();
-                },
+                tooltip: 'Account',
+                icon: const Icon(Icons.account_circle_outlined),
+                onPressed: () => _openAccount(context, cubit),
               ),
               const SizedBox(width: 4),
             ],
@@ -159,7 +161,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
                   builder: (_) => NoteEditorScreen(noteId: note.id),
                 ),
               );
-              await cubit.refreshPendingCount();
+              await cubit.refreshStatus();
             },
             child: const Icon(Icons.add),
           ),
@@ -208,7 +210,7 @@ class _NotesBody extends StatelessWidget {
                 builder: (_) => NoteEditorScreen(noteId: note.id),
               ),
             );
-            await cubit.refreshPendingCount();
+            await cubit.refreshStatus();
           },
           onTogglePinned: () => cubit.togglePinned(note.id),
           onToggleArchived: () => cubit.toggleArchived(note.id),

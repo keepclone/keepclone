@@ -18,6 +18,7 @@ import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_handler.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
+import 'package:keepclone/sync/domain/sync_severity.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
 import '../support/test_services.dart';
 
@@ -32,13 +33,20 @@ const labelId = 'b2d7e4a0-9c1f-4e63-8a52-7d3c6f1b0e94';
 /// A handler for one kind and nothing else, so a test about registration is
 /// not also a test about somebody's feature.
 class _StubHandler extends RecordHandler<String> {
-  _StubHandler(this.kind, {this.fetchedWhen = RecordFetch.withTheCursorScan});
+  _StubHandler(
+    this.kind, {
+    this.fetchedWhen = RecordFetch.withTheCursorScan,
+    this.holdSeverity = SyncSeverity.local,
+  });
 
   @override
   final RecordKind kind;
 
   @override
   final RecordFetch fetchedWhen;
+
+  @override
+  final SyncSeverity holdSeverity;
 
   @override
   int get supportedGeneration => 1;
@@ -296,6 +304,37 @@ void main() {
           (row) => row.kind,
         ),
       ).unorderedEquals([RecordKind.settings, RecordKind.labels]);
+    });
+  });
+
+  group('what a hold costs', () {
+    test('every shipped kind declares it for itself', () {
+      // Named one by one rather than derived: the point of the member having
+      // no default is that a kind added later has to be argued about, and a
+      // test that computed the expectation would pass whatever it inherited
+      // (`doc/adr/0024-unapplicable-records-are-quarantined.md` §6).
+      check(gateway.severityOf(RecordKind.note)).equals(SyncSeverity.local);
+      check(gateway.severityOf(RecordKind.labels)).equals(SyncSeverity.local);
+      check(
+        gateway.severityOf(RecordKind.settings),
+      ).equals(SyncSeverity.systemic);
+      check(
+        gateway.severityOf(RecordKind.devices),
+      ).equals(SyncSeverity.systemic);
+    });
+
+    test('the question goes to the handler that owns the kind', () {
+      final own = RecordGateway(
+        SnapshotQueue(database),
+        transactor: DatabaseTransactor(database),
+      );
+      own.register(_StubHandler(RecordKind.note));
+      own.register(
+        _StubHandler(RecordKind.labels, holdSeverity: SyncSeverity.systemic),
+      );
+
+      check(own.severityOf(RecordKind.note)).equals(SyncSeverity.local);
+      check(own.severityOf(RecordKind.labels)).equals(SyncSeverity.systemic);
     });
   });
 

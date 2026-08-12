@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/data/session_store.dart';
 import 'package:keepclone/auth/domain/device_name_service.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
+import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
@@ -15,6 +16,8 @@ import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/sync_module.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_cubit.dart';
+import 'package:keepclone/auth/domain/auth_service.dart';
+import 'test_auth.dart';
 import 'test_services.dart';
 import 'package:provider/provider.dart';
 
@@ -56,6 +59,7 @@ class TestHarness {
     );
     final services = TestServices(database, snapshotQueue);
     final syncRepository = SyncRepository(database);
+    final quarantine = QuarantineRepository(database);
     // Suspended, and deliberately: with no session it assembles no stack
     // and starts no timer, which is all a presentation test needs from it.
     // Anything asserting about syncing belongs in test/sync/, against the
@@ -65,7 +69,7 @@ class TestHarness {
       keyring: () => null,
       cryptoSuite: Aead1CryptoSuite(),
       syncRepository: syncRepository,
-      quarantine: QuarantineRepository(database),
+      quarantine: quarantine,
       recordGateway: services.gateway,
       beforeFirstPull: services.beforeFirstPull,
       transactor: services.transactor,
@@ -81,6 +85,7 @@ class TestHarness {
       snapshotQueue: snapshotQueue,
       services: services,
       syncRepository: syncRepository,
+      quarantine: quarantine,
       syncModule: syncModule,
     );
   }
@@ -90,6 +95,7 @@ class TestHarness {
     required this.snapshotQueue,
     required this.services,
     required this.syncRepository,
+    required this.quarantine,
     required this.syncModule,
   });
 
@@ -97,6 +103,11 @@ class TestHarness {
   final SnapshotQueue snapshotQueue;
   final TestServices services;
   final SyncRepository syncRepository;
+
+  /// The ledger the sync module reads, so a presentation test can put a
+  /// version in it and see what the shell says about one.
+  final QuarantineRepository quarantine;
+
   final SyncModule syncModule;
 
   RecordGateway get recordGateway => services.gateway;
@@ -105,9 +116,16 @@ class TestHarness {
   LabelService get labelService => services.labels;
   DeviceNameService get deviceNameService => services.devices;
 
+  /// Signed out, and never asked to change that: the screens under test read
+  /// the session and the account screen offers to end it. It is here rather
+  /// than in each test because `app.dart` provides it, and a screen that
+  /// could not reach it here could not reach it there either.
+  final AuthService authService = signedOutAuthService();
+
   Widget wrap(Widget child) {
     return MultiProvider(
       providers: [
+        Provider<AuthService>.value(value: authService),
         Provider<SettingsService>.value(value: settingsService),
         Provider<NoteService>.value(value: noteService),
         Provider<LabelService>.value(value: labelService),
@@ -121,7 +139,10 @@ class TestHarness {
           ),
         ),
       ],
-      child: MaterialApp(home: child),
+      // The app's own theme, because some of what the shell says it says in
+      // colour, and those tokens are a `ThemeExtension` a bare `MaterialApp`
+      // does not carry (`core/theme/app_theme.dart`).
+      child: MaterialApp(theme: AppTheme.light(), home: child),
     );
   }
 }

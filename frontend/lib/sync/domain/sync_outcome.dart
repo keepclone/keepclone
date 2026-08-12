@@ -1,9 +1,10 @@
 /// What one flush attempt did.
 ///
-/// Named for a single attempt rather than a level-triggered "sync state"
-/// on purpose: what an indicator should display cannot be designed until
-/// `F001` says what it needs, and an attempt's result is the fact that is
-/// true regardless.
+/// Named for a single attempt rather than a level-triggered "sync state" on
+/// purpose: an attempt's result is the fact that is true regardless of what
+/// is made of it. The level-triggered view is `SyncStatus`, which
+/// `SyncStatusTracker` keeps by folding these into what the database
+/// already says.
 sealed class SyncOutcome {
   const SyncOutcome();
 }

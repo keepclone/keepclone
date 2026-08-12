@@ -57,9 +57,10 @@ const String refusedWholeRequest = 'refused-whole-request';
 /// field here that could carry one, and the user is meant to copy this into
 /// a bug report (`doc/adr/0024-unapplicable-records-are-quarantined.md` §9).
 ///
-/// Depth and reasons are readable state rather than a screen: what to say
-/// about an edit that is waiting is `F001`'s to decide
-/// (`doc/adr/0028-outbox-gate.md` §7).
+/// The [hold] is what the sync status turns into a severity and a remedy —
+/// `needsANewerWriter` means update the app, `rejectedPermanently` means
+/// report it, the rest mean try again (`doc/adr/0028-outbox-gate.md` §6,
+/// §7). Naming the record itself, and acting on it, is `F046`'s.
 class OutboxHoldDetail {
   const OutboxHoldDetail({
     required this.recordId,

@@ -28,7 +28,6 @@ abstract class NotesListState with _$NotesListState {
     required LabelIndex labelIndex,
     required int columnCount,
     required NoteSortOrder sortOrder,
-    required int pendingSyncCount,
   }) = _NotesListState;
 
   const NotesListState._();

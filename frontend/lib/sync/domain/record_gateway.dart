@@ -7,6 +7,7 @@ import 'record_fetch.dart';
 import 'record_handler.dart';
 import 'record_kind.dart';
 import 'record_payload.dart';
+import 'sync_severity.dart';
 import 'unreadable_record.dart';
 
 /// The one crossing between every feature and the wire
@@ -106,6 +107,13 @@ class RecordGateway {
   /// Whether the account keeps only the newest version of [kind].
   bool keepsOnlyNewestVersion(RecordKind kind) =>
       _handlerFor(kind).keepsOnlyNewestVersion;
+
+  /// What a hold on [kind] costs the account.
+  ///
+  /// Asked of the registry for the reason [supportedGeneration] is: the
+  /// answer is the domain's, and sync only routes the question
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §6).
+  SyncSeverity severityOf(RecordKind kind) => _handlerFor(kind).holdSeverity;
 
   /// The newest payload generation [kind]'s decoders were written for.
   ///

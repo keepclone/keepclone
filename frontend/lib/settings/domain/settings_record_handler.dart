@@ -3,6 +3,7 @@ import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_handler.dart';
 import '../../sync/domain/record_ids.dart';
 import '../../sync/domain/record_kind.dart';
+import '../../sync/domain/sync_severity.dart';
 import 'settings_snapshot.dart';
 
 /// How the account's settings record crosses the wire
@@ -41,6 +42,14 @@ class SettingsRecordHandler extends RecordHandler<SettingsSnapshot> {
     'devices_record_id',
     'recovery_kit_saved',
   };
+
+  /// This is the record the other addresses live inside, so a hold on it
+  /// stops the account's own pointers moving: a label set or a devices
+  /// record the account relocates is not found, and this device keeps
+  /// writing to where they used to be
+  /// (`doc/adr/0018-records-on-the-wire.md`).
+  @override
+  SyncSeverity get holdSeverity => SyncSeverity.systemic;
 
   @override
   bool get keepsOnlyNewestVersion => true;

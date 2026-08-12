@@ -33,12 +33,10 @@ class NotesListCubit extends Cubit<NotesListState> {
            labelIndex: LabelIndex.empty,
            columnCount: 2,
            sortOrder: NoteSortOrder.lastEdited,
-           pendingSyncCount: 0,
          ),
        ) {
     _subscribeToNotes();
     _labelsSubscription = _labelService.watchIndex().listen(_onLabels);
-    unawaited(refreshPendingCount());
   }
 
   final NoteService _noteService;
@@ -137,23 +135,26 @@ class NotesListCubit extends Cubit<NotesListState> {
 
   Future<void> toggleArchived(String noteId) async {
     await _noteService.toggleArchived(noteId);
-    await refreshPendingCount();
+    await refreshStatus();
   }
 
-  /// Asks for a flush and refreshes the pending count either way.
+  /// Asks for a flush and re-reads the status either way.
   ///
   /// It goes through [SyncModule] rather than the engine so it cannot start
   /// a second flush alongside the periodic one, and so an unreachable
   /// server stays the expected state it is rather than an exception here.
   Future<void> syncNow() async {
     await _syncModule.syncNow();
-    await refreshPendingCount();
+    await refreshStatus();
   }
 
-  Future<void> refreshPendingCount() async {
-    final count = await _syncModule.pendingChangeCount();
-    emit(state.copyWith(pendingSyncCount: count));
-  }
+  /// Tells sync to re-read what is outstanding, after an edit this screen
+  /// made or one it came back from.
+  ///
+  /// Delegated rather than copied into the state: what is outstanding is one
+  /// value that `SyncModule` publishes, and a second copy of the count in
+  /// here is exactly what drifted from the account screen's before.
+  Future<void> refreshStatus() => _syncModule.refreshStatus();
 
   @override
   Future<void> close() {

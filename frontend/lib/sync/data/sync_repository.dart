@@ -214,6 +214,34 @@ class SyncRepository {
     return SyncCursor(value: position);
   }
 
+  /// When this device last finished a sync, or null if it never has.
+  ///
+  /// A value that will not parse reads as null rather than throwing. The row
+  /// is only ever written by [saveLastSuccessfulSync], so an unreadable one
+  /// means the database was edited by hand or corrupted — and a status is not
+  /// worth failing a launch over, when "never" is a state it already has to
+  /// be able to describe.
+  Future<DateTime?> loadLastSuccessfulSync() async {
+    final stored = await _valueOf(lastSuccessfulSyncKey);
+    if (stored == null) return null;
+    return DateTime.tryParse(stored)?.toUtc();
+  }
+
+  /// Remembers that a sync finished at [when].
+  ///
+  /// Stored in UTC so a device that changes time zone does not appear to have
+  /// synced hours ago or hours hence.
+  Future<void> saveLastSuccessfulSync(DateTime when) async {
+    await _db
+        .into(_db.keyValueEntries)
+        .insertOnConflictUpdate(
+          KeyValueEntriesCompanion.insert(
+            key: lastSuccessfulSyncKey,
+            value: when.toUtc().toIso8601String(),
+          ),
+        );
+  }
+
   /// Whether this device rejoined its account owing it work that has not been
   /// reconciled against a fresh read of the log yet.
   ///

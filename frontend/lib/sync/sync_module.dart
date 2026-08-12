@@ -27,6 +27,8 @@ import 'domain/sync_codec.dart';
 import 'domain/sync_engine.dart';
 import 'domain/sync_outcome.dart';
 import 'domain/sync_scheduler.dart';
+import 'domain/sync_status.dart';
+import 'domain/sync_status_tracker.dart';
 
 /// The sync feature, as one thing (`doc/adr/0022-features-are-modules.md`).
 ///
@@ -73,6 +75,14 @@ class SyncModule implements Module {
       interval: interval,
       logger: logger,
     );
+    // After the scheduler, because it reads what the scheduler publishes.
+    _tracker = SyncStatusTracker(
+      outcomes: _scheduler.outcomes,
+      updateRequired: _scheduler.updateRequired,
+      syncRepository: _syncRepository,
+      quarantine: _quarantine,
+      recordGateway: _recordGateway,
+    );
     _session.addListener(_onSessionChanged);
     // With whatever it already holds: `main.dart` restores a session before
     // `runApp`, so a returning user must not wait for a transition that
@@ -113,6 +123,7 @@ class SyncModule implements Module {
       StreamController<SyncActivation>();
 
   late final SyncScheduler _scheduler;
+  late final SyncStatusTracker _tracker;
 
   /// The token the current stack was built for, or null while suspended.
   /// The same identity the sign-in gate keys its widget on.
@@ -126,7 +137,8 @@ class SyncModule implements Module {
   ];
 
   /// What each flush attempt did — the periodic ones and the requested ones
-  /// alike. Broadcast and without replay; `F001`'s indicator reads this.
+  /// alike. Broadcast and without replay; [status] is built on it, and the
+  /// account screen reports the outcome of a sync the user asked for.
   Stream<SyncOutcome> get outcomes => _scheduler.outcomes;
 
   /// Whether this build is below the server's API floor, so sync has stopped
@@ -142,6 +154,21 @@ class SyncModule implements Module {
   /// snapshots still queue, and the queue drains after the upgrade.
   ValueListenable<bool> get updateRequired => _scheduler.updateRequired;
 
+  /// The state of sync, as one value, for every surface that shows any of
+  /// it.
+  ///
+  /// One value and not a field per fact: the pending count, the icon's state
+  /// and the sentence beside it all come from here, so they cannot drift
+  /// apart the way two independently refreshed counts did.
+  ValueListenable<SyncStatus> get status => _tracker.status;
+
+  /// Re-reads the status now, for a caller that just changed something.
+  ///
+  /// The periodic attempts republish it anyway; this is what makes a screen
+  /// coming back into view show the effect of the edit that was made while
+  /// it was away, rather than five seconds later.
+  Future<void> refreshStatus() => _tracker.refresh();
+
   /// How many changes this device still owes the server.
   ///
   /// Read through the module rather than through `SyncRepository`, because
@@ -149,14 +176,17 @@ class SyncModule implements Module {
   /// holding a repository (`doc/adr/0022-features-are-modules.md`). It
   /// answers with no session too — what is queued does not depend on there
   /// being one.
+  ///
+  /// A point read, for a caller that needs the number and not the state that
+  /// carries it; a screen showing what is outstanding reads [status].
   Future<int> pendingChangeCount() => _syncRepository.pendingChangeCount();
 
-  /// How many versions this device pulled and could not apply.
+  /// How many versions this device pulled and could not apply
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §8).
   ///
-  /// Readable rather than displayed: a quarantine nobody can see is a skip
-  /// with extra steps
-  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §8), and what
-  /// to say about a non-zero depth is `F001`'s to decide.
+  /// A point read, like [pendingChangeCount]. What the shell says about a
+  /// non-zero depth it says from [status], which carries the same number
+  /// beside the severity and the remedy.
   Future<int> quarantineDepth() => _quarantine.depth();
 
   /// What is held, in a shape with no payload in it.
@@ -172,8 +202,8 @@ class SyncModule implements Module {
   /// The outward mirror of [quarantineDepth], and readable for the same
   /// reason: a gate nobody can see is a silent drop with extra steps
   /// (`doc/adr/0028-outbox-gate.md` §7). Each of these is an edit of the
-  /// user's that has *not* been delivered, which is what `F001` has to be
-  /// able to say rather than looking synced.
+  /// user's that has *not* been delivered, which is why a non-zero depth
+  /// makes [status] say `attention` rather than look synced.
   Future<int> heldOutboxDepth() => _syncRepository.heldRowCount();
 
   /// What is being held on the way out, in a shape with no payload in it.
@@ -268,6 +298,10 @@ class SyncModule implements Module {
   }
 
   Future<void> _tearDown() async {
+    // Before the scheduler, which owns the `updateRequired` notifier the
+    // tracker listens to. Disposing a notifier that still has listeners is
+    // the kind of thing that surfaces as a flake three tests later.
+    await _tracker.dispose();
     // Closed *before* the scheduler is disposed, and awaited: `close()`
     // completes only once every activation has been delivered. Tearing the
     // scheduler down first would let it cancel its subscription while an

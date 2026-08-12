@@ -4,6 +4,7 @@ import '../../settings/domain/settings_service.dart';
 import '../../sync/domain/fork_outcome.dart';
 import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_kind.dart';
+import '../../sync/domain/sync_severity.dart';
 import 'devices_snapshot.dart';
 
 /// How the account's device names cross the wire
@@ -29,6 +30,13 @@ class DevicesRecordHandler extends RecordHandler<DevicesSnapshot> {
   /// inside `entries`, and what an entry carries is the snapshot's to say.
   @override
   Set<String> get payloadFields => const {'entries'};
+
+  /// A held devices record can block enrolling another device: this is the
+  /// set an enrolment adds itself to, and one that will not travel leaves
+  /// the new device unnamed on the account
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §6).
+  @override
+  SyncSeverity get holdSeverity => SyncSeverity.systemic;
 
   @override
   bool get keepsOnlyNewestVersion => true;

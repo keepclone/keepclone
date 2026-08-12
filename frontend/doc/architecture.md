@@ -635,9 +635,9 @@ supersede rule (a newer version of the record is delivered, which makes the
 held row redundant, since a snapshot is the whole record) and
 `SyncModule.retryHeldRecord`, which drops the record's held rows and marks
 it dirty so the next flush assembles it again from the domain tables.
-`SyncModule.heldOutboxDepth` and `heldOutboxRows` are the read paths F001
-needs; like the quarantine's, the detail type has no field that could carry
-a payload.
+`SyncModule.heldOutboxDepth` and `heldOutboxRows` are the read paths the
+sync status is built on ("What sync says about itself", below); like the
+quarantine's, the detail type has no field that could carry a payload.
 
 **The pull position is auth's to drop, not sync's.** `AuthService.enrol` is
 the only place that can tell a device rejoining an account it was signed out
@@ -809,11 +809,11 @@ only then is the `ApiClient` closed. `Module.dispose()` is `void`, so the
 module starts that without blocking the widget tree.
 
 The exit push lives here too, as another caller of `syncNow()`
-(`deliverOnTheWayOut`, above), and the sync-state indicator (`F001`) will as
-a listener on `outcomes`. The module holds the `SnapshotQueue` for the first
-of those, and it is the one dependency it has that is not per-session: the
-queue outlives every session, because what it holds has to survive signing
-out and back in.
+(`deliverOnTheWayOut`, above), and `SyncStatusTracker` as a listener on
+`outcomes` (see "What sync says about itself"). The module holds the
+`SnapshotQueue` for the first of those, and it is the one dependency it has
+that is not per-session: the queue outlives every session, because what it
+holds has to survive signing out and back in.
 
 `HttpSyncTransport` talks to the real backend; `MockSyncTransport` remains
 for tests. Swapping the real one in required no change to `SyncEngine` or
@@ -969,6 +969,83 @@ serialised — and whether a domain's state is wanted before the shell renders
 is a property of that domain, not of its wire label. It is the same reason
 `keepsOnlyNewestVersion` sits on the handler.
 
+### What sync says about itself
+
+`SyncStatusTracker` holds one `SyncStatus`, `SyncModule.status` publishes
+it, and every surface that shows any of sync reads that one value. Before
+this there were two counts of the same thing — the notes list's and the
+account screen's — each refreshed by hand after a different set of actions,
+and a device that was syncing fine looked exactly like one that had been
+broken for a week.
+
+**The tracker only keeps it true; the derivation is a pure function.**
+`SyncStatus.from` takes the facts read together — the persisted last
+success, the pending count, the held rows, the quarantined versions,
+whether the build is below the API floor, and whether the last attempt was
+unreachable or failed — and returns the state, the severity and the remedy.
+It can therefore be tested exhaustively without a clock, a database or a
+stream, and the tracker is left with subscribing, persisting and re-reading.
+
+**Three states, because the icon aggregates over everything.** `synced`,
+`waiting`, `attention`. "Syncing now" is not among them: it would be an
+answer to a question only the account screen's button asks, and that button
+spins on its own. Attention is where being honest costs something — a held
+row is an undelivered edit, and a quarantined version is content this device
+knows it does not have.
+
+**Offline is a state, and it escalates.** Quiet while the last success is
+recent, `attention` once nothing has synced for 24 hours, queued work or
+not: a device that has not pulled in a day is showing stale notes. A device
+that has never synced measures that window from when the tracker started,
+because a day of not reaching the server is the same fact either way. That
+escalation is the whole point — without it "offline for a minute" and "the
+server address moved last week" look identical again.
+
+**The last successful sync is durable**, in `key_value` beside the pull
+cursor (`last_successful_sync`, ISO-8601 UTC). A timestamp that reset every
+launch could only say "not since this app opened", which every healthy
+device is true of for its first five seconds. A value that will not parse
+reads as "never": a status is not worth failing a launch over.
+
+**Severity is the domain's and loudness is the shell's**
+([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md) §6,
+[ADR-0028](../../doc/adr/0028-outbox-gate.md) §6). `RecordHandler` declares
+`holdSeverity` — abstract with no default, like `fetchedWhen` and
+`resolveFork`, so a kind added later cannot inherit an answer nobody thought
+about. Notes and labels are `local`, settings and devices `systemic`. The
+gateway routes the question (`severityOf`), the status takes the worst
+outstanding, and the icon renders it as colour: the warning token for
+`local`, `colorScheme.error` for `systemic`. A quarantined version with no
+kind at all counts as systemic — it failed before anything could say what it
+was, so it cannot be ruled out as the account's own state.
+
+**Colour is never the only carrier.** Amber is this app's seed colour, so
+`colorScheme.tertiary` and its neighbours are all in that family and a
+warning drawn from one would read as decoration; the warning is an explicit
+token per brightness, in the `StatusColors` theme extension. The same
+sentence the colour stands for is on the tooltip and on the icon's semantics
+label.
+
+**Every attention state names exactly one remedy** — sync now, update the
+app, or report — derived from the typed hold and quarantine reasons, worst
+first. `undecryptableEnvelope` sits under "sync now" deliberately: a key
+that has not arrived yet does arrive, and the retry is what applies the
+record then. What is *not* here is which record and what to do about it:
+that is the detail view, its retry / discard / report actions and the
+sanitized detail, which is `F046`.
+
+**The tracker owns no timer.** The scheduler ticks while a session is
+active and publishes an outcome each time, so staleness is re-evaluated at
+least that often; while suspended there is no session and the login screen
+is what is on screen. A timer here would also have to be unwound in the
+widget-test harness, whose teardown ordering is already load-bearing. The
+cost is that staleness rides somebody else's loop — a change that stopped
+that loop with a session live would freeze the icon.
+
+**Teardown order: tracker first, then scheduler.** The scheduler owns the
+`updateRequired` notifier the tracker listens to, and disposing a notifier
+that still has listeners surfaces as a flake somewhere else entirely.
+
 ## Auth
 
 The app opens on a sign-in gate when there's no stored session
@@ -1041,8 +1118,11 @@ acting. Without that, re-enrolling while a request was in flight would sign
 out the session just created.
 
 Two things a revocation deliberately does **not** do: it does not touch
-local data or the keyring (see Keys, below), and it does not explain
-itself on the gate — the message is `F001`'s. What becomes of unsynced edits
+local data or the keyring (see Keys, below), and it does not explain itself
+on the gate. Saying so is the sync surface's: the account screen reports
+`SyncSessionRejected` to whoever pressed "Sync now", and the ambient status
+leaves the outcome alone, because a session that has ended is not a state a
+signed-out shell has anything to say about. What becomes of unsynced edits
 after re-login is settled: enrolment marks them, and the rejoin pass
 described under Sync filters them against a fresh reading of the log.
 

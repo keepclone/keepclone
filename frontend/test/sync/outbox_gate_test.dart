@@ -19,6 +19,7 @@ import 'package:keepclone/sync/domain/record_handler.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
+import 'package:keepclone/sync/domain/sync_severity.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
 
@@ -174,6 +175,9 @@ class _UnresolvableHandler extends RecordHandler<Map<String, Object?>> {
 
   @override
   Set<String> get payloadFields => const {};
+
+  @override
+  SyncSeverity get holdSeverity => SyncSeverity.local;
 
   @override
   bool get keepsOnlyNewestVersion => false;

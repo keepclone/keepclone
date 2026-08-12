@@ -5,6 +5,7 @@ import '../../sync/domain/fork_outcome.dart';
 import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_kind.dart';
 import '../../sync/domain/record_payload.dart';
+import '../../sync/domain/sync_severity.dart';
 import 'note_service.dart';
 import 'note_snapshot.dart';
 
@@ -39,6 +40,12 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
     'forked_from',
     'document',
   };
+
+  /// A held note costs the account one note: it is stale, or the edit of it
+  /// is undelivered. Every other note keeps working, and so does everything
+  /// that is not a note.
+  @override
+  SyncSeverity get holdSeverity => SyncSeverity.local;
 
   /// Every version of a note is retained: history is a feature notes have
   /// and the other three records do not
