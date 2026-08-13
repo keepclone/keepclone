@@ -19,6 +19,7 @@ void main() {
     bool readOnly = false,
     VoidCallback? onUndo,
     VoidCallback? onRedo,
+    VoidCallback? onMarkup,
   }) async {
     await tester.pumpWidget(
       harness.wrap(
@@ -30,6 +31,7 @@ void main() {
             canRedo: canRedo,
             onUndo: onUndo ?? () {},
             onRedo: onRedo ?? () {},
+            onMarkup: onMarkup ?? () {},
             readOnly: readOnly,
           ),
         ),
@@ -47,24 +49,64 @@ void main() {
   double leftEdgeOf(WidgetTester tester, IconData glyph) =>
       tester.getTopLeft(find.byIcon(glyph)).dx;
 
-  testWidgets('the bar reads add, colour, undo, redo, more from the left', (
+  testWidgets(
+    'the bar reads add, colour, markup, undo, redo, more from the left',
+    (tester) async {
+      final harness = TestHarness();
+
+      await showBar(tester, harness, canUndo: true, canRedo: true);
+
+      check(leftEdgeOf(tester, Icons.add_box_outlined)) //
+          .isLessThan(leftEdgeOf(tester, Icons.palette_outlined));
+      check(leftEdgeOf(tester, Icons.palette_outlined)) //
+          .isLessThan(leftEdgeOf(tester, Icons.text_format));
+      check(leftEdgeOf(tester, Icons.text_format)) //
+          .isLessThan(leftEdgeOf(tester, Icons.undo));
+      check(leftEdgeOf(tester, Icons.undo)) //
+          .isLessThan(leftEdgeOf(tester, Icons.redo));
+      check(leftEdgeOf(tester, Icons.redo)) //
+          .isLessThan(leftEdgeOf(tester, Icons.more_vert));
+
+      await tearDownHarness(tester, harness);
+    },
+  );
+
+  testWidgets('the markup button asks the screen for the markup strip', (
     tester,
   ) async {
     final harness = TestHarness();
+    var asked = 0;
 
-    await showBar(tester, harness, canUndo: true, canRedo: true);
+    await showBar(tester, harness, onMarkup: () => asked++);
+    await tester.tap(find.byTooltip('Formatting'));
+    await tester.pumpAndSettle();
 
-    check(leftEdgeOf(tester, Icons.add_box_outlined)) //
-        .isLessThan(leftEdgeOf(tester, Icons.palette_outlined));
-    check(leftEdgeOf(tester, Icons.palette_outlined)) //
-        .isLessThan(leftEdgeOf(tester, Icons.undo));
-    check(leftEdgeOf(tester, Icons.undo)) //
-        .isLessThan(leftEdgeOf(tester, Icons.redo));
-    check(leftEdgeOf(tester, Icons.redo)) //
-        .isLessThan(leftEdgeOf(tester, Icons.more_vert));
+    check(asked).equals(1);
 
     await tearDownHarness(tester, harness);
   });
+
+  testWidgets(
+    'and is disabled, not hidden, on a note that may not be written',
+    (tester) async {
+      // Unlike undo and redo, which come and go with the history: formatting
+      // is offered on every note, so a greyed control is how the bar says
+      // "here, but not on this one".
+      final harness = TestHarness();
+
+      await showBar(tester, harness, readOnly: true);
+
+      final markup = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byIcon(Icons.text_format),
+          matching: find.byType(IconButton),
+        ),
+      );
+      check(markup.onPressed).isNull();
+
+      await tearDownHarness(tester, harness);
+    },
+  );
 
   testWidgets('a note with no history yet offers neither undo nor redo', (
     tester,

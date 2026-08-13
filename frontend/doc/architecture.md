@@ -284,8 +284,8 @@ above, so there is nothing of the user's in that history to lose.
 ## The editor's bottom bar, and its deliberate placeholders
 
 `EditorBottomBar` is the frame the rest of the editor work hangs on: add,
-colour, undo, redo and more, left to right, with three bottom sheets behind
-them. Most of what it offers does not exist yet — attachments and checkboxes
+colour, markup, undo, redo and more, left to right, with three bottom sheets
+behind them. Most of what it offers does not exist yet — attachments and checkboxes
 behind the plus, note colour behind the palette, search / delete / copy /
 send behind the more button — and each of those opens one plain
 `showNotYetImplementedDialog` rather than being absent. **That is the
@@ -313,8 +313,11 @@ only ever true directly after an undo, so showing each with its own stack
 would shift the rest of the bar sideways on every undo and redo.
 
 **Read-only reaches the bar too.** A note this device may not write hides
-undo and redo — undoing writes the document back — and disables the labels
-entry. The placeholders stay offered, because they write nothing on any note.
+undo and redo — undoing writes the document back — and disables the markup
+and labels entries. The placeholders stay offered, because they write nothing
+on any note. Markup is *disabled* rather than hidden, unlike undo and redo:
+those come and go with the history, while formatting is offered on every
+note, so a greyed control is how the bar says "here, but not on this one".
 
 The bar takes facts (`canUndo`, `lastEditedAt`, callbacks) rather than the
 `EditorSession` that has them, so it can be driven from a widget test without
@@ -322,6 +325,68 @@ a session, a database and a sync module behind it. The more sheet's title is
 `relativeTime` over the note's `updatedAt` — the same phrasing sync uses for
 its last successful sync, so the app has one way of saying how long ago
 something happened.
+
+### The markup row is a peer of the bar, not a mode inside it
+
+The underlined-A button replaces the bar with `MarkupToolbar`: H1, H2, Aa,
+bold, italic, underline and clear formatting, scrolling horizontally, with a
+close button pinned on the right that does not scroll — a control the user
+has to scroll to in order to get back out is a trap.
+
+**`NoteEditorScreen` chooses which of the two fills the strip.** The two rows
+share the strip and nothing else, and the screen already holds the other half
+of the decision: `readOnly`, resolved once at the top from
+`attentionFor(status, noteId)`. Because the choice reads `_formatting &&
+!readOnly`, a note frozen by sync *while the markup row is open* falls back
+to the action bar rather than leaving live formatting controls over a
+document that would refuse them.
+
+**`TextMarkup` (`notes/domain/`) holds the rules; the widgets hold none.** It
+wraps one `EditorState` and answers, per style, "is this on the selection"
+and "apply it". It is built per frame from `session.editorState` and holds
+nothing, which is what makes it correct when a version arriving from the
+account replaces that state entirely. It is deliberately *not* on
+`EditorSession`: that class owns a lifetime — open, watch, persist, dispose —
+and seven more methods about text styling would be a second job in it.
+
+Everything in the row is AppFlowy's own
+([ADR-0006](../../doc/adr/0006-appflowy-editor-stays.md)):
+`formatNode` with a `heading`/`paragraph` node type for the block styles,
+`toggleAttribute` for the character styles, and `formatDelta` with `null`
+values to clear them — null rather than `false` because `composeAttributes`
+drops null keys, so the delta ends up with no mention of the style instead of
+a stored `bold: false` it carries around forever. No node type and no
+attribute is introduced here.
+
+Three rules are ours rather than the editor's, and each is a decision:
+
+- **Pressing the block style a line already has returns it to body**, so H1
+  is a switch rather than a one-way door. AppFlowy's own heading control
+  behaves this way.
+- **A press that would change nothing writes nothing.** Every applied
+  transaction is a stored document, a queued snapshot and a sync, so "Aa" on
+  a paragraph must not queue a version of an unchanged note.
+- **A button shows what pressing it would turn off.** Over a range that is
+  "the whole selection carries it". Under a caret it is the pending toggle if
+  there is one and otherwise the style of the character just before — the
+  same rule `toggleAttribute` uses to decide what the press does, so the
+  button and its effect can never disagree.
+
+**The row lives outside the editor, and that is load-bearing.** AppFlowy's
+keyboard service clears the selection when its focus node loses focus
+(`keyboard_service_widget.dart`), so a control that took focus on tap would
+format nothing at all. Material buttons do not request focus on a touch tap,
+so this works — but it works by a property of Flutter's buttons rather than
+by anything the toolbar does, which is why
+`markup_toolbar_test.dart` mounts a real editor, focuses it, and taps a
+button to keep the property honest.
+
+The row rebuilds from `selectionNotifier` and `toggledStyleNotifier` merged.
+The first is enough for most of it: `PropertyValueNotifier` fires on every
+assignment rather than only on a change, and `EditorState.apply` ends by
+assigning the selection — so every transaction redraws the row. The second is
+for the caret case, where nothing about the document changed and the only
+news is what the next keystroke will carry.
 
 ## Persistence (Drift / SQLite)
 

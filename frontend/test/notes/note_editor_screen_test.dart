@@ -17,6 +17,7 @@ import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
 import 'package:provider/provider.dart';
 
 import '../support/test_harness.dart';
@@ -340,6 +341,102 @@ void main() {
 
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('the markup strip takes the bar\'s place, and gives it back', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+
+    await openEditor(tester, harness, note.id);
+    await tester.tap(find.byTooltip('Formatting'));
+    await tester.pumpAndSettle();
+
+    check(find.byType(MarkupToolbar).evaluate()).isNotEmpty();
+    check(find.byType(EditorBottomBar).evaluate()).isEmpty();
+
+    await tester.tap(find.byTooltip('Close formatting'));
+    await tester.pumpAndSettle();
+
+    check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
+    check(find.byType(MarkupToolbar).evaluate()).isEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('a note frozen while the strip is open falls back to the bar', (
+    tester,
+  ) async {
+    // Formatting writes the document, so it belongs to the same refusal as
+    // the title, the body and the labels — including when the refusal
+    // arrives after the strip is already open.
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+
+    await openEditor(tester, harness, note.id);
+    await tester.tap(find.byTooltip('Formatting'));
+    await tester.pumpAndSettle();
+    check(find.byType(MarkupToolbar).evaluate()).isNotEmpty();
+
+    await quarantineTheNote(harness, note.id);
+    await harness.syncModule.refreshStatus();
+    await tester.pumpAndSettle();
+
+    check(find.byType(MarkupToolbar).evaluate()).isEmpty();
+    check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('bold on a selection survives a save and a reopen', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+    await harness.noteService.recordTransaction(
+      noteId: note.id,
+      documentJson:
+          (Document.blank()..insert([0], [paragraphNode(text: 'hello')]))
+              .toJson(),
+    );
+
+    await tester.pumpWidget(harness.wrap(_EditorLauncher(noteId: note.id)));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    // The selection is set on the editor's own state rather than by
+    // dragging: what is under test is what the toolbar does with a
+    // selection, not how AppFlowy builds one from a gesture.
+    final opened = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+    opened.editorState.selection = Selection.single(
+      path: [0],
+      startOffset: 0,
+      endOffset: 5,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Formatting'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Bold'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    final stored = await harness.noteService.loadDocumentJson(note.id);
+    check(stored).isNotNull().contains('"bold":true');
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final reopened = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+    final delta = reopened.editorState.document.nodeAtPath([0])!.delta!;
+    final attributes = delta
+        .slice(0, 1)
+        .whereType<TextInsert>()
+        .first
+        .attributes;
+    check(attributes).isNotNull().containsKey('bold');
+
     await tearDownHarness(tester, harness);
   });
 

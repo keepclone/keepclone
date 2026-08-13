@@ -12,6 +12,7 @@ import '../../domain/note_service.dart';
 import 'note_editor_style.dart';
 import 'widgets/editor_bottom_bar.dart';
 import 'widgets/label_chip_input.dart';
+import 'widgets/markup_toolbar.dart';
 
 /// Hosts one [EditorSession] for the lifetime of this screen. The session
 /// is opened in [initState] and disposed in [dispose], which is what gives
@@ -33,6 +34,13 @@ import 'widgets/label_chip_input.dart';
 /// The app bar carries what acts on the note as a record — pin and archive.
 /// Everything else is [EditorBottomBar]'s, including the entries whose
 /// features are not built yet.
+///
+/// **The bottom strip holds one of two rows**, and this screen is what
+/// chooses: the action bar, or the [MarkupToolbar] its underlined-A button
+/// asks for. The choice lives here because the other half of it already
+/// does — a note this device may not write gets the action bar whatever was
+/// showing, so a note frozen by sync mid-edit falls back rather than leaving
+/// live formatting controls over a document that would refuse them.
 class NoteEditorScreen extends StatefulWidget {
   const NoteEditorScreen({super.key, required this.noteId});
 
@@ -49,6 +57,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   // asynchronous and the screen can be popped before it finishes, and a
   // controller that always exists is one dispose() cannot get wrong.
   final TextEditingController _titleController = TextEditingController();
+  bool _formatting = false;
 
   @override
   void initState() {
@@ -180,17 +189,28 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               ],
             ),
           ),
-          bottomNavigationBar: EditorBottomBar(
-            noteId: widget.noteId,
-            lastEditedAt: session.note.updatedAt,
-            canUndo: session.canUndo,
-            canRedo: session.canRedo,
-            onUndo: session.undo,
-            onRedo: session.redo,
-            readOnly: readOnly,
-          ),
+          bottomNavigationBar: _bottomStrip(session, readOnly: readOnly),
         );
       },
+    );
+  }
+
+  Widget _bottomStrip(EditorSession session, {required bool readOnly}) {
+    if (_formatting && !readOnly) {
+      return MarkupToolbar(
+        editorState: session.editorState,
+        onClose: () => setState(() => _formatting = false),
+      );
+    }
+    return EditorBottomBar(
+      noteId: widget.noteId,
+      lastEditedAt: session.note.updatedAt,
+      canUndo: session.canUndo,
+      canRedo: session.canRedo,
+      onUndo: session.undo,
+      onRedo: session.redo,
+      onMarkup: () => setState(() => _formatting = true),
+      readOnly: readOnly,
     );
   }
 }

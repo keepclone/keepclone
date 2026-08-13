@@ -6,7 +6,7 @@ import 'not_yet_implemented_dialog.dart';
 import 'note_actions_sheet.dart';
 import 'note_colour_sheet.dart';
 
-/// The editor's bottom action bar: add, colour, undo, redo and more.
+/// The editor's bottom action bar: add, colour, markup, undo, redo and more.
 ///
 /// Most of what it offers is a placeholder, and that is the point — the bar
 /// is the frame the rest of the editor work hangs on, so its shape is built
@@ -26,6 +26,7 @@ class EditorBottomBar extends StatelessWidget {
     required this.canRedo,
     required this.onUndo,
     required this.onRedo,
+    required this.onMarkup,
     this.readOnly = false,
   });
 
@@ -39,11 +40,16 @@ class EditorBottomBar extends StatelessWidget {
   final VoidCallback onUndo;
   final VoidCallback onRedo;
 
+  /// Asks for the markup strip. What replaces this bar with it is the
+  /// screen's business, not the bar's: the two rows share the strip and
+  /// nothing else.
+  final VoidCallback onMarkup;
+
   /// Whether this note is one this device may not write.
   ///
-  /// It hides undo and redo, because undoing writes the document back, and
-  /// disables the one entry behind the more button that would write. The
-  /// placeholders stay: they write nothing on any note.
+  /// It hides undo and redo, because undoing writes the document back,
+  /// disables markup and the one entry behind the more button that would
+  /// write. The placeholders stay: they write nothing on any note.
   final bool readOnly;
 
   @override
@@ -58,6 +64,7 @@ class EditorBottomBar extends StatelessWidget {
         children: [
           const _AddToNoteButton(),
           const _ColourButton(),
+          _MarkupButton(onMarkup: readOnly ? null : onMarkup),
           if (showHistory) ...[
             _UndoButton(enabled: canUndo, onUndo: onUndo),
             _RedoButton(enabled: canRedo, onRedo: onRedo),
@@ -104,6 +111,27 @@ class _ColourButton extends StatelessWidget {
       tooltip: 'Colour',
       icon: const Icon(Icons.palette_outlined),
       onPressed: () => showNoteColourSheet(context),
+    );
+  }
+}
+
+/// Asks for the markup strip in place of this bar.
+///
+/// Disabled rather than hidden on a note this device may not write, unlike
+/// undo and redo: those come and go with the history, while formatting is
+/// offered on every note, and a greyed control is how the bar says "here,
+/// but not on this one" — the same answer the labels entry gives.
+class _MarkupButton extends StatelessWidget {
+  const _MarkupButton({required this.onMarkup});
+
+  final VoidCallback? onMarkup;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: 'Formatting',
+      icon: const Icon(Icons.text_format),
+      onPressed: onMarkup,
     );
   }
 }
