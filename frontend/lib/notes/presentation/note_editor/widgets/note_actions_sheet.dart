@@ -4,24 +4,32 @@ import '../../../../core/util/relative_time.dart';
 
 /// What the bar's more button offers to do to the note as a whole.
 ///
-/// Only [labels] leads anywhere today; the rest name their own tasks —
-/// `F022` for [searchInNote], `F007` for [delete], `F013` for [copy]. The
-/// sheet reports the choice and the caller decides what a choice can do,
-/// which is what keeps "which of these is built" in one place.
+/// [delete] and [labels] lead somewhere; the rest name their own tasks —
+/// `F022` for [searchInNote], `F013` for [copy]. The sheet reports the
+/// choice and the caller decides what a choice can do, which is what keeps
+/// "which of these is built" in one place.
 enum NoteAction {
   searchInNote('Search in note', Icons.search),
-  delete('Delete', Icons.delete_outline),
+  delete('Delete', Icons.delete_outline, writes: true),
   copy('Copy', Icons.copy_outlined),
   send('Send', Icons.send_outlined),
-  labels('Labels', Icons.label_outline);
+  labels('Labels', Icons.label_outline, writes: true);
 
-  const NoteAction(this.label, this.icon);
+  const NoteAction(this.label, this.icon, {this.writes = false});
 
   /// Shown in the sheet, and used as the title of the placeholder dialog a
   /// choice opens while its feature is unbuilt.
   final String label;
 
   final IconData icon;
+
+  /// Whether choosing this changes the note.
+  ///
+  /// The action's own property rather than a list the sheet keeps, because
+  /// the sheet's rule is "read-only disables what would write" and the
+  /// entries it applies to change as each feature lands. Trashing counts:
+  /// it queues the same snapshot a pin does.
+  final bool writes;
 }
 
 /// Bottom sheet behind the bar's more button, titled with when the note was
@@ -29,9 +37,9 @@ enum NoteAction {
 ///
 /// Returns the chosen action, or null when dismissed without choosing.
 ///
-/// [readOnly] disables the entries that would write — today that is
-/// [NoteAction.labels] alone, since every other one is a placeholder that
-/// writes nothing whatever the note's state.
+/// [readOnly] disables the entries that would write — [NoteAction.delete]
+/// and [NoteAction.labels]. The rest stay offered: they are placeholders
+/// that write nothing whatever the note's state.
 Future<NoteAction?> showNoteActionsSheet(
   BuildContext context, {
   required DateTime lastEditedAt,
@@ -69,7 +77,7 @@ class _NoteActionsSheet extends StatelessWidget {
               key: ValueKey(action),
               leading: Icon(action.icon),
               title: Text(action.label),
-              enabled: !readOnly || action != NoteAction.labels,
+              enabled: !readOnly || !action.writes,
               onTap: () => Navigator.of(context).pop(action),
             ),
         ],

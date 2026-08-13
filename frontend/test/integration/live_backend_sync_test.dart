@@ -320,6 +320,62 @@ void main() {
     ).contains(note.id);
   });
 
+  test('a trashed note is purged once its window has run out', () async {
+    if (!await _backendIsUp(serverUrl)) {
+      markTestSkipped('no backend at $serverUrl');
+      return;
+    }
+
+    // The whole deletion path in one test, which is what `F007` wiring the
+    // editor's delete made reachable: the trashed snapshot, the retention
+    // window, `DELETE /sync/records/{id}`, and the tombstone that tells the
+    // sibling (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+    //
+    // The deleting device keeps nothing in its trash, so the purge is due as
+    // soon as the note is trashed. Negative rather than zero because
+    // `trashed_at` is stored to the second.
+    final deviceD = _Device(
+      'integration-device-d',
+      trashWindow: const Duration(seconds: -2),
+    );
+    addTearDown(deviceD.dispose);
+
+    final apiKey = await deviceD.createAccount(serverUrl);
+    await deviceB.enrol(
+      serverUrl: serverUrl,
+      apiKey: apiKey,
+      recoveryCode: deviceD.auth.keyring!.recoveryCode,
+    );
+
+    final note = await deviceD.notes.createNote();
+    await deviceD.notes.updateTitle(note.id, 'Shopping list');
+    await deviceD.snapshots.flush(note.id);
+    await deviceD.flush();
+    await deviceB.flush();
+    check(await deviceB.notes.getNote(note.id)).isNotNull();
+
+    // What the editor's delete does, and nothing more.
+    await deviceD.notes.trash(note.id);
+    await deviceD.snapshots.flush(note.id);
+
+    // The trashed snapshot goes out, and the purge follows it in the same
+    // pass: the window has already elapsed by the time the push is done.
+    await deviceD.flush();
+    check(await deviceD.notes.getNote(note.id)).isNull();
+
+    // The account no longer offers the record, only the tombstone naming it.
+    final log = await deviceD.pull();
+    final left = log.snapshots.where((s) => s.recordId == note.id);
+    check(left).every((s) => s.has((it) => it.deleted, 'deleted').isTrue());
+
+    // And the sibling drops it: trashed on the way through, then purged.
+    await deviceB.flush();
+    check(await deviceB.notes.getNote(note.id)).isNull();
+    check(
+      (await deviceB.notes.watchTrash().first).map((n) => n.id),
+    ).not((it) => it.contains(note.id));
+  });
+
   test('a label created on one device reaches another with no note', () async {
     if (!await _backendIsUp(serverUrl)) {
       markTestSkipped('no backend at $serverUrl');

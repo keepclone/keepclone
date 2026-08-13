@@ -376,12 +376,12 @@ choice as a block insertion rather than as an edit plus a label.
 `EditorBottomBar` is the frame the rest of the editor work hangs on: add,
 colour, markup, undo, redo and more, left to right, with three bottom sheets
 behind them. Most of what it offers does not exist yet — attachments and checkboxes
-behind the plus, note colour behind the palette, search / delete / copy /
-send behind the more button — and each of those opens one plain
+behind the plus, note colour behind the palette, search / copy / send behind
+the more button — and each of those opens one plain
 `showNotYetImplementedDialog` rather than being absent. **That is the
 deliverable, not a shortcut**: the shape of the editor is decided once, and
-each entry is wired by the task that builds its feature. Only labels leads
-anywhere today, to the existing labels screen.
+each entry is wired by the task that builds its feature. Two entries lead
+somewhere today: labels, to the existing labels screen, and delete.
 
 **Each sheet returns the choice; the bar decides what a choice can do.**
 `showAddToNoteSheet` and `showNoteActionsSheet` pop with an enum value the
@@ -389,6 +389,19 @@ way `showSortOrderSheet` pops with a sort order, so "which of these is built"
 is one exhaustive `switch` in `_MoreButton` instead of five `Navigator` calls
 spread through the sheet rows. When a feature lands, the compiler names the
 place to wire it.
+
+**Delete is the screen's, though the control is the bar's.** The bar reports
+the choice through an `onDelete` callback and does none of it:
+`NoteEditorScreen` trashes the note through `NoteService`, pops itself, and
+says so on the app's own `ScaffoldMessenger` — the root one, so the notice
+outlives the pop and lands over the list, which is where the user is by the
+time they decide they did not mean it. Its undo is a `restore`, not an
+unwind: it clears the stamp and queues a snapshot of its own, which is what
+carries the undo to the other devices. Nothing asks for confirmation and
+nothing waits for the server, because trashing is an ordinary edit
+([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)); the
+note leaves the list on its own, since the query the list watches excludes
+trashed notes.
 
 **The palette sheet is empty on purpose.** Where the palette lives is settled
 here; which colours it holds and where one is stored on the record is not.
@@ -403,9 +416,14 @@ only ever true directly after an undo, so showing each with its own stack
 would shift the rest of the bar sideways on every undo and redo.
 
 **Read-only reaches the bar too.** A note this device may not write hides
-undo and redo — undoing writes the document back — and disables the markup
-and labels entries. The placeholders stay offered, because they write nothing
-on any note. Markup is *disabled* rather than hidden, unlike undo and redo:
+undo and redo — undoing writes the document back — and disables markup and
+the more sheet's two writing entries, delete and labels. Trashing is one of
+them because it queues the same snapshot a pin does, so offering it would
+put a row behind the gate and make read-only a lie. Which entries those are
+is `NoteAction`'s own property rather than a list the sheet keeps, since it
+changes as each feature lands. The placeholders stay offered, because they
+write nothing on any note. Markup is *disabled* rather than hidden, unlike
+undo and redo:
 those come and go with the history, while formatting is offered on every
 note, so a greyed control is how the bar says "here, but not on this one".
 
@@ -1544,8 +1562,10 @@ what is genuinely unbuilt is the exit push that decision relies on, and the
 scheduled job that would make delivery independent of the app being opened.
 Deletion is built end to end
 ([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)) —
-trashing, retention, the purge, and the rejoin filtering above — but there is
-no trash *screen* to restore from or empty (F011). Ordering and attachments
+the editor's delete, trashing, retention, the purge, and the rejoin
+filtering above — but there is no trash *screen* to restore from or empty
+(F011), so a deleted note is simply gone from view once the undo snackbar
+has passed. Ordering and attachments
 are designed and unbuilt (ADRs
 [0015](../../doc/adr/0015-ordering-via-rank-strings.md),
 [0014](../../doc/adr/0014-attachments-as-content-addressed-blobs.md)); note

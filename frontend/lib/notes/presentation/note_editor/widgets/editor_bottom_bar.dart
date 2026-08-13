@@ -27,6 +27,7 @@ class EditorBottomBar extends StatelessWidget {
     required this.onUndo,
     required this.onRedo,
     required this.onMarkup,
+    required this.onDelete,
     this.readOnly = false,
   });
 
@@ -45,11 +46,19 @@ class EditorBottomBar extends StatelessWidget {
   /// nothing else.
   final VoidCallback onMarkup;
 
+  /// Moves the note to the trash and leaves it.
+  ///
+  /// The bar reports the choice and does none of it: trashing needs the
+  /// note service, the route to pop and a messenger to offer the undo on,
+  /// and this bar is built from facts so a test can drive it without any of
+  /// them.
+  final VoidCallback onDelete;
+
   /// Whether this note is one this device may not write.
   ///
   /// It hides undo and redo, because undoing writes the document back,
-  /// disables markup and the one entry behind the more button that would
-  /// write. The placeholders stay: they write nothing on any note.
+  /// disables markup, and disables the entries behind the more button that
+  /// would write. The placeholders stay: they write nothing on any note.
   final bool readOnly;
 
   @override
@@ -73,6 +82,7 @@ class EditorBottomBar extends StatelessWidget {
           _MoreButton(
             noteId: noteId,
             lastEditedAt: lastEditedAt,
+            onDelete: onDelete,
             readOnly: readOnly,
           ),
         ],
@@ -169,16 +179,18 @@ class _RedoButton extends StatelessWidget {
 }
 
 /// Opens the sheet of actions on the note as a whole, and carries out the
-/// one of them that exists.
+/// two of them that exist.
 class _MoreButton extends StatelessWidget {
   const _MoreButton({
     required this.noteId,
     required this.lastEditedAt,
+    required this.onDelete,
     required this.readOnly,
   });
 
   final String noteId;
   final DateTime lastEditedAt;
+  final VoidCallback onDelete;
   final bool readOnly;
 
   Future<void> _open(BuildContext context) async {
@@ -193,8 +205,9 @@ class _MoreButton extends StatelessWidget {
     switch (chosen) {
       case NoteAction.labels:
         await openLabelSelection(context, noteId: noteId);
-      case NoteAction.searchInNote:
       case NoteAction.delete:
+        onDelete();
+      case NoteAction.searchInNote:
       case NoteAction.copy:
       case NoteAction.send:
         await showNotYetImplementedDialog(context, feature: chosen.label);

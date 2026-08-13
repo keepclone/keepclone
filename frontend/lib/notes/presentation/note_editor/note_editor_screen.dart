@@ -37,6 +37,10 @@ import 'widgets/note_label_chips.dart';
 /// Everything else is [EditorBottomBar]'s, including the entries whose
 /// features are not built yet.
 ///
+/// **Deleting is this screen's, though the control is the bar's.** It is the
+/// one action that ends the screen, and the bar has neither the route to pop
+/// nor a messenger to offer the undo on.
+///
 /// **The bottom strip holds one of two rows**, and this screen is what
 /// chooses: the action bar, or the [MarkupToolbar] its underlined-A button
 /// asks for. The choice lives here because the other half of it already
@@ -189,6 +193,38 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
   }
 
+  /// Moves the note to the trash, leaves the editor, and offers the undo.
+  ///
+  /// Trashing is an ordinary edit that syncs as a snapshot, so there is
+  /// nothing here to confirm and nothing that has to reach the server before
+  /// the screen may close
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). The note simply
+  /// leaves the list, which watches for trashed notes leaving it.
+  ///
+  /// The navigator and the messenger are read before the write, because both
+  /// are found through a context whose route is about to be gone. The
+  /// messenger is the app's rather than this screen's, so the notice outlives
+  /// the pop and lands over the list — where the user is by the time they
+  /// decide they did not mean it.
+  Future<void> _trashNote() async {
+    final notes = context.read<NoteService>();
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    await notes.trash(widget.noteId);
+    navigator.pop();
+    final notice = SnackBar(
+      content: const Text('Note moved to trash'),
+      // A restore rather than an unwind: it clears the stamp and queues a
+      // snapshot of its own, which is what makes the undo reach the other
+      // devices too.
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => notes.restore(widget.noteId),
+      ),
+    );
+    messenger.showSnackBar(notice);
+  }
+
   Widget _bottomStrip(EditorSession session, {required bool readOnly}) {
     if (_formatting && !readOnly) {
       return MarkupToolbar(
@@ -204,6 +240,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       onUndo: session.undo,
       onRedo: session.redo,
       onMarkup: () => setState(() => _formatting = true),
+      onDelete: _trashNote,
       readOnly: readOnly,
     );
   }

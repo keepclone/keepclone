@@ -20,6 +20,7 @@ void main() {
     VoidCallback? onUndo,
     VoidCallback? onRedo,
     VoidCallback? onMarkup,
+    VoidCallback? onDelete,
   }) async {
     await tester.pumpWidget(
       harness.wrap(
@@ -32,6 +33,7 @@ void main() {
             onUndo: onUndo ?? () {},
             onRedo: onRedo ?? () {},
             onMarkup: onMarkup ?? () {},
+            onDelete: onDelete ?? () {},
             readOnly: readOnly,
           ),
         ),
@@ -280,14 +282,12 @@ void main() {
     await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the four actions that are not built say so, delete included', (
-    tester,
-  ) async {
+  testWidgets('the three actions that are not built say so', (tester) async {
     final harness = TestHarness();
     await showBar(tester, harness);
 
     final unbuilt = NoteAction.values.where(
-      (action) => action != NoteAction.labels,
+      (action) => action != NoteAction.labels && action != NoteAction.delete,
     );
     for (final action in unbuilt) {
       await tester.tap(find.byTooltip('More'));
@@ -312,7 +312,27 @@ void main() {
     await tearDownHarness(tester, harness);
   });
 
-  testWidgets('labels is the one that leads somewhere', (tester) async {
+  testWidgets('delete calls back to the screen that owns the note', (
+    tester,
+  ) async {
+    // The bar reports the choice and does none of it: trashing needs a
+    // service, a route to pop and a messenger, none of which it has.
+    final harness = TestHarness();
+    var asked = 0;
+
+    await showBar(tester, harness, onDelete: () => asked++);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    check(asked).equals(1);
+    check(find.text('This is not built yet.').evaluate()).isEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('labels leads to the labels screen', (tester) async {
     final harness = TestHarness();
     final note = await harness.noteService.createNote();
 
@@ -327,23 +347,39 @@ void main() {
     await tearDownHarness(tester, harness);
   });
 
-  testWidgets('and it refuses a note this device may not write', (
+  testWidgets('and both writing entries refuse a note that may not be written', (
     tester,
   ) async {
+    // Trashing queues the same snapshot a pin does, so offering it on a
+    // frozen note would put a row behind the gate and make read-only a lie
+    // (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
     final harness = TestHarness();
     final note = await harness.noteService.createNote();
+    var deleted = 0;
 
-    await showBar(tester, harness, noteId: note.id, readOnly: true);
+    await showBar(
+      tester,
+      harness,
+      noteId: note.id,
+      readOnly: true,
+      onDelete: () => deleted++,
+    );
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Labels'));
+    await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
 
     check(find.byType(LabelsScreen).evaluate()).isEmpty();
-    // The other four are placeholders whatever the note's state, so they
+    check(deleted).equals(0);
+    // The other three are placeholders whatever the note's state, so they
     // stay offered rather than being greyed out with it.
-    check(find.text('Delete').evaluate()).isNotEmpty();
+    await tester.tap(find.text('Copy'));
+    await tester.pumpAndSettle();
+    check(find.text('This is not built yet.').evaluate()).isNotEmpty();
 
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
     await tearDownHarness(tester, harness);
   });
 }

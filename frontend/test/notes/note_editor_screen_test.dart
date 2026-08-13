@@ -20,6 +20,8 @@ import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_label_chips.dart';
+import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
+import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 import 'package:provider/provider.dart';
 
 import '../support/test_harness.dart';
@@ -417,26 +419,93 @@ void main() {
     await tearDownHarness(tester, harness);
   });
 
-  testWidgets('delete says it is not built yet, and deletes nothing', (
-    tester,
-  ) async {
-    // Inert until `F007` wires it to the trash: the entry exists so the
-    // shape of the menu is right, and nothing behind it runs.
-    final harness = TestHarness();
-    final note = await harness.noteService.createNote();
+  group('delete, which is the one action that ends the screen', () {
+    /// A note the list shows under [title].
+    Future<Note> aNoteCalled(TestHarness harness, String title) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.updateTitle(note.id, title);
+      return note;
+    }
 
-    await openEditor(tester, harness, note.id);
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete'));
-    await tester.pumpAndSettle();
+    /// Opens the note from the list the way the app does, and chooses delete
+    /// from the more sheet.
+    ///
+    /// Driven from the list rather than from the editor alone, because half
+    /// of what delete does is leave the note out of it.
+    Future<void> deleteFromTheList(
+      WidgetTester tester,
+      TestHarness harness, {
+      required String title,
+    }) async {
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+    }
 
-    check(find.text('This is not built yet.').evaluate()).isNotEmpty();
-    check(await harness.noteService.getNote(note.id)).isNotNull();
+    /// When the note was trashed, or null while it is a live note.
+    Future<DateTime?> trashedAtOf(TestHarness harness, String noteId) async {
+      final snapshot = await harness.noteService.snapshot(noteId);
+      return snapshot?.trashedAt;
+    }
 
-    await tester.tap(find.text('OK'));
-    await tester.pumpAndSettle();
-    await tearDownHarness(tester, harness);
+    testWidgets('trashes the note, pops the editor and leaves the list', (
+      tester,
+    ) async {
+      // Nothing in the list layer removes it: the query the list watches
+      // excludes trashed notes, so the card goes on its own.
+      final harness = TestHarness();
+      final note = await aNoteCalled(harness, 'Groceries');
+
+      await deleteFromTheList(tester, harness, title: 'Groceries');
+
+      check(find.byType(NoteEditorScreen).evaluate()).isEmpty();
+      check(find.byType(NoteCard).evaluate()).isEmpty();
+      // Trashed rather than deleted: the stamp is what every device runs its
+      // own retention window against
+      // (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+      check(await trashedAtOf(harness, note.id)).isNotNull();
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('and says so, offering to undo it', (tester) async {
+      final harness = TestHarness();
+      final note = await aNoteCalled(harness, 'Groceries');
+
+      await deleteFromTheList(tester, harness, title: 'Groceries');
+      check(find.text('Note moved to trash').evaluate()).isNotEmpty();
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      check(await trashedAtOf(harness, note.id)).isNull();
+      check(find.byType(NoteCard).evaluate()).isNotEmpty();
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('a note this device may not write cannot be deleted', (
+      tester,
+    ) async {
+      // Trashing queues the same snapshot a pin does, so it belongs to the
+      // same refusal as the title, the body and the labels.
+      final harness = TestHarness();
+      final note = await aNoteCalled(harness, 'Groceries');
+      await quarantineTheNote(harness, note.id);
+      await harness.syncModule.refreshStatus();
+
+      await deleteFromTheList(tester, harness, title: 'Groceries');
+
+      check(await trashedAtOf(harness, note.id)).isNull();
+      check(find.byType(NoteEditorScreen).evaluate()).isNotEmpty();
+
+      await tearDownHarness(tester, harness);
+    });
   });
 
   testWidgets('the markup strip takes the bar\'s place, and gives it back', (
