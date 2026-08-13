@@ -110,10 +110,10 @@ void main() {
     failedInAppVersion: '1.0.0',
   );
 
-  testWidgets('a held record of the account\'s own state raises it', (
+  testWithHarness('a held record of the account\'s own state raises it', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await quarantineAVersion(harness, kind: RecordKind.settings);
 
     await tester.pumpWidget(harness.wrap(const SystemicHoldBanner()));
@@ -121,40 +121,34 @@ void main() {
 
     expect(find.byType(MaterialBanner), findsOne);
     expect(find.textContaining('this account itself depends on'), findsOne);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a held note does not: it is reported on the note', (
+  testWithHarness('a held note does not: it is reported on the note', (
     tester,
+    harness,
   ) async {
     // Severity is the domain's and loudness is the shell's; one note is not
     // the account (`doc/adr/0024-unapplicable-records-are-quarantined.md`
     // §6).
-    final harness = TestHarness();
     await quarantineAVersion(harness, kind: RecordKind.note);
 
     await tester.pumpWidget(harness.wrap(const SystemicHoldBanner()));
     await tester.pumpAndSettle();
 
     expect(find.byType(MaterialBanner), findsNothing);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('nothing outstanding raises nothing', (tester) async {
-    final harness = TestHarness();
-
+  testWithHarness('nothing outstanding raises nothing', (
+    tester,
+    harness,
+  ) async {
     await tester.pumpWidget(harness.wrap(const SystemicHoldBanner()));
     await tester.pumpAndSettle();
 
     expect(find.byType(MaterialBanner), findsNothing);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('its action leads to what is held', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('its action leads to what is held', (tester, harness) async {
     await quarantineAVersion(harness, kind: RecordKind.devices);
 
     await tester.pumpWidget(harness.wrap(const SystemicHoldBanner()));
@@ -164,8 +158,6 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.byType(RecordsNeedingAttentionScreen).evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
   testWidgets('it stays down while the update banner says the same thing', (

@@ -72,19 +72,20 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('nothing held says so, and says what that means', (tester) async {
-    final harness = TestHarness();
-
+  testWithHarness('nothing held says so, and says what that means', (
+    tester,
+    harness,
+  ) async {
     await show(tester, harness);
 
     expect(find.textContaining('Nothing is held'), findsOne);
     expect(find.textContaining('has reached the server'), findsOne);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a held row names the record, its kind and why', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('a held row names the record, its kind and why', (
+    tester,
+    harness,
+  ) async {
     final note = await harness.noteService.createNote();
     await holdTheNotesRow(harness, note.id, OutboxHold.conflict);
 
@@ -92,12 +93,12 @@ void main() {
 
     expect(find.textContaining('Note · ${note.id.substring(0, 8)}'), findsOne);
     expect(find.textContaining('waiting behind a newer version'), findsOne);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a refused row carries the code the server gave', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('a refused row carries the code the server gave', (
+    tester,
+    harness,
+  ) async {
     final note = await harness.noteService.createNote();
     await holdTheNotesRow(
       harness,
@@ -109,14 +110,12 @@ void main() {
     await show(tester, harness);
 
     expect(find.textContaining('content_too_large'), findsOne);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a quarantined version is listed with its own reason', (
+  testWithHarness('a quarantined version is listed with its own reason', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await quarantineAVersion(
       harness,
       'record-1',
@@ -127,14 +126,12 @@ void main() {
 
     expect(find.textContaining('data from a newer app version'), findsOne);
     expect(find.textContaining('needs an update to be shown'), findsOne);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a record held on both sides is one card, not two', (
+  testWithHarness('a record held on both sides is one card, not two', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await holdTheNotesRow(harness, note.id, OutboxHold.frozenByQuarantine);
     await quarantineAVersion(harness, note.id);
@@ -144,17 +141,15 @@ void main() {
     expect(find.byType(Card), findsOne);
     expect(find.textContaining('could not read'), findsOne);
     expect(find.textContaining('does not have the key'), findsOne);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a row held by its owning domain is not here at all', (
+  testWithHarness('a row held by its owning domain is not here at all', (
     tester,
+    harness,
   ) async {
     // Nothing has gone wrong with it — the user is typing in it — so the
     // screen of things needing attention is the wrong place to report it
     // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await holdTheNotesRow(harness, note.id, OutboxHold.frozenByOwningDomain);
 
@@ -162,14 +157,12 @@ void main() {
 
     expect(find.textContaining('Nothing is held'), findsOne);
     expect(find.byType(Card), findsNothing);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('retry is offered for a fork and drops what was held', (
+  testWithHarness('retry is offered for a fork and drops what was held', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await holdTheNotesRow(harness, note.id, OutboxHold.conflict);
 
@@ -185,15 +178,14 @@ void main() {
     expect(find.textContaining('Nothing is held'), findsOne);
 
     await harness.snapshotQueue.flushAll();
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('retry is not offered where it would change nothing', (
+  testWithHarness('retry is not offered where it would change nothing', (
     tester,
+    harness,
   ) async {
     // The record's inbound side is held, so a re-queued row is held again
     // on the next pass.
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await holdTheNotesRow(harness, note.id, OutboxHold.frozenByQuarantine);
     await quarantineAVersion(harness, note.id);
@@ -202,14 +194,12 @@ void main() {
 
     expect(find.text('Retry'), findsNothing);
     expect(find.text('Copy detail'), findsOne);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the detail is copyable, and carries no note text', (
+  testWithHarness('the detail is copyable, and carries no note text', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await harness.noteService.updateTitle(note.id, 'the diary entry');
     await holdTheNotesRow(
@@ -230,17 +220,15 @@ void main() {
       ..contains('content_too_large')
       ..not((it) => it.contains('diary'));
     expect(find.textContaining('Detail copied'), findsOne);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a newer row waiting behind a held one is said in words', (
+  testWithHarness('a newer row waiting behind a held one is said in words', (
     tester,
+    harness,
   ) async {
     // Not a discard button: the engine drops the older row the moment the
     // newer one is delivered, and a discard the user could press would only
     // cancel an undelivered edit (`doc/adr/0028-outbox-gate.md` §5).
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await harness.snapshotQueue.flushAll();
     await harness.noteService.updateTitle(note.id, 'edited again');
@@ -250,7 +238,5 @@ void main() {
 
     expect(find.textContaining('A newer version of this record'), findsOne);
     expect(find.text('Discard'), findsNothing);
-
-    await tearDownHarness(tester, harness);
   });
 }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
+import 'package:meta/meta.dart';
 import 'package:keepclone/auth/data/auth_api_client.dart';
 import 'package:keepclone/auth/data/session_store.dart';
 import 'package:keepclone/auth/domain/device_name_service.dart';
@@ -28,31 +29,43 @@ import 'test_auth.dart';
 import 'test_services.dart';
 import 'package:provider/provider.dart';
 
-/// Unmounts the widget tree (so `BlocProvider`/cubit disposal cancels its
-/// drift query stream), elapses the fake clock so drift's `Timer.run`
-/// cleanup callback (`StreamQueryStore.markAsClosed`) actually fires, tears
-/// the sync module down, then closes the database. Order matters:
-/// `tester.pump()` with no duration
-/// only flushes microtasks, it never calls `FakeAsync.elapse` — so the
-/// pending zero-duration timer is still unfired when `close()` runs, and
-/// `close()` awaits exactly that timer's completer, hanging forever. Passing
-/// an explicit duration makes `pump` elapse the fake clock and fire it first.
+/// Runs [body] as a widget test over a fresh [TestHarness], and owns the
+/// lifecycle rules the harness needs.
 ///
-/// Must be called as the last line of the test body itself, NOT registered
-/// via `addTearDown`: `AutomatedTestWidgetsFlutterBinding._runTestBody` runs
-/// its "no pending timers" invariant check immediately after the test
-/// callback returns, which is before `package:test`'s own `addTearDown`
-/// callbacks ever run.
-Future<void> tearDownHarness(WidgetTester tester, TestHarness harness) async {
-  await tester.pumpWidget(const SizedBox());
-  // Before that pump, not after: the services outlive the widget tree, and
-  // the settings service follows its own row. Its query stream needs the same
-  // cleanup timer a cubit's does, and the clock is only elapsed here.
-  harness.services.dispose();
-  await tester.pump(Duration.zero);
-  harness.syncModule.dispose();
-  await harness.syncModule.teardown;
-  await harness.database.close();
+/// This wrapper exists so that no test carries those rules by hand. There
+/// are three, and each cost real time before it was written down (`B011`):
+/// teardown must run *inside* the test body, because the binding checks for
+/// pending timers the moment the body returns; it must run *last*, after
+/// every assertion; and an editor still on screen must be closed first, so
+/// its note settles while the database and the record handlers are still
+/// there. Here they are one `finally`, and a test cannot get them wrong.
+///
+/// [authService] defaults to a signed-out device. Pass `signedInAuthService`
+/// for a screen that only exists once there is a session.
+@isTest
+void testWithHarness(
+  String description,
+  Future<void> Function(WidgetTester tester, TestHarness harness) body, {
+  Future<AuthService> Function()? authService,
+}) {
+  testWidgets(description, (tester) async {
+    final auth = await authService?.call();
+    final harness = TestHarness(authService: auth);
+    var bodySucceeded = false;
+    try {
+      await body(tester, harness);
+      bodySucceeded = true;
+    } finally {
+      try {
+        await closeAnyOpenEditor(tester);
+        await _tearDownHarness(tester, harness);
+      } catch (_) {
+        // A teardown failure must not replace the body's own: rethrow only
+        // when the body finished cleanly.
+        if (bodySucceeded) rethrow;
+      }
+    }
+  });
 }
 
 /// Closes an editor left on screen, so its note settles while the app it
@@ -66,41 +79,69 @@ Future<void> tearDownHarness(WidgetTester tester, TestHarness harness) async {
 /// `scheduled_snapshots` still owes the snapshot — but a test that meant to
 /// exercise the close proves less than it looks like it does.
 ///
-/// **A pop does not always finish here.** In the tests that put the app into
-/// `hidden` first, the transition never completes and the editor is still
-/// mounted afterwards, so this checks rather than assumes and does nothing in
-/// that case. Their tree comes down in the binding's own cleanup, after the
-/// test body has closed the database, which is the other reason
-/// `EditorSession._settle` logs rather than throws.
+/// Pops through the navigator rather than the back button, because most
+/// editor tests mount the screen as `home`, where there is no button and
+/// nothing to pop: those return here untouched, their tree comes down in
+/// teardown, and the settle takes the logged path above. A sheet or dialog
+/// left open is popped on the way. Nothing in `lib/` intercepts a pop
+/// (`PopScope` is unused), so this does what the button would.
+///
+/// **A pop does not always finish here.** In the tests that put the app
+/// into `hidden` first, the transition never completes and the editor is
+/// still mounted afterwards; the loop is bounded so that ends. Their tree
+/// comes down in the binding's own cleanup, after the test body has closed
+/// the database, which is the other reason `EditorSession._settle` logs
+/// rather than throws.
 Future<void> closeAnyOpenEditor(WidgetTester tester) async {
   if (find.byType(NoteEditorScreen).evaluate().isEmpty) return;
-  await tester.pageBack();
-  await tester.pumpAndSettle();
+  final navigators = find.byType(Navigator);
+  if (navigators.evaluate().isEmpty) return;
+  final navigator = tester.state<NavigatorState>(navigators.last);
+  for (var attempt = 0; attempt < 5; attempt++) {
+    if (!navigator.canPop()) return;
+    navigator.pop();
+    await tester.pumpAndSettle();
+    if (find.byType(NoteEditorScreen).evaluate().isEmpty) return;
+  }
 }
 
-/// What a watched query says right now, read from inside a widget test.
+/// Unmounts the widget tree (so `BlocProvider`/cubit disposal cancels its
+/// drift query stream), elapses the fake clock so drift's `Timer.run`
+/// cleanup callback (`StreamQueryStore.markAsClosed`) actually fires, tears
+/// the sync module down, then closes the database. Order matters:
+/// `tester.pump()` with no duration
+/// only flushes microtasks, it never calls `FakeAsync.elapse` — so the
+/// pending zero-duration timer is still unfired when `close()` runs, and
+/// `close()` awaits exactly that timer's completer, hanging forever. Passing
+/// an explicit duration makes `pump` elapse the fake clock and fire it first.
 ///
-/// **`await service.watchSomething().first` deadlocks here**, and says
-/// nothing at all while it does. A widget test runs on a fake clock; drift
-/// delivers a watched query's first result on a real timer; only `pump`
-/// turns that clock, and only the test body can call `pump` — which is
-/// exactly what is blocked on the await. The suite's 30-second timeout
-/// (`test/flutter_test_config.dart`) is what stops that being a silent hang,
-/// but this is how to not write one.
-///
-/// `runAsync` steps outside the fake clock for the length of one read, which
-/// is what breaks the circle.
-///
-/// Awaiting a **future** needs none of this — `getNote`, `createNote`, a
-/// plain select — because those complete on microtasks, which the fake clock
-/// drains by itself. It is only streams.
-Future<T> readWatched<T>(WidgetTester tester, Stream<T> stream) async {
-  final read = await tester.runAsync(() => stream.first);
-  return read as T;
+/// [testWithHarness] calls this in the body's `finally`, which is the only
+/// place it can run: `AutomatedTestWidgetsFlutterBinding._runTestBody` runs
+/// its "no pending timers" invariant check immediately after the test
+/// callback returns, which is before `package:test`'s own `addTearDown`
+/// callbacks ever run.
+Future<void> _tearDownHarness(WidgetTester tester, TestHarness harness) async {
+  await tester.pumpWidget(const SizedBox());
+  // Before that pump, not after: the services outlive the widget tree, and
+  // the settings service follows its own row. Its query stream needs the same
+  // cleanup timer a cubit's does, and the clock is only elapsed here.
+  harness.services.dispose();
+  // An armed debounce timer would be reported as pending by the binding and
+  // holds a reference to the database this is about to close. Dropping the
+  // buffer loses nothing: `scheduled_snapshots` still owes what was in it.
+  harness.snapshotQueue.dispose();
+  await tester.pump(Duration.zero);
+  harness.syncModule.dispose();
+  await harness.syncModule.teardown;
+  await harness.database.close();
 }
 
 /// Everything a widget test needs to exercise the app's presentation layer
 /// against an in-memory database, mirroring the wiring in `app.dart`.
+///
+/// Tests receive one through [testWithHarness], which also owns the teardown
+/// ordering — build one by hand only where that wrapper cannot reach, and
+/// read [_tearDownHarness] first.
 ///
 /// It publishes services and no repository, which is the point: a screen that
 /// could reach a repository from the context here could reach one in the app

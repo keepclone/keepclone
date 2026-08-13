@@ -38,8 +38,10 @@ Future<void> choose(WidgetTester tester, String tile, String option) async {
 }
 
 void main() {
-  testWidgets('the screen shows the settings in force', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('the screen shows the settings in force', (
+    tester,
+    harness,
+  ) async {
     await tester.pumpWidget(harness.wrap(const SettingsScreen()));
     await tester.pumpAndSettle();
 
@@ -50,14 +52,12 @@ void main() {
       find.text('A version is kept after 5 seconds of quiet').evaluate(),
     ).isNotEmpty();
     check(find.text('System default').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a longer trash window is written without asking', (
+  testWithHarness('a longer trash window is written without asking', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await givenALongTrashedNote(harness);
     await tester.pumpWidget(harness.wrap(const SettingsScreen()));
     await tester.pumpAndSettle();
@@ -67,14 +67,12 @@ void main() {
     check(
       harness.settingsService.current.trashWindow,
     ).equals(const Duration(days: 30));
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a shorter window asks first, naming what it costs', (
+  testWithHarness('a shorter window asks first, naming what it costs', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await givenALongTrashedNote(harness);
     await harness.settingsService.setTrashWindow(const Duration(days: 30));
     await tester.pumpWidget(harness.wrap(const SettingsScreen()));
@@ -93,12 +91,12 @@ void main() {
     check(
       harness.settingsService.current.trashWindow,
     ).equals(const Duration(days: 30));
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('confirming the shorter window writes it', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('confirming the shorter window writes it', (
+    tester,
+    harness,
+  ) async {
     await givenALongTrashedNote(harness);
     await harness.settingsService.setTrashWindow(const Duration(days: 30));
     await tester.pumpWidget(harness.wrap(const SettingsScreen()));
@@ -111,12 +109,12 @@ void main() {
     check(
       harness.settingsService.current.trashWindow,
     ).equals(const Duration(days: 7));
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a shorter window with nothing due asks nothing', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('a shorter window with nothing due asks nothing', (
+    tester,
+    harness,
+  ) async {
     await harness.settingsService.setTrashWindow(const Duration(days: 30));
     await tester.pumpWidget(harness.wrap(const SettingsScreen()));
     await tester.pumpAndSettle();
@@ -127,12 +125,12 @@ void main() {
     check(
       harness.settingsService.current.trashWindow,
     ).equals(const Duration(days: 7));
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the cadence is a setting the screen writes', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('the cadence is a setting the screen writes', (
+    tester,
+    harness,
+  ) async {
     await tester.pumpWidget(harness.wrap(const SettingsScreen()));
     await tester.pumpAndSettle();
 
@@ -141,14 +139,12 @@ void main() {
     check(
       harness.settingsService.current.snapshotCadence,
     ).equals(const Duration(seconds: 2));
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the theme is device-local and tells the account nothing', (
+  testWithHarness('the theme is device-local and tells the account nothing', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await tester.pumpWidget(harness.wrap(const SettingsScreen()));
     await tester.pumpAndSettle();
 
@@ -161,12 +157,12 @@ void main() {
     check(
       await harness.database.select(harness.database.recordSnapshots).get(),
     ).isEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the drawer opens the settings screen', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('the drawer opens the settings screen', (
+    tester,
+    harness,
+  ) async {
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
@@ -177,7 +173,5 @@ void main() {
 
     check(find.byType(SettingsScreen).evaluate()).isNotEmpty();
     check(find.text('Trash window').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 }

@@ -6,8 +6,10 @@ import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import '../support/test_harness.dart';
 
 void main() {
-  testWidgets('deleting a label says what it actually does', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('deleting a label says what it actually does', (
+    tester,
+    harness,
+  ) async {
     await harness.labelService.create('work');
 
     await tester.pumpWidget(harness.wrap(const LabelsScreen.edit()));
@@ -24,14 +26,12 @@ void main() {
       find.textContaining('hides it from all your notes').evaluate(),
     ).isNotEmpty();
     check(find.textContaining('put it back').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a deleted label moves to the trash and can come back', (
+  testWithHarness('a deleted label moves to the trash and can come back', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await harness.labelService.create('work');
 
     await tester.pumpWidget(harness.wrap(const LabelsScreen.edit()));
@@ -54,14 +54,12 @@ void main() {
     check(
       (await harness.labelService.index()).active.single.name,
     ).equals('work');
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('deleting for good warns that it cannot be undone', (
+  testWithHarness('deleting for good warns that it cannot be undone', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final labelId = (await harness.labelService.create('work'))!;
     await harness.labelService.trash(labelId);
 
@@ -77,14 +75,12 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.text('Deleted labels').evaluate()).isEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a note keeps its label through a trash and a restore', (
+  testWithHarness('a note keeps its label through a trash and a restore', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     final labelId = (await harness.labelService.create('work'))!;
     await harness.noteService.addLabel(noteId: note.id, labelId: labelId);
@@ -99,7 +95,5 @@ void main() {
     check(
       tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
     ).equals(true);
-
-    await tearDownHarness(tester, harness);
   });
 }

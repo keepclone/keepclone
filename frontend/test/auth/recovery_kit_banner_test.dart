@@ -10,36 +10,33 @@ import '../support/test_harness.dart';
 /// saving the kit, so this is the only thing that keeps asking
 /// (`doc/adr/0005-end-to-end-encryption-is-always-on.md`).
 void main() {
-  testWidgets('an account that has not saved its kit is asked to', (
+  testWithHarness('an account that has not saved its kit is asked to', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
     check(find.byType(RecoveryKitBanner).evaluate()).isNotEmpty();
     check(find.text('Show my kit').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the prompt is gone once the kit is saved', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('the prompt is gone once the kit is saved', (
+    tester,
+    harness,
+  ) async {
     await harness.settingsService.markRecoveryKitSaved();
 
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
     check(find.text('Show my kit').evaluate()).isEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the prompt is not a gate: the notes are still there', (
+  testWithHarness('the prompt is not a gate: the notes are still there', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await harness.noteService.createNote();
 
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
@@ -50,15 +47,12 @@ void main() {
     // instead of demanding a passphrase exists to avoid.
     check(find.text('Show my kit').evaluate()).isNotEmpty();
     check(find.text('Untitled note').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('"not now" hides the prompt without answering it', (
+  testWithHarness('"not now" hides the prompt without answering it', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Not now'));
@@ -67,7 +61,5 @@ void main() {
     check(find.text('Show my kit').evaluate()).isEmpty();
     // Unanswered, so the next launch asks again.
     check(await harness.settingsService.recoveryKitSaved()).isFalse();
-
-    await tearDownHarness(tester, harness);
   });
 }

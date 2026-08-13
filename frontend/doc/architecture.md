@@ -1775,14 +1775,19 @@ Worth knowing if you're setting this up fresh:
   behind `Future<void>.value()` as a "nothing to wait for" placeholder:
   `EditorSession` holds `Future<void>?` and skips the await instead.
 - **`await service.watchSomething().first` deadlocks a widget test**, and
-  nothing says so. The test runs on a fake clock, drift delivers a watched
-  query's first result on a real timer, and only `pump` turns that clock —
-  which only the test body can call, and the body is the thing blocked on
-  the await. Nobody breaks the circle. Read through
-  `readWatched(tester, stream)` in `test/support/test_harness.dart`, which
-  steps outside the fake clock for the length of one read. Awaiting a
-  *future* is fine — those complete on microtasks, which the fake clock
-  drains itself — so this is streams only.
+  nothing says so. Not a drift quirk but the fake clock's general contract:
+  nothing that rides a real timer resolves by awaiting inside `testWidgets`.
+  Drift schedules a watched query's emissions on timers, only `pump` turns
+  that clock — and the body that would pump is the thing blocked on the
+  await. Nobody breaks the circle. Assert through the widget tree, or await
+  a *future* read (`getNote`, a plain select) — those complete on
+  microtasks, which the fake clock drains itself. A stream's own contract
+  belongs in a VM test, where the clock is real. And `tester.runAsync` is
+  not the way out: it delivers a drift *future* but hangs on a drift
+  *stream*, because the emission timer sits in the fake zone's queue, which
+  `runAsync` steps outside of rather than turns. `readWatched`, a helper
+  built on the belief that it was (`B011`), timed out on its first caller
+  (`F011`) and was deleted.
 - **A hung widget test used to look identical to a slow one**, because the
   binding's default timeout is ten minutes: no output, no name, nothing to
   read. `test/flutter_test_config.dart` sets it to 30 seconds for the whole
@@ -1797,9 +1802,11 @@ Worth knowing if you're setting this up fresh:
   first — against a gateway that no longer routes its kind.
   `EditorSession._settle` logs rather than throws for that reason, which is
   safe: `scheduled_snapshots` still owes whatever snapshot it missed
-  ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)). Close
-  the screen first — `closeAnyOpenEditor(tester)` — when a test means to
-  exercise what closing does.
+  ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)).
+  `testWithHarness` closes an open editor before teardown for every test —
+  through the navigator, not the back button, since an editor mounted as
+  `home` has neither a button nor anything to pop — and `app_test` does the
+  same in its own fixture.
 - **`flutter_test` hides a widget test's real network calls rather than
   preventing them.** `TestWidgetsFlutterBinding` installs an `HttpOverrides`
   whose client answers 400 to everything, so a widget test that reaches for
@@ -1811,16 +1818,18 @@ Worth knowing if you're setting this up fresh:
   in the test. Configuring `Session.serverUrl` is not the same thing — the
   address is still dialled for real.
 
-  **That override reaches every file in the suite, not only the widget
-  tests.** `test/flutter_test_config.dart` initialises the binding for all of
-  them, to set the timeout above, and the binding installs the override in
-  its constructor — so a plain VM test gets it too, whether or not it ever
-  pumps a widget. `live_backend_sync_test.dart` is the one file that means to
-  reach a real server, and it sets `HttpOverrides.global = null` at the top of
-  its `main` for that reason. Without it nothing fails: `_backendIsUp` reads
-  the 400 as "no backend" and the whole file skips itself, which is
-  indistinguishable from a machine that never started one — silence, from the
-  only test that catches the client and server disagreeing about the wire.
+  **That override would reach every file in the suite, not only the widget
+  tests.** `test/flutter_test_config.dart` initialises the binding for all
+  of them, to set the timeout above, and the binding installs the override
+  in its constructor — so a plain VM test gets it too, whether or not it
+  ever pumps a widget. When it reached `test/integration/`, nothing failed:
+  `_backendIsUp` read the 400 as "no backend" and the whole file skipped
+  itself, indistinguishable from a machine that never started a backend —
+  silence, from the only tests that catch the client and server disagreeing
+  about the wire (`F011`). The shield is structural rather than a line in
+  one file: `test/integration/` has a `flutter_test_config.dart` of its own
+  that initialises nothing, and the tool takes the *nearest* config and
+  stops looking — so every future file in that directory is covered too.
 - **An Argon2 tag length is an input, not a window.** A 24-byte tag is not the
   first 24 bytes of the 32-byte one. `test/core/argon2id_vector_test.dart`
   pins both against the C library's vectors; keep it, because a `cryptography`
@@ -1836,17 +1845,27 @@ Worth knowing if you're setting this up fresh:
 
 ## Testing
 
-**What a widget test here gives you, and what it takes away.** Everything
-inside `testWidgets` runs on a fake clock, and three of the rules that
-follow from that have cost real time. They are in "a few things that bit us"
-above, and the short version is:
+**Widget tests here are sociable, and that is a decision.** A screen is
+pumped over the real cubits, the real services and a real in-memory
+database, with fakes only at the wire — where the common ecosystem style
+stubs the cubit (`MockBloc`/`whenListen`) and never has a database under a
+widget test at all. Sociable tests are what this repo's testing rules ask
+for — drive the real boundary, hand-written fakes over mocking frameworks —
+and they catch what solitary ones cannot: provider wiring, record-handler
+binding, the query behind the screen. The price is that the whole slice
+runs on `testWidgets`' fake clock, which is Flutter's standard widget-test
+contract, met here on every test rather than rarely. Two rules follow, both
+learned the expensive way ("a few things that bit us" has the detail):
 
-- read a watched query with `readWatched(tester, stream)`, never
-  `await stream.first`;
-- close a screen before tearing its world down —
-  `closeAnyOpenEditor(tester)`, then `tearDownHarness(tester, harness)` as
-  the last line of the body;
-- a test that stops producing output for 30 seconds now fails with its own
+- **Pump; never await real async.** A drift *future* resolves under the
+  fake clock, a drift *stream*'s emission does not. Assert through the
+  widget tree or await a future read; a stream's own contract belongs in a
+  VM test, where the clock is real.
+- **Write widget tests with `testWithHarness`**
+  (`test/support/test_harness.dart`). It builds the harness and owns the
+  teardown — which must run in-body, last, with any open editor closed
+  first — so no test carries that ordering by hand.
+- And if something is stuck anyway, it fails in 30 seconds with its own
   name (`test/flutter_test_config.dart`) rather than hanging until somebody
   kills the runner.
 

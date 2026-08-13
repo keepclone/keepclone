@@ -289,9 +289,14 @@ the root `CLAUDE.md`. Dart specifics:
 * **Unit tests:** `package:test`. **Widget tests:** `package:flutter_test`.
 * **Databases:** `AppDatabase(NativeDatabase.memory())` per test, closed in
   `tearDown`.
-* **Widget tests** tear down through `tearDownHarness` in
-  `test/support/test_harness.dart`; read the comment there before
-  changing it, as the ordering is load-bearing.
+* **Widget tests** are written with `testWithHarness` in
+  `test/support/test_harness.dart`, which builds the harness and owns the
+  teardown; read the comments there before changing it, as the ordering is
+  load-bearing.
+* **In a widget test, never await a drift stream** (`watchX().first`
+  deadlocks against the fake clock, and `tester.runAsync` does not help).
+  Pump and assert through the tree, or await a future read; a stream's own
+  contract belongs in a VM test. See Testing in `doc/architecture.md`.
 * **Fakes go in the test file** that uses them, as small classes
   implementing the real interface. No `mockito`/`mocktail`.
 * **Network:** inject an `http.Client` and use `package:http/testing.dart`'s

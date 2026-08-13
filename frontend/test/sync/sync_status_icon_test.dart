@@ -12,25 +12,21 @@ void main() {
   Color colourOf(WidgetTester tester, IconData glyph) =>
       tester.widget<Icon>(find.byIcon(glyph)).color!;
 
-  testWidgets('a device with nothing outstanding shows the settled glyph', (
+  testWithHarness('a device with nothing outstanding shows the settled glyph', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-
     await tester.pumpWidget(harness.wrap(SyncStatusIcon(onPressed: () {})));
     await tester.pumpAndSettle();
 
     check(find.byIcon(Icons.cloud_done_outlined).evaluate()).isNotEmpty();
     check(find.byIcon(Icons.sync_problem).evaluate()).isEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a queued change shows the waiting glyph and its count', (
+  testWithHarness('a queued change shows the waiting glyph and its count', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-
     await tester.pumpWidget(harness.wrap(SyncStatusIcon(onPressed: () {})));
     await tester.pumpAndSettle();
 
@@ -45,12 +41,12 @@ void main() {
           .descendant(of: find.byType(Badge), matching: find.text('1'))
           .evaluate(),
     ).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a held note is a warning, not an error', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('a held note is a warning, not an error', (
+    tester,
+    harness,
+  ) async {
     await harness.quarantine.hold(
       seq: 4,
       recordId: 'record-1',
@@ -67,14 +63,12 @@ void main() {
     check(find.byIcon(Icons.sync_problem).evaluate()).isNotEmpty();
     check(colourOf(tester, Icons.sync_problem)) //
         .equals(StatusColors.light.warning);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a held record of the account\'s own state is an error', (
+  testWithHarness('a held record of the account\'s own state is an error', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await harness.quarantine.hold(
       seq: 4,
       recordId: 'record-1',
@@ -91,14 +85,12 @@ void main() {
     check(
       colourOf(tester, Icons.sync_problem),
     ).equals(AppTheme.light().colorScheme.error);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the state is on the icon for a screen reader too', (
+  testWithHarness('the state is on the icon for a screen reader too', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await harness.quarantine.hold(
       seq: 4,
       recordId: 'record-1',
@@ -115,14 +107,12 @@ void main() {
     final icon = tester.widget<Icon>(find.byIcon(Icons.sync_problem));
     check(icon.semanticLabel) //
         .equals('Some records could not be read or were refused.');
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('tapping it hands the press back to whoever mounted it', (
+  testWithHarness('tapping it hands the press back to whoever mounted it', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     var pressed = 0;
 
     await tester.pumpWidget(
@@ -134,7 +124,5 @@ void main() {
     await tester.pumpAndSettle();
 
     check(pressed).equals(1);
-
-    await tearDownHarness(tester, harness);
   });
 }

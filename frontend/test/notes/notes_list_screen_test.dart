@@ -11,20 +11,20 @@ import 'package:keepclone/sync/domain/unreadable_record.dart';
 import '../support/test_harness.dart';
 
 void main() {
-  testWidgets('shows an empty state with no notes', (tester) async {
-    final harness = TestHarness();
-
+  testWithHarness('shows an empty state with no notes', (
+    tester,
+    harness,
+  ) async {
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
     check(find.text('No notes yet').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a created note appears in the list reactively', (tester) async {
-    final harness = TestHarness();
-
+  testWithHarness('a created note appears in the list reactively', (
+    tester,
+    harness,
+  ) async {
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
@@ -33,8 +33,6 @@ void main() {
 
     check(find.text('Untitled note').evaluate()).isNotEmpty();
     check(find.text('No notes yet').evaluate()).isEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
   group('backing out of a note made from the button', () {
@@ -51,10 +49,10 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('with nothing written in it discards it, and says so', (
+    testWithHarness('with nothing written in it discards it, and says so', (
       tester,
+      harness,
     ) async {
-      final harness = TestHarness();
       await openANewNote(tester, harness);
 
       await goBack(tester);
@@ -63,14 +61,12 @@ void main() {
       // Out of the list because it is in the trash, which is where Keep
       // puts a discarded note rather than deleting it outright.
       check(find.text('No notes yet').evaluate()).isNotEmpty();
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('with a title in it keeps it, and says nothing', (
+    testWithHarness('with a title in it keeps it, and says nothing', (
       tester,
+      harness,
     ) async {
-      final harness = TestHarness();
       await openANewNote(tester, harness);
       await tester.enterText(
         find.widgetWithText(TextField, 'Title'),
@@ -82,16 +78,13 @@ void main() {
 
       check(find.text('Empty note discarded').evaluate()).isEmpty();
       check(find.text('Groceries').evaluate()).isNotEmpty();
-
-      await tearDownHarness(tester, harness);
     });
   });
 
-  testWidgets('the sync icon carries the pending count, not the account', (
+  testWithHarness('the sync icon carries the pending count, not the account', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
@@ -116,13 +109,12 @@ void main() {
           .evaluate(),
     ).isNotEmpty();
     check(find.byIcon(Icons.cloud_upload_outlined).evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('tapping the sync icon opens the account screen', (tester) async {
-    final harness = TestHarness();
-
+  testWithHarness('tapping the sync icon opens the account screen', (
+    tester,
+    harness,
+  ) async {
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
@@ -130,17 +122,15 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.byType(AccountScreen).evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a note whose record is held is marked, and says why', (
+  testWithHarness('a note whose record is held is marked, and says why', (
     tester,
+    harness,
   ) async {
     // The screen behind the sync icon names records; this is what answers
     // "which note is that?" (`doc/adr/0024-unapplicable-records-are-quarantined.md`
     // §9 keeps titles off that screen).
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await harness.quarantine.hold(
       seq: 4,
@@ -164,17 +154,15 @@ void main() {
     // The reason is on the marker rather than only in its colour.
     final icon = tester.widget<Icon>(marker);
     check(icon.semanticLabel).isNotNull().contains('does not have the key');
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a note held only by its own editor carries no marker', (
+  testWithHarness('a note held only by its own editor carries no marker', (
     tester,
+    harness,
   ) async {
     // Nothing has gone wrong with it — the hold is the editor's own — so
     // marking it would report the user's typing as a fault
     // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await harness.snapshotQueue.flushAll();
     final rows = await harness.syncRepository.outboxRows();
@@ -196,29 +184,24 @@ void main() {
           )
           .evaluate(),
     ).isEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a note with nothing outstanding carries none either', (
+  testWithHarness('a note with nothing outstanding carries none either', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await harness.noteService.createNote();
 
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
     check(find.byIcon(Icons.sync_problem).evaluate()).isEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('pinning a note shows its pinned icon in the list', (
+  testWithHarness('pinning a note shows its pinned icon in the list', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-
     final note = await harness.noteService.createNote();
     await harness.noteService.createNote();
 
@@ -231,7 +214,5 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.byIcon(Icons.push_pin).evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 }

@@ -132,7 +132,7 @@ class TestServices {
   /// A plain VM test can leave it standing -- closing the database ends it --
   /// but a widget test cannot: under `FakeAsync` the query stream's cleanup
   /// runs on a timer nobody elapses after the test body, and `close()` waits
-  /// on it forever. `tearDownHarness` calls this while the clock is still
-  /// being pumped.
+  /// on it forever. `testWithHarness`'s teardown calls this while the clock
+  /// is still being pumped.
   void dispose() => settings.dispose();
 }

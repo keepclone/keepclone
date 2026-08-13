@@ -15,24 +15,22 @@ void main() {
   Widget accountScreen(TestHarness harness) =>
       harness.wrap(const AccountScreen());
 
-  testWidgets('the Sync tile says what is outstanding and when it last ran', (
+  testWithHarness(
+    'the Sync tile says what is outstanding and when it last ran',
+    (tester, harness) async {
+      await tester.pumpWidget(accountScreen(harness));
+      await tester.pumpAndSettle();
+
+      check(find.text('Nothing is waiting to sync').evaluate()).isNotEmpty();
+      check(find.text('Never synced on this device').evaluate()).isNotEmpty();
+      check(find.text('Sync now').evaluate()).isNotEmpty();
+    },
+  );
+
+  testWithHarness('a queued change is counted on the tile', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-
-    await tester.pumpWidget(accountScreen(harness));
-    await tester.pumpAndSettle();
-
-    check(find.text('Nothing is waiting to sync').evaluate()).isNotEmpty();
-    check(find.text('Never synced on this device').evaluate()).isNotEmpty();
-    check(find.text('Sync now').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
-  });
-
-  testWidgets('a queued change is counted on the tile', (tester) async {
-    final harness = TestHarness();
-
     await tester.pumpWidget(accountScreen(harness));
     await tester.pumpAndSettle();
 
@@ -42,12 +40,12 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.text('1 change(s) waiting to be sent').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the last successful sync is reported after one', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('the last successful sync is reported after one', (
+    tester,
+    harness,
+  ) async {
     final earlier = DateTime.now().subtract(const Duration(hours: 3));
     await harness.syncRepository.saveLastSuccessfulSync(earlier);
 
@@ -56,14 +54,12 @@ void main() {
 
     check(find.text('Last synced 3 hours ago').evaluate()).isNotEmpty();
     check(find.text('Everything is synced').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('what could not be applied is counted on the tile', (
+  testWithHarness('what could not be applied is counted on the tile', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await harness.quarantine.hold(
       seq: 9,
       recordId: 'record-1',
@@ -83,14 +79,12 @@ void main() {
     check(
       find.text('1 version(s) could not be applied').evaluate(),
     ).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a held record puts a way in to the detail on the screen', (
+  testWithHarness('a held record puts a way in to the detail on the screen', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     await harness.quarantine.hold(
       seq: 9,
       recordId: 'record-1',
@@ -111,30 +105,25 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.byType(RecordsNeedingAttentionScreen).evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('and nothing held leaves no entry to a screen saying so', (
+  testWithHarness('and nothing held leaves no entry to a screen saying so', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-
     await tester.pumpWidget(accountScreen(harness));
     await tester.pumpAndSettle();
 
     check(find.text('What is held').evaluate()).isEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a note this device is typing in is not one of them', (
+  testWithHarness('a note this device is typing in is not one of them', (
     tester,
+    harness,
   ) async {
     // Its row is held, and nothing has gone wrong: the Sync tile counts it
     // as an edit waiting to be sent
     // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
-    final harness = TestHarness();
     await harness.noteService.createNote();
     await harness.snapshotQueue.flushAll();
     final rows = await harness.syncRepository.outboxRows();
@@ -148,43 +137,37 @@ void main() {
 
     check(find.text('What is held').evaluate()).isEmpty();
     check(find.text('1 change(s) waiting to be sent').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a signed-in device is offered a passphrase, and reaches it', (
+  testWithHarness(
+    'a signed-in device is offered a passphrase, and reaches it',
+    (tester, harness) async {
+      await tester.pumpWidget(accountScreen(harness));
+      await tester.pumpAndSettle();
+      check(find.text('Passphrase').evaluate()).isNotEmpty();
+
+      await tester.tap(find.text('Passphrase'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(PassphraseScreen).evaluate()).isNotEmpty();
+    },
+    authService: signedInAuthService,
+  );
+
+  testWithHarness('and a signed-out one is offered nothing to set it on', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness(authService: await signedInAuthService());
-
-    await tester.pumpWidget(accountScreen(harness));
-    await tester.pumpAndSettle();
-    check(find.text('Passphrase').evaluate()).isNotEmpty();
-
-    await tester.tap(find.text('Passphrase'));
-    await tester.pumpAndSettle();
-
-    check(find.byType(PassphraseScreen).evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
-  });
-
-  testWidgets('and a signed-out one is offered nothing to set it on', (
-    tester,
-  ) async {
-    final harness = TestHarness();
-
     await tester.pumpWidget(accountScreen(harness));
     await tester.pumpAndSettle();
 
     check(find.text('Passphrase').evaluate()).isEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the sync button still answers a press', (tester) async {
-    final harness = TestHarness();
-
+  testWithHarness('the sync button still answers a press', (
+    tester,
+    harness,
+  ) async {
     await tester.pumpWidget(accountScreen(harness));
     await tester.pumpAndSettle();
 
@@ -195,7 +178,5 @@ void main() {
     check(
       find.text('Not signed in, so there is nothing to sync.').evaluate(),
     ).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 }

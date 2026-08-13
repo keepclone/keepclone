@@ -16,8 +16,6 @@
 /// green on a machine that has not started one.
 library;
 
-import 'dart:io';
-
 import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -217,20 +215,9 @@ Future<void> _connectBoth(Uri serverUrl, _Device a, _Device b) async {
 }
 
 void main() {
-  // **This file is the one that means to reach a real server, so it takes
-  // the test binding's fake HTTP client back off.**
-  //
-  // `test/flutter_test_config.dart` initialises the widget-test binding for
-  // every file in the suite, to set the timeout that makes a deadlock legible
-  // (`B011`). That binding installs an `HttpOverrides` whose client answers
-  // 400 to everything — the trap `frontend/doc/architecture.md` already
-  // records for widget tests, which now reaches plain VM tests too. Left in
-  // place it does not fail anything: `_backendIsUp` reads the 400 as "no
-  // backend" and every test here skips itself, which looks exactly like a
-  // machine with nothing running. Silence is the worst outcome for the only
-  // test that catches the client and server disagreeing about the wire.
-  HttpOverrides.global = null;
-
+  // Real HTTP works here because this directory's own
+  // `flutter_test_config.dart` overrides the suite-wide one and initialises
+  // no widget-test binding — see the why there before adding one.
   final serverUrl = Uri.parse(_defaultServerUrl);
   late _Device deviceA;
   late _Device deviceB;

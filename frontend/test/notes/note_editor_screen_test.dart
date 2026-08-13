@@ -121,25 +121,25 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('a note with a version this device could not read is read-only', (
+  testWithHarness(
+    'a note with a version this device could not read is read-only',
+    (tester, harness) async {
+      final note = await harness.noteService.createNote();
+      await quarantineTheNote(harness, note.id);
+
+      await openEditor(tester, harness, note.id);
+
+      final title = tester.widget<TextField>(find.byType(TextField).first);
+      final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+      check(title.readOnly).isTrue();
+      check(editor.editable).isFalse();
+    },
+  );
+
+  testWithHarness('and says why, and whose version is on screen', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-    final note = await harness.noteService.createNote();
-    await quarantineTheNote(harness, note.id);
-
-    await openEditor(tester, harness, note.id);
-
-    final title = tester.widget<TextField>(find.byType(TextField).first);
-    final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
-    check(title.readOnly).isTrue();
-    check(editor.editable).isFalse();
-
-    await tearDownHarness(tester, harness);
-  });
-
-  testWidgets('and says why, and whose version is on screen', (tester) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await quarantineTheNote(harness, note.id);
 
@@ -154,16 +154,14 @@ void main() {
           )
           .evaluate(),
     ).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('pin and archive refuse the edit on a read-only note', (
+  testWithHarness('pin and archive refuse the edit on a read-only note', (
     tester,
+    harness,
   ) async {
     // Every one of them assembles the same snapshot, so a pin that quietly
     // queued a row the gate holds would make "read-only" a lie.
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await quarantineTheNote(harness, note.id);
 
@@ -176,14 +174,12 @@ void main() {
     check(unchanged).isNotNull()
       ..has((n) => n.pinned, 'pinned').isFalse()
       ..has((n) => n.archived, 'archived').isFalse();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a note this build may not write is read-only as well', (
+  testWithHarness('a note this build may not write is read-only as well', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await holdTheNotesRow(harness, note.id, OutboxHold.needsANewerWriter);
 
@@ -194,17 +190,15 @@ void main() {
     check(
       find.textContaining('written by a newer version of the app').evaluate(),
     ).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a note whose own editor holds a version stays writable', (
+  testWithHarness('a note whose own editor holds a version stays writable', (
     tester,
+    harness,
   ) async {
     // That hold is this screen's own and clears when it closes, so making
     // the note read-only would lock the user out of what they are typing
     // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await holdTheNotesRow(harness, note.id, OutboxHold.frozenByOwningDomain);
 
@@ -217,14 +211,12 @@ void main() {
           .text('This change goes out when you finish editing this note.')
           .evaluate(),
     ).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('an undelivered edit is reported on a frozen note too', (
+  testWithHarness('an undelivered edit is reported on a frozen note too', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await holdTheNotesRow(harness, note.id, OutboxHold.frozenByQuarantine);
     await quarantineTheNote(harness, note.id);
@@ -234,14 +226,12 @@ void main() {
     check(
       find.text('Your last change to it is waiting to be sent.').evaluate(),
     ).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('a note with nothing outstanding says nothing at all', (
+  testWithHarness('a note with nothing outstanding says nothing at all', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
 
     await openEditor(tester, harness, note.id);
@@ -253,12 +243,12 @@ void main() {
     // typing `#` in the body or on the labels screen, so there is no
     // add-label box sitting there asking to be filled in.
     check(find.byType(TextField).evaluate()).length.equals(1);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('typing a title persists it through the service', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('typing a title persists it through the service', (
+    tester,
+    harness,
+  ) async {
     final note = await harness.noteService.createNote();
 
     await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
@@ -269,12 +259,12 @@ void main() {
 
     final updated = await harness.noteService.getNote(note.id);
     check(updated).isNotNull().has((n) => n.title, 'title').equals('My Title');
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('tapping the pin action toggles the note', (tester) async {
-    final harness = TestHarness();
+  testWithHarness('tapping the pin action toggles the note', (
+    tester,
+    harness,
+  ) async {
     final note = await harness.noteService.createNote();
 
     await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
@@ -286,16 +276,14 @@ void main() {
     final updated = await harness.noteService.getNote(note.id);
     check(updated).isNotNull().has((n) => n.pinned, 'pinned').isTrue();
     check(find.byIcon(Icons.push_pin).evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the app bar keeps pin and archive, and nothing else', (
+  testWithHarness('the app bar keeps pin and archive, and nothing else', (
     tester,
+    harness,
   ) async {
     // Undo, redo and labels moved into the bottom bar and its more sheet, so
     // the screen has one control per action rather than two.
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
 
     await openEditor(tester, harness, note.id);
@@ -307,8 +295,6 @@ void main() {
     check(actions.evaluate()).length.equals(2);
     check(find.byIcon(Icons.label_outline).evaluate()).isEmpty();
     check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
   group('the note\'s labels, under its body', () {
@@ -330,10 +316,12 @@ void main() {
       return note;
     }
 
-    testWidgets('they scroll with the note, below its text', (tester) async {
+    testWithHarness('they scroll with the note, below its text', (
+      tester,
+      harness,
+    ) async {
       // Inside the editor's own scroll container, which is what puts them
       // under the body rather than pinned somewhere around it.
-      final harness = TestHarness();
       final note = await aLabelledNote(harness, name: 'work', body: 'hello');
 
       await openEditor(tester, harness, note.id);
@@ -352,14 +340,12 @@ void main() {
       check(
         tester.getTopLeft(chips).dy,
       ).isGreaterThan(tester.getBottomLeft(paragraph).dy);
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('tapping one opens the screen the more menu opens', (
+    testWithHarness('tapping one opens the screen the more menu opens', (
       tester,
+      harness,
     ) async {
-      final harness = TestHarness();
       final note = await aLabelledNote(harness, name: 'work', body: 'hello');
 
       await openEditor(tester, harness, note.id);
@@ -371,15 +357,14 @@ void main() {
 
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('a note this device may not write opens nothing', (
+    testWithHarness('a note this device may not write opens nothing', (
       tester,
+      harness,
     ) async {
       // The screen a tap opens exists to change the labels, so offering it
       // on a frozen note would be a writing path read-only did not close.
-      final harness = TestHarness();
       final note = await aLabelledNote(harness, name: 'work', body: 'hello');
       await quarantineTheNote(harness, note.id);
 
@@ -388,26 +373,24 @@ void main() {
       await tester.pumpAndSettle();
 
       check(find.byType(LabelsScreen).evaluate()).isEmpty();
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('an unlabelled note shows no strip at all', (tester) async {
-      final harness = TestHarness();
+    testWithHarness('an unlabelled note shows no strip at all', (
+      tester,
+      harness,
+    ) async {
       final note = await harness.noteService.createNote();
 
       await openEditor(tester, harness, note.id);
 
       check(find.byType(ActionChip).evaluate()).isEmpty();
-
-      await tearDownHarness(tester, harness);
     });
   });
 
-  testWidgets('the more sheet is titled from the note it was opened on', (
+  testWithHarness('the more sheet is titled from the note it was opened on', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
 
     await openEditor(tester, harness, note.id);
@@ -415,8 +398,6 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.text('Edited just now').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 
   group('delete, which is the one action that ends the screen', () {
@@ -453,12 +434,12 @@ void main() {
       return snapshot?.trashedAt;
     }
 
-    testWidgets('trashes the note, pops the editor and leaves the list', (
+    testWithHarness('trashes the note, pops the editor and leaves the list', (
       tester,
+      harness,
     ) async {
       // Nothing in the list layer removes it: the query the list watches
       // excludes trashed notes, so the card goes on its own.
-      final harness = TestHarness();
       final note = await aNoteCalled(harness, 'Groceries');
 
       await deleteFromTheList(tester, harness, title: 'Groceries');
@@ -469,12 +450,12 @@ void main() {
       // own retention window against
       // (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
       check(await trashedAtOf(harness, note.id)).isNotNull();
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('and says so, offering to undo it', (tester) async {
-      final harness = TestHarness();
+    testWithHarness('and says so, offering to undo it', (
+      tester,
+      harness,
+    ) async {
       final note = await aNoteCalled(harness, 'Groceries');
 
       await deleteFromTheList(tester, harness, title: 'Groceries');
@@ -485,16 +466,14 @@ void main() {
 
       check(await trashedAtOf(harness, note.id)).isNull();
       check(find.byType(NoteCard).evaluate()).isNotEmpty();
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('a note this device may not write cannot be deleted', (
+    testWithHarness('a note this device may not write cannot be deleted', (
       tester,
+      harness,
     ) async {
       // Trashing queues the same snapshot a pin does, so it belongs to the
       // same refusal as the title, the body and the labels.
-      final harness = TestHarness();
       final note = await aNoteCalled(harness, 'Groceries');
       await quarantineTheNote(harness, note.id);
       await harness.syncModule.refreshStatus();
@@ -503,8 +482,6 @@ void main() {
 
       check(await trashedAtOf(harness, note.id)).isNull();
       check(find.byType(NoteEditorScreen).evaluate()).isNotEmpty();
-
-      await tearDownHarness(tester, harness);
     });
   });
 
@@ -521,13 +498,13 @@ void main() {
       return note.id;
     }
 
-    testWidgets('opens read-only, and learns that from the note itself', (
+    testWithHarness('opens read-only, and learns that from the note itself', (
       tester,
+      harness,
     ) async {
       // Not from a flag the trash screen passes in: the editor already
       // watches this row, so a note restored underneath it becomes editable
       // without anything having to say so.
-      final harness = TestHarness();
       final noteId = await openATrashedNote(tester, harness);
 
       final title = tester.widget<TextField>(find.byType(TextField).first);
@@ -538,12 +515,12 @@ void main() {
 
       final live = tester.widget<TextField>(find.byType(TextField).first);
       check(live.readOnly).isFalse();
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('disables the bar but for the more button', (tester) async {
-      final harness = TestHarness();
+    testWithHarness('disables the bar but for the more button', (
+      tester,
+      harness,
+    ) async {
       await openATrashedNote(tester, harness);
 
       IconButton barButton(String tooltip) => tester.widget<IconButton>(
@@ -557,16 +534,14 @@ void main() {
         check(barButton(tooltip).onPressed).isNull();
       }
       check(barButton('More').onPressed).isNotNull();
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('offers restore and delete forever, and nothing else', (
+    testWithHarness('offers restore and delete forever, and nothing else', (
       tester,
+      harness,
     ) async {
       // In the trash there is nothing to search, colour or label, so the
       // sheet is its own two entries rather than the live one greyed out.
-      final harness = TestHarness();
       await openATrashedNote(tester, harness);
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
@@ -576,12 +551,12 @@ void main() {
       check(find.text('Delete forever').evaluate()).isNotEmpty();
       check(find.text('Labels').evaluate()).isEmpty();
       check(find.text('Delete').evaluate()).isEmpty();
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('restoring from the sheet pops the editor', (tester) async {
-      final harness = TestHarness();
+    testWithHarness('restoring from the sheet pops the editor', (
+      tester,
+      harness,
+    ) async {
       final noteId = await openATrashedNote(tester, harness);
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
@@ -592,12 +567,12 @@ void main() {
       check(
         await harness.noteService.getNote(noteId),
       ).isNotNull().has((note) => note.trashedAt, 'trashedAt').isNull();
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('deleting forever asks, then purges and pops', (tester) async {
-      final harness = TestHarness();
+    testWithHarness('deleting forever asks, then purges and pops', (
+      tester,
+      harness,
+    ) async {
       final noteId = await openATrashedNote(tester, harness);
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
@@ -619,14 +594,12 @@ void main() {
 
       check(find.byType(NoteEditorScreen).evaluate()).isEmpty();
       check(await harness.noteService.trashedPastWindow()).deepEquals([noteId]);
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('says why a tap does nothing, and offers the way out', (
+    testWithHarness('says why a tap does nothing, and offers the way out', (
       tester,
+      harness,
     ) async {
-      final harness = TestHarness();
       final noteId = await openATrashedNote(tester, harness);
 
       await tester.tap(find.byType(AppFlowyEditor));
@@ -644,12 +617,12 @@ void main() {
       check(
         await harness.noteService.getNote(noteId),
       ).isNotNull().has((note) => note.trashedAt, 'trashedAt').isNull();
-
-      await tearDownHarness(tester, harness);
     });
 
-    testWidgets('a live note reports no tap at all', (tester) async {
-      final harness = TestHarness();
+    testWithHarness('a live note reports no tap at all', (
+      tester,
+      harness,
+    ) async {
       final note = await harness.noteService.createNote();
       await openEditor(tester, harness, note.id);
 
@@ -657,61 +630,55 @@ void main() {
       await tester.pumpAndSettle();
 
       check(find.text('Notes in Trash cannot be edited.').evaluate()).isEmpty();
-
-      await tearDownHarness(tester, harness);
     });
   });
 
-  testWidgets('the markup strip takes the bar\'s place, and gives it back', (
+  testWithHarness(
+    'the markup strip takes the bar\'s place, and gives it back',
+    (tester, harness) async {
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+      await tester.tap(find.byTooltip('Formatting'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(MarkupToolbar).evaluate()).isNotEmpty();
+      check(find.byType(EditorBottomBar).evaluate()).isEmpty();
+
+      await tester.tap(find.byTooltip('Close formatting'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
+      check(find.byType(MarkupToolbar).evaluate()).isEmpty();
+    },
+  );
+
+  testWithHarness(
+    'a note frozen while the strip is open falls back to the bar',
+    (tester, harness) async {
+      // Formatting writes the document, so it belongs to the same refusal as
+      // the title, the body and the labels — including when the refusal
+      // arrives after the strip is already open.
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+      await tester.tap(find.byTooltip('Formatting'));
+      await tester.pumpAndSettle();
+      check(find.byType(MarkupToolbar).evaluate()).isNotEmpty();
+
+      await quarantineTheNote(harness, note.id);
+      await harness.syncModule.refreshStatus();
+      await tester.pumpAndSettle();
+
+      check(find.byType(MarkupToolbar).evaluate()).isEmpty();
+      check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
+    },
+  );
+
+  testWithHarness('bold on a selection survives a save and a reopen', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
-    final note = await harness.noteService.createNote();
-
-    await openEditor(tester, harness, note.id);
-    await tester.tap(find.byTooltip('Formatting'));
-    await tester.pumpAndSettle();
-
-    check(find.byType(MarkupToolbar).evaluate()).isNotEmpty();
-    check(find.byType(EditorBottomBar).evaluate()).isEmpty();
-
-    await tester.tap(find.byTooltip('Close formatting'));
-    await tester.pumpAndSettle();
-
-    check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
-    check(find.byType(MarkupToolbar).evaluate()).isEmpty();
-
-    await tearDownHarness(tester, harness);
-  });
-
-  testWidgets('a note frozen while the strip is open falls back to the bar', (
-    tester,
-  ) async {
-    // Formatting writes the document, so it belongs to the same refusal as
-    // the title, the body and the labels — including when the refusal
-    // arrives after the strip is already open.
-    final harness = TestHarness();
-    final note = await harness.noteService.createNote();
-
-    await openEditor(tester, harness, note.id);
-    await tester.tap(find.byTooltip('Formatting'));
-    await tester.pumpAndSettle();
-    check(find.byType(MarkupToolbar).evaluate()).isNotEmpty();
-
-    await quarantineTheNote(harness, note.id);
-    await harness.syncModule.refreshStatus();
-    await tester.pumpAndSettle();
-
-    check(find.byType(MarkupToolbar).evaluate()).isEmpty();
-    check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
-  });
-
-  testWidgets('bold on a selection survives a save and a reopen', (
-    tester,
-  ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     await harness.noteService.recordTransaction(
       noteId: note.id,
@@ -754,14 +721,12 @@ void main() {
         .first
         .attributes;
     check(attributes).isNotNull().containsKey('bold');
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('popping the editor while the session is still opening', (
+  testWithHarness('popping the editor while the session is still opening', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
     final pending = PendingNoteService(harness.database, harness.recordGateway);
 
@@ -787,14 +752,12 @@ void main() {
       pending.flushedNoteIds,
       because: 'the session that arrived too late has to be disposed here',
     ).deepEquals([note.id]);
-
-    await tearDownHarness(tester, harness);
   });
 
-  testWidgets('the editor finds its services on a pushed route', (
+  testWithHarness('the editor finds its services on a pushed route', (
     tester,
+    harness,
   ) async {
-    final harness = TestHarness();
     final note = await harness.noteService.createNote();
 
     await tester.pumpWidget(harness.wrap(_EditorLauncher(noteId: note.id)));
@@ -807,7 +770,5 @@ void main() {
     // is placed above `MaterialApp` to keep.
     check(tester.takeException()).isNull();
     check(find.widgetWithText(TextField, 'Title').evaluate()).isNotEmpty();
-
-    await tearDownHarness(tester, harness);
   });
 }
