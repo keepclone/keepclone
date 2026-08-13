@@ -48,9 +48,21 @@ import 'widgets/note_label_chips.dart';
 /// showing, so a note frozen by sync mid-edit falls back rather than leaving
 /// live formatting controls over a document that would refuse them.
 class NoteEditorScreen extends StatefulWidget {
-  const NoteEditorScreen({super.key, required this.noteId});
+  const NoteEditorScreen({
+    super.key,
+    required this.noteId,
+    this.justCreated = false,
+  });
 
   final String noteId;
+
+  /// Whether this screen was opened on a note created for it.
+  ///
+  /// Set by whoever created the note, because it is the only thing that
+  /// knows: backing out of such a note with nothing written in it discards
+  /// it, while an existing note the user emptied is an edit and stays. The
+  /// note itself cannot say which it is.
+  final bool justCreated;
 
   @override
   State<NoteEditorScreen> createState() => _NoteEditorScreenState();
@@ -72,6 +84,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       noteId: widget.noteId,
       noteService: context.read<NoteService>(),
       labelService: context.read<LabelService>(),
+      justCreated: widget.justCreated,
     ).then(_adoptSession);
   }
 

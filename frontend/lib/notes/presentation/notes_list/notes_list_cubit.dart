@@ -129,6 +129,13 @@ class NotesListCubit extends Cubit<NotesListState> {
   /// (`doc/adr/0027-fork-detection-and-resolution.md`).
   Stream<NoteCopyNotice> get copyNotices => _noteService.copyNotices;
 
+  /// Notes thrown away for never having been written in, as they go.
+  ///
+  /// Passed through for the reason [copyNotices] is, and heard here rather
+  /// than in the editor: the editor is gone by the time its note is settled,
+  /// and this screen is the one the user is looking at when it happens.
+  Stream<String> get discardedNotes => _noteService.discardedNotes;
+
   Future<Note> createNote() => _noteService.createNote();
 
   Future<void> togglePinned(String noteId) => _noteService.togglePinned(noteId);

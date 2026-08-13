@@ -14,6 +14,7 @@ import '../data/note_repository.dart';
 import 'fork_origin.dart';
 import 'held_note_version.dart';
 import 'note.dart';
+import 'note_content.dart';
 import 'note_copy_notice.dart';
 import 'note_snapshot.dart';
 import 'note_sort_order.dart';
@@ -83,6 +84,9 @@ class NoteService {
   final StreamController<String> _remoteApplies =
       StreamController<String>.broadcast();
 
+  final StreamController<String> _discards =
+      StreamController<String>.broadcast();
+
   /// The notes with an editor open on them.
   ///
   /// In memory and nowhere else: a session cannot outlive the process that
@@ -100,11 +104,23 @@ class NoteService {
   /// [releaseHeldVersions] takes those at launch.
   final Set<String> _heldNotes = {};
 
+  /// Says something happened, unless there is nothing left to say it to.
+  ///
+  /// A session settles after its screen is gone, and the app can be torn down
+  /// in between — signing out, or the process ending — which closes these.
+  /// Everything announced here is already durable by the time it fires, so a
+  /// notice that finds nobody is a missed sentence rather than a lost edit.
+  void _announce<T>(StreamController<T> notices, T notice) {
+    if (notices.isClosed) return;
+    notices.add(notice);
+  }
+
   /// Closes what this service publishes. Called by `NotesModule`, which
   /// built it.
   void dispose() {
     unawaited(_copyNotices.close());
     unawaited(_remoteApplies.close());
+    unawaited(_discards.close());
   }
 
   Stream<List<Note>> watchNotes({
@@ -209,7 +225,7 @@ class NoteService {
   /// instead (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
   Future<void> applyRemote(String noteId, NoteSnapshot snapshot) async {
     await _transactor.run(() => _writeWholeNote(noteId, snapshot));
-    if (_openNotes.contains(noteId)) _remoteApplies.add(noteId);
+    if (_openNotes.contains(noteId)) _announce(_remoteApplies, noteId);
   }
 
   /// Says an editor has this note open.
@@ -221,12 +237,23 @@ class NoteService {
 
   /// Says the editor has closed, and settles what happened while it was open.
   ///
-  /// Either a version waited for this moment — in which case it becomes the
-  /// note and the text on screen becomes a conflict copy — or nothing did,
-  /// and this is the commit on close that has always happened here
+  /// A note the session was opened on at its creation and that never got any
+  /// content is **discarded** first — see [_discardIfEmpty], which is what
+  /// [discardIfEmpty] asks for. Then either a version waited for this moment
+  /// — in which case it becomes the note and the text on screen becomes a
+  /// conflict copy — or nothing did, and this is the commit on close that has
+  /// always happened here
   /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
-  Future<void> endSession(String noteId) async {
+  ///
+  /// **The discard goes before that commit**, so the version it takes is the
+  /// trashed note rather than an empty live one the trashing would have to
+  /// correct a moment later.
+  ///
+  /// [discardIfEmpty] is the caller saying the note is a new one, not that it
+  /// is empty: whether it holds anything is read here, from the database.
+  Future<void> endSession(String noteId, {bool discardIfEmpty = false}) async {
     _openNotes.remove(noteId);
+    if (discardIfEmpty) await _discardIfEmpty(noteId);
     if (!_heldNotes.contains(noteId)) {
       await flushPending(noteId);
       return;
@@ -234,6 +261,39 @@ class NoteService {
     final held = await _held.heldFor(noteId);
     if (held != null) await _release(held);
   }
+
+  /// Throws away a note nobody ever wrote in.
+  ///
+  /// **Discarding is trashing**, which is what Keep does: the note was
+  /// created, and backing out of it without writing anything puts it in the
+  /// trash rather than deleting it outright. So it needs nothing of its own —
+  /// it is [trash], and every device converges on it through an ordinary
+  /// snapshot and drops it seven days later
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// Only a note created for the session that is now ending: an existing note
+  /// the user emptied is an edit, and stays.
+  ///
+  /// **What it holds is read here rather than taken from the editor.** The
+  /// last keystroke's write has committed by the time this runs — drift
+  /// serialises them — and a note kept or thrown away on a stale reading is
+  /// the one mistake this must not make.
+  Future<void> _discardIfEmpty(String noteId) async {
+    final note = await getNote(noteId);
+    if (note == null) return;
+    final document = await _documents.loadDocument(noteId);
+    final content = holdsContent(title: note.title, document: document);
+    if (content) return;
+    await trash(noteId);
+    _announce(_discards, noteId);
+  }
+
+  /// The notes this device threw away for never having been written in.
+  ///
+  /// Broadcast and without replay, like [copyNotices]: the discard has
+  /// already happened and the note is out of the list either way, so a notice
+  /// nobody was there to hear is a missed sentence rather than a lost edit.
+  Stream<String> get discardedNotes => _discards.stream;
 
   /// Takes an arriving version rather than letting it be applied, when the
   /// note is one somebody is typing into. Says whether it did.
@@ -322,9 +382,9 @@ class NoteService {
     _heldNotes.remove(noteId);
     final announced = copyId;
     if (announced != null) {
-      _copyNotices.add(NoteCopyNotice.editedInTwoPlaces(announced));
+      _announce(_copyNotices, NoteCopyNotice.editedInTwoPlaces(announced));
     }
-    if (_openNotes.contains(noteId)) _remoteApplies.add(noteId);
+    if (_openNotes.contains(noteId)) _announce(_remoteApplies, noteId);
   }
 
   /// Keeps a stale-based edit as a note of its own.
@@ -348,7 +408,7 @@ class NoteService {
     final copyId = await _transactor.run(
       () => _writeConflictCopy(noteId, forked, basedOn: basedOn),
     );
-    _copyNotices.add(NoteCopyNotice.editedInTwoPlaces(copyId));
+    _announce(_copyNotices, NoteCopyNotice.editedInTwoPlaces(copyId));
   }
 
   /// Settles the notes the account deleted while this device was signed out.
@@ -385,7 +445,7 @@ class NoteService {
       copies.add(copyId);
     }
     if (copies.isNotEmpty) {
-      _copyNotices.add(NoteCopyNotice.restoredAfterDeletion(copies));
+      _announce(_copyNotices, NoteCopyNotice.restoredAfterDeletion(copies));
     }
     return deleted.map((record) => record.recordId).toList(growable: false);
   }

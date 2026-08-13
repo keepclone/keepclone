@@ -37,6 +37,56 @@ void main() {
     await tearDownHarness(tester, harness);
   });
 
+  group('backing out of a note made from the button', () {
+    /// The whole path a user takes: the list, the button, the editor, back.
+    Future<void> openANewNote(WidgetTester tester, TestHarness harness) async {
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.add));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> goBack(WidgetTester tester) async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('with nothing written in it discards it, and says so', (
+      tester,
+    ) async {
+      final harness = TestHarness();
+      await openANewNote(tester, harness);
+
+      await goBack(tester);
+
+      check(find.text('Empty note discarded').evaluate()).isNotEmpty();
+      // Out of the list because it is in the trash, which is where Keep
+      // puts a discarded note rather than deleting it outright.
+      check(find.text('No notes yet').evaluate()).isNotEmpty();
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('with a title in it keeps it, and says nothing', (
+      tester,
+    ) async {
+      final harness = TestHarness();
+      await openANewNote(tester, harness);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Title'),
+        'Groceries',
+      );
+      await tester.pumpAndSettle();
+
+      await goBack(tester);
+
+      check(find.text('Empty note discarded').evaluate()).isEmpty();
+      check(find.text('Groceries').evaluate()).isNotEmpty();
+
+      await tearDownHarness(tester, harness);
+    });
+  });
+
   testWidgets('the sync icon carries the pending count, not the account', (
     tester,
   ) async {

@@ -32,12 +32,14 @@ class EditorSession extends ChangeNotifier {
     required EditorState editorState,
     required NoteService noteService,
     required LabelService labelService,
+    required bool justCreated,
     Logger? logger,
   }) : _note = note,
        _labelIndex = labelIndex,
        _editorState = editorState,
        _noteService = noteService,
        _labelService = labelService,
+       _justCreated = justCreated,
        _logger = logger ?? Logger('EditorSession') {
     _watchDocument();
     _noteService.beginSession(_note.id);
@@ -48,10 +50,17 @@ class EditorSession extends ChangeNotifier {
         .listen((_) => unawaited(_showWhatArrived()));
   }
 
+  /// Opens [noteId] for editing.
+  ///
+  /// [justCreated] says the note was made for this session and has never been
+  /// anything else, which is what lets closing it throw it away when nothing
+  /// was ever typed into it. An existing note the user emptied is an edit,
+  /// not a discard, so it defaults to false — the answer that keeps notes.
   static Future<EditorSession> open({
     required String noteId,
     required NoteService noteService,
     required LabelService labelService,
+    bool justCreated = false,
   }) async {
     final note = await noteService.getNote(noteId);
     if (note == null) {
@@ -68,12 +77,14 @@ class EditorSession extends ChangeNotifier {
               jsonDecode(documentJson) as Map<String, Object?>,
             ),
           );
+    final labelIndex = await labelService.index();
     return EditorSession._(
       note: note,
-      labelIndex: await labelService.index(),
+      labelIndex: labelIndex,
       editorState: EditorState(document: document),
       noteService: noteService,
       labelService: labelService,
+      justCreated: justCreated,
     );
   }
 
@@ -82,7 +93,16 @@ class EditorSession extends ChangeNotifier {
   EditorState _editorState;
   final NoteService _noteService;
   final LabelService _labelService;
+
+  /// Whether this session opened on a note that had just been created for it.
+  final bool _justCreated;
+
   final Logger _logger;
+
+  /// The last write this session started and did not wait for, or null while
+  /// nothing has been written in the note. See [_track].
+  Future<void>? _lastWrite;
+
   late StreamSubscription<EditorTransactionValue> _subscription;
   late final StreamSubscription<Note?> _noteChanges;
   late final StreamSubscription<LabelIndex> _labelChanges;
@@ -120,8 +140,11 @@ class EditorSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateTitle(String title) =>
-      _noteService.updateTitle(_note.id, title);
+  Future<void> updateTitle(String title) {
+    final write = _noteService.updateTitle(_note.id, title);
+    _track(write);
+    return write;
+  }
 
   Future<void> togglePinned() => _noteService.togglePinned(_note.id);
 
@@ -228,37 +251,82 @@ class EditorSession extends ChangeNotifier {
     // The transaction itself is not forwarded: it drives undo/redo locally
     // and signals that something changed, while what gets persisted and
     // synced is the resulting document snapshot.
-    unawaited(
-      _noteService
-          .recordTransaction(
-            noteId: _note.id,
-            documentJson: _editorState.document.toJson(),
-          )
-          .catchError(
-            (Object error, StackTrace stackTrace) => _logger.severe(
-              'failed to persist transaction for note ${_note.id}',
-              error,
-              stackTrace,
-            ),
+    final write = _noteService
+        .recordTransaction(
+          noteId: _note.id,
+          documentJson: _editorState.document.toJson(),
+        )
+        .catchError(
+          (Object error, StackTrace stackTrace) => _logger.severe(
+            'failed to persist transaction for note ${_note.id}',
+            error,
+            stackTrace,
           ),
-    );
+        );
+    _track(write);
+    unawaited(write);
+  }
+
+  /// Remembers a write nobody is waiting for, so that closing can.
+  ///
+  /// The two mutators that decide whether the note holds anything are
+  /// fire-and-forget by construction: one is driven by a text field's
+  /// `onChanged` and the other by the editor's transaction stream, and
+  /// neither may make the UI wait. Closing reads what the note holds — to
+  /// commit it, or to throw away a note nobody wrote in — so it has to happen
+  /// behind the last of them, or it reads the note as it was one keystroke
+  /// ago and acts on that.
+  ///
+  /// Only the newest is kept: the database serialises these writes, so the
+  /// last one to start is the last one to finish. Failures stay with whoever
+  /// started the write; this copy only marks time.
+  void _track(Future<void> write) {
+    _lastWrite = write.catchError((Object _) {});
   }
 
   /// Ends the session, which is what settles the note.
   ///
-  /// [NoteService.endSession] either commits what was typed or, if a version
-  /// waited out the session, makes that version the note and the text on
-  /// screen a conflict copy
+  /// [NoteService.endSession] commits what was typed, or discards the note
+  /// when this session created it and nothing was ever written in it, or --
+  /// if a version waited out the session -- makes that version the note and
+  /// the text on screen a conflict copy
   /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). Started
   /// rather than awaited, for the reason the flush it replaces was: nothing
   /// may delay a screen closing.
+  ///
+  /// The discard is asked for here rather than by the screen, so that a
+  /// session the screen never took ownership of -- popped before `open`
+  /// finished -- settles the same way as one that was on screen.
   @override
   void dispose() {
     unawaited(_subscription.cancel());
     unawaited(_noteChanges.cancel());
     unawaited(_labelChanges.cancel());
     unawaited(_remoteApplies.cancel());
-    unawaited(_noteService.endSession(_note.id));
+    unawaited(_settle());
     super.dispose();
+  }
+
+  /// Ends the session once the last thing typed into it has landed
+  /// ([_track]).
+  ///
+  /// Nothing waits on this, so a failure is logged rather than thrown into a
+  /// zone with nobody to catch it — and nothing is lost by one either: a
+  /// snapshot this does not take is still owed by `scheduled_snapshots` and
+  /// taken at the next launch
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`), and a discard it
+  /// does not make leaves a note that was never on the wire.
+  Future<void> _settle() async {
+    final pending = _lastWrite;
+    try {
+      // Never `await null`: with nothing written this would otherwise await
+      // a pre-completed future, whose continuation belongs to the root zone
+      // and never runs under a widget test's clock (architecture.md, "a few
+      // things that bit us").
+      if (pending != null) await pending;
+      await _noteService.endSession(_note.id, discardIfEmpty: _justCreated);
+    } on Object catch (error, stackTrace) {
+      _logger.severe('failed to settle note ${_note.id}', error, stackTrace);
+    }
   }
 }

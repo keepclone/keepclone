@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -376,6 +377,95 @@ void main() {
     // is no half of it that can run beside one.
     check(await database.select(database.notes).get()).isEmpty();
     check(await database.select(database.scheduledSnapshots).get()).isEmpty();
+  });
+
+  group('a new note nobody wrote in', () {
+    /// The note ids in the trash.
+    Future<List<String>> trashed() async {
+      final notes = await service.watchTrash().first;
+      return notes.map((note) => note.id).toList();
+    }
+
+    test(
+      'is discarded to the trash when its editor closes, and said so',
+      () async {
+        // Keep's discard: the note was created, and backing out without
+        // writing anything puts it in the trash rather than deleting it.
+        final note = await service.createNote();
+        final discarded = <String>[];
+        final subscription = service.discardedNotes.listen(discarded.add);
+        addTearDown(subscription.cancel);
+
+        await service.endSession(note.id, discardIfEmpty: true);
+        await pumpEventQueue();
+
+        check(await trashed()).deepEquals([note.id]);
+        check(await service.watchNotes(archived: false).first).isEmpty();
+        check(discarded).deepEquals([note.id]);
+      },
+    );
+
+    test('is still empty with a label, a pin and an archive on it', () async {
+      // None of those is content, which is Keep's reading: a pinned,
+      // labelled note with no words in it is an empty note.
+      final note = await service.createNote();
+      await service.addLabel(noteId: note.id, labelId: 'label-work');
+      await service.togglePinned(note.id);
+      await service.toggleArchived(note.id);
+
+      await service.endSession(note.id, discardIfEmpty: true);
+
+      check(await trashed()).deepEquals([note.id]);
+    });
+
+    test('goes out as one trashed version, not an empty live one', () async {
+      // The discard runs before the commit on close, so what the account is
+      // told is that the note is in the trash -- rather than that an empty
+      // note exists, corrected a moment later.
+      final note = await service.createNote();
+
+      await service.endSession(note.id, discardIfEmpty: true);
+      await pumpEventQueue();
+
+      check((await latestQueued()).trashedAt).isNotNull();
+    });
+  });
+
+  group('a note that is kept', () {
+    test('holds a title and survives its editor closing', () async {
+      final note = await service.createNote();
+      await service.updateTitle(note.id, 'Groceries');
+
+      await service.endSession(note.id, discardIfEmpty: true);
+
+      check(await service.watchTrash().first).isEmpty();
+    });
+
+    test('holds body text and survives its editor closing', () async {
+      final note = await service.createNote();
+      final document = Document.blank()
+        ..insert([0], [paragraphNode(text: 'milk')]);
+      await service.recordTransaction(
+        noteId: note.id,
+        documentJson: document.toJson(),
+      );
+
+      await service.endSession(note.id, discardIfEmpty: true);
+
+      check(await service.watchTrash().first).isEmpty();
+    });
+
+    test('was emptied rather than never written in', () async {
+      // An existing note the user emptied is an edit, not a discard: the
+      // session did not create it, so nothing asks for one.
+      final note = await service.createNote();
+      await service.updateTitle(note.id, 'Groceries');
+      await service.updateTitle(note.id, '');
+
+      await service.endSession(note.id);
+
+      check(await service.watchTrash().first).isEmpty();
+    });
   });
 }
 

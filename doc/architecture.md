@@ -443,6 +443,12 @@ nothing special, every device picks it up through normal sync, and restoring
 during the trash window (7 days by default, a setting in the settings record)
 clears the stamp and keeps the note's full history.
 
+Trashing is also what **discarding** an empty note is. Backing out of a note
+that was just created and never written in puts it in the trash and says so,
+the way Keep does; it is a client behaviour with no mechanism of its own,
+because the snapshot it produces is an ordinary trashed one that converges
+and is purged like any other.
+
 The window runs from that stamp, and this is a place to be careful: every
 device runs its own timer, so the clock has to be a property of the note that
 they all read out of the same snapshot. `updated_at` looks like it would do

@@ -185,6 +185,44 @@ Two things fall out of this almost for free:
   end up safe on this device and unknown to every other. A future
   remote-accepted change would go through the same funnel.
 
+### Closing an editor settles the note
+
+`EditorSession.dispose` hands the note back to `NoteService.endSession`,
+which settles it:
+
+| The note | What closing does |
+|---|---|
+| created for this session, still holds nothing | **discarded**: trashed, and `discardedNotes` says so |
+| a version waited out the session | that version becomes the note, the local text becomes a conflict copy |
+| every note | its pending snapshot is taken now rather than on the timer |
+
+**Discarding is trashing**, which is what Keep does: an empty new note is
+created like any other and backing out of it puts it in the trash rather
+than leaving it in the list, and the shell says `Empty note discarded`. It
+needs no mechanism of its own for that reason — the trashed state syncs as
+an ordinary snapshot, every device converges on it, and the retention window
+drops it seven days later
+([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)).
+
+**Empty** means no title and no body text (`notes/domain/note_content.dart`).
+Labels, pinning and archiving are not content, so a pinned, labelled note
+with no words in it is still discarded — Keep's reading of the same
+question.
+
+Only a note the session created: `justCreated`, which only the notes list
+can say, because it is what created the note. An existing note the user
+emptied is an edit, and stays.
+
+The discard runs **before** the commit on close, so what goes to the account
+is the trashed note rather than an empty live one corrected a moment later.
+
+**Whether the note holds anything is read from the database, not from the
+editor.** The last keystroke's write has committed by then — the session
+waits for it, see `EditorSession._track` — and a note kept or thrown away on
+a stale reading is the one mistake this must not make. Nothing waits on the
+settle itself: a failure is logged, and costs nothing, because the schedule
+in `scheduled_snapshots` still owes whatever snapshot it missed.
+
 ### The document is owned; everything else is watched
 
 The `EditorState` is the session's own — that is the point of the class. The

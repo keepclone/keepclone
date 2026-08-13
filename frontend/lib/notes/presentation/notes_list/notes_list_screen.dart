@@ -30,6 +30,7 @@ class NotesListScreen extends StatefulWidget {
 
 class _NotesListScreenState extends State<NotesListScreen> {
   StreamSubscription<NoteCopyNotice>? _copyNotices;
+  StreamSubscription<String>? _discards;
 
   /// Says copies were kept, and offers to open one when there is one.
   ///
@@ -40,8 +41,21 @@ class _NotesListScreenState extends State<NotesListScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _copyNotices ??= context.read<NotesListCubit>().copyNotices.listen(
-      _announceCopies,
+    final cubit = context.read<NotesListCubit>();
+    _copyNotices ??= cubit.copyNotices.listen(_announceCopies);
+    _discards ??= cubit.discardedNotes.listen(_announceDiscard);
+  }
+
+  /// Says an empty new note was thrown away, the way Keep does.
+  ///
+  /// Here rather than in the editor because the editor has already closed:
+  /// this screen is what the user is looking at, and its `ScaffoldMessenger`
+  /// is the one that can still show anything. No undo, also like Keep —
+  /// nothing was written, so there is nothing to restore.
+  void _announceDiscard(String noteId) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Empty note discarded')),
     );
   }
 
@@ -85,6 +99,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
   @override
   void dispose() {
     unawaited(_copyNotices?.cancel());
+    unawaited(_discards?.cancel());
     super.dispose();
   }
 
@@ -167,7 +182,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
               if (!context.mounted) return;
               await Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => NoteEditorScreen(noteId: note.id),
+                  // The one place that knows the note is new, and therefore
+                  // the only one that can say it may be discarded again.
+                  builder: (_) =>
+                      NoteEditorScreen(noteId: note.id, justCreated: true),
                 ),
               );
               await cubit.refreshStatus();
