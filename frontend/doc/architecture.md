@@ -281,6 +281,48 @@ undo history goes with it, which is honest — it described a document this
 note no longer has. This only ever happens on the middle row of the table
 above, so there is nothing of the user's in that history to lose.
 
+## The editor's bottom bar, and its deliberate placeholders
+
+`EditorBottomBar` is the frame the rest of the editor work hangs on: add,
+colour, undo, redo and more, left to right, with three bottom sheets behind
+them. Most of what it offers does not exist yet — attachments and checkboxes
+behind the plus, note colour behind the palette, search / delete / copy /
+send behind the more button — and each of those opens one plain
+`showNotYetImplementedDialog` rather than being absent. **That is the
+deliverable, not a shortcut**: the shape of the editor is decided once, and
+each entry is wired by the task that builds its feature. Only labels leads
+anywhere today, to the existing labels screen.
+
+**Each sheet returns the choice; the bar decides what a choice can do.**
+`showAddToNoteSheet` and `showNoteActionsSheet` pop with an enum value the
+way `showSortOrderSheet` pops with a sort order, so "which of these is built"
+is one exhaustive `switch` in `_MoreButton` instead of five `Navigator` calls
+spread through the sheet rows. When a feature lands, the compiler names the
+place to wire it.
+
+**The palette sheet is empty on purpose.** Where the palette lives is settled
+here; which colours it holds and where one is stored on the record is not.
+Swatches that did nothing would prejudge that and would be the one
+placeholder in this editor that looks like a working control.
+
+**The app bar keeps pin and archive, and nothing else.** Undo, redo and
+labels used to sit there and are now the bar's, because one screen offering
+two controls for one action is worse than either alone. Undo and redo appear
+as a pair once there is any history and are otherwise absent: `canRedo` is
+only ever true directly after an undo, so showing each with its own stack
+would shift the rest of the bar sideways on every undo and redo.
+
+**Read-only reaches the bar too.** A note this device may not write hides
+undo and redo — undoing writes the document back — and disables the labels
+entry. The placeholders stay offered, because they write nothing on any note.
+
+The bar takes facts (`canUndo`, `lastEditedAt`, callbacks) rather than the
+`EditorSession` that has them, so it can be driven from a widget test without
+a session, a database and a sync module behind it. The more sheet's title is
+`relativeTime` over the note's `updatedAt` — the same phrasing sync uses for
+its last successful sync, so the app has one way of saying how long ago
+something happened.
+
 ## Persistence (Drift / SQLite)
 
 | Table | Purpose |

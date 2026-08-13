@@ -9,8 +9,8 @@ import '../../../sync/sync_module.dart';
 import '../../domain/editor_session.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note_service.dart';
-import '../labels/labels_screen.dart';
 import 'note_editor_style.dart';
+import 'widgets/editor_bottom_bar.dart';
 import 'widgets/label_chip_input.dart';
 
 /// Hosts one [EditorSession] for the lifetime of this screen. The session
@@ -29,6 +29,10 @@ import 'widgets/label_chip_input.dart';
 /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). That hold is
 /// this editor's own, it clears when the screen closes, and this is the one
 /// surface that mentions it at all.
+///
+/// The app bar carries what acts on the note as a record — pin and archive.
+/// Everything else is [EditorBottomBar]'s, including the entries whose
+/// features are not built yet.
 class NoteEditorScreen extends StatefulWidget {
   const NoteEditorScreen({super.key, required this.noteId});
 
@@ -116,32 +120,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         }
         return Scaffold(
           appBar: AppBar(
+            // Pin and archive, and nothing else: undo, redo and labels are
+            // the bottom bar's, and one screen offering two controls for one
+            // action is worse than either of them alone.
             actions: [
-              IconButton(
-                tooltip: 'Undo',
-                icon: const Icon(Icons.undo),
-                onPressed: session.canUndo ? session.undo : null,
-              ),
-              IconButton(
-                tooltip: 'Redo',
-                icon: const Icon(Icons.redo),
-                onPressed: session.canRedo ? session.redo : null,
-              ),
-              IconButton(
-                tooltip: 'Labels',
-                icon: const Icon(Icons.label_outline),
-                // Nothing to do on the way back: the session watches both
-                // the note and the label set, so whatever happened on that
-                // screen is already here.
-                onPressed: readOnly
-                    ? null
-                    : () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              LabelsScreen.select(noteId: widget.noteId),
-                        ),
-                      ),
-              ),
               IconButton(
                 tooltip: session.note.pinned ? 'Unpin' : 'Pin',
                 icon: Icon(
@@ -197,6 +179,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 ),
               ],
             ),
+          ),
+          bottomNavigationBar: EditorBottomBar(
+            noteId: widget.noteId,
+            lastEditedAt: session.note.updatedAt,
+            canUndo: session.canUndo,
+            canRedo: session.canRedo,
+            onUndo: session.undo,
+            onRedo: session.redo,
+            readOnly: readOnly,
           ),
         );
       },

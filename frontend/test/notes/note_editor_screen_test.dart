@@ -16,6 +16,7 @@ import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
 import 'package:provider/provider.dart';
 
 import '../support/test_harness.dart';
@@ -281,6 +282,64 @@ void main() {
     check(updated).isNotNull().has((n) => n.pinned, 'pinned').isTrue();
     check(find.byIcon(Icons.push_pin).evaluate()).isNotEmpty();
 
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('the app bar keeps pin and archive, and nothing else', (
+    tester,
+  ) async {
+    // Undo, redo and labels moved into the bottom bar and its more sheet, so
+    // the screen has one control per action rather than two.
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+
+    await openEditor(tester, harness, note.id);
+
+    final actions = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byType(IconButton),
+    );
+    check(actions.evaluate()).length.equals(2);
+    check(find.byIcon(Icons.label_outline).evaluate()).isEmpty();
+    check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('the more sheet is titled from the note it was opened on', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+
+    await openEditor(tester, harness, note.id);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+
+    check(find.text('Edited just now').evaluate()).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('delete says it is not built yet, and deletes nothing', (
+    tester,
+  ) async {
+    // Inert until `F007` wires it to the trash: the entry exists so the
+    // shape of the menu is right, and nothing behind it runs.
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+
+    await openEditor(tester, harness, note.id);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    check(find.text('This is not built yet.').evaluate()).isNotEmpty();
+    check(await harness.noteService.getNote(note.id)).isNotNull();
+
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
     await tearDownHarness(tester, harness);
   });
 

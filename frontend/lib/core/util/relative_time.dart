@@ -1,9 +1,10 @@
 /// How long ago [when] was, in words, relative to [now].
 ///
 /// Coarse on purpose: it answers "is this recent, or has it been a while",
-/// which is the only question a sync status asks of a timestamp. Anything
-/// finer would change on its own every few seconds without telling anyone
-/// anything.
+/// which is all either caller asks of a timestamp — the sync status of its
+/// last successful sync, and the editor's more sheet of when the note was
+/// last edited. Anything finer would change on its own every few seconds
+/// without telling anyone anything.
 ///
 /// Hand-written and English-only. Localisation is `F024`'s, and adding
 /// `intl` here to format one phrase would prejudge how that task does it —
