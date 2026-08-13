@@ -1693,7 +1693,35 @@ Worth knowing if you're setting this up fresh:
   which belongs to the *root* zone — so the continuation is scheduled on the
   real microtask queue, which `fake_async` (and therefore every widget test)
   never turns. `SyncScheduler`'s teardown hung on exactly this. The cancel
-  itself takes effect synchronously, so do not await it.
+  itself takes effect synchronously, so do not await it. The same trap sits
+  behind `Future<void>.value()` as a "nothing to wait for" placeholder:
+  `EditorSession` holds `Future<void>?` and skips the await instead.
+- **`await service.watchSomething().first` deadlocks a widget test**, and
+  nothing says so. The test runs on a fake clock, drift delivers a watched
+  query's first result on a real timer, and only `pump` turns that clock —
+  which only the test body can call, and the body is the thing blocked on
+  the await. Nobody breaks the circle. Read through
+  `readWatched(tester, stream)` in `test/support/test_harness.dart`, which
+  steps outside the fake clock for the length of one read. Awaiting a
+  *future* is fine — those complete on microtasks, which the fake clock
+  drains itself — so this is streams only.
+- **A hung widget test used to look identical to a slow one**, because the
+  binding's default timeout is ten minutes: no output, no name, nothing to
+  read. `test/flutter_test_config.dart` sets it to 30 seconds for the whole
+  suite, which is more than thirty times the slowest test here, so anything
+  reaching it is stuck rather than slow — and the runner names it.
+- **A backgrounded app does not finish a route transition.** After
+  `handleAppLifecycleStateChanged(hidden)`, a `pageBack()` in `app_test`
+  leaves the editor exactly where it was; the tree then comes down in the
+  binding's own cleanup, *after* the test body has closed the database. So a
+  screen still on screen at the end of a test settles against a database
+  that is gone, and — because `App.dispose` unbinds the record handlers
+  first — against a gateway that no longer routes its kind.
+  `EditorSession._settle` logs rather than throws for that reason, which is
+  safe: `scheduled_snapshots` still owes whatever snapshot it missed
+  ([ADR-0016](../../doc/adr/0016-snapshot-cadence-and-retention.md)). Close
+  the screen first — `closeAnyOpenEditor(tester)` — when a test means to
+  exercise what closing does.
 - **`flutter_test` hides a widget test's real network calls rather than
   preventing them.** `TestWidgetsFlutterBinding` installs an `HttpOverrides`
   whose client answers 400 to everything, so a widget test that reaches for
@@ -1718,6 +1746,20 @@ Worth knowing if you're setting this up fresh:
   `passphrase_service_test.dart`, which is an ordinary VM test.
 
 ## Testing
+
+**What a widget test here gives you, and what it takes away.** Everything
+inside `testWidgets` runs on a fake clock, and three of the rules that
+follow from that have cost real time. They are in "a few things that bit us"
+above, and the short version is:
+
+- read a watched query with `readWatched(tester, stream)`, never
+  `await stream.first`;
+- close a screen before tearing its world down —
+  `closeAnyOpenEditor(tester)`, then `tearDownHarness(tester, harness)` as
+  the last line of the body;
+- a test that stops producing output for 30 seconds now fails with its own
+  name (`test/flutter_test_config.dart`) rather than hanging until somebody
+  kills the runner.
 
 `fvm flutter test` covers the database, the four feature services,
 `Transactor`, `EditorSession`, `RecordGateway`, `SyncEngine`,

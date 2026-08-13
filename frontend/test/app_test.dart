@@ -19,6 +19,7 @@ import 'package:keepclone/settings/data/device_preferences.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/app.dart';
+import 'support/test_harness.dart' show closeAnyOpenEditor;
 import 'support/test_keys.dart';
 import 'support/test_services.dart';
 
@@ -180,7 +181,12 @@ void main() {
 
   /// The process ending: the widget tree goes and the queue's in-memory
   /// buffer with it, while the database survives.
+  ///
+  /// An editor still on screen is closed first, because closing one settles
+  /// its note against the database and against the modules — both of which
+  /// this is about to take away. See [closeAnyOpenEditor].
   Future<void> unmountApp(WidgetTester tester) async {
+    await closeAnyOpenEditor(tester);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(Duration.zero);
     snapshotQueue.dispose();

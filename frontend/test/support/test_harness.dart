@@ -21,6 +21,7 @@ import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/sync_module.dart';
+import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_cubit.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'test_auth.dart';
@@ -52,6 +53,50 @@ Future<void> tearDownHarness(WidgetTester tester, TestHarness harness) async {
   harness.syncModule.dispose();
   await harness.syncModule.teardown;
   await harness.database.close();
+}
+
+/// Closes an editor left on screen, so its note settles while the app it
+/// belongs to is still standing.
+///
+/// `EditorSession.dispose` hands the note back to `NoteService` — to commit
+/// what was typed, or to discard one nobody wrote in — and that needs both
+/// the database and the record handlers the modules bind. Tearing the tree
+/// down instead disposes the modules first, so the settle finds no handler,
+/// gives up and logs. Nothing is lost by that — the schedule in
+/// `scheduled_snapshots` still owes the snapshot — but a test that meant to
+/// exercise the close proves less than it looks like it does.
+///
+/// **A pop does not always finish here.** In the tests that put the app into
+/// `hidden` first, the transition never completes and the editor is still
+/// mounted afterwards, so this checks rather than assumes and does nothing in
+/// that case. Their tree comes down in the binding's own cleanup, after the
+/// test body has closed the database, which is the other reason
+/// `EditorSession._settle` logs rather than throws.
+Future<void> closeAnyOpenEditor(WidgetTester tester) async {
+  if (find.byType(NoteEditorScreen).evaluate().isEmpty) return;
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+}
+
+/// What a watched query says right now, read from inside a widget test.
+///
+/// **`await service.watchSomething().first` deadlocks here**, and says
+/// nothing at all while it does. A widget test runs on a fake clock; drift
+/// delivers a watched query's first result on a real timer; only `pump`
+/// turns that clock, and only the test body can call `pump` — which is
+/// exactly what is blocked on the await. The suite's 30-second timeout
+/// (`test/flutter_test_config.dart`) is what stops that being a silent hang,
+/// but this is how to not write one.
+///
+/// `runAsync` steps outside the fake clock for the length of one read, which
+/// is what breaks the circle.
+///
+/// Awaiting a **future** needs none of this — `getNote`, `createNote`, a
+/// plain select — because those complete on microtasks, which the fake clock
+/// drains by itself. It is only streams.
+Future<T> readWatched<T>(WidgetTester tester, Stream<T> stream) async {
+  final read = await tester.runAsync(() => stream.first);
+  return read as T;
 }
 
 /// Everything a widget test needs to exercise the app's presentation layer
