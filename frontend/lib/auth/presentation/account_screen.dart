@@ -11,6 +11,7 @@ import '../../sync/presentation/sync_status_text.dart';
 import '../../sync/sync_module.dart';
 import '../domain/auth_service.dart';
 import 'devices_screen.dart';
+import 'passphrase_screen.dart';
 
 /// Where the account lives: which server this device talks to, whether its
 /// changes have got there, the other devices on the account, and how to sign
@@ -153,7 +154,7 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
           _SyncTile(syncing: _syncing, onSyncNow: _syncNow),
           const _HeldRecordsTile(),
-          if (session != null)
+          if (session != null) ...[
             ListTile(
               leading: const Icon(Icons.devices_outlined),
               title: const Text('Devices and keys'),
@@ -165,6 +166,31 @@ class _AccountScreenState extends State<AccountScreen> {
                 ),
               ),
             ),
+            // Whether one is set is deliberately not shown here. It is the
+            // account's state rather than this device's, so only the server
+            // knows it -- and buying that answer with a request every time
+            // this screen opens is a poor trade for something a user looks
+            // at about twice. The screen behind the tile reads it once and
+            // says so there.
+            //
+            // "Recovery code" and not "recovery kit": a passphrase stands in
+            // for the code alone, while the kit's API key is still needed to
+            // connect a device at all (`doc/encryption.md`).
+            ListTile(
+              leading: const Icon(Icons.password_outlined),
+              title: const Text('Passphrase'),
+              subtitle: const Text(
+                'A second way to unlock a new device, besides your '
+                'recovery code',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PassphraseScreen(),
+                ),
+              ),
+            ),
+          ],
           const Divider(),
           ListTile(
             leading: const Icon(Icons.logout),

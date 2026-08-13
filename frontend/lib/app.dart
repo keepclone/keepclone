@@ -20,6 +20,7 @@ import 'sync/domain/record_gateway.dart';
 import 'sync/domain/record_ids.dart';
 import 'sync/sync_module.dart';
 import 'auth/domain/auth_service.dart';
+import 'auth/domain/keyring_vault.dart';
 import 'auth/presentation/login_screen.dart';
 import 'notes/presentation/notes_list/notes_list_cubit.dart';
 import 'notes/presentation/notes_list/notes_list_screen.dart';
@@ -123,6 +124,7 @@ class _AppState extends State<App> {
       recordGateway: recordGateway,
       transactor: transactor,
       settingsService: _settingsModule.settingsService,
+      keyringVault: KeyringVault(widget.cryptoSuite),
       createApiClient: widget.createApiClient,
     );
     _syncModule = SyncModule(

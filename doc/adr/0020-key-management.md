@@ -251,3 +251,16 @@ unopenable.
 
   Nothing about the wrapping, the recovery kit or the escrow position
   changes. This records what "optionally" was hiding.
+
+- **2026-08-13** — "Passphrase change — Built" was true of the mechanism and
+  not of the product. `KeyringVault` could rewrap and `PUT
+  /account/key-material` accepted the result, but no screen called either, so
+  an account kept the wrap it was born with. `F002` built the screen and the
+  row is now true as written; the decision itself never changed.
+
+  What the screen had to settle, and this ADR did not: the field that asks
+  for the current secret takes **the passphrase or the recovery code**. Both
+  open the keyring, and recovery path 1 above — an enrolled device rewrapping
+  with no stored secret — would otherwise be unreachable for the one user who
+  needs it, the one who has forgotten the passphrase they are trying to
+  replace.

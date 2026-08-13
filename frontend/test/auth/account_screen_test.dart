@@ -2,11 +2,13 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
+import 'package:keepclone/auth/presentation/passphrase_screen.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
 import 'package:keepclone/sync/presentation/records_needing_attention_screen.dart';
 
+import '../support/test_auth.dart';
 import '../support/test_harness.dart';
 
 void main() {
@@ -146,6 +148,36 @@ void main() {
 
     check(find.text('What is held').evaluate()).isEmpty();
     check(find.text('1 change(s) waiting to be sent').evaluate()).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('a signed-in device is offered a passphrase, and reaches it', (
+    tester,
+  ) async {
+    final harness = TestHarness(authService: await signedInAuthService());
+
+    await tester.pumpWidget(accountScreen(harness));
+    await tester.pumpAndSettle();
+    check(find.text('Passphrase').evaluate()).isNotEmpty();
+
+    await tester.tap(find.text('Passphrase'));
+    await tester.pumpAndSettle();
+
+    check(find.byType(PassphraseScreen).evaluate()).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('and a signed-out one is offered nothing to set it on', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+
+    await tester.pumpWidget(accountScreen(harness));
+    await tester.pumpAndSettle();
+
+    check(find.text('Passphrase').evaluate()).isEmpty();
 
     await tearDownHarness(tester, harness);
   });

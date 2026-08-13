@@ -2,9 +2,14 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/testing.dart';
+import 'package:keepclone/auth/data/auth_api_client.dart';
 import 'package:keepclone/auth/data/session_store.dart';
 import 'package:keepclone/auth/domain/device_name_service.dart';
+import 'package:keepclone/auth/domain/keyring_vault.dart';
+import 'package:keepclone/auth/domain/passphrase_service.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
+import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
@@ -51,7 +56,10 @@ Future<void> tearDownHarness(WidgetTester tester, TestHarness harness) async {
 /// could reach a repository from the context here could reach one in the app
 /// too (`doc/adr/0022-features-are-modules.md`).
 class TestHarness {
-  factory TestHarness() {
+  /// [authService] defaults to a signed-out device. Pass
+  /// `await signedInAuthService()` for a screen that only exists once there
+  /// is a session.
+  factory TestHarness({AuthService? authService}) {
     final database = AppDatabase(NativeDatabase.memory());
     final snapshotQueue = SnapshotQueue(
       database,
@@ -87,6 +95,7 @@ class TestHarness {
       syncRepository: syncRepository,
       quarantine: quarantine,
       syncModule: syncModule,
+      authService: authService ?? signedOutAuthService(),
     );
   }
 
@@ -97,6 +106,7 @@ class TestHarness {
     required this.syncRepository,
     required this.quarantine,
     required this.syncModule,
+    required this.authService,
   });
 
   final AppDatabase database;
@@ -116,16 +126,36 @@ class TestHarness {
   LabelService get labelService => services.labels;
   DeviceNameService get deviceNameService => services.devices;
 
-  /// Signed out, and never asked to change that: the screens under test read
-  /// the session and the account screen offers to end it. It is here rather
-  /// than in each test because `app.dart` provides it, and a screen that
-  /// could not reach it here could not reach it there either.
-  final AuthService authService = signedOutAuthService();
+  /// Signed out unless a test says otherwise: the screens under test read the
+  /// session and the account screen offers to end it. It is here rather than
+  /// in each test because `app.dart` provides it, and a screen that could not
+  /// reach it here could not reach it there either.
+  final AuthService authService;
+
+  /// The passphrase flow, over a transport that reaches no server.
+  ///
+  /// The same stance the sync module takes above: a presentation test talking
+  /// to a real address is a wiring mistake, so what the screen sees here is
+  /// an account it cannot reach — which is a state it has to render anyway.
+  late final PassphraseService passphraseService = PassphraseService(
+    vault: KeyringVault(Aead1CryptoSuite()),
+    keyring: () => authService.keyring,
+    accountApi: () => AccountApiClient(
+      ApiClient.authenticated(
+        baseUrl: Uri.parse('http://sync.test'),
+        token: 'token-1',
+        httpClient: MockClient(
+          (_) async => throw StateError('the test harness reaches no server'),
+        ),
+      ),
+    ),
+  );
 
   Widget wrap(Widget child) {
     return MultiProvider(
       providers: [
         Provider<AuthService>.value(value: authService),
+        Provider<PassphraseService>.value(value: passphraseService),
         Provider<SettingsService>.value(value: settingsService),
         Provider<NoteService>.value(value: noteService),
         Provider<LabelService>.value(value: labelService),

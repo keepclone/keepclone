@@ -1295,6 +1295,7 @@ what follows is only how this client is put together.
 crypto/crypto_suite.dart   every primitive, behind one narrow interface
 auth/domain/keyring.dart   the account's keys, and the recovery code
 auth/domain/keyring_vault  create / unlock / rewrap
+auth/domain/passphrase_service  set / change / remove, against the server
 auth/data/keyring_store    the keyring in the platform keychain
 sync/domain/sync_codec     the aead-1 envelope, at the transport boundary
 sync/domain/record_ids     HKDF(id_key, "settings") -> a v4-shaped id
@@ -1303,11 +1304,28 @@ sync/domain/record_ids     HKDF(id_key, "settings") -> a v4-shaped id
 `CryptoSuite` exists so `package:cryptography` is swappable in one file, and
 so the tests can state the format rather than the library.
 
-**Enrolment is where a human secret is used, and the only place.** Joining an
-existing account takes both halves of the recovery kit — the API key gets a
-token, the recovery code opens the keyring — and creating an account generates
-both instead of asking. Afterwards the keyring is read from the keychain and
-the user is never asked again.
+**Enrolment is where a human secret is used.** Joining an existing account
+takes both halves of the recovery kit — the API key gets a token, the recovery
+code opens the keyring — and creating an account generates both instead of
+asking. Afterwards the keyring is read from the keychain and nothing asks
+again during ordinary use.
+
+**The one other place is the passphrase screen**, which is a rewrap and never
+a rotation: `PassphraseService` reads the account's key material, opens it
+with the secret offered, seals the keyring that came out under the new
+passphrase, and `PUT`s the result. Sealing *what the server's own material
+opened to* is what makes the new wrap agree with the recovery wrap beside it,
+so no wrong answer can leave an account with a wrap nobody can open; and
+because the keyring on the device never changes, the upload is the only
+commit there is and a failed one leaves the account untouched. The current
+secret may be the passphrase or the recovery code, since both open the
+keyring and the user who has forgotten the first is the one who needs this
+([ADR-0020](../../doc/adr/0020-key-management.md)).
+
+It is built by `AuthModule` rather than `AuthService` for the same reason
+`DevicesScreen` reads its client from there: this is an ordinary
+authenticated call long after enrolment, so it belongs behind the client that
+reports a refused token, not behind the hookless one enrolment uses.
 
 **The keyring is a separate keychain entry from the token**, and the two clear
 independently: signing out drops both, while a *revocation* drops the session
@@ -1446,13 +1464,20 @@ Worth knowing if you're setting this up fresh:
   pins both against the C library's vectors; keep it, because a `cryptography`
   upgrade that changed the output would otherwise make every existing keyring
   silently unopenable.
+- **Argon2id never completes inside `testWidgets`, at any `p`.** It yields
+  through real timers, and a widget test's clock is fake, so the await simply
+  never returns — the test hangs until the runner kills it rather than
+  failing with anything to read. That is a second, separate reason not to
+  reach for the real crypto from a widget test: `passphrase_screen_test.dart`
+  drives a hand-written `PassphraseService` and leaves the derivation to
+  `passphrase_service_test.dart`, which is an ordinary VM test.
 
 ## Testing
 
 `fvm flutter test` covers the database, the four feature services,
 `Transactor`, `EditorSession`, `RecordGateway`, `SyncEngine`,
 `SyncScheduler`, `SyncModule`, `HttpSyncTransport`, `SyncCodec`,
-`AuthService`, `AuthModule`, and the screens. The two sync components are
+`AuthService`, `AuthModule`, `PassphraseService`, and the screens. The two sync components are
 driven directly, with hand-written fakes and `fake_async` for the timer and
 no widget tree at all — which is the point of their having been extracted. Label resolution has tests of its own (`label_index_test.dart`,
 `label_merge_test.dart`) because its failures are silent — a filter that

@@ -146,6 +146,7 @@ class _Fixture {
         gateway: recordGateway,
         transactor: transactor,
       ),
+      keyringVault: KeyringVault(Aead1CryptoSuite()),
       createApiClient: (baseUrl, token, onSessionRejected) {
         final server = _FakeServer(statusCode: statusCode, body: body);
         servers.add(server);

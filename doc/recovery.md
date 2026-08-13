@@ -6,10 +6,7 @@ is no one to appeal to.
 
 The mechanics are in [`encryption.md`](encryption.md).
 
-> **Status: built, with one exception.** Everything below describes what the
-> app does today, except **setting or changing a passphrase**, which has no
-> screen yet — an account currently has only its recovery code. Every "use
-> your recovery kit" answer works.
+> **Status: built.** Everything below describes what the app does today.
 
 ## First, the thing to do now
 
@@ -76,12 +73,31 @@ Then understand the limit honestly: if someone copied your encrypted notes
 changes that. Changing keys protects what you write from here on, not what you
 already wrote. If that is your situation, a new account is the clean answer.
 
+## I want a passphrase, or I want to change the one I have
+
+Open the account screen and pick **Passphrase**. You can set one, change it or
+remove it from there.
+
+A passphrase is a convenience rather than protection: it exists so you can
+unlock a new device with something you remember, instead of looking up your
+recovery code. Your recovery code goes on working either way, and it is
+stronger than anything you would remember — so nothing about your account gets
+safer by adding one. Pick one that is hard to guess even so, because it
+becomes a second way in.
+
+**It replaces the recovery code, not the kit.** Connecting a new device still
+takes an API key, which is the other half of what you saved; a passphrase only
+saves you looking up the code.
+
+You are asked for it only when you connect a new device, never to read or
+write a note, and it does not protect the notes already on a device — the
+device's own lock screen does that.
+
 ## I forgot my passphrase
 
-**Use your recovery code instead** — it unlocks the same keyring. Then set a
-new passphrase from any unlocked device. (No build offers a passphrase yet, so
-today this question cannot arise; the rest of the section is what will happen
-when it does.)
+**Use your recovery code instead** — it unlocks the same keyring. Type it into
+the current-passphrase field on any unlocked device and set a new one there;
+that field takes either secret, for exactly this reason.
 
 Setting a passphrase is a small operation. It does not re-encrypt your notes
 and it does not change any key, so it is instant no matter how much you have

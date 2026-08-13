@@ -13,6 +13,8 @@ import 'data/session_store.dart';
 import 'domain/auth_service.dart';
 import 'domain/device_name_service.dart';
 import 'domain/devices_record_handler.dart';
+import 'domain/keyring_vault.dart';
+import 'domain/passphrase_service.dart';
 
 /// Builds an [ApiClient] carrying [token], which reports a refusal of that
 /// token by calling [onSessionRejected] with it.
@@ -45,6 +47,11 @@ typedef AuthenticatedApiClientFactory =
 /// devices are called is content, stored locally and synced like a note, so
 /// it is built once and does not follow the session. It lives here because
 /// naming a device is only ever done from this feature's screen.
+///
+/// [passphraseService] is built here for the opposite reason to
+/// [AuthService]: rewrapping the keyring is an ordinary authenticated call
+/// made long after enrolment, so it belongs behind the client that reports a
+/// refused token rather than behind the hookless one enrolment uses.
 class AuthModule implements Module {
   AuthModule({
     required AuthService authService,
@@ -52,6 +59,7 @@ class AuthModule implements Module {
     required RecordGateway recordGateway,
     required Transactor transactor,
     required SettingsService settingsService,
+    required KeyringVault keyringVault,
     AuthenticatedApiClientFactory? createApiClient,
   }) : _authService = authService,
        deviceNameService = DeviceNameService(
@@ -60,6 +68,11 @@ class AuthModule implements Module {
          transactor: transactor,
        ),
        _createApiClient = createApiClient ?? _httpApiClient {
+    passphraseService = PassphraseService(
+      vault: keyringVault,
+      keyring: () => _authService.keyring,
+      accountApi: () => _accountApi,
+    );
     final handler = DevicesRecordHandler(settings: settingsService);
     recordGateway.register(handler);
     _unbind = handler.bind(
@@ -80,6 +93,12 @@ class AuthModule implements Module {
   /// rebuilt with it.
   final DeviceNameService deviceNameService;
 
+  /// Setting, changing and removing the account's passphrase.
+  ///
+  /// It reads the session's client per call rather than being rebuilt with
+  /// it, so it survives a re-enrolment the way the screens above it do.
+  late final PassphraseService passphraseService;
+
   final AuthenticatedApiClientFactory _createApiClient;
 
   /// What the devices binding undoes.
@@ -95,6 +114,7 @@ class AuthModule implements Module {
   late final List<SingleChildWidget> providers = [
     Provider<AuthService>.value(value: _authService),
     Provider<DeviceNameService>.value(value: deviceNameService),
+    Provider<PassphraseService>.value(value: passphraseService),
     Provider<AuthModule>.value(value: this),
   ];
 
