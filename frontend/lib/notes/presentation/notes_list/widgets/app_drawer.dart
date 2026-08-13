@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../settings/presentation/settings_screen.dart';
 import '../../../domain/label_index.dart';
 import '../../labels/labels_screen.dart';
+import '../../trash/trash_screen.dart';
 import '../notes_list_state.dart';
 
 /// The left navigation pane, laid out the way Keep's is: destinations, then
@@ -89,11 +90,16 @@ class AppDrawer extends StatelessWidget {
                 onShowArchive();
               },
             ),
-            const _DrawerTile(
+            _DrawerTile(
               icon: Icons.delete_outline,
               label: 'Trash',
               selected: false,
-              onTap: null,
+              onTap: () {
+                Navigator.of(context).pop();
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const TrashScreen()),
+                );
+              },
             ),
             _DrawerTile(
               icon: Icons.settings_outlined,

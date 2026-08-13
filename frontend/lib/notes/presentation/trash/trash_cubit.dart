@@ -1,0 +1,80 @@
+import 'dart:async';
+
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../settings/data/device_preferences.dart';
+import '../../../settings/domain/client_settings.dart';
+import '../../../settings/domain/settings_service.dart';
+import '../../domain/note.dart';
+import '../../domain/note_service.dart';
+import 'trash_state.dart';
+
+/// The trash, the window it runs on, and whether the banner has been read.
+///
+/// All three are watched rather than read once. The notes have to be: a
+/// restore or a delete-forever is meant to empty the card out from under the
+/// user, and both are ordinary writes to rows this stream already follows.
+/// The window has to be because it is the account's and another device can
+/// change it. The dismissal has to be so that tapping "Got it" removes the
+/// banner without this screen keeping a second copy of the answer.
+class TrashCubit extends Cubit<TrashState> {
+  TrashCubit({
+    required NoteService noteService,
+    required SettingsService settingsService,
+    required DevicePreferences devicePreferences,
+  }) : _notes = noteService,
+       _preferences = devicePreferences,
+       super(
+         TrashState(
+           notes: const [],
+           trashWindow: settingsService.current.trashWindow,
+           // Corrected by the first event of the stream below, which arrives
+           // before anything can be tapped. Starting dismissed would flash
+           // the banner away on an installation that had read it; starting
+           // undismissed shows it for one frame on one that had.
+           bannerDismissed: true,
+         ),
+       ) {
+    _notesSubscription = _notes.watchTrash().listen(_onNotes);
+    _settingsSubscription = settingsService.watch().listen(_onSettings);
+    _bannerSubscription = _preferences.watchTrashBannerDismissed().listen(
+      _onBannerDismissed,
+    );
+  }
+
+  final NoteService _notes;
+  final DevicePreferences _preferences;
+
+  late final StreamSubscription<List<Note>> _notesSubscription;
+  late final StreamSubscription<ClientSettings> _settingsSubscription;
+  late final StreamSubscription<bool> _bannerSubscription;
+
+  void _onNotes(List<Note> notes) => emit(state.copyWith(notes: notes));
+
+  void _onSettings(ClientSettings settings) =>
+      emit(state.copyWith(trashWindow: settings.trashWindow));
+
+  void _onBannerDismissed(bool dismissed) =>
+      emit(state.copyWith(bannerDismissed: dismissed));
+
+  Future<void> dismissBanner() => _preferences.dismissTrashBanner();
+
+  /// Puts a note back where it came from, clearing the stamp and queueing a
+  /// snapshot of its own -- which is what carries the restore to the other
+  /// devices.
+  Future<void> restore(String noteId) => _notes.restore(noteId);
+
+  /// Asks the account to drop the note now rather than at the end of its
+  /// window. The delete goes out on the next flush.
+  Future<void> deleteForever(String noteId) => _notes.deleteForever(noteId);
+
+  Future<void> emptyTrash() => _notes.emptyTrash();
+
+  @override
+  Future<void> close() {
+    unawaited(_notesSubscription.cancel());
+    unawaited(_settingsSubscription.cancel());
+    unawaited(_bannerSubscription.cancel());
+    return super.close();
+  }
+}

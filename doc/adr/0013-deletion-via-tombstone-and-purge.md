@@ -1,7 +1,7 @@
 # ADR-0013: Deletion converges through trashed state; purge is a separate act
 
 - **Status:** Accepted, revised, built
-- **Decided:** 2026-08-01 (revised 2026-08-12)
+- **Decided:** 2026-08-01 (revised 2026-08-13)
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 
 Deleting a note has two stages that are easy to confuse:
@@ -220,3 +220,19 @@ cost of a permanent trail. That trade was rejected.
   What the window may be set to is a closed set for the same reason. There is
   no way to type a window so short that choosing it empties the trash before
   the confirmation could be read.
+
+- **2026-08-13** — A purge got a second trigger (task `F011`). The trash
+  screen's "delete forever" purges now rather than at the end of the window.
+  It is the same act — `DELETE /sync/records/{id}`, the same tombstone, and
+  every device drops the note on its next pull — so what the user asked for is
+  as shared as a purge has always been.
+
+  What is device-local is only the request, in the gap between the tap and the
+  next flush. It is not pushed: the alternative is a snapshot of a note whose
+  content says to destroy it, and it buys nothing, since a device too offline
+  to issue the `DELETE` is too offline to push anything.
+
+  New, and the reason this is written down: a note can now leave a sibling's
+  trash before its timer runs out. The gap between purged and still-listed
+  used to be bounded by the window; it is now bounded by when that sibling
+  next pulls.

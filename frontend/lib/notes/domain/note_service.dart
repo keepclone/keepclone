@@ -189,6 +189,46 @@ class NoteService {
   Future<void> restore(String noteId) =>
       _writeThenQueue(noteId, () => _notes.restore(noteId));
 
+  /// Asks for a note to be dropped now rather than at the end of its time in
+  /// the trash.
+  ///
+  /// The purge is the same act it has always been -- `DELETE
+  /// /sync/records/{id}`, one tombstone, and every device dropping the note
+  /// on its next pull. What this adds is a second reason to run it, and it
+  /// runs at the next flush rather than here: sync asks this domain what it
+  /// has finished with, and the notes domain never reaches for the transport
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`,
+  /// `doc/adr/0023-records-route-to-their-domain.md`).
+  ///
+  /// The request is device-local and lives only between the tap and that
+  /// flush, so a device that is offline owes the purge rather than losing it.
+  Future<void> deleteForever(String noteId) =>
+      _transactor.run(() => _requestPurge(noteId));
+
+  /// Asks for every note in the trash at once, which is all emptying it is.
+  ///
+  /// One transaction, so the trash is emptied or it is not. The deletes
+  /// themselves are one call per note on the next flush, and a partial
+  /// failure simply leaves the rest requested and retried
+  /// (`SyncEngine._purgeFinishedRecords`).
+  Future<void> emptyTrash() {
+    return _transactor.run(() async {
+      for (final noteId in await _notes.trashedIds()) {
+        await _requestPurge(noteId);
+      }
+    });
+  }
+
+  /// Writes the request and withdraws what the note still owes the account.
+  ///
+  /// The withdrawal is not tidying: a snapshot queued before the tap would
+  /// otherwise push a version of a note that is being destroyed, and on a
+  /// sibling that version would arrive after the tombstone.
+  Future<void> _requestPurge(String noteId) async {
+    await _notes.requestPurge(noteId);
+    await _gateway.withdraw(RecordKind.note, subject: noteId);
+  }
+
   /// Attaches a label to a note by id.
   ///
   /// The label itself is [LabelService]'s to create; this only records the
@@ -537,14 +577,27 @@ class NoteService {
   Future<String?> loadDocumentJson(String noteId) =>
       _documents.loadDocumentJson(noteId);
 
-  /// Notes whose time in the trash has run out.
+  /// Notes the account may now drop, for either of the two reasons there
+  /// are.
   ///
-  /// Every device runs the same window against the same `trashedAt`, which it
-  /// read out of the same snapshot, so they agree on what has expired without
-  /// comparing clocks or coordinating
+  /// **Time is the first.** Every device runs the same window against the
+  /// same `trashedAt`, which it read out of the same snapshot, so they agree
+  /// on what has expired without comparing clocks or coordinating
   /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). Deletion has
   /// already converged by then; dropping the record only reclaims storage.
-  Future<List<String>> trashedPastWindow() => _trashedUnder(_trashWindow());
+  ///
+  /// **A user finished with a note is the second**, and it is the one that
+  /// does not wait. Both arrive here as record ids and sync cannot tell them
+  /// apart, which is the point: what makes a note purgeable is this domain's
+  /// business and nobody else's.
+  ///
+  /// A set, because a requested note whose window has also run out is one
+  /// note and one delete.
+  Future<List<String>> trashedPastWindow() async {
+    final expired = await _trashedUnder(_trashWindow());
+    final requested = await _notes.purgeRequests();
+    return {...expired, ...requested}.toList(growable: false);
+  }
 
   /// How many trashed notes a window of [window] would already have expired.
   ///

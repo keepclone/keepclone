@@ -28,6 +28,14 @@ abstract class Note with _$Note {
     required List<String> labelIds,
     required DateTime createdAt,
     required DateTime updatedAt,
+
+    /// When the note went to the trash, or null while it is live.
+    ///
+    /// Here rather than passed to the screens that care, so that a note
+    /// trashed or restored underneath an open editor takes it with it: the
+    /// editor already watches this row, and a flag handed in beside it would
+    /// be a claim the database could disagree with.
+    DateTime? trashedAt,
   }) = _Note;
 
   factory Note.fromJson(Map<String, dynamic> json) => _$NoteFromJson(json);

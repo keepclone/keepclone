@@ -26,6 +26,20 @@ const deviceIdKey = 'device_id';
 /// (`frontend/doc/architecture.md`).
 const themeModeKey = 'theme_mode';
 
+/// Whether this device has been told how long the trash keeps a note.
+///
+/// The banner states a rule, so it is worth reading once and not again --
+/// which makes dismissing it a preference of whoever uses this installation
+/// rather than a fact about the account. Writing it here is what keeps it off
+/// the settings record: every write there marks that record dirty, and
+/// dismissing a banner is not a change the account's other devices should
+/// hear about.
+///
+/// **Not device-scoped**, unlike the two keys below it. What the banner
+/// states is the account's window, and the next account on this device has
+/// its own and has never been told it.
+const trashBannerDismissedKey = 'trash_banner_dismissed';
+
 /// The keys `AppDatabase.clearAccountData` keeps.
 ///
 /// Everything else in every table belongs to the account that is being signed

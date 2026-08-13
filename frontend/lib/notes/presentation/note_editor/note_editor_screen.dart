@@ -1,4 +1,7 @@
 import 'package:appflowy_editor/appflowy_editor.dart';
+// For `kTouchSlop`, which is what separates a tap on a trashed note from a
+// scroll of one.
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -10,6 +13,7 @@ import '../../domain/editor_session.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note_service.dart';
 import '../labels/labels_screen.dart';
+import '../trash/widgets/trash_confirmations.dart';
 import 'note_editor_style.dart';
 import 'widgets/editor_bottom_bar.dart';
 import 'widgets/hashtag_label_picker.dart';
@@ -136,7 +140,6 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   Widget _buildScreen(BuildContext context, RecordAttention? attention) {
-    final readOnly = attention?.isFrozen ?? false;
     return FutureBuilder<EditorSession>(
       future: _sessionFuture,
       builder: (context, snapshot) {
@@ -146,6 +149,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             body: Center(child: CircularProgressIndicator()),
           );
         }
+        // Two reasons a note refuses an edit, resolved together because every
+        // writing control asks the same question. Which one it is only shows
+        // up at the bottom of the screen, where the trash offers a way out of
+        // its own state and sync does not.
+        final trashedAt = session.note.trashedAt;
+        final readOnly = (attention?.isFrozen ?? false) || trashedAt != null;
         return Scaffold(
           appBar: AppBar(
             // Pin and archive, and nothing else: undo, redo and labels are
@@ -174,33 +183,41 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           ),
           body: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: HashtagLabelPicker(
-              editorState: session.editorState,
-              labels: session.labelIndex,
-              enabled: !readOnly,
-              onChosen: session.completeHashtag,
-              child: AppFlowyEditor(
+            child: _TapNotice(
+              enabled: trashedAt != null,
+              onTap: _sayItCannotBeEdited,
+              child: HashtagLabelPicker(
                 editorState: session.editorState,
-                editorStyle: noteEditorStyle(Theme.of(context)),
-                // Still selectable and copyable, which is what a note
-                // the user may read and not write should be.
-                editable: !readOnly,
-                header: _Header(
-                  attention: attention,
-                  titleController: _titleController,
-                  onTitleChanged: session.updateTitle,
-                  readOnly: readOnly,
-                ),
-                footer: NoteLabelChips(
-                  labels: session.labels,
-                  onOpenLabels: () =>
-                      openLabelSelection(context, noteId: widget.noteId),
-                  enabled: !readOnly,
+                labels: session.labelIndex,
+                enabled: !readOnly,
+                onChosen: session.completeHashtag,
+                child: AppFlowyEditor(
+                  editorState: session.editorState,
+                  editorStyle: noteEditorStyle(Theme.of(context)),
+                  // Still selectable and copyable, which is what a note
+                  // the user may read and not write should be.
+                  editable: !readOnly,
+                  header: _Header(
+                    attention: attention,
+                    titleController: _titleController,
+                    onTitleChanged: session.updateTitle,
+                    readOnly: readOnly,
+                  ),
+                  footer: NoteLabelChips(
+                    labels: session.labels,
+                    onOpenLabels: () =>
+                        openLabelSelection(context, noteId: widget.noteId),
+                    enabled: !readOnly,
+                  ),
                 ),
               ),
             ),
           ),
-          bottomNavigationBar: _bottomStrip(session, readOnly: readOnly),
+          bottomNavigationBar: _bottomStrip(
+            session,
+            readOnly: readOnly,
+            trashedAt: trashedAt,
+          ),
         );
       },
     );
@@ -238,7 +255,66 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     messenger.showSnackBar(notice);
   }
 
-  Widget _bottomStrip(EditorSession session, {required bool readOnly}) {
+  /// Puts the note back and leaves, which is the more sheet's restore.
+  ///
+  /// The navigator is read before the write, because it is found through a
+  /// context whose route is about to be gone. No notice is shown: the trash
+  /// the user lands back on no longer holds the note, which says it plainly
+  /// enough.
+  Future<void> _restoreAndLeave() async {
+    final notes = context.read<NoteService>();
+    final navigator = Navigator.of(context);
+    await notes.restore(widget.noteId);
+    navigator.pop();
+  }
+
+  /// Asks the account to drop the note now, and leaves.
+  ///
+  /// Confirmed first, because it is the one thing this screen does that
+  /// cannot be undone anywhere — the same question the label trash asks
+  /// before its own purge. Nothing waits for the server: the delete goes out
+  /// on the next flush and is owed until it does
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  Future<void> _deleteForever() async {
+    final notes = context.read<NoteService>();
+    final navigator = Navigator.of(context);
+    final confirmed = await confirmDeleteForever(context);
+    if (!confirmed) return;
+    await notes.deleteForever(widget.noteId);
+    navigator.pop();
+  }
+
+  /// Says why the tap did nothing, and offers the way out of it.
+  ///
+  /// The current notice is removed first: tapping around a note that will not
+  /// take an edit is the ordinary thing to do here, and a queue of identical
+  /// snackbars would answer the last tap several taps later.
+  ///
+  /// Restoring from here does **not** leave the screen, unlike the more
+  /// sheet's: the user tapped the note in order to edit it, and it is now a
+  /// note they may edit — the editor takes that from the row it watches
+  /// without being told. The service is captured rather than looked up when
+  /// the action runs, because a notice outlives the frame that raised it.
+  void _sayItCannotBeEdited() {
+    final notes = context.read<NoteService>();
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Notes in Trash cannot be edited.'),
+          action: SnackBarAction(
+            label: 'Restore',
+            onPressed: () => notes.restore(widget.noteId),
+          ),
+        ),
+      );
+  }
+
+  Widget _bottomStrip(
+    EditorSession session, {
+    required bool readOnly,
+    required DateTime? trashedAt,
+  }) {
     if (_formatting && !readOnly) {
       return MarkupToolbar(
         editorState: session.editorState,
@@ -255,6 +331,66 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       onMarkup: () => setState(() => _formatting = true),
       onDelete: _trashNote,
       readOnly: readOnly,
+      trash: trashedAt == null
+          ? null
+          : TrashActions(
+              trashedAt: trashedAt,
+              onRestore: _restoreAndLeave,
+              onDeleteForever: _deleteForever,
+            ),
+    );
+  }
+}
+
+/// Reports a tap on its child without taking the tap away from it.
+///
+/// **A [Listener] rather than a `GestureDetector`, and the difference is the
+/// point.** A read-only `AppFlowyEditor` still handles taps to move the caret
+/// and to select text, and a gesture detector wrapped around it would lose
+/// the arena to the editor's own recognisers — while absorbing the pointer
+/// instead would win the tap and take scrolling and selection with it. A
+/// listener never enters the arena at all, so both happen: the editor behaves
+/// as it would, and the note still says why it will not take an edit.
+///
+/// A drag is not a tap. The pointer has to come up near where it went down,
+/// or scrolling a long note would announce itself on every flick.
+class _TapNotice extends StatefulWidget {
+  const _TapNotice({
+    required this.enabled,
+    required this.onTap,
+    required this.child,
+  });
+
+  /// Whether taps are worth reporting. False leaves the child untouched
+  /// rather than wrapped, so a live note carries none of this.
+  final bool enabled;
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_TapNotice> createState() => _TapNoticeState();
+}
+
+class _TapNoticeState extends State<_TapNotice> {
+  Offset? _pressedAt;
+
+  void _onPointerUp(PointerUpEvent event) {
+    final pressedAt = _pressedAt;
+    _pressedAt = null;
+    if (pressedAt == null) return;
+    if ((event.position - pressedAt).distance > kTouchSlop) return;
+    widget.onTap();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) return widget.child;
+    return Listener(
+      onPointerDown: (event) => _pressedAt = event.position,
+      onPointerUp: _onPointerUp,
+      onPointerCancel: (_) => _pressedAt = null,
+      child: widget.child,
     );
   }
 }

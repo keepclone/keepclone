@@ -508,6 +508,160 @@ void main() {
     });
   });
 
+  group('a note in the trash', () {
+    /// A trashed note, opened the way the trash screen opens one.
+    Future<String> openATrashedNote(
+      WidgetTester tester,
+      TestHarness harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.updateTitle(note.id, 'Groceries');
+      await harness.noteService.trash(note.id);
+      await openEditor(tester, harness, note.id);
+      return note.id;
+    }
+
+    testWidgets('opens read-only, and learns that from the note itself', (
+      tester,
+    ) async {
+      // Not from a flag the trash screen passes in: the editor already
+      // watches this row, so a note restored underneath it becomes editable
+      // without anything having to say so.
+      final harness = TestHarness();
+      final noteId = await openATrashedNote(tester, harness);
+
+      final title = tester.widget<TextField>(find.byType(TextField).first);
+      check(title.readOnly).isTrue();
+
+      await harness.noteService.restore(noteId);
+      await tester.pumpAndSettle();
+
+      final live = tester.widget<TextField>(find.byType(TextField).first);
+      check(live.readOnly).isFalse();
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('disables the bar but for the more button', (tester) async {
+      final harness = TestHarness();
+      await openATrashedNote(tester, harness);
+
+      IconButton barButton(String tooltip) => tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip(tooltip),
+          matching: find.byType(IconButton),
+        ),
+      );
+
+      for (final tooltip in ['Add', 'Colour', 'Formatting']) {
+        check(barButton(tooltip).onPressed).isNull();
+      }
+      check(barButton('More').onPressed).isNotNull();
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('offers restore and delete forever, and nothing else', (
+      tester,
+    ) async {
+      // In the trash there is nothing to search, colour or label, so the
+      // sheet is its own two entries rather than the live one greyed out.
+      final harness = TestHarness();
+      await openATrashedNote(tester, harness);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Deleted just now').evaluate()).isNotEmpty();
+      check(find.text('Restore').evaluate()).isNotEmpty();
+      check(find.text('Delete forever').evaluate()).isNotEmpty();
+      check(find.text('Labels').evaluate()).isEmpty();
+      check(find.text('Delete').evaluate()).isEmpty();
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('restoring from the sheet pops the editor', (tester) async {
+      final harness = TestHarness();
+      final noteId = await openATrashedNote(tester, harness);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(NoteEditorScreen).evaluate()).isEmpty();
+      check(
+        await harness.noteService.getNote(noteId),
+      ).isNotNull().has((note) => note.trashedAt, 'trashedAt').isNull();
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('deleting forever asks, then purges and pops', (tester) async {
+      final harness = TestHarness();
+      final noteId = await openATrashedNote(tester, harness);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete forever'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Delete forever?').evaluate()).isNotEmpty();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      check(await harness.noteService.trashedPastWindow()).isEmpty();
+      check(find.byType(NoteEditorScreen).evaluate()).isNotEmpty();
+
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete forever'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete forever').last);
+      await tester.pumpAndSettle();
+
+      check(find.byType(NoteEditorScreen).evaluate()).isEmpty();
+      check(await harness.noteService.trashedPastWindow()).deepEquals([noteId]);
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('says why a tap does nothing, and offers the way out', (
+      tester,
+    ) async {
+      final harness = TestHarness();
+      final noteId = await openATrashedNote(tester, harness);
+
+      await tester.tap(find.byType(AppFlowyEditor));
+      await tester.pumpAndSettle();
+      check(
+        find.text('Notes in Trash cannot be edited.').evaluate(),
+      ).isNotEmpty();
+
+      // Restoring from the notice keeps the user here: they tapped the note
+      // to edit it, and it is now a note they may edit.
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(NoteEditorScreen).evaluate()).isNotEmpty();
+      check(
+        await harness.noteService.getNote(noteId),
+      ).isNotNull().has((note) => note.trashedAt, 'trashedAt').isNull();
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('a live note reports no tap at all', (tester) async {
+      final harness = TestHarness();
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+
+      await tester.tap(find.byType(AppFlowyEditor));
+      await tester.pumpAndSettle();
+
+      check(find.text('Notes in Trash cannot be edited.').evaluate()).isEmpty();
+
+      await tearDownHarness(tester, harness);
+    });
+  });
+
   testWidgets('the markup strip takes the bar\'s place, and gives it back', (
     tester,
   ) async {

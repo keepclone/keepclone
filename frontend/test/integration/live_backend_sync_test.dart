@@ -16,6 +16,8 @@
 /// green on a machine that has not started one.
 library;
 
+import 'dart:io';
+
 import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -215,6 +217,20 @@ Future<void> _connectBoth(Uri serverUrl, _Device a, _Device b) async {
 }
 
 void main() {
+  // **This file is the one that means to reach a real server, so it takes
+  // the test binding's fake HTTP client back off.**
+  //
+  // `test/flutter_test_config.dart` initialises the widget-test binding for
+  // every file in the suite, to set the timeout that makes a deadlock legible
+  // (`B011`). That binding installs an `HttpOverrides` whose client answers
+  // 400 to everything — the trap `frontend/doc/architecture.md` already
+  // records for widget tests, which now reaches plain VM tests too. Left in
+  // place it does not fail anything: `_backendIsUp` reads the 400 as "no
+  // backend" and every test here skips itself, which looks exactly like a
+  // machine with nothing running. Silence is the worst outcome for the only
+  // test that catches the client and server disagreeing about the wire.
+  HttpOverrides.global = null;
+
   final serverUrl = Uri.parse(_defaultServerUrl);
   late _Device deviceA;
   late _Device deviceB;
@@ -369,6 +385,50 @@ void main() {
     check(left).every((s) => s.has((it) => it.deleted, 'deleted').isTrue());
 
     // And the sibling drops it: trashed on the way through, then purged.
+    await deviceB.flush();
+    check(await deviceB.notes.getNote(note.id)).isNull();
+    check(
+      (await deviceB.notes.watchTrash().first).map((n) => n.id),
+    ).not((it) => it.contains(note.id));
+  });
+
+  test('a note deleted forever is dropped by the other device', () async {
+    if (!await _backendIsUp(serverUrl)) {
+      markTestSkipped('no backend at $serverUrl');
+      return;
+    }
+
+    // The same path the test above walks, reached by the other trigger a
+    // purge now has: the trash screen's "delete forever" rather than the
+    // window elapsing (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+    // Both devices keep the shipped seven-day window, so nothing here is
+    // due -- what makes the note purgeable is that the user asked.
+    await _connectBoth(serverUrl, deviceA, deviceB);
+
+    final note = await deviceA.notes.createNote();
+    await deviceA.notes.updateTitle(note.id, 'Shopping list');
+    await deviceA.snapshots.flush(note.id);
+    await deviceA.flush();
+    await deviceB.flush();
+    check(await deviceB.notes.getNote(note.id)).isNotNull();
+
+    await deviceA.notes.trash(note.id);
+    await deviceA.snapshots.flush(note.id);
+    await deviceA.flush();
+
+    // What the trash screen does, and nothing more.
+    await deviceA.notes.deleteForever(note.id);
+    check(await deviceA.notes.trashedPastWindow()).contains(note.id);
+
+    await deviceA.flush();
+    check(await deviceA.notes.getNote(note.id)).isNull();
+
+    // The account no longer offers the record, only the tombstone naming it.
+    final log = await deviceA.pull();
+    final left = log.snapshots.where((s) => s.recordId == note.id);
+    check(left).every((s) => s.has((it) => it.deleted, 'deleted').isTrue());
+
+    // And the sibling drops it, whose own window has not run out at all.
     await deviceB.flush();
     check(await deviceB.notes.getNote(note.id)).isNull();
     check(

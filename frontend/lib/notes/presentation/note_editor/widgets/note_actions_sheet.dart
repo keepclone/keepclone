@@ -32,6 +32,22 @@ enum NoteAction {
   final bool writes;
 }
 
+/// What the more button offers on a note in the trash.
+///
+/// Its own two entries rather than [NoteAction] with most of it greyed out.
+/// In the trash there is nothing to search, colour or label -- there is
+/// putting the note back, and being rid of it -- and a sheet of five disabled
+/// rows would say the opposite of what the trash is for.
+enum TrashedNoteAction {
+  restore('Restore', Icons.restore_from_trash_outlined),
+  deleteForever('Delete forever', Icons.delete_forever_outlined);
+
+  const TrashedNoteAction(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
 /// Bottom sheet behind the bar's more button, titled with when the note was
 /// last edited.
 ///
@@ -49,6 +65,21 @@ Future<NoteAction?> showNoteActionsSheet(
     context: context,
     builder: (context) =>
         _NoteActionsSheet(lastEditedAt: lastEditedAt, readOnly: readOnly),
+  );
+}
+
+/// The same sheet for a note in the trash, titled with when it went there.
+///
+/// [trashedAt] rather than the note's last edit, because in the trash that is
+/// the timestamp with something to say: how long the note has been here is
+/// what decides whether it is about to go on its own.
+Future<TrashedNoteAction?> showTrashedNoteActionsSheet(
+  BuildContext context, {
+  required DateTime trashedAt,
+}) {
+  return showModalBottomSheet<TrashedNoteAction>(
+    context: context,
+    builder: (context) => _TrashedNoteActionsSheet(trashedAt: trashedAt),
   );
 }
 
@@ -78,6 +109,38 @@ class _NoteActionsSheet extends StatelessWidget {
               leading: Icon(action.icon),
               title: Text(action.label),
               enabled: !readOnly || !action.writes,
+              onTap: () => Navigator.of(context).pop(action),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrashedNoteActionsSheet extends StatelessWidget {
+  const _TrashedNoteActionsSheet({required this.trashedAt});
+
+  final DateTime trashedAt;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              'Deleted ${relativeTime(trashedAt, DateTime.now())}',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          for (final action in TrashedNoteAction.values)
+            ListTile(
+              key: ValueKey(action),
+              leading: Icon(action.icon),
+              title: Text(action.label),
               onTap: () => Navigator.of(context).pop(action),
             ),
         ],

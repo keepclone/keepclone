@@ -439,7 +439,8 @@ carries the undo to the other devices. Nothing asks for confirmation and
 nothing waits for the server, because trashing is an ordinary edit
 ([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)); the
 note leaves the list on its own, since the query the list watches excludes
-trashed notes.
+trashed notes. Where it goes is "The trash is a screen of its own", below —
+including what this same bar offers once the note is there.
 
 **The palette sheet is empty on purpose.** Where the palette lives is settled
 here; which colours it holds and where one is stored on the record is not.
@@ -534,6 +535,71 @@ assigning the selection — so every transaction redraws the row. The second is
 for the caret case, where nothing about the document changed and the only
 news is what the next keystroke will carry.
 
+## The trash is a screen of its own
+
+`TrashScreen` is pushed from the drawer the way settings and labels are, and
+it is deliberately **not** a fourth `NotesView` beside active, archive and
+label. Once it has its own app bar, no search field, no sort order, no column
+toggle, no create button, its own card actions and its own tap, all it would
+share with `NotesListScreen` is a grid and an empty state — and it would have
+to carry a "which view am I" branch through every one of those.
+
+**The banner states the rule once, and no card counts down.** Keep does the
+same, and the alternative was a per-note deadline that needs a "time left"
+formatter and changes on a screen nobody is watching. The number comes from
+`SettingsService.current.trashWindow`, never a hard-coded seven days, so a
+device that has pulled a longer window says the longer one — and the cubit
+watches the settings stream, so a window changed on another device corrects
+the sentence under an open screen. Dismissing it writes a `DevicePreferences`
+key: it describes this installation, so it must not touch the settings record,
+whose every write marks that record dirty. Unlike the theme it does **not**
+survive signing out — what it states is the account's window, and the next
+account has its own and has never been told it.
+
+**Delete forever is a second trigger for a purge that already existed**
+([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)). The tap
+writes a `note_purge_requests` row and withdraws whatever the note still owed
+the account; `NoteService.trashedPastWindow` then unions those ids with the
+ones whose window elapsed, and sync — which cannot tell the two apart — issues
+the same `DELETE /sync/records/{id}` on its next flush. The notes domain never
+reaches for the transport, and sync never learns what made a note eligible.
+
+Three consequences worth knowing:
+
+- **A requested note is invisible but present.** It is out of `watchTrash()`
+  by a `NOT IN` subquery — one watched query, so the card leaves the moment
+  the row is written — out of `watchNotes()` because it is still trashed, and
+  its row survives until the purge lands. That survival is the point: it is
+  what leaves the request *owed* rather than lost when the device is offline.
+  Anything counting notes has to expect it.
+- **Emptying the trash is one `DELETE` per note.**
+  `SyncEngine._purgeFinishedRecords` loops and forgets after each success, so
+  a partial failure leaves the rest requested and retried on the next flush.
+  Batching it into one call needs a server change.
+- **The request is never pushed.** The alternative is a snapshot of a note
+  whose content says to destroy it, and it buys nothing: a device too offline
+  to issue the `DELETE` is too offline to push anything.
+
+**A trashed note opens in the ordinary editor, read-only.** It learns that
+from `Note.trashedAt` — the row the editor already watches — rather than from
+a flag the trash screen passes in, so a note restored underneath an open
+editor becomes editable with nothing having to say so. The bottom bar is
+disabled entirely but for the more button, whose sheet is its own two entries
+rather than the live note's list greyed out: in the trash there is nothing to
+search, colour or label. Restoring or deleting forever from that sheet pops
+the screen.
+
+**Tapping the title or the body says why nothing happened**, over a
+`Listener` rather than a `GestureDetector`. A read-only `AppFlowyEditor`
+still handles taps to move the caret and select text, so a gesture detector
+wrapped around it would lose the arena to the editor's own recognisers, and
+absorbing the pointer instead would win the tap and take scrolling and
+selection with it. A listener never enters the arena at all, so both happen.
+It compares the up position against the down one so a scroll is not announced
+as a tap. The notice offers **Restore** and, unlike the sheet's, leaves the
+user in the editor: they tapped the note to edit it, and it is now a note
+they may edit.
+
 ## Persistence (Drift / SQLite)
 
 | Table | Purpose |
@@ -543,6 +609,7 @@ news is what the next keystroke will carry.
 | `held_note_versions` | versions waiting for an editor to close |
 | `labels` | the account's labels: one row per entry, four states |
 | `note_labels` | which labels a note carries, one row per pair |
+| `note_purge_requests` | notes the user asked to be rid of now, until the delete lands |
 | `settings` | one row: where the labels and devices records live, and the account's two settings |
 | `record_snapshots` | the outgoing sync queue, for records of every kind |
 | `record_heads` | where each record currently is on the server, and its kind |
@@ -550,11 +617,19 @@ news is what the next keystroke will carry.
 | `scheduled_snapshots` | records whose next snapshot has not been taken yet |
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `quarantined_records` | versions this device pulled and could not apply |
-| `key_value` | device id, the theme, and the persisted pull cursor |
+| `key_value` | device id, the theme, whether the trash banner was read, and the persisted pull cursor |
 
-The first six are the **domain tables**: the account's own content, written
+The first seven are the **domain tables**: the account's own content, written
 through the feature services and read by the UI. The seven below them
 are sync's bookkeeping.
+
+`note_purge_requests` is a domain table for the same reason
+`held_note_versions` is: *which notes this domain has finished with* is a
+notes rule, and sync only asks for the answer
+([ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md)). It is a
+table rather than a column on `notes` because `NoteRepository.replace` writes
+the whole row from an arriving snapshot, so a version a sibling pushed for a
+requested note would silently clear the column and lose the request.
 
 `held_note_versions` sits with the domain tables rather than with sync's,
 and that placement is the decision: *when* a version waits is the note
@@ -1202,11 +1277,15 @@ feature notes have and a label set's is not.
 
 **Deleting a record is the same split.** Purging is a sync capability;
 *which* records have outlived their usefulness is a domain rule, and only
-notes have one — the trash window, which `NoteService` owns and which it
-*reads* rather than holds: it takes a `Duration Function()` that `NotesModule`
-wires to `SettingsService`, so a window changed here or on another device
-takes effect at the next purge with nothing to rebuild
-([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)). Sync
+notes have one. It has two halves. The first is the trash window, which
+`NoteService` owns and which it *reads* rather than holds: it takes a
+`Duration Function()` that `NotesModule` wires to `SettingsService`, so a
+window changed here or on another device takes effect at the next purge with
+nothing to rebuild. The second is a user who is finished with a note, which
+does not wait for the window at all
+([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md), and "The
+trash is a screen of its own" above). Both reach sync as record ids and it
+cannot tell them apart, which is the point. Sync
 asks the gateway what every domain has finished with, purges each server-side
 and then forgets it locally. Forgetting is a **broadcast**: a tombstone
 carries no payload and therefore no kind, so every handler is asked and only
@@ -1599,11 +1678,10 @@ Background sync is not missing but declined
 what is genuinely unbuilt is the exit push that decision relies on, and the
 scheduled job that would make delivery independent of the app being opened.
 Deletion is built end to end
-([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)) —
-the editor's delete, trashing, retention, the purge, and the rejoin
-filtering above — but there is no trash *screen* to restore from or empty
-(F011), so a deleted note is simply gone from view once the undo snackbar
-has passed. Ordering and attachments
+([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)) — the
+editor's delete, trashing, retention, the purge, the rejoin filtering above,
+and the trash screen to restore from, delete forever from or empty.
+Ordering and attachments
 are designed and unbuilt (ADRs
 [0015](../../doc/adr/0015-ordering-via-rank-strings.md),
 [0014](../../doc/adr/0014-attachments-as-content-addressed-blobs.md)); note
@@ -1732,6 +1810,17 @@ Worth knowing if you're setting this up fresh:
   `AuthenticatedApiClientFactory`, `null` in `main.dart` and a fake transport
   in the test. Configuring `Session.serverUrl` is not the same thing — the
   address is still dialled for real.
+
+  **That override reaches every file in the suite, not only the widget
+  tests.** `test/flutter_test_config.dart` initialises the binding for all of
+  them, to set the timeout above, and the binding installs the override in
+  its constructor — so a plain VM test gets it too, whether or not it ever
+  pumps a widget. `live_backend_sync_test.dart` is the one file that means to
+  reach a real server, and it sets `HttpOverrides.global = null` at the top of
+  its `main` for that reason. Without it nothing fails: `_backendIsUp` reads
+  the 400 as "no backend" and the whole file skips itself, which is
+  indistinguishable from a machine that never started one — silence, from the
+  only test that catches the client and server disagreeing about the wire.
 - **An Argon2 tag length is an input, not a window.** A 24-byte tag is not the
   first 24 bytes of the 32-byte one. `test/core/argon2id_vector_test.dart`
   pins both against the C library's vectors; keep it, because a `cryptography`

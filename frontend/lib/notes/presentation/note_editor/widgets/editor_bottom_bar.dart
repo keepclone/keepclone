@@ -6,6 +6,25 @@ import 'not_yet_implemented_dialog.dart';
 import 'note_actions_sheet.dart';
 import 'note_colour_sheet.dart';
 
+/// A note's place in the trash, and the only two things left to do with it.
+///
+/// One object rather than three parameters on the bar, so that "trashed" and
+/// "here is what restoring does" cannot be passed separately and disagree: a
+/// bar with a trash has both actions, and one without has neither.
+class TrashActions {
+  const TrashActions({
+    required this.trashedAt,
+    required this.onRestore,
+    required this.onDeleteForever,
+  });
+
+  /// When the note went to the trash, which titles the more sheet.
+  final DateTime trashedAt;
+
+  final VoidCallback onRestore;
+  final VoidCallback onDeleteForever;
+}
+
 /// The editor's bottom action bar: add, colour, markup, undo, redo and more.
 ///
 /// Most of what it offers is a placeholder, and that is the point — the bar
@@ -29,6 +48,7 @@ class EditorBottomBar extends StatelessWidget {
     required this.onMarkup,
     required this.onDelete,
     this.readOnly = false,
+    this.trash,
   });
 
   final String noteId;
@@ -61,19 +81,30 @@ class EditorBottomBar extends StatelessWidget {
   /// would write. The placeholders stay: they write nothing on any note.
   final bool readOnly;
 
+  /// The note's place in the trash, or null while it is live.
+  ///
+  /// **Everything here writes, so in the trash everything is disabled -- bar
+  /// the more button.** Even the placeholders go grey, unlike on a read-only
+  /// note: there they stay offered because the feature behind them will
+  /// eventually work on that note, while a note in the trash is not one
+  /// anybody is about to colour or attach a photo to. What is left is the one
+  /// control that can take the note out of this state.
+  final TrashActions? trash;
+
   @override
   Widget build(BuildContext context) {
+    final trashed = trash != null;
     // Shown as a pair once there is any history, rather than each appearing
     // with its own stack: `canRedo` is only ever true directly after an
     // undo, so per-control visibility would move the rest of the bar
     // sideways on every undo and redo.
-    final showHistory = !readOnly && (canUndo || canRedo);
+    final showHistory = !readOnly && !trashed && (canUndo || canRedo);
     return BottomAppBar(
       child: Row(
         children: [
-          const _AddToNoteButton(),
-          const _ColourButton(),
-          _MarkupButton(onMarkup: readOnly ? null : onMarkup),
+          _AddToNoteButton(enabled: !trashed),
+          _ColourButton(enabled: !trashed),
+          _MarkupButton(onMarkup: readOnly || trashed ? null : onMarkup),
           if (showHistory) ...[
             _UndoButton(enabled: canUndo, onUndo: onUndo),
             _RedoButton(enabled: canRedo, onRedo: onRedo),
@@ -84,6 +115,7 @@ class EditorBottomBar extends StatelessWidget {
             lastEditedAt: lastEditedAt,
             onDelete: onDelete,
             readOnly: readOnly,
+            trash: trash,
           ),
         ],
       ),
@@ -94,7 +126,9 @@ class EditorBottomBar extends StatelessWidget {
 /// Opens the sheet of things that can be added to a note, none of which can
 /// be added yet.
 class _AddToNoteButton extends StatelessWidget {
-  const _AddToNoteButton();
+  const _AddToNoteButton({required this.enabled});
+
+  final bool enabled;
 
   Future<void> _open(BuildContext context) async {
     final chosen = await showAddToNoteSheet(context);
@@ -107,20 +141,22 @@ class _AddToNoteButton extends StatelessWidget {
     return IconButton(
       tooltip: 'Add',
       icon: const Icon(Icons.add_box_outlined),
-      onPressed: () => _open(context),
+      onPressed: enabled ? () => _open(context) : null,
     );
   }
 }
 
 class _ColourButton extends StatelessWidget {
-  const _ColourButton();
+  const _ColourButton({required this.enabled});
+
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: 'Colour',
       icon: const Icon(Icons.palette_outlined),
-      onPressed: () => showNoteColourSheet(context),
+      onPressed: enabled ? () => showNoteColourSheet(context) : null,
     );
   }
 }
@@ -180,20 +216,31 @@ class _RedoButton extends StatelessWidget {
 
 /// Opens the sheet of actions on the note as a whole, and carries out the
 /// two of them that exist.
+///
+/// Two sheets, chosen by where the note is: a note in the trash is offered
+/// restore and delete-forever, and nothing else
+/// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
 class _MoreButton extends StatelessWidget {
   const _MoreButton({
     required this.noteId,
     required this.lastEditedAt,
     required this.onDelete,
     required this.readOnly,
+    required this.trash,
   });
 
   final String noteId;
   final DateTime lastEditedAt;
   final VoidCallback onDelete;
   final bool readOnly;
+  final TrashActions? trash;
 
   Future<void> _open(BuildContext context) async {
+    final trashed = trash;
+    if (trashed != null) {
+      await _openInTrash(context, trashed);
+      return;
+    }
     final chosen = await showNoteActionsSheet(
       context,
       lastEditedAt: lastEditedAt,
@@ -211,6 +258,22 @@ class _MoreButton extends StatelessWidget {
       case NoteAction.copy:
       case NoteAction.send:
         await showNotYetImplementedDialog(context, feature: chosen.label);
+    }
+  }
+
+  Future<void> _openInTrash(BuildContext context, TrashActions trash) async {
+    final chosen = await showTrashedNoteActionsSheet(
+      context,
+      trashedAt: trash.trashedAt,
+    );
+    if (chosen == null) return;
+    // Exhaustive for the reason the sheet above is: both of these end the
+    // screen, so a third entry added here has to say what it does about that.
+    switch (chosen) {
+      case TrashedNoteAction.restore:
+        trash.onRestore();
+      case TrashedNoteAction.deleteForever:
+        trash.onDeleteForever();
     }
   }
 

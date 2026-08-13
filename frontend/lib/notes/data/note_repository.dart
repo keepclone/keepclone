@@ -41,10 +41,21 @@ class NoteRepository {
     ).watch().map(_groupByNote);
   }
 
+  /// The trash, newest first, without the notes the user is already finished
+  /// with.
+  ///
+  /// A note whose purge has been requested is gone as far as the user is
+  /// concerned; its row only survives until the delete reaches the account
+  /// (`note_purge_requests_table.dart`). Excluding it with a subquery rather
+  /// than in Dart keeps this one watched query: drift re-runs it when either
+  /// table changes, so requesting a purge empties the card out of the trash
+  /// with nothing having to say so.
   Stream<List<Note>> watchTrash() {
     return _withLabels(
       _db.select(_db.notes)
-        ..where((t) => t.trashedAt.isNotNull())
+        ..where(
+          (t) => t.trashedAt.isNotNull() & t.id.isNotInQuery(_purgeRequested()),
+        )
         ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]),
     ).watch().map(_groupByNote);
   }
@@ -133,17 +144,61 @@ class NoteRepository {
     return rows.map((row) => row.id).toList(growable: false);
   }
 
-  /// Drops the note row and its label links.
+  /// The ids of every note in the trash, whatever its purge is waiting on.
+  ///
+  /// What emptying the trash acts on, so it deliberately includes a note
+  /// already requested: asking twice writes nothing, and filtering here would
+  /// only make the answer depend on a second table for no gain.
+  Future<List<String>> trashedIds() async {
+    final rows = await (_db.select(
+      _db.notes,
+    )..where((t) => t.trashedAt.isNotNull())).get();
+    return rows.map((row) => row.id).toList(growable: false);
+  }
+
+  /// Records that the user is finished with this note, so the account may
+  /// drop it without waiting out the trash window.
+  ///
+  /// Asking again for a note already requested is not an error and writes
+  /// nothing: the request is a standing instruction rather than an event, and
+  /// emptying a trash that holds one is the ordinary way to reach that.
+  Future<void> requestPurge(String noteId) async {
+    await _db
+        .into(_db.notePurgeRequests)
+        .insert(
+          NotePurgeRequestsCompanion.insert(recordId: noteId),
+          mode: InsertMode.insertOrIgnore,
+        );
+  }
+
+  /// The notes the user has asked to be rid of now.
+  ///
+  /// Read by the purge, beside the notes whose window has run out. A row
+  /// stays until the delete lands, so a request made offline is owed rather
+  /// than lost.
+  Future<List<String>> purgeRequests() async {
+    final rows = await _db.select(_db.notePurgeRequests).get();
+    return rows.map((row) => row.recordId).toList(growable: false);
+  }
+
+  /// Drops the note row, its label links and any purge asked for it.
   ///
   /// A real delete rather than a state, unlike a label: a purged note is one
   /// the account has finished with, and every device reaches that conclusion
   /// from the same retention window rather than from a record it has to keep
   /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// The request goes with it because it has been answered. Left behind, it
+  /// would keep naming a note this device no longer has, and every purge pass
+  /// would ask the account to delete it again.
   Future<void> forget(String noteId) async {
     await (_db.delete(_db.notes)..where((t) => t.id.equals(noteId))).go();
     await (_db.delete(
       _db.noteLabels,
     )..where((t) => t.noteId.equals(noteId))).go();
+    await (_db.delete(
+      _db.notePurgeRequests,
+    )..where((t) => t.recordId.equals(noteId))).go();
   }
 
   /// Writes a brand new note.
@@ -300,6 +355,12 @@ class NoteRepository {
     ]);
   }
 
+  /// The requested note ids as a subquery, for a `NOT IN` that stays inside
+  /// one statement -- and therefore inside one watched query.
+  JoinedSelectStatement<HasResultSet, dynamic> _purgeRequested() =>
+      _db.selectOnly(_db.notePurgeRequests)
+        ..addColumns([_db.notePurgeRequests.recordId]);
+
   /// One note by id, labels joined. Shared by the read and the watch so the
   /// two cannot answer differently.
   JoinedSelectStatement<HasResultSet, dynamic> _selectNote(String id) {
@@ -356,6 +417,7 @@ class NoteRepository {
       labelIds: labelIds,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      trashedAt: row.trashedAt,
     );
   }
 }

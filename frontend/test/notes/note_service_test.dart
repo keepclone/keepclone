@@ -165,6 +165,119 @@ void main() {
     ).deepEquals([note.id]);
   });
 
+  test('a note deleted forever is purgeable before its window is up', () async {
+    // The second trigger a purge now has: the first is the window elapsing,
+    // and this one does not wait for it
+    // (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+    final note = await service.createNote();
+    await service.trash(note.id);
+    await pumpEventQueue();
+    check(await service.trashedPastWindow()).isEmpty();
+
+    await service.deleteForever(note.id);
+
+    check(await service.trashedPastWindow()).deepEquals([note.id]);
+  });
+
+  test('a note deleted forever leaves the trash at once', () async {
+    // What the screen shows has to follow the tap rather than the delete:
+    // the row survives until the purge lands, and the user is finished with
+    // it now.
+    final note = await service.createNote();
+    await service.trash(note.id);
+    await pumpEventQueue();
+
+    await service.deleteForever(note.id);
+
+    check(await service.watchTrash().first).isEmpty();
+    check(await service.watchNotes(archived: false).first).isEmpty();
+  });
+
+  test('deleting forever withdraws what the note still owes', () async {
+    // A snapshot queued before the tap would push a version of a note being
+    // destroyed, and on a sibling it would arrive after the tombstone.
+    final note = await service.createNote();
+    await service.updateTitle(note.id, 'Shopping list');
+    await service.trash(note.id);
+    await pumpEventQueue();
+    check(await database.select(database.recordSnapshots).get()).isNotEmpty();
+
+    await service.deleteForever(note.id);
+
+    check(await database.select(database.recordSnapshots).get()).isEmpty();
+    check(await database.select(database.scheduledSnapshots).get()).isEmpty();
+  });
+
+  test(
+    'emptying the trash asks for every note in it, and only those',
+    () async {
+      final kept = await service.createNote();
+      final first = await service.createNote();
+      final second = await service.createNote();
+      await service.trash(first.id);
+      await service.trash(second.id);
+      await pumpEventQueue();
+
+      await service.emptyTrash();
+
+      check(
+        await service.trashedPastWindow(),
+      ).unorderedEquals([first.id, second.id]);
+      check(
+        (await service.watchNotes(archived: false).first).map((n) => n.id),
+      ).deepEquals([kept.id]);
+    },
+  );
+
+  test('a purge asked for twice is still one delete', () async {
+    // Emptying a trash that already holds a requested note is the ordinary
+    // way to ask twice, and the account is owed one delete either way.
+    final note = await service.createNote();
+    await service.trash(note.id);
+    await pumpEventQueue();
+
+    await service.deleteForever(note.id);
+    await service.emptyTrash();
+
+    check(await service.trashedPastWindow()).deepEquals([note.id]);
+  });
+
+  test('a note expired and deleted forever is purgeable once', () async {
+    // Both triggers naming the same note is one note and one delete, not a
+    // record the purge pass would ask about twice.
+    final expired = DateTime.now().subtract(const Duration(days: 10));
+    await service.applyRemote(
+      'expired-note',
+      NoteSnapshot(
+        title: 'old',
+        pinned: false,
+        archived: false,
+        labelIds: const [],
+        createdAt: expired,
+        updatedAt: expired,
+        trashedAt: expired,
+        document: null,
+      ),
+    );
+
+    await service.deleteForever('expired-note');
+
+    check(await service.trashedPastWindow()).deepEquals(['expired-note']);
+  });
+
+  test('forgetting a note takes the purge it was asked for with it', () async {
+    // The request has been answered. Left behind it would name a note this
+    // device no longer has, and every later pass would ask again.
+    final note = await service.createNote();
+    await service.trash(note.id);
+    await service.deleteForever(note.id);
+    await pumpEventQueue();
+
+    await service.forget(note.id);
+
+    check(await service.trashedPastWindow()).isEmpty();
+  });
+
   test('addLabel and removeLabel record label ids, unchanged', () async {
     // Stored exactly as given: canonicalising an id here would show label
     // edits nobody made in the note's retained history. A set, not a list --
