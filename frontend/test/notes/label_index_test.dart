@@ -191,6 +191,76 @@ void main() {
     });
   });
 
+  group('what a picker is offered', () {
+    LabelIndex withLabels(List<String> names) => indexOf([
+      for (final (index, name) in names.indexed)
+        ActiveLabel(id: 'l$index', updatedAt: time, name: name),
+    ]);
+
+    test('matches come back in display order, not the order stored', () {
+      final index = withLabels(['Zoo', 'Ärzte', 'Arzt']);
+
+      check(
+        index.matching('').map((label) => label.name),
+      ).deepEquals(['Arzt', 'Ärzte', 'Zoo']);
+    });
+
+    test('filtering folds case and accents', () {
+      final index = withLabels(['Ärzte', 'Zoo']);
+
+      check(index.matching('arz').map((l) => l.name)).deepEquals(['Ärzte']);
+    });
+
+    test('only active labels are offered', () {
+      final index = indexOf([
+        ActiveLabel(id: 'here', updatedAt: time, name: 'work'),
+        TrashedLabel(id: 'gone', updatedAt: time, name: 'workout'),
+        MergedLabel(id: 'alias', updatedAt: time, into: 'here'),
+      ]);
+
+      check(index.matching('work').map((l) => l.name)).deepEquals(['work']);
+    });
+
+    test('a name nothing answers to is offered for creation', () {
+      final index = withLabels(['Workout']);
+
+      // "Workout" matches the filter and is still not the name that was
+      // typed, so both rows are worth having: the create entry first, the
+      // near miss under it.
+      check(index.nameToCreate('work')).equals('work');
+      check(index.matching('work').map((l) => l.name)).deepEquals(['Workout']);
+    });
+
+    test('the name comes back exactly as it was typed', () {
+      check(withLabels([]).nameToCreate('WoRk')).equals('WoRk');
+    });
+
+    test('a name an active label already answers to is not', () {
+      final index = withLabels(['Straße']);
+
+      check(index.nameToCreate('Straße')).isNull();
+      // The same fold the list is ordered by, or the picker would offer to
+      // create the label it is showing directly underneath.
+      check(index.nameToCreate('strasse')).isNull();
+    });
+
+    test('a trashed name is offered, because creating it restores it', () {
+      final index = indexOf([
+        TrashedLabel(id: 'gone', updatedAt: time, name: 'work'),
+      ]);
+
+      // Nothing else can reach it: a trashed entry is not offered as a
+      // match, so refusing to create it would leave the name unreachable.
+      check(index.matching('work')).isEmpty();
+      check(index.nameToCreate('work')).equals('work');
+    });
+
+    test('an empty query offers nothing to create', () {
+      check(withLabels(['work']).nameToCreate('')).isNull();
+      check(withLabels(['work']).nameToCreate('   ')).isNull();
+    });
+  });
+
   test('taking a label off a note finds every id that means it', () {
     final index = indexOf([
       ActiveLabel(id: 'winner', updatedAt: time, name: 'work'),

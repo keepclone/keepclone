@@ -110,6 +110,40 @@ class LabelIndex {
   List<ActiveLabel> get active =>
       _inDisplayOrder(_entries.values.whereType<ActiveLabel>().toList());
 
+  /// The labels a filter or a picker should offer for typed [query].
+  ///
+  /// Containment through [nameContains], so it folds case and accents the
+  /// way [active] is ordered: a list that filtered on raw lower case while
+  /// sorting on the fold would hide the entry typing the same text again
+  /// would refuse to create. An empty query offers everything.
+  List<ActiveLabel> matching(String query) => List.unmodifiable(
+    active.where((label) => nameContains(label.name, query)),
+  );
+
+  /// The name a picker should offer to create for typed [query], or null
+  /// when there is nothing to create.
+  ///
+  /// Null for an empty query, and null when an active label already answers
+  /// to the name -- offering to create one that exists would mint nothing
+  /// and confuse everything.
+  ///
+  /// A *trashed* label answering to it is deliberately not null: the entry
+  /// is hidden, so [matching] offers no way to reach it, and creating the
+  /// name restores it with the notes it carried
+  /// ([LabelService.idForName]). What the user asked for either way is a
+  /// label called this.
+  ///
+  /// The name comes back exactly as it was typed. Which entry it lands on is
+  /// the label domain's decision, not the caller's.
+  String? nameToCreate(String query) {
+    final wanted = query.trim();
+    if (wanted.isEmpty) return null;
+    final taken = _entries.values.whereType<ActiveLabel>().any(
+      (label) => namesMatch(label.name, wanted),
+    );
+    return taken ? null : wanted;
+  }
+
   /// Labels in the trash, shown only on the label maintenance list.
   List<TrashedLabel> get trashed =>
       _inDisplayOrder(_entries.values.whereType<TrashedLabel>().toList());

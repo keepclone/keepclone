@@ -281,6 +281,95 @@ undo history goes with it, which is honest — it described a document this
 note no longer has. This only ever happens on the middle row of the table
 above, so there is nothing of the user's in that history to lose.
 
+## The note is one scrolling column, header to footer
+
+`AppFlowyEditor` takes a `header` and a `footer`, and `PageBlockComponent`
+renders them as the first and last items of the same scroll container that
+holds the document's nodes. The editor screen uses both: the attention strip
+and the title ride in the header, the note's labels in the footer. Nothing
+of the note is outside the editor any more except the app bar and the
+bottom strip.
+
+**That is one decision, not two.** The labels belong under the body — that
+is where Keep puts them and where the task that built this asked for them —
+and once they are inside the editor's scroll container, a title pinned above
+a body scrolling under it would leave the note in two independently moving
+pieces. Keep scrolls the title away with the note too.
+
+The consequence worth knowing: the header holds a `TextField`, inside a
+scroll container AppFlowy owns. It works because `PageBlockComponent` wraps
+both header and footer in `IgnoreEditorSelectionGesture`, so tapping the
+title is not read as a gesture on the document.
+
+**`NoteLabelChips` offers one gesture and no field.** Tapping any chip opens
+the label-selection screen through `openLabelSelection` — the same function
+the more menu calls, which is what makes "the same route" a fact rather than
+a coincidence. There is no add-label box, because the editor already offers
+two ways in (that screen, and the `#` picker below), and the chips carry no
+delete handle, because removing one lives on the screen a tap opens and two
+gestures on one small target is how a label gets removed by someone who
+meant to look at it. An unlabelled note renders no strip at all; an empty
+one inside the scroll container would be a permanent gap under every note.
+
+## Typing `#` attaches a label
+
+`HashtagLabelPicker` wraps the editor and offers labels while a `#label` is
+being written. **Its state is derived, not tracked**: every time
+`selectionNotifier` fires, `hashtagUnderCaret` recomputes the hashtag from
+the document, and that single rule covers the whole feature —
+
+- `labelHashtagAt` requires the `#` to open a word, so `C#` and `a#b` are
+  prose and a second `#` starts nothing;
+- typing on narrows the list, because the query is just the text behind the
+  caret;
+- a space, deleting the `#`, or moving the caret away closes it, because
+  each of those makes the rule return null;
+- **Escape closes it for free.** AppFlowy's `exitEditingCommand` sets
+  `selection = null`, and this asks the selection. There is no second
+  dismissal mechanism to keep in step with the first.
+
+`selectionNotifier` is the right signal for the reason the markup toolbar
+uses it: `EditorState.apply` ends by assigning the selection, and
+`PropertyValueNotifier` fires on every assignment rather than only on a
+change.
+
+**The one piece of state it does keep is the dismissal**, and it exists
+because completing leaves `#Work` behind with the caret at its end — a
+perfectly good hashtag the recomputation would reopen on immediately. A
+dismissal names the token it was made on (path and start offset), so
+deleting the `#` and typing it again asks afresh.
+
+**The card is placed a frame late, on purpose.** `selectionRects()` reads
+render objects, which during the notifier callback still describe where the
+caret was *before* the keystroke; placing the card from there puts it one
+character behind the text it belongs to. So the recompute runs in a
+post-frame callback, coalesced to once per frame.
+
+**What is offered is `LabelIndex`'s to decide, not the widget's.**
+`matching(query)` filters through `nameContains` — the fold `compareNames`
+orders by and `namesMatch` compares by, extended to containment, because a
+list filtered on raw lower case while sorted on the fold hides the entry
+that typing the same text again would refuse to create. `nameToCreate`
+answers with the typed text whenever no *active* label answers to it, which
+is why the create row can sit above matches: with "Workout" on file, `#work`
+offers `Create "work"` first and `Workout` under it. A trashed label
+answering to the name is still offered for creation, because nothing else
+can reach it and `LabelService.idForName` restores it with the notes it
+carried.
+
+**Completing is one method on `EditorSession`**, because the body saying
+`#Wor` while the note carries "Work" is exactly the disagreement splitting
+it across two callers would produce. It takes the hashtag *and where it
+was*, rather than reading the caret, because a card outlives the frame that
+opened it; if the paragraph has changed underneath, it writes nothing rather
+than replacing text at offsets that now mean something else. Only the span
+between the `#` and where the caret was is replaced, so completing from
+inside a longer word keeps the tail.
+
+AppFlowy's own `slashCommand` and `SelectionMenu` were not reusable: the
+former returns false on mobile outright, and `SelectionMenuItem` models a
+choice as a block insertion rather than as an edit plus a label.
+
 ## The editor's bottom bar, and its deliberate placeholders
 
 `EditorBottomBar` is the frame the rest of the editor work hangs on: add,

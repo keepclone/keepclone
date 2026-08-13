@@ -9,10 +9,12 @@ import '../../../sync/sync_module.dart';
 import '../../domain/editor_session.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note_service.dart';
+import '../labels/labels_screen.dart';
 import 'note_editor_style.dart';
 import 'widgets/editor_bottom_bar.dart';
-import 'widgets/label_chip_input.dart';
+import 'widgets/hashtag_label_picker.dart';
 import 'widgets/markup_toolbar.dart';
+import 'widgets/note_label_chips.dart';
 
 /// Hosts one [EditorSession] for the lifetime of this screen. The session
 /// is opened in [initState] and disposed in [dispose], which is what gives
@@ -155,38 +157,30 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           ),
           body: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (attention != null)
-                  _AttentionStrip(record: attention, readOnly: readOnly),
-                TextField(
-                  controller: _titleController,
+            child: HashtagLabelPicker(
+              editorState: session.editorState,
+              labels: session.labelIndex,
+              enabled: !readOnly,
+              onChosen: session.completeHashtag,
+              child: AppFlowyEditor(
+                editorState: session.editorState,
+                editorStyle: noteEditorStyle(Theme.of(context)),
+                // Still selectable and copyable, which is what a note
+                // the user may read and not write should be.
+                editable: !readOnly,
+                header: _Header(
+                  attention: attention,
+                  titleController: _titleController,
+                  onTitleChanged: session.updateTitle,
                   readOnly: readOnly,
-                  style: Theme.of(context).textTheme.headlineSmall,
-                  decoration: const InputDecoration(
-                    hintText: 'Title',
-                    border: InputBorder.none,
-                  ),
-                  onChanged: session.updateTitle,
                 ),
-                LabelChipInput(
+                footer: NoteLabelChips(
                   labels: session.labels,
-                  onAdd: session.addLabelNamed,
-                  onRemove: session.removeLabel,
+                  onOpenLabels: () =>
+                      openLabelSelection(context, noteId: widget.noteId),
                   enabled: !readOnly,
                 ),
-                const Divider(),
-                Expanded(
-                  child: AppFlowyEditor(
-                    editorState: session.editorState,
-                    editorStyle: noteEditorStyle(Theme.of(context)),
-                    // Still selectable and copyable, which is what a note
-                    // the user may read and not write should be.
-                    editable: !readOnly,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
           bottomNavigationBar: _bottomStrip(session, readOnly: readOnly),
@@ -211,6 +205,49 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       onRedo: session.redo,
       onMarkup: () => setState(() => _formatting = true),
       readOnly: readOnly,
+    );
+  }
+}
+
+/// Everything above the body: what is outstanding about the note, and its
+/// title.
+///
+/// It rides in the editor's `header` for the same reason the labels ride in
+/// its `footer` — with the labels inside the editor's scroll container there
+/// is nothing left outside it, and a title pinned over a body that scrolled
+/// under it would be a note in two pieces. Keep scrolls the title away too.
+class _Header extends StatelessWidget {
+  const _Header({
+    required this.attention,
+    required this.titleController,
+    required this.onTitleChanged,
+    required this.readOnly,
+  });
+
+  final RecordAttention? attention;
+  final TextEditingController titleController;
+  final ValueChanged<String> onTitleChanged;
+  final bool readOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final record = attention;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (record != null) _AttentionStrip(record: record, readOnly: readOnly),
+        TextField(
+          controller: titleController,
+          readOnly: readOnly,
+          style: Theme.of(context).textTheme.headlineSmall,
+          decoration: const InputDecoration(
+            hintText: 'Title',
+            border: InputBorder.none,
+          ),
+          onChanged: onTitleChanged,
+        ),
+      ],
     );
   }
 }

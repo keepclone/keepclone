@@ -46,6 +46,21 @@ int compareNames(String a, String b) {
 /// Trim typed input where it is read, before asking.
 bool namesMatch(String a, String b) => _fold(a) == _fold(b);
 
+/// Whether [name] contains [query], by the fold [compareNames] orders by.
+///
+/// The filtering counterpart of [namesMatch], and it exists for the same
+/// reason: a list filtered with `toLowerCase().contains` while it is ordered
+/// and de-duplicated through the fold disagrees with itself. Typing "strasse"
+/// would hide the "Straße" that typing it again would refuse to create.
+///
+/// An empty [query] matches everything, which is what an untouched filter
+/// field should do.
+///
+/// Whitespace is not trimmed, for the reason [namesMatch] does not trim
+/// either. Trim typed input where it is read.
+bool nameContains(String name, String query) =>
+    _fold(name).contains(_fold(query));
+
 /// Lower-cased and stripped of accents.
 ///
 /// `ß` is expanded before the table runs because `removeDiacritics` maps it

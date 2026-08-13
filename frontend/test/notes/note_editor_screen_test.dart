@@ -15,9 +15,11 @@ import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
+import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_label_chips.dart';
 import 'package:provider/provider.dart';
 
 import '../support/test_harness.dart';
@@ -130,9 +132,6 @@ void main() {
     final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
     check(title.readOnly).isTrue();
     check(editor.editable).isFalse();
-    // The title's is the only field left: the one to add a label is gone
-    // rather than present and refusing.
-    check(find.byType(TextField).evaluate()).length.equals(1);
 
     await tearDownHarness(tester, harness);
   });
@@ -248,7 +247,10 @@ void main() {
     check(
       find.textContaining('last version of this note').evaluate(),
     ).isEmpty();
-    check(find.byType(TextField).evaluate()).length.equals(2);
+    // The title's is the only field the editor has: labels are attached by
+    // typing `#` in the body or on the labels screen, so there is no
+    // add-label box sitting there asking to be filled in.
+    check(find.byType(TextField).evaluate()).length.equals(1);
 
     await tearDownHarness(tester, harness);
   });
@@ -305,6 +307,99 @@ void main() {
     check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
 
     await tearDownHarness(tester, harness);
+  });
+
+  group('the note\'s labels, under its body', () {
+    /// A note carrying one label called [name], with [body] as its text.
+    Future<Note> aLabelledNote(
+      TestHarness harness, {
+      required String name,
+      required String body,
+    }) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.recordTransaction(
+        noteId: note.id,
+        documentJson:
+            (Document.blank()..insert([0], [paragraphNode(text: body)]))
+                .toJson(),
+      );
+      final labelId = await harness.labelService.create(name);
+      await harness.noteService.addLabel(noteId: note.id, labelId: labelId!);
+      return note;
+    }
+
+    testWidgets('they scroll with the note, below its text', (tester) async {
+      // Inside the editor's own scroll container, which is what puts them
+      // under the body rather than pinned somewhere around it.
+      final harness = TestHarness();
+      final note = await aLabelledNote(harness, name: 'work', body: 'hello');
+
+      await openEditor(tester, harness, note.id);
+
+      final editor = find.byType(AppFlowyEditor);
+      final chips = find.byType(NoteLabelChips);
+      check(
+        find.descendant(of: editor, matching: chips).evaluate(),
+      ).isNotEmpty();
+
+      // Against the paragraph's own component rather than its text: the
+      // body is AppFlowy's rich text, not a `Text` widget `find.text`
+      // would see.
+      final editorState = tester.widget<AppFlowyEditor>(editor).editorState;
+      final paragraph = find.byKey(editorState.getNodeAtPath([0])!.key);
+      check(
+        tester.getTopLeft(chips).dy,
+      ).isGreaterThan(tester.getBottomLeft(paragraph).dy);
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('tapping one opens the screen the more menu opens', (
+      tester,
+    ) async {
+      final harness = TestHarness();
+      final note = await aLabelledNote(harness, name: 'work', body: 'hello');
+
+      await openEditor(tester, harness, note.id);
+      await tester.tap(find.widgetWithText(ActionChip, 'work'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(LabelsScreen).evaluate()).isNotEmpty();
+      check(find.text('Enter label name').evaluate()).isNotEmpty();
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('a note this device may not write opens nothing', (
+      tester,
+    ) async {
+      // The screen a tap opens exists to change the labels, so offering it
+      // on a frozen note would be a writing path read-only did not close.
+      final harness = TestHarness();
+      final note = await aLabelledNote(harness, name: 'work', body: 'hello');
+      await quarantineTheNote(harness, note.id);
+
+      await openEditor(tester, harness, note.id);
+      await tester.tap(find.widgetWithText(ActionChip, 'work'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(LabelsScreen).evaluate()).isEmpty();
+
+      await tearDownHarness(tester, harness);
+    });
+
+    testWidgets('an unlabelled note shows no strip at all', (tester) async {
+      final harness = TestHarness();
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+
+      check(find.byType(ActionChip).evaluate()).isEmpty();
+
+      await tearDownHarness(tester, harness);
+    });
   });
 
   testWidgets('the more sheet is titled from the note it was opened on', (

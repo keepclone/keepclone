@@ -3,6 +3,7 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/domain/label_hashtag.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
@@ -98,6 +99,98 @@ void main() {
       check(queued).isNotEmpty();
     },
   );
+
+  group('completing a #label', () {
+    /// A session whose body reads [text], with the hashtag the picker would
+    /// have found in it.
+    Future<(EditorSession, LocatedHashtag)> sessionSaying(String text) async {
+      final note = await noteService.createNote();
+      final session = await EditorSession.open(
+        noteId: note.id,
+        noteService: noteService,
+        labelService: labelService,
+      );
+      addTearDown(session.dispose);
+
+      final editorState = session.editorState;
+      final transaction = editorState.transaction
+        ..insertNode([0], paragraphNode(text: text));
+      await editorState.apply(transaction);
+      editorState.selection = Selection.collapsed(
+        Position(path: [0], offset: text.length),
+      );
+
+      final located = hashtagUnderCaret(editorState);
+      check(located).isNotNull();
+      return (session, located!);
+    }
+
+    String bodyOf(EditorSession session) =>
+        session.editorState.getNodeAtPath([0])!.delta!.toPlainText();
+
+    test('spells the hashtag out and attaches the label', () async {
+      final (session, located) = await sessionSaying('buy milk #wo');
+
+      await session.completeHashtag(located, 'Work');
+      // The session is shown its own writes by the database rather than
+      // patching what it just sent, so the chip arrives a turn later.
+      await pumpEventQueue();
+
+      check(bodyOf(session)).equals('buy milk #Work');
+      check(session.labels.map((label) => label.name)).deepEquals(['Work']);
+    });
+
+    test('a name nothing answers to yet becomes a label', () async {
+      final (session, located) = await sessionSaying('#brandnew');
+
+      await session.completeHashtag(located, 'brandnew');
+
+      final created = await labelService.index();
+      check(created.findByName('brandnew')).isNotNull();
+    });
+
+    test('completing from mid-token keeps the tail', () async {
+      final note = await noteService.createNote();
+      final session = await EditorSession.open(
+        noteId: note.id,
+        noteService: noteService,
+        labelService: labelService,
+      );
+      addTearDown(session.dispose);
+
+      final editorState = session.editorState;
+      final transaction = editorState.transaction
+        ..insertNode([0], paragraphNode(text: '#woing'));
+      await editorState.apply(transaction);
+      // The caret sits after "wo", so that is what was being chosen from.
+      editorState.selection = Selection.collapsed(
+        Position(path: [0], offset: 3),
+      );
+
+      await session.completeHashtag(hashtagUnderCaret(editorState)!, 'Work');
+
+      check(bodyOf(session)).equals('#Working');
+    });
+
+    test('a hashtag that is no longer there is left alone', () async {
+      // The card outlives the frame that opened it. Completing text that
+      // has since changed would corrupt the note to no purpose, so it is
+      // refused rather than applied at the same offsets.
+      final (session, located) = await sessionSaying('#wo');
+
+      final editorState = session.editorState;
+      final node = editorState.getNodeAtPath([0])!;
+      final rewrite = editorState.transaction
+        ..replaceText(node, 0, 3, 'nothing like it');
+      await editorState.apply(rewrite);
+
+      await session.completeHashtag(located, 'Work');
+      await pumpEventQueue();
+
+      check(bodyOf(session)).equals('nothing like it');
+      check(session.labels).isEmpty();
+    });
+  });
 
   test('togglePinned updates the note and notifies listeners', () async {
     final note = await noteService.createNote();

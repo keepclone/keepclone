@@ -92,4 +92,32 @@ void main() {
       check(namesMatch(' work', 'work')).isFalse();
     });
   });
+
+  group('nameContains', () {
+    test('a filter folds the same way the order does', () {
+      // The point of sharing the fold: typing either spelling has to find
+      // the entry typing it again would refuse to create.
+      check(nameContains('Straße', 'strasse')).isTrue();
+      check(nameContains('Strasse', 'straße')).isTrue();
+    });
+
+    test('case and accents fold on both sides', () {
+      check(nameContains('Ärzte', 'arz')).isTrue();
+      check(nameContains('Zürich', 'ZUR')).isTrue();
+    });
+
+    test('it matches anywhere in the name, not only the start', () {
+      check(nameContains('Workout', 'out')).isTrue();
+    });
+
+    test('an empty query matches everything', () {
+      // Which is what an untouched filter field should show.
+      check(nameContains('anything', '')).isTrue();
+    });
+
+    test('a name that does not contain it does not match', () {
+      check(nameContains('work', 'workout')).isFalse();
+      check(nameContains('Zoo', 'arz')).isFalse();
+    });
+  });
 }

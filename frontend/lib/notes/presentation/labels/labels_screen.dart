@@ -8,6 +8,25 @@ import '../../domain/label_index.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note_service.dart';
 
+/// Opens the label-selection screen for one note.
+///
+/// A function rather than two `Navigator.push` calls, because two surfaces
+/// reach this screen -- the editor's more menu and the chips under its body
+/// -- and them agreeing on the route is the requirement, not a coincidence.
+///
+/// Nothing to do on the way back: an open [EditorSession] watches both the
+/// note and the label set, so whatever happened there has already arrived.
+Future<void> openLabelSelection(
+  BuildContext context, {
+  required String noteId,
+}) {
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => LabelsScreen.select(noteId: noteId),
+    ),
+  );
+}
+
 /// What the labels page is for on this visit.
 ///
 /// The list of labels is the same either way; what changes is what a row
@@ -205,12 +224,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
         stream: labels.watchIndex(),
         builder: (context, snapshot) {
           final index = snapshot.data ?? LabelIndex.empty;
-          final visible = index.active
-              .where(
-                (label) =>
-                    label.name.toLowerCase().contains(_filter.toLowerCase()),
-              )
-              .toList(growable: false);
+          final visible = index.matching(_filter);
 
           return ListView(
             children: [

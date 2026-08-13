@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 
 import 'label_entry.dart';
+import 'label_hashtag.dart';
 import 'label_index.dart';
 import 'label_service.dart';
 import 'note.dart';
@@ -97,6 +98,9 @@ class EditorSession extends ChangeNotifier {
 
   Note get note => _note;
 
+  /// The account's whole label set, which is what a picker offers from.
+  LabelIndex get labelIndex => _labelIndex;
+
   /// The note's labels, resolved to the ones worth showing.
   ///
   /// The note stores raw ids; an id whose label was trashed, merged away or
@@ -138,6 +142,33 @@ class EditorSession extends ChangeNotifier {
 
   Future<void> removeLabel(String labelId) =>
       _noteService.removeLabel(noteId: _note.id, labelId: labelId);
+
+  /// Completes [located] with [name] and attaches the label of that name.
+  ///
+  /// One method deliberately: the body would otherwise say `#Wor` while the
+  /// note carried "Work" for as long as it took the caller to do the second
+  /// half, and nothing else here knows both the document and the label set.
+  ///
+  /// Only the span between the `#` and where the caret was is replaced, so a
+  /// hashtag completed from inside a longer word keeps its tail.
+  ///
+  /// Takes where the hashtag *was* rather than reading the caret, because a
+  /// picker outlives the frame that opened it. If the paragraph has since
+  /// changed under it this writes nothing at all: a completion of text that
+  /// is no longer there would corrupt the note to no purpose.
+  Future<void> completeHashtag(LocatedHashtag located, String name) async {
+    final hashtag = located.hashtag;
+    final node = _editorState.getNodeAtPath(located.path);
+    final text = node?.delta?.toPlainText();
+    if (node == null || text == null) return;
+    if (hashtag.end > text.length) return;
+    if (text.substring(hashtag.start, hashtag.end) != hashtag.text) return;
+
+    final transaction = _editorState.transaction
+      ..replaceText(node, hashtag.start + 1, hashtag.query.length, name);
+    await _editorState.apply(transaction);
+    await addLabelNamed(name);
+  }
 
   /// Takes the note as the database now has it.
   ///

@@ -192,23 +192,13 @@ class _MoreButton extends StatelessWidget {
     // the compiler where its entry is wired.
     switch (chosen) {
       case NoteAction.labels:
-        await _openLabels(context);
+        await openLabelSelection(context, noteId: noteId);
       case NoteAction.searchInNote:
       case NoteAction.delete:
       case NoteAction.copy:
       case NoteAction.send:
         await showNotYetImplementedDialog(context, feature: chosen.label);
     }
-  }
-
-  /// Nothing to do on the way back: the session watches both the note and
-  /// the label set, so whatever happened on that screen is already here.
-  Future<void> _openLabels(BuildContext context) {
-    return Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => LabelsScreen.select(noteId: noteId),
-      ),
-    );
   }
 
   @override
