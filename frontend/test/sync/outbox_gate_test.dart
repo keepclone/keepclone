@@ -305,6 +305,19 @@ void main() {
     return rows.isEmpty ? null : rows.first.hold;
   }
 
+  /// Puts a version of [recordId] under a live editor, which is the hold the
+  /// notes domain owns: the note owes a snapshot nobody has taken, so the
+  /// arriving version waits for the session to end
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  Future<void> holdUnderALiveEditor(String recordId) async {
+    services.notes.beginSession(recordId);
+    await services.transactor.run(
+      () => services.gateway.markDirty(RecordKind.note, subject: recordId),
+    );
+    server.writeFromSibling(recordId, notePayload('from the laptop'));
+    await engine.flush();
+  }
+
   group('a push refused per record', () {
     test('delivers every record the server did not name', () async {
       server.refuses.add(noteRecord);
@@ -446,7 +459,7 @@ void main() {
 
       await engine.flush();
 
-      check(await holdOn(noteRecord)).equals(OutboxHold.frozenByInboundHold);
+      check(await holdOn(noteRecord)).equals(OutboxHold.frozenByQuarantine);
       check(server.pushed).isEmpty();
     });
 
@@ -464,6 +477,38 @@ void main() {
       check(await rowsFor(noteRecord)).isEmpty();
       check(server.pushed).length.equals(1);
     });
+
+    test(
+      'a record its owning domain is holding, which is not a fault',
+      () async {
+        await holdUnderALiveEditor(noteRecord);
+        await queueEdit(noteRecord);
+
+        await engine.flush();
+
+        // The same freeze, a different fact: nothing failed here, the user is
+        // typing (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+        check(await holdOn(noteRecord)).equals(OutboxHold.frozenByOwningDomain);
+        check(server.pushed).isEmpty();
+      },
+    );
+
+    test(
+      'a record that is both names the quarantine, not the editor',
+      () async {
+        // The remedy outranks the reassurance: a record this device could not
+        // read is something to act on, and the editor closing will not fix it.
+        await holdUnderALiveEditor(noteRecord);
+        server.locked.add(noteRecord);
+        server.writeFromSibling(noteRecord, notePayload('and again'));
+        await engine.flush();
+        await queueEdit(noteRecord);
+
+        await engine.flush();
+
+        check(await holdOn(noteRecord)).equals(OutboxHold.frozenByQuarantine);
+      },
+    );
 
     test('a record this build is not allowed to write', () async {
       server.writeFromSibling(

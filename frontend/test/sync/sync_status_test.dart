@@ -145,6 +145,103 @@ void main() {
     });
   });
 
+  group('a hold that is not a fault', () {
+    // A version waiting on a live editor freezes the record's outbox like
+    // any other inbound hold, and is the one hold nothing has gone wrong
+    // about (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+
+    test('a row held only by its owning domain reads as waiting', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        pendingChanges: 1,
+        held: [heldRow(OutboxHold.frozenByOwningDomain)],
+      );
+
+      check(status.state).equals(SyncState.waiting);
+      check(status.heldRows).equals(0);
+      check(status.pendingChanges).equals(1);
+    });
+
+    test('and the shell says the edit is waiting, not that it is held', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        pendingChanges: 1,
+        held: [heldRow(OutboxHold.frozenByOwningDomain)],
+      );
+
+      check(sentenceFor(status, now)).equals('1 change(s) waiting to be sent');
+      check(heldAndQuarantinedFor(status)).isNull();
+    });
+
+    test('it contributes no severity', () {
+      // Nothing holds a settings record today; what is under test is that
+      // the filter runs before the severity does, not that some kind holds.
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        pendingChanges: 1,
+        held: [
+          heldRow(OutboxHold.frozenByOwningDomain, kind: RecordKind.settings),
+        ],
+      );
+
+      check(status.state).equals(SyncState.waiting);
+      check(status.severity).equals(SyncSeverity.local);
+    });
+
+    test('a fault beside it is still reported', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        pendingChanges: 2,
+        held: [
+          heldRow(OutboxHold.frozenByOwningDomain),
+          heldRow(OutboxHold.rejectedPermanently),
+        ],
+      );
+
+      check(status.state).equals(SyncState.attention);
+      check(status.remedy).equals(SyncRemedy.report);
+      check(status.heldRows).equals(1);
+    });
+
+    test('the rows themselves ride on the status, unfiltered', () {
+      // The editor is the one surface that reports its own hold, so the
+      // full list has to be there for it to find.
+      final row = heldRow(OutboxHold.frozenByOwningDomain);
+      final status = statusOf(lastSuccessfulSync: now, held: [row]);
+
+      check(status.held).deepEquals([row]);
+      check(status.needingAttention).isEmpty();
+    });
+  });
+
+  group('the value', () {
+    test('two readings of the same facts are equal', () {
+      // The tracker republishes every five seconds whether anything moved
+      // or not; equality is what stops that rebuilding the tree.
+      SyncStatus reading() => statusOf(
+        lastSuccessfulSync: now,
+        held: [heldRow(OutboxHold.conflict)],
+        quarantined: [quarantined(undecryptableEnvelope)],
+      );
+
+      check(reading()).equals(reading());
+      check(reading().hashCode).equals(reading().hashCode);
+    });
+
+    test('a row that changed makes a different value', () {
+      final before = statusOf(
+        lastSuccessfulSync: now,
+        held: [heldRow(OutboxHold.conflict)],
+      );
+      final after = statusOf(
+        lastSuccessfulSync: now,
+        held: [heldRow(OutboxHold.conflict, kind: RecordKind.labels)],
+      );
+
+      check(before).not((it) => it.equals(after));
+    });
+  });
+
   group('the severity', () {
     test('a held note costs the account one note', () {
       final status = statusOf(
@@ -251,7 +348,7 @@ void main() {
     });
 
     test('everything else says sync now', () {
-      final holds = [OutboxHold.conflict, OutboxHold.frozenByInboundHold];
+      final holds = [OutboxHold.conflict, OutboxHold.frozenByQuarantine];
       for (final hold in holds) {
         check(
           statusOf(lastSuccessfulSync: now, held: [heldRow(hold)]).remedy,

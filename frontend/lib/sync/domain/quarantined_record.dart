@@ -57,6 +57,23 @@ class QuarantineDetail {
   final String errorType;
   final String failedInAppVersion;
 
+  /// By value, for the reason `OutboxHoldDetail`'s is: these ride on
+  /// `SyncStatus`, and a status that compares by identity would rebuild
+  /// every surface on every five-second republish.
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QuarantineDetail &&
+          other.seq == seq &&
+          other.recordId == recordId &&
+          other.kind == kind &&
+          other.errorType == errorType &&
+          other.failedInAppVersion == failedInAppVersion;
+
+  @override
+  int get hashCode =>
+      Object.hash(seq, recordId, kind, errorType, failedInAppVersion);
+
   @override
   String toString() =>
       'record $recordId version $seq '

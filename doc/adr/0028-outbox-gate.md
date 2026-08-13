@@ -36,16 +36,18 @@ all three.
 releases it or sets it aside with a typed reason:
 
 ```
-conflict               (ADR-0027: parent is not the record's head)
-rejected-permanently   (the server said never; see classification)
-frozen-by-inbound-hold (ADR-0024: the record is quarantined on pull)
-needs-a-newer-writer   (ADR-0026: the record's read-only rung)
+conflict                 (ADR-0027: parent is not the record's head)
+rejected-permanently     (the server said never; see classification)
+frozen-by-quarantine     (ADR-0024: the record is quarantined on pull)
+frozen-by-owning-domain  (ADR-0030: its domain is holding a version)
+needs-a-newer-writer     (ADR-0026: the record's read-only rung)
 ```
 
 The catch never widens beyond these. A reason is a fact about the row,
-recorded on the row. The fourth was added when the ladder was built; see
-the 2026-08-12 revision below for why it is its own reason rather than a
-fourth cause of the third.
+recorded on the row. The fourth was added when the ladder was built and the
+fifth when the surface was; see the 2026-08-12 and 2026-08-13 revisions
+below for why each is its own reason rather than another cause of an
+existing one.
 
 **2. The outbox is one table with a row status.** `queued` rows are what
 U002 decided — deleted on ack, no row outlives delivery. A `held(reason)`
@@ -146,6 +148,41 @@ those is being accepted back before touching it.
 
 ## Revisions
 
+- **2026-08-13** — The third reason was two facts under one word, and the
+  catch has a fifth (task `F046`).
+
+  `frozen-by-inbound-hold` splits into **`frozen-by-quarantine`** and
+  **`frozen-by-owning-domain`**. `SyncEngine._holdFor` already tested the
+  two conditions separately and collapsed the answers, so the row was
+  missing a fact decision 1 says a row must record — and every surface
+  downstream would have had to re-derive it by cross-referencing the
+  quarantine, which is inference that holds only while exactly two things
+  can set the reason.
+
+  This is the same argument the 2026-08-12 revision below used for the
+  fourth. The release rules are opposite: a repair or a key arriving there,
+  the user closing the note they are typing in here. And **one of them is
+  not a fault at all.** Everything else the gate withholds a row for is
+  something gone wrong; a domain holding a version it could read perfectly
+  well ([ADR-0030](0030-versions-arriving-under-a-live-editor.md)) is the
+  user typing. That distinction is not cosmetic — under one word, a version
+  arriving beneath an open editor turned the app bar amber and would have
+  put the note on a screen of things needing attention. With the reason
+  recorded, that row is `waiting`: the edit is outstanding, and time alone
+  clears it.
+
+  The freeze itself is unchanged and stays common to both, which is what
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md)'s 2026-08-12
+  revision decided. Only the recorded reason splits — and the gate asks the
+  quarantine first, so a record that is both broken and open in an editor
+  reads as broken. The remedy outranks the reassurance.
+
+  Nothing about decision 5 changes. Its "discard when superseded" is the
+  engine's, not a button: the gate lets a newer row past a permanently
+  rejected one and delivery drops the rows it supersedes, so the retry —
+  which drops every held row for a record and re-assembles it from the
+  domain tables — is the safe superset a surface offers.
+
 - **2026-08-12** — Built (task `F043`), and the catch has a fourth reason.
 
   The gate is `SyncEngine._gate`, run between the pull and the push. It
@@ -165,10 +202,11 @@ those is being accepted back before touching it.
   decoders support, so this device may show the record and not write one.
   That freeze existed before this gate did — the rung was built by task
   `F042` — and it needed a name here because every withheld row now carries
-  one. Folding it into `frozen-by-inbound-hold` was rejected: nothing
-  inbound is held (the record applied fine), and the release rules are
-  opposite — an app upgrade clears this one, where a hold clearing clears
-  that one. The distinction is the same one
+  one. Folding it into the inbound freeze — then one reason, since split
+  into `frozen-by-quarantine` and `frozen-by-owning-domain` — was rejected:
+  nothing inbound is held (the record applied fine), and the release rules
+  are opposite — an app upgrade clears this one, where a hold clearing
+  clears that one. The distinction is the same one
   [ADR-0024](0024-unapplicable-records-are-quarantined.md)'s revision
   wanted on the inbound side: "update this device" reads differently from
   "report a bug".

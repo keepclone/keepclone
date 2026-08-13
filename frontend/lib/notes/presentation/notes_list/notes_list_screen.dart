@@ -5,8 +5,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../auth/presentation/account_screen.dart';
 import '../../../auth/presentation/recovery_kit_banner.dart';
+import '../../../sync/domain/sync_status.dart';
+import '../../../sync/presentation/record_attention_text.dart';
 import '../../../sync/presentation/sync_status_icon.dart';
+import '../../../sync/presentation/systemic_hold_banner.dart';
 import '../../../sync/presentation/update_required_banner.dart';
+import '../../../sync/sync_module.dart';
 import '../../domain/note_copy_notice.dart';
 import '../note_editor/note_editor_screen.dart';
 import '../search/search_screen.dart';
@@ -146,6 +150,11 @@ class _NotesListScreenState extends State<NotesListScreen> {
               // First, because it is the one that explains why nothing is
               // reaching the server; the kit reminder can wait behind it.
               const UpdateRequiredBanner(),
+              // Between the two on purpose: it explains less than "this app
+              // is too old to sync at all" and more than a reminder to save
+              // the recovery kit. It shows nothing while that first banner
+              // is up.
+              const SystemicHoldBanner(),
               const RecoveryKitBanner(),
               Expanded(
                 child: _NotesBody(state: state, cubit: cubit),
@@ -172,6 +181,11 @@ class _NotesListScreenState extends State<NotesListScreen> {
 }
 
 /// The grid itself, or the empty state that replaces it.
+///
+/// The grid is rebuilt on the sync status as well as on the notes,
+/// because a card says whether its own record is held. The status is one
+/// value compared by value, so the five-second republish rebuilds nothing
+/// while nothing has moved.
 class _NotesBody extends StatelessWidget {
   const _NotesBody({required this.state, required this.cubit});
 
@@ -190,30 +204,40 @@ class _NotesBody extends StatelessWidget {
       );
     }
 
-    return GridView.builder(
-      padding: const EdgeInsets.all(12),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: state.columnCount,
-        mainAxisExtent: 220,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-      ),
-      itemCount: state.notes.length,
-      itemBuilder: (context, index) {
-        final note = state.notes[index];
-        return NoteCard(
-          note: note,
-          labelIndex: state.labelIndex,
-          onTap: () async {
-            await Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => NoteEditorScreen(noteId: note.id),
-              ),
+    return ValueListenableBuilder<SyncStatus>(
+      valueListenable: context.read<SyncModule>().status,
+      builder: (context, status, _) {
+        final messages = attentionMessagesFor(status);
+        return GridView.builder(
+          padding: const EdgeInsets.all(12),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: state.columnCount,
+            mainAxisExtent: 220,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+          ),
+          itemCount: state.notes.length,
+          itemBuilder: (context, index) {
+            final note = state.notes[index];
+            return NoteCard(
+              note: note,
+              labelIndex: state.labelIndex,
+              // A note is its own record, so its id is the record's
+              // (`doc/adr/0018-records-on-the-wire.md`). Absent for a note
+              // whose only hold is its own editor's, which is not a fault.
+              attentionMessage: messages[note.id],
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => NoteEditorScreen(noteId: note.id),
+                  ),
+                );
+                await cubit.refreshStatus();
+              },
+              onTogglePinned: () => cubit.togglePinned(note.id),
+              onToggleArchived: () => cubit.toggleArchived(note.id),
             );
-            await cubit.refreshStatus();
           },
-          onTogglePinned: () => cubit.togglePinned(note.id),
-          onToggleArchived: () => cubit.toggleArchived(note.id),
         );
       },
     );

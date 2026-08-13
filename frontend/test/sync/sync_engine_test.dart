@@ -865,7 +865,7 @@ void main() {
       ).length.equals(2);
       check(await syncRepository.queuedSnapshots()).isEmpty();
       final held = await syncRepository.outboxRows();
-      check(held.single.hold).equals(OutboxHold.frozenByInboundHold);
+      check(held.single.hold).equals(OutboxHold.frozenByOwningDomain);
     });
 
     test(

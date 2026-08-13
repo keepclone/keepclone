@@ -4,14 +4,18 @@ import 'record_kind.dart';
 /// (`doc/adr/0028-outbox-gate.md`).
 ///
 /// A fact about the row, recorded on the row: the gate either releases a row
-/// or sets it aside under one of these, and there is no fifth. A row with no
+/// or sets it aside under one of these, and there is no sixth. A row with no
 /// reason is queued, which is what every push carries.
 ///
 /// They differ in what clears them, and that is the whole reason they are
-/// separate values rather than one "held" flag. Three are recomputed on
+/// separate values rather than one "held" flag. Four are recomputed on
 /// every gate pass and clear the moment the fact behind them does;
 /// [rejectedPermanently] is the one that stays, because nothing this device
 /// can do to the same bytes will make the server accept them.
+///
+/// [frozenByOwningDomain] is also the one that is **not a fault**. Every
+/// other value here is something gone wrong that a surface should report;
+/// that one is the user typing.
 enum OutboxHold {
   /// The row's parent is no longer the record's head, so pushing it would
   /// overwrite content this device has already seen
@@ -25,13 +29,23 @@ enum OutboxHold {
   /// record from the domain tables.
   rejectedPermanently,
 
-  /// The record has a version this device could not apply, or one a domain
-  /// is deliberately holding, so a snapshot assembled here provably excludes
-  /// content the account has
-  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §2,
-  /// `doc/adr/0030-versions-arriving-under-a-live-editor.md`). Cleared when
-  /// that hold clears.
-  frozenByInboundHold,
+  /// The record has a version this device could not apply, so a snapshot
+  /// assembled here provably excludes content the account has
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §2). Cleared
+  /// when the quarantine releases that version — by a repair, a key that
+  /// arrived, or an upgrade.
+  frozenByQuarantine,
+
+  /// The record's owning domain is holding a version it could read perfectly
+  /// well, so a snapshot assembled here would overwrite the version this
+  /// device deliberately waited on
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  ///
+  /// **Not a fault.** Today this is a note with an open editor and an
+  /// unassembled edit, and what clears it is the user closing the note — no
+  /// repair, no upgrade, nothing to report. A surface that treats it as one
+  /// turns typing into an error state.
+  frozenByOwningDomain,
 
   /// The record's newest version declared a `minWrite` above what this
   /// build's decoders support, so this device may show the record and not
@@ -60,7 +74,8 @@ const String refusedWholeRequest = 'refused-whole-request';
 /// The [hold] is what the sync status turns into a severity and a remedy —
 /// `needsANewerWriter` means update the app, `rejectedPermanently` means
 /// report it, the rest mean try again (`doc/adr/0028-outbox-gate.md` §6,
-/// §7). Naming the record itself, and acting on it, is `F046`'s.
+/// §7) — and what the records screen turns into a sentence and an action
+/// (`RecordAttention`, `record_attention_text.dart`).
 class OutboxHoldDetail {
   const OutboxHoldDetail({
     required this.recordId,
@@ -76,6 +91,21 @@ class OutboxHoldDetail {
   /// The server's code for a refusal, for [OutboxHold.rejectedPermanently].
   /// Null for the holds this device decided on its own.
   final String? errorType;
+
+  /// By value, because these ride on `SyncStatus` and every surface rebuilds
+  /// on a status that differs. Identity would make the five-second
+  /// republish rebuild the tree even when nothing moved.
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OutboxHoldDetail &&
+          other.recordId == recordId &&
+          other.kind == kind &&
+          other.hold == hold &&
+          other.errorType == errorType;
+
+  @override
+  int get hashCode => Object.hash(recordId, kind, hold, errorType);
 
   @override
   String toString() =>

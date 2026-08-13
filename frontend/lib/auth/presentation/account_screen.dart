@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../sync/domain/record_attention.dart';
 import '../../sync/domain/sync_outcome.dart';
 import '../../sync/domain/sync_status.dart';
+import '../../sync/presentation/records_needing_attention_screen.dart';
 import '../../sync/presentation/sync_status_text.dart';
 import '../../sync/sync_module.dart';
 import '../domain/auth_service.dart';
@@ -150,6 +152,7 @@ class _AccountScreenState extends State<AccountScreen> {
             subtitle: Text(session?.serverUrl.toString() ?? 'Not signed in'),
           ),
           _SyncTile(syncing: _syncing, onSyncNow: _syncNow),
+          const _HeldRecordsTile(),
           if (session != null)
             ListTile(
               leading: const Icon(Icons.devices_outlined),
@@ -171,6 +174,43 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The way in to what the gate is holding, when it is holding anything.
+///
+/// Absent otherwise, rather than present and empty: a standing entry to a
+/// screen that says "nothing" is a permanent hint that something might be
+/// wrong. It leads where the Sync tile above it stops — that one says how
+/// much is outstanding, this one which records
+/// (`doc/adr/0028-outbox-gate.md` §7).
+///
+/// A note whose version its own domain is holding does not put it here.
+/// That row is not a fault (`RecordAttention`), and the shell counts it as
+/// an edit waiting to be sent, which the Sync tile already says.
+class _HeldRecordsTile extends StatelessWidget {
+  const _HeldRecordsTile();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<SyncStatus>(
+      valueListenable: context.read<SyncModule>().status,
+      builder: (context, status, _) {
+        final records = recordsNeedingAttention(status);
+        if (records.isEmpty) return const SizedBox.shrink();
+        return ListTile(
+          leading: const Icon(Icons.sync_problem),
+          title: const Text('What is held'),
+          subtitle: Text('${records.length} record(s) held or not applied'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const RecordsNeedingAttentionScreen(),
+            ),
+          ),
+        );
+      },
     );
   }
 }

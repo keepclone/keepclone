@@ -217,7 +217,12 @@ abstract class RecordHandler<P> {
   /// must not push one assembled without it: that would overwrite content
   /// this device knows about and chose to wait on
   /// ([ADR-0024](../../../doc/adr/0024-unapplicable-records-are-quarantined.md)
-  /// §2, and `frozen-by-inbound-hold` in ADR-0028).
+  /// §2, and `frozen-by-owning-domain` in ADR-0028).
+  ///
+  /// The reason the gate records for a yes is that one, never
+  /// `frozen-by-quarantine`: a domain holding a version it *could* read is
+  /// not a fault, and the record's editor is the one surface that reports
+  /// it.
   Future<bool> isFrozen(String recordId) async => false;
 
   /// What this kind does with a queued version whose parent is no longer the

@@ -609,15 +609,20 @@ settles every note it owes in one pass.
 
 **Every one of those checks is the same seam now**: `SyncEngine._gate`, run
 between the pull and the push, which reads the whole outbox and answers per
-record with one of four reasons or with nothing
+record with one of five reasons or with nothing
 ([ADR-0028](../../doc/adr/0028-outbox-gate.md)) —
 
-- `frozen-by-inbound-hold`, from the quarantine ledger or from a domain
-  holding a version under a live editor. A queued snapshot was assembled
-  from domain tables that provably exclude the held version, so pushing it
-  overwrites content this device knows about and chose to wait on
+- `frozen-by-quarantine`, from the quarantine ledger: the record has a
+  version this device could not read. A queued snapshot was assembled from
+  domain tables that provably exclude it, so pushing it overwrites content
+  this device knows about
   ([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)
   §2).
+- `frozen-by-owning-domain`, from the domain that owns the kind
+  (`RecordGateway.isFrozen` → `RecordHandler.isFrozen`, a virtual
+  defaulting to false): it is holding a version it read perfectly well.
+  Today that is a note with a live editor and an unassembled edit
+  ([ADR-0030](../../doc/adr/0030-versions-arriving-under-a-live-editor.md)).
 - `needs-a-newer-writer`, from `applied_record_formats`: the record's newest
   version asked for a writer this build is not
   ([ADR-0026](../../doc/adr/0026-payload-format-versioning.md)).
@@ -629,8 +634,8 @@ record with one of four reasons or with nothing
   named, or — from a server that refuses the whole request rather than
   answering per record — the batch that provoked it.
 
-The first three are recomputed on every pass, so nothing has to remember
-that a hold cleared. The fourth is not, and its two ways out are the
+The first four are recomputed on every pass, so nothing has to remember
+that a hold cleared. The fifth is not, and its two ways out are the
 supersede rule (a newer version of the record is delivered, which makes the
 held row redundant, since a snapshot is the whole record) and
 `SyncModule.retryHeldRecord`, which drops the record's held rows and marks
@@ -638,6 +643,23 @@ it dirty so the next flush assembles it again from the domain tables.
 `SyncModule.heldOutboxDepth` and `heldOutboxRows` are the read paths the
 sync status is built on ("What sync says about itself", below); like the
 quarantine's, the detail type has no field that could carry a payload.
+
+**The first two freeze the record the same way and are not the same fact**,
+which is why one word became two. The gate asks the quarantine first and
+the domain only if it has not answered, so a record that is both broken and
+open in an editor records the quarantine — the remedy outranks the
+reassurance. And `frozen-by-owning-domain` is the one hold nothing has gone
+wrong about: it is filtered out of everything the shell derives (see
+"What sync says about itself"), leaving the row where it belongs, inside
+the pending count, as an edit that is waiting.
+
+**The domain hold stays where it is.** The table
+(`notes/data/held_note_versions_table.dart`), the write
+(`NoteService.holdIfEditing`) and the release (`NoteService.endSession`)
+are the notes slice's; sync stores none of it and asks a yes/no question
+through [ADR-0023](../../doc/adr/0023-records-route-to-their-domain.md)'s
+routing seam, at gate time rather than by subscription, because the gate is
+about to send bytes and needs an answer true at that instant.
 
 **The pull position is auth's to drop, not sync's.** `AuthService.enrol` is
 the only place that can tell a device rejoining an account it was signed out
@@ -986,6 +1008,40 @@ unreachable or failed — and returns the state, the severity and the remedy.
 It can therefore be tested exhaustively without a clock, a database or a
 stream, and the tracker is left with subscribing, persisting and re-reading.
 
+**The rows ride on the value, not beside it.** `SyncStatus` carries the
+`OutboxHoldDetail`s and `QuarantineDetail`s themselves, not their lengths,
+so the screen that names a record and the icon that counts them are one
+fact rendered twice. A screen that loaded its own list would be the `F001`
+defect again, one layer up. That makes **value equality load-bearing**: the
+tracker republishes on every attempt whether anything moved or not, so
+`SyncStatus`, `OutboxHoldDetail` and `QuarantineDetail` all compare by
+value — with `listEquals` from Flutter's foundation rather than
+`package:collection`, which is a transitive dependency only and would trip
+`depend_on_referenced_packages`. Get that wrong and the five-second tick
+rebuilds the notes grid.
+
+**`SyncStatus.needingAttention` is the filter everything derives from.**
+It is `held` minus the rows held under `frozen-by-owning-domain`, because
+that one is not a fault: it is a version waiting on the note's own editor
+([ADR-0030](../../doc/adr/0030-versions-arriving-under-a-live-editor.md)),
+and it clears when the user closes the note. State, severity and remedy all
+read the filter, so such a row makes nothing amber — while
+`pendingChangeCount` still counts it, so the shell says an edit is waiting
+rather than looking synced. Before the reason was split, a version arriving
+under an open editor turned the app bar amber.
+
+**`RecordAttention` is the same facts keyed by record instead of by
+direction** (`sync/domain/record_attention.dart`). A record can be held
+outbound *and* quarantined inbound, and what the user is told depends on
+both: `isFrozen` (this device may not write it — a quarantined version, or
+the ladder's read-only rung), `hasWaitingEdit`, `isHeldByItsDomain`,
+`canRetry` and `isSuperseded`. `canRetry` is the one worth reading twice:
+retrying a record whose inbound side is held only re-queues a row the next
+gate pass holds again, so the button is a lie there. `recordsNeedingAttention`
+groups the filtered list; `attentionFor` groups the whole of it, because a
+note's editor is the one surface that reports the note's own domain holding
+a version.
+
 **Three states, because the icon aggregates over everything.** `synced`,
 `waiting`, `attention`. "Syncing now" is not among them: it would be an
 answer to a question only the account screen's button asks, and that button
@@ -1030,9 +1086,51 @@ label.
 app, or report — derived from the typed hold and quarantine reasons, worst
 first. `undecryptableEnvelope` sits under "sync now" deliberately: a key
 that has not arrived yet does arrive, and the retry is what applies the
-record then. What is *not* here is which record and what to do about it:
-that is the detail view, its retry / discard / report actions and the
-sanitized detail, which is `F046`.
+record then.
+
+**Which record, and what to do about it, is three surfaces reading the same
+value.**
+
+- **`RecordsNeedingAttentionScreen`** (`sync/presentation/`) lists every
+  held row and every quarantined version with its kind, the head of its
+  record id, the reason in the user's terms and — where the server named
+  one — its code. It offers `Retry` where `canRetry` says one can work
+  (`SyncModule.retryHeldRecord`, then a refresh), and `Copy detail`
+  always. Reached from a tile on the account screen, which is absent while
+  nothing is held.
+- **`SystemicHoldBanner`** is the escalation ADR-0026's "Escalation, not
+  lockdown" asks for: a held note is a marker on one note, a held settings
+  record is systemic and raises an app-level banner. It sits between
+  `UpdateRequiredBanner` and `RecoveryKitBanner` in the notes list, and
+  stays down while the first of those is up — a client below the API floor
+  is systemic by definition, and two banners for one fact is one too many.
+- **The note itself.** `NoteCard` takes an `attentionMessage` — a plain
+  sentence, resolved by the list from `attentionMessagesFor`, so notes'
+  presentation never imports sync's domain types — and marks the card with
+  the reason on the marker rather than only in its colour. The editor
+  resolves `attentionFor` once and, for a record this device may not write,
+  refuses the edit everywhere at once: title, body, labels, pin and
+  archive. They all assemble the same snapshot, so a pin that quietly
+  queued a row the gate would hold makes "read-only" a lie. Above the title
+  it says why, and that what is on screen is this device's own last
+  version.
+
+**There is no discard action, and that is a decision.** ADR-0028 §5's
+"discard when superseded" is the engine's: the gate lets a newer row past a
+permanently rejected one, and delivery drops the rows it supersedes
+(`SyncRepository.discardSuperseded`). Retry is the safe superset — it drops
+every held row for the record and re-assembles from the domain tables — so
+a discard the user could press could only cancel an undelivered edit while
+the shell went quiet over a stale copy on the server, which is the loss
+ADR-0024's "What the user sees" exists to prevent. Where a newer row is
+waiting behind a held one, the list says so in words instead.
+
+**Nothing on that screen is note content.** It names records, and both
+reportable types are constructed so that they have no field which could
+carry a payload — which is what makes `Copy detail` safe to hand a user for
+a bug report ([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)
+§9). "Which note is this?" is answered by the marker on the note's own
+card, not by putting a title on the list.
 
 **The tracker owns no timer.** The scheduler ticks while a session is
 active and publishes an outcome each time, so staleness is re-evaluated at

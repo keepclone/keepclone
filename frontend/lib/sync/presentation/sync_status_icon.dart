@@ -14,7 +14,8 @@ import 'sync_status_text.dart';
 /// them coloured by what the worst outstanding hold costs the account
 /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §6,
 /// `doc/adr/0028-outbox-gate.md` §6). Which record and what to do about it
-/// is `F046`'s.
+/// is `RecordsNeedingAttentionScreen`'s, reached from the account screen
+/// this icon opens.
 ///
 /// **Colour is not the only carrier.** Amber is this app's seed colour, so
 /// the warning token is explicit ([StatusColors]) — and the same sentence

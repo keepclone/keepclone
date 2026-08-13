@@ -150,9 +150,11 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   deliberate trigger.
 
   Decision 2's freeze of queued outbox rows now has its mechanism: the
-  outbox gate ([ADR-0028](0028-outbox-gate.md)) holds them under the typed
-  reason `frozen-by-inbound-hold`, alongside the two outbound-only reasons
-  that gate adds. And a record from a newer payload generation is held by
+  outbox gate ([ADR-0028](0028-outbox-gate.md)) holds them under a typed
+  reason of their own — `frozen-by-quarantine`, named `frozen-by-inbound-hold`
+  until the 2026-08-13 revision below split it — alongside the two
+  outbound-only reasons that gate adds. And a record from a newer payload
+  generation is held by
   the compatibility ladder ([ADR-0026](0026-payload-format-versioning.md))
   rather than by a decode failure, which lets the surface distinguish
   "update this device" from "report a bug" — the severity split this
@@ -171,7 +173,10 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   - **§2's outbox freeze is common to both**, and for the same reason: a
     queued row assembled without a version this device has provably excludes
     it, so pushing it overwrites content the device knows about. Which of
-    the two withheld it makes no difference on the way out.
+    the two withheld it makes no difference to *whether* the row goes out —
+    and every difference to what is said about it, which is why the reason
+    recorded on the row is not shared either (the 2026-08-13 revision
+    below).
   - What releases them differs completely — a repair here, an editor closing
     there.
   - This one keeps the whole chain (§4). That one keeps one row per record,
@@ -220,6 +225,32 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   raises propagates and aborts the flush. That is §5's split made
   mechanical: the read seam is the only place a payload is parsed, so the
   catch never had to widen.
+
+- **2026-08-13** — "What the user sees" is built, and the freeze's reason
+  is no longer shared (task `F046`).
+
+  The section above this decision's costs asked for four things. All four
+  exist now: a record needing attention is listed with its kind, its reason
+  in the user's terms and the server's code where there was one; a retry is
+  offered where one can work, with the sanitized §9 detail beside it,
+  copyable; a frozen note opens **read-only** and says the user is seeing
+  this device's own last version; and an edit queued for it is described as
+  waiting rather than dropped. The screen names records and never note
+  content — neither reportable type has a field that could carry a payload,
+  which is §9 held by construction rather than by care.
+
+  The 2026-08-12 revision's warning that sharing a reason code would be a
+  bug is now met literally. `frozen-by-inbound-hold` has split into
+  `frozen-by-quarantine` — this decision's — and `frozen-by-owning-domain`,
+  [ADR-0030](0030-versions-arriving-under-a-live-editor.md)'s
+  ([ADR-0028](0028-outbox-gate.md), 2026-08-13). The freeze stays common,
+  as that revision decided; what stops being common is the word written on
+  the row, because only one of the two is a fault. A record held under this
+  decision needs a remedy said about it; one held under ADR-0030 needs
+  nothing but the user closing the note.
+
+  Where both are true the gate records this one. A record that is broken
+  *and* open in an editor needs the remedy, not the reassurance.
 
   **§9 is deeper than it looked.** It names `FormatException.source`; the
   same trap is one layer further in, because this app's own

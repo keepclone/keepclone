@@ -4,6 +4,7 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../../domain/document_text_preview.dart';
 import '../../../domain/label_index.dart';
 import '../../../domain/note.dart';
@@ -21,9 +22,18 @@ class NoteCard extends StatelessWidget {
     required this.onTap,
     required this.onTogglePinned,
     required this.onToggleArchived,
+    this.attentionMessage,
   });
 
   final Note note;
+
+  /// What is outstanding about this note's record, or null when nothing is.
+  ///
+  /// A plain sentence rather than sync's own value: whether a record is
+  /// held is sync's to decide, and a card is not the place notes'
+  /// presentation starts importing that. Whoever builds the card resolves
+  /// it (`sync/presentation/record_attention_text.dart`).
+  final String? attentionMessage;
 
   /// Resolves the note's raw label ids to names, already in display order. A
   /// card shows nothing for an id that no longer names anything, which is how
@@ -39,6 +49,7 @@ class NoteCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final notes = context.read<NoteService>();
     final labels = labelIndex.activeOf(note.labelIds);
+    final message = attentionMessage;
     return Card(
       child: InkWell(
         onTap: onTap,
@@ -49,6 +60,10 @@ class NoteCard extends StatelessWidget {
             children: [
               Row(
                 children: [
+                  if (message != null) ...[
+                    _AttentionMarker(message: message),
+                    const SizedBox(width: 4),
+                  ],
                   Expanded(
                     child: Text(
                       note.title.isEmpty ? 'Untitled note' : note.title,
@@ -114,6 +129,36 @@ class NoteCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Says this note's record has something outstanding, and what.
+///
+/// **The reason is on the marker, not only in the colour.** A state only a
+/// sighted user can read is not a state the app has reported, which is why
+/// the same sentence is the tooltip and the semantics label
+/// (`doc/adr/0024-unapplicable-records-are-quarantined.md`, "What the user
+/// sees").
+class _AttentionMarker extends StatelessWidget {
+  const _AttentionMarker({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: message,
+      child: Icon(
+        Icons.sync_problem,
+        size: 18,
+        // The warning token rather than `error`: a held note costs the
+        // account one note, which is what its domain declares
+        // (`SyncSeverity.local`). Amber is this app's seed colour, so the
+        // token is explicit.
+        color: StatusColors.of(context).warning,
+        semanticLabel: message,
       ),
     );
   }

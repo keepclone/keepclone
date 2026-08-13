@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,7 +11,10 @@ import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
+import 'package:keepclone/sync/domain/unreadable_record.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:provider/provider.dart';
 
@@ -75,6 +79,178 @@ class _EditorLauncher extends StatelessWidget {
 }
 
 void main() {
+  /// Quarantines a version of the note's own record, which is what makes a
+  /// note one this device may not write
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §2).
+  Future<void> quarantineTheNote(TestHarness harness, String noteId) =>
+      harness.quarantine.hold(
+        seq: 4,
+        recordId: noteId,
+        kind: RecordKind.note,
+        clientChangeId: 'change-1',
+        envelope: '{}',
+        errorType: undecryptableEnvelope,
+        failedInAppVersion: '1.0.0',
+      );
+
+  /// Holds the note's queued row under [hold], the way the gate would.
+  Future<void> holdTheNotesRow(
+    TestHarness harness,
+    String noteId,
+    OutboxHold hold,
+  ) async {
+    await harness.snapshotQueue.flushAll();
+    final rows = await harness.syncRepository.outboxRows();
+    final mine = rows.where((row) => row.recordId == noteId);
+    await harness.syncRepository.holdRows(mine.map((row) => row.localId), hold);
+  }
+
+  Future<void> openEditor(
+    WidgetTester tester,
+    TestHarness harness,
+    String noteId,
+  ) async {
+    await harness.syncModule.refreshStatus();
+    await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: noteId)));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a note with a version this device could not read is read-only', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+    await quarantineTheNote(harness, note.id);
+
+    await openEditor(tester, harness, note.id);
+
+    final title = tester.widget<TextField>(find.byType(TextField).first);
+    final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+    check(title.readOnly).isTrue();
+    check(editor.editable).isFalse();
+    // The title's is the only field left: the one to add a label is gone
+    // rather than present and refusing.
+    check(find.byType(TextField).evaluate()).length.equals(1);
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('and says why, and whose version is on screen', (tester) async {
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+    await quarantineTheNote(harness, note.id);
+
+    await openEditor(tester, harness, note.id);
+
+    check(find.textContaining('does not have the key').evaluate()).isNotEmpty();
+    check(
+      find
+          .text(
+            "You are seeing this device's own last version of this "
+            'note.',
+          )
+          .evaluate(),
+    ).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('pin and archive refuse the edit on a read-only note', (
+    tester,
+  ) async {
+    // Every one of them assembles the same snapshot, so a pin that quietly
+    // queued a row the gate holds would make "read-only" a lie.
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+    await quarantineTheNote(harness, note.id);
+
+    await openEditor(tester, harness, note.id);
+    await tester.tap(find.byIcon(Icons.push_pin_outlined));
+    await tester.tap(find.byIcon(Icons.archive_outlined));
+    await tester.pumpAndSettle();
+
+    final unchanged = await harness.noteService.getNote(note.id);
+    check(unchanged).isNotNull()
+      ..has((n) => n.pinned, 'pinned').isFalse()
+      ..has((n) => n.archived, 'archived').isFalse();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('a note this build may not write is read-only as well', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+    await holdTheNotesRow(harness, note.id, OutboxHold.needsANewerWriter);
+
+    await openEditor(tester, harness, note.id);
+
+    final title = tester.widget<TextField>(find.byType(TextField).first);
+    check(title.readOnly).isTrue();
+    check(
+      find.textContaining('written by a newer version of the app').evaluate(),
+    ).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('a note whose own editor holds a version stays writable', (
+    tester,
+  ) async {
+    // That hold is this screen's own and clears when it closes, so making
+    // the note read-only would lock the user out of what they are typing
+    // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+    await holdTheNotesRow(harness, note.id, OutboxHold.frozenByOwningDomain);
+
+    await openEditor(tester, harness, note.id);
+
+    final title = tester.widget<TextField>(find.byType(TextField).first);
+    check(title.readOnly).isFalse();
+    check(
+      find
+          .text('This change goes out when you finish editing this note.')
+          .evaluate(),
+    ).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('an undelivered edit is reported on a frozen note too', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+    await holdTheNotesRow(harness, note.id, OutboxHold.frozenByQuarantine);
+    await quarantineTheNote(harness, note.id);
+
+    await openEditor(tester, harness, note.id);
+
+    check(
+      find.text('Your last change to it is waiting to be sent.').evaluate(),
+    ).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('a note with nothing outstanding says nothing at all', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+
+    await openEditor(tester, harness, note.id);
+
+    check(
+      find.textContaining('last version of this note').evaluate(),
+    ).isEmpty();
+    check(find.byType(TextField).evaluate()).length.equals(2);
+
+    await tearDownHarness(tester, harness);
+  });
+
   testWidgets('typing a title persists it through the service', (tester) async {
     final harness = TestHarness();
     final note = await harness.noteService.createNote();

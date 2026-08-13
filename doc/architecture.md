@@ -258,15 +258,16 @@ queued rows or holds them with a typed reason: `conflict` (its parent is no
 longer the record's head,
 [ADR-0027](adr/0027-fork-detection-and-resolution.md)),
 `rejected-permanently` (the server said never — one poison row must not
-wedge the rest), `frozen-by-inbound-hold` — which has two sources: a
-quarantined record
-([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)) and a version
-waiting on a live editor
-([ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)) — or
+wedge the rest), `frozen-by-quarantine` (the record has a version this
+device could not read,
+[ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)),
+`frozen-by-owning-domain` (its domain is holding a version it read
+perfectly well — a note with a live editor and an unassembled edit,
+[ADR-0030](adr/0030-versions-arriving-under-a-live-editor.md)), or
 `needs-a-newer-writer`, the read-only rung of the format ladder
 ([ADR-0026](adr/0026-payload-format-versioning.md)).
 
-**Three of the four are recomputed on every pass** from the facts that
+**Four of the five are recomputed on every pass** from the facts that
 cause them, so a keyring that arrived or an app that was upgraded releases
 the rows without anything having to remember it.
 `rejected-permanently` is the exception: nothing this device can observe
@@ -274,7 +275,25 @@ changes the server's answer, so the row waits until a newer version of the
 same record is delivered — which supersedes it, since a snapshot is the
 whole record — or until a retry re-assembles that record from the domain
 tables. Held depth and reasons are readable state, because a gate nobody
-can see is a silent drop with extra steps.
+can see is a silent drop with extra steps — read as an aggregate by the app
+bar's icon, and per record by the screen behind it, which names each held
+row and each quarantined version, offers the retry where one can work, and
+carries a copyable detail with no payload in it
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md) §9). What it
+never offers is a discard: the engine already drops a held row the moment a
+newer version of the same record is delivered, and the retry is the safe
+superset of doing it by hand — it drops every held row for the record and
+re-assembles it from the domain tables, where a manual discard could only
+cancel an undelivered edit while the icon went green over a stale server
+copy.
+
+**The last two freeze the record identically and mean opposite things**,
+which is why they are two words. Everything else the gate withholds a row
+for is something gone wrong; a record its owning domain is holding is the
+user typing. So that row alone is not an attention state — it is an edit
+waiting, counted as one, and reported in the editor of the note it belongs
+to and nowhere else. Where a record is both, the quarantine is what the row
+records: the remedy outranks the reassurance.
 
 **Every payload names the version its edit started from**, as
 `parent_change_id` in the envelope beside the kind, and every device
@@ -497,25 +516,10 @@ it closes quietly.
 
 ## What is not built yet
 
-- **A per-record view of what the gate is holding.** The aggregate is built:
-  an icon in the app bar says whether anything is outstanding and how loudly
-  ([ADR-0028](adr/0028-outbox-gate.md) §6, §7), coloured by the severity the
-  owning domain declares, with one sentence naming one remedy — sync now,
-  update the app, or report. What is not built is *which* record, and the
-  retry / discard / report actions with the sanitized detail beside them.
-  That is `F046`.
 - **Reviewing a conflict copy.** The copy is created, titled and synced, and
   the user is told it exists. Comparing the two sides, merging by hand, or
   collapsing back to one note is F013 — as is recovering the overwritten
   side of an *inbound* fork, which is reported today and nothing more.
-- **The surface that says *which* record needs a newer app.** The API
-  version handshake ([ADR-0029](adr/0029-api-version-negotiation.md)) is
-  built and says it for the *client* as a whole — a standing banner, and the
-  login screen's explanation before enrolment — and the sync status now says
-  it for the account as a whole, since a record held by the reader ladder in
-  [ADR-0026](adr/0026-payload-format-versioning.md) resolves to "update the
-  app" as the one remedy. Naming the individual record belongs with the
-  detail view (F046).
 - **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
   client must do when it re-logs-in holding stale edits; that half is not
   built.

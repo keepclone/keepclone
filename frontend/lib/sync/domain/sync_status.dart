@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'outbox_hold.dart';
 import 'quarantined_record.dart';
 import 'record_kind.dart';
@@ -28,7 +30,8 @@ enum SyncState {
 /// The one thing to do about a status, when there is one.
 ///
 /// Exactly one, because the surface that names it has a sentence and not a
-/// screen. Which record needs what is `F046`'s.
+/// screen. Which record needs what is `RecordAttention`'s, and the screen
+/// that renders it.
 enum SyncRemedy {
   /// Nothing to do.
   none,
@@ -66,8 +69,8 @@ class SyncStatus {
     required this.remedy,
     required this.lastSuccessfulSync,
     required this.pendingChanges,
-    required this.heldRows,
-    required this.quarantinedVersions,
+    required this.held,
+    required this.quarantined,
     required this.updateRequired,
     required this.isStale,
     required this.lastAttemptFailed,
@@ -99,9 +102,13 @@ class SyncStatus {
   }) {
     final since = lastSuccessfulSync ?? watchingSince;
     final stale = now.difference(since) > staleAfter;
+    // Every aggregate reads the filtered list, never `held`: a row its own
+    // domain is holding is not a fault and must not colour, escalate or
+    // name a remedy.
+    final needingAttention = _needingAttention(held);
     final state = _stateOf(
       updateRequired: updateRequired,
-      held: held,
+      held: needingAttention,
       quarantined: quarantined,
       lastAttemptFailed: lastAttemptFailed,
       lastAttemptUnreachable: lastAttemptUnreachable,
@@ -112,7 +119,7 @@ class SyncStatus {
       state: state,
       severity: _severityOf(
         updateRequired: updateRequired,
-        held: held,
+        held: needingAttention,
         quarantined: quarantined,
         severityOf: severityOf,
       ),
@@ -120,13 +127,13 @@ class SyncStatus {
           ? SyncRemedy.none
           : _remedyOf(
               updateRequired: updateRequired,
-              held: held,
+              held: needingAttention,
               quarantined: quarantined,
             ),
       lastSuccessfulSync: lastSuccessfulSync,
       pendingChanges: pendingChanges,
-      heldRows: held.length,
-      quarantinedVersions: quarantined.length,
+      held: held,
+      quarantined: quarantined,
       updateRequired: updateRequired,
       isStale: stale,
       lastAttemptFailed: lastAttemptFailed,
@@ -145,8 +152,8 @@ class SyncStatus {
     remedy: SyncRemedy.none,
     lastSuccessfulSync: null,
     pendingChanges: 0,
-    heldRows: 0,
-    quarantinedVersions: 0,
+    held: [],
+    quarantined: [],
     updateRequired: false,
     isStale: false,
     lastAttemptFailed: false,
@@ -169,8 +176,17 @@ class SyncStatus {
   /// row is undelivered precisely because it was not delivered.
   final int pendingChanges;
 
-  final int heldRows;
-  final int quarantinedVersions;
+  /// Every row the gate is holding back, in outbox order — the faults and
+  /// the one hold that is not one.
+  ///
+  /// Carried rather than counted, because the screen that names a record and
+  /// the icon that counts them must be the same fact: a list loaded beside
+  /// the status is how the two came to disagree before `F001`.
+  final List<OutboxHoldDetail> held;
+
+  /// Every version this device pulled and could not apply, in `seq` order.
+  final List<QuarantineDetail> quarantined;
+
   final bool updateRequired;
 
   /// Nothing has synced for longer than the staleness window — measured from
@@ -191,6 +207,26 @@ class SyncStatus {
 
   /// Whether anything is outstanding in either direction.
   bool get isSettled => state == SyncState.synced;
+
+  /// The held rows that are somebody's problem.
+  ///
+  /// A row its owning domain is holding is not one: it clears when that
+  /// domain releases it, which is the user closing the note they are typing
+  /// in (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). It is
+  /// still an undelivered change, so it stays inside [pendingChanges] and
+  /// the shell says an edit is waiting rather than looking synced.
+  List<OutboxHoldDetail> get needingAttention => _needingAttention(held);
+
+  /// How many rows are held for a reason worth reporting.
+  int get heldRows => needingAttention.length;
+
+  int get quarantinedVersions => quarantined.length;
+
+  static List<OutboxHoldDetail> _needingAttention(
+    List<OutboxHoldDetail> held,
+  ) => held
+      .where((row) => row.hold != OutboxHold.frozenByOwningDomain)
+      .toList(growable: false);
 
   static SyncState _stateOf({
     required bool updateRequired,
@@ -267,6 +303,14 @@ class SyncStatus {
     return SyncRemedy.syncNow;
   }
 
+  /// By value, down to the rows.
+  ///
+  /// The tracker republishes every five seconds whether anything moved or
+  /// not, and every surface rebuilds on a status that differs — so equality
+  /// is what keeps the tick from rebuilding the tree. The lists are compared
+  /// with `listEquals` from Flutter's own foundation rather than
+  /// `package:collection`, which is a transitive dependency only and would
+  /// trip `depend_on_referenced_packages`.
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -276,8 +320,8 @@ class SyncStatus {
           other.remedy == remedy &&
           other.lastSuccessfulSync == lastSuccessfulSync &&
           other.pendingChanges == pendingChanges &&
-          other.heldRows == heldRows &&
-          other.quarantinedVersions == quarantinedVersions &&
+          listEquals(other.held, held) &&
+          listEquals(other.quarantined, quarantined) &&
           other.updateRequired == updateRequired &&
           other.isStale == isStale &&
           other.lastAttemptFailed == lastAttemptFailed &&
@@ -290,8 +334,8 @@ class SyncStatus {
     remedy,
     lastSuccessfulSync,
     pendingChanges,
-    heldRows,
-    quarantinedVersions,
+    Object.hashAll(held),
+    Object.hashAll(quarantined),
     updateRequired,
     isStale,
     lastAttemptFailed,

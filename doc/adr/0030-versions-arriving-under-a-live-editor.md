@@ -212,6 +212,32 @@ the user happens to press another key.
 
 ## Revisions
 
+- **2026-08-13** — This hold has a reason of its own, and it is the one
+  that is not a fault (task `F046`).
+
+  [ADR-0028](0028-outbox-gate.md)'s `frozen-by-inbound-hold` covered two
+  opposite facts: a version that **could not** be read
+  ([ADR-0024](0024-unapplicable-records-are-quarantined.md)) and one this
+  decision's rule deliberately holds back, having read it perfectly well.
+  It is now `frozen-by-quarantine` and **`frozen-by-owning-domain`**, and
+  the second is this one's.
+
+  Nothing here changes: not the hold, not where it lives — the notes slice
+  owns the table, the write and the release — and not the question sync
+  asks, which is still a yes/no through
+  [ADR-0023](0023-records-route-to-their-domain.md)'s routing seam, asked
+  at gate time because the gate is about to send bytes. What changes is the
+  word the gate writes down, and what the shell does with it.
+
+  That word is load-bearing for "What the user sees" above. Under the
+  shared reason, a version arriving beneath an open editor made the app bar
+  amber and would have listed the note among things needing attention —
+  which is a fault reported about a user who is typing. The row now reads
+  as `waiting`: it is an undelivered edit, counted as one, and the editor
+  is the one surface that mentions it, saying the edit goes out when the
+  note is closed. No marker on the card, no read-only editor, nothing on
+  the records screen.
+
 - **2026-08-12** — Built (task `U001`), and the hold turned out to freeze
   the outbox after all.
 
@@ -225,11 +251,12 @@ the user happens to press another key.
   later.
 
   So a note with a version held is **frozen in both directions**, which is
-  [ADR-0024](0024-unapplicable-records-are-quarantined.md) §2's rule and
-  [ADR-0028](0028-outbox-gate.md)'s `frozen-by-inbound-hold` reason,
-  reached one task earlier than the seam that will name it. The rows are not
-  discarded meanwhile: when the session ends they leave with the conflict
-  copy, exactly as decision 4 says.
+  [ADR-0024](0024-unapplicable-records-are-quarantined.md) §2's rule and, at
+  the time, [ADR-0028](0028-outbox-gate.md)'s single inbound-hold reason,
+  reached one task earlier than the seam that would name it — since split,
+  and this hold's half is `frozen-by-owning-domain` (see the 2026-08-13
+  revision below). The rows are not discarded meanwhile: when the session
+  ends they leave with the conflict copy, exactly as decision 4 says.
 
   The cost above is corrected rather than merely annotated, because a reader
   deciding what an inbound hold implies must not find the wrong answer

@@ -119,7 +119,8 @@ escalates to an app-level banner.
   expensive direction, which is why the fields ship in the first release.
 - **Preserved-but-invisible data needs honest UX.** "This note has data
   from a newer app version; it is preserved and needs an update to be
-  shown" is new interface work, folded into the sync-status surface (F001).
+  shown" is new interface work, folded into the sync-status surface (F001)
+  and said per record by the screen behind it (F046).
 - **Every generation bump is forever.** Decoders accumulate and are never
   deleted, because history retention keeps every generation reachable.
 
@@ -132,6 +133,18 @@ misreads across versions — name what replaces it first.
 
 ## Revisions
 
+- **2026-08-13** — The sentence §2's cost section owes is on screen (task
+  `F046`).
+
+  "This note has data from a newer app version; it is preserved and needs
+  an update to be shown" is rendered per record, verbatim, for a version
+  held with `newer-payload-generation` — beside the distinct sentence a
+  record on the read-only rung gets, which names updating the app as the
+  remedy for *editing* it rather than for seeing it. The client-wide form
+  stays the API-floor banner's ([ADR-0029](0029-api-version-negotiation.md));
+  this is the per-record form the cost section asked for, and it is the
+  screen that names the record rather than the account.
+
 - **2026-08-12** — The read-only rung's outbox freeze has a name of its
   own.
 
@@ -139,11 +152,12 @@ misreads across versions — name what replaces it first.
   that was built as an unnamed filter beside the other two. The outbox gate
   ([ADR-0028](0028-outbox-gate.md), task `F043`) records a typed reason on
   every withheld row, so this one is now `needs-a-newer-writer` — its own
-  reason rather than a fourth cause of `frozen-by-inbound-hold`, because
-  nothing inbound is held here and the release is an app upgrade rather
-  than a hold clearing. Nothing about the ladder changes; what changes is
-  that a surface can now tell "update this device to edit it" from "a
-  version of this is waiting".
+  reason rather than another cause of the inbound freeze (then one reason,
+  since split into `frozen-by-quarantine` and `frozen-by-owning-domain`),
+  because nothing inbound is held here and the release is an app upgrade
+  rather than a hold clearing. Nothing about the ladder changes; what
+  changes is that a surface can now tell "update this device to edit it"
+  from "a version of this is waiting".
 
 - **2026-08-12** — §6's warning channel is withdrawn. It was built with the
   rest of this decision and removed before shipping, because the premise it

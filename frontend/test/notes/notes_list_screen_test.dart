@@ -3,6 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
+import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
+import 'package:keepclone/sync/domain/outbox_hold.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
+import 'package:keepclone/sync/domain/unreadable_record.dart';
 
 import '../support/test_harness.dart';
 
@@ -76,6 +80,86 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.byType(AccountScreen).evaluate()).isNotEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('a note whose record is held is marked, and says why', (
+    tester,
+  ) async {
+    // The screen behind the sync icon names records; this is what answers
+    // "which note is that?" (`doc/adr/0024-unapplicable-records-are-quarantined.md`
+    // §9 keeps titles off that screen).
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+    await harness.quarantine.hold(
+      seq: 4,
+      recordId: note.id,
+      kind: RecordKind.note,
+      clientChangeId: 'change-1',
+      envelope: '{}',
+      errorType: undecryptableEnvelope,
+      failedInAppVersion: '1.0.0',
+    );
+    await harness.syncModule.refreshStatus();
+
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+
+    final marker = find.descendant(
+      of: find.byType(NoteCard),
+      matching: find.byIcon(Icons.sync_problem),
+    );
+    check(marker.evaluate()).isNotEmpty();
+    // The reason is on the marker rather than only in its colour.
+    final icon = tester.widget<Icon>(marker);
+    check(icon.semanticLabel).isNotNull().contains('does not have the key');
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('a note held only by its own editor carries no marker', (
+    tester,
+  ) async {
+    // Nothing has gone wrong with it — the hold is the editor's own — so
+    // marking it would report the user's typing as a fault
+    // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+    final harness = TestHarness();
+    final note = await harness.noteService.createNote();
+    await harness.snapshotQueue.flushAll();
+    final rows = await harness.syncRepository.outboxRows();
+    final mine = rows.where((row) => row.recordId == note.id);
+    await harness.syncRepository.holdRows(
+      mine.map((row) => row.localId),
+      OutboxHold.frozenByOwningDomain,
+    );
+    await harness.syncModule.refreshStatus();
+
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+
+    check(
+      find
+          .descendant(
+            of: find.byType(NoteCard),
+            matching: find.byIcon(Icons.sync_problem),
+          )
+          .evaluate(),
+    ).isEmpty();
+
+    await tearDownHarness(tester, harness);
+  });
+
+  testWidgets('a note with nothing outstanding carries none either', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    await harness.noteService.createNote();
+
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+
+    check(find.byIcon(Icons.sync_problem).evaluate()).isEmpty();
 
     await tearDownHarness(tester, harness);
   });

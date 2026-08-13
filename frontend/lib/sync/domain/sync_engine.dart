@@ -724,6 +724,12 @@ class SyncEngine {
   /// frozen whatever else is true of it, a build too old to write the record
   /// cannot resolve anything about it either, and only then is a fork worth
   /// asking the domain to resolve.
+  ///
+  /// **The quarantine is asked first, and the domain only when it said no.**
+  /// Both freeze the record on the way out and the freeze is the same
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §2), but the
+  /// reason recorded is not: a record that is both broken and open in an
+  /// editor needs the remedy said about it, not the reassurance.
   Future<OutboxHold?> _holdFor(
     String recordId,
     List<QueuedSnapshot> branch, {
@@ -732,9 +738,9 @@ class SyncEngine {
     required Set<String> ownChangeIds,
   }) async {
     final kind = branch.first.kind;
-    if (quarantined.contains(recordId) ||
-        await _gateway.isFrozen(kind, recordId)) {
-      return OutboxHold.frozenByInboundHold;
+    if (quarantined.contains(recordId)) return OutboxHold.frozenByQuarantine;
+    if (await _gateway.isFrozen(kind, recordId)) {
+      return OutboxHold.frozenByOwningDomain;
     }
     if (_needsANewerWriter(branch.first, minWrite[recordId])) {
       return OutboxHold.needsANewerWriter;
