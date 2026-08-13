@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/data/label_repository.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
@@ -20,6 +21,11 @@ const trashedNote = '3d6a4adc-4ac3-4f5d-8b57-ee4d9b1a3c04';
 /// A note id the outbox refuses, because it is shaped unlike every other
 /// record id (`B005`). Nothing normalises what reaches `note_labels`.
 const malformedNote = 'note-1';
+
+/// Two stamps a minute apart, for the tests where which entry is older
+/// decides the outcome.
+final earlier = DateTime.utc(2026, 8, 1, 9);
+final later = earlier.add(const Duration(minutes: 1));
 
 void main() {
   late AppDatabase database;
@@ -59,6 +65,24 @@ void main() {
 
     check(await labels.create('work')).isNull();
     check(await activeNames()).deepEquals(['work']);
+  });
+
+  test('a spelling that only differs by accent is the same label', () async {
+    // Names match by the rule they sort by, so "Strasse" cannot arrive as a
+    // second label filed next to the one already there.
+    final id = (await labels.create('Straße'))!;
+
+    check(await labels.create('Strasse')).isNull();
+    check(await labels.idForName('STRASSE')).equals(id);
+    check(await activeNames()).deepEquals(['Straße']);
+  });
+
+  test('renaming onto another spelling of a name is refused', () async {
+    final work = (await labels.create('work'))!;
+    await labels.create('Zürich');
+
+    check(await labels.rename(id: work, name: 'zurich')).isFalse();
+    check(await activeNames()).deepEquals(['work', 'Zürich']);
   });
 
   test('blank names are not labels', () async {
@@ -201,6 +225,34 @@ void main() {
       index.resolve('theirs'),
     ).isNotNull().has((e) => e.id, 'id').equals(mine);
   });
+
+  test(
+    'two spellings an older build allowed collapse on the next record',
+    () async {
+      // The account this rule changes under: both rows are already on disk,
+      // written when equality was case-only. Any arriving record collapses
+      // them, because the pass reads the whole set rather than the entries
+      // the snapshot brought -- here it brings an unrelated label.
+      await LabelRepository(database).writeAll([
+        ActiveLabel(id: 'first', updatedAt: earlier, name: 'Straße'),
+        ActiveLabel(id: 'second', updatedAt: later, name: 'Strasse'),
+      ]);
+
+      await labels.applyRemote(
+        LabelsSnapshot({
+          'theirs': ActiveLabel(id: 'theirs', updatedAt: later, name: 'home'),
+        }),
+      );
+
+      final index = await labels.index();
+      check(await activeNames()).deepEquals(['home', 'Straße']);
+      // The older entry wins, and the loser is an alias rather than a
+      // deletion, so a note carrying it still resolves.
+      check(
+        index.resolve('second'),
+      ).isNotNull().has((e) => e.id, 'id').equals('first');
+    },
+  );
 
   test('the first label writes settings, then the label set', () async {
     // Settings is minted here rather than at account creation: a record

@@ -146,6 +146,51 @@ void main() {
     ).deepEquals(['admin', 'Books', 'Work']);
   });
 
+  group('findByName', () {
+    test('a name found is a name reused, whatever its case', () {
+      final index = indexOf([
+        ActiveLabel(id: 'w', updatedAt: time, name: 'Work'),
+      ]);
+
+      check(
+        index.findByName('work'),
+      ).isNotNull().has((e) => e.id, 'id').equals('w');
+      check(index.findByName('  Work  ')).isNotNull();
+      check(index.findByName('werk')).isNull();
+    });
+
+    test('an accent does not make a second label', () {
+      // The failure this rule closes: "Strasse" sorts beside "Straße" and
+      // used to count as a different name, so typing it minted a new id.
+      final index = indexOf([
+        ActiveLabel(id: 's', updatedAt: time, name: 'Straße'),
+      ]);
+
+      check(
+        index.findByName('Strasse'),
+      ).isNotNull().has((e) => e.id, 'id').equals('s');
+      check(index.findByName('STRASSE')).isNotNull();
+    });
+
+    test('a trashed name is found, so restoring beats duplicating', () {
+      final index = indexOf([
+        TrashedLabel(id: 'gone', updatedAt: time, name: 'Zürich'),
+      ]);
+
+      check(index.findByName('zurich')).isA<TrashedLabel>();
+    });
+
+    test('an entry with no name answers to nothing, not even to ""', () {
+      final index = indexOf([
+        MergedLabel(id: 'loser', updatedAt: time, into: 'winner'),
+        PurgedLabel(id: 'gone', updatedAt: time),
+      ]);
+
+      check(index.findByName('')).isNull();
+      check(index.findByName('   ')).isNull();
+    });
+  });
+
   test('taking a label off a note finds every id that means it', () {
     final index = indexOf([
       ActiveLabel(id: 'winner', updatedAt: time, name: 'work'),

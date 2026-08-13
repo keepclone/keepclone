@@ -54,4 +54,42 @@ void main() {
     check(compareNames('work', 'work')).equals(0);
     check(compareNames('Work', 'work')).equals(0);
   });
+
+  group('namesMatch', () {
+    test('names that sort as one thing count as one name', () {
+      // The coupling the pair exists for. Before this rule, the two
+      // spellings sorted side by side and still counted as two labels.
+      check(namesMatch('Straße', 'Strasse')).isTrue();
+      check(
+        sorted(['Straße', 'Zoo', 'Strasse']),
+      ).deepEquals(['Strasse', 'Straße', 'Zoo']);
+    });
+
+    test('case and accents fold, as they do in the order', () {
+      check(namesMatch('Work', 'work')).isTrue();
+      check(namesMatch('Ärzte', 'arzte')).isTrue();
+      check(namesMatch('Zürich', 'zurich')).isTrue();
+      check(namesMatch('Łódź', 'Lodz')).isTrue();
+    });
+
+    test('different names do not match', () {
+      check(namesMatch('work', 'werk')).isFalse();
+      check(namesMatch('Straße', 'Strasser')).isFalse();
+      check(namesMatch('work', '')).isFalse();
+    });
+
+    test('comparing equal is not the test for the same name', () {
+      // compareNames breaks a fold tie with the originals so the order is
+      // total, which is exactly why it must not be used as equality: it
+      // separates the pair this rule joins.
+      check(compareNames('Straße', 'Strasse')).not((it) => it.equals(0));
+      check(namesMatch('Straße', 'Strasse')).isTrue();
+    });
+
+    test('whitespace is not trimmed', () {
+      // Trimming here would put equality back out of step with the order,
+      // which sorts " work" nowhere near "work". Callers trim their input.
+      check(namesMatch(' work', 'work')).isFalse();
+    });
+  });
 }

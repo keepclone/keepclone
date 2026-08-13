@@ -128,10 +128,17 @@ class LabelIndex {
   ///
   /// Names are unique among the entries a device shows, which is what lets
   /// typing an existing name reuse its id instead of minting a second one.
+  /// Same name means [namesMatch] -- the rule the lists above are ordered
+  /// by, so a typed name cannot sort as an existing label and still count as
+  /// a new one.
+  ///
+  /// Entries with no name to show, merged and purged ones, answer to
+  /// nothing: not even to the empty string.
   LabelEntry? findByName(String name) {
-    final wanted = name.trim().toLowerCase();
+    final wanted = name.trim();
     for (final entry in _entries.values) {
-      if (entry.displayName?.toLowerCase() == wanted) return entry;
+      final displayName = entry.displayName;
+      if (displayName != null && namesMatch(displayName, wanted)) return entry;
     }
     return null;
   }

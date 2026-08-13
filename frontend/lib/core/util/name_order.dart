@@ -28,6 +28,24 @@ int compareNames(String a, String b) {
   return folded != 0 ? folded : a.toLowerCase().compareTo(b.toLowerCase());
 }
 
+/// Whether two names are the same name, by the rule [compareNames] orders
+/// by.
+///
+/// Ordering and equality have to agree. Sorting through the fold while
+/// matching with `toLowerCase()` leaves "Strasse" and "Straße" filed as one
+/// thing and counted as two: the list shows them side by side, and typing
+/// either mints a second label.
+///
+/// So this asks what the comparison's primary key asks -- do the names fold
+/// alike -- and stops there. `compareNames(a, b) == 0` is **stricter**: it
+/// goes on to break that tie with the originals, so the two spellings sort
+/// adjacent yet compare non-zero. It is not a substitute for this.
+///
+/// Whitespace is not trimmed, because [compareNames] does not trim either
+/// and a rule that disagreed with itself is what this pair exists to avoid.
+/// Trim typed input where it is read, before asking.
+bool namesMatch(String a, String b) => _fold(a) == _fold(b);
+
 /// Lower-cased and stripped of accents.
 ///
 /// `ß` is expanded before the table runs because `removeDiacritics` maps it

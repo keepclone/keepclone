@@ -417,7 +417,25 @@ every accented letter lands after `z` — "Ärzte" past "Zoo", which is wrong in
 German and obvious on screen. Folding gives DIN 5007-1 order (ä as a, ß as
 ss). It is not locale-aware: Swedish sorts ä after z deliberately, and this
 gets that wrong. Proper collation needs ICU, which Dart's `intl` does not
-ship. What a snapshot encodes is sorted by id, so a note whose labels
+ship.
+
+**The same fold decides whether two names are the same name**, through
+`namesMatch` beside the comparator. Ordering and equality that disagree are
+worse than either being wrong: matching on `toLowerCase()` while sorting on
+the fold left "Strasse" and "Straße" side by side in the list and counted as
+two labels, so typing one minted a second id. `namesMatch` is what
+`LabelIndex.findByName` answers with — the lookup that decides whether a
+typed name reuses an existing label — and what `LabelService` groups by when
+it collapses duplicates arriving from another device. It is not
+`compareNames(a, b) == 0`, which breaks a fold tie with the originals so the
+order stays total and therefore separates exactly that pair.
+
+That collapse is also the migration: an account already holding both
+spellings, created when equality was case-only, aliases one into the other
+on the next labels record it applies, because the pass reads the whole label
+set rather than the entries the record brought.
+
+What a snapshot encodes is sorted by id, so a note whose labels
 did not change encodes identically every time and no history diff shows an
 edit nobody made. An id always resolves —
 through an alias for merged labels, to a marker for purged ones — so every

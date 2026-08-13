@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
+import '../../core/util/name_order.dart';
 import '../../sync/domain/record_gateway.dart';
 import '../../sync/domain/record_kind.dart';
 import '../data/label_repository.dart';
@@ -194,23 +195,50 @@ class LabelService {
   ///
   /// The older entry wins, ties broken by id, so every device reaches the
   /// same answer without talking to any other.
+  ///
+  /// Sharing a name means [namesMatch], the rule the picker reuses an id by.
+  /// A pair this device created under an older, case-only rule -- "Straße"
+  /// and "Strasse" -- is therefore collapsed by the next record to arrive,
+  /// whatever that record contains: the pass reads the whole label set, not
+  /// the entries the snapshot brought.
   Future<void> _collapseDuplicateNames() async {
-    final byName = <String, List<ActiveLabel>>{};
-    for (final entry in (await index()).active) {
-      byName.putIfAbsent(entry.name.toLowerCase(), () => []).add(entry);
-    }
-
-    for (final duplicates in byName.values) {
-      if (duplicates.length < 2) continue;
-      duplicates.sort((a, b) {
-        final byTime = a.updatedAt.compareTo(b.updatedAt);
-        return byTime != 0 ? byTime : a.id.compareTo(b.id);
-      });
+    final active = (await index()).active;
+    for (final group in _groupsSharingAName(active)) {
+      final duplicates = group.toList()..sort(_oldestFirst);
       final winner = duplicates.first;
       for (final loser in duplicates.skip(1)) {
         await merge(loserId: loser.id, winnerId: winner.id);
       }
     }
+  }
+
+  /// The groups of two or more labels whose names match, from a list already
+  /// in name order.
+  ///
+  /// One pass, because ordering and equality are one rule: labels that match
+  /// cannot be separated by a label that does not, so a group ends where the
+  /// next name stops matching ([LabelIndex.active] hands out that order).
+  static List<List<ActiveLabel>> _groupsSharingAName(
+    List<ActiveLabel> inNameOrder,
+  ) {
+    final groups = <List<ActiveLabel>>[];
+    for (final label in inNameOrder) {
+      final current = groups.lastOrNull;
+      if (current != null && namesMatch(current.first.name, label.name)) {
+        current.add(label);
+      } else {
+        groups.add([label]);
+      }
+    }
+    return groups.where((group) => group.length > 1).toList();
+  }
+
+  /// Oldest first, ties broken by id: which of two labels sharing a name
+  /// survives the collapse. Total on purpose -- two devices that disagreed
+  /// about a tie would alias into each other and never settle.
+  static int _oldestFirst(ActiveLabel a, ActiveLabel b) {
+    final byTime = a.updatedAt.compareTo(b.updatedAt);
+    return byTime != 0 ? byTime : a.id.compareTo(b.id);
   }
 
   Future<String> _insert(String name) async {
