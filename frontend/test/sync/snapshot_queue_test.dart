@@ -195,6 +195,39 @@ void main() {
     check(await database.select(database.scheduledSnapshots).get()).isEmpty();
   });
 
+  group('the cadence the account sets', () {
+    /// The queue is built in `main.dart`, before any module exists, so the
+    /// cadence is installed afterwards the way the assembler is
+    /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+    test('an installed cadence is what a record waits out', () async {
+      queue.debounceWith(() => const Duration(minutes: 5));
+      await givenNote(noteOne);
+
+      await queue.markDirty(noteOne, RecordKind.note);
+      await Future<void>.delayed(debounce * 3);
+
+      // The constructor's twenty milliseconds have long passed; the installed
+      // window has not.
+      check(await queued()).isEmpty();
+    });
+
+    test('a changed cadence is read at the next record, not held', () async {
+      var cadence = const Duration(minutes: 5);
+      queue.debounceWith(() => cadence);
+      await givenNote(noteOne);
+      await givenNote(noteTwo);
+      await queue.markDirty(noteOne, RecordKind.note);
+
+      cadence = debounce;
+      await queue.markDirty(noteTwo, RecordKind.note);
+      await Future<void>.delayed(debounce * 3);
+
+      // The second record waits out the new window. The first keeps the timer
+      // it was armed with, rather than having its window shortened under it.
+      check((await queued()).map((row) => row.recordId)).deepEquals([noteTwo]);
+    });
+  });
+
   group('surviving a process that ends', () {
     /// The next launch: a fresh queue over the same database, with the
     /// previous one's in-memory buffer gone the way a killed process takes

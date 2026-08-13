@@ -24,13 +24,21 @@ class SettingsRepository {
     final row = await (_db.select(
       _db.settings,
     )..where((t) => t.id.equals(Settings.singletonId))).getSingleOrNull();
-    return row == null
-        ? null
-        : SettingsSnapshot(
-            labelsRecordId: row.labelsRecordId,
-            devicesRecordId: row.devicesRecordId,
-            recoveryKitSaved: row.recoveryKitSaved,
-          );
+    return row == null ? null : _snapshotOf(row);
+  }
+
+  /// The settings row, and every later state of it.
+  ///
+  /// Null until something writes one, and null again if the row is ever
+  /// removed -- what the account has decided, not what a reader has to
+  /// substitute for it. Turning that into values is the service's, which is
+  /// where the defaults live.
+  Stream<SettingsSnapshot?> watchSnapshot() {
+    final query = _db.select(_db.settings)
+      ..where((t) => t.id.equals(Settings.singletonId));
+    return query.watchSingleOrNull().map(
+      (row) => row == null ? null : _snapshotOf(row),
+    );
   }
 
   /// Writes the settings row.
@@ -39,14 +47,17 @@ class SettingsRepository {
   /// happens to the other: forgetting would clear the account's, and a null
   /// pointer is a legitimate value rather than an omission.
   ///
-  /// [recoveryKitSaved] is the exception and means "leave whatever is there"
-  /// when null, because every caller that only moves a pointer would
-  /// otherwise have to carry the flag across, and forgetting once would
-  /// silently un-answer the prompt on every device.
+  /// [recoveryKitSaved], [trashWindowDays] and [snapshotCadenceSeconds] are
+  /// the exceptions and mean "leave whatever is there" when null, because
+  /// every caller that only moves a pointer would otherwise have to carry
+  /// all three across, and forgetting once would silently un-answer the
+  /// recovery-kit prompt or reset a setting on every device.
   Future<void> store({
     required String? labelsRecordId,
     required String? devicesRecordId,
     bool? recoveryKitSaved,
+    int? trashWindowDays,
+    int? snapshotCadenceSeconds,
   }) => _db
       .into(_db.settings)
       .insertOnConflictUpdate(
@@ -54,9 +65,22 @@ class SettingsRepository {
           id: const Value(Settings.singletonId),
           labelsRecordId: Value(labelsRecordId),
           devicesRecordId: Value(devicesRecordId),
-          recoveryKitSaved: recoveryKitSaved == null
-              ? const Value.absent()
-              : Value(recoveryKitSaved),
+          recoveryKitSaved: _orAbsent(recoveryKitSaved),
+          trashWindowDays: _orAbsent(trashWindowDays),
+          snapshotCadenceSeconds: _orAbsent(snapshotCadenceSeconds),
         ),
       );
+
+  SettingsSnapshot _snapshotOf(SettingsRow row) => SettingsSnapshot(
+    labelsRecordId: row.labelsRecordId,
+    devicesRecordId: row.devicesRecordId,
+    recoveryKitSaved: row.recoveryKitSaved,
+    trashWindowDays: row.trashWindowDays,
+    snapshotCadenceSeconds: row.snapshotCadenceSeconds,
+  );
+
+  /// A column the caller did not mention, which an upsert then leaves as it
+  /// found it.
+  Value<T> _orAbsent<T extends Object>(T? value) =>
+      value == null ? const Value.absent() : Value(value);
 }

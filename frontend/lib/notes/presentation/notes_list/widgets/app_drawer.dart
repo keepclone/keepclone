@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../settings/presentation/settings_screen.dart';
 import '../../../domain/label_index.dart';
 import '../../labels/labels_screen.dart';
 import '../notes_list_state.dart';
@@ -94,11 +95,18 @@ class AppDrawer extends StatelessWidget {
               selected: false,
               onTap: null,
             ),
-            const _DrawerTile(
+            _DrawerTile(
               icon: Icons.settings_outlined,
               label: 'Settings',
               selected: false,
-              onTap: null,
+              onTap: () {
+                Navigator.of(context).pop();
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SettingsScreen(),
+                  ),
+                );
+              },
             ),
             const _DrawerTile(
               icon: Icons.help_outline,

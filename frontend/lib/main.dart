@@ -9,6 +9,7 @@ import 'core/crypto/crypto_suite.dart';
 import 'core/database/key_value_table.dart';
 import 'core/logging/app_logger.dart';
 import 'database/app_database.dart';
+import 'settings/data/device_preferences.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/domain/record_ids.dart';
 import 'auth/domain/auth_service.dart';
@@ -39,6 +40,12 @@ Future<void> main() async {
   // a module because it belongs to none of them and outlives all of them.
   final snapshotQueue = SnapshotQueue(database);
 
+  // Read before `runApp` for the reason the session is: a theme resolved
+  // after the first frame would paint the system's answer and then correct
+  // itself, which reads as a flash of the wrong screen.
+  final devicePreferences = DevicePreferences(database);
+  final themeMode = await devicePreferences.themeMode();
+
   // The features are not assembled here: their modules are built by `App`,
   // which is also what disposes them, and the sync stack among them needs a
   // server address and token that only exist once someone has signed in.
@@ -49,6 +56,8 @@ Future<void> main() async {
       snapshotQueue: snapshotQueue,
       authService: authService,
       recordIds: () => _recordIdsOf(authService),
+      devicePreferences: devicePreferences,
+      initialThemeMode: themeMode,
     ),
   );
 }

@@ -192,11 +192,30 @@ clobber each other.
 
 ### Settings
 
-The pointer record: where the label set lives, where device names live, and
-whether the recovery kit has been saved. Each pointer is **absent until the
-thing it points at exists**, and a snapshot that omits one leaves this
-device's own alone rather than clearing it — so a build predating either
-pointer cannot delete the account's.
+The pointer record, and the account's own two settings: where the label set
+lives, where device names live, whether the recovery kit has been saved, how
+long a trashed note is kept (`trash_window_days`, 7 by default) and how long
+a record stays quiet before its snapshot is taken
+(`snapshot_cadence_seconds`, 5 by default). Each pointer is **absent until
+the thing it points at exists**, and each setting is absent until somebody
+changes it; a snapshot that omits a field leaves this device's own alone
+rather than clearing it — so a build predating one cannot delete the
+account's pointers or reset its settings.
+
+**The record is still not written until something changes it.** Reading a
+setting returns the default over a missing row and writes nothing, and
+choosing the value already in force writes nothing either — an account that
+has only ever looked at the settings screen still has no settings record. A
+record every account holds from its first moment would be its lowest
+surviving sequence, and the easiest one on the server to point at
+([`doc/security.md`](security.md)).
+
+**The theme is deliberately not here.** Light, dark or follow-the-system is a
+property of the device, as Keep has it: a phone can be dark while a desktop
+is light, and forcing one device into the other's theme is the wrong
+behaviour. It lives in the client's local key/value storage, appears in no
+payload, and survives signing out — this record is scoped to *the account's*
+settings ([ADR-0018](adr/0018-records-on-the-wire.md)).
 
 **`recovery_kit_saved` only ever goes false → true**, and is the one field in
 any record that does not last-write-wins. It records an *answer* — nothing can
@@ -421,9 +440,8 @@ Two stages, easy to confuse
 **Trashing** is an ordinary snapshot with `trashed_at` inside the payload —
 *when* the note was trashed, not merely that it was. The server learns
 nothing special, every device picks it up through normal sync, and restoring
-during the trash window (7 days, a client-side constant until there is a
-settings screen to change it) clears the stamp and keeps the note's full
-history.
+during the trash window (7 days by default, a setting in the settings record)
+clears the stamp and keeps the note's full history.
 
 The window runs from that stamp, and this is a place to be careful: every
 device runs its own timer, so the clock has to be a property of the note that
@@ -442,7 +460,11 @@ eventually signed out ([ADR-0003](adr/0003-opaque-per-device-tokens.md)):
 otherwise a phone in a drawer pins every tombstone forever.
 
 Correctness never depends on the purge running. Deletion converges through
-the trashed snapshot; the purge is garbage collection.
+the trashed snapshot; the purge is garbage collection. That is also what
+makes the window safe to change: between one device shortening it and another
+pulling the settings record, the two disagree about when a note comes due,
+and nothing rests on their agreeing. Shortening asks first, naming how many
+trashed notes the new window has already expired.
 
 **Resurrection.** A device offline past the trash window with an unpushed
 edit will otherwise bring the note back. On reconnect the client pushes
@@ -463,7 +485,8 @@ steady state is one row. There is no supersession compaction: the server cannot 
 mattered" is a judgement only the user can make
 ([ADR-0016](adr/0016-snapshot-cadence-and-retention.md)).
 
-A snapshot is queued after 5 seconds of quiet, and immediately when a dirty
+A snapshot is queued after 5 seconds of quiet — the account's cadence
+setting, and its default — and immediately when a dirty
 note is closed — the close-triggered version is the one a user would
 recognise as "what I wrote"; the debounced ones are backups and the vehicle
 for near-live sync. A third trigger covers the app leaving the foreground,

@@ -17,6 +17,22 @@ class KeyValueEntries extends Table {
 /// behind.
 const deviceIdKey = 'device_id';
 
+/// Whether this installation forces light or dark, or follows the system.
+///
+/// It survives signing out, like the device id and for the same kind of
+/// reason: it describes the device rather than the account. Keep's theme is
+/// per-device too, and a phone forced into a desktop's theme is the wrong
+/// behaviour -- which is why this is here and not in the settings record
+/// (`frontend/doc/architecture.md`).
+const themeModeKey = 'theme_mode';
+
+/// The keys `AppDatabase.clearAccountData` keeps.
+///
+/// Everything else in every table belongs to the account that is being signed
+/// out. A key added here is a claim that it describes the *installation*, and
+/// that is the only claim that earns an exemption.
+const deviceScopedKeys = {deviceIdKey, themeModeKey};
+
 /// Which account the data in this database belongs to.
 ///
 /// It lives beside the data rather than with the session credential so that

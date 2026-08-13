@@ -63,13 +63,18 @@ class SnapshotQueue {
     Duration debounce = const Duration(seconds: 5),
     Uuid? uuid,
     Logger? logger,
-  }) : _debounce = debounce,
+  }) : _debounce = (() => debounce),
        _uuid = uuid ?? const Uuid(),
        _logger = logger ?? Logger('SnapshotQueue'),
        _ownZone = Zone.current;
 
   final AppDatabase _db;
-  final Duration _debounce;
+
+  /// Asked at every [markDirty] rather than held as a value, because the
+  /// cadence is a setting the account can change while this queue is running
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  Duration Function() _debounce;
+
   final Uuid _uuid;
   final Logger _logger;
 
@@ -94,14 +99,27 @@ class SnapshotQueue {
   /// place instead of at every construction site.
   void assembleWith(RecordAssembler assemble) => _assemble = assemble;
 
+  /// Where this queue reads the cadence, once there is a settings service to
+  /// read it from.
+  ///
+  /// Installed the way [assembleWith] is, and for the same reason: this queue
+  /// is built before any module exists -- it outlives all of them and belongs
+  /// to none -- so it cannot take the service in its constructor.
+  ///
+  /// A timer already armed is left alone; the next [markDirty] on that record
+  /// uses the new value. The alternative is re-arming every pending timer to
+  /// shorten a window the user did not ask to shorten.
+  void debounceWith(Duration Function() debounce) => _debounce = debounce;
+
   /// Notes that [recordId] is owed to the account, and takes its snapshot
   /// once it has been quiet for the debounce window.
   ///
-  /// Five seconds rather than one: it cuts queued rows roughly fivefold, and
-  /// every queued row becomes a retained server-side version
-  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`). The domain tables
-  /// still update on every keystroke; what this awaits is the promise, not
-  /// the snapshot.
+  /// Five seconds by default rather than one: it cuts queued rows roughly
+  /// fivefold, and every queued row becomes a retained server-side version
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`). It is the account's
+  /// to change, which is what [debounceWith] carries. The domain tables still
+  /// update on every keystroke; what this awaits is the promise, not the
+  /// snapshot.
   Future<void> markDirty(String recordId, RecordKind kind) async {
     requireRecordIdShape(recordId);
     // Written down only for a record that was not already dirty: a repeat
@@ -114,7 +132,7 @@ class SnapshotQueue {
     final dirty = _dirty.putIfAbsent(recordId, () => _DirtyRecord(kind));
     dirty.timer?.cancel();
     dirty.timer = _ownZone.createTimer(
-      _debounce,
+      _debounce(),
       () => unawaited(flush(recordId)),
     );
   }

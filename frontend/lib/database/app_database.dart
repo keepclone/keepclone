@@ -62,26 +62,28 @@ class AppDatabase extends _$AppDatabase {
   @override
   int get schemaVersion => 1;
 
-  /// Removes everything the signed-in account owns, keeping only this
-  /// installation's own identity.
+  /// Removes everything the signed-in account owns, keeping only what
+  /// describes this installation.
   ///
   /// Used when signing out, and when a different account enrols on a device
-  /// that still holds the previous one's data. The device id is deliberately
-  /// preserved: it names the installation rather than the account, so keeping
-  /// it means re-enrolling updates the existing server row instead of leaving
-  /// an orphan behind.
+  /// that still holds the previous one's data. The device-scoped key/value
+  /// rows are deliberately preserved: they name the installation rather than
+  /// the account, so keeping the device id means re-enrolling updates the
+  /// existing server row instead of leaving an orphan behind, and keeping the
+  /// theme means signing out does not undo a choice about this screen
+  /// (`core/database/key_value_table.dart`).
   Future<void> clearAccountData() async {
     await transaction(() async {
-      final deviceId = await (select(
+      final kept = await (select(
         keyValueEntries,
-      )..where((t) => t.key.equals(deviceIdKey))).getSingleOrNull();
+      )..where((t) => t.key.isIn(deviceScopedKeys))).get();
 
       for (final table in allTables) {
         await delete(table).go();
       }
 
-      if (deviceId != null) {
-        await into(keyValueEntries).insert(deviceId);
+      for (final row in kept) {
+        await into(keyValueEntries).insert(row);
       }
     });
   }

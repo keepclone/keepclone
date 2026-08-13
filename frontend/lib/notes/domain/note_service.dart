@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
+import '../../settings/domain/client_settings.dart';
 import '../../sync/domain/deleted_record.dart';
 import '../../sync/domain/record_gateway.dart';
 import '../../sync/domain/record_kind.dart';
@@ -16,6 +17,13 @@ import 'note.dart';
 import 'note_copy_notice.dart';
 import 'note_snapshot.dart';
 import 'note_sort_order.dart';
+
+/// What a device runs the trash on before anything tells it otherwise.
+///
+/// The same seven days `ClientSettings` returns for an account that has never
+/// changed the setting, named once so the two cannot drift apart. A function
+/// rather than a value because what it stands in for is a reader.
+Duration _shippedTrashWindow() => ClientSettings.defaultTrashWindow;
 
 /// The single funnel that mutates note-domain state.
 ///
@@ -42,14 +50,14 @@ class NoteService {
     required HeldNoteVersionRepository heldVersions,
     required RecordGateway gateway,
     required Transactor transactor,
-    Duration trashRetention = const Duration(days: 7),
+    Duration Function() trashWindow = _shippedTrashWindow,
     Uuid? uuid,
   }) : _notes = notes,
        _documents = documents,
        _held = heldVersions,
        _gateway = gateway,
        _transactor = transactor,
-       _trashRetention = trashRetention,
+       _trashWindow = trashWindow,
        _uuid = uuid ?? const Uuid();
 
   final NoteRepository _notes;
@@ -58,9 +66,14 @@ class NoteService {
   final RecordGateway _gateway;
   final Transactor _transactor;
 
-  /// How long a trashed note is kept before the account may drop it. Seven
-  /// days, like Keep's.
-  final Duration _trashRetention;
+  /// How long a trashed note is kept before the account may drop it.
+  ///
+  /// Read at the moment it is needed rather than held, because it is an
+  /// account setting the user can change while this service is alive
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). `NotesModule`
+  /// wires it to `SettingsService`; the default is what a device acts on
+  /// before it has heard otherwise.
+  final Duration Function() _trashWindow;
 
   final Uuid _uuid;
 
@@ -471,8 +484,19 @@ class NoteService {
   /// comparing clocks or coordinating
   /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). Deletion has
   /// already converged by then; dropping the record only reclaims storage.
-  Future<List<String>> trashedPastRetention() {
-    final cutoff = DateTime.now().subtract(_trashRetention);
+  Future<List<String>> trashedPastWindow() => _trashedUnder(_trashWindow());
+
+  /// How many trashed notes a window of [window] would already have expired.
+  ///
+  /// Asked before the trash window is shortened, so the user is told what a
+  /// shorter one costs while it is still a question. It is a count of notes
+  /// rather than the ids, because that is the whole of what the confirmation
+  /// says.
+  Future<int> notesDueUnder(Duration window) async =>
+      (await _trashedUnder(window)).length;
+
+  Future<List<String>> _trashedUnder(Duration window) {
+    final cutoff = DateTime.now().subtract(window);
     return _notes.trashedBefore(cutoff);
   }
 

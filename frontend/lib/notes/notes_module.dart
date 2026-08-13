@@ -39,6 +39,10 @@ class NotesModule implements Module {
          heldVersions: HeldNoteVersionRepository(database),
          gateway: recordGateway,
          transactor: transactor,
+         // Read at each purge rather than captured, so a window changed on
+         // this device or another one takes effect without rebuilding
+         // anything.
+         trashWindow: () => settingsService.current.trashWindow,
        ) {
     // In the body rather than beside `noteService`: purging a label reaches
     // notes through the note service, so one has to exist before the other.

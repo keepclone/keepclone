@@ -41,6 +41,8 @@ class SettingsRecordHandler extends RecordHandler<SettingsSnapshot> {
     'labels_record_id',
     'devices_record_id',
     'recovery_kit_saved',
+    'trash_window_days',
+    'snapshot_cadence_seconds',
   };
 
   /// This is the record the other addresses live inside, so a hold on it
@@ -70,11 +72,13 @@ class SettingsRecordHandler extends RecordHandler<SettingsSnapshot> {
 
   /// A stale settings version goes out as it stands.
   ///
-  /// Three pointer-and-flag fields, write-once or monotonic in practice, and
-  /// `recovery_kit_saved` already merges by OR — so a version assembled
-  /// before the account moved on says the same thing the newer one does
-  /// (`doc/adr/0027-fork-detection-and-resolution.md`). Revisit the moment
-  /// this record grows a field where that stops being true.
+  /// The pointers are write-once and `recovery_kit_saved` merges by OR, so a
+  /// version assembled before the account moved on says the same thing the
+  /// newer one does. The two durations are last-write-wins and genuinely can
+  /// lose one side of a race — and still proceed, because what a lost race
+  /// costs is one re-selection of a duration rather than anything the user
+  /// wrote, and nothing else in this record is derived from either field
+  /// (`doc/adr/0027-fork-detection-and-resolution.md` §3).
   @override
   Future<ForkOutcome> resolveFork(String recordId, Map<String, Object?> json) =>
       Future.value(ForkOutcome.pushAnyway);

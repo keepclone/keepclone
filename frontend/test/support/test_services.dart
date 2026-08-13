@@ -33,16 +33,18 @@ import 'test_keys.dart';
 /// bound cannot apply or assemble anything, so a test built without them
 /// would pass against a registration the app performs and the test does not
 /// (`doc/adr/0023-records-route-to-their-domain.md`). The bindings are not
-/// undone: nothing here has a lifetime, and the gateway goes with the test.
+/// undone, and the settings service's subscription to its own row is not
+/// cancelled: both end with the database the test closes.
 class TestServices {
-  /// [trashRetention] is how long a trashed note is kept before the account
-  /// may drop it. Left at the shipped seven days unless a test is about the
-  /// purge itself, where waiting a week is not an option.
+  /// [trashWindow] pins how long a trashed note is kept, for a test about the
+  /// purge itself, where waiting a week is not an option. Left unset, the
+  /// note service reads the account's setting exactly as `NotesModule` wires
+  /// it, so a test can change the window by changing the setting.
   factory TestServices(
     AppDatabase database,
     SnapshotQueue snapshots, {
     RecordIds Function() recordIds = testRecordIds,
-    Duration trashRetention = const Duration(days: 7),
+    Duration? trashWindow,
   }) {
     final transactor = DatabaseTransactor(database);
     final gateway = RecordGateway(snapshots, transactor: transactor);
@@ -58,7 +60,7 @@ class TestServices {
       heldVersions: HeldNoteVersionRepository(database),
       gateway: gateway,
       transactor: transactor,
-      trashRetention: trashRetention,
+      trashWindow: () => trashWindow ?? settings.current.trashWindow,
     );
     final labels = LabelService(
       repository: LabelRepository(database),
@@ -123,4 +125,14 @@ class TestServices {
   final NoteService notes;
   final LabelService labels;
   final DeviceNameService devices;
+
+  /// Ends the one subscription these services hold, the way `SettingsModule`
+  /// does.
+  ///
+  /// A plain VM test can leave it standing -- closing the database ends it --
+  /// but a widget test cannot: under `FakeAsync` the query stream's cleanup
+  /// runs on a timer nobody elapses after the test body, and `close()` waits
+  /// on it forever. `tearDownHarness` calls this while the clock is still
+  /// being pumped.
+  void dispose() => settings.dispose();
 }

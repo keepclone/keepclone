@@ -30,7 +30,8 @@ lib/
   database/       AppDatabase and the migration history
   notes/          data/ domain/ presentation/  (notes, labels, editor)
   auth/           data/ domain/ presentation/
-  settings/       data/ domain/          (one row: the account's pointers)
+  settings/       data/ domain/ presentation/  (the account's pointers
+                  and settings, and this device's own preferences)
   sync/           data/ domain/ presentation/  (one banner; the rest is
                   infrastructure)
 ```
@@ -486,14 +487,14 @@ news is what the next keystroke will carry.
 | `held_note_versions` | versions waiting for an editor to close |
 | `labels` | the account's labels: one row per entry, four states |
 | `note_labels` | which labels a note carries, one row per pair |
-| `settings` | one row; today, where the labels record lives |
+| `settings` | one row: where the labels and devices records live, and the account's two settings |
 | `record_snapshots` | the outgoing sync queue, for records of every kind |
 | `record_heads` | where each record currently is on the server, and its kind |
 | `applied_record_formats` | what an applied version declared, where it declared anything |
 | `scheduled_snapshots` | records whose next snapshot has not been taken yet |
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `quarantined_records` | versions this device pulled and could not apply |
-| `key_value` | device id, and the persisted pull cursor |
+| `key_value` | device id, the theme, and the persisted pull cursor |
 
 The first six are the **domain tables**: the account's own content, written
 through the feature services and read by the UI. The seven below them
@@ -1145,8 +1146,10 @@ feature notes have and a label set's is not.
 
 **Deleting a record is the same split.** Purging is a sync capability;
 *which* records have outlived their usefulness is a domain rule, and only
-notes have one — the trash's retention window, which `NoteService` owns
-along with the seven days it measures
+notes have one — the trash window, which `NoteService` owns and which it
+*reads* rather than holds: it takes a `Duration Function()` that `NotesModule`
+wires to `SettingsService`, so a window changed here or on another device
+takes effect at the next purge with nothing to rebuild
 ([ADR-0013](../../doc/adr/0013-deletion-via-tombstone-and-purge.md)). Sync
 asks the gateway what every domain has finished with, purges each server-side
 and then forgets it locally. Forgetting is a **broadcast**: a tombstone
@@ -1173,6 +1176,36 @@ than a value, and nothing in the app un-answers it — so `applyRemote` ORs it
 with what is already stored instead of taking the newer side. The two
 pointers beside it keep the ordinary rule, except that an absent one leaves
 this device's own alone rather than clearing it.
+
+**The settings row also carries the account's two settings**, and they follow
+the pointers' rule rather than the flag's: `trash_window_days` and
+`snapshot_cadence_seconds` are last-write-wins, and a snapshot that omits one
+leaves this device's own alone. Both columns are nullable and null means
+"nobody has changed it" — the defaults live in `ClientSettings`, not in the
+row, so moving a default later moves it for every account that never chose.
+`SettingsService` publishes them twice over: `watch()` for a screen, and a
+cached `current` for the two callers that need a `Duration` synchronously —
+a timer being armed and a purge cutoff being computed. The cache follows the
+row rather than being refreshed on write, so signing out — which empties the
+table without passing through the service — returns this device to the
+defaults.
+
+**Reading a setting must never write the row.** The settings record is
+deliberately absent until something changes it
+([`doc/security.md`](../../doc/security.md)), so every accessor tolerates a
+missing row and answers with the default, and choosing the value already in
+force writes nothing at all.
+
+**A device preference is not an account setting.** The theme —
+light, dark or follow-the-system — is this installation's: Keep's is
+per-device, and a phone forced into a desktop's theme is the wrong
+behaviour. It lives in `key_value` behind `DevicePreferences`, appears in no
+payload, and is exempted from `clearAccountData` alongside the device id, so
+signing out does not undo it. Putting it in `SettingsService` would also
+break that service's one invariant — every write there marks the settings
+record dirty, and a device preference must tell the account nothing.
+`ADR-0018` already scopes the settings record to *the account's* settings, so
+this is the boundary being named rather than a new decision.
 
 **Bootstrap runs before the first pull, and does not live in sync.** The
 settings record id is derived, so a device that has just enrolled fetches it

@@ -346,7 +346,7 @@ void main() {
 
     await labels.purge(id);
 
-    check(await notes.trashedPastRetention()).deepEquals([trashedNote]);
+    check(await notes.trashedPastWindow()).deepEquals([trashedNote]);
   });
 
   test('a purge that cannot finish leaves the label carried', () async {

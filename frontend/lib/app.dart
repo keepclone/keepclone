@@ -12,6 +12,7 @@ import 'core/lifecycle/on_leaving_foreground.dart';
 import 'core/transactor.dart';
 import 'database/app_database.dart';
 import 'notes/notes_module.dart';
+import 'settings/data/device_preferences.dart';
 import 'settings/settings_module.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/data/quarantine_repository.dart';
@@ -44,6 +45,8 @@ class App extends StatefulWidget {
     required this.snapshotQueue,
     required this.authService,
     required this.recordIds,
+    required this.devicePreferences,
+    this.initialThemeMode = ThemeMode.system,
     this.createApiClient,
   });
 
@@ -61,6 +64,15 @@ class App extends StatefulWidget {
   /// Late rather than eager because the modules are built at startup and the
   /// keys arrive at sign-in.
   final RecordIds Function() recordIds;
+
+  /// This installation's own preferences, which outlive the account: built
+  /// beside the queue in `main.dart` because the theme is read before the
+  /// first frame.
+  final DevicePreferences devicePreferences;
+
+  /// The theme that read produced, so the first frame is already the right
+  /// one. Later changes arrive on [DevicePreferences.watchThemeMode].
+  final ThemeMode initialThemeMode;
 
   /// How every authenticated `ApiClient` in the app is built, or null for the
   /// real one over a real socket.
@@ -87,6 +99,10 @@ class _AppState extends State<App> {
   late final AuthModule _authModule;
   late final SyncModule _syncModule;
 
+  /// Opened once rather than in `build`, because a `StreamBuilder` handed a
+  /// fresh stream on every rebuild re-runs the query behind it every time.
+  late final Stream<ThemeMode> _themeMode;
+
   @override
   void initState() {
     super.initState();
@@ -111,7 +127,16 @@ class _AppState extends State<App> {
       recordGateway: recordGateway,
       transactor: transactor,
       recordIds: widget.recordIds,
+      devicePreferences: widget.devicePreferences,
     );
+    // The queue is older than every module -- it is built in `main.dart` --
+    // so the cadence is installed here rather than taken in its constructor,
+    // the way the gateway installs its assembler
+    // (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+    widget.snapshotQueue.debounceWith(
+      () => _settingsModule.settingsService.current.snapshotCadence,
+    );
+    _themeMode = widget.devicePreferences.watchThemeMode();
     _notesModule = NotesModule(
       database: widget.database,
       recordGateway: recordGateway,
@@ -189,34 +214,43 @@ class _AppState extends State<App> {
           ..._authModule.providers,
           ..._syncModule.providers,
         ],
-        child: MaterialApp(
-          title: 'KeepClone',
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          themeMode: ThemeMode.system,
-          home: ValueListenableBuilder<Session?>(
-            valueListenable: widget.authService.session,
-            builder: (context, session, _) {
-              // Both, because a device holding one without the other cannot
-              // work: no token means nothing syncs, and no keyring means every
-              // record that arrives is unreadable and every record written
-              // would have to go out in the clear
-              // (`doc/adr/0005-end-to-end-encryption-is-always-on.md`). The
-              // second case only arises if the keychain lost the keyring, and
-              // the way back is the recovery kit -- which is what this gate
-              // asks for.
-              final keyring = session == null
-                  ? null
-                  : widget.authService.keyring;
-              if (session == null || keyring == null) {
-                return LoginScreen(authService: widget.authService);
-              }
-              // Keyed by token so signing in as someone else rebuilds this
-              // subtree rather than showing the previous session's list while
-              // the queries re-run. The sync stack is keyed on the same
-              // identity, inside SyncModule.
-              return _SignedInApp(key: ValueKey(session.token));
-            },
+        // The theme is this device's, not the account's, so it is read from
+        // local storage rather than from the settings record and it survives
+        // signing out (`frontend/doc/architecture.md`). Seeded with the value
+        // `main.dart` already read, so the first frame is not a system-themed
+        // one being corrected.
+        child: StreamBuilder<ThemeMode>(
+          initialData: widget.initialThemeMode,
+          stream: _themeMode,
+          builder: (context, snapshot) => MaterialApp(
+            title: 'KeepClone',
+            theme: AppTheme.light(),
+            darkTheme: AppTheme.dark(),
+            themeMode: snapshot.data ?? ThemeMode.system,
+            home: ValueListenableBuilder<Session?>(
+              valueListenable: widget.authService.session,
+              builder: (context, session, _) {
+                // Both, because a device holding one without the other cannot
+                // work: no token means nothing syncs, and no keyring means every
+                // record that arrives is unreadable and every record written
+                // would have to go out in the clear
+                // (`doc/adr/0005-end-to-end-encryption-is-always-on.md`). The
+                // second case only arises if the keychain lost the keyring, and
+                // the way back is the recovery kit -- which is what this gate
+                // asks for.
+                final keyring = session == null
+                    ? null
+                    : widget.authService.keyring;
+                if (session == null || keyring == null) {
+                  return LoginScreen(authService: widget.authService);
+                }
+                // Keyed by token so signing in as someone else rebuilds this
+                // subtree rather than showing the previous session's list while
+                // the queries re-run. The sync stack is keyed on the same
+                // identity, inside SyncModule.
+                return _SignedInApp(key: ValueKey(session.token));
+              },
+            ),
           ),
         ),
       ),

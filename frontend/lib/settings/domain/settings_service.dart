@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
 import '../../sync/domain/record_gateway.dart';
 import '../../sync/domain/record_kind.dart';
 import '../data/settings_repository.dart';
+import 'client_settings.dart';
 import 'settings_snapshot.dart';
 
 /// What the account knows about itself: where its other records live, and
@@ -19,7 +22,10 @@ import 'settings_snapshot.dart';
 /// Each pointer is minted on first use rather than at account creation. A
 /// settings record that exists from the account's first moment is its lowest
 /// surviving sequence, and therefore the easiest record on the server to point
-/// at (`doc/security.md`).
+/// at (`doc/security.md`). The same holds for the two settings the user can
+/// change: reading one returns a default over a missing row and writes
+/// nothing, so an account that has never opened the settings screen still has
+/// no settings record.
 class SettingsService {
   SettingsService({
     required SettingsRepository repository,
@@ -29,13 +35,40 @@ class SettingsService {
   }) : _repository = repository,
        _gateway = gateway,
        _transactor = transactor,
-       _uuid = uuid ?? const Uuid();
+       _uuid = uuid ?? const Uuid() {
+    _subscription = watch().listen((settings) => _current = settings);
+  }
 
   final SettingsRepository _repository;
   final RecordGateway _gateway;
   final Transactor _transactor;
 
   final Uuid _uuid;
+
+  /// The row as values, kept current so a caller that needs one *now* --
+  /// a timer being armed, a cutoff being computed -- has a duration rather
+  /// than a future.
+  ///
+  /// Seeded with the defaults, because the first read of the row is
+  /// asynchronous and a consumer asking in between must still get a usable
+  /// answer. Followed rather than refreshed on write: signing out clears the
+  /// row without passing through this service, and the stream says so.
+  ClientSettings _current = const ClientSettings();
+
+  late final StreamSubscription<ClientSettings> _subscription;
+
+  /// The settings this device is acting on, right now.
+  ClientSettings get current => _current;
+
+  /// The settings this device is acting on, and every later state of them.
+  ///
+  /// What the settings screen renders, so a value another device changed
+  /// appears here without anything asking for it.
+  Stream<ClientSettings> watch() =>
+      _repository.watchSnapshot().map(ClientSettings.fromSnapshot);
+
+  /// Stops following the row. Called by `SettingsModule`, which built this.
+  void dispose() => unawaited(_subscription.cancel());
 
   /// Where the label set syncs, minting an id if this is the first label.
   Future<String> labelsRecordId() async => _mintIfAbsent(
@@ -115,13 +148,46 @@ class SettingsService {
     });
   }
 
+  /// How long a trashed note is kept here before the account may drop it.
+  ///
+  /// Pushed as a settings change, because it is the account's window rather
+  /// than this device's: devices running different windows would purge the
+  /// same note at different times
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// Choosing the value that is already in force writes nothing. That is what
+  /// keeps a fresh account's settings record absent when someone opens this
+  /// screen and picks what it already shows.
+  Future<void> setTrashWindow(Duration window) async {
+    if (_current.trashWindow == window) return;
+    await _change(trashWindowDays: window.inDays);
+    _current = ClientSettings(
+      trashWindow: window,
+      snapshotCadence: _current.snapshotCadence,
+    );
+  }
+
+  /// How long a record stays quiet before its snapshot is taken.
+  ///
+  /// The debounce ADR-0016 names, and an account setting for the same reason
+  /// the window above is: how much history a note accumulates is a property
+  /// of the account, not of whichever device happened to type into it.
+  Future<void> setSnapshotCadence(Duration cadence) async {
+    if (_current.snapshotCadence == cadence) return;
+    await _change(snapshotCadenceSeconds: cadence.inSeconds);
+    _current = ClientSettings(
+      trashWindow: _current.trashWindow,
+      snapshotCadence: cadence,
+    );
+  }
+
   /// Applies the settings record another device pushed.
   ///
   /// A blind overwrite, like every record except the ones that merge:
   /// snapshots arrive in sequence order, so the newest is simply the last one
-  /// written. A pointer the snapshot does not carry leaves this device's own
+  /// written. A field the snapshot does not carry leaves this device's own
   /// alone rather than clearing it, so a build that predates one of them
-  /// cannot delete the account's.
+  /// cannot delete the account's pointers or reset its settings.
   ///
   /// The recovery-kit flag is the exception: it only ever goes from false to
   /// true. A device that has just answered the prompt but not yet pushed must
@@ -129,12 +195,43 @@ class SettingsService {
   /// app un-saves a kit.
   Future<void> applyRemote(SettingsSnapshot snapshot) async {
     final current = await _repository.snapshot();
-    await _repository.store(
+    final merged = SettingsSnapshot(
       labelsRecordId: snapshot.labelsRecordId ?? current?.labelsRecordId,
       devicesRecordId: snapshot.devicesRecordId ?? current?.devicesRecordId,
       recoveryKitSaved:
           snapshot.recoveryKitSaved || (current?.recoveryKitSaved ?? false),
+      trashWindowDays: snapshot.trashWindowDays ?? current?.trashWindowDays,
+      snapshotCadenceSeconds:
+          snapshot.snapshotCadenceSeconds ?? current?.snapshotCadenceSeconds,
     );
+    await _repository.store(
+      labelsRecordId: merged.labelsRecordId,
+      devicesRecordId: merged.devicesRecordId,
+      recoveryKitSaved: merged.recoveryKitSaved,
+      trashWindowDays: merged.trashWindowDays,
+      snapshotCadenceSeconds: merged.snapshotCadenceSeconds,
+    );
+    _current = ClientSettings.fromSnapshot(merged);
+  }
+
+  /// Writes one user-changed setting and tells the account, in one
+  /// transaction.
+  ///
+  /// The pointers are carried across explicitly because forgetting one there
+  /// would clear the account's; the settings themselves are left alone when
+  /// null, which is what lets a caller name only the field it changed
+  /// (`settings/data/settings_repository.dart`).
+  Future<void> _change({int? trashWindowDays, int? snapshotCadenceSeconds}) {
+    return _transactor.run(() async {
+      final current = await _repository.snapshot();
+      await _repository.store(
+        labelsRecordId: current?.labelsRecordId,
+        devicesRecordId: current?.devicesRecordId,
+        trashWindowDays: trashWindowDays,
+        snapshotCadenceSeconds: snapshotCadenceSeconds,
+      );
+      await _gateway.markDirty(RecordKind.settings);
+    });
   }
 
   /// Reads a pointer, minting and publishing one when it is not there yet.

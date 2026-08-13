@@ -14,6 +14,7 @@ import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/settings/data/device_preferences.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
@@ -43,6 +44,10 @@ import 'package:provider/provider.dart';
 /// callbacks ever run.
 Future<void> tearDownHarness(WidgetTester tester, TestHarness harness) async {
   await tester.pumpWidget(const SizedBox());
+  // Before that pump, not after: the services outlive the widget tree, and
+  // the settings service follows its own row. Its query stream needs the same
+  // cleanup timer a cubit's does, and the clock is only elapsed here.
+  harness.services.dispose();
   await tester.pump(Duration.zero);
   harness.syncModule.dispose();
   await harness.syncModule.teardown;
@@ -120,6 +125,11 @@ class TestHarness {
 
   final SyncModule syncModule;
 
+  /// This installation's own preferences, over the same database. The app
+  /// builds one in `main.dart`; a screen that reads the theme reaches it
+  /// through the context either way.
+  late final DevicePreferences devicePreferences = DevicePreferences(database);
+
   RecordGateway get recordGateway => services.gateway;
   SettingsService get settingsService => services.settings;
   NoteService get noteService => services.notes;
@@ -157,6 +167,7 @@ class TestHarness {
         Provider<AuthService>.value(value: authService),
         Provider<PassphraseService>.value(value: passphraseService),
         Provider<SettingsService>.value(value: settingsService),
+        Provider<DevicePreferences>.value(value: devicePreferences),
         Provider<NoteService>.value(value: noteService),
         Provider<LabelService>.value(value: labelService),
         Provider<DeviceNameService>.value(value: deviceNameService),

@@ -75,10 +75,9 @@ registry ([ADR-0023](0023-records-route-to-their-domain.md)):
 - **Labels, devices: re-assemble.** Their apply already merged the remote
   entries into materialized state, so a payload rebuilt at push time *is*
   the resolution. The frozen row is superseded, not pushed.
-- **Settings: proceed.** Three pointer-and-flag fields, write-once or
-  monotonic in practice; `recovery_kit_saved` already merges by OR. A
-  forked settings push is harmless today. Revisit if settings grows fields
-  where it would not be.
+- **Settings: proceed.** The pointers are write-once and
+  `recovery_kit_saved` merges by OR. The two durations added in 2026-08
+  are neither, and proceed anyway — see the revision of that date for why.
 
 **4. Keep-both mechanics.** The copy is a new record: a fresh id, a first
 version with no `parentChangeId` (a root — gate-wise it cannot conflict),
@@ -230,3 +229,32 @@ every future conflict mechanism at once.
   itself a trashing is dropped rather than copied, because the account and
   the edit agree. A fork has no equivalent: both sides of one are content
   somebody still wants.
+
+- **2026-08-13** — §3 asked to be revisited "if settings grows fields where
+  it would not be", and it has (task `F025`): the trash window and the
+  snapshot cadence are user-editable scalars, last-write-wins, neither
+  write-once nor monotonic. Two devices can genuinely change one at the same
+  time and one side can genuinely lose.
+
+  **Proceed still holds, for a different reason than before.** The original
+  argument was that a stale settings version says the same thing a newer one
+  does; that is no longer true. The argument now is about the cost: what a
+  lost race costs is one re-selection from a menu of three or four values —
+  not a word the user wrote, and not a pointer anything else is derived from.
+  Nothing in this record reads either field, so a settings version that loses
+  the race cannot corrupt anything beside itself, and the losing device shows
+  the winning value at its next pull.
+
+  The alternatives were weighed and are worse. Keep-both would materialise a
+  second settings record, which the account cannot have: its address is
+  derived, so there is exactly one (
+  [ADR-0018](0018-records-on-the-wire.md)). Re-assembling at push time — the
+  labels-and-devices resolution — would silently substitute the *other*
+  device's value for the one the user just chose here, which is a worse
+  surprise than losing the race is. Holding the row is the option §5 already
+  rejected: a decision debt for a duration.
+
+  So the conclusion is unchanged and the premise is not. Revisit this again
+  if settings ever grows a field whose loss costs something the user cannot
+  simply re-enter — content, a key, or anything another record's meaning
+  depends on.

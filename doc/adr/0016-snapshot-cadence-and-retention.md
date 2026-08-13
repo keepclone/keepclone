@@ -15,7 +15,9 @@ compaction** — the server never decides that one version replaces another.
   history meaningful: the close-triggered version is the one a user would
   recognise as "what I wrote", where the debounced ones are backups and the
   vehicle for near-live sync.
-- The interval is a future setting, defaulting to 5s.
+- The interval is a setting, defaulting to 5s. It is the account's, in the
+  settings record, and it is `SnapshotQueue`'s debounce — not the sync poll,
+  which happens to have the same period and answers a different question.
 
 ## Why no compaction
 
@@ -211,3 +213,18 @@ deletes a record's only remaining content" structurally impossible.
   that sees both the write and its publication, and the gateway refuses a
   trigger arriving outside one — read from the zone the transaction runs in,
   the same mechanism that lets the write join it in the first place.
+
+- **2026-08-13** — The interval stopped being a future setting and became one
+  (task `F025`): 2s, 5s, 10s or 30s, defaulting to the 5s above, carried in
+  the settings record so it is the account's rather than one device's.
+
+  Two things the building settled. The queue is constructed before any module
+  exists — it outlives all of them and belongs to none — so it cannot take a
+  settings service in its constructor; the cadence is *installed* on it
+  afterwards, as a reader, the way `RecordGateway` installs its assembler. And
+  a timer already armed keeps the window it was armed with: re-arming every
+  pending timer on a change would shorten a window nobody asked to shorten,
+  and the next edit to that record picks the new value up anyway.
+
+  The retention policy above stays deferred. What became configurable is how
+  often a version is taken, not how many are kept.

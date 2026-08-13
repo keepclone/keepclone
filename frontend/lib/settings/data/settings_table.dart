@@ -36,6 +36,21 @@ class Settings extends Table {
   BoolColumn get recoveryKitSaved =>
       boolean().withDefault(const Constant(false))();
 
+  /// How long a trashed note is kept before the account may drop it, or null
+  /// on an account that has never changed it.
+  ///
+  /// Null rather than seven, because "never set" and "set to the default"
+  /// have to stay distinguishable: the default is the client's to move, and
+  /// a stored seven would pin every account that never opened the settings
+  /// screen to whatever this build happened to ship
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  IntColumn get trashWindowDays => integer().nullable()();
+
+  /// How long a record stays quiet before its snapshot is taken, or null
+  /// until someone changes it. Null means the default, as above
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  IntColumn get snapshotCadenceSeconds => integer().nullable()();
+
   @override
   Set<Column> get primaryKey => {id};
 

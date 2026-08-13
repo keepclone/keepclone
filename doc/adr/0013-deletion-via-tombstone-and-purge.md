@@ -18,14 +18,13 @@ Deleting a note has two stages that are easy to confuse:
    its `seq`.
 
 The trash period is client-side metadata — the server never learns when a
-note is due to be purged — and it is Keep's 7 days. Today that is a constant,
-the `Duration(days: 7)` `NoteService` takes as a constructor argument. It
-lives with the notes domain rather than with sync, because *when a note has
-outlived its trash* is a notes rule; sync asks each domain what it has
-finished with and is told a list of record ids
-([ADR-0023](0023-records-route-to-their-domain.md)). It is shaped to become a
-user-visible setting carried in the settings record, but it is not one until
-a settings screen exists to change it.
+note is due to be purged — and it defaults to Keep's 7 days. It is a
+**setting**, carried in the settings record and therefore the account's
+rather than one device's: `NoteService` reads it when a purge runs rather
+than holding the value it was built with. It lives with the notes domain
+rather than with sync, because *when a note has outlived its trash* is a
+notes rule; sync asks each domain what it has finished with and is told a
+list of record ids ([ADR-0023](0023-records-route-to-their-domain.md)).
 
 It runs **from `trashed_at`**, which is why the payload carries a stamp
 rather than a flag. The clock has to be a property of the note that every
@@ -201,3 +200,23 @@ cost of a permanent trail. That trade was rejected.
   see is gone. `F012`'s log records the mechanism —
   [ADR-0003](0003-opaque-per-device-tokens.md)'s revision of the same date
   covers the re-read itself.
+
+- **2026-08-13** — The window became a setting (task `F025`), which the
+  reasoning above always said it was shaped to be. It defaults to seven days
+  and is offered as 7, 14 or 30; the value rides the settings record, so it
+  is the account's.
+
+  **Two devices can disagree about it while it propagates**, and that is new.
+  The convergence argument above assumes every device runs the same window
+  against the same `trashed_at`, and for the minutes between one device
+  changing the window and another pulling the settings record, they do not:
+  the device that has not pulled purges on the old window. Nothing is lost by
+  it — a purge is garbage collection, deletion has already converged through
+  the trashed snapshot, and the disagreement ends at the next pull. The
+  direction that could cost something is shortening, and that one asks first:
+  the screen names how many trashed notes the shorter window has already
+  expired, and cancelling writes nothing.
+
+  What the window may be set to is a closed set for the same reason. There is
+  no way to type a window so short that choosing it empties the trash before
+  the confirmation could be read.

@@ -15,6 +15,7 @@ import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/settings/data/device_preferences.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/app.dart';
@@ -156,6 +157,7 @@ void main() {
         snapshotQueue: snapshotQueue,
         authService: authService,
         recordIds: testRecordIds,
+        devicePreferences: DevicePreferences(database),
         // The whole app's network, in one place. The hook is forwarded
         // rather than replaced, so a refused token still reaches
         // `AuthService` exactly as it would in production.
@@ -168,6 +170,11 @@ void main() {
             ),
       ),
     );
+    // The app reads the cadence from the account's settings and installs it
+    // over whatever this queue was built with, so a test about the queue's
+    // own timing has to say so once the app is up. Seconds are the wire's
+    // resolution for the setting, and these tests need milliseconds.
+    snapshotQueue.debounceWith(() => debounce);
     await tester.pumpAndSettle();
   }
 
@@ -207,6 +214,27 @@ void main() {
       await tearDownApp(tester);
     },
   );
+
+  testWidgets('the theme this device chose is the one the app uses', (
+    tester,
+  ) async {
+    // Device-local and read before the first frame, so this is also the
+    // check that `MaterialApp.themeMode` follows a change without a restart
+    // (`F025`).
+    await pumpApp(tester);
+    check(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+    ).equals(ThemeMode.system);
+
+    await DevicePreferences(database).setThemeMode(ThemeMode.dark);
+    await tester.pumpAndSettle();
+
+    check(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+    ).equals(ThemeMode.dark);
+
+    await tearDownApp(tester);
+  });
 
   testWidgets('leaving the foreground queues what is still buffered', (
     tester,

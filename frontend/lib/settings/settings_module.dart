@@ -6,6 +6,7 @@ import '../core/transactor.dart';
 import '../database/app_database.dart';
 import '../sync/domain/record_gateway.dart';
 import '../sync/domain/record_ids.dart';
+import 'data/device_preferences.dart';
 import 'data/settings_repository.dart';
 import 'domain/settings_record_handler.dart';
 import 'domain/settings_service.dart';
@@ -22,6 +23,7 @@ class SettingsModule implements Module {
     required RecordGateway recordGateway,
     required Transactor transactor,
     required RecordIds Function() recordIds,
+    required this.devicePreferences,
   }) : settingsService = SettingsService(
          repository: SettingsRepository(database),
          gateway: recordGateway,
@@ -38,15 +40,24 @@ class SettingsModule implements Module {
   /// This feature's whole API. The repository stays inside.
   final SettingsService settingsService;
 
+  /// What this installation prefers, as opposed to what the account settled.
+  ///
+  /// Built in `main.dart` rather than here, because the theme has to be read
+  /// before the first frame and this module is constructed inside it.
+  final DevicePreferences devicePreferences;
+
   late final void Function() _unbind;
 
   @override
   late final List<SingleChildWidget> providers = [
     Provider<SettingsService>.value(value: settingsService),
+    Provider<DevicePreferences>.value(value: devicePreferences),
   ];
 
-  /// Only the binding: a settings row holds no timer, no subscription and no
-  /// socket.
+  /// The binding, and the service's own subscription to the row it publishes.
   @override
-  void dispose() => _unbind();
+  void dispose() {
+    _unbind();
+    settingsService.dispose();
+  }
 }

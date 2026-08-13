@@ -83,7 +83,7 @@ class _InMemoryKeyringStore implements KeyringStore {
 /// executor, so there is no shared database to race on -- which is exactly
 /// what makes this a believable stand-in for two phones.
 class _Device {
-  _Device(this.deviceId, {this.trashRetention = const Duration(days: 7)})
+  _Device(this.deviceId, {this.trashWindow = const Duration(days: 7)})
     : database = AppDatabase(NativeDatabase.memory()),
       _sessionStore = _InMemorySessionStore();
 
@@ -95,7 +95,7 @@ class _Device {
   /// drop it. Zero is a device that purges as soon as the trashed snapshot
   /// has been through sync, which is the only way to test a purge without
   /// waiting a week.
-  final Duration trashRetention;
+  final Duration trashWindow;
 
   late final SnapshotQueue snapshots = SnapshotQueue(
     database,
@@ -108,7 +108,7 @@ class _Device {
     database,
     snapshots,
     recordIds: () => RecordIds.forAccount(auth.keyring!),
-    trashRetention: trashRetention,
+    trashWindow: trashWindow,
   );
   late final SettingsService settings = services.settings;
   late final NoteService notes = services.notes;
@@ -514,7 +514,7 @@ void main() {
     // none.
     final deviceC = _Device(
       'integration-device-c',
-      trashRetention: const Duration(seconds: -2),
+      trashWindow: const Duration(seconds: -2),
     );
     addTearDown(deviceC.dispose);
 

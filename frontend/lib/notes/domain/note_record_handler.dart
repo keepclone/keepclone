@@ -134,7 +134,7 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   /// time in the trash has run out. What "run out" means is the notes
   /// domain's, and sync never learns it.
   @override
-  Future<List<String>> purgeable() => _notes.trashedPastRetention();
+  Future<List<String>> purgeable() => _notes.trashedPastWindow();
 
   @override
   Future<void> forget(String recordId) => _notes.forget(recordId);
