@@ -41,36 +41,41 @@ python3 tool/smoke_test.py
 ```
 
 Creates an account, enrols two devices with its key, stores key material and
-reads it back from the other device, pushes from one, pulls from the other, and
-verifies idempotency, echo suppression, and account isolation.
+reads it back from the other device, pushes from one and pulls from the other,
+then works through deletion, fetch-by-id, both purges, a partially rejected
+push, idempotency, echo suppression, key management, account isolation and
+version negotiation.
 Standard library only, so it also runs in CI.
 
 ## API
 
-| Endpoint                    | Body | Returns |
-|-----------------------------|---|---|
-| `GET /server/info`          | — | `{service, registration_open}` |
-| `POST /accounts`            | — | `201 {account_id, api_key}` |
-| `POST /auth/enrol`          | `{api_key, device_id}` | `{token, account_id, device_id}` |
-| `GET /auth/devices`         | — | `[{id, device_id, created_at, last_seen_at, current}]` |
-| `DELETE /auth/devices/{id}` | — | `204` |
-| `GET /account/keys`         | — | `[{id, created_at, last_used_at?}]` |
-| `POST /account/keys`        | — | `201 {id, api_key}` |
-| `DELETE /account/keys/{id}` | — | `204` |
-| `GET /account/key-material` | — | `{material_json}`, or `404 {error: "no_key_material"}` |
-| `PUT /account/key-material` | `{material_json}` | `204` |
-| `POST /sync/push`           | `{snapshots[]}` | `{seq_by_client_change_id, first_seq, last_seq}` |
-| `POST /sync/pull`           | `{cursor: {value}}` | `{snapshots[], next_cursor}` |
-
-`/sync/*` requires `Authorization: Bearer <token>`. The token never expires;
-revoke a device by deleting its row in `auth_devices`.
-
+**Auth** requires `Authorization: Bearer <token>`. The token never expires; revoke
+a device by deleting its row in `auth_devices`.
 There is no email and no password: an API key enrols a device and is then
 discarded by the client, and the per-device token does everything else
 ([ADR-0019](../doc/adr/0019-api-keys-not-passwords.md)). An `api_key` is
 returned exactly once, at the moment it is minted — only its hash is stored.
 
-`POST /accounts` is refused with `registration_closed` when
-`keepclone.account.registration.open` is false, which is what any publicly reachable
-deployment should set. Device *names* are not here: they are personal data and
-sync as an encrypted record instead.
+**Ver** requires a `Keepclone-Api-Version` header; below this server's floor —
+or absent — is refused with **426**
+`{error: "api_version_too_old", api_version, min_api_version}`
+([ADR-0029](../doc/adr/0029-api-version-negotiation.md)).
+`/actuator/health` needs neither.
+
+| Method   | Endpoint                     | Auth | Ver | Body | Returns | Comment |
+|----------|------------------------------|:--:|:--:|---|---|---|
+| `GET`    | `/server/info`               | — | — | — | `{service, registration_open, api_version, min_api_version}` | |
+| `POST`   | `/accounts`                  | — | ✓ | — | `201 {account_id, api_key}` | Refused with `registration_closed` when `keepclone.account.registration.open` is false — what any publicly reachable deployment should set |
+| `POST`   | `/auth/enrol`                | — | ✓ | `{api_key, device_id}` | `{token, account_id, device_id}` | |
+| `GET`    | `/auth/devices`              | ✓ | ✓ | — | `[{id, device_id, created_at, last_seen_at, current}]` | Device *names* are not here: they are personal data and sync as an encrypted record instead. |
+| `DELETE` | `/auth/devices/{id}`         | ✓ | ✓ | — | `204` | |
+| `GET`    | `/auth/keys`                 | ✓ | ✓ | — | `[{id, created_at, last_used_at?}]` | |
+| `POST`   | `/auth/keys`                 | ✓ | ✓ | — | `201 {id, api_key}` | |
+| `DELETE` | `/auth/keys/{id}`            | ✓ | ✓ | — | `204` | |
+| `GET`    | `/account/key-material`      | ✓ | ✓ | — | `{material_json}`, or `404 {error: "no_key_material"}` | |
+| `PUT`    | `/account/key-material`      | ✓ | ✓ | `{material_json}` | `204` | |
+| `POST`   | `/sync/push`                 | ✓ | ✓ | `{snapshots[]}` | `{seq_by_client_change_id, first_seq?, last_seq?, rejected[]}` | Stores per record, not per request: a refusal comes back in `rejected` with a stable reason code while its siblings store, which is why the status stays 200 ([ADR-0028](../doc/adr/0028-outbox-gate.md)); `first_seq` and `last_seq` are absent on an idempotent replay |
+| `POST`   | `/sync/pull`                 | ✓ | ✓ | `{cursor: {value}}` | `{snapshots[], next_cursor}` | |
+| `POST`   | `/sync/records:fetch`        | ✓ | ✓ | `{record_ids[]}` | `{snapshots[], next_cursor}` | |
+| `DELETE` | `/sync/records/{recordId}`   | ✓ | ✓ | — | `{purged_count}` | |
+| `POST`   | `/sync/snapshots:purge`      | ✓ | ✓ | `{seqs[]}` | `{purged_count}` | |

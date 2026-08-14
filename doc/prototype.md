@@ -1,13 +1,10 @@
 # Product Notes
 
-> Current version. See [history/prototype-v1.md](history/prototype-v1.md) for the original
-> brainstorm this was built from. This tracks what's actually built vs.
-> still planned.
 
 ## What this is
 
 A self-hosted, open-source Google Keep alternative. The original
-motivation (from v1): full control, no vendor lock-in, sync across web and
+motivation: full control, no vendor lock-in, sync across web and
 Android without giving up ownership of your notes.
 
 ## Status: architecture prototype
@@ -20,41 +17,63 @@ how it's built.
 ## Feature checklist
 
 ### Working today
-- [x] Basic note: title + rich text (bold/italic/headings/checkboxes, via
-      AppFlowy Editor)
+- [x] Basic note: title + rich text (bold, italic, underline and two
+      heading levels, via AppFlowy Editor)
 - [x] Pin notes
 - [x] Archive notes
-- [x] Labels
+- [x] Labels: an inline picker in the editor, and a screen to manage them
+- [x] Trash: a deleted note waits out a retention window — 7 days like
+      Keep, or 14 or 30 — before it is purged everywhere
 - [x] Offline-first: works fully with no server, survives app restart
 - [x] Local undo/redo, scoped to the current editing session
-- [x] Outgoing sync queue, draining to a real backend over HTTP
+- [x] Sync in both directions: queued changes push, and remote changes
+      pull and are applied to local state
+- [x] Concurrent edits fork rather than overwrite — both sides are kept,
+      the second as a copy
+      ([ADR-0027](adr/0027-fork-detection-and-resolution.md))
+- [x] End-to-end encryption, on for every account, with no switch and no
+      per-note choice — see [`encryption.md`](encryption.md)
+- [x] A passphrase, and a recovery kit any signed-in device can show again
+      — it is what opens the account on a new one; see
+      [`recovery.md`](recovery.md)
+- [x] Sync status in the app: when it last synced, what failed, and which
+      records need attention
 - [x] Real backend: self-hosted sync server (`backend/`), API-key auth with
       per-device tokens, per-account isolation, `docker compose up`
 - [x] Authentication (enrol once per device with an API key; token in the OS
       keychain), plus a devices screen that names and revokes them
+- [x] Sort the list by last edited, date created or title; pinned notes
+      still come first
+- [x] Settings: theme (light, dark or system), how long the trash keeps a
+      note, and how much quiet earns a version snapshot
 - [x] Android + Linux desktop verified; web scaffolded
 
 ### Planned, not built yet
-- [ ] Applying pulled changes locally — the client fetches remote changes
-      but doesn't yet write them into local state, so sync is effectively
-      one-directional today
-- [ ] Conflict resolution (last-write-wins over document snapshots is the
-      intended v1 policy; the algorithm isn't written)
+- [ ] Checkboxes — one document with a rendering mode on top, so every line
+      gains a checkbox when the toggle is on
+      ([ADR-0007](adr/0007-checklists-are-a-view.md)). The editor offers the
+      toggle today and reports it as unavailable.
 - [ ] Live delivery (WebSocket/SSE + push wake-up); clients poll every 5s
-- [x] End-to-end encryption, on for every account — see
-      [`encryption.md`](encryption.md). Sharing and key rotation are specified
-      there and deliberately still unbuilt.
-- [ ] Trash / soft-delete (7-day bin, Keep's window)
-- [ ] FTS search
+- [ ] FTS search — the screen opens, and nothing searches yet. It has to be
+      client-side, because the server never sees plaintext.
 - [ ] Drag-to-reorder (notes and checkbox items)
 - [ ] Background colors/images
-- [ ] Dark mode toggle (system theme already works; no manual override yet)
+- [ ] Version history: older versions are kept, at a cadence you choose in
+      settings, and nothing shows them yet
+- [ ] Sharing and key rotation — specified in
+      [`encryption.md`](encryption.md), deliberately unbuilt
 - [ ] iOS (nice-to-have, not a priority)
 
-### Explicitly out of scope (from v1)
-Voice memos, drawings/canvas, reminders, sharing, collaborative editing,
-Google Keep import. Scale isn't a goal — this is built for one person's
-notes, synced across their own devices.
+The whole backlog, ordered, is in [`roadmap/`](roadmap/ROADMAP.md).
+
+### Explicitly out of scope
+Voice memos, drawings/canvas, reminders, collaborative editing. Scale isn't
+a goal — this is built for one person's notes, synced across their own
+devices.
+
+Two things v1 put here have since moved onto the roadmap rather than out of
+it: **sharing**, which the encryption design already specifies, and
+**importing from Google Keep**, which is a release of its own.
 
 ## Backend (built)
 
@@ -62,20 +81,22 @@ Lives in [`backend/`](../backend/README.md): self-hosted Spring Boot +
 Kotlin + Postgres, API-key auth, `docker compose up`. Intended to
 run inside a private WireGuard network rather than exposed publicly. It
 satisfies the client's `SyncTransport` contract
-(`lib/sync/domain/sync_transport.dart`) — `push()` and `pull()` — which is
-what `HttpSyncTransport` implements against it.
+(`lib/sync/domain/sync_transport.dart`) — `push` and `pull`, plus fetching
+named records and the two purges — which is what `HttpSyncTransport`
+implements against it.
 
 The defining decision, explained in
 [`architecture.md`](architecture.md): the
 server never reads note content. It stores, orders, and distributes opaque
-blobs, which is what keeps the hosted/e2e-encrypted option below open
-instead of foreclosing it.
+blobs. That is what made end-to-end encryption a client-side addition
+rather than a rewrite when it shipped, and it is what a hosted offering
+would rest on.
 
-## Business model (unchanged musings from v1)
+## Business model (musings from v1, one of them now settled)
 
 - Self-hosted: consider a lightweight one-time supporter badge (à la
   Immich); open to revisiting.
-- Hosted: would need e2e encryption, real authN/authZ, and the ops burden
-  that comes with running a service for other people. Not currently
-  planned — but the backend was deliberately built blind to content so
-  that encryption stays a client-side addition rather than a rewrite.
+- Hosted: e2e encryption is no longer the open question it was — it ships
+  on for every account, and the server already holds nothing it could read.
+  What remains is real authN/authZ and the ops burden of running a service
+  for other people. Not currently planned.

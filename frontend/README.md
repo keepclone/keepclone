@@ -32,16 +32,32 @@ fvm flutter run -d linux   # or: -d chrome, -d <android-device-id>
 
 ## Project layout
 
+Feature-first: a feature owns its screens, its logic and its tables, and
+`lib/_gen/` mirrors the whole tree with the generated code.
+
 ```
 lib/
-  core/           cross-cutting utilities (logging)
-  data/           Drift database, tables, repositories
-  domain/         Note/Document domain logic, EditorSession, sync engine
-  presentation/   screens, widgets, cubits
+  main.dart       entry point
+  app.dart        composition root: wiring, the auth gate
+  core/           shared plumbing: the Module interface, logging, http,
+                  theme, util, crypto, app lifecycle
+  database/       AppDatabase and the migration history
+  notes/          data/ domain/ presentation/  (notes, labels, editor,
+                  trash)
+  auth/           data/ domain/ presentation/  (enrolment, keyring,
+                  devices)
+  settings/       data/ domain/ presentation/
+  sync/           data/ domain/ presentation/
 test/             unit + widget tests, mirroring lib/
-tool/             golden_path_check.py -- scripted on-device golden-path check
+tool/             golden_path_check.py -- scripted on-device golden-path
+                  check; argon2_benchmark.dart
 doc/              architecture and product documentation
 ```
+
+Each feature is a module that wires itself; `app.dart` constructs them in
+dependency order and does not implement any of them
+([ADR-0022](../doc/adr/0022-features-are-modules.md)). See
+[doc/architecture.md](doc/architecture.md) for how that fits together.
 
 ## Testing
 

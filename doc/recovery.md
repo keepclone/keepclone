@@ -158,7 +158,7 @@ If your device is signed out *remotely* — because you revoked it — the local
 data is left alone, since deleting it would destroy any changes that never
 reached the server. Sign in again on that device and it picks up where it was.
 
-## Is my data safe if my laptop is stolen?
+## Is my data safe if my device is stolen?
 
 **Partly, and it depends on the machine.** Your notes are stored on the device
 so you can read them offline, so a stolen unlocked machine gives up its notes
