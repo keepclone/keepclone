@@ -10,10 +10,10 @@ import '../../core/crypto/crypto_suite.dart';
 /// {"v": 1, "enc": "none", "data": "<payload>"}
 /// ```
 ///
-/// The backend never looks inside it (backend/doc/architecture.md), which is
-/// what makes end-to-end encryption a client-only concern: an encrypting codec
-/// sets `enc` to its scheme and puts ciphertext in `data`, and the server keeps
-/// storing the same opaque string.
+/// The backend never looks inside it (`backend/doc/architecture/slices.md`),
+/// which is what makes end-to-end encryption a client-only concern: an
+/// encrypting codec sets `enc` to its scheme and puts ciphertext in `data`,
+/// and the server keeps storing the same opaque string.
 ///
 /// The envelope carries a version marker from v1 precisely so a device running
 /// an older build can tell "this is encrypted and I cannot read it" apart from

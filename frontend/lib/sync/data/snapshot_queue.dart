@@ -289,7 +289,7 @@ class SnapshotQueue {
   /// either way, and no edit is lost by one: the rows that did not make it
   /// stay where they are and the next launch tries again. Loud rather than
   /// swallowed, matching how the sync loop reports what it cannot fix
-  /// (`frontend/doc/architecture.md`).
+  /// (`frontend/doc/architecture/sync-scheduler.md`).
   Future<void> resumeScheduled() async {
     final List<ScheduledSnapshotRow> rows;
     try {

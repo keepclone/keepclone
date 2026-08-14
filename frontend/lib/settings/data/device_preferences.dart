@@ -16,7 +16,7 @@ import '../../database/app_database.dart';
 /// dismissed here has not been read anywhere else. That also keeps
 /// `SettingsService`'s invariant intact -- every write there marks the
 /// settings record dirty, and a device preference must not
-/// (`frontend/doc/architecture.md`).
+/// (`frontend/doc/architecture/settings-and-bootstrap.md`).
 ///
 /// The two differ in what signing out does to them, and the key file says
 /// which is which (`core/database/key_value_table.dart`): the theme survives,

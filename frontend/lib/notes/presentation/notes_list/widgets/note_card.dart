@@ -13,7 +13,8 @@ import '../../../domain/note_service.dart';
 /// A note's card in the list: title, a plain-text preview of its document
 /// content, and pin/archive actions. The preview is loaded lazily per card
 /// (rather than joined into the notes-list query) to keep the Note and
-/// Document domains queried independently, per architecture.md.
+/// Document domains queried independently, per
+/// `frontend/doc/architecture/editor.md`.
 class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,

@@ -13,7 +13,7 @@ import 'note.dart';
 import 'note_service.dart';
 
 /// Owns one opened note's [EditorState] for the lifetime of the editing
-/// screen (architecture.md's `EditorSession`): loading, applying edits,
+/// screen (`frontend/doc/architecture/editor.md`): loading, applying edits,
 /// persisting, and undo/redo. Undo/redo needs no extra bookkeeping here —
 /// [EditorState.undoManager] is already a fresh instance per [EditorState],
 /// so disposing this session destroys the undo history for free.
@@ -321,8 +321,8 @@ class EditorSession extends ChangeNotifier {
     try {
       // Never `await null`: with nothing written this would otherwise await
       // a pre-completed future, whose continuation belongs to the root zone
-      // and never runs under a widget test's clock (architecture.md, "a few
-      // things that bit us").
+      // and never runs under a widget test's clock
+      // (`frontend/doc/architecture/things-that-bit-us.md`).
       if (pending != null) await pending;
       await _noteService.endSession(_note.id, discardIfEmpty: _justCreated);
     } on Object catch (error, stackTrace) {

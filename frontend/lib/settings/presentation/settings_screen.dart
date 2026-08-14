@@ -12,7 +12,7 @@ import 'widgets/choice_sheet.dart';
 /// one here changes it on every device; the theme is this installation's and
 /// goes nowhere. The screen does not say which is which -- what it shows is
 /// the effect, and the boundary is described where it is implemented
-/// (`frontend/doc/architecture.md`).
+/// (`frontend/doc/architecture/settings-and-bootstrap.md`).
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 

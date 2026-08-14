@@ -19,7 +19,8 @@ before working there rather than assuming this file is the whole story.
 
 - `README.md` — what this is, current status, known gaps
 - `doc/adr/` — decisions that are settled, and why (start at its README)
-- `doc/architecture.md` — the system: data model, sync protocol, wire contract
+- `doc/architecture.md` — the system: data model, sync protocol, wire
+  contract. An index; each scope has its own file under `doc/architecture/`
 - `doc/prototype.md` — product scope, and what is deliberately out of it
 - `doc/security.md` — the threat model and what the server can learn
 - `doc/encryption.md` — the key hierarchy, and what wraps what
@@ -27,7 +28,8 @@ before working there rather than assuming this file is the whole story.
 - `doc/roadmap/` — the single backlog: what is open, and what runs next
   (`doc/roadmap/bin/roadmap.py next`)
 - `frontend/doc/architecture.md`, `backend/doc/architecture.md` — how each
-  component is built
+  component is built; both are indexes into an `architecture/` folder beside
+  them
 
 Cross-cutting design lives at the repo root because nearly every decision
 here spans both sides of the wire; the sync model is described once, in

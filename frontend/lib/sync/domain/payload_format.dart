@@ -9,7 +9,7 @@ import 'unreadable_record.dart';
 ///
 /// It is bumped only by a change that breaks decoding; an additive field
 /// rides the round-trip rule instead. A bump is recorded here, in ADR-0026
-/// and in `doc/architecture.md`'s wire section, and it is forever: decoders
+/// and in `doc/architecture/versioning.md`, and it is forever: decoders
 /// for older generations are never deleted, because retained history keeps
 /// every generation reachable
 /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).

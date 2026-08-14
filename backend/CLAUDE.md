@@ -121,6 +121,6 @@ enough to launch Gradle — do not add a system JDK requirement.
 Spring Boot 4 split its starters per technology, ships Jackson 3
 (`tools.jackson`, `asText()` is now `asString()`), and moved MockMvc's
 autoconfiguration. Testcontainers 2.0 renamed its artifacts. The full list,
-with the symptoms each produces, is in `backend/doc/architecture.md` under
-"A few things that bit us building this" — check there before debugging a
-dependency or import that looks like it should obviously work.
+with the symptoms each produces, is in
+`backend/doc/architecture/things-that-bit-us.md` — check there before
+debugging a dependency or import that looks like it should obviously work.

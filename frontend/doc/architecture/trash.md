@@ -1,0 +1,64 @@
+# The trash is a screen of its own
+
+`TrashScreen` is pushed from the drawer the way settings and labels are, and
+it is deliberately **not** a fourth `NotesView` beside active, archive and
+label. Once it has its own app bar, no search field, no sort order, no column
+toggle, no create button, its own card actions and its own tap, all it would
+share with `NotesListScreen` is a grid and an empty state — and it would have
+to carry a "which view am I" branch through every one of those.
+
+**The banner states the rule once, and no card counts down.** Keep does the
+same, and the alternative was a per-note deadline that needs a "time left"
+formatter and changes on a screen nobody is watching. The number comes from
+`SettingsService.current.trashWindow`, never a hard-coded seven days, so a
+device that has pulled a longer window says the longer one — and the cubit
+watches the settings stream, so a window changed on another device corrects
+the sentence under an open screen. Dismissing it writes a `DevicePreferences`
+key: it describes this installation, so it must not touch the settings record,
+whose every write marks that record dirty. Unlike the theme it does **not**
+survive signing out — what it states is the account's window, and the next
+account has its own and has never been told it.
+
+**Delete forever is a second trigger for a purge that already existed**
+([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)). The tap
+writes a `note_purge_requests` row and withdraws whatever the note still owed
+the account; `NoteService.trashedPastWindow` then unions those ids with the
+ones whose window elapsed, and sync — which cannot tell the two apart — issues
+the same `DELETE /sync/records/{id}` on its next flush. The notes domain never
+reaches for the transport, and sync never learns what made a note eligible.
+
+Three consequences worth knowing:
+
+- **A requested note is invisible but present.** It is out of `watchTrash()`
+  by a `NOT IN` subquery — one watched query, so the card leaves the moment
+  the row is written — out of `watchNotes()` because it is still trashed, and
+  its row survives until the purge lands. That survival is the point: it is
+  what leaves the request *owed* rather than lost when the device is offline.
+  Anything counting notes has to expect it.
+- **Emptying the trash is one `DELETE` per note.**
+  `SyncEngine._purgeFinishedRecords` loops and forgets after each success, so
+  a partial failure leaves the rest requested and retried on the next flush.
+  Batching it into one call needs a server change.
+- **The request is never pushed.** The alternative is a snapshot of a note
+  whose content says to destroy it, and it buys nothing: a device too offline
+  to issue the `DELETE` is too offline to push anything.
+
+**A trashed note opens in the ordinary editor, read-only.** It learns that
+from `Note.trashedAt` — the row the editor already watches — rather than from
+a flag the trash screen passes in, so a note restored underneath an open
+editor becomes editable with nothing having to say so. The bottom bar is
+disabled entirely but for the more button, whose sheet is its own two entries
+rather than the live note's list greyed out: in the trash there is nothing to
+search, colour or label. Restoring or deleting forever from that sheet pops
+the screen.
+
+**Tapping the title or the body says why nothing happened**, over a
+`Listener` rather than a `GestureDetector`. A read-only `AppFlowyEditor`
+still handles taps to move the caret and select text, so a gesture detector
+wrapped around it would lose the arena to the editor's own recognisers, and
+absorbing the pointer instead would win the tap and take scrolling and
+selection with it. A listener never enters the arena at all, so both happen.
+It compares the up position against the down one so a scroll is not announced
+as a tap. The notice offers **Restore** and, unlike the sheet's, leaves the
+user in the editor: they tapped the note to edit it, and it is now a note
+they may edit.

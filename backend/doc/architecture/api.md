@@ -1,0 +1,109 @@
+# The API
+
+All JSON, all snake_case on the wire (Kotlin DTOs stay camelCase; Jackson
+bridges them via one property in `application.yml`).
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /server/info` | identify the server, whether it creates accounts, and the API versions it speaks and requires |
+| `POST /accounts` | create an account, returning its first API key |
+| `POST /auth/enrol` | trade an API key for this device's token |
+| `GET /auth/devices` | the account's devices, without their names |
+| `DELETE /auth/devices/{id}` | sign a device out for good |
+| `GET /auth/keys` | the account's API keys, without revealing them |
+| `POST /auth/keys` | mint a key, returned exactly once |
+| `DELETE /auth/keys/{id}` | revoke a key |
+| `GET /account/key-material` | the account's wrapped keyring, for a device that is unlocking |
+| `PUT /account/key-material` | replace it, after a passphrase change |
+| `POST /sync/push` | store snapshots, get back the `seq` range they occupied and what was refused |
+| `POST /sync/pull` | get snapshots after a cursor |
+| `POST /sync/records:fetch` | get named records by id, for bootstrap |
+| `DELETE /sync/records/{recordId}` | purge a record: all its rows, plus a tombstone |
+| `POST /sync/snapshots:purge` | purge specific versions by `seq` |
+
+`push` and `pull` mirror the client's `SyncTransport` exactly — that
+interface is the specification this was built to satisfy.
+
+**`/auth` is a mixed-authentication prefix.** `POST /auth/enrol` is anonymous
+because a device that has not enrolled has nothing to authenticate with,
+while the two credential-management routes beside it are not. The chain lists
+every public path individually and by method; a `/auth/**` permitAll would
+hand an anonymous caller the account's keys, so
+`CredentialManagementApiTest` asserts the 401 and says so in the test names.
+
+**Every request declares the client's API version, and the floor is
+enforced before authentication.** `ApiVersionFilter` reads
+`Keepclone-Api-Version` and answers **426** to anything below
+`keepclone.server.api.min-version` (default 1) — including a request that
+declares nothing, which is every build predating the header
+([ADR-0029](../../../doc/adr/0029-api-version-negotiation.md)). It sits before
+`DeviceTokenAuthFilter` so a client too old to be served is told that
+instead of being handed a 401 for a token this server was never going to
+honour. Two paths are exempt: `/server/info`, which carries the explanation
+and must stay reachable by exactly the client that can reach nothing else,
+and `/actuator/health`, because a liveness probe is the operator's and not
+a client's. The 426 body is the only error carrying more than a code —
+`{"error": "api_version_too_old", "api_version", "min_api_version"}` — since
+a client cannot act on the floor without knowing what it is.
+
+**The account always comes from the token, never from the request body.**
+There is no parameter a client could set to reach another account's data;
+isolation is not a filter that could be forgotten but the only way the query
+can be written.
+
+**`push` returns the `seq` range it occupied.** Clients use its contiguity
+with their own cursor to skip their own writes without the server filtering
+by device — see
+[the root architecture doc on echo suppression](../../../doc/architecture/sync-loop.md).
+
+**Reads hand back `client_change_id`.** It is the idempotency key the
+pushing device minted, and it comes back on both read paths because clients
+name the version an edit was based on by it: without it a device cannot map
+a payload's parent onto a version it has actually seen, and every concurrent
+edit looks like a fork
+([ADR-0027](../../../doc/adr/0027-fork-detection-and-resolution.md)). It is a
+plaintext column the server already stores and already deduplicates on, so
+returning it reveals nothing new. Both paths answer with the same shape on
+purpose — a record must apply identically whether it arrived by cursor scan
+or by id.
+
+**A push is atomic per record, not per request.** The batch is walked once
+in request order — so request order becomes `seq` order exactly — and every
+snapshot of a record that has any invalid snapshot in the batch is stepped
+over, including the ones that would pass on their own, so a version chain is
+never half stored. The answer is a **200** carrying
+`rejected: [{client_change_id, field, reason}]`, because part of the request
+succeeded and the client holds precisely the rows named
+([ADR-0028](../../../doc/adr/0028-outbox-gate.md)). `seq_by_client_change_id`,
+`first_seq` and `last_seq` describe the stored snapshots only.
+
+**Push is therefore the one endpoint that does not validate at the binding
+edge.** `@Valid` can refuse a request or nothing, which is the opposite of
+what per-record atomicity needs, so the two snapshot rules — the record-id
+shape and the content ceiling — moved into `SyncService`. The constants stay
+in `SyncDtos.kt` with the reasoning that argues them, and the service
+imports them, so there is one definition rather than two that can drift.
+
+**Both opaque blobs are capped.** `content_json` may be at most **1 MiB**
+per snapshot and `material_json` at most **16 KiB** — the first checked in
+`SyncService.push` and named in `rejected`, the second by
+`jakarta.validation` on its request DTO, which still answers 400 because
+key material has no per-record answer to give. The snapshot ceiling is the
+one that matters: the log
+takes a row per version and caps versions at nothing, so it is what decides
+whether an account can use the server as free storage. 1 MiB is roughly 17×
+the largest note a client could legitimately send — see
+[ADR-0012](../../../doc/adr/0012-blind-append-only-log.md) for the arithmetic.
+Neither cap looks inside; they bound size and nothing else. Bounding an
+*account* rather than a record is a separate, unbuilt concern.
+
+**The purge endpoints are atomic server-side**, so a client crash cannot
+leave a half-deleted note, and `snapshots:purge` refuses to delete the
+highest `seq` for any record. That rail matters because the list of versions
+to delete comes from client-side logic.
+
+**`pull`'s cursor keeps advancing** even when a page comes back empty,
+otherwise the only active device on an account would rescan its whole
+history forever — but it never advances past a row the same call did not
+deliver, which is what
+[`persistence.md`](persistence.md)'s read order buys.

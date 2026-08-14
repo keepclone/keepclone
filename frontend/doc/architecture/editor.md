@@ -1,0 +1,198 @@
+# The editor's two domains, and one session
+
+What is on screen when a note is open is [`editor-screen.md`](editor-screen.md);
+this page is the state behind it.
+
+## Two domains, one document editor — locally only
+
+Two things happen when you open a note, kept deliberately separate **in the
+client**:
+
+- **Note domain** — title, pinned, archived, labels, rank, timestamps.
+  Simple state, lives in the `notes` table.
+- **Document domain** — the rich content, owned by
+  [AppFlowy Editor](https://github.com/AppFlowy-IO/appflowy-editor). We
+  don't reimplement a document model; `documents.content_json` just
+  stores whatever `Document.toJson()` produces.
+
+They're joined by `noteId`, and locally a change to one never implies a
+change to the other — pinning a note doesn't touch the document, and typing
+doesn't touch the note row. That separation is what keeps the notes list off
+the document blobs and gives `EditorSession` a single thing to own.
+
+> **This split does not exist on the wire.** A note syncs as *one* snapshot
+> carrying both halves ([ADR-0011](../../../doc/adr/0011-one-snapshot-per-note.md)).
+> The apparent inconsistency is deliberate: it is the right boundary for UI
+> and state, and the wrong one for a blind server, which would need a
+> discriminator column purely to serve a distinction it is not supposed to
+> have. Read ADR-0011 before "fixing" it in either direction.
+
+### Why AppFlowy, and when to revisit it
+
+Decided in [ADR-0006](../../../doc/adr/0006-appflowy-editor-stays.md). AppFlowy
+Editor is heavier than Google Keep's actual formatting needs (Keep offers
+roughly h1/h2, bold, italic, underline, and clear-formatting). It was kept
+anyway: it is already integrated and working, it covers the formatting Keep
+has plus room to grow, and — importantly — the sync layer no longer depends
+on it. Since what crosses the network is a snapshot the server never parses,
+swapping editors later is a client-local migration, not a protocol change.
+
+The thing most likely to force a re-evaluation is the checklist experience
+(drag-to-reorder items, checked items graying out and sinking to the bottom).
+Note that this is *not* a second kind of note: in Keep, checkboxes are a view
+toggle over the same content, and inline formatting survives toggling them.
+AppFlowy already ships todo-list nodes and is used this way by AppFlowy's own
+app, so this is expected to be app-layer work — but if it fights us,
+`super_editor` (finer per-line control) and `flutter_quill` (a Delta model
+close to Keep's line-based one) are the alternatives worth spiking.
+
+## EditorSession: the editor's lifetime, in one object
+
+`EditorSession.open(noteId)` loads a note and its document and builds one
+`EditorState` that lives exactly as long as the editor screen is open.
+Two things fall out of this almost for free:
+
+- **Undo/redo is session-scoped.** AppFlowy's `UndoManager` belongs to the
+  `EditorState`, so closing a note and reopening it starts a fresh, empty
+  history — no manual bookkeeping required.
+- **One funnel.** Every keystroke flows through
+  `EditorSession._onTransaction` → `NoteService.recordTransaction`,
+  the single place that (a) overwrites the `documents` row and
+  (b) marks the note dirty — in one transaction, so text can never
+  end up safe on this device and unknown to every other. A future
+  remote-accepted change would go through the same funnel.
+
+### Closing an editor settles the note
+
+`EditorSession.dispose` hands the note back to `NoteService.endSession`,
+which settles it:
+
+| The note | What closing does |
+|---|---|
+| created for this session, still holds nothing | **discarded**: trashed, and `discardedNotes` says so |
+| a version waited out the session | that version becomes the note, the local text becomes a conflict copy |
+| every note | its pending snapshot is taken now rather than on the timer |
+
+**Discarding is trashing**, which is what Keep does: an empty new note is
+created like any other and backing out of it puts it in the trash rather
+than leaving it in the list, and the shell says `Empty note discarded`. It
+needs no mechanism of its own for that reason — the trashed state syncs as
+an ordinary snapshot, every device converges on it, and the retention window
+drops it seven days later
+([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)).
+
+**Empty** means no title and no body text (`notes/domain/note_content.dart`).
+Labels, pinning and archiving are not content, so a pinned, labelled note
+with no words in it is still discarded — Keep's reading of the same
+question.
+
+Only a note the session created: `justCreated`, which only the notes list
+can say, because it is what created the note. An existing note the user
+emptied is an edit, and stays.
+
+The discard runs **before** the commit on close, so what goes to the account
+is the trashed note rather than an empty live one corrected a moment later.
+
+**Whether the note holds anything is read from the database, not from the
+editor.** The last keystroke's write has committed by then — the session
+waits for it, see `EditorSession._track` — and a note kept or thrown away on
+a stale reading is the one mistake this must not make. Nothing waits on the
+settle itself: a failure is logged, and costs nothing, because the schedule
+in `scheduled_snapshots` still owes whatever snapshot it missed.
+
+### The document is owned; everything else is watched
+
+The `EditorState` is the session's own — that is the point of the class. The
+note and the label set are not: they come from `NoteService.watchNote(id)`
+and `LabelService.watchIndex()`, and a mutator writes and waits for the row
+to come back rather than patching what it just sent.
+
+The version that patched is what this replaced, and it was wrong in the one
+field the notes list sorts by: `updateTitle` stamped an `updatedAt` of its
+own — a *different* time from the one `NoteRepository.update` wrote, and to
+milliseconds where the column stores seconds — while the toggles did not
+touch it at all. The screen and the list beside it disagreed about when the
+note was last edited.
+
+Watching costs an event-loop turn: after `await session.togglePinned()` the
+pin is in the database and not yet on screen. It buys the changes a session
+cannot make for itself — a label attached on the labels screen, a label
+renamed by sync, a version pulled from the account — which used to arrive
+only when something remembered to call a `reloadNote()` that no longer
+exists.
+
+Because drift re-runs a watched query on any write to the tables it reads,
+`NoteRepository.watchNote` ends in `.distinct()`; without it, typing in one
+note would redraw every other note's open editor.
+
+"Exactly as long as the screen" is the intent, not something the types
+enforce: `open()` is asynchronous and nothing cancels it, so a note popped
+while it is still loading produces a session no screen is left to own.
+`NoteEditorScreen._adoptSession` is where that is caught — it disposes such
+a session on arrival, because it is the last code that will ever hold it.
+
+### A live session is a writer, so sync waits for it
+
+Decided in
+[ADR-0030](../../../doc/adr/0030-versions-arriving-under-a-live-editor.md).
+What it replaced: `NoteService.applyRemote` wrote the `notes` and
+`documents` rows underneath an open session, and the session's next
+transaction wrote its in-memory document back over them — so whichever side
+survived was decided by whether the user happened to type again, silently
+either way.
+
+The rule turns on what the note *owes*, not on what the screen is doing, and
+"owes" means one thing: a row in `scheduled_snapshots`, which
+`RecordGateway.hasPendingSnapshot` is how the note domain asks. Two notions
+of dirty would eventually disagree, and the disagreement would be a lost
+edit.
+
+| The note | What happens to the arriving version |
+|---|---|
+| no session | its pending snapshot is flushed, then the version applies |
+| session, nothing scheduled | applies, and the session reloads |
+| session, scheduled edit | held until the session ends |
+
+The first row is not about editors. A snapshot is assembled from the domain
+tables when the edits stop, so between a change and its flush the edit
+exists *only* there — and the outbox gate cannot help, because there is no
+queued row for it to hold yet. Flushing before applying is what makes that
+edit visible to the gate.
+
+The third row is where the editor differs from everything else: it keeps
+writing. Applying underneath it would be undone by the next keystroke, and
+reloading it would delete text under a cursor, so the version waits in
+`held_note_versions` — the payload itself, durably, because the pull cursor
+has already moved past it.
+
+**A held note is frozen in both directions**, which is the part that is easy
+to leave out and expensive to leave out. A session goes on flushing every
+five seconds of quiet, and each of those rows is assembled from tables that
+provably exclude the held version — so releasing one overwrites, on the
+server, the version this device chose to wait on. `SyncEngine._released`
+asks `RecordGateway.isFrozen` first and leaves those rows queued. They are
+not lost: when the session ends they leave the outbox with the conflict
+copy.
+
+When the session ends `NoteService.endSession` settles it, in **one
+transaction whose internal order is the point**: the local text is read out
+of the domain tables, the note's queued rows and pending snapshot are
+withdrawn, the copy is written, and only then does the held version
+overwrite the tables the local text came from. Anything less atomic either
+loses that text or leaves a hold that makes a second copy at the next
+launch. Keep-both itself belongs to the note domain, called from two places:
+the gate, for a queued row, and the closing session, for a held one.
+
+**A session that never closes is why the release also runs at launch.** A
+killed process leaves the version durable and the session not, so
+`releaseHeldVersions()` runs from the same post-frame callback as
+`resumeScheduled()` and before it — releasing withdraws what the note owed,
+so resuming afterwards finds nothing stale to take a snapshot of.
+
+**Showing the arriving version means replacing the `EditorState`.**
+AppFlowy's `Document` is final on it, so a new document is a new state; the
+session swaps the field, re-subscribes its transaction listener and
+notifies, and `AppFlowyEditor.didUpdateWidget` picks the new one up. The
+undo history goes with it, which is honest — it described a document this
+note no longer has. This only ever happens on the middle row of the table
+above, so there is nothing of the user's in that history to lose.

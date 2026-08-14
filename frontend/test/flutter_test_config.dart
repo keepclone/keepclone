@@ -17,7 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// real timer, so `await service.watchSomething().first` in a test body
 /// waits for a turn that only `pump` can give — and only the body can call
 /// `pump`. Assert through the widget tree or await a future read instead;
-/// the Testing section of `doc/architecture.md` has the rule.
+/// `frontend/doc/architecture/testing.md` has the rule.
 ///
 /// `test/integration/` has a config of its own that overrides this one —
 /// the binding this file initialises would block those tests' real HTTP.

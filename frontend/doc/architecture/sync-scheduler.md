@@ -1,0 +1,135 @@
+# When sync runs, and what happens when it fails
+
+Two components own the loop and `app.dart` owns neither. What a single flush
+*does* is [`sync-engine.md`](sync-engine.md).
+
+**When the loop runs is a decision, not an accident**
+([ADR-0021](../../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md)).
+There is no background sync: the client syncs while it is open, plus one
+best-effort push as it leaves the foreground, so a note written just before
+the app closes usually reaches the server rather than waiting for the next
+launch. Best-effort means exactly that — when the platform's grace window
+closes first, the queue rows stay intact and go out next time.
+
+Both halves of that exit are built, and both are one method:
+`SyncModule.deliverOnTheWayOut` flushes the queue and then asks the
+scheduler to sync. The order is load-bearing rather than incidental — the
+flush makes queue rows and the push reads them, so a push that ran first
+would carry the previous version. The flush happens even with nobody signed
+in, because durability does not depend on there being a session; only the
+push is skipped. A schedule the process never got to take is still resumed
+at the next launch, which is what covers the exits nothing is told about
+([`outbox.md`](outbox.md)).
+
+**One of the two exits actually waits.** `hidden` is the platform telling
+the app it is going, so the attempt is started and never awaited — nothing
+may delay the app leaving. `didRequestAppExit`, the desktop close button, is
+the platform *asking*, and `OnLeavingForeground` awaits it. So the exit push
+is bounded by a two-second timeout there: `ApiClient` sets no request
+timeout of its own, and an unbounded wait would turn a server that accepts a
+connection and then says nothing into a window that will not close. A
+timed-out attempt reports `SyncSkipReason.timedOut` rather than a failure —
+the flush it started may still be running, and a queue row is forgotten only
+on the server's acknowledgement, so nothing is lost either way.
+
+**Two components own the loop, and `app.dart` owns neither.**
+
+- **`SyncScheduler`** (`sync/domain/`) says *when* a flush runs, next to the
+  engine that says what one does. It holds the interval, the timer, the
+  in-flight guard, the preconditions and the policy for a failed sync, and
+  builds nothing: every dependency arrives through its constructor, which
+  is what lets it be tested without a widget tree or a network.
+- **`SyncModule`** (`sync/`) is the feature's module. It is the only place
+  the per-session stack is assembled — `ApiClient` → `SyncApiClient` →
+  `Aead1SyncCodec` → `HttpSyncTransport` → `SyncEngine` — and the only
+  place sync names what it needs from elsewhere. It publishes `syncNow()`
+  and a stream of outcomes; `SyncEngine` is deliberately *not* on the
+  provider context, because a caller reaching it directly walks around the
+  in-flight guard.
+
+**The preconditions arrive as a value, not a poll.** The module derives a
+`SyncActivation` from `AuthService.session`: a session *and* a keyring
+produce `SyncActive`, carrying the engine and the hook that releases it;
+either one going produces `SyncSuspended`. The scheduler subscribes, so a
+suspension stops the loop entirely rather than leaving it to discover a
+missing session per tick. The preconditions are then explicit — a session, a
+keyring, no flush in flight, not disposed, and this build not being below
+the server's API floor — and a tick that fails one is skipped, never queued.
+
+`SyncActivation` is also the seam `F031` widens: a biometric lock drops the
+keyring while keeping the session, and pulling stays safe without it, so
+that becomes a third activation permitting pull and not push. Nothing
+outside these two components may assume one keyring answer covers a whole
+flush.
+
+**The failure policy is in one place, and nothing is swallowed.** An
+unreachable server is quiet — `ApiClient` turns every transport failure
+into an `ApiException` with no status code, which is what makes "offline"
+distinguishable from "broken". Everything else — a `SyncCodecException`
+from encode, a `StateError` from deriving a record id with no keyring,
+anything out of the purge loop — is logged at severe with its stack.
+Before this, the widget that owned the timer caught only `ApiException`, so
+all of that became an unhandled async error with no handler and no log,
+every five seconds.
+
+**What a failure *is* lives apart from what is reported about it.**
+`classifySyncFailure` answers the first — unreachable, temporary,
+permanent, update-required, a refused session, or a defect — and both
+`SyncEngine` and `SyncScheduler` ask it: the engine to decide whether to
+hold the rows a push carried, the scheduler to decide what to publish. Two
+classifiers would have drifted, and the drift would be an outbox replaying
+a batch the user was told was refused
+([ADR-0028](../../../doc/adr/0028-outbox-gate.md) §3).
+
+**A 401 is the one that cannot be read off a status code.** What it means
+depends on which kind of client sent it, and only the API boundary knows
+that ([`auth.md`](auth.md)): it raises `SessionRejected`, which the
+classifier reports as `SyncSessionRejected` and does not act on — the
+session has already ended, and the scheduler stops because the session went
+null. The outcome exists so a user who pressed "Sync now" is told why
+nothing happened. It is named for the *session* because two other refusals
+share this classifier and neither is this one: content the server will never
+accept is `SyncRejected`, with the rows it named already held, and a client
+below the API floor is `SyncUpdateRequired`, which blames no row. The
+permanent class is listed rather than taken as "any 4xx", because the rest
+of that class says something else entirely: a 404 is the wrong address and a
+429 is "not now".
+
+**Below the floor, the loop stops rather than retrying.**
+`ApiClient` puts `Keepclone-Api-Version` on every request, and a server that
+answers **426** has said something no later tick can change
+([ADR-0029](../../../doc/adr/0029-api-version-negotiation.md) §4). So
+publishing `SyncUpdateRequired` cancels the timer and raises
+`SyncModule.updateRequired`, a fifth precondition every subsequent attempt —
+including a pressed "Sync now" and the exit push — reports as
+`SyncSkipReason.updateRequired`. One refusal per launch, not one every five
+seconds. The next `SyncActive` clears it, because a re-enrolment may be
+pointed at a server with a different floor.
+
+Only the server half stops. Notes are still written, snapshots still queue,
+and the queue drains once the build is new enough — so the prompt is a
+standing `MaterialBanner` above the notes list
+(`sync/presentation/update_required_banner.dart`) rather than a gate or a
+dialog, and it carries no action, because every remedy is outside the app.
+Before enrolment the same fact arrives from `/server/info` instead: the
+login screen compares `apiVersion` against `minApiVersion` and renders the
+explanation in place of the key field, naming both numbers. A server that
+sends neither field is read as speaking version 1, which is exactly what a
+server predating them speaks.
+
+**On teardown the loop stops before its stack goes.** A flush already in
+flight finishes, its outcome is dropped rather than reported — a failure
+from a session the user has already left is not one anyone can act on — and
+only then is the `ApiClient` closed. `Module.dispose()` is `void`, so the
+module starts that without blocking the widget tree.
+
+The exit push lives here too, as another caller of `syncNow()`
+(`deliverOnTheWayOut`, above), and `SyncStatusTracker` as a listener on
+`outcomes` ([`sync-status.md`](sync-status.md)). The module holds the
+`SnapshotQueue` for the first of those, and it is the one dependency it has
+that is not per-session: the queue outlives every session, because what it
+holds has to survive signing out and back in.
+
+`HttpSyncTransport` talks to the real backend; `MockSyncTransport` remains
+for tests. Swapping the real one in required no change to `SyncEngine` or
+the repositories, which is what the abstraction was for.

@@ -41,7 +41,7 @@ rather than hand-editing `pubspec.yaml`.
 * **Feature-first, flat**, mirroring the backend's package-by-feature
   layout: `notes/`, `auth/`, `sync/`, each with `data/ domain/
   presentation/` inside. Shared plumbing is in `core/`; `database/` holds
-  `AppDatabase` and the migrations. See `doc/architecture.md`.
+  `AppDatabase` and the migrations. See `doc/architecture/layers.md`.
 * **A table definition belongs to its feature**, not to a schema folder --
   `notes/data/notes_table.dart`, not `database/tables/`. `AppDatabase` is a
   composition root and may import all of them.
@@ -296,7 +296,7 @@ the root `CLAUDE.md`. Dart specifics:
 * **In a widget test, never await a drift stream** (`watchX().first`
   deadlocks against the fake clock, and `tester.runAsync` does not help).
   Pump and assert through the tree, or await a future read; a stream's own
-  contract belongs in a VM test. See Testing in `doc/architecture.md`.
+  contract belongs in a VM test. See `doc/architecture/testing.md`.
 * **Fakes go in the test file** that uses them, as small classes
   implementing the real interface. No `mockito`/`mocktail`.
 * **Network:** inject an `http.Client` and use `package:http/testing.dart`'s

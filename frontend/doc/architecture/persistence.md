@@ -1,0 +1,98 @@
+# Persistence (Drift / SQLite)
+
+| Table | Purpose |
+|---|---|
+| `notes` | Note-domain state |
+| `documents` | Document-domain state (one row per note) |
+| `held_note_versions` | versions waiting for an editor to close |
+| `labels` | the account's labels: one row per entry, four states |
+| `note_labels` | which labels a note carries, one row per pair |
+| `note_purge_requests` | notes the user asked to be rid of now, until the delete lands |
+| `settings` | one row: where the labels and devices records live, and the account's two settings |
+| `record_snapshots` | the outgoing sync queue, for records of every kind |
+| `record_heads` | where each record currently is on the server, and its kind |
+| `applied_record_formats` | what an applied version declared, where it declared anything |
+| `scheduled_snapshots` | records whose next snapshot has not been taken yet |
+| `pending_snapshot_purges` | server-side versions waiting to be purged |
+| `quarantined_records` | versions this device pulled and could not apply |
+| `key_value` | device id, the theme, whether the trash banner was read, and the persisted pull cursor |
+
+The first seven are the **domain tables**: the account's own content, written
+through the feature services and read by the UI. The seven below them
+are sync's bookkeeping. The domain tables are what a snapshot is built *from*
+([`sync-engine.md`](sync-engine.md)); the queue that carries one is
+[`outbox.md`](outbox.md), and the label set has rules of its own
+([`labels.md`](labels.md)).
+
+`note_purge_requests` is a domain table for the same reason
+`held_note_versions` is: *which notes this domain has finished with* is a
+notes rule, and sync only asks for the answer
+([ADR-0023](../../../doc/adr/0023-records-route-to-their-domain.md)). It is a
+table rather than a column on `notes` because `NoteRepository.replace` writes
+the whole row from an arriving snapshot, so a version a sibling pushed for a
+requested note would silently clear the column and lose the request.
+
+`held_note_versions` sits with the domain tables rather than with sync's,
+and that placement is the decision: *when* a version waits is the note
+domain's rule, not the wire's ([`editor.md`](editor.md)).
+`quarantined_records` sits on the other side of that line for the mirror
+reason: at the decode boundary a record has no known kind — it is inside the
+payload that would not open — so there is no domain to hand it to
+([ADR-0024](../../../doc/adr/0024-unapplicable-records-are-quarantined.md) §6).
+
+**The two holds are not one hold**, however alike the tables look.
+`held_note_versions` holds what must not be applied *yet* and keeps one row
+per note; `quarantined_records` holds what **cannot** be applied and keeps
+one row per version, because a merged kind's intermediate version can carry
+entries its successor does not. An editor closing releases the first; a
+repair — a keyring, an upgrade — releases the second. They share exactly one
+thing, the outbox freeze, and sharing a release rule between them would be a
+bug.
+
+`record_heads` is one row per record — the `seq` and change id of the newest
+version this device knows the server holds, and the record's kind — written
+from both directions, for every kind. It answers two questions. Per row, it
+is what a queued row's `parentChangeId` is compared against
+([ADR-0027](../../../doc/adr/0027-fork-detection-and-resolution.md)). Read as a
+*set*, it is the records this device knows the account had, which is the only
+thing a rejoining device can subtract a complete re-read of the log from to
+find what was deleted while it was gone
+([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)) — and
+that is what the `kind` column is for, since a deletion found that way has no
+tombstone and therefore nothing else to say whom to ask about it.
+
+It looks like `pending_snapshot_purges` and is not: that one has a row per
+*superseded* version and only for the two kinds that keep no history, this
+one has a row per record and nothing is ever owed on it. Folding them
+together would still mean a filter in the purge query and a pruning rule to
+stop note heads accumulating forever.
+
+`applied_record_formats` is the other row-per-record table, and it is sparse
+where `record_heads` is not: it exists only for records whose newest applied
+version said something this build could not fully act on — a `min_write`
+above what its decoders support, or fields the owning domain did not
+understand ([ADR-0026](../../../doc/adr/0026-payload-format-versioning.md)). A
+version that says neither deletes the row rather than writing an empty one,
+so "there is a row" stays a fact. `min_write` is kept as the number the
+writer declared rather than as a frozen flag, which is what lets an app
+upgrade lift the freeze by comparison instead of by the record arriving
+again.
+
+`pending_snapshot_purges` is the memory that makes purge-on-push possible.
+Labels and settings keep only their newest version, so the client needs the
+predecessor's `seq` — knowledge only it has, arriving in a push ack or on a
+pull. A row is removed once the purge it describes has succeeded, so a purge
+attempted while offline is simply retried. It holds no content, which is what
+separates it from `record_snapshots`: one is what this device owes the server,
+the other is what it owes the server a *delete* of.
+
+**The record abstraction stops at the wire.** These are real tables with real
+columns, and feature work never sees a record — that view exists only in the
+sync layer, where the server must not understand anything
+([ADR-0018](../../../doc/adr/0018-records-on-the-wire.md)). A note syncs as one
+record; the whole label set syncs as another.
+
+There is one schema version. Earlier upgrade steps described shapes no
+installation ever shipped, so with no production data to preserve they were
+folded into the initial schema — matching the backend, which carries a single
+`V1__init.sql` for the same reason.

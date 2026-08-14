@@ -23,7 +23,7 @@ const deviceIdKey = 'device_id';
 /// reason: it describes the device rather than the account. Keep's theme is
 /// per-device too, and a phone forced into a desktop's theme is the wrong
 /// behaviour -- which is why this is here and not in the settings record
-/// (`frontend/doc/architecture.md`).
+/// (`frontend/doc/architecture/settings-and-bootstrap.md`).
 const themeModeKey = 'theme_mode';
 
 /// Whether this device has been told how long the trash keeps a note.

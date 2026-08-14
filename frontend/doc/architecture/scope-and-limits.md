@@ -1,0 +1,21 @@
+# What's not here (yet)
+
+Reminders, background colors/images, FTS search. Concurrent edits now fork
+and keep both sides; what is missing is the surface for *reviewing* a
+conflict copy — comparing the two, merging by hand, collapsing back to one
+(F013).
+Background sync is not missing but declined
+([ADR-0021](../../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md));
+what is genuinely unbuilt is the exit push that decision relies on, and the
+scheduled job that would make delivery independent of the app being opened.
+Deletion is built end to end
+([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)) — the
+editor's delete, trashing, retention, the purge, the rejoin filtering
+([`rejoining-an-account.md`](rejoining-an-account.md)), and the trash screen
+to restore from, delete forever from or empty.
+Ordering and attachments
+are designed and unbuilt (ADRs
+[0015](../../../doc/adr/0015-ordering-via-rank-strings.md),
+[0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)); note
+that `rank_between.dart` is in place ahead of the UI that will use it. See
+[`doc/prototype.md`](../../../doc/prototype.md) for the fuller picture.

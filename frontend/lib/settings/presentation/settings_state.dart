@@ -9,7 +9,7 @@ part '../../_gen/settings/presentation/settings_state.freezed.dart';
 /// of them belong to the account and travel in the settings record, and the
 /// theme belongs to this device and never leaves it. Which is which is a fact
 /// about where they are written, not about how they are displayed
-/// (`frontend/doc/architecture.md`).
+/// (`frontend/doc/architecture/settings-and-bootstrap.md`).
 @freezed
 abstract class SettingsState with _$SettingsState {
   const factory SettingsState({

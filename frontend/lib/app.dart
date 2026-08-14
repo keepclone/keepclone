@@ -216,9 +216,10 @@ class _AppState extends State<App> {
         ],
         // The theme is this device's, not the account's, so it is read from
         // local storage rather than from the settings record and it survives
-        // signing out (`frontend/doc/architecture.md`). Seeded with the value
-        // `main.dart` already read, so the first frame is not a system-themed
-        // one being corrected.
+        // signing out
+        // (`frontend/doc/architecture/settings-and-bootstrap.md`). Seeded
+        // with the value `main.dart` already read, so the first frame is not
+        // a system-themed one being corrected.
         child: StreamBuilder<ThemeMode>(
           initialData: widget.initialThemeMode,
           stream: _themeMode,

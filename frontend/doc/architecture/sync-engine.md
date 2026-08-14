@@ -1,0 +1,74 @@
+# The sync engine
+
+The protocol, the cursor rules and the conflict model are in the root
+[`doc/architecture.md`](../../../doc/architecture.md). What's client-specific:
+
+```
+SyncEngine.flush()
+  -> replay quarantined_records    retry what earlier passes could not apply
+  -> SyncTransport.pull(cursor)    drain first, then
+  -> gate the outbox               release a record's rows, or hold them
+  -> SyncTransport.push(snapshots) ack names what it stored and what it refused
+  -> advance and persist the cursor
+```
+
+**The domain tables are primary, and the client keeps no local change log.**
+`notes`, `documents`, `labels` and `settings` are written through their
+services; a snapshot is assembled *from* those rows at flush time, never
+the other way round. History lives on the server
+([ADR-0016](../../../doc/adr/0016-snapshot-cadence-and-retention.md)), so there
+is nothing local to replay — a pulled record is applied and discarded.
+
+**Pull before push is load-bearing, not tidiness.** A device that hasn't
+caught up ships a stale body inside its next metadata write and reverts
+someone else's typing.
+
+**What cannot be applied is held, and the replay is why it comes first.**
+A version that would not open, or opened and could not be read, goes into
+`quarantined_records` keyed by `seq`
+([ADR-0024](../../../doc/adr/0024-unapplicable-records-are-quarantined.md)), and
+every flush walks that ledger before it pulls, so a repair lands ahead of the
+versions that follow it. A record's chain stops at its first failure: the
+versions after it stay held even where they would apply on their own, because
+putting a later state on a record whose earlier one is missing drops entries
+for a kind that merges. Every retry is one `SyncTransport.reopen` and no
+network, which is what makes retrying on every flush the cheap answer to
+"which event changed the answer".
+
+**Every payload declares which generation wrote it, and the reader acts on
+that rather than on hope**
+([ADR-0026](../../../doc/adr/0026-payload-format-versioning.md)).
+`PayloadFormat` reads `format`, `min_read` and `min_write` out of the
+envelope — required on every payload, so a missing one is `malformed-envelope`
+and is held — and `rungFor` compares them against the generation the *kind's*
+decoders were written for, which each `RecordHandler` declares. `RecordGateway`
+resolves the rung before the domain is asked anything, because the rung is
+what says whether asking is safe. Three of the four apply; the fourth throws
+`newer-payload-generation`, which is an ordinary `UnreadableRecord` and so
+lands in the same ledger, retried on every flush and released by the upgrade
+that raises the number it was compared against.
+
+**What the two degraded rungs cost is paid on the way out, not on the way
+in.** `SyncEngine` writes what each applied version declared into
+`applied_record_formats` — a sparse table, a row only where there is
+something to remember. It keeps two things with one lifetime: the `min_write`
+the writer set, which `_frozenRecords` compares against this build to hold a
+read-only record's queued rows back, and the payload fields the owning domain
+did not understand, which `SnapshotQueue` merges back into the next payload it
+assembles for that record. That merge is where the round-trip rule actually
+happens, and its order is the precedence: carried fields first, the domain's
+payload over them, the stamp over both. Which fields are "not understood" is
+answered against each handler's `payloadFields` rather than by diffing what
+this build would assemble — a note out of the trash carries no `trashed_at`,
+and a diff would put it back.
+
+**A hold is retried forever, and nothing is dropped.** A payload from a
+record type this build has never heard of is indistinguishable from one a
+release next month will understand, so there is no rule that could safely
+discard either; the accepted cost is a ledger that can grow, and the
+mitigation is that its depth is readable (`SyncModule.quarantineDepth`).
+What is reported about a held version — through `SyncModule.quarantinedRecords`
+— names the record, the `seq`, the kind, the failing app version and a
+constant naming the failure. Never a message: `FormatException` prints its
+`source`, and `parseRecordTime` puts the field it choked on into its
+`message`, so the obvious implementation copies note text into a bug report.

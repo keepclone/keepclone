@@ -22,7 +22,8 @@ import 'widgets/note_label_chips.dart';
 
 /// Hosts one [EditorSession] for the lifetime of this screen. The session
 /// is opened in [initState] and disposed in [dispose], which is what gives
-/// undo/redo a fresh history every time a note is opened (architecture.md).
+/// undo/redo a fresh history every time a note is opened
+/// (`frontend/doc/architecture/editor.md`).
 ///
 /// **A note this device may not write opens read-only**, and says so rather
 /// than being hidden or silently swallowing edits

@@ -1,0 +1,23 @@
+# Testing
+
+```shell
+./gradlew test                  # unit + Testcontainers integration tests
+docker compose up --build -d    # run the stack
+python3 tool/smoke_test.py      # end-to-end checks over HTTP
+```
+
+`tool/smoke_test.py` is the closest analogue to the client's
+`tool/golden_path_check.py`: it drives a real server the way a client would —
+two devices under one account, push, cross-device pull, echo suppression,
+idempotent replay, cross-account isolation — using only the standard library
+so CI needs nothing installed.
+
+The two meet in the middle rather than overlap. This one drives the API with
+no client involved; that one drives the client on a device, and enrols it on
+*this* server — so a backend has to be up for it to run at all, and between
+them the wire is exercised from both ends.
+
+On the client side, `frontend/test/integration/live_backend_sync_test.dart`
+runs the *real* client sync stack against this backend and is the only test
+that can catch the two sides disagreeing about the wire format. It skips
+itself when no backend is reachable.

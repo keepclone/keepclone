@@ -1,0 +1,219 @@
+# The note editor screen
+
+The layout, the controls and the one gesture that attaches a label. The state
+behind all of it is [`editor.md`](editor.md).
+
+## The note is one scrolling column, header to footer
+
+`AppFlowyEditor` takes a `header` and a `footer`, and `PageBlockComponent`
+renders them as the first and last items of the same scroll container that
+holds the document's nodes. The editor screen uses both: the attention strip
+and the title ride in the header, the note's labels in the footer. Nothing
+of the note is outside the editor any more except the app bar and the
+bottom strip.
+
+**That is one decision, not two.** The labels belong under the body — that
+is where Keep puts them and where the task that built this asked for them —
+and once they are inside the editor's scroll container, a title pinned above
+a body scrolling under it would leave the note in two independently moving
+pieces. Keep scrolls the title away with the note too.
+
+The consequence worth knowing: the header holds a `TextField`, inside a
+scroll container AppFlowy owns. It works because `PageBlockComponent` wraps
+both header and footer in `IgnoreEditorSelectionGesture`, so tapping the
+title is not read as a gesture on the document.
+
+**`NoteLabelChips` offers one gesture and no field.** Tapping any chip opens
+the label-selection screen through `openLabelSelection` — the same function
+the more menu calls, which is what makes "the same route" a fact rather than
+a coincidence. There is no add-label box, because the editor already offers
+two ways in (that screen, and the `#` picker below), and the chips carry no
+delete handle, because removing one lives on the screen a tap opens and two
+gestures on one small target is how a label gets removed by someone who
+meant to look at it. An unlabelled note renders no strip at all; an empty
+one inside the scroll container would be a permanent gap under every note.
+
+## Typing `#` attaches a label
+
+`HashtagLabelPicker` wraps the editor and offers labels while a `#label` is
+being written. **Its state is derived, not tracked**: every time
+`selectionNotifier` fires, `hashtagUnderCaret` recomputes the hashtag from
+the document, and that single rule covers the whole feature —
+
+- `labelHashtagAt` requires the `#` to open a word, so `C#` and `a#b` are
+  prose and a second `#` starts nothing;
+- typing on narrows the list, because the query is just the text behind the
+  caret;
+- a space, deleting the `#`, or moving the caret away closes it, because
+  each of those makes the rule return null;
+- **Escape closes it for free.** AppFlowy's `exitEditingCommand` sets
+  `selection = null`, and this asks the selection. There is no second
+  dismissal mechanism to keep in step with the first.
+
+`selectionNotifier` is the right signal for the reason the markup toolbar
+uses it: `EditorState.apply` ends by assigning the selection, and
+`PropertyValueNotifier` fires on every assignment rather than only on a
+change.
+
+**The one piece of state it does keep is the dismissal**, and it exists
+because completing leaves `#Work` behind with the caret at its end — a
+perfectly good hashtag the recomputation would reopen on immediately. A
+dismissal names the token it was made on (path and start offset), so
+deleting the `#` and typing it again asks afresh.
+
+**The card is placed a frame late, on purpose.** `selectionRects()` reads
+render objects, which during the notifier callback still describe where the
+caret was *before* the keystroke; placing the card from there puts it one
+character behind the text it belongs to. So the recompute runs in a
+post-frame callback, coalesced to once per frame.
+
+**What is offered is `LabelIndex`'s to decide, not the widget's.**
+`matching(query)` filters through `nameContains` — the fold `compareNames`
+orders by and `namesMatch` compares by, extended to containment, because a
+list filtered on raw lower case while sorted on the fold hides the entry
+that typing the same text again would refuse to create. `nameToCreate`
+answers with the typed text whenever no *active* label answers to it, which
+is why the create row can sit above matches: with "Workout" on file, `#work`
+offers `Create "work"` first and `Workout` under it. A trashed label
+answering to the name is still offered for creation, because nothing else
+can reach it and `LabelService.idForName` restores it with the notes it
+carried. The fold itself is [`labels.md`](labels.md).
+
+**Completing is one method on `EditorSession`**, because the body saying
+`#Wor` while the note carries "Work" is exactly the disagreement splitting
+it across two callers would produce. It takes the hashtag *and where it
+was*, rather than reading the caret, because a card outlives the frame that
+opened it; if the paragraph has changed underneath, it writes nothing rather
+than replacing text at offsets that now mean something else. Only the span
+between the `#` and where the caret was is replaced, so completing from
+inside a longer word keeps the tail.
+
+AppFlowy's own `slashCommand` and `SelectionMenu` were not reusable: the
+former returns false on mobile outright, and `SelectionMenuItem` models a
+choice as a block insertion rather than as an edit plus a label.
+
+## The editor's bottom bar, and its deliberate placeholders
+
+`EditorBottomBar` is the frame the rest of the editor work hangs on: add,
+colour, markup, undo, redo and more, left to right, with three bottom sheets
+behind them. Most of what it offers does not exist yet — attachments and checkboxes
+behind the plus, note colour behind the palette, search / copy / send behind
+the more button — and each of those opens one plain
+`showNotYetImplementedDialog` rather than being absent. **That is the
+deliverable, not a shortcut**: the shape of the editor is decided once, and
+each entry is wired by the task that builds its feature. Two entries lead
+somewhere today: labels, to the existing labels screen, and delete.
+
+**Each sheet returns the choice; the bar decides what a choice can do.**
+`showAddToNoteSheet` and `showNoteActionsSheet` pop with an enum value the
+way `showSortOrderSheet` pops with a sort order, so "which of these is built"
+is one exhaustive `switch` in `_MoreButton` instead of five `Navigator` calls
+spread through the sheet rows. When a feature lands, the compiler names the
+place to wire it.
+
+**Delete is the screen's, though the control is the bar's.** The bar reports
+the choice through an `onDelete` callback and does none of it:
+`NoteEditorScreen` trashes the note through `NoteService`, pops itself, and
+says so on the app's own `ScaffoldMessenger` — the root one, so the notice
+outlives the pop and lands over the list, which is where the user is by the
+time they decide they did not mean it. Its undo is a `restore`, not an
+unwind: it clears the stamp and queues a snapshot of its own, which is what
+carries the undo to the other devices. Nothing asks for confirmation and
+nothing waits for the server, because trashing is an ordinary edit
+([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)); the
+note leaves the list on its own, since the query the list watches excludes
+trashed notes. Where it goes is [`trash.md`](trash.md) — including what this
+same bar offers once the note is there.
+
+**The palette sheet is empty on purpose.** Where the palette lives is settled
+here; which colours it holds and where one is stored on the record is not.
+Swatches that did nothing would prejudge that and would be the one
+placeholder in this editor that looks like a working control.
+
+**The app bar keeps pin and archive, and nothing else.** Undo, redo and
+labels used to sit there and are now the bar's, because one screen offering
+two controls for one action is worse than either alone. Undo and redo appear
+as a pair once there is any history and are otherwise absent: `canRedo` is
+only ever true directly after an undo, so showing each with its own stack
+would shift the rest of the bar sideways on every undo and redo.
+
+**Read-only reaches the bar too.** A note this device may not write hides
+undo and redo — undoing writes the document back — and disables markup and
+the more sheet's two writing entries, delete and labels. Trashing is one of
+them because it queues the same snapshot a pin does, so offering it would
+put a row behind the gate and make read-only a lie. Which entries those are
+is `NoteAction`'s own property rather than a list the sheet keeps, since it
+changes as each feature lands. The placeholders stay offered, because they
+write nothing on any note. Markup is *disabled* rather than hidden, unlike
+undo and redo:
+those come and go with the history, while formatting is offered on every
+note, so a greyed control is how the bar says "here, but not on this one".
+
+The bar takes facts (`canUndo`, `lastEditedAt`, callbacks) rather than the
+`EditorSession` that has them, so it can be driven from a widget test without
+a session, a database and a sync module behind it. The more sheet's title is
+`relativeTime` over the note's `updatedAt` — the same phrasing sync uses for
+its last successful sync, so the app has one way of saying how long ago
+something happened.
+
+### The markup row is a peer of the bar, not a mode inside it
+
+The underlined-A button replaces the bar with `MarkupToolbar`: H1, H2, Aa,
+bold, italic, underline and clear formatting, scrolling horizontally, with a
+close button pinned on the right that does not scroll — a control the user
+has to scroll to in order to get back out is a trap.
+
+**`NoteEditorScreen` chooses which of the two fills the strip.** The two rows
+share the strip and nothing else, and the screen already holds the other half
+of the decision: `readOnly`, resolved once at the top from
+`attentionFor(status, noteId)`. Because the choice reads `_formatting &&
+!readOnly`, a note frozen by sync *while the markup row is open* falls back
+to the action bar rather than leaving live formatting controls over a
+document that would refuse them.
+
+**`TextMarkup` (`notes/domain/`) holds the rules; the widgets hold none.** It
+wraps one `EditorState` and answers, per style, "is this on the selection"
+and "apply it". It is built per frame from `session.editorState` and holds
+nothing, which is what makes it correct when a version arriving from the
+account replaces that state entirely. It is deliberately *not* on
+`EditorSession`: that class owns a lifetime — open, watch, persist, dispose —
+and seven more methods about text styling would be a second job in it.
+
+Everything in the row is AppFlowy's own
+([ADR-0006](../../../doc/adr/0006-appflowy-editor-stays.md)):
+`formatNode` with a `heading`/`paragraph` node type for the block styles,
+`toggleAttribute` for the character styles, and `formatDelta` with `null`
+values to clear them — null rather than `false` because `composeAttributes`
+drops null keys, so the delta ends up with no mention of the style instead of
+a stored `bold: false` it carries around forever. No node type and no
+attribute is introduced here.
+
+Three rules are ours rather than the editor's, and each is a decision:
+
+- **Pressing the block style a line already has returns it to body**, so H1
+  is a switch rather than a one-way door. AppFlowy's own heading control
+  behaves this way.
+- **A press that would change nothing writes nothing.** Every applied
+  transaction is a stored document, a queued snapshot and a sync, so "Aa" on
+  a paragraph must not queue a version of an unchanged note.
+- **A button shows what pressing it would turn off.** Over a range that is
+  "the whole selection carries it". Under a caret it is the pending toggle if
+  there is one and otherwise the style of the character just before — the
+  same rule `toggleAttribute` uses to decide what the press does, so the
+  button and its effect can never disagree.
+
+**The row lives outside the editor, and that is load-bearing.** AppFlowy's
+keyboard service clears the selection when its focus node loses focus
+(`keyboard_service_widget.dart`), so a control that took focus on tap would
+format nothing at all. Material buttons do not request focus on a touch tap,
+so this works — but it works by a property of Flutter's buttons rather than
+by anything the toolbar does, which is why
+`markup_toolbar_test.dart` mounts a real editor, focuses it, and taps a
+button to keep the property honest.
+
+The row rebuilds from `selectionNotifier` and `toggledStyleNotifier` merged.
+The first is enough for most of it: `PropertyValueNotifier` fires on every
+assignment rather than only on a change, and `EditorState.apply` ends by
+assigning the selection — so every transaction redraws the row. The second is
+for the caret case, where nothing about the document changed and the only
+news is what the next keystroke will carry.

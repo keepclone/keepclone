@@ -1,0 +1,64 @@
+# What this design costs, and what is not built yet
+
+## The cost of all this, stated plainly
+
+- **No server-side search.** Every device holds a full replica, so search is
+  client-side anyway.
+- **No server-rendered views**, and no hosted feature that needs plaintext.
+- **Nothing is human-readable in the log** once encryption is on, and there
+  is no arrival time to debug with.
+- **A conflict costs a copy.** A genuinely concurrent edit no longer loses
+  one side silently ([ADR-0027](../adr/0027-fork-detection-and-resolution.md));
+  it materialises as a labelled conflict-copy note the user reconciles at
+  leisure. The blind server cannot merge, so the price of losing nothing is
+  an extra note rather than nothing at all.
+
+These were accepted deliberately. The alternative — a server that
+understands notes — forecloses the untrusted-server option permanently, and
+it closes quietly.
+
+## What is not built yet
+
+- **Reviewing a conflict copy.** The copy is created, titled and synced, and
+  the user is told it exists. Comparing the two sides, merging by hand, or
+  collapsing back to one note is F013 — as is recovering the overwritten
+  side of an *inbound* fork, which is reported today and nothing more.
+- **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
+  client must do when it re-logs-in holding stale edits; that half is not
+  built.
+- **Trash, ordering, history and search in the UI.** The model carries
+  `trashedAt` and `rank` and the sync layer honours them, but no screen
+  surfaces a trash view, drag-to-reorder, version history or search. Search
+  in particular needs a local index, since the server never sees plaintext.
+- **The blind storage-metrics endpoint** the history UI and cleanup job need.
+  Until it exists the label maintenance list can offer restore and delete,
+  but cannot say what anything costs.
+- **Key rotation.** The format keeps epochs so it stays possible, and
+  [ADR-0020](../adr/0020-key-management.md) records why re-encrypting an account
+  is not built: rotation cannot un-expose ciphertext someone already holds.
+- **A biometric lock.** The keyring and the token are stored independently,
+  and the prerequisite is now met: a device that cannot open a payload holds
+  it and reads it on the pass after the keys arrive
+  ([ADR-0024](../adr/0024-unapplicable-records-are-quarantined.md)), so the
+  cursor no longer runs past what a locked device could have read. What is
+  left is the lock itself — the app still treats a session without a keyring
+  as not enrolled and sends the user to the gate.
+- **Encryption at rest on the device**, per [`doc/security.md`](../security.md).
+- **Attachments**, per ADR-0014.
+- **Retention policy and the storage UI**, per ADR-0016.
+- **Live delivery.** Clients poll every five seconds. WebSocket/SSE for
+  foregrounded clients and FCM/APNs to wake backgrounded ones is the known
+  path; "sync must not depend on a persistent connection" is a correctness
+  constraint, not a ban on using one when it exists.
+- **Scheduled background delivery.** The outgoing queue is an outbox, but
+  nothing drains it once the process is gone, so an edit written just before
+  the app closes waits for the next launch beyond what the exit push
+  catches. Deferred deliberately, with the cost of adopting it recorded in
+  [ADR-0021](../adr/0021-foreground-sync-and-best-effort-delivery.md): it rules
+  out the platform-enforced form of the biometric lock.
+- **Sharing.** The key format accommodates it
+  ([`doc/encryption.md`](../encryption.md)); nothing is implemented.
+- **Multi-user collaboration** and a hosted multi-tenant mode.
+
+The client half of this work is tracked with the rest of the backlog in
+[`doc/roadmap/`](../roadmap/ROADMAP.md).
