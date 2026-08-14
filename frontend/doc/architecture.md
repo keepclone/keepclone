@@ -1187,13 +1187,15 @@ holds has to survive signing out and back in.
 for tests. Swapping the real one in required no change to `SyncEngine` or
 the repositories, which is what the abstraction was for.
 
-**Content leaves the device inside an envelope**
-(`{"v":1,"enc":"none","data":…}`, see `SyncCodec`), which is what leaves
-end-to-end encryption as a client-only change later
-([ADR-0005](../../doc/adr/0005-end-to-end-encryption-is-always-on.md)). A
-payload the codec cannot open crosses the boundary as `UnreadableContent`
-rather than being dropped: dropping stalls nothing, but the cursor moves past
-it either way, so it was lost for good
+**Content leaves the device sealed, inside an envelope**
+(`{"v":1,"enc":"aead-1",…}`, see `SyncCodec`), and the record id is bound
+into the seal — which is why `encode` and `decode` take one
+([ADR-0005](../../doc/adr/0005-end-to-end-encryption-is-always-on.md); the
+keys themselves are under "Keys" below). Having the envelope from the start
+is why turning encryption on stayed a client-only change. A payload the
+codec cannot open crosses the boundary as `UnreadableContent` rather than
+being dropped: dropping stalls nothing, but the cursor moves past it either
+way, so it was lost for good
 ([ADR-0024](../../doc/adr/0024-unapplicable-records-are-quarantined.md)).
 `SyncTransport.reopen` is the other half of that — the retry hands an
 envelope the quarantine kept back to the transport, because opening one is

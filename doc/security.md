@@ -6,12 +6,16 @@ the resulting posture in one place. How the keys themselves work is
 [`encryption.md`](encryption.md), and what a user should do when something
 goes wrong is [`recovery.md`](recovery.md).
 
-> **Status.** The envelope and the blind server are built. Key management is
-> not ([ADR-0020](adr/0020-key-management.md)): today every payload travels as
-> `{"v":1,"enc":"none","data":…}`, which is plaintext in a wrapper. Everything
-> below describes the posture *with encryption enabled* — which every account
-> will have ([ADR-0005](adr/0005-end-to-end-encryption-is-always-on.md)) — and
-> says so where the current state differs.
+> **Status: built.** The envelope, the blind server and key management all
+> ship. Records travel as `aead-1`, the keyring is generated on the first
+> device and never leaves one unwrapped, and record ids derive from its
+> `id_key` ([ADR-0020](adr/0020-key-management.md)). Every account is
+> encrypted, with no switch and no per-note choice
+> ([ADR-0005](adr/0005-end-to-end-encryption-is-always-on.md)); the format is
+> specified in [`encryption.md`](encryption.md). `enc: "none"` stays a legal
+> value so an account's pre-encryption history still opens, but nothing writes
+> one — `PlaintextSyncCodec` survives in the tests and nowhere else. What this
+> posture does *not* cover is in "Still to build" below.
 
 ## The one property everything rests on
 
@@ -40,7 +44,7 @@ worth contorting the design over: an adversary who will log your request
 patterns will also serve you a client that exfiltrates your key. On a
 self-hosted deployment that adversary is you, which is the point.
 
-## What the server knows even when everything is encrypted
+## What the server knows anyway
 
 - **How many records exist**, and how large each one is.
 - **The sequence**: the order writes happened in, and therefore how much
@@ -48,8 +52,14 @@ self-hosted deployment that adversary is you, which is the point.
 - **Device liveness**: how many devices, when each last synced, and how far
   each has read ([ADR-0003](adr/0003-opaque-per-device-tokens.md)) — needed
   so tombstones can be collected.
-- **That an account has key material**, and roughly how large the wrapped
-  keyring is. Since every account is encrypted, this distinguishes nobody.
+- **That an account has key material**, and how large the wrapped keyring is.
+  Since every account is encrypted, having it distinguishes nobody — an
+  account without it is one nobody has enrolled since encryption existed.
+  What the size does say is who has set a passphrase, because that adds a
+  second wrap to the document; the choice leaks, not the passphrase. The
+  Argon2id salt and cost parameters sit in the clear beside it deliberately,
+  so they can be raised later without invalidating an existing wrap
+  ([`encryption.md`](encryption.md)).
 
 **No personal data at all.** There is no email, no password and no profile
 ([ADR-0019](adr/0019-api-keys-not-passwords.md)) — an account is a random id
@@ -158,8 +168,9 @@ What remains is an opaque identifier meaning "something was here".
 
 **Registration is open by default** ([ADR-0004](adr/0004-registration-is-open.md)).
 Anyone who can reach the API can create an account unless the operator sets
-`account.registration.open` to false. The deployment target is a private network where
-reachability is the gate; a public deployment should close it.
+`keepclone.account.registration.open` to false. The deployment target is a
+private network where reachability is the gate; a public deployment should
+close it.
 
 ## Authentication
 
@@ -183,9 +194,16 @@ account.
 
 The token and the unwrapped keyring both live in the platform keychain
 ([ADR-0008](adr/0008-auth-token-in-secure-storage.md)), not in the local
-database, and are locked independently so that a locked app can go on
-syncing — the client does not use that yet, and `doc/encryption.md` says
-why.
+database, and in separate entries: a revocation drops the session and keeps
+the keyring, because the unsynced notes on the device can only be read with
+it.
+
+Separate entries are also what a **locked app that goes on syncing** needs,
+since storing ciphertext needs no keyring. That gate is not built. What used
+to stand in its way is gone, though: a device that skipped what it could not
+read advanced its cursor permanently past it, and such records are now held
+and retried instead
+([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)).
 
 ## On the device
 
@@ -233,14 +251,15 @@ the legitimate case while achieving nothing in the hostile one.
 
 ## Still to build
 
-- **Key management** — the keyring, the recovery kit, and unlocking on
-  enrolment ([ADR-0020](adr/0020-key-management.md)). Until this lands,
-  `enc: "none"` means the server *can* read content; the design simply never
-  does.
 - **Encryption at rest on the device**, per the section above.
 - **Integrity.** Nothing currently detects a host that withholds or rolls
   back records. Signing the sequence, or a hash chain over it, is the known
   direction.
+- **Recovery from an exposed keyring.** The format keeps epochs so rotation
+  stays possible, but nothing re-encrypts an account, and rotation cannot
+  un-expose what is already stored: anyone holding the old keys and a copy of
+  the ciphertext keeps those notes permanently
+  ([`encryption.md`](encryption.md)).
 - **A decrypting replica**, which is now the sanctioned way to get readable
   data server-side ([ADR-0005](adr/0005-end-to-end-encryption-is-always-on.md))
   rather than an escape hatch in the app. It holds the account's keys, making
@@ -250,9 +269,15 @@ the legitimate case while achieving nothing in the hostile one.
 
 - Put it behind a VPN or a private network. The design assumes reachability
   is a gate.
-- With `enc: "none"`, your Postgres holds readable notes. Back it up
-  accordingly.
-- Until key management ships, anyone you host for should be told you can read
-  their notes. After it ships, be equally clear that you cannot — there is no
-  escrow and no support path that recovers an account
-  ([ADR-0020](adr/0020-key-management.md)).
+- Your Postgres holds ciphertext. A dump is not a set of readable notes, and
+  nothing you can run turns it into one.
+- **Back up `account_key_material` with the log, and restore them together.**
+  It is one row per account and cannot be regenerated — a recovery code
+  unwraps the keyring, it does not recreate it. An account restored without
+  its key material looks keyless to the next device that enrols, which adopts
+  it with fresh keys; every record written before the restore then stops
+  opening.
+- Tell anyone you host for that you *cannot* read their notes, and that this
+  cuts both ways: there is no escrow and no support path that recovers an
+  account ([ADR-0020](adr/0020-key-management.md)). Their recovery kit is the
+  whole of the safety net.
