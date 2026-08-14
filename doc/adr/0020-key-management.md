@@ -1,6 +1,6 @@
 # ADR-0020: A passphrase-wrapped keyring, one recovery kit, no escrow
 
-- **Status:** Accepted
+- **Status:** Accepted, built; sharing and rotation deferred
 - **Decided:** 2026-08-02
 - **Refines:** [ADR-0005](0005-end-to-end-encryption-is-always-on.md),
   [ADR-0018](0018-records-on-the-wire.md)

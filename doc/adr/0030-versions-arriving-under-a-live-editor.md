@@ -1,6 +1,6 @@
 # ADR-0030: A version arriving under a live editor is held, not applied
 
-- **Status:** Accepted, revised, built
+- **Status:** Accepted, built
 - **Decided:** 2026-08-12
 - **Refines:** [ADR-0027](0027-fork-detection-and-resolution.md) (settles
   what its §5 left open), [ADR-0016](0016-snapshot-cadence-and-retention.md)

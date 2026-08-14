@@ -1,6 +1,6 @@
 # ADR-0012: The change log records only what the server must know
 
-- **Status:** Accepted, revised
+- **Status:** Accepted, built
 - **Decided:** 2026-08-01 (revised 2026-08-09)
 - **Refined by:** [ADR-0028](0028-outbox-gate.md) (push is atomic per
   record)

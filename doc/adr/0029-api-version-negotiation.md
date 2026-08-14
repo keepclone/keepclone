@@ -1,6 +1,6 @@
 # ADR-0029: The API version rides every request; /server/info names the floor
 
-- **Status:** Accepted, revised, built
+- **Status:** Accepted, built
 - **Decided:** 2026-08-09
 - **Relates to:** [ADR-0018](0018-records-on-the-wire.md) (which reserved
   "a versioned wire change" without a mechanism),

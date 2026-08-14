@@ -1,6 +1,6 @@
 # ADR-0015: Note ordering is client-side rank strings
 
-- **Status:** Accepted
+- **Status:** Accepted, partly built; no manual reordering yet
 - **Decided:** 2026-08-01
 - **Implementation:** [`frontend/lib/core/util/rank_between.dart`](../../frontend/lib/core/util/rank_between.dart)
 

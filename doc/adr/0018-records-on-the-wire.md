@@ -1,6 +1,6 @@
 # ADR-0018: Records on the wire; notes, labels and settings are all records
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-08-01
 - **Supersedes:** [ADR-0017](0017-labels-are-entities.md)
 - **Refines:** [ADR-0011](0011-one-snapshot-per-note.md),

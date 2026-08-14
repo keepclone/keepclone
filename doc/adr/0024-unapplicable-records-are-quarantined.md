@@ -1,6 +1,6 @@
 # ADR-0024: A record that cannot be applied is quarantined, not skipped
 
-- **Status:** Accepted, revised, built
+- **Status:** Accepted, built
 - **Decided:** 2026-08-05
 - **Refines:** [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md),
   [ADR-0018](0018-records-on-the-wire.md)

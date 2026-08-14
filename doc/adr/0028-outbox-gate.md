@@ -1,6 +1,6 @@
 # ADR-0028: The outbox is gated; a held row carries a typed reason
 
-- **Status:** Accepted, revised, built
+- **Status:** Accepted, built
 - **Decided:** 2026-08-09
 - **Refines:** [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)
   (what best-effort delivery does with a row it must not deliver), and the

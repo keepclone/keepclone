@@ -1,6 +1,6 @@
 # ADR-0021: Sync runs in the foreground; delivery is best-effort on the way out
 
-- **Status:** Accepted (scheduled background delivery deferred)
+- **Status:** Accepted, built; background delivery deferred
 - **Decided:** 2026-08-03
 - **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
 

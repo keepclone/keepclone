@@ -1,6 +1,6 @@
 # ADR-0013: Deletion converges through trashed state; purge is a separate act
 
-- **Status:** Accepted, revised, built
+- **Status:** Accepted, built
 - **Decided:** 2026-08-01 (revised 2026-08-13)
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 

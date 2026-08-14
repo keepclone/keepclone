@@ -1,6 +1,6 @@
 # ADR-0002: Notes sync as whole snapshots, not editor operations
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-07-30 (revised 2026-08-01, 2026-08-09)
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 

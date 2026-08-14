@@ -1,6 +1,6 @@
 # ADR-0027: Concurrent edits fork and are kept — never silently lost
 
-- **Status:** Accepted, revised, built
+- **Status:** Accepted, built
 - **Decided:** 2026-08-09
 - **Refines:** [ADR-0002](0002-notes-sync-as-whole-snapshots.md) (retires
   its accepted silent loss), [ADR-0018](0018-records-on-the-wire.md)

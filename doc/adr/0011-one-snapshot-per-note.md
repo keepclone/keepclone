@@ -1,6 +1,6 @@
 # ADR-0011: One snapshot per note — no note/document split on the wire
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-08-01
 - **Refines:** [ADR-0002](0002-notes-sync-as-whole-snapshots.md)
 - **Detail:** [`doc/architecture.md`](../architecture.md)

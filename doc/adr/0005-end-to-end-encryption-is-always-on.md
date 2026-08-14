@@ -1,6 +1,6 @@
 # ADR-0005: End-to-end encryption is always on
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-07-31 (rewritten 2026-08-02)
 - **Detail:** [`doc/encryption.md`](../encryption.md),
   [`doc/security.md`](../security.md)

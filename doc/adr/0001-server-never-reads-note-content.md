@@ -1,6 +1,6 @@
 # ADR-0001: The server never reads note content
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-07-30
 - **Detail:** [`doc/architecture.md`](../architecture.md)
 

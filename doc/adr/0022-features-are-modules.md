@@ -1,6 +1,6 @@
 # ADR-0022: Every feature is a module that wires itself
 
-- **Status:** Accepted (client; binding on new work)
+- **Status:** Accepted, built; binding on new work
 - **Decided:** 2026-08-03
 - **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
 

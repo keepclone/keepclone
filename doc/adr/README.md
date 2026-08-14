@@ -15,62 +15,50 @@ never change one in isolation, argue it before writing it down, keep
 supersede links pointing both ways, and update
 [`doc/architecture.md`](../architecture.md) in the same pass.
 
-## The system
+## The decisions
 
-| # | Decision | Status |
-|---|---|---|
-| [0001](0001-server-never-reads-note-content.md) | The server never reads note content | Accepted |
-| [0002](0002-notes-sync-as-whole-snapshots.md) | Notes sync as whole snapshots, not editor operations | Accepted, revised |
-| [0011](0011-one-snapshot-per-note.md) | One snapshot per note — no note/document split on the wire | Accepted |
-| [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | Accepted, revised, built |
-| [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | Accepted, revised, built |
-| [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | Accepted, unbuilt |
-| [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | Accepted |
-| [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | Accepted, policy deferred |
-| [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | Superseded by [0018](0018-records-on-the-wire.md) |
-| [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | Accepted, revised |
-| [0021](0021-foreground-sync-and-best-effort-delivery.md) | Sync runs in the foreground; delivery is best-effort on the way out | Accepted, background delivery deferred |
-| [0023](0023-records-route-to-their-domain.md) | Features reach the wire through one record gateway | Accepted, revised, built |
-| [0024](0024-unapplicable-records-are-quarantined.md) | A record that cannot be applied is quarantined, not skipped | Accepted, revised, built |
-| [0026](0026-payload-format-versioning.md) | Payload formats are versioned; readers degrade deliberately | Accepted, revised, built (client) |
-| [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | Accepted, revised, built |
-| [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | Accepted, revised, built |
-| [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | Accepted, revised, built |
-| [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | Accepted, revised, built |
+Area says which part of the system a decision binds: *System* for what
+crosses the wire and how both sides agree on it, *Auth* for identity and
+access, *Encryption* for the key hierarchy, *Client* and *Backend* for what
+is local to one side, *Build* for the toolchain.
 
-## Auth and deployment
+Status says two things: whether the decision stands, and whether the code
+does it yet. *Built* means the shipped code realises the decision —
+including a decision to leave something out, where not having the thing is
+the point. *Not built* means it is settled and nothing implements it yet. A
+trailing clause names the part that is missing or was deliberately deferred.
+Revision history is not a status: it lives on each ADR's **Decided** line
+and in git.
 
-| # | Decision | Status |
-|---|---|---|
-| [0003](0003-opaque-per-device-tokens.md) | Auth is opaque per-device tokens, not JWT | Accepted, revised |
-| [0004](0004-registration-is-open.md) | Registration is open | Accepted, revised |
-| [0019](0019-api-keys-not-passwords.md) | Accounts authenticate with an API key, not email and password | Accepted, revised |
-
-## Encryption
-
-| # | Decision | Status |
-|---|---|---|
-| [0005](0005-end-to-end-encryption-is-always-on.md) | End-to-end encryption is always on | Accepted, built |
-| [0020](0020-key-management.md) | A passphrase-wrapped keyring, one recovery kit, no escrow | Accepted, built; sharing and rotation deferred |
-
-## Client
-
-| # | Decision | Status |
-|---|---|---|
-| [0006](0006-appflowy-editor-stays.md) | AppFlowy Editor stays | Accepted |
-| [0007](0007-checklists-are-a-view.md) | Checklists are a view over one content model | Accepted |
-| [0008](0008-auth-token-in-secure-storage.md) | The auth token lives in the platform keychain | Accepted, revised |
-| [0009](0009-no-router-until-needed.md) | No router until there is a navigation need | Accepted |
-| [0022](0022-features-are-modules.md) | Every feature is a module that wires itself | Accepted, revised; binding on new work |
-
-## Backend
-
-| # | Decision | Status |
-|---|---|---|
-| [0025](0025-backend-slices-own-their-tables.md) | A backend slice owns its tables and is reached by a named call | Accepted, built |
-
-## Build
-
-| # | Decision | Status |
-|---|---|---|
-| [0010](0010-toolchains-pinned-in-repo.md) | Toolchains are pinned in-repo | Accepted |
+| # | Decision | Area | Status |
+|---|---|---|---|
+| [0001](0001-server-never-reads-note-content.md) | The server never reads note content | System | Accepted, built |
+| [0002](0002-notes-sync-as-whole-snapshots.md) | Notes sync as whole snapshots, not editor operations | System | Accepted, built |
+| [0003](0003-opaque-per-device-tokens.md) | Auth is opaque per-device tokens, not JWT | Auth | Accepted, built |
+| [0004](0004-registration-is-open.md) | Registration is open | Auth | Accepted, built |
+| [0005](0005-end-to-end-encryption-is-always-on.md) | End-to-end encryption is always on | Encryption | Accepted, built |
+| [0006](0006-appflowy-editor-stays.md) | AppFlowy Editor stays | Client | Accepted, built |
+| [0007](0007-checklists-are-a-view.md) | Checklists are a view over one content model, not a second note kind | Client | Accepted, not built |
+| [0008](0008-auth-token-in-secure-storage.md) | The auth token lives in the platform keychain | Client | Accepted, built |
+| [0009](0009-no-router-until-needed.md) | No router until there is a navigation need | Client | Accepted, built |
+| [0010](0010-toolchains-pinned-in-repo.md) | Toolchains are pinned in-repo | Build | Accepted, built |
+| [0011](0011-one-snapshot-per-note.md) | One snapshot per note — no note/document split on the wire | System | Accepted, built |
+| [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | System | Accepted, built |
+| [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | System | Accepted, built |
+| [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | System | Accepted, not built |
+| [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | System | Accepted, partly built; no manual reordering yet |
+| [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | System | Accepted, built; retention policy deferred |
+| [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | System | Superseded by [0018](0018-records-on-the-wire.md) |
+| [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | System | Accepted, built |
+| [0019](0019-api-keys-not-passwords.md) | Accounts authenticate with an API key, not email and password | Auth | Accepted, built |
+| [0020](0020-key-management.md) | A passphrase-wrapped keyring, one recovery kit, no escrow | Encryption | Accepted, built; sharing and rotation deferred |
+| [0021](0021-foreground-sync-and-best-effort-delivery.md) | Sync runs in the foreground; delivery is best-effort on the way out | System | Accepted, built; background delivery deferred |
+| [0022](0022-features-are-modules.md) | Every feature is a module that wires itself | Client | Accepted, built; binding on new work |
+| [0023](0023-records-route-to-their-domain.md) | Features reach the wire through one record gateway | System | Accepted, built |
+| [0024](0024-unapplicable-records-are-quarantined.md) | A record that cannot be applied is quarantined, not skipped | System | Accepted, built |
+| [0025](0025-backend-slices-own-their-tables.md) | A backend slice owns its tables and is reached by a named call | Backend | Accepted, built |
+| [0026](0026-payload-format-versioning.md) | Payload formats are versioned; readers degrade deliberately | System | Accepted, built |
+| [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | System | Accepted, built |
+| [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | System | Accepted, built |
+| [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | System | Accepted, built |
+| [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | System | Accepted, built |

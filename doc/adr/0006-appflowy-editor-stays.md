@@ -1,6 +1,6 @@
 # ADR-0006: AppFlowy Editor stays
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-07-31
 - **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
 

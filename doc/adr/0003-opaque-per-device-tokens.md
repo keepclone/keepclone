@@ -1,6 +1,6 @@
 # ADR-0003: Auth is opaque per-device tokens, not JWT
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-07-30 (revised 2026-08-12)
 - **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
 

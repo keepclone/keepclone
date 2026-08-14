@@ -1,6 +1,6 @@
 # ADR-0007: Checklists are a view over one content model, not a second note kind
 
-- **Status:** Accepted
+- **Status:** Accepted, not built
 - **Decided:** 2026-07-31
 
 In Keep, "show checkboxes" is a toggle over the same note: every line gains

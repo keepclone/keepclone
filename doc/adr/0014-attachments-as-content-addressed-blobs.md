@@ -1,8 +1,7 @@
 # ADR-0014: Attachments are content-addressed blobs, not inlined content
 
-- **Status:** Accepted
+- **Status:** Accepted, not built
 - **Decided:** 2026-08-01
-- **Status of implementation:** designed, not built
 
 Images and voice recordings are encrypted client-side, uploaded once to
 their own endpoint, and referenced from the document by hash. They do not

@@ -1,6 +1,6 @@
 # ADR-0009: No router until there is a navigation need
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-07-31
 
 Plain `Navigator` plus a conditional in `app.dart`. Auth

@@ -1,6 +1,6 @@
 # ADR-0004: Registration is open
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-07-30
 
 Anyone who can reach the API can create an account.

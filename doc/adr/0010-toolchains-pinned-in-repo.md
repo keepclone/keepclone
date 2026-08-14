@@ -1,6 +1,6 @@
 # ADR-0010: Toolchains are pinned in-repo
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-07-31
 
 Flutter via `fvm`; the JVM via the Gradle wrapper plus toolchains and the

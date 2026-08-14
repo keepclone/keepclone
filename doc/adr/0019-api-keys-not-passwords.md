@@ -1,6 +1,6 @@
 # ADR-0019: Accounts authenticate with an API key, not email and password
 
-- **Status:** Accepted
+- **Status:** Accepted, built
 - **Decided:** 2026-08-02 (revised 2026-08-07)
 - **Revises:** [ADR-0003](0003-opaque-per-device-tokens.md),
   [ADR-0004](0004-registration-is-open.md)

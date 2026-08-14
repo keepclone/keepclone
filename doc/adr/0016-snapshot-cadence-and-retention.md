@@ -1,6 +1,6 @@
 # ADR-0016: Full history is kept; cadence is 5s plus a commit on close
 
-- **Status:** Accepted (retention policy deliberately deferred)
+- **Status:** Accepted, built; retention policy deferred
 - **Decided:** 2026-08-01
 
 Note history is a product requirement: every retained snapshot stays until
