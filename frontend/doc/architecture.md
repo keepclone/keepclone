@@ -1877,10 +1877,27 @@ driven directly, with hand-written fakes and `fake_async` for the timer and
 no widget tree at all — which is the point of their having been extracted. Label resolution has tests of its own (`label_index_test.dart`,
 `label_merge_test.dart`) because its failures are silent — a filter that
 skips resolution returns fewer notes rather than an error — and HKDF is
-checked against RFC 5869's vectors rather than against itself. `tool/golden_path_check.py` drives the real app on a connected
-device/emulator via `adb` — create, edit, pin, label, force-restart, and
-check the on-device SQLite file directly — as an end-to-end sanity check
-beyond what widget tests can cover.
+checked against RFC 5869's vectors rather than against itself.
+
+`tool/golden_path_check.py` drives the real app on a connected
+device or emulator via `adb`, walking the golden path in the order a new
+user meets it: enrol on a real server, create a note, edit it, format it,
+label it, restart the app, delete it to the trash, and sync each of those.
+It asserts twice over — once against what the screens publish, and once
+against the on-device SQLite file, which is where the heading node, the
+`note_labels` row, the `trashed_at` stamp and the draining outbox are. It
+needs a running backend, because enrolment is against a real server, and it
+is run by hand rather than as part of `fvm flutter test`.
+
+Two things it had to work around are worth knowing before changing it.
+**Icon-only buttons publish no accessible name**: Flutter maps an
+`IconButton`'s tooltip to Android's `setTooltipText`, which
+`uiautomator dump` does not record, so pin, formatting, more and account
+come out of the tree anonymous and are found by their place in a bar
+instead. And **the editor's bottom bar sits behind the soft keyboard rather
+than above it**, while the dump still reports it at its unshifted position —
+so the check puts the keyboard away before reaching for that bar, exactly as
+a user has to.
 
 `test/integration/live_backend_sync_test.dart` runs the real sync stack
 against a real backend (`cd ../backend && docker compose up -d`), driving

@@ -306,6 +306,21 @@ the root `CLAUDE.md`. Dart specifics:
   *not* use `package:integration_test`, which is for device-driven UI runs
   and would force the whole suite to need a device. `tool/golden_path_check.py`
   covers the on-device path instead.
+* **`tool/golden_path_check.py` drives the whole golden path on a device**
+  through `adb` — enrol on a real server, create, edit, format, label,
+  delete to the trash, sync — and checks each step twice over: once against
+  what the screen publishes, and once against the on-device SQLite file. It
+  needs a connected device or emulator *and* a running backend
+  (`cd ../backend && docker compose up -d`), so it is not part of
+  `fvm flutter test` and is run by hand.
+* **A change to the local schema or to the golden path updates that check in
+  the same pass.** It is the one thing here that no test covers — nothing
+  fails when it goes stale, so it goes stale silently, which is exactly what
+  happened the last time: it went on querying three tables and a column that
+  no longer existed while four documents went on citing it as the on-device
+  check.
+  Its assertions name the columns they read, so a renamed column is a
+  one-line fix at the time and an archaeology exercise later.
 
 ## Visual Design & Theming
 * **UI Design:** Build beautiful and intuitive user interfaces that follow

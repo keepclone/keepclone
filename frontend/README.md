@@ -39,7 +39,7 @@ lib/
   domain/         Note/Document domain logic, EditorSession, sync engine
   presentation/   screens, widgets, cubits
 test/             unit + widget tests, mirroring lib/
-tool/             golden_path_check.py -- scripted end-to-end device check
+tool/             golden_path_check.py -- scripted on-device golden-path check
 doc/              architecture and product documentation
 ```
 
@@ -56,8 +56,16 @@ client and server disagreeing about the wire format. Start the backend
 (`cd ../backend && docker compose up -d`) and it runs as part of the suite
 above; without one, it skips itself.
 
-For a real on-device check (create a note, edit it, pin it, restart the
-app, confirm it all persisted and synced), see `tool/golden_path_check.py`.
+For a real on-device check, see `tool/golden_path_check.py`. It drives the
+whole golden path on a connected device or emulator — enrol on a real
+server, create a note, edit it, format it, label it, delete it to the trash,
+and sync each of those — reading the screens through `adb` and the results
+out of the on-device database. It needs a device *and* a running backend:
+
+```bash
+cd ../backend && docker compose up -d
+cd ../frontend && python3 tool/golden_path_check.py
+```
 
 ## Code generation
 
