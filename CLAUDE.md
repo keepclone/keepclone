@@ -15,9 +15,17 @@ Stack-specific rules live in `frontend/CLAUDE.md` and `backend/CLAUDE.md`.
 Those load when you open files in those directories — read the relevant one
 before working there rather than assuming this file is the whole story.
 
+## The one property everything rests on
+
+**The server never reads note content** (ADR-0001). It stores, orders and
+distributes opaque blobs: `content_json` is ciphertext, to be handed back
+verbatim and never parsed, validated, transformed, indexed or logged.
+Anything that needs the plaintext — search, merge, a preview, a migration —
+belongs on the client.
+
 ## Start here
 
-- `README.md` — what this is, current status, known gaps
+- `README.md` — what this is and an index of where to find what
 - `doc/adr/` — decisions that are settled, and why (start at its README)
 - `doc/architecture.md` — the system: data model, sync protocol, wire
   contract. An index; each scope has its own file under `doc/architecture/`
@@ -25,8 +33,8 @@ before working there rather than assuming this file is the whole story.
 - `doc/security.md` — the threat model and what the server can learn
 - `doc/encryption.md` — the key hierarchy, and what wraps what
 - `doc/recovery.md` — how an account survives a lost device
-- `doc/roadmap/` — the single backlog: what is open, and what runs next
-  (`doc/roadmap/bin/roadmap.py next`)
+- `doc/roadmap/` — the single backlog, and in `instructions.md` the workflow
+  it runs on (`doc/roadmap/bin/roadmap.py status`)
 - `frontend/doc/architecture.md`, `backend/doc/architecture.md` — how each
   component is built; both are indexes into an `architecture/` folder beside
   them
@@ -36,24 +44,42 @@ here spans both sides of the wire; the sync model is described once, in
 `doc/architecture.md`. Component docs cover only what is local to that
 stack.
 
+## Commands
+
+Each side has its own toolchain; the component `CLAUDE.md` files carry the
+rest. From the repo root:
+
+```bash
+cd backend  && ./gradlew test        # unit + integration; needs a Docker daemon
+cd frontend && fvm dart format .     # must cd into frontend before using fvm; always use fvm and not a OS installation!
+cd frontend && fvm dart run build_runner build --delete-conflicting-outputs
+cd frontend && fvm flutter analyze   # must be clean before a change is done
+cd frontend && fvm flutter test      # unit + widget + integration tests
+```
+
+The full stack comes up from `backend/` with `docker compose up --build -d`,
+on `:8080`. Two checks run by hand against a running stack and belong to no
+test task: `backend/tool/smoke_test.py` over HTTP, and
+`frontend/tool/golden_path_check.py` on a connected device.
+
 ## Interaction
 
-- **The user is an experienced developer.** Skip the basics. Explain
-  language mechanics (Dart futures/streams, Kotlin nullability) only where
-  they actually bear on the code at hand.
+- **The user is an experienced developer.** Skip the basics. Explain language
+  mechanics only where they bear on the code.
 - **Present real decisions as decisions.** Where a fork has genuine
   trade-offs, give 2-4 options with honest pros and cons plus a clear
   recommendation, rather than choosing silently. Where there is an obvious
   default, take it and say so.
 - **Ground product claims in how Google Keep actually behaves**, since that
   is the reference this app is measured against.
-- **Ask when a request is ambiguous**, particularly about intended behavior
-  or target platform.
+- **Ask when a request is ambiguous**, particularly about intended behavior.
 - **Explain what a new dependency buys** — and what it costs — before adding
   it.
 
 ## Code quality
 
+- **Vertical slices.** Reduce complexity by proper scoping and reduced
+  cross-cutting dependencies (think DDD) and inside a slice by layering.
 - **Separation of concerns.** UI logic out of business logic, business logic
   out of storage.
 - **Meaningful names, no abbreviations.** One concept keeps one name across
@@ -82,6 +108,8 @@ stack.
 
 ## Documentation
 
+- **Funnel information.** Instead of single huge files, prefer dedicated scoped
+  files that are indexed and that allow finding and retrieving relevant context.
 - **Explain WHY, not WHAT.** The code already shows what it does; a comment
   earns its place by giving the reason or the constraint.
 - **Document the surprise.** If something took real effort to work out, put
@@ -90,7 +118,6 @@ stack.
 - **Write for the next reader, not the reviewer.** Never leave comments that
   narrate the change ("now uses X", "fixed to handle Y") — they are noise
   the moment they merge.
-- **No comment that just restates the name.**
 - **Keep docs true.** When behavior changes, fix the doc describing it in
   the same pass. A confidently wrong doc is worse than none.
 - Document public APIs: what they expect, return, and throw.
@@ -118,7 +145,38 @@ it touches.
   built. When a decision changes, the description of the thing it decided
   changes with it.
 
-## API design
+## Roadmap
 
-Design from the caller's side; make correct use the easy use. Documentation
-and examples are part of the design, not an afterthought.
+`doc/roadmap/` is the backlog and the only record of what is planned.
+`doc/roadmap/instructions.md` is the workflow it runs on — read it before
+creating, preparing or finishing a task, not only before browsing one.
+
+- **A task is a directory**, `tasks/<id>-<slug>/`, whatever its status. The
+  status lives in its `00-meta.yml`; changing it is a one-line edit, never a
+  directory move.
+- **`bin/roadmap.py` is read-only by design** (`status`, `next`).
+  It reports the board and never writes it — task files are edited by hand.
+- **Follow the skill that matches the activity.** `doc/roadmap/skills/` has
+  one file each for creating, preparing, executing, splitting and updating a
+  task, plus dependency analysis.
+- **Long-term knowledge leaves the task.** ADRs, architecture and developer
+  docs hold what outlives the work; the plan, prompt, log and result stay in
+  the task directory.
+
+## Commits
+
+Keep the commit message short. Do not commit, instead propose a commit message
+to the user. You MUST NOT git push.
+
+Conventional commits, `type(scope): subject`. The types in use are `feat`,
+`fix`, `refactor`, `test`, `style`, `chore` and `doc` — singular, not
+`docs`. The scope names the slice or area the change lands in (`sync`,
+`notes`, `editor`, `auth`, `labels`, `settings`, `frontend`, `backend`,
+`roadmap`, `adr`, ...), and is dropped only when a change really is repo-wide.
+
+Write the subject in lower case, in the same voice as the docs: say what the
+change does for the reader, not which class it added — "give the trash a
+screen, and a way out of it", not "add TrashScreen". Where the subject
+cannot carry the reason, add a body wrapped at 76 columns saying what was
+wrong before.
+
