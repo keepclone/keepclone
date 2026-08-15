@@ -179,4 +179,3 @@ change does for the reader, not which class it added — "give the trash a
 screen, and a way out of it", not "add TrashScreen". Where the subject
 cannot carry the reason, add a body wrapped at 76 columns saying what was
 wrong before.
-
