@@ -227,6 +227,22 @@ a session, a database and a sync module behind it. The more sheet's title is
 its last successful sync, so the app has one way of saying how long ago
 something happened.
 
+**The strip rides the keyboard, and the `Scaffold` will not do that for
+it.** Whichever row is in it, the strip is padded at the bottom by
+`MediaQuery.viewInsetsOf(context).bottom` (`_AboveTheKeyboard`), because a
+`bottomNavigationBar` is otherwise positioned against the Scaffold's own
+bottom edge and renders *behind* the keyboard — unreachable on the one
+screen where the keyboard is up the whole time. The padding is doing two
+jobs, and losing either is a bug: the Scaffold measures the padded child, so
+the same value that lifts the strip is what makes the body stop where the
+strip begins instead of running on behind it, which is what keeps the line
+being typed visible. It only works while the strip is in the Scaffold's
+slot; moving it into `body` loses the inset with it. What this cannot fix is
+the last frame or two of the IME animation — the system's keyboard surface
+leads the insets the app is told about, so on the way down a thin band of
+background trails the keyboard for ~2 frames and on the way up the strip's
+lower edge is briefly behind it (`B014`).
+
 ### The markup row is a peer of the bar, not a mode inside it
 
 The underlined-A button replaces the bar with `MarkupToolbar`: H1, H2, Aa,

@@ -127,6 +127,41 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Opens the editor with a keyboard [height] logical pixels tall in front
+  /// of it.
+  ///
+  /// The inset is injected with a `MediaQuery` rather than with
+  /// `tester.view.viewInsets`, whose `FakeViewPadding` is in physical pixels
+  /// and would be silently scaled by the view's `devicePixelRatio`. The
+  /// screen reads the inset through `MediaQuery` and the `Scaffold` leaves it
+  /// intact for the slot the strip sits in, so this is the same value the
+  /// platform would deliver.
+  Future<void> openEditorUnderKeyboard(
+    WidgetTester tester,
+    TestHarness harness,
+    String noteId, {
+    required double height,
+  }) async {
+    await harness.syncModule.refreshStatus();
+    await tester.pumpWidget(
+      harness.wrap(
+        Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(viewInsets: EdgeInsets.only(bottom: height)),
+            child: NoteEditorScreen(noteId: noteId),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// The height of the screen the test is rendering into.
+  double screenHeight(WidgetTester tester) =>
+      tester.view.physicalSize.height / tester.view.devicePixelRatio;
+
   /// Where the caret is in the note's body, or null when nothing is focused.
   Selection? caretIn(WidgetTester tester) {
     final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
@@ -785,6 +820,77 @@ void main() {
       check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
     },
   );
+
+  group('the bottom strip and the keyboard', () {
+    const keyboard = 300.0;
+
+    testWithHarness('the strip sits on top of the keyboard, not behind it', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+
+      await openEditorUnderKeyboard(tester, harness, note.id, height: keyboard);
+
+      final bar = tester.getRect(find.byType(EditorBottomBar));
+      check(bar.bottom).equals(screenHeight(tester) - keyboard);
+    });
+
+    testWithHarness(
+      'the body stops where the strip starts, so the caret is not covered',
+      (tester, harness) async {
+        // The editor scrolls the caret into its own viewport, and its
+        // viewport is the Scaffold's body: what has to be true is that the
+        // body ends where the strip begins.
+        //
+        // The two edges have to *meet*, not merely not overlap. Behind the
+        // keyboard they do not overlap either — the body stops at the top of
+        // the keyboard and the strip is below it, with the keyboard's height
+        // between them — so anything weaker than equality passes on the
+        // broken layout as well.
+        final note = await harness.noteService.createNote();
+
+        await openEditorUnderKeyboard(
+          tester,
+          harness,
+          note.id,
+          height: keyboard,
+        );
+
+        final body = tester.getRect(find.byType(AppFlowyEditor));
+        final bar = tester.getRect(find.byType(EditorBottomBar));
+        check(body.bottom).equals(bar.top);
+      },
+    );
+
+    testWithHarness('the markup toolbar is lifted the same way', (
+      tester,
+      harness,
+    ) async {
+      // Formatting is what is reached for mid-sentence, with the keyboard
+      // up, so the row that replaces the bar has to arrive in its place.
+      final note = await harness.noteService.createNote();
+
+      await openEditorUnderKeyboard(tester, harness, note.id, height: keyboard);
+      await tester.tap(find.byTooltip('Formatting'));
+      await tester.pumpAndSettle();
+
+      final toolbar = tester.getRect(find.byType(MarkupToolbar));
+      check(toolbar.bottom).equals(screenHeight(tester) - keyboard);
+    });
+
+    testWithHarness('with no keyboard the strip stays at the screen edge', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+
+      await openEditorUnderKeyboard(tester, harness, note.id, height: 0);
+
+      final bar = tester.getRect(find.byType(EditorBottomBar));
+      check(bar.bottom).equals(screenHeight(tester));
+    });
+  });
 
   testWithHarness('bold on a selection survives a save and a reopen', (
     tester,

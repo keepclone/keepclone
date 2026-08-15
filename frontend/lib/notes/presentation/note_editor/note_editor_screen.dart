@@ -229,10 +229,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               ),
             ),
           ),
-          bottomNavigationBar: _bottomStrip(
-            session,
-            readOnly: readOnly,
-            trashedAt: trashedAt,
+          bottomNavigationBar: _AboveTheKeyboard(
+            child: _bottomStrip(
+              session,
+              readOnly: readOnly,
+              trashedAt: trashedAt,
+            ),
           ),
         );
       },
@@ -461,6 +463,43 @@ class _Header extends StatelessWidget {
           onChanged: onTitleChanged,
         ),
       ],
+    );
+  }
+}
+
+/// Holds the bottom strip clear of the soft keyboard.
+///
+/// **A `Scaffold` never lifts its `bottomNavigationBar` over the keyboard.**
+/// It positions that slot against its own bottom edge and reads the keyboard
+/// inset only for the body and the floating action button, so the strip
+/// renders behind the keyboard — which, on a screen the user is by
+/// definition typing on, means it is unreachable the whole time it matters.
+///
+/// The padding is load-bearing twice, and that is the part worth knowing
+/// before touching it. The Scaffold measures the *padded* child, so the same
+/// value both drops the strip's top edge to the top of the keyboard and
+/// grows the height the body has to give up — leaving the body ending
+/// exactly where the strip begins instead of running on behind it. Remove
+/// the padding and the caret goes back under the strip with it.
+///
+/// This only works while the strip is in the `Scaffold`'s slot: that is the
+/// one place `viewInsets` survives, because the body's own `MediaQuery` has
+/// the bottom inset removed from it.
+///
+/// No `AnimatedPadding`: the inset arrives as a stream of values while the
+/// IME animates, so the strip already rides the keyboard, and a second
+/// animation over the platform's own would only lag it.
+class _AboveTheKeyboard extends StatelessWidget {
+  const _AboveTheKeyboard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboard),
+      child: child,
     );
   }
 }
