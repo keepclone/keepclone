@@ -394,6 +394,41 @@ void main() {
     ).isNotEmpty();
   });
 
+  testWithHarness('a frozen note\'s disabled controls stay silent', (
+    tester,
+    harness,
+  ) async {
+    // The strip above the note already says why, and offers no way out to
+    // follow — unlike the trash, there is no `Restore` for "wait for sync",
+    // so a notice would repeat the strip and end in a dead end.
+    final note = await harness.noteService.createNote();
+    await holdTheNotesRow(harness, note.id, OutboxHold.needsANewerWriter);
+
+    await openEditor(tester, harness, note.id);
+    await tester.tap(find.byTooltip('Pin'));
+    await tester.tap(find.byTooltip('Formatting'));
+    await tester.pumpAndSettle();
+
+    check(find.text('Notes in Trash cannot be edited.').evaluate()).isEmpty();
+    check(
+      await harness.noteService.getNote(note.id),
+    ).isNotNull().has((n) => n.pinned, 'pinned').isFalse();
+  });
+
+  testWithHarness(
+    'and a frozen note raises no keyboard either',
+    (tester, harness) async {
+      final note = await harness.noteService.createNote();
+      await holdTheNotesRow(harness, note.id, OutboxHold.needsANewerWriter);
+
+      await openEditor(tester, harness, note.id);
+
+      final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+      check(editor.disableKeyboardService).isTrue();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWithHarness('a note whose own editor holds a version stays writable', (
     tester,
     harness,
@@ -1098,20 +1133,91 @@ void main() {
       ).isNotNull().has((note) => note.trashedAt, 'trashedAt').isNull();
     });
 
-    testWithHarness('is tapped without asking for a keyboard', (
+    for (final control in ['Pin', 'Archive', 'Add', 'Colour', 'Formatting']) {
+      testWithHarness('and says the same for a tap on $control', (
+        tester,
+        harness,
+      ) async {
+        // The controls the trash greys out are the most deliberate taps on
+        // the screen, and until now the only silent ones.
+        await openATrashedNote(tester, harness);
+
+        await tester.tap(find.byTooltip(control));
+        await tester.pumpAndSettle();
+
+        check(
+          find.text('Notes in Trash cannot be edited.').evaluate(),
+        ).isNotEmpty();
+      });
+    }
+
+    testWithHarness('restoring from a control\'s notice keeps the user here', (
       tester,
       harness,
     ) async {
-      // Asserted on the flag rather than on `testTextInput.isVisible`: the
-      // editor's own keyboard service attaches the IME on a read-only
-      // selection change too, so visibility is not a clean signal here.
+      final noteId = await openATrashedNote(tester, harness);
+
+      await tester.tap(find.byTooltip('Colour'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(NoteEditorScreen).evaluate()).isNotEmpty();
+      check(
+        await harness.noteService.getNote(noteId),
+      ).isNotNull().has((note) => note.trashedAt, 'trashedAt').isNull();
+    });
+
+    testWithHarness('the more button is left out of it, and still opens', (
+      tester,
+      harness,
+    ) async {
       await openATrashedNote(tester, harness);
 
-      final hook = tester.widget<RaiseKeyboardOnTap>(
-        find.byType(RaiseKeyboardOnTap),
-      );
-      check(hook.enabled).isFalse();
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Delete forever').evaluate()).isNotEmpty();
+      check(find.text('Notes in Trash cannot be edited.').evaluate()).isEmpty();
     });
+
+    testWithHarness(
+      'is tapped without asking for a keyboard',
+      (tester, harness) async {
+        // Asserted on the flags rather than on `testTextInput.isVisible`: a
+        // test host always builds AppFlowy's desktop selection service, so
+        // the path this guards is not reachable from here
+        // (`frontend/doc/architecture/things-that-bit-us.md`).
+        await openATrashedNote(tester, harness);
+
+        final hook = tester.widget<RaiseKeyboardOnTap>(
+          find.byType(RaiseKeyboardOnTap),
+        );
+        check(hook.enabled).isFalse();
+        final editor = tester.widget<AppFlowyEditor>(
+          find.byType(AppFlowyEditor),
+        );
+        check(editor.disableKeyboardService).isTrue();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWithHarness(
+      'and keeps the service that copies it where there is no keyboard',
+      (tester, harness) async {
+        // Nothing to keep down on a desktop, and the service is what carries
+        // copy and select-all from a hardware keyboard — which is the copy
+        // path there, and the whole point of leaving a read-only note
+        // selectable.
+        await openATrashedNote(tester, harness);
+
+        final editor = tester.widget<AppFlowyEditor>(
+          find.byType(AppFlowyEditor),
+        );
+        check(editor.disableKeyboardService).isFalse();
+      },
+      variant: TargetPlatformVariant.desktop(),
+    );
 
     testWithHarness('a live note reports no tap at all', (
       tester,
@@ -1125,6 +1231,36 @@ void main() {
 
       check(find.text('Notes in Trash cannot be edited.').evaluate()).isEmpty();
     });
+
+    testWithHarness('nor does a live note\'s colour button', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+
+      await tester.tap(find.byTooltip('Colour'));
+      await tester.pumpAndSettle();
+
+      check(
+        find.text('Note colours are not built yet.').evaluate(),
+      ).isNotEmpty();
+      check(find.text('Notes in Trash cannot be edited.').evaluate()).isEmpty();
+    });
+
+    testWithHarness(
+      'and a live note keeps its keyboard on a touch screen',
+      (tester, harness) async {
+        final note = await harness.noteService.createNote();
+        await openEditor(tester, harness, note.id);
+
+        final editor = tester.widget<AppFlowyEditor>(
+          find.byType(AppFlowyEditor),
+        );
+        check(editor.disableKeyboardService).isFalse();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
   });
 
   testWithHarness(

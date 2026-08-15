@@ -134,18 +134,37 @@ Both are `Listener`s rather than `GestureDetector`s for the same reason: a
 recogniser here would enter the arena and take caret placement, selection and
 scrolling with it.
 
-Two consequences, both accepted:
+One consequence, accepted: **a drag that the document is too short to scroll
+now raises the keyboard.** The gesture ends where the caret already is, the
+editor emits the selection anyway, and the connection this closed lets the
+attach through. On a note long enough to scroll the scroll wins and nothing
+is raised — verified on a device both ways.
 
-- **A drag that the document is too short to scroll now raises the keyboard.**
-  The gesture ends where the caret already is, the editor emits the selection
-  anyway, and the connection this closed lets the attach through. On a note
-  long enough to scroll the scroll wins and nothing is raised — verified on a
-  device both ways.
-- **A read-only note still raises a keyboard on tap, and did before this.**
-  The hook is disabled there (`enabled: !readOnly`), but `AppFlowyEditor`
-  attaches the IME on a read-only selection change of its own accord. The
-  keyboard is inert — the document refuses every keystroke — which is why the
-  screen test asserts on the flag rather than on `testTextInput.isVisible`.
+## A note that refuses edits keeps the keyboard down
+
+Disabling the hook is not enough, and `editable: false` is not either.
+`AppFlowyEditor`'s keyboard service attaches the IME on *any* non-null
+selection without asking whether the editor is editable, and a read-only note
+is still selectable — that is what keeps it copyable. So a tap in a trashed
+note used to raise an inert keyboard over half the note
+([`things-that-bit-us.md`](things-that-bit-us.md)).
+
+The only lever is `disableKeyboardService`, and it is spent per platform,
+because the service is also what carries the `commandShortcutEvents` — copy
+and select-all from a hardware keyboard:
+
+- **Android and iOS drop it** (`readOnly && _hasASoftKeyboard`). AppFlowy's
+  mobile copy affordance is `MobileToolbarV2`, which this screen does not
+  build, so on a touch platform the service carries nothing this app uses.
+- **Desktop and web keep it.** Ctrl/Cmd+C is the copy path there, and there
+  is no soft keyboard to raise, so it costs nothing.
+
+Selection and scrolling are untouched: those are separate services, and only
+the keyboard one is dropped. The platform question goes to
+`defaultTargetPlatform` rather than to AppFlowy's `PlatformExtension`, which
+resolves through `dart:io` and could not be overridden in a test. Mobile web
+loses Ctrl+C on a read-only note, accepted: a browser on a phone is a
+soft-keyboard platform first.
 
 ## Typing `#` attaches a label
 
@@ -273,6 +292,24 @@ write nothing on any note. Markup is *disabled* rather than hidden, unlike
 undo and redo:
 those come and go with the history, while formatting is offered on every
 note, so a greyed control is how the bar says "here, but not on this one".
+
+**In the trash, a greyed control answers a tap.** Pin and archive in the app
+bar, and add, colour and formatting in the strip, each wrap in
+`SayWhyDisabled` and raise the same notice a tap in the body raises, with the
+same `Restore` on it — a disabled `IconButton` has `onPressed: null` and no
+recognisers at all, so without the wrapper the tap dies where it lands, and
+the screen stayed silent for exactly the taps that were most deliberate. The
+wrapper is a `GestureDetector` rather than a `Listener`, unlike the notice
+over the body: there is no arena to lose here, and `HitTestBehavior.opaque`
+catches the tap over the button's padding too. It is excluded from semantics,
+because the control is disabled and has to go on saying so. The callback
+travels on `TrashActions`, so "trashed" and "here is what to say" cannot be
+passed separately.
+
+The more button is left out of it, and must be: it is the way out of the
+trash. A note frozen by sync is left out of it too — the attention strip above
+the note already says why, and there is no `Restore` for "wait for sync", so a
+notice would repeat the strip and end in a dead end.
 
 **The chrome is on the controls, not on the strip.** Neither row is a
 `BottomAppBar` any more: the strip paints nothing and each control carries

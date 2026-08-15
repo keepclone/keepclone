@@ -6,6 +6,7 @@ import 'add_to_note_sheet.dart';
 import 'not_yet_implemented_dialog.dart';
 import 'note_actions_sheet.dart';
 import 'note_colour_sheet.dart';
+import 'say_why_disabled.dart';
 
 /// A note's place in the trash, and the only two things left to do with it.
 ///
@@ -17,6 +18,7 @@ class TrashActions {
     required this.trashedAt,
     required this.onRestore,
     required this.onDeleteForever,
+    required this.onDisabledTap,
   });
 
   /// When the note went to the trash, which titles the more sheet.
@@ -24,6 +26,13 @@ class TrashActions {
 
   final VoidCallback onRestore;
   final VoidCallback onDeleteForever;
+
+  /// Says why a tap on one of the controls the trash disables did nothing.
+  ///
+  /// It travels with the trash for the same reason the two actions do: what
+  /// the bar has to say is a consequence of where the note is, and a bar that
+  /// could be told one without the other could say the wrong thing.
+  final VoidCallback onDisabledTap;
 }
 
 /// The editor's bottom action bar: add, colour, markup, undo, redo and more.
@@ -90,11 +99,16 @@ class EditorBottomBar extends StatelessWidget {
   /// eventually work on that note, while a note in the trash is not one
   /// anybody is about to colour or attach a photo to. What is left is the one
   /// control that can take the note out of this state.
+  ///
+  /// The greyed controls still answer a tap, through [SayWhyDisabled], with
+  /// the same notice the note's body gives. The more button is left out of
+  /// that: it is the way out of the trash, and it works.
   final TrashActions? trash;
 
   @override
   Widget build(BuildContext context) {
     final trashed = trash != null;
+    final sayWhy = trash?.onDisabledTap;
     // Shown as a pair once there is any history, rather than each appearing
     // with its own stack: `canRedo` is only ever true directly after an
     // undo, so per-control visibility would move the rest of the bar
@@ -118,9 +132,20 @@ class EditorBottomBar extends StatelessWidget {
           data: AppTheme.circularActions(Theme.of(context).colorScheme),
           child: Row(
             children: [
-              _AddToNoteButton(enabled: !trashed),
-              _ColourButton(enabled: !trashed),
-              _MarkupButton(onMarkup: readOnly || trashed ? null : onMarkup),
+              SayWhyDisabled(
+                onTap: sayWhy,
+                child: _AddToNoteButton(enabled: !trashed),
+              ),
+              SayWhyDisabled(
+                onTap: sayWhy,
+                child: _ColourButton(enabled: !trashed),
+              ),
+              SayWhyDisabled(
+                onTap: sayWhy,
+                child: _MarkupButton(
+                  onMarkup: readOnly || trashed ? null : onMarkup,
+                ),
+              ),
               if (showHistory) ...[
                 _UndoButton(enabled: canUndo, onUndo: onUndo),
                 _RedoButton(enabled: canRedo, onRedo: onRedo),

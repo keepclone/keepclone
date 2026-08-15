@@ -59,13 +59,24 @@ rather than the live note's list greyed out: in the trash there is nothing to
 search, colour or label. Restoring or deleting forever from that sheet pops
 the screen.
 
-**Tapping the title or the body says why nothing happened**, over a
-`Listener` rather than a `GestureDetector`. A read-only `AppFlowyEditor`
-still handles taps to move the caret and select text, so a gesture detector
-wrapped around it would lose the arena to the editor's own recognisers, and
-absorbing the pointer instead would win the tap and take scrolling and
-selection with it. A listener never enters the arena at all, so both happen.
-It compares the up position against the down one so a scroll is not announced
-as a tap. The notice offers **Restore** and, unlike the sheet's, leaves the
-user in the editor: they tapped the note to edit it, and it is now a note
-they may edit.
+**A tap anywhere on the note says why nothing happened** — the title, the
+body, or any of the controls the trash greys out. One notice, one wording,
+one **Restore**, and unlike the sheet's it leaves the user in the editor:
+they tapped the note to edit it, and it is now a note they may edit. Repeated
+taps replace the notice rather than queue behind it, since tapping around a
+note that will not take an edit is the ordinary thing to do here.
+
+The two halves are wired differently, and the difference is forced by what
+they wrap. Over the title and body it is a `Listener`: a read-only
+`AppFlowyEditor` still handles taps to move the caret and select text, so a
+gesture detector there would lose the arena to the editor's own recognisers,
+and absorbing the pointer instead would take scrolling and selection with it.
+A listener never enters the arena at all, so both happen; it compares the up
+position against the down one so a scroll is not announced as a tap. Over a
+disabled control it is a `GestureDetector` (`SayWhyDisabled`): that button
+has `onPressed: null` and registers no recognisers, so there is no arena to
+lose, and opaque hit-testing catches the tap over its padding too.
+
+**The more button never joins in.** It stays enabled and stays silent — it is
+the one control here that works, and the only way out of the trash from
+inside the editor.

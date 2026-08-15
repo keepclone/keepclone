@@ -20,7 +20,10 @@ has the detail):
 - **Write widget tests with `testWithHarness`**
   (`test/support/test_harness.dart`). It builds the harness and owns the
   teardown — which must run in-body, last, with any open editor closed
-  first — so no test carries that ordering by hand.
+  first — so no test carries that ordering by hand. It forwards a
+  `variant`, which is how a test says which platform it means: a test host
+  reports Android whatever it runs on
+  ([`things-that-bit-us.md`](things-that-bit-us.md)).
 - And if something is stuck anyway, it fails in 30 seconds with its own
   name (`test/flutter_test_config.dart`) rather than hanging until somebody
   kills the runner.

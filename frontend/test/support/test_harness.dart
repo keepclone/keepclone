@@ -42,13 +42,21 @@ import 'package:provider/provider.dart';
 ///
 /// [authService] defaults to a signed-out device. Pass `signedInAuthService`
 /// for a screen that only exists once there is a session.
+///
+/// [variant] is forwarded to `testWidgets`, which is the only place a
+/// `debugDefaultTargetPlatformOverride` may be set from: the binding checks
+/// that foundation's debug variables are unset the moment the body returns,
+/// so a test that assigns one by hand has to unassign it before its last
+/// assertion. Note that a test host reports [TargetPlatform.android] whatever
+/// it runs on, so a test about desktop behaviour needs a variant to say so.
 @isTest
 void testWithHarness(
   String description,
   Future<void> Function(WidgetTester tester, TestHarness harness) body, {
   Future<AuthService> Function()? authService,
+  TestVariant<Object?> variant = const DefaultTestVariant(),
 }) {
-  testWidgets(description, (tester) async {
+  testWidgets(description, variant: variant, (tester) async {
     final auth = await authService?.call();
     final harness = TestHarness(authService: auth);
     var bodySucceeded = false;

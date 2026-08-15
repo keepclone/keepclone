@@ -1,4 +1,5 @@
 import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:flutter/foundation.dart';
 // For `kTouchSlop`, which is what separates a tap on a trashed note from a
 // scroll of one.
 import 'package:flutter/gestures.dart';
@@ -22,6 +23,16 @@ import 'widgets/hashtag_label_picker.dart';
 import 'widgets/markup_toolbar.dart';
 import 'widgets/note_label_chips.dart';
 import 'widgets/raise_keyboard_on_tap.dart';
+import 'widgets/say_why_disabled.dart';
+
+/// Whether the keyboard on this platform is one that takes up the screen.
+///
+/// Asked of [defaultTargetPlatform] rather than of `PlatformExtension`, which
+/// resolves through `dart:io` and cannot be overridden in a test
+/// (`frontend/doc/architecture/things-that-bit-us.md`).
+bool get _hasASoftKeyboard =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
 
 /// Hosts one [EditorSession] for the lifetime of this screen. The session
 /// is opened in [initState] and disposed in [dispose], which is what gives
@@ -35,6 +46,12 @@ import 'widgets/raise_keyboard_on_tap.dart';
 /// labels, pin, archive — because they all assemble the same snapshot, so a
 /// pin that quietly queued a row the gate would hold makes "read-only" a
 /// lie.
+///
+/// **A note in the trash answers wherever it is tapped** — body, title, or
+/// any of the controls the trash greys out — with one notice and its way out
+/// of the state. A note frozen by sync does not: it says why once, in the
+/// strip above the note, and there is nothing the user could do about it that
+/// a notice could offer.
 ///
 /// A note whose version its own *domain* is holding is **not** one of those
 /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). That hold is
@@ -189,7 +206,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             // Pin and archive, and nothing else: undo, redo and labels are
             // the bottom bar's, and one screen offering two controls for one
             // action is worse than either of them alone.
-            actions: [_PinAndArchive(session: session, readOnly: readOnly)],
+            actions: [
+              _PinAndArchive(
+                session: session,
+                readOnly: readOnly,
+                onDisabledTap: trashedAt == null ? null : _sayItCannotBeEdited,
+              ),
+            ],
           ),
           body: _NoteScroll(
             onMetrics: _readScrollExtent,
@@ -215,6 +238,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                       // Still selectable and copyable, which is what a note
                       // the user may read and not write should be.
                       editable: !readOnly,
+                      // `editable: false` does not keep the keyboard down:
+                      // the editor's keyboard service attaches the IME on
+                      // any selection, and selection is what keeps the note
+                      // copyable. Dropping the service is the only lever,
+                      // and it costs the hardware copy shortcuts — so it is
+                      // spent only where there is a keyboard to keep down.
+                      disableKeyboardService: readOnly && _hasASoftKeyboard,
                       // A note created for this screen is one the user asked
                       // to write, so the caret starts in its body and the
                       // keyboard comes with it; an existing note is something
@@ -416,6 +446,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               trashedAt: trashedAt,
               onRestore: _restoreAndLeave,
               onDeleteForever: _deleteForever,
+              onDisabledTap: _sayItCannotBeEdited,
             ),
     );
   }
@@ -513,10 +544,19 @@ class _StripSurface extends StatelessWidget {
 /// would put the app's accent in the app bar, where the accent means nothing
 /// at all (`doc/roadmap/tasks/F048-editor-control-chrome/10-description.md`).
 class _PinAndArchive extends StatelessWidget {
-  const _PinAndArchive({required this.session, required this.readOnly});
+  const _PinAndArchive({
+    required this.session,
+    required this.readOnly,
+    required this.onDisabledTap,
+  });
 
   final EditorSession session;
   final bool readOnly;
+
+  /// Says why a tap on either of these did nothing, or null when there is
+  /// nothing to say. Non-null only in the trash, which is the one read-only
+  /// state that offers a way out of itself.
+  final VoidCallback? onDisabledTap;
 
   @override
   Widget build(BuildContext context) {
@@ -528,17 +568,25 @@ class _PinAndArchive extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
-            tooltip: note.pinned ? 'Unpin' : 'Pin',
-            icon: Icon(note.pinned ? Icons.push_pin : Icons.push_pin_outlined),
-            onPressed: readOnly ? null : session.togglePinned,
-          ),
-          IconButton(
-            tooltip: note.archived ? 'Unarchive' : 'Archive',
-            icon: Icon(
-              note.archived ? Icons.unarchive : Icons.archive_outlined,
+          SayWhyDisabled(
+            onTap: onDisabledTap,
+            child: IconButton(
+              tooltip: note.pinned ? 'Unpin' : 'Pin',
+              icon: Icon(
+                note.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+              ),
+              onPressed: readOnly ? null : session.togglePinned,
             ),
-            onPressed: readOnly ? null : session.toggleArchived,
+          ),
+          SayWhyDisabled(
+            onTap: onDisabledTap,
+            child: IconButton(
+              tooltip: note.archived ? 'Unarchive' : 'Archive',
+              icon: Icon(
+                note.archived ? Icons.unarchive : Icons.archive_outlined,
+              ),
+              onPressed: readOnly ? null : session.toggleArchived,
+            ),
           ),
         ],
       ),
