@@ -168,14 +168,49 @@ creating, preparing or finishing a task, not only before browsing one.
 Keep the commit message short. Do not commit, instead propose a commit message
 to the user. You MUST NOT git push.
 
-Conventional commits, `type(scope): subject`. The types in use are `feat`,
-`fix`, `refactor`, `test`, `style`, `chore` and `doc` — singular, not
-`docs`. The scope names the slice or area the change lands in (`sync`,
-`notes`, `editor`, `auth`, `labels`, `settings`, `frontend`, `backend`,
-`roadmap`, `adr`, ...), and is dropped only when a change really is repo-wide.
-
-Write the subject in lower case, in the same voice as the docs: say what the
-change does for the reader, not which class it added — "give the trash a
-screen, and a way out of it", not "add TrashScreen". Where the subject
-cannot carry the reason, add a body wrapped at 76 columns saying what was
-wrong before.
+```yml
+commits:
+  commit: never
+  push: never
+  propose_commit_message: true
+  format: '<type>(<scope>): <subject><\n\n<body>\n\n<footer>'
+  type_format: singular
+  type:
+    - feat
+    - fix
+    - refactor
+    - test
+    - style
+    - chore
+    - doc
+  scope:
+    - sync
+    - notes
+    - editor
+    - auth
+    - labels
+    - settings
+    - frontend
+    - backend
+    - roadmap
+    - adr
+    - '...'
+  subject:
+    lowercase: true
+    voice: >
+      as the docs: say what the change does for the reader, not which class it added;
+      "give the trash a screen, and a way out of it", not "add TrashScreen".
+  body:
+    content: reasons and what was wrong before
+    rules:
+      line_length_max: 76
+      concise: true
+  footer:
+    render: recommended
+    when: task_context
+    format: "<keyword> <task-id>[, <keyword> <task-id>]*"
+    keyword_semantics_source: task.status
+    examples:
+      - 'Closes F001'
+      - 'Closes F001, Creates T020, Deprecates R001'
+```
