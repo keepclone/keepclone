@@ -25,6 +25,14 @@ labels it hands out is already sorted by name, so the drawer, the labels
 page, a note's card and the editor all say nothing about ordering and cannot
 disagree about it.
 
+**How many of them get shown is the card's rule and not the index's.**
+`NoteCard` renders at most three entries — beyond that, two labels and a
+chip reading `and N more`. The count is a chip like the rest because no chip
+on a card is a control, so it promises nothing the labels beside it do. That
+budget is a layout constraint of one tile, so it lives in `_LabelStrip`
+beside the card; in `LabelIndex` it would apply to the drawer and the
+pickers too, which show every label there is.
+
 That sort goes through `core/util/name_order.dart`, which folds case **and
 accents** before comparing. Dart's `compareTo` works on UTF-16 code units, so
 every accented letter lands after `z` — "Ärzte" past "Zoo", which is wrong in

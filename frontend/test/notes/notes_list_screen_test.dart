@@ -224,21 +224,24 @@ void main() {
     check(find.byIcon(Icons.sync_problem).evaluate()).isEmpty();
   });
 
-  testWithHarness('pinning a note shows its pinned icon in the list', (
+  testWithHarness('pinning a note puts no pin icon on its card', (
     tester,
     harness,
   ) async {
+    // A card says nothing about pinned state, in either direction: the
+    // control is the editor's, and what the list owes the user is a section
+    // for pinned notes rather than a marker on each one (`F052`). Until
+    // that lands, pinning shows only in the order the list is in.
     final note = await harness.noteService.createNote();
     await harness.noteService.createNote();
 
     await tester.pumpWidget(harness.wrap(const NotesListScreen()));
     await tester.pumpAndSettle();
 
-    check(find.byIcon(Icons.push_pin).evaluate()).isEmpty();
-
     await harness.noteService.togglePinned(note.id);
     await tester.pumpAndSettle();
 
-    check(find.byIcon(Icons.push_pin).evaluate()).isNotEmpty();
+    check(find.byIcon(Icons.push_pin).evaluate()).isEmpty();
+    check(find.byIcon(Icons.push_pin_outlined).evaluate()).isEmpty();
   });
 }

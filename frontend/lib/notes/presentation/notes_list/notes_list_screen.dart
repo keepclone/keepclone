@@ -21,6 +21,22 @@ import 'widgets/note_card.dart';
 import 'widgets/notes_search_bar.dart';
 import 'widgets/sort_order_sheet.dart';
 
+/// The height every tile in the grid gets, whatever its card holds.
+///
+/// The tallest a [NoteCard] can be at the narrowest column this app lays out
+/// — two columns on a small phone — measured in
+/// `test/notes/note_card_test.dart` rather than guessed: the card's margin
+/// and padding (32), one line of title (24), three of preview and their gap
+/// (72), and a label strip of three chips that each took a row of their own,
+/// with a gap between the rows (98).
+///
+/// One number for every note is the wrong shape for a notes list: a card
+/// with a line of text and no labels is 80 pixels tall and gets this box
+/// anyway. `F054` replaces it with a height computed per note and deletes
+/// this constant; until then it holds because nothing a card draws can
+/// exceed it.
+const double noteCardTileExtent = 226;
+
 class NotesListScreen extends StatefulWidget {
   const NotesListScreen({super.key});
 
@@ -230,7 +246,7 @@ class _NotesBody extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: state.columnCount,
-            mainAxisExtent: 220,
+            mainAxisExtent: noteCardTileExtent,
             crossAxisSpacing: 12,
             mainAxisSpacing: 12,
           ),
@@ -253,8 +269,6 @@ class _NotesBody extends StatelessWidget {
                 );
                 await cubit.refreshStatus();
               },
-              onTogglePinned: () => cubit.togglePinned(note.id),
-              onToggleArchived: () => cubit.toggleArchived(note.id),
             );
           },
         );

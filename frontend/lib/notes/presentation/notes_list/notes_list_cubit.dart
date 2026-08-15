@@ -141,13 +141,6 @@ class NotesListCubit extends Cubit<NotesListState> {
 
   Future<Note> createNote() => _noteService.createNote();
 
-  Future<void> togglePinned(String noteId) => _noteService.togglePinned(noteId);
-
-  Future<void> toggleArchived(String noteId) async {
-    await _noteService.toggleArchived(noteId);
-    await refreshStatus();
-  }
-
   /// Asks for a flush and re-reads the status either way.
   ///
   /// It goes through [SyncModule] rather than the engine so it cannot start
