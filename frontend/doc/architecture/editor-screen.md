@@ -33,6 +33,49 @@ gestures on one small target is how a label gets removed by someone who
 meant to look at it. An unlabelled note renders no strip at all; an empty
 one inside the scroll container would be a permanent gap under every note.
 
+### Every line sits at one pitch, and an empty body says `Note`
+
+`note_editor_style.dart` holds both halves of that, because both are
+AppFlowy defaults that are wrong for a note rather than for a document.
+`noteEditorStyle` supplies the `EditorStyle`; `noteBlockComponentBuilders`
+supplies `standardBlockComponentBuilderMap` with the paragraph entry
+replaced and every other entry passed through untouched. Neither takes a
+`BuildContext` — a `ThemeData` is enough, which is what lets both be
+asserted on without pumping a tree.
+
+**One pitch takes three settings, and none of them alone is enough.** A
+newline starts a new paragraph node, so what separates two typed lines is
+block spacing while what separates two wrapped lines is the text's own line
+height. Three defaults contributed to the difference:
+`BlockComponentConfiguration.padding` (`vertical: 4`, so 8px between two
+paragraphs), `EditorStyle.padding` (`vertical: 8`, and applied around
+*every* block rather than once around the document — see
+[`things-that-bit-us.md`](things-that-bit-us.md), 16px more), and
+`applyHeightToFirstAscent` / `applyHeightToLastDescent`, both false, which
+lay a single line out at the font's own ascent and descent instead of at
+`fontSize × lineHeight`. Zeroing the two paddings without the height
+behaviour would overshoot and make a newline *tighter* than a wrap; setting
+the height behaviour makes every line box exactly one line tall whatever
+the font measures, so the two pitches are equal by construction rather than
+by a coincidence one font change undoes. Only the paragraph loses its block
+padding — a heading, a quote, a list item and the divider keep the spacing
+their block type needs. `applyHeightTo*` has no per-block override in this
+version, so those blocks do get their full line box; that is accepted, and
+if a heading ever needs its own figure the answer is a `textStyleBuilder`
+with an explicit `height`, not a retreat from this.
+
+**The placeholder belongs to the body, not to a line.** Keep's body is one
+field and `Note` is its hint: on screen whenever the body is empty, focused
+or not, and never on a blank line inside a note that has text. AppFlowy's
+rule is the other one — a hint on whichever empty paragraph holds the caret
+— so `showPlaceholder` is supplied and answers only for the single empty
+paragraph a wholly empty document consists of. It is presentation and
+nothing else: the placeholder is a sibling `RichText` drawn behind the
+document, never written into a `Node`, so it cannot reach `content_json`, a
+snapshot, or the preview on a card. Replacing the packaged hint also
+removes `Type '/' for commands` from desktop and web; slash commands still
+work, they are simply no longer advertised.
+
 ## A new note opens focused; an existing one opens to be read
 
 `NoteEditorScreen` passes `autoFocus: widget.justCreated && !readOnly` to the

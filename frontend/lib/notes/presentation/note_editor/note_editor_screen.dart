@@ -203,6 +203,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                   child: AppFlowyEditor(
                     editorState: session.editorState,
                     editorStyle: noteEditorStyle(Theme.of(context)),
+                    blockComponentBuilders: noteBlockComponentBuilders(
+                      Theme.of(context),
+                    ),
                     // Still selectable and copyable, which is what a note
                     // the user may read and not write should be.
                     editable: !readOnly,

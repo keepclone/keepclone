@@ -9,6 +9,7 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/notes/domain/document_text_preview.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
@@ -227,6 +228,75 @@ void main() {
       check(
         caretIn(tester),
       ).equals(Selection.single(path: [0], startOffset: 0));
+    });
+  });
+
+  group('what an empty body says', () {
+    /// The body's own state, which is what a test types into.
+    EditorState bodyOf(WidgetTester tester) =>
+        tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor)).editorState;
+
+    /// The placeholder is a bare `RichText` behind the document rather than
+    /// a `Text`, so `findRichText` is what makes it findable at all.
+    Finder theHint() => find.text('Note', findRichText: true);
+
+    testWithHarness('a new note offers Note before anything is typed', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id, justCreated: true);
+
+      check(theHint().evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('and offers it on a note opened only to be read', (
+      tester,
+      harness,
+    ) async {
+      // Keep's hint belongs to the field, not to the caret: an empty note
+      // says what it is whether or not it is focused.
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+
+      check(caretIn(tester)).isNull();
+      check(theHint().evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('the first character takes it away', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id, justCreated: true);
+
+      final body = bodyOf(tester);
+      final transaction = body.transaction
+        ..insertText(body.getNodeAtPath([0])!, 0, 'a');
+      await body.apply(transaction);
+      await tester.pumpAndSettle();
+
+      check(theHint().evaluate()).isEmpty();
+    });
+
+    testWithHarness('and it is never part of the note', (
+      tester,
+      harness,
+    ) async {
+      // The one assertion that proves the placeholder is presentation: it
+      // reaches neither the document the card previews nor the row a
+      // snapshot is built from.
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id, justCreated: true);
+
+      check(documentPlainTextPreview(bodyOf(tester).document)).isEmpty();
+      final storedJson = await harness.noteService.loadDocumentJson(note.id);
+      if (storedJson != null) {
+        check(storedJson).not((it) => it.contains('Note'));
+      }
     });
   });
 
@@ -466,10 +536,15 @@ void main() {
       // Against the paragraph's own component rather than its text: the
       // body is AppFlowy's rich text, not a `Text` widget `find.text`
       // would see.
+      //
+      // Against a chip rather than against the strip: the document's blocks
+      // carry no padding of their own any more, so the strip's own top edge
+      // now begins exactly where the last line ends and the gap under the
+      // body is the strip's own `Padding`.
       final editorState = tester.widget<AppFlowyEditor>(editor).editorState;
       final paragraph = find.byKey(editorState.getNodeAtPath([0])!.key);
       check(
-        tester.getTopLeft(chips).dy,
+        tester.getTopLeft(find.byType(ActionChip).first).dy,
       ).isGreaterThan(tester.getBottomLeft(paragraph).dy);
     });
 
