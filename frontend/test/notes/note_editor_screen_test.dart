@@ -20,6 +20,7 @@ import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_label_chips.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/raise_keyboard_on_tap.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 import 'package:provider/provider.dart';
@@ -192,6 +193,28 @@ void main() {
         caretIn(tester),
       ).equals(Selection.single(path: [0], startOffset: 0));
     });
+  });
+
+  testWithHarness('tapping the body asks for the keyboard again', (
+    tester,
+    harness,
+  ) async {
+    // On this host it holds through AppFlowy's desktop selection service
+    // either way, which already closes the connection on tap-down. The test
+    // records the contract; `raise_keyboard_on_tap_test.dart` is what catches
+    // a regression in the part this repo owns.
+    final note = await harness.noteService.createNote();
+    await openEditor(tester, harness, note.id);
+
+    await tester.tap(find.byType(AppFlowyEditor));
+    await tester.pumpAndSettle();
+    // What dismissing the keyboard on Android does: it hides the IME without
+    // closing the connection and without telling the app.
+    tester.testTextInput.hide();
+    await tester.tap(find.byType(AppFlowyEditor));
+    await tester.pumpAndSettle();
+
+    check(tester.testTextInput.isVisible).isTrue();
   });
 
   testWithHarness(
@@ -690,6 +713,21 @@ void main() {
       check(
         await harness.noteService.getNote(noteId),
       ).isNotNull().has((note) => note.trashedAt, 'trashedAt').isNull();
+    });
+
+    testWithHarness('is tapped without asking for a keyboard', (
+      tester,
+      harness,
+    ) async {
+      // Asserted on the flag rather than on `testTextInput.isVisible`: the
+      // editor's own keyboard service attaches the IME on a read-only
+      // selection change too, so visibility is not a clean signal here.
+      await openATrashedNote(tester, harness);
+
+      final hook = tester.widget<RaiseKeyboardOnTap>(
+        find.byType(RaiseKeyboardOnTap),
+      );
+      check(hook.enabled).isFalse();
     });
 
     testWithHarness('a live note reports no tap at all', (

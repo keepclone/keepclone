@@ -19,6 +19,7 @@ import 'widgets/editor_bottom_bar.dart';
 import 'widgets/hashtag_label_picker.dart';
 import 'widgets/markup_toolbar.dart';
 import 'widgets/note_label_chips.dart';
+import 'widgets/raise_keyboard_on_tap.dart';
 
 /// Hosts one [EditorSession] for the lifetime of this screen. The session
 /// is opened in [initState] and disposed in [dispose], which is what gives
@@ -196,29 +197,33 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 labels: session.labelIndex,
                 enabled: !readOnly,
                 onChosen: session.completeHashtag,
-                child: AppFlowyEditor(
-                  editorState: session.editorState,
-                  editorStyle: noteEditorStyle(Theme.of(context)),
-                  // Still selectable and copyable, which is what a note
-                  // the user may read and not write should be.
-                  editable: !readOnly,
-                  // A note created for this screen is one the user asked to
-                  // write, so the caret starts in its body and the keyboard
-                  // comes with it; an existing note is something to read
-                  // until it is tapped. A note that refuses edits has
-                  // nothing to type into either way.
-                  autoFocus: widget.justCreated && !readOnly,
-                  header: _Header(
-                    attention: attention,
-                    titleController: _titleController,
-                    onTitleChanged: session.updateTitle,
-                    readOnly: readOnly,
-                  ),
-                  footer: NoteLabelChips(
-                    labels: session.labels,
-                    onOpenLabels: () =>
-                        openLabelSelection(context, noteId: widget.noteId),
-                    enabled: !readOnly,
+                child: RaiseKeyboardOnTap(
+                  enabled: !readOnly,
+                  onTouchWhileClosed: () => _dropKeyboardConnection(session),
+                  child: AppFlowyEditor(
+                    editorState: session.editorState,
+                    editorStyle: noteEditorStyle(Theme.of(context)),
+                    // Still selectable and copyable, which is what a note
+                    // the user may read and not write should be.
+                    editable: !readOnly,
+                    // A note created for this screen is one the user asked
+                    // to write, so the caret starts in its body and the
+                    // keyboard comes with it; an existing note is something
+                    // to read until it is tapped. A note that refuses edits
+                    // has nothing to type into either way.
+                    autoFocus: widget.justCreated && !readOnly,
+                    header: _Header(
+                      attention: attention,
+                      titleController: _titleController,
+                      onTitleChanged: session.updateTitle,
+                      readOnly: readOnly,
+                    ),
+                    footer: NoteLabelChips(
+                      labels: session.labels,
+                      onOpenLabels: () =>
+                          openLabelSelection(context, noteId: widget.noteId),
+                      enabled: !readOnly,
+                    ),
                   ),
                 ),
               ),
@@ -232,6 +237,17 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         );
       },
     );
+  }
+
+  /// Drops the editor's IME connection, so the attach its own tap handling
+  /// performs a moment later is the one that raises the keyboard
+  /// ([RaiseKeyboardOnTap]).
+  ///
+  /// The service is resolved through a `GlobalKey` and is null until the
+  /// editor has been laid out, so the call is guarded rather than asserted.
+  void _dropKeyboardConnection(EditorSession session) {
+    final keyboard = session.editorState.service.keyboardService;
+    keyboard?.closeKeyboard();
   }
 
   /// Moves the note to the trash, leaves the editor, and offers the undo.

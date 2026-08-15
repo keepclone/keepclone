@@ -62,6 +62,48 @@ new note is still empty and still discarded.
 keyboard too and look right in a screenshot, while putting the first thing
 typed in the wrong field. In Keep the title is reached by tapping it.
 
+## A tap always brings the keyboard back
+
+`RaiseKeyboardOnTap` wraps the editor and, while the keyboard is down, closes
+the IME connection on pointer-down. It does not raise anything itself: the
+editor's own tap handling re-attaches a moment later, and it is that attach
+which shows the keyboard — but only if it is allowed to run at all. Left
+alone, AppFlowy's text input service returns early for a value it already
+holds, so on Android a tap landing where the caret already is raises nothing
+([`things-that-bit-us.md`](things-that-bit-us.md)). That is not a corner case:
+every tap in the white space of a short note resolves to the end of the
+document, and an empty note has nothing else to tap.
+
+**"While the keyboard is down" is the view's answer, not a `MediaQuery`'s.**
+The `Scaffold` this sits in removes the bottom view inset from the
+`MediaQuery` it gives its body, so a widget in there is told the keyboard is
+down while it is up — and every tap mid-typing closed and re-opened it
+([`things-that-bit-us.md`](things-that-bit-us.md)).
+
+**The screen now carries two `Listener`s for two different reasons, and they
+are deliberately not one widget.** The trash notice speaks *after* the fact,
+so it fires on the way up and compares the position against the way down —
+otherwise a scroll would announce itself. This one has to run *before* the
+editor's own tap handling, so it fires on the way down and makes no slop test
+at all. One abstraction over two different events would fit neither.
+
+Both are `Listener`s rather than `GestureDetector`s for the same reason: a
+recogniser here would enter the arena and take caret placement, selection and
+scrolling with it.
+
+Two consequences, both accepted:
+
+- **A drag that the document is too short to scroll now raises the keyboard.**
+  The gesture ends where the caret already is, the editor emits the selection
+  anyway, and the connection this closed lets the attach through. On a note
+  long enough to scroll the scroll wins and nothing is raised — verified on a
+  device both ways.
+- **A read-only note still raises a keyboard on tap, and did before this.**
+  The hook is disabled there (`enabled: !readOnly`), but `AppFlowyEditor`
+  attaches the IME on a read-only selection change of its own accord. The
+  keyboard is inert — the document refuses every keystroke — which is why the
+  screen test asserts on the flag rather than on `testTextInput.isVisible`.
+
 ## Typing `#` attaches a label
 
 `HashtagLabelPicker` wraps the editor and offers labels while a `#label` is
