@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/foundation.dart';
 // For `kTouchSlop`, which is what separates a tap on a trashed note from a
@@ -255,6 +257,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                         attention: attention,
                         titleController: _titleController,
                         onTitleChanged: session.updateTitle,
+                        onMoveToBody: readOnly
+                            ? null
+                            : () => unawaited(
+                                _handOffToTheBody(session.editorState),
+                              ),
                         readOnly: readOnly,
                       ),
                       footer: NoteLabelChips(
@@ -647,6 +654,38 @@ class _TapNoticeState extends State<_TapNotice> {
   }
 }
 
+/// Moves the caret out of the title and into the body, behind everything the
+/// body already holds.
+///
+/// **The one thing on this screen that moves focus by hand**
+/// (`frontend/doc/architecture/editor-screen.md`), and it costs none of what
+/// the editor's own `autoFocus` gives, because it is the same call.
+/// `SelectionUpdateReason.uiEvent` is the branch the keyboard service reads
+/// to take focus and attach the IME, so the keyboard follows without being
+/// asked for; and a selection is not a transaction, so a new note handed off
+/// to and then backed out of is still empty and is still discarded (`F006`).
+///
+/// **Placing a caret is not showing it.** Nothing here reveals a selection it
+/// did not place from a gesture, so on a long note the caret would land below
+/// the fold with the keyboard over it. The scroll goes to the column's
+/// maximum extent rather than to the caret: that needs no arithmetic about
+/// where the caret ended up and no test of what was already visible, because
+/// a note too short to scroll has a maximum extent of zero and does not move.
+Future<void> _handOffToTheBody(EditorState editorState) async {
+  final last = editorState.getLastSelectable();
+  if (last == null) return;
+  final (node, selectable) = last;
+  final endOfBody = selectable.end(node);
+  await editorState.updateSelectionWithReason(
+    Selection.collapsed(endOfBody),
+    reason: SelectionUpdateReason.uiEvent,
+  );
+  final scroll = editorState.scrollableState?.position;
+  if (scroll == null || !scroll.hasContentDimensions) return;
+  final bottom = scroll.maxScrollExtent;
+  scroll.jumpTo(bottom);
+}
+
 /// Everything above the body: what is outstanding about the note, and its
 /// title.
 ///
@@ -654,17 +693,42 @@ class _TapNoticeState extends State<_TapNotice> {
 /// its `footer` — with the labels inside the editor's scroll container there
 /// is nothing left outside it, and a title pinned over a body that scrolled
 /// under it would be a note in two pieces. Keep scrolls the title away too.
+///
+/// **The title wraps, and its keyboard key moves on to the body. That is one
+/// decision, not two.** `TextField` derives the keyboard type from `maxLines`
+/// and `EditableText` derives the action from the keyboard type, so simply
+/// letting a long title wrap would trade today's checkmark for an Enter key —
+/// the other half of what a title should not offer. All four properties are
+/// therefore stated. `TextInputType.text` is the one that keeps Android's
+/// multi-line flag off the field, on which its IME draws its own return key
+/// whatever action was requested.
+///
+/// There is no line cap, because the header scrolls with the body rather than
+/// competing with it for a box of fixed height.
 class _Header extends StatelessWidget {
   const _Header({
     required this.attention,
     required this.titleController,
     required this.onTitleChanged,
+    required this.onMoveToBody,
     required this.readOnly,
   });
 
   final RecordAttention? attention;
   final TextEditingController titleController;
   final ValueChanged<String> onTitleChanged;
+
+  /// What the keyboard's `next` key does, or null on a note that refuses
+  /// edits.
+  ///
+  /// The field is given an `onEditingComplete` either way, rather than none
+  /// when there is nothing to do: that callback is what *replaces* Flutter's
+  /// own handling of the action, whose default for `next` is `nextFocus()` —
+  /// a walk of the focus tree that lands wherever the tree says. A read-only
+  /// field still holds an input connection on web and on macOS, so the action
+  /// can still arrive on a note that refuses edits.
+  final VoidCallback? onMoveToBody;
+
   final bool readOnly;
 
   @override
@@ -683,7 +747,17 @@ class _Header extends StatelessWidget {
             hintText: 'Title',
             border: InputBorder.none,
           ),
+          maxLines: null,
+          keyboardType: TextInputType.text,
+          textInputAction: TextInputAction.next,
           onChanged: onTitleChanged,
+          onEditingComplete: () {
+            // Supplying this replaces the whole of Flutter's default,
+            // `clearComposing` included, and losing focus does not clear a
+            // composing region either.
+            titleController.clearComposing();
+            onMoveToBody?.call();
+          },
         ),
       ],
     );

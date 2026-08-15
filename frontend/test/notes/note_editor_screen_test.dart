@@ -301,6 +301,197 @@ void main() {
     });
   });
 
+  group('the title wraps, and its key moves on to the body', () {
+    /// A note whose body already holds [lines], one paragraph each.
+    Future<Note> aNoteWhoseBodySays(
+      TestHarness harness,
+      List<String> lines,
+    ) async {
+      final note = await harness.noteService.createNote();
+      final document = Document.blank();
+      for (var line = 0; line < lines.length; line++) {
+        document.insert([line], [paragraphNode(text: lines[line])]);
+      }
+      await harness.noteService.recordTransaction(
+        noteId: note.id,
+        documentJson: document.toJson(),
+      );
+      return note;
+    }
+
+    Finder theTitle() => find.byType(TextField).first;
+
+    /// The scroll view the whole note is rendered in, header included.
+    ScrollPosition theNotesScroll(WidgetTester tester) {
+      final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+      return editor.editorState.scrollableState!.position;
+    }
+
+    /// Presses the key the soft keyboard offers on the focused field.
+    Future<void> pressTheActionKey(WidgetTester tester) async {
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+    }
+
+    testWithHarness('a long title wraps rather than scrolling sideways', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      final oneLine = tester.getSize(theTitle()).height;
+
+      await tester.enterText(
+        theTitle(),
+        'A title long enough that no phone made could hold it on one line',
+      );
+      await tester.pumpAndSettle();
+
+      check(tester.getSize(theTitle()).height).isGreaterThan(oneLine);
+    });
+
+    testWithHarness('and the field offers a next key, not a done key', (
+      tester,
+      harness,
+    ) async {
+      // The three that decide which key the IME draws. `maxLines` alone
+      // would make the keyboard type `multiline`, and a multiline type is
+      // what turns the action into a newline.
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+
+      final title = tester.widget<TextField>(theTitle());
+      check(title.maxLines).isNull();
+      check(title.keyboardType).equals(TextInputType.text);
+      check(title.textInputAction).equals(TextInputAction.next);
+    });
+
+    testWithHarness('pressing it lands the caret after the body\'s text', (
+      tester,
+      harness,
+    ) async {
+      final note = await aNoteWhoseBodySays(harness, ['first', 'second']);
+      await openEditor(tester, harness, note.id);
+      await tester.enterText(theTitle(), 'Groceries');
+      await tester.pumpAndSettle();
+
+      await pressTheActionKey(tester);
+
+      // Behind what is already there: handing off to the start would put
+      // the next thing typed in front of the note.
+      check(
+        caretIn(tester),
+      ).equals(Selection.collapsed(Position(path: [1], offset: 6)));
+    });
+
+    testWithHarness('and on an empty body, at its only position', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await tester.enterText(theTitle(), 'Groceries');
+      await tester.pumpAndSettle();
+
+      await pressTheActionKey(tester);
+
+      check(
+        caretIn(tester),
+      ).equals(Selection.collapsed(Position(path: [0], offset: 0)));
+    });
+
+    testWithHarness('and the note is scrolled to its bottom', (
+      tester,
+      harness,
+    ) async {
+      // Placing a caret is not showing it: nothing here reveals a selection
+      // it did not place from a gesture, so without this the caret lands
+      // below the fold with the keyboard over it.
+      final lines = List.generate(60, (line) => 'line $line');
+      final note = await aNoteWhoseBodySays(harness, lines);
+      await openEditor(tester, harness, note.id);
+      await tester.enterText(theTitle(), 'Groceries');
+      await tester.pumpAndSettle();
+      check(theNotesScroll(tester).pixels).equals(0);
+
+      await pressTheActionKey(tester);
+
+      final scroll = theNotesScroll(tester);
+      check(scroll.pixels).equals(scroll.maxScrollExtent);
+    });
+
+    testWithHarness('while a note that fits does not move at all', (
+      tester,
+      harness,
+    ) async {
+      final note = await aNoteWhoseBodySays(harness, ['first', 'second']);
+      await openEditor(tester, harness, note.id);
+      await tester.enterText(theTitle(), 'Groceries');
+      await tester.pumpAndSettle();
+
+      await pressTheActionKey(tester);
+
+      check(theNotesScroll(tester).pixels).equals(0);
+    });
+
+    testWithHarness('the handoff places a selection and writes nothing', (
+      tester,
+      harness,
+    ) async {
+      // What `F006` rests on: a new note nobody typed into is still empty
+      // afterwards, so backing out of it still discards it. A transaction
+      // here would be a stored document, a queued snapshot and a sync.
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id, justCreated: true);
+
+      await pressTheActionKey(tester);
+
+      check(await harness.noteService.loadDocumentJson(note.id)).isNull();
+      check(find.byTooltip('Undo').evaluate()).isEmpty();
+    });
+
+    testWithHarness('a note that refuses edits stays where it is', (
+      tester,
+      harness,
+    ) async {
+      // Called directly rather than through the IME: a read-only field
+      // opens no input connection on this host, and the callback is
+      // supplied on such a note precisely so that Flutter's own default —
+      // a walk of the focus tree — is not what runs instead.
+      final note = await aNoteWhoseBodySays(harness, ['first', 'second']);
+      await quarantineTheNote(harness, note.id);
+      await openEditor(tester, harness, note.id);
+
+      tester.widget<TextField>(theTitle()).onEditingComplete!();
+      await tester.pumpAndSettle();
+
+      check(tester.widget<TextField>(theTitle()).readOnly).isTrue();
+      check(caretIn(tester)).isNull();
+    });
+
+    testWithHarness('a line break already in the title survives untouched', (
+      tester,
+      harness,
+    ) async {
+      // A newline cannot be typed into the title — the action key moves on
+      // instead — but one can arrive by paste, by import or by sync, and
+      // the field renders it rather than rewriting it to a space.
+      final note = await harness.noteService.createNote();
+      await harness.noteService.updateTitle(note.id, 'Two\nlines');
+
+      await openEditor(tester, harness, note.id);
+
+      check(
+        tester.widget<TextField>(theTitle()).controller!.text,
+      ).equals('Two\nlines');
+      final stored = await harness.noteService.getNote(note.id);
+      check(
+        stored,
+      ).isNotNull().has((n) => n.title, 'title').equals('Two\nlines');
+    });
+  });
+
   testWithHarness('tapping the body asks for the keyboard again', (
     tester,
     harness,

@@ -479,6 +479,11 @@ def body_tap_point(tree: ET.ElementTree) -> tuple[int, int] | None:
 
     Half the title field's own height below it, rather than a pixel count,
     so the offset scales with the device's density.
+
+    **Dump the tree after the title has been typed, not before.** The title
+    wraps over as many lines as it needs (`B017`), so the field's height --
+    and with it where the body starts -- depends on what is in it. Read off
+    an empty field, this point lands inside a title that has since grown.
     """
     fields = find_text_fields(tree)
     if not fields:
@@ -852,14 +857,14 @@ def step_edit(device: Device) -> tuple[int, int]:
     """
     tree = device.dump_ui()
     fields = find_text_fields(tree)
-    body_point = body_tap_point(tree)
     require(len(fields) > 0, "no title field", device, "no_title_field")
-    require(body_point is not None, "no body to tap into", device, "no_body")
 
     step("Typing the title")
     _type_into_title(device, fields[0])
 
     step("Typing the body")
+    body_point = body_tap_point(device.dump_ui())
+    require(body_point is not None, "no body to tap into", device, "no_body")
     device.tap(*body_point)
     time.sleep(2)
     device.type_text(BODY_TEXT)

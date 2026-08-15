@@ -23,6 +23,52 @@ scroll container AppFlowy owns. It works because `PageBlockComponent` wraps
 both header and footer in `IgnoreEditorSelectionGesture`, so tapping the
 title is not read as a gesture on the document.
 
+### The title wraps, and its key moves on to the body
+
+A long title wraps over as many lines as it needs. There is no cap and there
+should not be one: the title rides in the same scroll container as the body,
+so a title of ten rows pushes the body down and scrolls away with it rather
+than competing for a box of fixed height. A one-line field would not wrap but
+*scroll*, leaving the beginning of a long title off the left edge with no way
+to see the whole of it.
+
+**Wrapping and the key the keyboard offers are one decision, not two**, which
+is why the field states all four properties instead of taking the defaults.
+`TextField` derives the keyboard type from `maxLines`, and `EditableText`
+derives the action from the keyboard type — so `maxLines: null` on its own
+would swap the checkmark that ends the edit for an Enter key that breaks the
+line, which is the other half of what a title should not offer.
+`TextInputType.text` is the pairing that keeps Android's multi-line input flag
+off the field, on which its IME draws its own return key whatever action was
+requested ([`things-that-bit-us.md`](things-that-bit-us.md)); Flutter's
+assertion only forbids the reverse, a `newline` action on a `text` keyboard.
+
+So the key is `next` on every platform, and Enter on a hardware keyboard does
+what the key does. **A line break can therefore arrive in the title but never
+be typed into it**: one pasted, imported, or carried in by sync renders as a
+break and is never rewritten or stripped.
+
+**The action hands the caret to the end of the body**, not to its start —
+otherwise the next thing typed would land in front of the text already there.
+On an empty body the two are the same position. `onEditingComplete` is what
+carries this, and supplying it replaces Flutter's whole default for the
+action, `clearComposing` included; the field is given one even on a note that
+refuses edits, because the default it would otherwise run is `nextFocus()`, a
+walk of the focus tree, and a read-only field still holds an input connection
+on web and on macOS.
+
+**Then the note scrolls to the bottom of its column.** Placing a caret is not
+showing it — nothing here reveals a selection it did not place from a gesture
+— so on a long note the caret would land below the fold with the keyboard over
+it. The scroll goes to the maximum extent rather than to the caret, which
+needs no arithmetic and no test of what was already visible: a note too short
+to scroll has a maximum extent of zero and does not move. AppFlowy's own two
+levers are both wrong for it, and differently wrong per platform:
+`jumpToBottom()` is an empty method on mobile, and `jumpTo(index)` is guarded
+by the visible range on desktop and unguarded on mobile, so it would drag a
+short note's title off the top of one platform and not the other.
+`editorState.scrollableState` is the scroll view itself and is neither.
+
 **`NoteLabelChips` offers one gesture and no field.** Tapping any chip opens
 the label-selection screen through `openLabelSelection` — the same function
 the more menu calls, which is what makes "the same route" a fact rather than
@@ -100,6 +146,16 @@ an editor and so never asks for anything; a version arriving from the
 account swaps the `EditorState` through `didUpdateWidget` and cannot steal
 the caret; and placing a selection applies no transaction, so an untouched
 new note is still empty and still discarded.
+
+**The title's handoff is the one exception, and it costs none of those**,
+because it is the same call rather than a `FocusNode` of ours:
+`updateSelectionWithReason(..., SelectionUpdateReason.uiEvent)`, which is
+exactly what `autoFocus` performs. The `uiEvent` reason is the branch the
+keyboard service reads to take focus and attach the IME, so the keyboard
+follows the caret without being asked for; it is not a transaction, so `F006`
+stands — a new note handed off to and then backed out of is still empty and
+is still discarded. Nothing else on this screen may reach for focus without
+meeting the same bar.
 
 **The title is never the autofocus target.** Focusing it would raise the
 keyboard too and look right in a screenshot, while putting the first thing
