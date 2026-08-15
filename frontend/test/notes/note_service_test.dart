@@ -161,7 +161,7 @@ void main() {
     check((await latestQueued()).trashedAt).isNull();
 
     check(
-      (await service.watchNotes(archived: false).first).map((n) => n.id),
+      (await service.watchNotes(archived: false).first).map((i) => i.note.id),
     ).deepEquals([note.id]);
   });
 
@@ -224,7 +224,7 @@ void main() {
         await service.trashedPastWindow(),
       ).unorderedEquals([first.id, second.id]);
       check(
-        (await service.watchNotes(archived: false).first).map((n) => n.id),
+        (await service.watchNotes(archived: false).first).map((i) => i.note.id),
       ).deepEquals([kept.id]);
     },
   );
@@ -303,7 +303,9 @@ void main() {
 
     final notes = await service.watchNotes(archived: false).first;
 
-    check(notes.map((n) => n.id).toSet()).deepEquals({labelled.id, bare.id});
+    check(
+      notes.map((i) => i.note.id).toSet(),
+    ).deepEquals({labelled.id, bare.id});
   });
 
   test('adding a label queues the note that changed', () async {
@@ -329,8 +331,54 @@ void main() {
     final activeNotes = await service.watchNotes(archived: false).first;
     final archivedNotes = await service.watchNotes(archived: true).first;
 
-    check(activeNotes.map((n) => n.id)).deepEquals([active.id]);
-    check(archivedNotes.map((n) => n.id)).deepEquals([archived.id]);
+    check(activeNotes.map((i) => i.note.id)).deepEquals([active.id]);
+    check(archivedNotes.map((i) => i.note.id)).deepEquals([archived.id]);
+  });
+
+  Map<String, Object?> documentSaying(String text) {
+    final document = Document.blank()..insert([0], [paragraphNode(text: text)]);
+    return document.toJson();
+  }
+
+  test("the notes list carries each note's preview", () async {
+    final note = await service.createNote();
+    await service.recordTransaction(
+      noteId: note.id,
+      documentJson: documentSaying('milk, bread and coffee'),
+    );
+
+    final items = await service.watchNotes(archived: false).first;
+
+    // Everything a card renders comes out of the one query, so the card
+    // never has to go and read the document itself.
+    check(
+      items,
+    ).single.has((i) => i.preview, 'preview').equals('milk, bread and coffee');
+  });
+
+  test('a note nobody has opened has an empty preview', () async {
+    await service.createNote();
+
+    final items = await service.watchNotes(archived: false).first;
+
+    // No document row at all, which the left outer join reads as the empty
+    // preview the card has always shown for one.
+    check(items).single.has((i) => i.preview, 'preview').isEmpty();
+  });
+
+  test('a note from another device arrives with its preview', () async {
+    // Asserted rather than left to the shared write path, because the
+    // failure is silent: a synced note would simply look empty.
+    await service.applyRemote(
+      'note-from-sibling',
+      remoteSnapshot(document: documentSaying('written elsewhere')),
+    );
+
+    final items = await service.watchNotes(archived: false).first;
+
+    check(
+      items,
+    ).single.has((i) => i.preview, 'preview').equals('written elsewhere');
   });
 
   test('pinned notes are ordered before unpinned notes', () async {
@@ -340,8 +388,8 @@ void main() {
 
     final notes = await service.watchNotes(archived: false).first;
 
-    check(notes.first.id).equals(second.id);
-    check(notes.last.id).equals(first.id);
+    check(notes.first.note.id).equals(second.id);
+    check(notes.last.note.id).equals(first.id);
   });
 
   test('a toggle moves a note to the front of the last-edited list', () async {
@@ -354,13 +402,13 @@ void main() {
     await seedNote(older, DateTime.now().subtract(const Duration(days: 2)));
     await seedNote(newer, DateTime.now().subtract(const Duration(days: 1)));
     final before = await service.watchNotes(archived: false).first;
-    check(before.map((n) => n.id)).deepEquals([newer, older]);
+    check(before.map((i) => i.note.id)).deepEquals([newer, older]);
 
     await service.togglePinned(older);
     await service.togglePinned(older);
 
     final after = await service.watchNotes(archived: false).first;
-    check(after.map((n) => n.id)).deepEquals([older, newer]);
+    check(after.map((i) => i.note.id)).deepEquals([older, newer]);
   });
 
   test('watchNote emits the note again every time it changes', () async {

@@ -20,6 +20,17 @@ change to the other — pinning a note doesn't touch the document, and typing
 doesn't touch the note row. That separation is what keeps the notes list off
 the document blobs and gives `EditorSession` a single thing to own.
 
+**The list reads one string that crossed the line, and it crossed it on the
+write.** A card shows the start of its note's content, so something has to
+carry it. What it does *not* do is read a blob: `DocumentRepository.store`
+derives the plain-text preview when it stores the content, `documents.preview`
+holds it, and `watchNotes` joins that one column and emits a `NoteListItem` —
+the note, and what its card additionally shows. So the list still never
+parses a document, and the derivation happens once per write instead of once
+per card per rebuild. It also has to be that way round: a card whose text
+arrives a frame later cannot say how tall it is, and the list's layout is
+computed from card heights before any card is built.
+
 > **This split does not exist on the wire.** A note syncs as *one* snapshot
 > carrying both halves ([ADR-0011](../../../doc/adr/0011-one-snapshot-per-note.md)).
 > The apparent inconsistency is deliberate: it is the right boundary for UI

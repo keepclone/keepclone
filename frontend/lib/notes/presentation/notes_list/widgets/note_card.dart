@@ -1,24 +1,21 @@
-import 'dart:convert';
-
-import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
 import '../../../../core/theme/app_theme.dart';
-import '../../../domain/document_text_preview.dart';
 import '../../../domain/label_index.dart';
-import '../../../domain/note.dart';
-import '../../../domain/note_service.dart';
+import '../../../domain/note_list_item.dart';
 
 /// A note's card in the list: title, a plain-text preview of its document
-/// content, and pin/archive actions. The preview is loaded lazily per card
-/// (rather than joined into the notes-list query) to keep the Note and
-/// Document domains queried independently, per
-/// `frontend/doc/architecture/editor.md`.
+/// content, and pin/archive actions.
+///
+/// Everything it draws comes from the one [NoteListItem] it is handed, and it
+/// reads nothing else: the preview was computed when the document was written
+/// and travels with the note out of the list query
+/// (`frontend/doc/architecture/editor.md`). That is what makes a card's
+/// height knowable before it is built, which is what the list's layout needs.
 class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
-    required this.note,
+    required this.item,
     required this.labelIndex,
     required this.onTap,
     required this.onTogglePinned,
@@ -26,7 +23,7 @@ class NoteCard extends StatelessWidget {
     this.attentionMessage,
   });
 
-  final Note note;
+  final NoteListItem item;
 
   /// What is outstanding about this note's record, or null when nothing is.
   ///
@@ -48,7 +45,7 @@ class NoteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final notes = context.read<NoteService>();
+    final note = item.note;
     final labels = labelIndex.activeOf(note.labelIds);
     final message = attentionMessage;
     return Card(
@@ -83,26 +80,11 @@ class NoteCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              FutureBuilder<String?>(
-                future: notes.loadDocumentJson(note.id),
-                builder: (context, snapshot) {
-                  final json = snapshot.data;
-                  final preview = json == null
-                      ? ''
-                      : documentPlainTextPreview(
-                          Document.fromJson(
-                            Map<String, Object>.from(
-                              jsonDecode(json) as Map<String, Object?>,
-                            ),
-                          ),
-                        );
-                  return Text(
-                    preview,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  );
-                },
+              Text(
+                item.preview,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium,
               ),
               if (labels.isNotEmpty) ...[
                 const SizedBox(height: 8),

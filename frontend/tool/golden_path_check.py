@@ -1236,12 +1236,24 @@ def check_note(cursor, device: Device, *, trashed: bool) -> str:
 
 def check_document(cursor, device: Device, note_id: str) -> None:
     cursor.execute(
-        "SELECT content_json FROM documents WHERE note_id = ?", (note_id,)
+        "SELECT content_json, preview FROM documents WHERE note_id = ?",
+        (note_id,),
     )
     row = cursor.fetchone()
     require(
         row is not None, "the note has no document row", device, "db_no_document"
     )
+    # The preview is derived by the same write that stores the content
+    # (`notes/data/document_repository.dart`), and the notes list renders it
+    # straight out of this column. An empty one here is a list of blank cards
+    # on the next launch, with nothing else looking wrong.
+    require(
+        BODY_TEXT in (row[1] or ""),
+        f"the stored preview does not carry {BODY_TEXT!r}: {row[1]!r}",
+        device,
+        "db_no_preview",
+    )
+    ok(f"preview: {row[1]!r}")
     blocks = document_blocks(row[0])
     headings = [
         block

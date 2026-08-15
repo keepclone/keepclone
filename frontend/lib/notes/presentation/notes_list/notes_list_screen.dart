@@ -236,9 +236,10 @@ class _NotesBody extends StatelessWidget {
           ),
           itemCount: state.notes.length,
           itemBuilder: (context, index) {
-            final note = state.notes[index];
+            final item = state.notes[index];
+            final note = item.note;
             return NoteCard(
-              note: note,
+              item: item,
               labelIndex: state.labelIndex,
               // A note is its own record, so its id is the record's
               // (`doc/adr/0018-records-on-the-wire.md`). Absent for a note

@@ -1,7 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../domain/label_index.dart';
-import '../../domain/note.dart';
+import '../../domain/note_list_item.dart';
 import '../../domain/note_sort_order.dart';
 
 part '../../../_gen/notes/presentation/notes_list/notes_list_state.freezed.dart';
@@ -16,7 +16,10 @@ enum NotesView { active, archived, label }
 @freezed
 abstract class NotesListState with _$NotesListState {
   const factory NotesListState({
-    required List<Note> notes,
+    /// The visible notes, each with what its card renders beside it. Read
+    /// models rather than notes, so building a card reads no further than
+    /// this list (`notes/domain/note_list_item.dart`).
+    required List<NoteListItem> notes,
     required NotesView view,
 
     /// The label id being filtered on, never a name: a note carries ids, and

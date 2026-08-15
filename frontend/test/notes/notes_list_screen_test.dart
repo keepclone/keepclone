@@ -1,3 +1,4 @@
+import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +34,31 @@ void main() {
 
     check(find.text('Untitled note').evaluate()).isNotEmpty();
     check(find.text('No notes yet').evaluate()).isEmpty();
+  });
+
+  testWithHarness("a card shows its note's stored preview", (
+    tester,
+    harness,
+  ) async {
+    // The card builds it from the item it was handed, so the text is there
+    // on the first frame rather than a frame later: no `pumpAndSettle` is
+    // doing the work here.
+    final note = await harness.noteService.createNote();
+    final document = Document.blank()
+      ..insert([0], [paragraphNode(text: 'milk, bread and coffee')]);
+    await harness.noteService.recordTransaction(
+      noteId: note.id,
+      documentJson: document.toJson(),
+    );
+
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+
+    final preview = find.descendant(
+      of: find.byType(NoteCard),
+      matching: find.text('milk, bread and coffee'),
+    );
+    check(preview.evaluate()).isNotEmpty();
   });
 
   group('backing out of a note made from the button', () {

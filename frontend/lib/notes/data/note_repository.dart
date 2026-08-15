@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../database/app_database.dart';
 import '../domain/fork_origin.dart';
 import '../domain/note.dart';
+import '../domain/note_list_item.dart';
 import '../domain/note_snapshot.dart';
 import '../domain/note_sort_order.dart';
 
@@ -16,17 +17,23 @@ class NoteRepository {
 
   final AppDatabase _db;
 
-  /// The notes list, ordered as the UI is showing it.
+  /// The notes list, ordered as the UI is showing it, carrying everything a
+  /// card renders.
+  ///
+  /// Items rather than notes, because a card also shows the document's
+  /// preview and nothing outside this query should have to go and read it:
+  /// a card that builds from one value is a card whose height is known
+  /// before it is built (`frontend/doc/architecture/editor.md`).
   ///
   /// Label filtering is deliberately **not** here: a note references raw
   /// label ids, and deciding whether one of them means the label being
   /// filtered on needs the label set to resolve aliases against. That join
   /// happens where both are available, over `LabelIndex.carriesLabel`.
-  Stream<List<Note>> watchNotes({
+  Stream<List<NoteListItem>> watchNotes({
     required bool archived,
     NoteSortOrder order = NoteSortOrder.lastEdited,
   }) {
-    return _withLabels(
+    return _withLabelsAndPreview(
       _db.select(_db.notes)
         ..where((t) => t.archived.equals(archived) & t.trashedAt.isNull())
         ..orderBy([
@@ -38,7 +45,7 @@ class NoteRepository {
             NoteSortOrder.title => (t) => OrderingTerm.asc(t.title),
           },
         ]),
-    ).watch().map(_groupByNote);
+    ).watch().map(_groupByListItem);
   }
 
   /// The trash, newest first, without the notes the user is already finished
@@ -355,6 +362,30 @@ class NoteRepository {
     ]);
   }
 
+  /// The same, with the preview the document write stored beside it.
+  ///
+  /// Left outer again, because a note nobody has opened has no document row;
+  /// it cannot multiply the result either way, since `documents` is keyed by
+  /// the note id.
+  ///
+  /// Deliberately a second builder rather than a column added to
+  /// [_withLabels]: drift re-runs a watched query whenever a table it reads
+  /// changes, and `documents` is written on every editor transaction. The
+  /// list wants exactly that -- typing should change the preview under it.
+  /// The trash and the editor's own [watchNote] do not, and folding the join
+  /// in would make them re-run per keystroke for a column neither reads.
+  JoinedSelectStatement<HasResultSet, dynamic> _withLabelsAndPreview(
+    SimpleSelectStatement<$NotesTable, NoteRow> notes,
+  ) {
+    final labelled = _withLabels(notes);
+    return labelled.join([
+      leftOuterJoin(
+        _db.documents,
+        _db.documents.noteId.equalsExp(_db.notes.id),
+      ),
+    ]);
+  }
+
   /// The requested note ids as a subquery, for a `NOT IN` that stays inside
   /// one statement -- and therefore inside one watched query.
   JoinedSelectStatement<HasResultSet, dynamic> _purgeRequested() =>
@@ -378,8 +409,36 @@ class NoteRepository {
   /// Collapses the joined rows back into one [Note] each, keeping the order
   /// the query returned them in.
   List<Note> _groupByNote(List<TypedResult> rows) {
+    final grouped = _groupRows(rows);
+    return [for (final entry in grouped) _toNote(entry.row, entry.labelIds)];
+  }
+
+  /// The same rows as what the list renders: each note, and the preview
+  /// stored with its document.
+  List<NoteListItem> _groupByListItem(List<TypedResult> rows) {
+    final grouped = _groupRows(rows);
+    return [
+      for (final entry in grouped)
+        NoteListItem(
+          note: _toNote(entry.row, entry.labelIds),
+          preview: entry.preview,
+        ),
+    ];
+  }
+
+  /// One entry per note, in the order the query returned them.
+  ///
+  /// The label join produces a row per label, so a note appears once for each
+  /// one it carries and the labels are collected across those rows. The
+  /// document join, where the query has one, adds nothing to that: it
+  /// contributes the same preview to every row of a note, and none at all to
+  /// a note nobody has opened, which reads as the empty preview it renders.
+  List<({NoteRow row, List<String> labelIds, String preview})> _groupRows(
+    List<TypedResult> rows,
+  ) {
     final notes = <String, NoteRow>{};
     final labelIds = <String, List<String>>{};
+    final previews = <String, String>{};
     for (final row in rows) {
       final note = row.readTable(_db.notes);
       notes[note.id] = note;
@@ -387,10 +446,18 @@ class NoteRepository {
       if (labelId != null) {
         labelIds.putIfAbsent(note.id, () => []).add(labelId);
       }
+      final document = row.readTableOrNull(_db.documents);
+      if (document != null) {
+        previews[note.id] = document.preview;
+      }
     }
     return [
       for (final note in notes.values)
-        _toNote(note, labelIds[note.id] ?? const []),
+        (
+          row: note,
+          labelIds: labelIds[note.id] ?? const [],
+          preview: previews[note.id] ?? '',
+        ),
     ];
   }
 

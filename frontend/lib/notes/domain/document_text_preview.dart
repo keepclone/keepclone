@@ -1,10 +1,21 @@
 import 'package:appflowy_editor/appflowy_editor.dart';
 
 /// Walks an AppFlowy [Document] depth-first and joins each text-bearing
-/// node's plain text, for the short preview shown on a [NoteCard]. Kept
-/// outside [EditorSession] since it only ever reads a [Document], typically
-/// one that was deserialized without a live [EditorState].
-String documentPlainTextPreview(Document document, {int maxLength = 100}) {
+/// node's plain text, for the preview stored beside the document and shown
+/// on a [NoteCard]. Kept outside [EditorSession] since it only ever reads a
+/// [Document], typically one that was deserialized without a live
+/// [EditorState].
+///
+/// [maxLength] is a **storage** bound, not the visible one. What the user
+/// sees is the card's ten wrapped lines; this only has to hold enough text
+/// to fill them at the widest column this app renders. At `bodyMedium` — 14
+/// logical pixels, so roughly seven per character — ten lines of a
+/// single-column card on a maximised desktop window come to about 2700
+/// characters, and 3000 covers that with room left over.
+///
+/// The trailing `…` marks that text was dropped, so a card can say "there is
+/// more" whether the text ran out of lines or ran out of column.
+String documentPlainTextPreview(Document document, {int maxLength = 3000}) {
   final buffer = StringBuffer();
   _appendPlainText(document.root, buffer);
   final text = buffer.toString().trim();

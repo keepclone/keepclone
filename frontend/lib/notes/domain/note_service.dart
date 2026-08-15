@@ -16,6 +16,7 @@ import 'held_note_version.dart';
 import 'note.dart';
 import 'note_content.dart';
 import 'note_copy_notice.dart';
+import 'note_list_item.dart';
 import 'note_snapshot.dart';
 import 'note_sort_order.dart';
 
@@ -123,7 +124,7 @@ class NoteService {
     unawaited(_discards.close());
   }
 
-  Stream<List<Note>> watchNotes({
+  Stream<List<NoteListItem>> watchNotes({
     required bool archived,
     NoteSortOrder order = NoteSortOrder.lastEdited,
   }) => _notes.watchNotes(archived: archived, order: order);

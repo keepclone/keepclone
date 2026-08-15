@@ -7,6 +7,7 @@ import '../../domain/label_index.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note.dart';
 import '../../domain/note_copy_notice.dart';
+import '../../domain/note_list_item.dart';
 import '../../domain/note_service.dart';
 import '../../domain/note_sort_order.dart';
 import 'notes_list_state.dart';
@@ -42,12 +43,12 @@ class NotesListCubit extends Cubit<NotesListState> {
   final NoteService _noteService;
   final LabelService _labelService;
   final SyncModule _syncModule;
-  StreamSubscription<List<Note>>? _notesSubscription;
+  StreamSubscription<List<NoteListItem>>? _notesSubscription;
   StreamSubscription<LabelIndex>? _labelsSubscription;
 
   /// The most recent of each source, kept because either can emit alone and
   /// the visible list is a function of both.
-  List<Note> _notes = const [];
+  List<NoteListItem> _notes = const [];
   LabelIndex _labelIndex = LabelIndex.empty;
 
   void _subscribeToNotes() {
@@ -83,7 +84,9 @@ class NotesListCubit extends Cubit<NotesListState> {
     final visible = labelId == null
         ? _notes
         : _notes
-              .where((note) => _labelIndex.carriesLabel(note.labelIds, labelId))
+              .where(
+                (item) => _labelIndex.carriesLabel(item.note.labelIds, labelId),
+              )
               .toList(growable: false);
     emit(state.copyWith(notes: visible, labelIndex: _labelIndex));
   }

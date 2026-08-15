@@ -76,6 +76,60 @@ void main() {
     ).isNotNull().contains('second');
   });
 
+  Future<String> storedPreview(String noteId) async {
+    final row = await (database.select(
+      database.documents,
+    )..where((t) => t.noteId.equals(noteId))).getSingle();
+    return row.preview;
+  }
+
+  test('storing a document stores its preview', () async {
+    await givenNote(noteOne);
+
+    await repository.recordTransaction(
+      noteId: noteOne,
+      documentJson: documentWith('milk, bread and coffee'),
+    );
+
+    // Derived where the document is written, so no card ever has to parse
+    // one to find out what it says.
+    check(await storedPreview(noteOne)).equals('milk, bread and coffee');
+  });
+
+  test('editing a note replaces the stored preview', () async {
+    await givenNote(noteOne);
+    await repository.recordTransaction(
+      noteId: noteOne,
+      documentJson: documentWith('first'),
+    );
+
+    await repository.recordTransaction(
+      noteId: noteOne,
+      documentJson: documentWith('second'),
+    );
+
+    // The preview cannot go stale: it is written by the same call as the
+    // content it describes.
+    check(await storedPreview(noteOne)).equals('second');
+  });
+
+  test('a document that cannot be read is stored without a preview', () async {
+    await givenNote(noteOne);
+
+    await repository.recordTransaction(
+      noteId: noteOne,
+      documentJson: const {'document': 'not a document at all'},
+    );
+
+    // The blob is the note, so it lands whatever the preview does. Refusing
+    // the write would make this layer a validator of content and would fail
+    // a remote apply as a device fault rather than an unreadable record.
+    check(
+      await repository.loadDocumentJson(noteOne),
+    ).isNotNull().contains('not a document at all');
+    check(await storedPreview(noteOne)).isEmpty();
+  });
+
   test('flushPending queues immediately, without the debounce', () async {
     await givenNote(noteOne);
     await repository.recordTransaction(

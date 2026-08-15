@@ -316,7 +316,9 @@ void main() {
     // Assert about this note specifically: these devices share one account
     // across the whole file, so earlier tests' notes are legitimately here.
     check(
-      (await deviceB.notes.watchNotes(archived: false).first).map((n) => n.id),
+      (await deviceB.notes.watchNotes(archived: false).first).map(
+        (i) => i.note.id,
+      ),
     ).not((it) => it.contains(note.id));
     check(
       (await deviceB.notes.watchTrash().first).map((n) => n.id),
@@ -445,7 +447,7 @@ void main() {
     // And it got there without any note carrying it.
     check(
       (await deviceB.notes.watchNotes(archived: false).first).expand(
-        (note) => note.labelIds,
+        (item) => item.note.labelIds,
       ),
     ).not((it) => it.contains(labelId));
   });
@@ -660,7 +662,7 @@ void main() {
     // B's text is a note of its own...
     const restoredTitle = 'Conflicted copy: Weekend plans, edited offline';
     final visible = await deviceB.notes.watchNotes(archived: false).first;
-    final restored = visible.where((n) => n.title == restoredTitle);
+    final restored = visible.where((i) => i.note.title == restoredTitle);
     check(restored).length.equals(1);
     // ...the note the account deleted stays deleted here...
     check(await deviceB.notes.getNote(note.id)).isNull();
@@ -671,8 +673,10 @@ void main() {
     await deviceC.flush();
     check(await deviceC.notes.getNote(note.id)).isNull();
     check(
-      (await deviceC.notes.watchNotes(archived: false).first).map((n) => n.id),
-    ).contains(restored.single.id);
+      (await deviceC.notes.watchNotes(archived: false).first).map(
+        (i) => i.note.id,
+      ),
+    ).contains(restored.single.note.id);
   });
 
   test('a second push of the same queue is harmless', () async {
