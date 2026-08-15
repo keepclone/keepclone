@@ -431,6 +431,22 @@ def run(api: Api) -> Checks:
     )
     check("the minted key enrols", status == 200, f"status={status}")
 
+    status, keys = api.get("/auth/keys", token_a)
+    check(
+        "the account's keys are listed",
+        status == 200 and len(keys) == 2,
+        f"status={status} keys={json.dumps(keys)}",
+    )
+    listed = next((k for k in keys if k["id"] == minted["id"]), None)
+    check("the minted key is one of them", listed is not None, json.dumps(keys))
+    # last_used_at is omitted rather than null on a key that never enrolled
+    # anything, so presence is the assertion. dev-c just used this one.
+    check(
+        "a key that has enrolled a device says when",
+        listed is not None and "created_at" in listed and "last_used_at" in listed,
+        json.dumps(listed),
+    )
+
     status, _ = api.delete(f"/auth/keys/{minted['id']}", token_a)
     check("revoking a key returns 204", status == 204, f"status={status}")
     status, _ = api.post(
@@ -439,6 +455,24 @@ def run(api: Api) -> Checks:
     check("a revoked key no longer enrols", status == 401, f"status={status}")
     status, _ = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
     check("revoking a key does not sign out its devices", status == 200)
+
+    # The 401 above proves the key stopped working; this proves the row is
+    # gone from the resource the delete named.
+    _, remaining = api.get("/auth/keys", token_a)
+    survivors = [k["id"] for k in keys if k["id"] != minted["id"]]
+    check(
+        "the revoked key is gone from the list",
+        [k["id"] for k in remaining] == survivors,
+        json.dumps(remaining),
+    )
+
+    _, theirs = api.get("/auth/keys", x["token"])
+    check(
+        "an account sees only its own keys",
+        len(theirs) == 1
+        and not {k["id"] for k in theirs} & {k["id"] for k in keys},
+        json.dumps(theirs),
+    )
 
     _, devices = api.get("/auth/devices", token_a)
     row_b = next(d["id"] for d in devices if d["device_id"] == "dev-b")

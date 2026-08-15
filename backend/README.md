@@ -40,11 +40,9 @@ docker compose up --build -d
 python3 tool/smoke_test.py
 ```
 
-Creates an account, enrols two devices with its key, stores key material and
-reads it back from the other device, pushes from one and pulls from the other,
-then works through deletion, fetch-by-id, both purges, a partially rejected
-push, idempotency, echo suppression, key management, account isolation and
-version negotiation.
+Creates an account, enrols two devices, and drives every endpoint in the
+table below: key material, push and pull, deletion and both purges, key
+management, account isolation and version negotiation.
 Standard library only, so it also runs in CI.
 
 ## API
