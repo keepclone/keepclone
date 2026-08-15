@@ -114,12 +114,85 @@ void main() {
   Future<void> openEditor(
     WidgetTester tester,
     TestHarness harness,
-    String noteId,
-  ) async {
+    String noteId, {
+    bool justCreated = false,
+  }) async {
     await harness.syncModule.refreshStatus();
-    await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: noteId)));
+    await tester.pumpWidget(
+      harness.wrap(NoteEditorScreen(noteId: noteId, justCreated: justCreated)),
+    );
+    // The editor asks for focus in a post-frame callback, so a settled pump
+    // is what makes it observable at all.
     await tester.pumpAndSettle();
   }
+
+  /// Where the caret is in the note's body, or null when nothing is focused.
+  Selection? caretIn(WidgetTester tester) {
+    final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+    return editor.editorState.selection;
+  }
+
+  group('where a note opens', () {
+    testWithHarness('a note created for this screen opens in its body', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id, justCreated: true);
+
+      check(
+        caretIn(tester),
+      ).equals(Selection.single(path: [0], startOffset: 0));
+      check(tester.testTextInput.isVisible).isTrue();
+    });
+
+    testWithHarness('an existing note opens as something to read', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+
+      check(caretIn(tester)).isNull();
+      check(tester.testTextInput.isVisible).isFalse();
+    });
+
+    testWithHarness('a note frozen by sync focuses nothing, however opened', (
+      tester,
+      harness,
+    ) async {
+      // There is nothing to type into, so the note it was created for is
+      // beside the point.
+      final note = await harness.noteService.createNote();
+      await quarantineTheNote(harness, note.id);
+
+      await openEditor(tester, harness, note.id, justCreated: true);
+
+      check(caretIn(tester)).isNull();
+      check(tester.testTextInput.isVisible).isFalse();
+    });
+
+    testWithHarness('the title is never what opens focused', (
+      tester,
+      harness,
+    ) async {
+      // Focusing the title would raise the keyboard too and look right,
+      // while putting the first thing typed in the wrong field.
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id, justCreated: true);
+
+      final title = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Title'),
+      );
+      check(title.autofocus).isFalse();
+      check(
+        caretIn(tester),
+      ).equals(Selection.single(path: [0], startOffset: 0));
+    });
+  });
 
   testWithHarness(
     'a note with a version this device could not read is read-only',

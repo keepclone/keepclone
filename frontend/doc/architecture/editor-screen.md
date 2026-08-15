@@ -33,6 +33,35 @@ gestures on one small target is how a label gets removed by someone who
 meant to look at it. An unlabelled note renders no strip at all; an empty
 one inside the scroll container would be a permanent gap under every note.
 
+## A new note opens focused; an existing one opens to be read
+
+`NoteEditorScreen` passes `autoFocus: widget.justCreated && !readOnly` to the
+`AppFlowyEditor`. A note created *for* this screen opens with the caret at
+the start of its body and the keyboard up — the user asked to write
+something, and Keep behaves the same way — while an existing note opens with
+nothing focused and no keyboard, because it is something to read until it is
+tapped.
+
+**`justCreated` carries both halves of that distinction and the discard.**
+Only the caller that created the note knows which case this is (the note
+itself cannot say), and it is the same fact that decides whether backing out
+of an empty note discards it. So the flag stays one flag.
+
+**Nothing here requests focus by hand**, and that is deliberate.
+`AppFlowyEditor` places the selection in a post-frame callback from its own
+`initState`, guarded by `editable`, and the soft keyboard follows from the
+`uiEvent` reason it uses rather than being asked for separately. Three
+properties come free with that and would have to be rebuilt by any
+`FocusNode` of ours: a screen popped before its session arrives never builds
+an editor and so never asks for anything; a version arriving from the
+account swaps the `EditorState` through `didUpdateWidget` and cannot steal
+the caret; and placing a selection applies no transaction, so an untouched
+new note is still empty and still discarded.
+
+**The title is never the autofocus target.** Focusing it would raise the
+keyboard too and look right in a screenshot, while putting the first thing
+typed in the wrong field. In Keep the title is reached by tapping it.
+
 ## Typing `#` attaches a label
 
 `HashtagLabelPicker` wraps the editor and offers labels while a `#label` is

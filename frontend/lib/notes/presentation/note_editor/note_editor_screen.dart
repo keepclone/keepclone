@@ -67,6 +67,10 @@ class NoteEditorScreen extends StatefulWidget {
   /// knows: backing out of such a note with nothing written in it discards
   /// it, while an existing note the user emptied is an edit and stays. The
   /// note itself cannot say which it is.
+  ///
+  /// It decides where the screen opens for the same reason: a note created
+  /// here opens with the caret in its body, an existing one opens as
+  /// something to read.
   final bool justCreated;
 
   @override
@@ -198,6 +202,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                   // Still selectable and copyable, which is what a note
                   // the user may read and not write should be.
                   editable: !readOnly,
+                  // A note created for this screen is one the user asked to
+                  // write, so the caret starts in its body and the keyboard
+                  // comes with it; an existing note is something to read
+                  // until it is tapped. A note that refuses edits has
+                  // nothing to type into either way.
+                  autoFocus: widget.justCreated && !readOnly,
                   header: _Header(
                     attention: attention,
                     titleController: _titleController,
