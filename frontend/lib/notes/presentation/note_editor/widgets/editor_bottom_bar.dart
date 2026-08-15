@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../labels/labels_screen.dart';
 import 'add_to_note_sheet.dart';
 import 'not_yet_implemented_dialog.dart';
@@ -99,25 +100,42 @@ class EditorBottomBar extends StatelessWidget {
     // undo, so per-control visibility would move the rest of the bar
     // sideways on every undo and redo.
     final showHistory = !readOnly && !trashed && (canUndo || canRedo);
-    return BottomAppBar(
-      child: Row(
-        children: [
-          _AddToNoteButton(enabled: !trashed),
-          _ColourButton(enabled: !trashed),
-          _MarkupButton(onMarkup: readOnly || trashed ? null : onMarkup),
-          if (showHistory) ...[
-            _UndoButton(enabled: canUndo, onUndo: onUndo),
-            _RedoButton(enabled: canRedo, onRedo: onRedo),
-          ],
-          const Spacer(),
-          _MoreButton(
-            noteId: noteId,
-            lastEditedAt: lastEditedAt,
-            onDelete: onDelete,
-            readOnly: readOnly,
-            trash: trash,
+    // No `BottomAppBar`: the chrome is on the controls, so a filled surface
+    // across the screen would be a band of colour between the note and the
+    // keyboard and the circles would read as part of it. What that widget
+    // also supplied has to be put back by hand, and only some of it: the
+    // `SafeArea` keeps the row clear of the gesture inset, which is `B014`'s
+    // and not decoration, while its 80dp height is dropped — the strip is as
+    // tall as its buttons, and every dp it gives up is a line of note.
+    // `F053` will give this wrapper a surface that appears while the note
+    // scrolls under it; until then it paints nothing, which is the right
+    // resting state for a note too short to scroll.
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: IconButtonTheme(
+          data: AppTheme.circularActions(Theme.of(context).colorScheme),
+          child: Row(
+            children: [
+              _AddToNoteButton(enabled: !trashed),
+              _ColourButton(enabled: !trashed),
+              _MarkupButton(onMarkup: readOnly || trashed ? null : onMarkup),
+              if (showHistory) ...[
+                _UndoButton(enabled: canUndo, onUndo: onUndo),
+                _RedoButton(enabled: canRedo, onRedo: onRedo),
+              ],
+              const Spacer(),
+              _MoreButton(
+                noteId: noteId,
+                lastEditedAt: lastEditedAt,
+                onDelete: onDelete,
+                readOnly: readOnly,
+                trash: trash,
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

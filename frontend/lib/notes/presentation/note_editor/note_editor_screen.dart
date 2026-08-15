@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../settings/domain/settings_service.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../sync/domain/record_attention.dart';
 import '../../../sync/domain/sync_status.dart';
 import '../../../sync/presentation/record_attention_text.dart';
@@ -88,6 +89,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   final TextEditingController _titleController = TextEditingController();
   bool _formatting = false;
 
+  /// Whether any of the note is still below the bottom strip.
+  ///
+  /// The strip paints a surface exactly while this is true, which is the
+  /// bottom half of the rule Material already gives a top app bar. Both
+  /// halves are read from the same scroll view — the note is one column from
+  /// its header to its label chips — so the two bars cannot disagree about
+  /// where the note ends.
+  bool _noteRunsUnderStrip = false;
+
   @override
   void initState() {
     super.initState();
@@ -162,71 +172,67 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         // its own state and sync does not.
         final trashedAt = session.note.trashedAt;
         final readOnly = (attention?.isFrozen ?? false) || trashedAt != null;
+        final colours = Theme.of(context).colorScheme;
         return Scaffold(
           appBar: AppBar(
+            // Nothing at rest, and a surface once the note runs under it.
+            // Material decides *when*; this decides which colour, so that the
+            // strip at the other end of the note can wear the same one.
+            backgroundColor: AppTheme.editorAppBarBackground(colours),
+            // Without this the two bars wear the same role and still do not
+            // match: `AppBar` raises itself to elevation 3 once the note is
+            // under it, and `Material` blends `surfaceTintColor` in at that
+            // elevation, so the top would paint a tinted `barSurface` and the
+            // bottom the plain one. The statement here is the colour, and a
+            // second one underneath it only muddies it.
+            scrolledUnderElevation: 0,
             // Pin and archive, and nothing else: undo, redo and labels are
             // the bottom bar's, and one screen offering two controls for one
             // action is worse than either of them alone.
-            actions: [
-              IconButton(
-                tooltip: session.note.pinned ? 'Unpin' : 'Pin',
-                icon: Icon(
-                  session.note.pinned
-                      ? Icons.push_pin
-                      : Icons.push_pin_outlined,
-                ),
-                onPressed: readOnly ? null : session.togglePinned,
-              ),
-              IconButton(
-                tooltip: session.note.archived ? 'Unarchive' : 'Archive',
-                icon: Icon(
-                  session.note.archived
-                      ? Icons.unarchive
-                      : Icons.archive_outlined,
-                ),
-                onPressed: readOnly ? null : session.toggleArchived,
-              ),
-            ],
+            actions: [_PinAndArchive(session: session, readOnly: readOnly)],
           ),
-          body: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _TapNotice(
-              enabled: trashedAt != null,
-              onTap: _sayItCannotBeEdited,
-              child: HashtagLabelPicker(
-                editorState: session.editorState,
-                labels: session.labelIndex,
-                enabled: !readOnly,
-                onChosen: session.completeHashtag,
-                child: RaiseKeyboardOnTap(
+          body: _NoteScroll(
+            onMetrics: _readScrollExtent,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _TapNotice(
+                enabled: trashedAt != null,
+                onTap: _sayItCannotBeEdited,
+                child: HashtagLabelPicker(
+                  editorState: session.editorState,
+                  labels: session.labelIndex,
                   enabled: !readOnly,
-                  onTouchWhileClosed: () => _dropKeyboardConnection(session),
-                  child: AppFlowyEditor(
-                    editorState: session.editorState,
-                    editorStyle: noteEditorStyle(Theme.of(context)),
-                    blockComponentBuilders: noteBlockComponentBuilders(
-                      Theme.of(context),
-                    ),
-                    // Still selectable and copyable, which is what a note
-                    // the user may read and not write should be.
-                    editable: !readOnly,
-                    // A note created for this screen is one the user asked
-                    // to write, so the caret starts in its body and the
-                    // keyboard comes with it; an existing note is something
-                    // to read until it is tapped. A note that refuses edits
-                    // has nothing to type into either way.
-                    autoFocus: widget.justCreated && !readOnly,
-                    header: _Header(
-                      attention: attention,
-                      titleController: _titleController,
-                      onTitleChanged: session.updateTitle,
-                      readOnly: readOnly,
-                    ),
-                    footer: NoteLabelChips(
-                      labels: session.labels,
-                      onOpenLabels: () =>
-                          openLabelSelection(context, noteId: widget.noteId),
-                      enabled: !readOnly,
+                  onChosen: session.completeHashtag,
+                  child: RaiseKeyboardOnTap(
+                    enabled: !readOnly,
+                    onTouchWhileClosed: () => _dropKeyboardConnection(session),
+                    child: AppFlowyEditor(
+                      editorState: session.editorState,
+                      editorStyle: noteEditorStyle(Theme.of(context)),
+                      blockComponentBuilders: noteBlockComponentBuilders(
+                        Theme.of(context),
+                      ),
+                      // Still selectable and copyable, which is what a note
+                      // the user may read and not write should be.
+                      editable: !readOnly,
+                      // A note created for this screen is one the user asked
+                      // to write, so the caret starts in its body and the
+                      // keyboard comes with it; an existing note is something
+                      // to read until it is tapped. A note that refuses edits
+                      // has nothing to type into either way.
+                      autoFocus: widget.justCreated && !readOnly,
+                      header: _Header(
+                        attention: attention,
+                        titleController: _titleController,
+                        onTitleChanged: session.updateTitle,
+                        readOnly: readOnly,
+                      ),
+                      footer: NoteLabelChips(
+                        labels: session.labels,
+                        onOpenLabels: () =>
+                            openLabelSelection(context, noteId: widget.noteId),
+                        enabled: !readOnly,
+                      ),
                     ),
                   ),
                 ),
@@ -234,15 +240,40 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             ),
           ),
           bottomNavigationBar: _AboveTheKeyboard(
-            child: _bottomStrip(
-              session,
-              readOnly: readOnly,
-              trashedAt: trashedAt,
+            child: _StripSurface(
+              painted: _noteRunsUnderStrip,
+              child: _bottomStrip(
+                session,
+                readOnly: readOnly,
+                trashedAt: trashedAt,
+              ),
             ),
           ),
         );
       },
     );
+  }
+
+  /// Records whether the note still runs below the strip.
+  ///
+  /// Taken from the metrics the notification carries rather than from a
+  /// controller, because the note's scroll view is a
+  /// `ScrollablePositionedList` inside `appflowy_editor` and it owns its
+  /// controller privately. `extentAfter` is exact at the ends — which is the
+  /// only place this is read — even though the list's total extent between
+  /// them is an estimate.
+  ///
+  /// Two notifications, not one, and the second is the load-bearing half:
+  /// `ScrollMetricsNotification` is what fires when the metrics change
+  /// *without* a scroll — the keyboard opening, or a note growing a line
+  /// under the caret — which is exactly when the strip matters most and
+  /// exactly what a scroll-only signal goes stale through.
+  bool _readScrollExtent(ScrollMetrics metrics) {
+    final runsUnder = metrics.extentAfter > 0;
+    if (runsUnder != _noteRunsUnderStrip) {
+      setState(() => _noteRunsUnderStrip = runsUnder);
+    }
+    return false;
   }
 
   /// Drops the editor's IME connection, so the attach its own tap handling
@@ -386,6 +417,131 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               onRestore: _restoreAndLeave,
               onDeleteForever: _deleteForever,
             ),
+    );
+  }
+}
+
+/// Everything the note's own scrolling is surfaced through: a scrollbar
+/// while it moves, and a report of how much of it is left below.
+///
+/// One widget for both because they are one question asked twice — how far
+/// through the note the reader is — and because the note's scroll view is not
+/// something either of them can hold. It is a `ScrollablePositionedList`
+/// inside `appflowy_editor`, which owns its `ScrollController` privately, so
+/// there is nothing here to attach to and both halves read the metrics off
+/// the notifications instead. The scrollbar is the plain fading one: it says
+/// where the reader is while they move and then leaves.
+///
+/// **`ScrollMetricsNotification` is the half that is easy to leave out.** A
+/// scroll notification only fires when something scrolls; the note also
+/// changes length while it is typed into and changes viewport when the
+/// keyboard opens, and both move where the note ends without a scroll ever
+/// happening.
+class _NoteScroll extends StatelessWidget {
+  const _NoteScroll({required this.onMetrics, required this.child});
+
+  /// Called with the note's metrics whenever they change. Returns false, so
+  /// the notification carries on to anything else listening.
+  final bool Function(ScrollMetrics metrics) onMetrics;
+
+  final Widget child;
+
+  /// Only the note's own scroll view, never one nested inside it.
+  bool _report(Notification notification, ScrollMetrics metrics, int depth) {
+    if (depth != 0) return false;
+    return onMetrics(metrics);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) => _report(n, n.metrics, n.depth),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) => _report(n, n.metrics, n.depth),
+        child: Scrollbar(child: child),
+      ),
+    );
+  }
+}
+
+/// The surface the bottom strip paints while the note still runs under it.
+///
+/// The other half of what Material already gives a top app bar, and the
+/// reason it has to be written by hand: `AppBar` resolves
+/// `WidgetState.scrolledUnder` for itself, and there is no equivalent for a
+/// bar at the other end of the scroll view. Painted here rather than inside
+/// either row, because the surface belongs to the strip and the two rows
+/// swap in and out of it.
+///
+/// It wraps the rows *outside* their `SafeArea`, so the colour reaches the
+/// screen edge and the gesture inset is coloured with the strip rather than
+/// left as a bare band under it.
+class _StripSurface extends StatelessWidget {
+  const _StripSurface({required this.painted, required this.child});
+
+  final bool painted;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colours = Theme.of(context).colorScheme;
+    final surface = painted ? AppTheme.barSurface(colours) : colours.surface;
+    return AnimatedContainer(
+      // The same duration a theme change takes, which is what the app bar's
+      // own scrolled-under transition runs on: the two ends of the note have
+      // to arrive together or the eye reads them as unrelated.
+      duration: kThemeChangeDuration,
+      color: surface,
+      child: child,
+    );
+  }
+}
+
+/// The app bar's two actions, on the chrome the editor gives an action.
+///
+/// One theme node over both rather than one each, because the pair is one
+/// decision: a filled rounded rectangle in the app bar marks a hit area, and
+/// the circles on the bottom strip do the same job in the shape that belongs
+/// there. `IconButtonTheme` beats the `IconTheme` an `AppBar` installs
+/// (`material/icon_button.dart`, `themeStyleOf`), so the explicit foreground
+/// survives being inside one.
+///
+/// **Neither takes `isSelected`.** Both are toggles, and a fill three inches
+/// below them means "on" — but the glyph already flips, `push_pin` against
+/// `push_pin_outlined`, and the tooltip flips with it, so the state is said
+/// twice before any fill is involved. A third signal would buy nothing and
+/// would put the app's accent in the app bar, where the accent means nothing
+/// at all (`doc/roadmap/tasks/F048-editor-control-chrome/10-description.md`).
+class _PinAndArchive extends StatelessWidget {
+  const _PinAndArchive({required this.session, required this.readOnly});
+
+  final EditorSession session;
+  final bool readOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final colours = Theme.of(context).colorScheme;
+    final chrome = AppTheme.roundedActions(colours);
+    final note = session.note;
+    return IconButtonTheme(
+      data: chrome,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: note.pinned ? 'Unpin' : 'Pin',
+            icon: Icon(note.pinned ? Icons.push_pin : Icons.push_pin_outlined),
+            onPressed: readOnly ? null : session.togglePinned,
+          ),
+          IconButton(
+            tooltip: note.archived ? 'Unarchive' : 'Archive',
+            icon: Icon(
+              note.archived ? Icons.unarchive : Icons.archive_outlined,
+            ),
+            onPressed: readOnly ? null : session.toggleArchived,
+          ),
+        ],
+      ),
     );
   }
 }

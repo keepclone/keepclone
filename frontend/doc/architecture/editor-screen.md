@@ -274,6 +274,105 @@ undo and redo:
 those come and go with the history, while formatting is offered on every
 note, so a greyed control is how the bar says "here, but not on this one".
 
+**The chrome is on the controls, not on the strip.** Neither row is a
+`BottomAppBar` any more: the strip paints nothing and each control carries
+its own background — a circle on the action row, a rounded rectangle at
+radius 12 in the app bar. Once the strip floats above the keyboard, a filled
+bar is a band of colour between the note and the keyboard and the controls
+in it read as part of the band; a filled control reads as a thing to press.
+The fills are neutral (`surfaceContainerHighest` on `onSurface`, dropping to
+nothing at all on `onSurfaceVariant` when disabled) rather than
+`secondaryContainer`, because the seed of this app *is* amber: the accent on
+every control would say nothing and would leave the markup row's toggles no
+colour to say "on" with.
+
+**Disabled loses its chrome rather than its contrast.** Material's default
+is `onSurface` at 38% over 12%, and 38% clears 4.5:1 in neither brightness.
+Here both halves change — the fill goes, so the control visibly stops
+looking pressable, and the icon steps down one role.
+`test/core/control_chrome_contrast_test.dart` computes every pair in both
+schemes. That test exists because `outline` is the obvious role for a dimmed
+icon and lands at 4.05:1 on `surfaceContainerLow` in light, which nothing but
+arithmetic would have caught.
+
+*Nothing*, rather than a colour near the surface, and the difference is not
+cosmetic: the strip under these controls paints two different surfaces
+depending on where the note is scrolled, so any fixed near-surface fill is
+the wrong one half the time. A disabled control filled lighter than a painted
+strip is the brightest thing in the row, which is the opposite of what
+"disabled" should look like.
+
+**The shapes come from three `IconButtonThemeData` builders in
+`app_theme.dart`, and never from `ThemeData`.** A global `iconButtonTheme`
+would fill every icon button in the app — the drawer, the list, settings —
+so each of the three places wraps its own controls in an `IconButtonTheme`.
+`IconButtonTheme` beats the `IconTheme` an `AppBar` installs
+(`material/icon_button.dart`, `themeStyleOf`), which is what lets the app
+bar's two actions carry an explicit foreground from inside one.
+
+**Deleting the `BottomAppBar` deleted its `SafeArea` with it**, and that one
+is `B014`'s rather than decoration — it is what holds the row clear of the
+gesture inset while the keyboard is down. Both rows put it back explicitly.
+Its 80dp fixed height was *not* put back: the strip is as tall as its
+buttons (64dp), and every dp it gives up is a line of note.
+
+### Each bar paints a surface exactly while the note runs under it
+
+One rule read from both ends of one scroll view: a bar paints nothing at the
+edge it is joined to, and `AppTheme.barSurface` the moment the note runs past
+it. A note short enough not to scroll leaves both bars bare, which is what
+stops one note from looking like three stacked panels.
+
+**The role is `surfaceContainerHigh`, and the token it ought to be is
+`surfaceContainerLow`.** A bar over content is the layer a *filled* chip sits
+on, and that is what a filled chip resolves — but on this app's amber seed it
+lands three values off `surface` in light, and a band nobody can see is a
+band that says nothing. `surfaceContainerHigh` is the largest step available
+that still leaves an enabled control's `surfaceContainerHighest` fill above
+it, so the ladder stays in order: the note, a bar over it, the controls on
+that bar. Google Keep spends about the same step on the same statement.
+
+Material says half of this already and nothing of the other half.
+`AppBar` resolves `WidgetState.scrolledUnder` for itself, so the top only
+needs its colour replaced — `AppTheme.editorAppBarBackground` is a
+`WidgetStateColor`, which is the hook `AppBar` reaches for before falling
+back to its own `surfaceContainer`. There is no equivalent for a bar at the
+far end, so `_StripSurface` paints the bottom from a flag the screen keeps.
+It wraps the rows *outside* their `SafeArea`, so the colour reaches the
+screen edge instead of stopping short of the gesture inset.
+
+**One role is not enough on its own, and this is the part that bit us.** The
+app bar also raises itself to elevation 3 under a scroll, and `Material`
+blends `surfaceTintColor` in at whatever elevation it is given — so the two
+bars wore the same role and painted visibly different colours, the top a
+tinted `barSurface` and the bottom the plain one. `scrolledUnderElevation: 0`
+is what makes them match. A widget test reading `Material.color` cannot see
+this; the test reads what `ElevationOverlay.applySurfaceTint` produces
+instead.
+
+Both are scoped to this screen. The notes list, labels and settings keep
+Flutter's defaults; nothing has been decided about how they should look.
+
+**Where the flag comes from, and the part that is easy to get wrong.** The
+body is one `AppFlowyEditor`, and its scroll view is a
+`ScrollablePositionedList` vendored inside the package, which keeps its
+`ScrollController` private — so there is nothing to attach to and
+`_NoteScroll` reads `extentAfter` off the notifications instead. That
+list's viewport is unbounded and reports an *estimated* total extent, but
+the estimate is exact at the ends, which is the only place this is read.
+
+`_NoteScroll` listens for **two** notifications and the second is the
+load-bearing one: `ScrollNotification` fires when something scrolls, and
+`ScrollMetricsNotification` fires when the metrics change without one — the
+keyboard opening, or the note growing a line under the caret. A scroll-only
+signal goes stale exactly while the user is typing, which is when the strip
+matters most.
+
+The same widget carries the note's vertical scrollbar, because it is the
+same question — how far through the note the reader is — and because the
+scrollbar has no controller to attach to either. Both halves live in one
+place so they cannot disagree.
+
 The bar takes facts (`canUndo`, `lastEditedAt`, callbacks) rather than the
 `EditorSession` that has them, so it can be driven from a widget test without
 a session, a database and a sync module behind it. The more sheet's title is
@@ -303,6 +402,67 @@ The underlined-A button replaces the bar with `MarkupToolbar`: H1, H2, Aa,
 bold, italic, underline and clear formatting, scrolling horizontally, with a
 close button pinned on the right that does not scroll — a control the user
 has to scroll to in order to get back out is a trap.
+
+**Here a fill means "on", which is why this row is the exception.** The six
+style toggles carry nothing while off — the editor's own surface shows
+through — and `secondaryContainer` while on, in the same rounded rectangle
+the app bar uses. `IconButton` puts `WidgetState.selected` in the state set
+from `isSelected`, so the toggles reach that row of the table without any of
+them knowing about it. Pin and archive deliberately do *not* take an
+`isSelected`: their state is already in the glyph and in the tooltip, and a
+third signal would put the accent in the app bar, where the accent means
+nothing.
+
+**Clear formatting and close flash instead of filling.** Neither has an
+on-state, so a permanent fill would read as a style stuck on — but bare with
+no acknowledgement would make them the only two controls on the screen that
+answer a press with nothing, and clear-formatting on an unformatted
+selection changes nothing else to answer with. `_FlashOnPress` shows the
+same fill a live toggle wears for 80ms, drops it for 60ms, twice, and ends
+bare. Two rather than one, because one is indistinguishable from a toggle
+that turned on and straight off again. The action runs at the moment of the
+press and the animation runs beside it; a second press restarts the flash
+rather than queueing one. Material's ripple stays — it starts on touch-down
+and reports *where* the finger landed, which is a different statement.
+
+Two things about that are worth knowing before touching it. The steps land
+hard with nothing asked of Material: `_MaterialInterior` tweens elevation,
+shadow, tint and shape over `ButtonStyle.animationDuration` but takes its
+*colour* straight from the widget, so there is no 200ms fade to turn off.
+And the controller rests at `value: 1`, the *end* of its `TweenSequence`,
+because a sequence evaluates to its first value at 0 — resting there would
+leave both buttons filled for their whole life.
+
+**The row says where its own edges are.** Two marks, and they are
+deliberately different marks because they say different things. A 24dp
+hairline in `outlineVariant` between `Aa` and bold separates the two
+questions the row answers — what this paragraph is, and what this run of
+characters is. At the right end, where the controls pass under the pinned
+close button, `_ScrolledUnderEdge` draws a 6dp gradient over the row's own
+last pixels, full height, so the two marks are not read as saying the same
+thing.
+
+**The close button wears no fill of its own.** It is pinned outside the
+scroll view — a control you have to scroll to in order to get back out is a
+trap — but a permanent fill on it, in a row where a fill means a style is on,
+would read as a style stuck on. The edge is the whole affordance and goes
+when it stops being true: an edge that marks nothing claims there is more to
+see. Neither mark takes any horizontal space, so once the row is scrolled to
+its end the gap before the close button is the gap every other pair of
+controls has. A plain fading `Scrollbar` covers the rest.
+
+**Light casts a shadow and dark cannot.** Black over a dark bar is nothing at
+all, so `AppTheme.scrolledUnderEdge` darkens in light and lifts in dark —
+which is not a workaround but how Material states elevation in dark to begin
+with. Both ends of the gradient carry the same channels, so the fade goes to
+transparent rather than through grey.
+
+**`_BlockStyleButton` colours its own label**, and has to. Its "icon" is
+`Text('H1')`, and an `IconButton` states its foreground on an `IconTheme` a
+`Text` never reads while setting no text style at all. Those three labels
+follow the same two roles as the icons beside them; a widget test compares
+them directly, because the only other thing that would notice them drifting
+is an eye.
 
 **`NoteEditorScreen` chooses which of the two fills the strip.** The two rows
 share the strip and nothing else, and the screen already holds the other half

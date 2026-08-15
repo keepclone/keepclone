@@ -1,6 +1,7 @@
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/add_to_note_sheet.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
@@ -21,25 +22,58 @@ void main() {
     VoidCallback? onRedo,
     VoidCallback? onMarkup,
     VoidCallback? onDelete,
+    double gestureInset = 0,
   }) async {
+    final bar = EditorBottomBar(
+      noteId: noteId,
+      lastEditedAt: lastEditedAt ?? DateTime.now(),
+      canUndo: canUndo,
+      canRedo: canRedo,
+      onUndo: onUndo ?? () {},
+      onRedo: onRedo ?? () {},
+      onMarkup: onMarkup ?? () {},
+      onDelete: onDelete ?? () {},
+      readOnly: readOnly,
+    );
     await tester.pumpWidget(
       harness.wrap(
         Scaffold(
-          bottomNavigationBar: EditorBottomBar(
-            noteId: noteId,
-            lastEditedAt: lastEditedAt ?? DateTime.now(),
-            canUndo: canUndo,
-            canRedo: canRedo,
-            onUndo: onUndo ?? () {},
-            onRedo: onRedo ?? () {},
-            onMarkup: onMarkup ?? () {},
-            onDelete: onDelete ?? () {},
-            readOnly: readOnly,
+          bottomNavigationBar: MediaQuery(
+            data: MediaQueryData(
+              padding: EdgeInsets.only(bottom: gestureInset),
+            ),
+            child: bar,
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  /// The `Material` a control paints its chrome with.
+  ///
+  /// The rendered surface rather than a `ButtonStyle` resolved by hand:
+  /// `ButtonStyleButton.build` puts the fill and the shape on exactly this
+  /// widget, so reading it cannot agree with a theme that never reached the
+  /// screen. There is one per control.
+  Material chromeOf(WidgetTester tester, String tooltip) {
+    final button = find.ancestor(
+      of: find.byTooltip(tooltip),
+      matching: find.byType(IconButton),
+    );
+    final surface = find.descendant(
+      of: button,
+      matching: find.byType(Material),
+    );
+    return tester.widget<Material>(surface.first);
+  }
+
+  Rect controlRect(WidgetTester tester, String tooltip) {
+    final button = find.ancestor(
+      of: find.byTooltip(tooltip),
+      matching: find.byType(IconButton),
+    );
+    return tester.getRect(button);
   }
 
   /// The titles of the sheet currently on screen, in the order it lists them.
@@ -68,6 +102,91 @@ void main() {
           .isLessThan(leftEdgeOf(tester, Icons.more_vert));
     },
   );
+
+  group('the chrome is on the controls, not on the strip', () {
+    final colours = AppTheme.light().colorScheme;
+
+    testWithHarness('the strip paints no surface of its own', (
+      tester,
+      harness,
+    ) async {
+      // Once the strip floats above the keyboard (`B014`), a filled bar
+      // across the screen is a band of colour between the note and the
+      // keyboard, and the controls in it read as part of the band.
+      await showBar(tester, harness, canUndo: true, canRedo: true);
+
+      check(find.byType(BottomAppBar).evaluate()).isEmpty();
+      // The only surfaces left in the strip are the six controls' own, so
+      // nothing is painting behind them.
+      final strip = find.byType(EditorBottomBar);
+      final controls = find.descendant(
+        of: strip,
+        matching: find.byType(IconButton),
+      );
+      final surfaces = find.descendant(
+        of: strip,
+        matching: find.byType(Material),
+      );
+      check(controls.evaluate()).length.equals(6);
+      check(surfaces.evaluate()).length.equals(6);
+    });
+
+    testWithHarness('and every control on it is a filled circle', (
+      tester,
+      harness,
+    ) async {
+      await showBar(tester, harness, canUndo: true, canRedo: true);
+
+      const row = ['Add', 'Colour', 'Formatting', 'Undo', 'Redo', 'More'];
+      for (final control in row) {
+        final chrome = chromeOf(tester, control);
+
+        check(chrome.shape, because: control).isA<CircleBorder>();
+        check(
+          chrome.color,
+          because: control,
+        ).equals(colours.surfaceContainerHighest);
+      }
+    });
+
+    testWithHarness(
+      'a disabled control is filled differently from a live one',
+      (tester, harness) async {
+        // Disabled loses its chrome rather than its contrast: it paints no
+        // fill at all, so the control visibly stops looking pressable.
+        // `control_chrome_contrast_test.dart` holds the pair to 4.5:1; this
+        // holds it to the right roles.
+        //
+        // Nothing rather than a near-surface colour, because the strip under
+        // these controls paints two different surfaces depending on where the
+        // note is scrolled, and a fixed fill would be the wrong one half the
+        // time.
+        await showBar(tester, harness, readOnly: true);
+
+        check(chromeOf(tester, 'Formatting').color) //
+            .equals(Colors.transparent);
+        check(chromeOf(tester, 'More').color) //
+            .equals(colours.surfaceContainerHighest);
+      },
+    );
+
+    testWithHarness('and the row keeps clear of the gesture inset', (
+      tester,
+      harness,
+    ) async {
+      // The `BottomAppBar` this row replaced brought a `SafeArea` with it,
+      // and that `SafeArea` is `B014`'s second criterion rather than
+      // decoration: it is what holds the controls above the gesture bar
+      // while the keyboard is down.
+      const inset = 24.0;
+
+      await showBar(tester, harness, gestureInset: inset);
+
+      final strip = tester.getRect(find.byType(EditorBottomBar));
+      final more = controlRect(tester, 'More');
+      check(strip.bottom - more.bottom).isGreaterOrEqual(inset);
+    });
+  });
 
   testWithHarness('the markup button asks the screen for the markup strip', (
     tester,

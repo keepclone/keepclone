@@ -4,6 +4,7 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
@@ -479,6 +480,57 @@ void main() {
     check(find.byIcon(Icons.push_pin).evaluate()).isNotEmpty();
   });
 
+  /// The `Material` a control paints its chrome with — the rendered surface
+  /// rather than a `ButtonStyle` resolved by hand, since that is the widget
+  /// `ButtonStyleButton.build` puts the fill and the shape on.
+  Material chromeOf(WidgetTester tester, String tooltip) {
+    final button = find.ancestor(
+      of: find.byTooltip(tooltip),
+      matching: find.byType(IconButton),
+    );
+    final surface = find.descendant(
+      of: button,
+      matching: find.byType(Material),
+    );
+    return tester.widget<Material>(surface.first);
+  }
+
+  testWithHarness('the app bar\'s actions are rounded, not round', (
+    tester,
+    harness,
+  ) async {
+    // One test for both shapes, because the point is the contrast between
+    // them: where a control sits is what says which of the two it is, the
+    // same way it says whether a fill marks a hit area or reports a state.
+    final note = await harness.noteService.createNote();
+
+    await openEditor(tester, harness, note.id);
+
+    check(chromeOf(tester, 'Pin').shape).isA<RoundedRectangleBorder>();
+    check(chromeOf(tester, 'Archive').shape).isA<RoundedRectangleBorder>();
+    check(chromeOf(tester, 'More').shape).isA<CircleBorder>();
+  });
+
+  testWithHarness('and pinning the note does not change their fill', (
+    tester,
+    harness,
+  ) async {
+    // Pin and archive are toggles, and this screen makes a filled rounded
+    // rectangle mean "on" in the formatting row — but their glyph already
+    // flips and the tooltip flips with it, so a third signal would only put
+    // the app's accent in the app bar
+    // (`doc/roadmap/tasks/F048-editor-control-chrome/10-description.md`).
+    final note = await harness.noteService.createNote();
+
+    await openEditor(tester, harness, note.id);
+    final unpinned = chromeOf(tester, 'Pin').color;
+    await tester.tap(find.byIcon(Icons.push_pin_outlined));
+    await tester.pumpAndSettle();
+
+    check(find.byTooltip('Unpin').evaluate()).isNotEmpty();
+    check(chromeOf(tester, 'Unpin').color).equals(unpinned);
+  });
+
   testWithHarness('the app bar keeps pin and archive, and nothing else', (
     tester,
     harness,
@@ -496,6 +548,138 @@ void main() {
     check(actions.evaluate()).length.equals(2);
     check(find.byIcon(Icons.label_outline).evaluate()).isEmpty();
     check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
+  });
+
+  group('each bar\'s surface follows the note\'s scroll', () {
+    final colours = AppTheme.light().colorScheme;
+
+    /// A note of [lines] paragraphs, which is how a note is made to run past
+    /// the bottom of the screen.
+    Future<Note> aLongNote(TestHarness harness, {required int lines}) async {
+      final note = await harness.noteService.createNote();
+      final document = Document.blank();
+      for (var line = 0; line < lines; line++) {
+        document.insert([line], [paragraphNode(text: 'line $line')]);
+      }
+      await harness.noteService.recordTransaction(
+        noteId: note.id,
+        documentJson: document.toJson(),
+      );
+      return note;
+    }
+
+    /// The colour the strip is painting behind whichever row is in it.
+    ///
+    /// Read off the widget that paints it rather than off either row: the
+    /// surface belongs to the strip, and the two rows swap in and out of it.
+    Color? stripSurfaceOf(WidgetTester tester) {
+      final painted = find.ancestor(
+        of: find.byType(EditorBottomBar),
+        matching: find.byType(AnimatedContainer),
+      );
+      final container = tester.widget<AnimatedContainer>(painted.first);
+      return (container.decoration as BoxDecoration?)?.color;
+    }
+
+    /// The colour the app bar actually puts on screen.
+    ///
+    /// Not `Material.color`, which is only what it was handed: `Material`
+    /// blends `surfaceTintColor` in at its own elevation before painting, so
+    /// a bar can carry the right colour role and still paint a different
+    /// colour from the strip wearing the same one. That is what it did, and
+    /// reading the role alone is what let it.
+    Color? appBarSurfaceOf(WidgetTester tester) {
+      final painted = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(Material),
+      );
+      final material = tester.widget<Material>(painted.first);
+      final colour = material.color;
+      if (colour == null) return null;
+      return ElevationOverlay.applySurfaceTint(
+        colour,
+        material.surfaceTintColor,
+        material.elevation,
+      );
+    }
+
+    testWithHarness('a note that fits leaves both bars bare', (
+      tester,
+      harness,
+    ) async {
+      // A bar that paints a surface here would draw a band separating
+      // nothing from nothing, which is what makes one note look like three
+      // stacked panels.
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+
+      check(stripSurfaceOf(tester)).equals(colours.surface);
+      check(appBarSurfaceOf(tester)).equals(colours.surface);
+    });
+
+    testWithHarness('and the strip paints one while the note runs below it', (
+      tester,
+      harness,
+    ) async {
+      // The half Material does not give away: `AppBar` resolves
+      // `scrolledUnder` for itself and there is no equivalent for a bar at
+      // the other end of the same scroll view.
+      final note = await aLongNote(harness, lines: 60);
+
+      await openEditor(tester, harness, note.id);
+
+      check(stripSurfaceOf(tester)).equals(AppTheme.barSurface(colours));
+    });
+
+    testWithHarness('while the app bar, at the top of it, still paints none', (
+      tester,
+      harness,
+    ) async {
+      // The two ends are one rule read from opposite sides, so on a long
+      // note at the top exactly one of them is painted.
+      final note = await aLongNote(harness, lines: 60);
+
+      await openEditor(tester, harness, note.id);
+
+      check(appBarSurfaceOf(tester)).equals(colours.surface);
+    });
+
+    testWithHarness('and when it does paint, it paints the strip\'s colour', (
+      tester,
+      harness,
+    ) async {
+      // One role between them is not enough on its own. `AppBar` raises
+      // itself to elevation 3 under a scroll, and `Material` blends the
+      // surface tint in at that elevation, so the same role painted two
+      // colours until the elevation was taken away.
+      final note = await aLongNote(harness, lines: 60);
+      await openEditor(tester, harness, note.id);
+
+      await tester.drag(find.byType(AppFlowyEditor), const Offset(0, -400));
+      await tester.pumpAndSettle();
+
+      check(appBarSurfaceOf(tester)).equals(AppTheme.barSurface(colours));
+    });
+
+    testWithHarness('the note carries a scrollbar of its own', (
+      tester,
+      harness,
+    ) async {
+      // The editor's scroll view is a `ScrollablePositionedList` that keeps
+      // its controller to itself, so this reads the metrics off the
+      // notifications instead — which is worth a test, because getting it
+      // wrong shows up as no scrollbar at all rather than as an error.
+      final note = await aLongNote(harness, lines: 60);
+
+      await openEditor(tester, harness, note.id);
+
+      final scrollbar = find.ancestor(
+        of: find.byType(AppFlowyEditor),
+        matching: find.byType(Scrollbar),
+      );
+      check(scrollbar.evaluate()).isNotEmpty();
+    });
   });
 
   group('the note\'s labels, under its body', () {
