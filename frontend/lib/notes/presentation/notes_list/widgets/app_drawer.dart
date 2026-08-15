@@ -75,7 +75,7 @@ class AppDrawer extends StatelessWidget {
                 Navigator.of(context).pop();
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => const LabelsScreen.edit(),
+                    builder: (_) => const LabelsScreen.create(),
                   ),
                 );
               },

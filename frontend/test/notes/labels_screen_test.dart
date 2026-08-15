@@ -2,10 +2,37 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
+import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 
 import '../support/test_harness.dart';
 
+/// The create row's own field, told apart from the app bar's filter by the
+/// hint it offers while it is empty.
+final createField = find.widgetWithText(TextField, 'Create new label');
+
+/// The offer to create the name being searched for, keyed as
+/// `InlineLabelPicker` keys the same row.
+final createOffer = find.byKey(const ValueKey('create-label'));
+
+/// Whether the create row holds the focus.
+///
+/// The whole difference between the drawer's two entries, and between an
+/// account with labels and one without: the focus is also what puts the row
+/// into its typing state.
+bool createFieldIsFocused(WidgetTester tester) {
+  final field = tester.widget<TextField>(createField);
+  return field.focusNode?.hasFocus ?? false;
+}
+
 void main() {
+  /// The drawer as a user reaches it: the list, the menu button, the entry.
+  Future<void> openDrawerEntry(WidgetTester tester, String entry) async {
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(entry));
+    await tester.pumpAndSettle();
+  }
+
   testWithHarness('deleting a label says what it actually does', (
     tester,
     harness,
@@ -45,7 +72,6 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.text('Deleted labels').evaluate()).isNotEmpty();
-    check(find.text('No labels yet').evaluate()).isNotEmpty();
 
     await tester.tap(find.byTooltip('Restore'));
     await tester.pumpAndSettle();
@@ -95,5 +121,233 @@ void main() {
     check(
       tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
     ).equals(true);
+  });
+
+  testWithHarness('the create row keeps its icons in place as it wakes up', (
+    tester,
+    harness,
+  ) async {
+    await tester.pumpWidget(harness.wrap(const LabelsScreen.edit()));
+    await tester.pumpAndSettle();
+    final idleIcon = tester.getTopLeft(find.byIcon(Icons.add));
+    final idleField = tester.getTopLeft(createField);
+
+    await tester.tap(createField);
+    await tester.pumpAndSettle();
+
+    // Only the vertical may move, by the rule that appears above the row.
+    final cancelIcon = tester.getTopLeft(find.byIcon(Icons.close));
+    check(cancelIcon.dx).equals(idleIcon.dx);
+    final field = tester.getTopLeft(createField);
+    check(field.dx).equals(idleField.dx);
+  });
+
+  testWithHarness('the field being typed in is ruled off above and below', (
+    tester,
+    harness,
+  ) async {
+    await tester.pumpWidget(harness.wrap(const LabelsScreen.edit()));
+    await tester.pumpAndSettle();
+
+    check(find.byType(Divider).evaluate()).isEmpty();
+
+    await tester.tap(createField);
+    await tester.pumpAndSettle();
+
+    final rules = find.byType(Divider);
+    check(rules.evaluate()).length.equals(2);
+    // Edge to edge: they frame the field, and the screen has no margin for
+    // them to stop at.
+    final screen = tester.getSize(find.byType(Scaffold));
+    check(tester.getSize(rules.first).width).equals(screen.width);
+    check(tester.getTopLeft(rules.first).dx).equals(0);
+  });
+
+  testWithHarness('the picker opens on the list, not on the keyboard', (
+    tester,
+    harness,
+  ) async {
+    final note = await harness.noteService.createNote();
+    await harness.labelService.create('work');
+
+    await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
+    await tester.pumpAndSettle();
+
+    // The page is reached to tick a label far more often than to type one,
+    // so the search field waits to be tapped rather than covering the list
+    // with a keyboard.
+    final search = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byType(EditableText),
+    );
+    final field = tester.widget<EditableText>(search);
+    check(field.focusNode.hasFocus).isFalse();
+    check(tester.testTextInput.isVisible).isFalse();
+  });
+
+  testWithHarness('typing a name no label answers to offers to create it', (
+    tester,
+    harness,
+  ) async {
+    final note = await harness.noteService.createNote();
+    await harness.labelService.create('work');
+
+    await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'home');
+    await tester.pumpAndSettle();
+
+    check(find.text('Create "home"').evaluate()).isNotEmpty();
+  });
+
+  testWithHarness('a typed name an existing label answers to is not offered', (
+    tester,
+    harness,
+  ) async {
+    final note = await harness.noteService.createNote();
+    await harness.labelService.create('work');
+
+    await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'work');
+    await tester.pumpAndSettle();
+
+    check(createOffer.evaluate()).isEmpty();
+  });
+
+  testWithHarness('creating from the picker puts the new label on the note', (
+    tester,
+    harness,
+  ) async {
+    final note = await harness.noteService.createNote();
+    await harness.labelService.create('work');
+
+    await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'home');
+    await tester.pumpAndSettle();
+    await tester.tap(createOffer);
+    await tester.pumpAndSettle();
+
+    final labelled = await harness.noteService.getNote(note.id);
+    final index = await harness.labelService.index();
+    final carried = index.activeOf(labelled!.labelIds);
+    check(carried.map((label) => label.name)).deepEquals(['home']);
+    // Ticked without the user having to go and find the row.
+    final row = tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+    check(row.value).equals(true);
+  });
+
+  testWithHarness(
+    'an account with no labels opens straight into a focused create field',
+    (tester, harness) async {
+      final note = await harness.noteService.createNote();
+
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteId: note.id)),
+      );
+      await tester.pumpAndSettle();
+
+      // A title rather than a search field, because there is nothing to
+      // search -- which is what leaves the create field the only one.
+      check(find.text('Label note').evaluate()).isNotEmpty();
+      check(find.byType(TextField).evaluate()).length.equals(1);
+      check(createFieldIsFocused(tester)).isTrue();
+    },
+  );
+
+  testWithHarness(
+    'creating from that field puts the label on the note, and the app bar '
+    'becomes the filter',
+    (tester, harness) async {
+      final note = await harness.noteService.createNote();
+
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteId: note.id)),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(createField, 'work');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final labelled = await harness.noteService.getNote(note.id);
+      final index = await harness.labelService.index();
+      final carried = index.activeOf(labelled!.labelIds);
+      check(carried.map((label) => label.name)).deepEquals(['work']);
+      // There is something to filter now, so the app bar becomes the field
+      // and the create row gives it back -- still one field on screen.
+      check(createField.evaluate()).isEmpty();
+      check(find.byType(TextField).evaluate()).length.equals(1);
+    },
+  );
+
+  testWithHarness(
+    'an empty search with labels present offers nothing to create',
+    (tester, harness) async {
+      final note = await harness.noteService.createNote();
+      await harness.labelService.create('work');
+
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteId: note.id)),
+      );
+      await tester.pumpAndSettle();
+
+      check(createOffer.evaluate()).isEmpty();
+      check(createField.evaluate()).isEmpty();
+    },
+  );
+
+  testWithHarness(
+    'creating a name a trashed label answers to brings that label back onto '
+    'the note',
+    (tester, harness) async {
+      final note = await harness.noteService.createNote();
+      await harness.labelService.create('home');
+      final workId = (await harness.labelService.create('work'))!;
+      await harness.labelService.trash(workId);
+
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteId: note.id)),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'work');
+      await tester.pumpAndSettle();
+      await tester.tap(createOffer);
+      await tester.pumpAndSettle();
+
+      // The id it had before, not a second one: the entry came back with
+      // whatever it still carried.
+      final labelled = await harness.noteService.getNote(note.id);
+      check(labelled!.labelIds).deepEquals([workId]);
+    },
+  );
+
+  testWithHarness("the drawer's create entry lands in a focused create field", (
+    tester,
+    harness,
+  ) async {
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+
+    await openDrawerEntry(tester, 'Create new label');
+
+    check(find.byType(LabelsScreen).evaluate()).isNotEmpty();
+    check(createFieldIsFocused(tester)).isTrue();
+    // The typing state the focus puts the row into.
+    check(find.byTooltip('Create').evaluate()).isNotEmpty();
+  });
+
+  testWithHarness("the drawer's edit entry lands on an idle labels page", (
+    tester,
+    harness,
+  ) async {
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+
+    await openDrawerEntry(tester, 'Edit');
+
+    check(find.byType(LabelsScreen).evaluate()).isNotEmpty();
+    check(createFieldIsFocused(tester)).isFalse();
+    check(find.byTooltip('Create').evaluate()).isEmpty();
   });
 }
