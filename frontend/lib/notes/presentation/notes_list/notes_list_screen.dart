@@ -54,9 +54,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// nothing was written, so there is nothing to restore.
   void _announceDiscard(String noteId) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Empty note discarded')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Empty note discarded')));
   }
 
   void _announceCopies(NoteCopyNotice notice) {
