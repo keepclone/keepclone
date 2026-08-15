@@ -90,6 +90,10 @@ KIT_BANNER_POSTPONE = "Not now"
 HEADING_1 = "H1"
 CREATE_LABEL = f'Create "{LABEL_TEXT}"'
 DELETE = "Delete"
+# The dialog that stands between the sheet's Delete and the trash. Its own
+# action is called "Delete" too, but the sheet is gone by the time it is up,
+# so the second tap needs no disambiguation -- only something to wait for.
+TRASH_QUESTION = "Delete note?"
 TRASH = "Trash"
 SYNC_NOW = "Sync now"
 BACK = "Back"
@@ -1076,7 +1080,8 @@ def step_sync(device: Device) -> None:
 
 
 def step_delete(device: Device) -> None:
-    """Opens the note and moves it to the trash from the more sheet."""
+    """Opens the note and moves it to the trash from the more sheet, through
+    the question the editor asks first."""
     step("Opening the note again")
     tree = require_visible(
         device, TITLE_TEXT, "the note is not on the list to reopen", timeout=12.0
@@ -1100,6 +1105,13 @@ def step_delete(device: Device) -> None:
         MORE_BUTTON,
         lambda t: find_labelled(t, DELETE) is not None,
         "more button",
+    )
+    tap_labelled(device, DELETE)
+    require_visible(
+        device,
+        TRASH_QUESTION,
+        f"no {TRASH_QUESTION!r} confirmation after choosing delete",
+        timeout=12.0,
     )
     tap_labelled(device, DELETE)
     require_visible(

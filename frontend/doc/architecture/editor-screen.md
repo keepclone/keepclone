@@ -227,17 +227,28 @@ place to wire it.
 
 **Delete is the screen's, though the control is the bar's.** The bar reports
 the choice through an `onDelete` callback and does none of it:
-`NoteEditorScreen` trashes the note through `NoteService`, pops itself, and
-says so on the app's own `ScaffoldMessenger` — the root one, so the notice
-outlives the pop and lands over the list, which is where the user is by the
-time they decide they did not mean it. Its undo is a `restore`, not an
-unwind: it clears the stamp and queues a snapshot of its own, which is what
-carries the undo to the other devices. Nothing asks for confirmation and
-nothing waits for the server, because trashing is an ordinary edit
+`NoteEditorScreen` asks the question, trashes the note through `NoteService`,
+pops itself, and says so on the app's own `ScaffoldMessenger` — the root one,
+so the notice outlives the pop and lands over the list, which is where the
+user is by the time they decide they did not mean it. Its undo is a
+`restore`, not an unwind: it clears the stamp and queues a snapshot of its
+own, which is what carries the undo to the other devices. Nothing waits for
+the server, because trashing is an ordinary edit
 ([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)); the
 note leaves the list on its own, since the query the list watches excludes
 trashed notes. Where it goes is [`trash.md`](trash.md) — including what this
 same bar offers once the note is there.
+
+**It is confirmed even though it is reversible**, by `confirmTrashNote` in
+the same file as the purge questions. The dialog names the account's
+retention window, read from `SettingsService.current` at the moment of the
+tap — a one-shot read, so unlike the trash banner it has no stream to follow.
+The undo stays: the dialog catches a tap the user did not mean, the snackbar
+catches a decision they change once the note is out of the list, and the
+snackbar is the only one of the two that reaches a trash which has already
+gone out to the other devices. The window, the navigator and the messenger
+are all read before the first `await`, because the context they come from is
+about to lose its route.
 
 **The palette sheet is empty on purpose.** Where the palette lives is settled
 here; which colours it holds and where one is stored on the record is not.

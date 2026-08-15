@@ -1,14 +1,38 @@
-/// Asks before a purge, in the two places one can be asked for.
+/// The questions asked before a note leaves, wherever they are asked from.
 ///
-/// Shared by the trash screen and the editor's trash mode rather than written
-/// twice, because what makes a purge worth confirming is the same in both: it
-/// is the one action in this app that destroys something, on every device, for
-/// good (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). The label trash
-/// asks the same question in the same shape
+/// A purge is confirmed because it is the one action in this app that
+/// destroys something, on every device, for good
+/// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`), and the question is
+/// shared by the trash screen and the editor's trash mode rather than written
+/// twice. The label trash asks it in the same shape
 /// (`notes/presentation/labels/labels_screen.dart`).
+///
+/// Trashing is confirmed for a different reason: it is reversible, but only
+/// here and only for as long as the account's window lasts, and the note is
+/// gone from every device in the meantime. What the two have in common is
+/// that the user is told what happens before it does, which is why they live
+/// in one file.
 library;
 
 import 'package:flutter/material.dart';
+
+/// Whether the user confirmed moving one note to the trash.
+///
+/// [window] is the account's retention window rather than a literal seven
+/// days, for the reason `TrashBanner` renders the same number from settings:
+/// a device that has pulled a longer window has to say the longer one. It is
+/// always plural — 7, 14 or 30 (`settings/domain/client_settings.dart`).
+Future<bool> confirmTrashNote(
+  BuildContext context, {
+  required Duration window,
+}) => _confirm(
+  context,
+  title: 'Delete note?',
+  message:
+      'This note will be moved to the trash and permanently deleted from '
+      'all your devices after ${window.inDays} days.',
+  action: 'Delete',
+);
 
 /// Whether the user confirmed dropping one note for good.
 Future<bool> confirmDeleteForever(BuildContext context) => _confirm(

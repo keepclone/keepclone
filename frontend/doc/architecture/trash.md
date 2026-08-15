@@ -19,6 +19,13 @@ whose every write marks that record dirty. Unlike the theme it does **not**
 survive signing out — what it states is the account's window, and the next
 account has its own and has never been told it.
 
+**The window is stated in two places, and neither of them knows a seven.**
+The banner is one; the other is the question the editor asks before it
+trashes a note (`confirmTrashNote`, [`editor-screen.md`](editor-screen.md)),
+which takes the same number from `SettingsService.current` — a one-shot read
+taken as the dialog opens, since a dialog has no reason to correct itself
+while it is up.
+
 **Delete forever is a second trigger for a purge that already existed**
 ([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)). The tap
 writes a `note_purge_requests` row and withdraws whatever the note still owed

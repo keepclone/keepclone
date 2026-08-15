@@ -619,7 +619,7 @@ void main() {
     ///
     /// Driven from the list rather than from the editor alone, because half
     /// of what delete does is leave the note out of it.
-    Future<void> deleteFromTheList(
+    Future<void> chooseDeleteFromTheList(
       WidgetTester tester,
       TestHarness harness, {
       required String title,
@@ -631,6 +631,28 @@ void main() {
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+    }
+
+    /// The same, carried through the question the editor now asks.
+    ///
+    /// The confirmation is tapped only if one is up: on a note this device
+    /// may not write the sheet's row is disabled and no dialog ever opens, so
+    /// a helper that insisted on one would fail that test for the wrong
+    /// reason. The finder is scoped to the dialog because the sheet row
+    /// carries the same word.
+    Future<void> deleteFromTheList(
+      WidgetTester tester,
+      TestHarness harness, {
+      required String title,
+    }) async {
+      await chooseDeleteFromTheList(tester, harness, title: title);
+      final confirm = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Delete'),
+      );
+      if (confirm.evaluate().isEmpty) return;
+      await tester.tap(confirm);
       await tester.pumpAndSettle();
     }
 
@@ -672,6 +694,73 @@ void main() {
 
       check(await trashedAtOf(harness, note.id)).isNull();
       check(find.byType(NoteCard).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('asks before it trashes, naming the account\'s window', (
+      tester,
+      harness,
+    ) async {
+      final note = await aNoteCalled(harness, 'Groceries');
+
+      await chooseDeleteFromTheList(tester, harness, title: 'Groceries');
+
+      check(find.text('Delete note?').evaluate()).isNotEmpty();
+      check(
+        find
+            .text(
+              'This note will be moved to the trash and permanently '
+              'deleted from all your devices after 7 days.',
+            )
+            .evaluate(),
+      ).isNotEmpty();
+      // Nothing has happened yet: the question is the whole of what the tap
+      // did.
+      check(await trashedAtOf(harness, note.id)).isNull();
+    });
+
+    testWithHarness('cancelling leaves the note alone and the editor open', (
+      tester,
+      harness,
+    ) async {
+      final note = await aNoteCalled(harness, 'Groceries');
+
+      await chooseDeleteFromTheList(tester, harness, title: 'Groceries');
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      check(await trashedAtOf(harness, note.id)).isNull();
+      check(find.byType(NoteEditorScreen).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('dismissing the question is a no', (tester, harness) async {
+      final note = await aNoteCalled(harness, 'Groceries');
+
+      await chooseDeleteFromTheList(tester, harness, title: 'Groceries');
+      // The barrier, which is everything outside the dialog.
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+
+      check(await trashedAtOf(harness, note.id)).isNull();
+      check(find.byType(NoteEditorScreen).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('a longer window is the one the question names', (
+      tester,
+      harness,
+    ) async {
+      await aNoteCalled(harness, 'Groceries');
+      await harness.settingsService.setTrashWindow(const Duration(days: 30));
+
+      await chooseDeleteFromTheList(tester, harness, title: 'Groceries');
+
+      check(
+        find
+            .text(
+              'This note will be moved to the trash and permanently '
+              'deleted from all your devices after 30 days.',
+            )
+            .evaluate(),
+      ).isNotEmpty();
     });
 
     testWithHarness('a note this device may not write cannot be deleted', (

@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../settings/domain/settings_service.dart';
 import '../../../sync/domain/record_attention.dart';
 import '../../../sync/domain/sync_status.dart';
 import '../../../sync/presentation/record_attention_text.dart';
@@ -255,23 +256,38 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     keyboard?.closeKeyboard();
   }
 
-  /// Moves the note to the trash, leaves the editor, and offers the undo.
+  /// Asks, then moves the note to the trash, leaves the editor, and offers
+  /// the undo.
   ///
-  /// Trashing is an ordinary edit that syncs as a snapshot, so there is
-  /// nothing here to confirm and nothing that has to reach the server before
-  /// the screen may close
-  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). The note simply
-  /// leaves the list, which watches for trashed notes leaving it.
+  /// **Asked first, though trashing is reversible**, because what it reverses
+  /// is only reversible here and only until the account's window elapses —
+  /// and in the meantime the note is gone from every device. The question
+  /// names that window, read from settings rather than assumed to be seven
+  /// days.
   ///
-  /// The navigator and the messenger are read before the write, because both
-  /// are found through a context whose route is about to be gone. The
-  /// messenger is the app's rather than this screen's, so the notice outlives
-  /// the pop and lands over the list — where the user is by the time they
-  /// decide they did not mean it.
+  /// **The undo survives the question**, because the two catch different
+  /// mistakes: the dialog catches a tap the user did not mean, the snackbar
+  /// catches a decision they change once the note is already out of the list.
+  /// The undo is also the only one of the two that reaches a trash which has
+  /// already gone out — it is a `restore` that clears the stamp and queues a
+  /// snapshot of its own.
+  ///
+  /// Nothing waits for the server: trashing syncs as an ordinary snapshot
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`), and the note leaves
+  /// the list on its own, since the list watches for trashed notes leaving it.
+  ///
+  /// The window, the navigator and the messenger are all read before the
+  /// first `await`, because they are found through a context whose route is
+  /// about to be gone. The messenger is the app's rather than this screen's,
+  /// so the notice outlives the pop and lands over the list — where the user
+  /// is by the time they decide they did not mean it.
   Future<void> _trashNote() async {
     final notes = context.read<NoteService>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final window = context.read<SettingsService>().current.trashWindow;
+    final confirmed = await confirmTrashNote(context, window: window);
+    if (!confirmed) return;
     await notes.trash(widget.noteId);
     navigator.pop();
     final notice = SnackBar(
