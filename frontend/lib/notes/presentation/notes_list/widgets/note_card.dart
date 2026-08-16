@@ -1,9 +1,115 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../domain/label_entry.dart';
 import '../../../domain/label_index.dart';
 import '../../../domain/note_list_item.dart';
+
+/// Every number a card's height is made of, and the two rules that bound the
+/// parts of it that are text.
+///
+/// **The card is described twice** — once by the widgets below, once by
+/// `layout/note_card_metrics.dart`, which has to know how tall a card will be
+/// before the card exists. The list's layout is wrong the moment the two
+/// descriptions disagree, and the symptom is cards overlapping on screen. A
+/// constant that exists once cannot disagree with itself, so every number
+/// either side needs lives here and neither side writes its own.
+abstract final class NoteCardGeometry {
+  /// The [Card]'s own margin, set on the widget rather than left to
+  /// `CardTheme`, so that theming the app cannot move the list underneath
+  /// its own prediction.
+  static const margin = EdgeInsets.all(4);
+
+  static const padding = EdgeInsets.all(12);
+
+  /// Between the title row and the preview.
+  static const titleGap = 4.0;
+
+  /// Between the preview and the label strip. There only when there are
+  /// labels, because the strip is.
+  static const labelStripGap = 8.0;
+
+  /// The attention marker's icon, and the gap between it and the title. It
+  /// does not grow with the system font scale: [Icon] leaves
+  /// `applyTextScaling` off, so this is 18 pixels at every scale.
+  static const markerSize = 18.0;
+  static const markerGap = 4.0;
+
+  /// How many wrapped lines of the preview a card shows before it ellipses.
+  ///
+  /// The title has no such bound. It wraps for as many lines as it takes and
+  /// never fades out, which is what Keep does and what makes a long-titled
+  /// note a tall card.
+  static const previewMaxLines = 10;
+
+  /// Three entries, each at worst on a row of its own. This is what bounds
+  /// the strip's height, and with it the card's.
+  static const maxLabelEntries = 3;
+
+  /// One gap between two chips, whether they sit side by side or on rows of
+  /// their own: a [Wrap] leaves `runSpacing` at zero unless it is told
+  /// otherwise, and a wrapped row lands flush against the one above it.
+  static const labelGap = 4.0;
+
+  /// A label chip's own box, set here rather than taken from Material's
+  /// defaults for the same reason [margin] is: [labelChipSize] predicts this
+  /// chip, and a default the app does not own would drift under it.
+  static const labelChipPadding = EdgeInsets.all(8);
+  static const labelChipLabelPadding = EdgeInsets.symmetric(horizontal: 8);
+  static const labelChipDensity = VisualDensity.compact;
+
+  /// The chip's outline, which costs a pixel on every side because a shape's
+  /// stroke is drawn *inside* the box it is given: `Ink` pads its child by
+  /// the decoration's `dimensions`, so the border is layout, not paint.
+  static const labelChipBorderWidth = 1.0;
+
+  /// Material's floor for a chip's content box, which is `_kChipHeight` and
+  /// private. Mirrored here because [labelChipSize] cannot ask for it; the
+  /// prediction test is what notices if a Flutter release moves it.
+  static const _materialChipContentFloor = 32.0;
+
+  /// What a [Chip] measures around a label of [labelSize], under the
+  /// settings above.
+  ///
+  /// Material's own arithmetic: the content box is the larger of its floor
+  /// and the label, the density adjustment is applied at half strength, the
+  /// padding goes on next and the outline last. The width carries no density
+  /// adjustment — `_RenderChip` only ever applies the vertical half of it.
+  static Size labelChipSize(Size labelSize) {
+    final content = math.max(
+      _materialChipContentFloor -
+          labelChipPadding.vertical +
+          labelChipLabelPadding.vertical,
+      labelSize.height + labelChipLabelPadding.vertical,
+    );
+    final density = labelChipDensity.baseSizeAdjustment;
+    const outline = labelChipBorderWidth * 2;
+    return Size(
+      labelSize.width +
+          labelChipLabelPadding.horizontal +
+          labelChipPadding.horizontal +
+          outline,
+      content + density.dy / 2 + labelChipPadding.vertical + outline,
+    );
+  }
+
+  /// What the strip renders for [labels], in order: names, and the count of
+  /// the ones there was no room for.
+  ///
+  /// The one description of the strip's contents. Past [maxLabelEntries]
+  /// there is no room on a card, so the last entry stops being a label and
+  /// becomes the count of those that are not shown.
+  static List<String> labelStripEntries(List<ActiveLabel> labels) {
+    if (labels.length <= maxLabelEntries) {
+      return [for (final label in labels) label.name];
+    }
+    final shown = labels.take(maxLabelEntries - 1);
+    final hidden = labels.length - maxLabelEntries + 1;
+    return [for (final label in shown) label.name, 'and $hidden more'];
+  }
+}
 
 /// A note's card in the list: a title, a plain-text preview of its document
 /// content, and up to three of its labels.
@@ -22,10 +128,11 @@ import '../../../domain/note_list_item.dart';
 ///
 /// **Its height is a function of what it shows, never of the box it is
 /// given.** The column is a fixed set of rows — marker and title, preview,
-/// label strip — each of them bounded to a known line count, and none of
-/// them stretched to fill what is left. A flexible child anywhere on the
-/// vertical axis would make that untrue silently, and the list's layout
-/// wrong with it (`F054` computes each card's height before building it).
+/// label strip — none of them stretched to fill what is left, and each of
+/// them measurable from [NoteCardGeometry] and the text it holds. A flexible
+/// child anywhere on the vertical axis would make that untrue silently, and
+/// the list's layout wrong with it
+/// (`frontend/doc/architecture/notes-list.md`).
 class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
@@ -59,42 +166,46 @@ class NoteCard extends StatelessWidget {
     final labels = labelIndex.activeOf(note.labelIds);
     final message = attentionMessage;
     return Card(
+      margin: NoteCardGeometry.margin,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: NoteCardGeometry.padding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
+                // The marker sits beside the title's first line rather than
+                // in the middle of it: a title of six lines centres nothing
+                // useful.
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (message != null) ...[
                     _AttentionMarker(message: message),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: NoteCardGeometry.markerGap),
                   ],
                   // The card's one flexible child, and it divides the row's
-                  // width rather than the column's height: the title is a
-                  // single line whatever is left of the tile.
+                  // width rather than the column's height: without it a
+                  // `Text` in a `Row` lays out unbounded and runs off the
+                  // side instead of wrapping.
                   Expanded(
                     child: Text(
                       note.title.isEmpty ? 'Untitled note' : note.title,
                       style: Theme.of(context).textTheme.titleMedium,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: NoteCardGeometry.titleGap),
               Text(
                 item.preview,
-                maxLines: 3,
+                maxLines: NoteCardGeometry.previewMaxLines,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
               if (labels.isNotEmpty) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: NoteCardGeometry.labelStripGap),
                 _LabelStrip(labels: labels),
               ],
             ],
@@ -120,31 +231,17 @@ class NoteCard extends StatelessWidget {
 class _LabelStrip extends StatelessWidget {
   const _LabelStrip({required this.labels});
 
-  /// Three entries, each at worst on a row of its own: this is what bounds
-  /// the strip's height, and with it the card's.
-  static const _maxEntries = 3;
-
-  /// One gap between two chips, whether they sit side by side or on rows of
-  /// their own: a [Wrap] leaves `runSpacing` at zero unless it is told
-  /// otherwise, and a wrapped row lands flush against the one above it.
-  static const _gap = 4.0;
-
   final List<ActiveLabel> labels;
 
   @override
   Widget build(BuildContext context) {
-    // The count takes one of the three slots when there is one to give, so
-    // what is left for named labels is two rather than three.
-    final namesTheRest = labels.length > _maxEntries;
-    final shown = namesTheRest ? labels.take(_maxEntries - 1).toList() : labels;
-    final hidden = labels.length - shown.length;
     return Wrap(
-      spacing: _gap,
-      runSpacing: _gap,
+      spacing: NoteCardGeometry.labelGap,
+      runSpacing: NoteCardGeometry.labelGap,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        for (final label in shown) _LabelChip(text: label.name),
-        if (hidden > 0) _LabelChip(text: 'and $hidden more'),
+        for (final entry in NoteCardGeometry.labelStripEntries(labels))
+          _LabelChip(text: entry),
       ],
     );
   }
@@ -167,7 +264,15 @@ class _LabelChip extends StatelessWidget {
       // card that has three rows to spend.
       labelStyle: Theme.of(context).textTheme.labelMedium,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      visualDensity: VisualDensity.compact,
+      visualDensity: NoteCardGeometry.labelChipDensity,
+      padding: NoteCardGeometry.labelChipPadding,
+      labelPadding: NoteCardGeometry.labelChipLabelPadding,
+      // The same outline Material would have drawn, named here so that
+      // `NoteCardGeometry.labelChipSize` can count the pixels it costs.
+      side: BorderSide(
+        color: Theme.of(context).colorScheme.outline,
+        width: NoteCardGeometry.labelChipBorderWidth,
+      ),
     );
   }
 }
@@ -190,7 +295,7 @@ class _AttentionMarker extends StatelessWidget {
       message: message,
       child: Icon(
         Icons.sync_problem,
-        size: 18,
+        size: NoteCardGeometry.markerSize,
         // The warning token rather than `error`: a held note costs the
         // account one note, which is what its domain declares
         // (`SyncSeverity.local`). Amber is this app's seed colour, so the

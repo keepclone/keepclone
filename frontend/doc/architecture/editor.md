@@ -29,7 +29,8 @@ the note, and what its card additionally shows. So the list still never
 parses a document, and the derivation happens once per write instead of once
 per card per rebuild. It also has to be that way round: a card whose text
 arrives a frame later cannot say how tall it is, and the list's layout is
-computed from card heights before any card is built.
+computed from card heights before any card is built
+([`notes-list.md`](notes-list.md)).
 
 > **This split does not exist on the wire.** A note syncs as *one* snapshot
 > carrying both halves ([ADR-0011](../../../doc/adr/0011-one-snapshot-per-note.md)).

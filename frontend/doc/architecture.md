@@ -14,6 +14,7 @@ covers only what is local to the client.
 | Page | What you will find there |
 |---|---|
 | [Layers and modules](architecture/layers.md) | The folder layout, feature-first modules that wire themselves, and the service layer that owns the transaction boundary |
+| [The notes list](architecture/notes-list.md) | The masonry it computes for itself: predicted card heights, the packing, the sliver adapter, and the one test the whole approach rests on |
 | [The editor's two domains, and one session](architecture/editor.md) | Note versus document, why AppFlowy, what `EditorSession` owns, what closing one settles, and why a live session makes sync wait |
 | [The note editor screen](architecture/editor-screen.md) | One scrolling column from header to footer, the `#` label picker, the bottom bar and the markup row |
 | [The trash](architecture/trash.md) | Why it is a screen rather than a fourth view, the window banner, delete forever, and the read-only editor behind a trashed note |

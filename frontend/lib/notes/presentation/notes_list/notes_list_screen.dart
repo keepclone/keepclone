@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -11,9 +13,14 @@ import '../../../sync/presentation/sync_status_icon.dart';
 import '../../../sync/presentation/systemic_hold_banner.dart';
 import '../../../sync/presentation/update_required_banner.dart';
 import '../../../sync/sync_module.dart';
+import '../../domain/label_index.dart';
 import '../../domain/note_copy_notice.dart';
+import '../../domain/note_list_item.dart';
 import '../note_editor/note_editor_screen.dart';
 import '../search/search_screen.dart';
+import 'layout/masonry_grid_delegate.dart';
+import 'layout/masonry_layout.dart';
+import 'layout/note_card_metrics.dart';
 import 'notes_list_cubit.dart';
 import 'notes_list_state.dart';
 import 'widgets/app_drawer.dart';
@@ -21,21 +28,12 @@ import 'widgets/note_card.dart';
 import 'widgets/notes_search_bar.dart';
 import 'widgets/sort_order_sheet.dart';
 
-/// The height every tile in the grid gets, whatever its card holds.
+/// The padding around the grid, and the gap between two cards in it.
 ///
-/// The tallest a [NoteCard] can be at the narrowest column this app lays out
-/// — two columns on a small phone — measured in
-/// `test/notes/note_card_test.dart` rather than guessed: the card's margin
-/// and padding (32), one line of title (24), three of preview and their gap
-/// (72), and a label strip of three chips that each took a row of their own,
-/// with a gap between the rows (98).
-///
-/// One number for every note is the wrong shape for a notes list: a card
-/// with a line of text and no labels is 80 pixels tall and gets this box
-/// anyway. `F054` replaces it with a height computed per note and deletes
-/// this constant; until then it holds because nothing a card draws can
-/// exceed it.
-const double noteCardTileExtent = 226;
+/// The layout is packed across the width the padding leaves, so these two
+/// numbers are what the grid and the geometry have to agree on.
+const _gridPadding = EdgeInsets.all(12);
+const _cardSpacing = 12.0;
 
 class NotesListScreen extends StatefulWidget {
   const NotesListScreen({super.key});
@@ -226,6 +224,13 @@ class _NotesBody extends StatelessWidget {
   final NotesListState state;
   final NotesListCubit cubit;
 
+  Future<void> _openNote(BuildContext context, String noteId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => NoteEditorScreen(noteId: noteId)),
+    );
+    await cubit.refreshStatus();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (state.notes.isEmpty) {
@@ -242,37 +247,146 @@ class _NotesBody extends StatelessWidget {
       valueListenable: context.read<SyncModule>().status,
       builder: (context, status, _) {
         final messages = attentionMessagesFor(status);
-        return GridView.builder(
-          padding: const EdgeInsets.all(12),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: state.columnCount,
-            mainAxisExtent: noteCardTileExtent,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
+        return LayoutBuilder(
+          builder: (context, constraints) => _NotesMasonry(
+            items: state.notes,
+            labelIndex: state.labelIndex,
+            columnCount: state.columnCount,
+            // A note is its own record, so its id is the record's
+            // (`doc/adr/0018-records-on-the-wire.md`). Absent for a note
+            // whose only hold is its own editor's, which is not a fault.
+            attentionMessages: messages,
+            width: constraints.maxWidth,
+            onOpenNote: (noteId) => _openNote(context, noteId),
           ),
-          itemCount: state.notes.length,
-          itemBuilder: (context, index) {
-            final item = state.notes[index];
-            final note = item.note;
-            return NoteCard(
-              item: item,
-              labelIndex: state.labelIndex,
-              // A note is its own record, so its id is the record's
-              // (`doc/adr/0018-records-on-the-wire.md`). Absent for a note
-              // whose only hold is its own editor's, which is not a fault.
-              attentionMessage: messages[note.id],
-              onTap: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => NoteEditorScreen(noteId: note.id),
-                  ),
-                );
-                await cubit.refreshStatus();
-              },
-            );
-          },
         );
       },
+    );
+  }
+}
+
+/// The notes as a masonry: cards as tall as what they hold, packed into the
+/// shortest column.
+///
+/// **Stateful for one reason: the heights are not worked out in `build`.**
+/// Measuring the account costs one [TextPainter] layout per card, and this
+/// list rebuilds whenever sync publishes — `frontend/CLAUDE.md` rules out
+/// exactly that. The layout is recomputed when something that can move a
+/// card moves, and reused otherwise.
+///
+/// Everything that can move one is an input here, the attention markers
+/// included: a marker takes 22 pixels off the title's width, which is enough
+/// to wrap it onto another line and make the card taller than the layout
+/// says it is.
+class _NotesMasonry extends StatefulWidget {
+  const _NotesMasonry({
+    required this.items,
+    required this.labelIndex,
+    required this.columnCount,
+    required this.attentionMessages,
+    required this.width,
+    required this.onOpenNote,
+  });
+
+  final List<NoteListItem> items;
+  final LabelIndex labelIndex;
+  final int columnCount;
+  final Map<String, String> attentionMessages;
+
+  /// What the body was given across, padding included.
+  final double width;
+
+  final void Function(String noteId) onOpenNote;
+
+  @override
+  State<_NotesMasonry> createState() => _NotesMasonryState();
+}
+
+class _NotesMasonryState extends State<_NotesMasonry> {
+  NoteCardMetrics? _metrics;
+  late MasonryLayout _layout;
+
+  /// Here rather than in `initState`, because the text scale and the theme
+  /// are dependencies: this runs once before the first build and again
+  /// whenever either of them changes.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _recompute();
+  }
+
+  @override
+  void didUpdateWidget(covariant _NotesMasonry oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_readsTheSameAs(oldWidget)) return;
+    _recompute();
+  }
+
+  /// Whether nothing that can change a card's height has changed.
+  bool _readsTheSameAs(_NotesMasonry old) =>
+      old.columnCount == widget.columnCount &&
+      old.width == widget.width &&
+      identical(old.labelIndex, widget.labelIndex) &&
+      listEquals(old.items, widget.items) &&
+      mapEquals(old.attentionMessages, widget.attentionMessages);
+
+  void _recompute() {
+    final width = math.max(0.0, widget.width - _gridPadding.horizontal);
+    final columnWidth = MasonryLayout.columnWidthFor(
+      width: width,
+      columnCount: widget.columnCount,
+      crossAxisSpacing: _cardSpacing,
+    );
+    final metrics = _metricsFor(columnWidth);
+    _metrics = metrics;
+    final heights = _heights(metrics);
+    _layout = MasonryLayout(
+      heights: heights,
+      columnCount: widget.columnCount,
+      width: width,
+      crossAxisSpacing: _cardSpacing,
+      mainAxisSpacing: _cardSpacing,
+    );
+  }
+
+  /// The metrics to measure with, keeping the ones already in hand when they
+  /// would answer the same, so an edit to one note re-measures that note
+  /// rather than the account.
+  NoteCardMetrics _metricsFor(double columnWidth) {
+    final fresh = NoteCardMetrics.of(context, columnWidth: columnWidth);
+    final kept = _metrics;
+    if (kept == null) return fresh;
+    return fresh.measuresLike(kept) ? kept : fresh;
+  }
+
+  List<double> _heights(NoteCardMetrics metrics) => [
+    for (final item in widget.items) _heightOf(item, metrics),
+  ];
+
+  double _heightOf(NoteListItem item, NoteCardMetrics metrics) {
+    final note = item.note;
+    final labels = widget.labelIndex.activeOf(note.labelIds);
+    final marked = widget.attentionMessages.containsKey(note.id);
+    return metrics.heightOf(item, labels: labels, marked: marked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.builder(
+      padding: _gridPadding,
+      gridDelegate: MasonryGridDelegate(_layout),
+      itemCount: widget.items.length,
+      itemBuilder: _buildCard,
+    );
+  }
+
+  Widget _buildCard(BuildContext context, int index) {
+    final item = widget.items[index];
+    return NoteCard(
+      item: item,
+      labelIndex: widget.labelIndex,
+      attentionMessage: widget.attentionMessages[item.note.id],
+      onTap: () => widget.onOpenNote(item.note.id),
     );
   }
 }

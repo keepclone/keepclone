@@ -1,6 +1,7 @@
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
@@ -244,4 +245,228 @@ void main() {
     check(find.byIcon(Icons.push_pin).evaluate()).isEmpty();
     check(find.byIcon(Icons.push_pin_outlined).evaluate()).isEmpty();
   });
+
+  group('the list lays itself out from the heights of its cards', () {
+    testWithHarness('a short note gets a shorter card than a long one', (
+      tester,
+      harness,
+    ) async {
+      // The criterion the layout exists for. Both cards are on screen at
+      // once, so this is the difference a user sees rather than one
+      // measured off two separate runs.
+      await _noteTitled(harness, 'Milk');
+      await _noteTitled(harness, _longTitle);
+
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+
+      final short = _cardHeightOf(tester, 'Milk');
+      final tall = _cardHeightOf(tester, _longTitle);
+      check(tall).isGreaterThan(short);
+    });
+
+    testWithHarness('typing a body into a note grows its card', (
+      tester,
+      harness,
+    ) async {
+      // The path that broke on a device: writing a body writes the document
+      // row and leaves the note row alone, so nothing about the *note*
+      // changes. A layout that took the note's timestamp for "the content
+      // changed" kept the card at the height it had when it was empty, and
+      // ten lines of new text overflowed it.
+      final note = await harness.noteService.createNote();
+      await harness.noteService.updateTitle(note.id, 'Shopping');
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      final whenEmpty = _cardHeightOf(tester, 'Shopping');
+
+      await _writeBody(harness, note.id, _longBody);
+      await tester.pumpAndSettle();
+
+      check(_cardHeightOf(tester, 'Shopping')).isGreaterThan(whenEmpty);
+      check(tester.takeException()).isNull();
+    });
+
+    testWithHarness('a very long title is shown in full', (
+      tester,
+      harness,
+    ) async {
+      // Keep never fades a title out; it grows the card. Nothing in the
+      // list bounds the title's line count, so nothing can truncate it.
+      await _noteTitled(harness, _longTitle);
+
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+
+      final title = tester.renderObject<RenderParagraph>(find.text(_longTitle));
+      check(title.didExceedMaxLines).isFalse();
+    });
+
+    testWithHarness('raising the text scale reflows the list', (
+      tester,
+      harness,
+    ) async {
+      // The layout is recomputed off the text scale, so bigger text makes
+      // taller cards rather than clipped ones.
+      await _noteTitled(harness, _longTitle);
+      await tester.pumpWidget(harness.wrap(_atTextScale(1)));
+      await tester.pumpAndSettle();
+      final atOne = _cardHeightOf(tester, _longTitle);
+
+      await tester.pumpWidget(harness.wrap(_atTextScale(2)));
+      await tester.pumpAndSettle();
+
+      check(_cardHeightOf(tester, _longTitle)).isGreaterThan(atOne);
+      check(tester.takeException()).isNull();
+    });
+
+    testWithHarness('only the cards near the viewport are built', (
+      tester,
+      harness,
+    ) async {
+      // What a masonry over a `SliverGrid` buys over a column of columns:
+      // the number of cards built follows the viewport and its cache
+      // extent, not the size of the account.
+      for (var index = 0; index < 200; index++) {
+        await _noteTitled(harness, 'Note $index');
+      }
+
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+
+      final built = find.byType(NoteCard).evaluate().length;
+      check(built)
+        ..isGreaterThan(0)
+        ..isLessThan(40);
+    });
+
+    testWithHarness('the scroll extent does not move as the list scrolls', (
+      tester,
+      harness,
+    ) async {
+      // An extent extrapolated from the cards on screen moves as taller ones
+      // come into view, and the scrollbar is then wrong everywhere but at
+      // the end. The layout knows the packed height outright, and the short
+      // notes are all in front of the long ones so an extrapolation from the
+      // top would be badly out.
+      await _sixtyNotes(harness);
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      final position = _gridPosition(tester);
+      final fromTheTop = position.maxScrollExtent;
+
+      position.jumpTo(fromTheTop / 2);
+      await tester.pumpAndSettle();
+
+      check(position.maxScrollExtent).equals(fromTheTop);
+    });
+
+    testWithHarness('a jump to the end lands exactly on the last card', (
+      tester,
+      harness,
+    ) async {
+      // What an exact extent is worth to the user: no dead space under the
+      // deepest card, and none of it cut off either.
+      await _sixtyNotes(harness);
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      final position = _gridPosition(tester);
+
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+
+      final grid = tester.getRect(find.byType(GridView));
+      check(_deepestCardBottom(tester)).equals(grid.bottom - _gridPadding);
+    });
+  });
+}
+
+/// The padding the notes list puts around its grid, which is what separates
+/// the deepest card from the bottom of the viewport at the end of a scroll.
+const _gridPadding = 12.0;
+
+/// Enough notes to scroll several screens, with every short one in front of
+/// every long one so the cards on screen at the top say nothing useful about
+/// how tall the rest of the list is.
+Future<void> _sixtyNotes(TestHarness harness) async {
+  for (var index = 0; index < 60; index++) {
+    final long = index >= 40;
+    await _noteTitled(harness, long ? '$_longTitle $index' : 'Note $index');
+  }
+}
+
+/// How far down the deepest card the grid has built reaches. In a masonry
+/// that is not the last card, so every built card is asked.
+double _deepestCardBottom(WidgetTester tester) {
+  final cards = find.byType(NoteCard);
+  var deepest = 0.0;
+  for (var index = 0; index < cards.evaluate().length; index++) {
+    final bottom = tester.getRect(cards.at(index)).bottom;
+    if (bottom > deepest) deepest = bottom;
+  }
+  return deepest;
+}
+
+/// The grid's own scroll position, and not the drawer's or the app bar's.
+ScrollPosition _gridPosition(WidgetTester tester) {
+  final scrollable = find.descendant(
+    of: find.byType(GridView),
+    matching: find.byType(Scrollable),
+  );
+  return tester.state<ScrollableState>(scrollable).position;
+}
+
+/// A title long enough to wrap several times in a column of this list.
+const _longTitle =
+    'A title that goes on for a great many words indeed, because Keep lets '
+    'one, and the card grows to hold every last one of them rather than '
+    'fading the rest of the sentence out where nobody can read it';
+
+/// The list at a system font scale, keeping the rest of the media query as
+/// it was.
+///
+/// The tree's shape does not change with the scale, so the state that holds
+/// the layout survives the second pump and the reflow goes through
+/// `didChangeDependencies` rather than through a fresh state.
+Widget _atTextScale(double scale) => Builder(
+  builder: (context) {
+    final media = MediaQuery.of(context);
+    return MediaQuery(
+      data: media.copyWith(textScaler: TextScaler.linear(scale)),
+      child: const NotesListScreen(),
+    );
+  },
+);
+
+/// Enough body text to fill the ten lines a card keeps for a preview.
+const _longBody =
+    'A body long enough to run past the ten lines the card keeps for it, and '
+    'then some more, so that the line count is what stops the text rather '
+    'than the words running out. It goes on, and on, and on, past anything '
+    'a person would write in a first paragraph.';
+
+/// Writes a note's document the way the editor does, so the preview the
+/// card reads is derived rather than handed over.
+Future<void> _writeBody(TestHarness harness, String noteId, String text) async {
+  final document = Document.blank()..insert([0], [paragraphNode(text: text)]);
+  await harness.noteService.recordTransaction(
+    noteId: noteId,
+    documentJson: document.toJson(),
+  );
+}
+
+/// A note the list can tell apart, titled through the service so the whole
+/// query the screen reads is exercised.
+Future<void> _noteTitled(TestHarness harness, String title) async {
+  final note = await harness.noteService.createNote();
+  await harness.noteService.updateTitle(note.id, title);
+}
+
+/// The height of the card showing [title], as the grid laid it out.
+double _cardHeightOf(WidgetTester tester, String title) {
+  final card = find.ancestor(
+    of: find.text(title),
+    matching: find.byType(NoteCard),
+  );
+  return tester.getSize(card).height;
 }

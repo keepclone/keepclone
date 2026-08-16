@@ -1,0 +1,139 @@
+# The notes list, and how it works out where its cards go
+
+The list is a masonry: a card is as tall as what it holds, and short notes
+sit beside long ones. Nothing measures a card by building it — the heights
+are worked out first, packed in plain Dart, and handed to a stock
+`SliverGrid`. The decision and the alternatives it was chosen over are
+[ADR-0031](../../../doc/adr/0031-the-notes-list-computes-its-own-layout.md);
+this page is how the built thing is put together.
+
+Everything here lives under
+`lib/notes/presentation/notes_list/`.
+
+## The four pieces
+
+| Piece | What it is | Where it is tested |
+|---|---|---|
+| `widgets/note_card.dart` — `NoteCardGeometry` | every number a card's height is made of, and the two rules that bound its text | `note_card_test.dart` |
+| `layout/note_card_metrics.dart` | how tall one card will be, at a column width and a text scale | `note_card_metrics_test.dart` |
+| `layout/masonry_layout.dart` | given heights, a column count and spacings: rects, the exact extent, and the index range an offset can see | `masonry_layout_test.dart` |
+| `layout/masonry_grid_delegate.dart` | four methods forwarded, so `SliverGrid` can render the above | `notes_list_screen_test.dart` |
+
+**The durable asset is the model; the sliver is an adapter.** `MasonryLayout`
+is a value with no widget in it, and it is what a later drag-to-reorder will
+ask which index a point lands on. The delegate is thirty lines of forwarding
+and is replaceable — see "If the adapter ever breaks" below.
+
+## Why a delegate can do this
+
+Flutter ships no `SliverGridDelegate` that varies a tile's main-axis extent,
+but it forbids none either: `SliverGridLayout.getGeometryForChildIndex`
+returns a full `SliverGridGeometry`, `mainAxisExtent` included, and the
+framework's own documentation says tiles may be placed arbitrarily. What was
+missing was never the seam — it was the heights, and those arrived when a
+note's preview started travelling out of the list query with the note
+([`editor.md`](editor.md)) instead of being read per card.
+
+Two properties make the adapter well-behaved rather than merely allowed.
+
+**Scroll offsets never decrease as the index grows.** A card's offset is the
+minimum of the column offsets before it, and placing a card only ever raises
+one of them, so the minimum cannot fall. `RenderSliverGrid.performLayout`
+takes its leading scroll offset from the first index it builds and from
+nothing else, which is only correct under exactly this property. It holds by
+construction and `masonry_layout_test.dart` asserts it anyway, over
+generated heights.
+
+**The first visible index is not the first index past the offset.** Extents
+vary, so a tall early card can still overlap a later short one that is
+already gone. `minIndexAt` therefore answers with the smallest index whose
+*trailing* edge is past the offset. It is a binary search over a running
+table of the deepest edge reached so far, which is non-decreasing even
+though the individual bottoms are not.
+
+**The extent is exact, not extrapolated.** `computeMaxScrollOffset` returns
+the packed height. `SliverGrid` asks its child delegate for an estimate
+first and falls back to the grid layout when it declines — which the stock
+builder delegate always does — so nothing else has to be wired up for the
+scrollbar to be honest at every offset.
+
+## The prediction, and the one thing that keeps it true
+
+`NoteCardMetrics` walks the card's rows in the order `NoteCard` draws them —
+marker and title, the gap, the preview, the label strip — measuring each run
+of text with a `TextPainter` configured the way the `Text` above it is.
+
+The hazard is structural: **a card is described twice**, and if the two
+descriptions drift the list draws its cards on top of each other. Two things
+hold them together.
+
+- **Every fixed number lives once**, in `NoteCardGeometry`, and both the
+  widget and the metric read it from there. Where Material's own defaults
+  could not be predicted they stopped being defaults: the card's margin and
+  the chip's padding, label padding, outline and density are set on the
+  widgets explicitly.
+- **The prediction is asserted against the laid-out card**, exactly, across
+  a matrix of twelve arrangements at two column widths and three text
+  scales. That test is the approach, not a nicety. If a case ever cannot be
+  made exact, the thing to do is say so — a tolerance hides the next drift
+  as well as the current one.
+
+**One Flutter constant is mirrored and cannot be shared:** `_kChipHeight`
+(32) is private, and a chip's height is `max(32 - padding, label) + density
++ padding + outline`. The matrix test is what will notice if a release moves
+it.
+
+## Recomputing, and when
+
+`_NotesMasonry` is stateful for one reason: **the heights are not worked out
+in `build`.** Measuring the account costs a `TextPainter` layout per card,
+and the list rebuilds whenever sync publishes.
+
+The layout is rebuilt when any of these move, and reused otherwise:
+
+- the items, the label index, or the column count — through
+  `didUpdateWidget`
+- the width, which arrives from a `LayoutBuilder`
+- the text scale or the theme — through `didChangeDependencies`
+- **the attention markers.** A marker takes 22 pixels off the title's width,
+  which is enough to wrap it onto another line. It is an input for that
+  reason and not for its own sake.
+
+`NoteCardMetrics` memoizes per card, so an edit to one note re-measures that
+note rather than the account. A recompute keeps the existing instance when a
+fresh one would measure the same, which is what makes the memo survive
+anything but a width, scale or theme change.
+
+**The memo is keyed on the content it measured, never on a stamp standing
+in for it.** It was first keyed on the note's id and `updatedAt`, which
+reads like the note's content version and is not one: writing a body writes
+the *document* row and deliberately leaves the note row alone
+([`editor.md`](editor.md)). A card measured before the body was typed kept
+that height, and the note overflowed its tile by every line the user had
+since added. The key is now the `NoteListItem` itself — a value, so it
+compares by content and costs a reference rather than a copy of the text —
+with the strip's entries and the marker beside it.
+
+## What this leaves for later
+
+- **Sections.** Pinned and other notes become two grid slivers in one
+  `CustomScrollView`, each with its own `MasonryLayout`.
+- **Reordering.** The model already knows every card's rect, so "which index
+  is under this point" is a method on `MasonryLayout` rather than a reach
+  into the render tree. That is the reason the geometry is a value.
+- **A width-derived column count.** The count is an input, so deriving it
+  from the available width is one line here rather than a rewrite.
+- **The trash.** `trash_screen.dart` keeps its fixed-extent grid and its own
+  card. The model is reusable there whenever that is worth doing.
+
+## If the adapter ever breaks
+
+The symptom is cards drawn on top of each other or gaps between them, and
+the first thing to check is the prediction matrix rather than the sliver.
+
+If `RenderSliverGrid` itself turns out to misbehave, the fallback is neither
+a package nor a render object: it is the same `MasonryLayout` driving a
+`Stack` of `Positioned` children inside a `SingleChildScrollView`. That
+loses lazy building — and nothing else, because the geometry is already
+exact rather than discovered. Take it only after writing down what the
+render sliver actually did.

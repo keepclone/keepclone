@@ -62,3 +62,4 @@ and in git.
 | [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | System | Accepted, built |
 | [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | System | Accepted, built |
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | System | Accepted, built |
+| [0031](0031-the-notes-list-computes-its-own-layout.md) | The notes list predicts its cards' heights and packs them itself | Client | Accepted, built |

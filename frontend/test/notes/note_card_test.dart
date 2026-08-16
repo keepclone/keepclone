@@ -1,32 +1,34 @@
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_index.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
-import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
+import 'package:keepclone/notes/presentation/notes_list/layout/note_card_metrics.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 
 import '../support/test_harness.dart';
 
 /// The narrowest card the list produces: two columns on a small phone, and
-/// so the width at which a label strip wraps hardest.
+/// so the width at which a title wraps most and a label strip wraps hardest.
 const _narrowCardWidth = 162.0;
 
-/// The tallest card there is: every row at its worst, and three labels long
+/// A preview with more in it than the ten lines a card keeps for one.
+const _longPreview =
+    'A preview long enough to run past the ten lines the card keeps for it, '
+    'and then some more, so that the line count is what stops the text '
+    'rather than the words running out. It goes on, and on, and on, past '
+    'anything a person would write in the first paragraph of a note, which '
+    'is the point: the card has to stop somewhere and say so.';
+
+/// The busiest card there is: every row at its worst, and three labels long
 /// enough that each one takes a row of the strip to itself.
-///
-/// Three chips and not five labels — five renders two chips and the count,
-/// and the count is a line of text where a third chip would be a chip. The
-/// tile has to hold this one.
-Widget _worstCaseCard() => _card(
+NoteCard _busiestCard() => _card(
   labelNames: ['Groceries', 'Household', 'Weekends'],
   title: 'A title far longer than one line of this card can hold',
-  preview:
-      'A preview long enough to run past the three lines the card '
-      'keeps for it, and then some more, so that the line count is what '
-      'stops the text rather than the words running out.',
+  preview: _longPreview,
   attentionMessage: 'This device does not have the key to read it',
 );
 
@@ -37,7 +39,7 @@ void main() {
       final card = _card(
         labelNames: ['Books', 'Errands', 'Home', 'Ideas', 'Work'],
       );
-      await tester.pumpWidget(harness.wrap(_tile(card)));
+      await tester.pumpWidget(harness.wrap(_measured(card)));
 
       // Three entries, one of which counts the rest — and it is a chip like
       // the two beside it, so the strip reads as one row of labels.
@@ -53,7 +55,7 @@ void main() {
     harness,
   ) async {
     final card = _card(labelNames: ['Books', 'Errands', 'Home']);
-    await tester.pumpWidget(harness.wrap(_tile(card)));
+    await tester.pumpWidget(harness.wrap(_measured(card)));
 
     check(find.byType(Chip).evaluate()).length.equals(3);
     check(find.textContaining('more').evaluate()).isEmpty();
@@ -65,7 +67,7 @@ void main() {
   ) async {
     // Pinning and archiving moved to the editor, and the card kept no
     // marker for either: what it draws is what it says.
-    await tester.pumpWidget(harness.wrap(_tile(_worstCaseCard())));
+    await tester.pumpWidget(harness.wrap(_measured(_busiestCard())));
 
     check(find.byType(IconButton).evaluate()).isEmpty();
     check(find.byIcon(Icons.push_pin).evaluate()).isEmpty();
@@ -73,50 +75,99 @@ void main() {
     check(find.byIcon(Icons.archive_outlined).evaluate()).isEmpty();
   });
 
-  testWithHarness('a card whose labels wrap does not overflow its tile', (
+  testWithHarness('a card is as tall as what it holds', (
     tester,
     harness,
   ) async {
-    // The reported defect: labels that need a second row push the card past
-    // the fixed tile the grid gives it. Watch this fail before trusting it —
-    // `takeException` is null both when nothing overflowed and when the
-    // labels never wrapped, so the red run is the only proof the arrangement
-    // is the one it claims to be. Against the pre-change card this reported
-    // an overflow of 36 pixels.
-    await tester.pumpWidget(harness.wrap(_tile(_worstCaseCard())));
+    // The acceptance criterion the whole layout exists for: a card with a
+    // line of text and no labels is visibly shorter than one with three
+    // lines and three labels, rather than both getting the same box.
+    await tester.pumpWidget(
+      harness.wrap(
+        Row(
+          children: [
+            _measured(_card(labelNames: const [])),
+            _measured(_busiestCard()),
+          ],
+        ),
+      ),
+    );
+
+    final cards = find.byType(NoteCard);
+    final slight = tester.getSize(cards.first).height;
+    final busy = tester.getSize(cards.last).height;
+    check(busy).isGreaterThan(slight);
+  });
+
+  testWithHarness('a long title is drawn in full rather than faded out', (
+    tester,
+    harness,
+  ) async {
+    // Keep lets a title be as long as it is, and grows the card instead. It
+    // is only renderable at all because the card's height is no longer one
+    // number for every note.
+    const title =
+        'A title that goes on for a great many words indeed, because Keep '
+        'lets one, and this card grows to hold every last one of them';
+    await tester.pumpWidget(
+      harness.wrap(_measured(_card(labelNames: const [], title: title))),
+    );
+
+    final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
+    check(paragraph.didExceedMaxLines).isFalse();
+    check(_lineCount(paragraph)).isGreaterThan(1);
+  });
+
+  testWithHarness('a title of one very long word breaks across lines', (
+    tester,
+    harness,
+  ) async {
+    // One word wider than the column has no word boundary to prefer, so the
+    // line breaker splits the word itself rather than running off the side.
+    const title = 'Supercalifragilisticexpialidociousandthensomemoreofit';
+    await tester.pumpWidget(
+      harness.wrap(_measured(_card(labelNames: const [], title: title))),
+    );
+
+    final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
+    check(_lineCount(paragraph)).isGreaterThan(1);
+    check(paragraph.didExceedMaxLines).isFalse();
+  });
+
+  testWithHarness('a preview past ten lines stops at ten and ellipses', (
+    tester,
+    harness,
+  ) async {
+    // Ten wrapped lines, not a character count: `documentPlainTextPreview`
+    // bounds what is stored, and this bounds what is shown.
+    await tester.pumpWidget(
+      harness.wrap(
+        _measured(_card(labelNames: const [], preview: _longPreview)),
+      ),
+    );
+
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.text(_longPreview),
+    );
+    check(_lineCount(paragraph)).equals(10);
+    check(paragraph.didExceedMaxLines).isTrue();
+  });
+
+  testWithHarness('a card laid out at its predicted height does not overflow', (
+    tester,
+    harness,
+  ) async {
+    // The reported defect that closed `F050`, asked again of the layout that
+    // replaced the fixed tile: the grid gives a card exactly the height
+    // `NoteCardMetrics` predicted, so an overflow here is a wrong prediction
+    // rather than a card that grew.
+    await tester.pumpWidget(harness.wrap(_inItsPredictedBox(_busiestCard())));
 
     check(tester.takeException()).isNull();
   });
-
-  testWithHarness('the worst case card fits the extent the list gives it', (
-    tester,
-    harness,
-  ) async {
-    // Where `noteCardTileExtent` comes from. It is a measurement and not a
-    // guess, and this is the test `F054` replaces when the height stops
-    // being one number for every note.
-    await tester.pumpWidget(harness.wrap(_measured(_worstCaseCard())));
-
-    final height = tester.getSize(find.byType(NoteCard)).height;
-    check(height).isLessOrEqual(noteCardTileExtent);
-  });
-
-  testWithHarness('a card with one line and no labels is far shorter', (
-    tester,
-    harness,
-  ) async {
-    // The rows are the height: drop the labels and the card drops with
-    // them, which is what lets `F054` compute one before building it.
-    await tester.pumpWidget(
-      harness.wrap(_measured(_card(labelNames: const []))),
-    );
-
-    final height = tester.getSize(find.byType(NoteCard)).height;
-    check(height).isLessThan(noteCardTileExtent);
-  });
 }
 
-Widget _card({
+NoteCard _card({
   required List<String> labelNames,
   String title = 'Shopping',
   String preview = 'milk, bread and coffee',
@@ -142,22 +193,44 @@ Widget _card({
   );
 }
 
-/// The box the grid hands a card: fixed on both axes, so anything the card
-/// draws past it overflows rather than scrolling.
-Widget _tile(Widget card) => Center(
-  child: SizedBox(
-    width: _narrowCardWidth,
-    height: noteCardTileExtent,
-    child: card,
+/// A column's width with the height left entirely to the card, so what gets
+/// measured is the size the card asks for rather than the size a screen has
+/// room for.
+Widget _measured(Widget card) => SingleChildScrollView(
+  child: Align(
+    alignment: Alignment.topLeft,
+    child: SizedBox(width: _narrowCardWidth, child: card),
   ),
 );
 
-/// The same width with the height left to the card, so what gets measured
-/// is the card's own size.
-Widget _measured(Widget card) => Align(
-  alignment: Alignment.topLeft,
-  child: SizedBox(width: _narrowCardWidth, child: card),
+/// The box the grid hands a card: the width of a column, and the height the
+/// metric said the card would want. Fixed on both axes, so anything the card
+/// draws past it overflows rather than scrolling.
+Widget _inItsPredictedBox(NoteCard card) => Builder(
+  builder: (context) {
+    final metrics = NoteCardMetrics.of(context, columnWidth: _narrowCardWidth);
+    final labels = card.labelIndex.activeOf(card.item.note.labelIds);
+    final marked = card.attentionMessage != null;
+    final height = metrics.heightOf(card.item, labels: labels, marked: marked);
+    // Inside a scroll view, because the busiest card is taller than a test
+    // window and a screen-sized box would clip it before the card could
+    // overflow it.
+    return SingleChildScrollView(
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(width: _narrowCardWidth, height: height, child: card),
+      ),
+    );
+  },
 );
+
+/// How many lines a laid-out run of text drew.
+///
+/// Every run on a card is one style throughout, so its paragraph is a whole
+/// number of its own line heights tall. `RenderParagraph` keeps its line
+/// metrics private; this is the same answer through what it does expose.
+int _lineCount(RenderParagraph paragraph) =>
+    (paragraph.size.height / paragraph.preferredLineHeight).round();
 
 String _idOf(String name) => 'label-${name.toLowerCase()}';
 
