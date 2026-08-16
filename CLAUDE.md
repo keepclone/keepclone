@@ -66,6 +66,12 @@ test task: `backend/tool/smoke_test.py` over HTTP, and
 
 - **The user is an experienced developer.** Skip the basics. Explain language
   mechanics only where they bear on the code.
+- **Answer in structure, not in prose.** YAML blocks, tables and short lists
+  read faster than paragraphs; keep prose for what structure cannot carry —
+  a trade-off, a diagnosis, a "why not". They read YAML and code fluently.
+- **Draw, and say which language you are drawing in.** A diagram is a wire
+  format, not an artifact: ASCII in the terminal beats a generated file.
+  Tag it with its type — CD, OD, SD, SC — so it is clear what it claims.
 - **Present real decisions as decisions.** Where a fork has genuine
   trade-offs, give 2-4 options with honest pros and cons plus a clear
   recommendation, rather than choosing silently. Where there is an obvious
@@ -158,7 +164,7 @@ creating, preparing or finishing a task, not only before browsing one.
   It reports the board and never writes it — task files are edited by hand.
 - **Follow the skill that matches the activity.** `doc/roadmap/skills/` has
   one file each for creating, preparing, executing, splitting and updating a
-  task, plus dependency analysis.
+  task. Accepting a task is the maintainer's step and has no skill.
 - **Long-term knowledge leaves the task.** ADRs, architecture and developer
   docs hold what outlives the work; the plan, prompt, log and result stay in
   the task directory.
