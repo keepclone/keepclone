@@ -20,14 +20,15 @@ change to the other — pinning a note doesn't touch the document, and typing
 doesn't touch the note row. That separation is what keeps the notes list off
 the document blobs and gives `EditorSession` a single thing to own.
 
-**The list reads one string that crossed the line, and it crossed it on the
+**The cards read one string that crossed the line, and it crossed it on the
 write.** A card shows the start of its note's content, so something has to
 carry it. What it does *not* do is read a blob: `DocumentRepository.store`
 derives the plain-text preview when it stores the content, `documents.preview`
-holds it, and `watchNotes` joins that one column and emits a `NoteListItem` —
-the note, and what its card additionally shows. So the list still never
-parses a document, and the derivation happens once per write instead of once
-per card per rebuild. It also has to be that way round: a card whose text
+holds it, and `watchNotes` — along with `watchTrash`
+([`trash.md`](trash.md)) — joins that one column and emits a `NoteListItem`:
+the note, and what its card additionally shows. So no card ever parses a
+document, and the derivation happens once per write instead of once per card
+per rebuild. It also has to be that way round: a card whose text
 arrives a frame later cannot say how tall it is, and the list's layout is
 computed from card heights before any card is built
 ([`notes-list.md`](notes-list.md)).
@@ -135,7 +136,10 @@ exists.
 
 Because drift re-runs a watched query on any write to the tables it reads,
 `NoteRepository.watchNote` ends in `.distinct()`; without it, typing in one
-note would redraw every other note's open editor.
+note would redraw every other note's open editor. The same rule is why that
+query joins labels and *not* `documents`: the card queries want the preview
+and are meant to re-run when it moves, while an editor that watched the
+document table would re-run per keystroke for a column it never reads.
 
 "Exactly as long as the screen" is the intent, not something the types
 enforce: `open()` is asynchronous and nothing cancels it, so a note popped

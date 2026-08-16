@@ -5,7 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../settings/data/device_preferences.dart';
 import '../../../settings/domain/client_settings.dart';
 import '../../../settings/domain/settings_service.dart';
-import '../../domain/note.dart';
+import '../../domain/note_list_item.dart';
 import '../../domain/note_service.dart';
 import 'trash_state.dart';
 
@@ -45,11 +45,11 @@ class TrashCubit extends Cubit<TrashState> {
   final NoteService _notes;
   final DevicePreferences _preferences;
 
-  late final StreamSubscription<List<Note>> _notesSubscription;
+  late final StreamSubscription<List<NoteListItem>> _notesSubscription;
   late final StreamSubscription<ClientSettings> _settingsSubscription;
   late final StreamSubscription<bool> _bannerSubscription;
 
-  void _onNotes(List<Note> notes) => emit(state.copyWith(notes: notes));
+  void _onNotes(List<NoteListItem> notes) => emit(state.copyWith(notes: notes));
 
   void _onSettings(ClientSettings settings) =>
       emit(state.copyWith(trashWindow: settings.trashWindow));

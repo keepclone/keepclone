@@ -123,8 +123,10 @@ with the strip's entries and the marker beside it.
   into the render tree. That is the reason the geometry is a value.
 - **A width-derived column count.** The count is an input, so deriving it
   from the available width is one line here rather than a rewrite.
-- **The trash.** `trash_screen.dart` keeps its fixed-extent grid and its own
-  card. The model is reusable there whenever that is worth doing.
+- **The trash's layout.** Its cards read the same `NoteListItem` this list
+  does ([`trash.md`](trash.md)), but `trash_screen.dart` keeps its
+  fixed-extent grid and its own card. The layout model is reusable there
+  whenever that is worth doing.
 
 ## If the adapter ever breaks
 

@@ -125,19 +125,20 @@ class _TrashBody extends StatelessWidget {
       ),
       itemCount: state.notes.length,
       itemBuilder: (context, index) {
-        final note = state.notes[index];
+        final item = state.notes[index];
+        final noteId = item.note.id;
         return TrashedNoteCard(
-          key: ValueKey(note.id),
-          note: note,
+          key: ValueKey(noteId),
+          item: item,
           // The same editor, which learns the note is trashed from the row it
           // already watches and refuses every edit accordingly.
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(
-              builder: (_) => NoteEditorScreen(noteId: note.id),
+              builder: (_) => NoteEditorScreen(noteId: noteId),
             ),
           ),
-          onRestore: () => cubit.restore(note.id),
-          onDeleteForever: () => _deleteForever(context, note.id),
+          onRestore: () => cubit.restore(noteId),
+          onDeleteForever: () => _deleteForever(context, noteId),
         );
       },
     );

@@ -49,7 +49,11 @@ class NoteRepository {
   }
 
   /// The trash, newest first, without the notes the user is already finished
-  /// with.
+  /// with, carrying everything its card renders.
+  ///
+  /// Items rather than notes for the reason [watchNotes] returns them: a
+  /// trashed note's card shows the document's preview too, and a card that
+  /// builds from one value builds synchronously.
   ///
   /// A note whose purge has been requested is gone as far as the user is
   /// concerned; its row only survives until the delete reaches the account
@@ -57,14 +61,14 @@ class NoteRepository {
   /// than in Dart keeps this one watched query: drift re-runs it when either
   /// table changes, so requesting a purge empties the card out of the trash
   /// with nothing having to say so.
-  Stream<List<Note>> watchTrash() {
-    return _withLabels(
+  Stream<List<NoteListItem>> watchTrash() {
+    return _withLabelsAndPreview(
       _db.select(_db.notes)
         ..where(
           (t) => t.trashedAt.isNotNull() & t.id.isNotInQuery(_purgeRequested()),
         )
         ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]),
-    ).watch().map(_groupByNote);
+    ).watch().map(_groupByListItem);
   }
 
   Future<Note?> getNote(String id) async {
@@ -370,10 +374,11 @@ class NoteRepository {
   ///
   /// Deliberately a second builder rather than a column added to
   /// [_withLabels]: drift re-runs a watched query whenever a table it reads
-  /// changes, and `documents` is written on every editor transaction. The
-  /// list wants exactly that -- typing should change the preview under it.
-  /// The trash and the editor's own [watchNote] do not, and folding the join
-  /// in would make them re-run per keystroke for a column neither reads.
+  /// changes, and `documents` is written on every editor transaction. The two
+  /// card queries want exactly that -- typing should change the preview under
+  /// the list, and a sibling's edit arriving over sync should move the one in
+  /// the trash. The editor's own [watchNote] does not, and folding the join in
+  /// would make it re-run per keystroke for a column it never reads.
   JoinedSelectStatement<HasResultSet, dynamic> _withLabelsAndPreview(
     SimpleSelectStatement<$NotesTable, NoteRow> notes,
   ) {
@@ -413,8 +418,8 @@ class NoteRepository {
     return [for (final entry in grouped) _toNote(entry.row, entry.labelIds)];
   }
 
-  /// The same rows as what the list renders: each note, and the preview
-  /// stored with its document.
+  /// The same rows as what a card renders, on either screen: each note, and
+  /// the preview stored with its document.
   List<NoteListItem> _groupByListItem(List<TypedResult> rows) {
     final grouped = _groupRows(rows);
     return [

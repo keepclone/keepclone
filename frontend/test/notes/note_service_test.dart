@@ -108,7 +108,7 @@ void main() {
 
     check(await service.watchNotes(archived: false).first).isEmpty();
     check(
-      (await service.watchTrash().first).map((n) => n.id),
+      (await service.watchTrash().first).map((i) => i.note.id),
     ).deepEquals([note.id]);
 
     // Deletion converges through this stamp, so it has to reach the wire.
@@ -381,6 +381,35 @@ void main() {
     ).single.has((i) => i.preview, 'preview').equals('written elsewhere');
   });
 
+  test("the trash carries each note's preview", () async {
+    final note = await service.createNote();
+    await service.recordTransaction(
+      noteId: note.id,
+      documentJson: documentSaying('milk, bread and coffee'),
+    );
+    await service.trash(note.id);
+
+    final items = await service.watchTrash().first;
+
+    // The trash asks the same query for the same thing the list does, so its
+    // card builds without going near the document either.
+    check(
+      items,
+    ).single.has((i) => i.preview, 'preview').equals('milk, bread and coffee');
+  });
+
+  test('a trashed note nobody opened has an empty preview', () async {
+    final note = await service.createNote();
+    await service.trash(note.id);
+
+    final items = await service.watchTrash().first;
+
+    // The left-outer half, and the trash is where it matters most: an inner
+    // join would drop the card entirely rather than show it empty, and old
+    // notes nobody ever opened are exactly what ends up here.
+    check(items).single.has((i) => i.preview, 'preview').isEmpty();
+  });
+
   test('pinned notes are ordered before unpinned notes', () async {
     final first = await service.createNote();
     final second = await service.createNote();
@@ -543,8 +572,8 @@ void main() {
   group('a new note nobody wrote in', () {
     /// The note ids in the trash.
     Future<List<String>> trashed() async {
-      final notes = await service.watchTrash().first;
-      return notes.map((note) => note.id).toList();
+      final items = await service.watchTrash().first;
+      return items.map((item) => item.note.id).toList();
     }
 
     test(

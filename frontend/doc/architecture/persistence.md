@@ -32,9 +32,10 @@ keeps the two from ever disagreeing: there is no write that can change one
 and not the other. Nothing sends it: it is not on `NoteSnapshot`, not on the
 wire, and adding it changed no payload format
 ([ADR-0026](../../../doc/adr/0026-payload-format-versioning.md)). It exists so
-the notes list can render a card out of one query row instead of parsing a
-document per card, which is also what lets the list know how tall a card is
-before it builds it ([`editor.md`](editor.md)). Its length cap is a *storage*
+a card — on the notes list or in the trash ([`trash.md`](trash.md)) — can be
+rendered out of one query row instead of parsing a document per card, which is
+also what lets the list know how tall a card is before it builds it
+([`editor.md`](editor.md)). Its length cap is a *storage*
 bound; how much of it is shown is the card's decision. A note nobody has
 opened has no row here at all, and reads as the empty preview it renders.
 

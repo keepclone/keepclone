@@ -7,6 +7,24 @@ toggle, no create button, its own card actions and its own tap, all it would
 share with `NotesListScreen` is a grid and an empty state — and it would have
 to carry a "which view am I" branch through every one of those.
 
+**A card here renders what the list's cards do, out of the same read model.**
+`watchTrash()` joins `documents` and emits `NoteListItem`, so `TrashedNoteCard`
+gets its title and its preview from the one value it is handed and reads
+nothing else — the preview comes from `documents.preview`, written when the
+content was ([`persistence.md`](persistence.md)), never computed for display.
+A trashed note nobody ever opened has no document row and reads as the empty
+preview it renders, which the left outer join is what preserves: an inner join
+would drop the card altogether, and the trash is exactly where notes nobody
+opened end up. The editor's own `watchNote` deliberately does *not* join that
+column — it would re-run per keystroke for a string the editor never reads
+([`editor.md`](editor.md)).
+
+What the trash does not share is the list's layout. Its grid is a fixed
+220-pixel tile, so its card may hang the preview off an `Expanded`; a card
+whose height the list *predicts* may not, and `NoteCard` says so
+([ADR-0031](../../../doc/adr/0031-the-notes-list-computes-its-own-layout.md)).
+Whether the trash gets a masonry of its own is a question after `F054`.
+
 **The banner states the rule once, and no card counts down.** Keep does the
 same, and the alternative was a per-note deadline that needs a "time left"
 formatter and changes on a screen nobody is watching. The number comes from

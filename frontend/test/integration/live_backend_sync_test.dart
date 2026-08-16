@@ -321,7 +321,7 @@ void main() {
       ),
     ).not((it) => it.contains(note.id));
     check(
-      (await deviceB.notes.watchTrash().first).map((n) => n.id),
+      (await deviceB.notes.watchTrash().first).map((i) => i.note.id),
     ).contains(note.id);
   });
 
@@ -377,7 +377,7 @@ void main() {
     await deviceB.flush();
     check(await deviceB.notes.getNote(note.id)).isNull();
     check(
-      (await deviceB.notes.watchTrash().first).map((n) => n.id),
+      (await deviceB.notes.watchTrash().first).map((i) => i.note.id),
     ).not((it) => it.contains(note.id));
   });
 
@@ -421,7 +421,7 @@ void main() {
     await deviceB.flush();
     check(await deviceB.notes.getNote(note.id)).isNull();
     check(
-      (await deviceB.notes.watchTrash().first).map((n) => n.id),
+      (await deviceB.notes.watchTrash().first).map((i) => i.note.id),
     ).not((it) => it.contains(note.id));
   });
 

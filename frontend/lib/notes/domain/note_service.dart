@@ -129,7 +129,7 @@ class NoteService {
     NoteSortOrder order = NoteSortOrder.lastEdited,
   }) => _notes.watchNotes(archived: archived, order: order);
 
-  Stream<List<Note>> watchTrash() => _notes.watchTrash();
+  Stream<List<NoteListItem>> watchTrash() => _notes.watchTrash();
 
   Future<Note?> getNote(String id) => _notes.getNote(id);
 

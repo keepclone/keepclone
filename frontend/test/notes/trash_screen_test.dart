@@ -1,3 +1,4 @@
+import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +39,32 @@ void main() {
 
     check(find.text('Nothing in Trash').evaluate()).isNotEmpty();
     check(find.byType(TrashedNoteCard).evaluate()).isEmpty();
+  });
+
+  testWithHarness('a trashed card shows its stored preview', (
+    tester,
+    harness,
+  ) async {
+    // The text arrives with the item the card is handed. Nothing here waits
+    // for a read the card started itself, which is what it used to do on
+    // every build.
+    final note = await harness.noteService.createNote();
+    final document = Document.blank()
+      ..insert([0], [paragraphNode(text: 'milk, bread and coffee')]);
+    await harness.noteService.recordTransaction(
+      noteId: note.id,
+      documentJson: document.toJson(),
+    );
+    await harness.noteService.trash(note.id);
+
+    await tester.pumpWidget(harness.wrap(const TrashScreen()));
+    await tester.pumpAndSettle();
+
+    final preview = find.descendant(
+      of: find.byType(TrashedNoteCard),
+      matching: find.text('milk, bread and coffee'),
+    );
+    check(preview.evaluate()).isNotEmpty();
   });
 
   testWithHarness('a note trashed while it is open appears in the list', (

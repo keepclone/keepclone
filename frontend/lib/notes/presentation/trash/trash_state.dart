@@ -1,6 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
-import '../../domain/note.dart';
+import '../../domain/note_list_item.dart';
 
 part '../../../_gen/notes/presentation/trash/trash_state.freezed.dart';
 
@@ -13,11 +13,11 @@ part '../../../_gen/notes/presentation/trash/trash_state.freezed.dart';
 @freezed
 abstract class TrashState with _$TrashState {
   const factory TrashState({
-    /// The notes in the trash, newest first. A note already asked to be
-    /// deleted forever is not among them: as far as the user is concerned it
-    /// is gone, and its row only survives until the delete reaches the
-    /// account.
-    required List<Note> notes,
+    /// The notes in the trash, newest first, each with the preview its card
+    /// draws beside it. A note already asked to be deleted forever is not
+    /// among them: as far as the user is concerned it is gone, and its row
+    /// only survives until the delete reaches the account.
+    required List<NoteListItem> notes,
 
     /// How long a trashed note is kept, which is the whole of what the banner
     /// says.
