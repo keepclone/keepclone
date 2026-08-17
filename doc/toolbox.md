@@ -9,10 +9,11 @@ two invocations you would actually type.
 
 So no row enumerates a flag. Parameters appear only inside an example you
 could paste, and a reader who needs to know what a flag does follows that
-row's reference. The four reference pages are
+row's reference. The five reference pages are
 [`bin/doc/roadmap.md`](../bin/doc/roadmap.md),
 [`bin/doc/task.md`](../bin/doc/task.md),
-[`bin/doc/adr.md`](../bin/doc/adr.md) and
+[`bin/doc/adr.md`](../bin/doc/adr.md),
+[`bin/doc/arch.md`](../bin/doc/arch.md) and
 [`bin/doc/guard.md`](../bin/doc/guard.md);
 [`bin/README.md`](../bin/README.md) covers the tool itself — what to
 install, the command tree, the exit codes.
@@ -42,6 +43,7 @@ agent loads every turn; they are repeated below with the rest.
 | [This task is reviewed: finish it](#this-task-is-reviewed-finish-it) |
 | [What will the harness refuse before it runs?](#what-will-the-harness-refuse-before-it-runs) |
 | [What governs this file, and what does this decision rest on?](#what-governs-this-file-and-what-does-this-decision-rest-on) |
+| [Which slice is this, and what may it reach?](#which-slice-is-this-and-what-may-it-reach) |
 | [Is the code still good?](#is-the-code-still-good) |
 | [Does the running stack actually work?](#does-the-running-stack-actually-work) |
 
@@ -350,6 +352,33 @@ the pair that drifts.
 ```sh
 bin/cairn adr list | grep ' none '   # settled, and nothing implements it
 bin/cairn adr list --table
+```
+
+---
+
+## Which slice is this, and what may it reach?
+
+The boundaries the code is built on are data rather than prose:
+[`frontend/doc/slices/`](../frontend/doc/slices/README.md) and
+[`backend/doc/slices/`](../backend/doc/slices/README.md), one directory
+per slice, against the schema they share in
+[`doc/architecture/slices/`](architecture/slices/README.md).
+
+### `bin/cairn arch check`
+
+**Who** both · **Reference**
+[`bin/doc/arch.md`](../bin/doc/arch.md#arch-check)
+
+Whether the registries still describe the code: a field the schema does
+not allow, two slices claiming one path, a path under `frontend/lib`,
+`frontend/test` or `backend/src` that no slice owns, a port that names
+nothing, an exception with no reason. The pre-commit hook runs it after
+`adr check`, so running it yourself only moves a refusal earlier, where
+it is cheap. It reads no imports — comparing the rule against the
+imports that exist is a separate command that does not exist yet.
+
+```sh
+bin/cairn arch check
 ```
 
 ---

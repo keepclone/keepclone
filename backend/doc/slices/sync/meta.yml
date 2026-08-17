@@ -1,0 +1,25 @@
+id: sync
+title: Push, pull and purge — the snapshot log, and the cursors over it
+
+owns:
+  - backend/src/main/kotlin/com/keepclone/backend/sync/**
+  - backend/src/test/kotlin/com/keepclone/backend/sync/**
+
+may_depend_on:
+  - slice: auth
+    via:
+      - com.keepclone.backend.auth.AuthenticatedDevice
+      - com.keepclone.backend.auth.DeviceDirectory
+    why: >-
+      Every endpoint takes its account from the authenticated principal, and
+      the cursor reconciler asks the one question it needs about auth's rows
+      — which devices still exist, and which have enrolled since a moment —
+      through a class that states it rather than by reading the table.
+
+approved_exceptions: []
+
+doc:
+  - backend/doc/slices/sync/sync.md
+  - backend/doc/architecture/persistence.md
+  - backend/doc/architecture/tombstone-collection.md
+  - doc/architecture/sync-loop.md

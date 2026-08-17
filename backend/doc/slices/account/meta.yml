@@ -1,0 +1,24 @@
+id: account
+title: The account, the opaque documents it holds, and registration
+
+owns:
+  - backend/src/main/kotlin/com/keepclone/backend/account/**
+  - backend/src/test/kotlin/com/keepclone/backend/account/**
+
+may_depend_on:
+  - slice: auth
+    via:
+      - com.keepclone.backend.auth.AccountKeyService
+      - com.keepclone.backend.auth.AuthenticatedDevice
+    why: >-
+      Creating an account mints its first API key, and minting a credential
+      is auth's; and every endpoint here takes the account from the
+      authenticated principal rather than from a request body, which is what
+      makes isolation something nobody can forget.
+
+approved_exceptions: []
+
+doc:
+  - backend/doc/slices/account/account.md
+  - backend/doc/architecture/persistence.md
+  - doc/encryption.md

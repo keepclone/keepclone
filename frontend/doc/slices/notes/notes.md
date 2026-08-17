@@ -1,0 +1,52 @@
+# notes — the app, as a user would name it
+
+The largest slice, and the only one with a real domain: notes and their
+documents, labels, the editor, the list, the search and the trash.
+
+```text
+data/                  six repositories, and the six tables they own
+domain/                NoteService, LabelService, and two record handlers
+presentation/labels/   the label screen and the inline picker
+presentation/note_editor/   the editor screen, its bottom bar and markup row
+presentation/notes_list/    the list, its masonry, its cards and the drawer
+presentation/search/   the search field over the list
+presentation/trash/    the trash screen and its window banner
+```
+
+## Two domains, one record
+
+A note and its document are separate locally — the note is the row, the
+document is the AppFlowy body
+([`editor.md`](../../architecture/editor.md)) — and they travel as one
+record ([ADR-0011](../../../../doc/adr/0011-one-snapshot-per-note.md)). So
+`NoteService` covers both: no caller wants one without the other, and there
+is nothing for a second service to own.
+
+`LabelService` holds `NoteService`, once and one way. Purging a label strips
+its id from every note carrying it, which is a note write, so it calls
+`NoteService.touch` inside the transaction the purge opens — and the note
+domain decides what a touched note owes the account. Open-coding that in the
+labels domain meant re-deciding it, and getting it wrong: `note_labels` has
+no foreign key, so a row can name a note that no longer exists.
+
+## Where its rules live
+
+The list computes its own layout
+([ADR-0031](../../../../doc/adr/0031-the-notes-list-computes-its-own-layout.md),
+[`notes-list.md`](../../architecture/notes-list.md)), labels are entities
+compared through `LabelIndex`
+([`labels.md`](../../architecture/labels.md)), order is a rank string
+([ADR-0015](../../../../doc/adr/0015-ordering-via-rank-strings.md)), and
+trashing is a state with a retention window rather than a delete
+([`trash.md`](../../architecture/trash.md)).
+
+## What a change here obliges
+
+**A change and the promise to sync it commit together**
+([ADR-0016](../../../../doc/adr/0016-snapshot-cadence-and-retention.md)).
+That is why exactly one kind of class opens transactions here — the service
+— and the same kind says a record is owed. A repository that writes without
+its service is an edit that silently never syncs.
+
+**The golden-path check drives this slice end to end** on a device, and it
+is the one check nothing fails when it goes stale.

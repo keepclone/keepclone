@@ -8,7 +8,8 @@ covers only what is local to the backend.
 
 | Page | What you will find there |
 |---|---|
-| [What the server is, and how it is cut](architecture/slices.md) | Its three jobs and everything it deliberately does not do; the five packages, the ports between them, and why there are two persistence styles |
+| [What the server is](architecture/slices.md) | Its three jobs, everything it deliberately does not do, and why there are two persistence styles |
+| [How it is cut](slices/README.md) | The eight slices, what each owns, the ports between them — the registry, one directory per slice |
 | [Persistence](architecture/persistence.md) | The seven tables and their owners, plus the five details that are load-bearing: sequence allocation, the advisory lock, `pull`'s read order, idempotency, the empty-page cursor write |
 | [Tombstone collection](architecture/tombstone-collection.md) | The daily seed / sweep / collect pass, and the three ways of getting its cursor set wrong |
 | [Authentication](architecture/authentication.md) | API keys versus device tokens, why hashing is SHA-256, `last_seen_at`, the inactivity sign-out, open registration |

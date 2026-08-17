@@ -1,0 +1,14 @@
+id: app
+title: The entry point, and the configuration the server boots with
+
+owns:
+  - backend/src/main/kotlin/com/keepclone/backend/*.kt
+  - backend/src/main/resources/application*.yml
+  - backend/src/test/kotlin/com/keepclone/backend/*.kt
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - backend/doc/slices/app/app.md

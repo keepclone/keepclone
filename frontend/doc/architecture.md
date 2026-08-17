@@ -13,7 +13,8 @@ covers only what is local to the client.
 
 | Page | What you will find there |
 |---|---|
-| [Layers and modules](architecture/layers.md) | The folder layout, feature-first modules that wire themselves, and the service layer that owns the transaction boundary |
+| [How the client is cut](slices/README.md) | The eight slices, what each owns, and the five shapes every cross-slice import goes through — the registry, one directory per slice |
+| [Layers and modules](architecture/layers.md) | Feature-first modules that wire themselves, the service layer that owns the transaction boundary, and how a slice is layered inside |
 | [The notes list](architecture/notes-list.md) | The masonry it computes for itself: predicted card heights, the packing, the sliver adapter, and the one test the whole approach rests on |
 | [The editor's two domains, and one session](architecture/editor.md) | Note versus document, why AppFlowy, what `EditorSession` owns, what closing one settles, and why a live session makes sync wait |
 | [The note editor screen](architecture/editor-screen.md) | One scrolling column from header to footer, the `#` label picker, the bottom bar and the markup row |

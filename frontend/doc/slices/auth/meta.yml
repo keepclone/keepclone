@@ -1,0 +1,46 @@
+id: auth
+title: The session, the keyring, and this device's name
+
+owns:
+  - frontend/lib/auth/**
+  - frontend/lib/_gen/auth/**
+  - frontend/test/auth/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - frontend/lib/core/**
+    why: >-
+      The api client, the crypto suite, the transactor and the module
+      interface; the passphrase work is core's primitives with this slice's
+      policy on top.
+  - slice: database
+    via:
+      - frontend/lib/database/app_database.dart
+    why: >-
+      Its repositories reach their own tables through the generated database
+      and never through another slice's repository.
+  - slice: settings
+    via:
+      - frontend/lib/settings/domain/**
+    why: >-
+      The account's pointers are read through `SettingsService` — the
+      recovery-kit flag the banner watches, and the device-name record the
+      handler applies.
+  - slice: sync
+    via:
+      - frontend/lib/sync/domain/**
+      - frontend/lib/sync/presentation/**
+      - frontend/lib/sync/sync_module.dart
+    why: >-
+      Device names are a record like any other (ADR-0023), so this slice
+      carries a `RecordHandler` and speaks sync's vocabulary; and the account
+      screen composes sync's status surfaces rather than rendering its own.
+
+approved_exceptions: []
+
+doc:
+  - frontend/doc/slices/auth/auth.md
+  - frontend/doc/architecture/auth.md
+  - frontend/doc/architecture/keys.md
+  - doc/recovery.md

@@ -1,0 +1,49 @@
+id: database
+title: AppDatabase — one schema, one migration history
+
+owns:
+  - frontend/lib/database/**
+  - frontend/lib/_gen/database/**
+  - frontend/test/database/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - frontend/lib/core/database/key_value_table.dart
+    why: >-
+      The key-value table is shared by two slices and so lives in core; the
+      schema still has to name it.
+  - slice: auth
+    via:
+      - frontend/lib/auth/data/*_table.dart
+    why: >-
+      A table definition lives with the domain that owns it, and the schema
+      is the one artifact that imports all of them.
+  - slice: notes
+    via:
+      - frontend/lib/notes/data/*_table.dart
+      - frontend/lib/notes/domain/label_entry.dart
+    why: >-
+      The tables, plus the enum behind a `textEnum` column: the generated
+      code is a `part` of this library, and a part sees only what its parent
+      imports.
+  - slice: settings
+    via:
+      - frontend/lib/settings/data/*_table.dart
+    why: >-
+      A table definition lives with the domain that owns it, and the schema
+      is the one artifact that imports all of them.
+  - slice: sync
+    via:
+      - frontend/lib/sync/data/*_table.dart
+      - frontend/lib/sync/domain/outbox_hold.dart
+      - frontend/lib/sync/domain/record_kind.dart
+    why: >-
+      The tables, plus the two enums behind `textEnum` columns, for the same
+      reason the notes edge names one.
+
+approved_exceptions: []
+
+doc:
+  - frontend/doc/slices/database/database.md
+  - frontend/doc/architecture/persistence.md

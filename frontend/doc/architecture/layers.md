@@ -10,20 +10,10 @@ roadmap and what's still missing.
 
 ## Layers
 
-```
-lib/
-  main.dart       entry point
-  app.dart        composition root: wiring, the auth gate
-  core/           shared plumbing: the Module interface, logging, http,
-                  theme, util, crypto, app lifecycle
-  database/       AppDatabase and the migration history
-  notes/          data/ domain/ presentation/  (notes, labels, editor)
-  auth/           data/ domain/ presentation/
-  settings/       data/ domain/ presentation/  (the account's pointers
-                  and settings, and this device's own preferences)
-  sync/           data/ domain/ presentation/  (one banner; the rest is
-                  infrastructure)
-```
+**Which slices there are and what each owns is
+[the registry](../slices/README.md)** — one directory per slice, with the
+ports every cross-slice import goes through, and `bin/cairn arch check`
+keeps it true. This page is what happens *inside* one.
 
 **Feature-first, matching the backend's package-by-feature layout.** Within a
 module, dependencies point inward: `presentation -> domain -> data`, and

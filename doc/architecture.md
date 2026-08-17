@@ -25,6 +25,7 @@ That is the entire protocol. Everything below is a consequence.
 | [The sync loop](architecture/sync-loop.md) | The order a flush does things in: pull before push, the quarantine, the outbox gate, forks, live editors, echo suppression, rejoining |
 | [Deletion](architecture/deletion.md) | Trashing, the retention window, the purge and its tombstone, and what happens to an edit made after the delete |
 | [History and retention](architecture/history.md) | Which versions survive, when a snapshot is taken, and the two purge endpoints |
+| [The slice registries](architecture/slices/README.md) | How each component is cut into slices, what a slice record says, and the C4 mapping the two registries share |
 | [Scope and limits](architecture/scope-and-limits.md) | What a blind server costs, stated plainly, and everything that is designed but not built |
 | [Things that bit us](architecture/things-that-bit-us.md) | Cross-cutting traps worth knowing before you repeat one |
 

@@ -1,0 +1,13 @@
+id: test-support
+title: The Postgres container every integration test inherits, and the HTTP client they drive
+
+owns:
+  - backend/src/test/kotlin/com/keepclone/backend/support/**
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - backend/doc/slices/test-support/test-support.md
+  - backend/doc/architecture/testing.md

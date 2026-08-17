@@ -1,0 +1,40 @@
+id: settings
+title: What the account has settled, and what stays on this device
+
+owns:
+  - frontend/lib/settings/**
+  - frontend/lib/_gen/settings/**
+  - frontend/test/settings/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - frontend/lib/core/**
+    why: >-
+      The module interface, the transactor its service opens transactions
+      with, and the key-value table the device preferences are rows in.
+  - slice: database
+    via:
+      - frontend/lib/database/app_database.dart
+    why: >-
+      Its two stores reach their own rows through the generated database.
+  - slice: notes
+    via:
+      - frontend/lib/notes/domain/**
+    why: >-
+      Choosing a retention window shows how many notes would fall out of it,
+      and counting them is `NoteService.notesDueUnder` — the note domain
+      answers about notes, and this screen only asks.
+  - slice: sync
+    via:
+      - frontend/lib/sync/domain/**
+    why: >-
+      The settings row is a record (ADR-0023) and carries a `RecordHandler`;
+      applying one is a merge rather than an overwrite, which is this
+      slice's rule and sync's vocabulary.
+
+approved_exceptions: []
+
+doc:
+  - frontend/doc/slices/settings/settings.md
+  - frontend/doc/architecture/settings-and-bootstrap.md

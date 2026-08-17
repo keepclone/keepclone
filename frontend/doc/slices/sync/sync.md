@@ -1,0 +1,46 @@
+# sync — infrastructure, and one banner
+
+Everything that moves a change between this device and the server: the
+engine, the transport, the codec, the outbox and its gate, the quarantine,
+the scheduler, and the status every surface reads.
+
+## Why every slice imports it
+
+Three quarters of the client's cross-slice imports are this slice's
+`domain/`, and that is by design.
+[ADR-0023](../../../../doc/adr/0023-records-route-to-their-domain.md) makes a
+*record* the unit that crosses the wire, and gives each slice a
+`RecordHandler` — the only class in that slice which knows a record exists.
+So every slice speaks this vocabulary: `RecordKind`, `RecordPayload`,
+`RecordGateway`, `OutboxHold`, `ForkOutcome`, `SyncStatus`.
+
+That makes `sync/domain/**` the client's widest port, and the rule that
+keeps it honest is the other half: **nothing outside this slice imports
+`sync/data/**`**, apart from the composition root, which builds it. The
+queue, the repositories and the quarantine are not vocabulary.
+
+## What it depends on, and what it deliberately does not
+
+It takes the keyring from `auth/domain/` — a payload is sealed with it — and
+nothing else from any feature slice. It does **not** import `notes/` or
+`settings/`: a record reaches its domain through the handler that domain
+registered, not through a call from here. That inversion is what lets a new
+record kind be added without editing this slice
+([`record-gateway.md`](../../architecture/record-gateway.md)).
+
+## What a change here obliges
+
+**The sync model spans both sides of the wire** and is described once at the
+repository root (`doc/architecture.md`). Read it before changing the
+engine, the codec or the payload format — the properties that are easy to
+break here are a blind server, a totally-ordered log and idempotent pushes,
+and none of them fails loudly.
+
+**A payload format change is a rung**, not an edit
+([ADR-0026](../../../../doc/adr/0026-payload-format-versioning.md)): an older
+client has to keep reading what it can and quarantine what it cannot
+([ADR-0024](../../../../doc/adr/0024-unapplicable-records-are-quarantined.md)).
+
+**The live backend test is this slice's**, and it skips itself when no
+backend is up. A green suite therefore does not mean the wire was checked;
+bring the stack up when the change touches it.

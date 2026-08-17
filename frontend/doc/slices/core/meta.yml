@@ -1,0 +1,24 @@
+id: core
+title: Shared plumbing — the module interface, http, crypto, theme, lifecycle, util
+
+owns:
+  - frontend/lib/core/**
+  - frontend/lib/_gen/core/**
+  - frontend/test/core/**
+
+may_depend_on:
+  - slice: database
+    via:
+      - frontend/lib/database/app_database.dart
+    why: >-
+      `DatabaseTransactor` is the single implementation of `Transactor` and
+      the one place a transaction is opened. The inversion is deliberate:
+      the interface is what a service takes, so that business logic cannot
+      reach the database, and the implementation has to be somewhere.
+
+approved_exceptions: []
+
+doc:
+  - frontend/doc/slices/core/core.md
+  - frontend/doc/architecture/layers.md
+  - frontend/doc/architecture/keys.md

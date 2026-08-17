@@ -1,0 +1,22 @@
+id: server
+title: What this server says about itself, and the API version floor it enforces
+
+owns:
+  - backend/src/main/kotlin/com/keepclone/backend/server/**
+  - backend/src/test/kotlin/com/keepclone/backend/server/**
+
+may_depend_on:
+  - slice: account
+    via:
+      - com.keepclone.backend.account.RegistrationPolicy
+    why: >-
+      GET /server/info answers whether registration is open, and whether it
+      is open is the account slice's rule. Reading the property here would
+      be a second copy of it that nothing keeps in step.
+
+approved_exceptions: []
+
+doc:
+  - backend/doc/slices/server/server.md
+  - backend/doc/architecture/api.md
+  - doc/architecture/versioning.md

@@ -1,4 +1,4 @@
-# What the server is, and how it is cut
+# What the server is, and why it is cut this way
 
 ## What this is
 
@@ -22,14 +22,10 @@ keeping them there is what makes everything else hang together.
 
 ## Slices
 
-```
-com.keepclone.backend
-  config/     security chain, error mapping — composition, no wire contract
-  server/     GET /server/info and the API version floor it enforces
-  account/    the account and its opaque documents; registration
-  auth/       credentials in both forms, and the act of proving one
-  sync/       push, pull, purge, the snapshot log, and its own device cursors
-```
+**Which slices there are, what each owns and the port every edge goes
+through is [the registry](../slices/README.md)** — one directory per
+slice, and `bin/cairn arch check` keeps it true. What is worth saying in
+prose is why the cut falls where it does.
 
 Cut on one axis — the capability — and each slice holds the tables that
 answer for it ([ADR-0025](../../../doc/adr/0025-backend-slices-own-their-tables.md)).
@@ -44,16 +40,8 @@ together in `auth/` beside the `OpaqueSecrets` that issues both, and why the
 URL space says `/auth/keys` and `/auth/devices`.
 
 Where one slice needs something from another it calls a narrow published
-class, and the arrow points one way:
-
-| Edge | Port |
-|---|---|
-| server → account | `RegistrationPolicy.isOpen()` |
-| account → auth | `AccountKeyService.mint(accountId)` |
-| sync → auth | `DeviceDirectory.existing(deviceRowIds)` |
-| sync → auth | `DeviceDirectory.enrolledSince(instant, limit)` |
-
-`auth/` imports no other slice, and nothing points into `sync/`.
+class, and the arrow points one way. `auth/` imports no other slice, and
+nothing points into `sync/`.
 
 Inside a slice it is small and layered on purpose: controller → service →
 repository, no hexagonal ceremony for an application whose domain logic is

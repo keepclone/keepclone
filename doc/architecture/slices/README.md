@@ -1,0 +1,82 @@
+# The slice registries
+
+Two registries, one per component, and one schema over both:
+
+| Registry | Covers | Page |
+|---|---|---|
+| [`frontend/doc/slices/`](../../../frontend/doc/slices/README.md) | `frontend/lib`, `frontend/test` | how the client is cut |
+| [`backend/doc/slices/`](../../../backend/doc/slices/README.md) | `backend/src/main`, `backend/src/test` | how the server is cut |
+
+The format is [`schema.yml`](schema.yml) beside this page, and
+`bin/cairn arch check` is what says a registry is still true — a field the
+schema does not allow, two slices owning one path, a path no slice owns, a
+port that no longer exists. The pre-commit hook runs it after `adr check`.
+
+The registries live beside the code rather than here because the slices of
+a component are local to it. What is shared is this schema and this page:
+one format, so a tool reads both, and one place saying what the word means.
+
+## What the word means
+
+In [C4](https://c4model.com) terms a registry is the **component** level,
+one per container. This repository's own words differ and stay:
+
+```yaml
+C4 container:  a `component` here — frontend | backend | meta, which is
+               also what the roadmap's `components:` field means
+C4 component:  a slice — one directory in a registry
+```
+
+So `frontend` is a container with eight components in it, and this
+repository calls those eight the client's slices. Reading a C4 diagram
+against these registries needs that one substitution and nothing else.
+
+## What a slice record says
+
+```yaml
+id:                   the directory's name, unique within its registry
+title:                what it is, in a sentence
+owns:                 path globs; together, a partition of the component
+may_depend_on:        which other slices, through which ports, and why
+approved_exceptions:  an import the rule refuses and we allow anyway
+doc:                  the pages describing it, its own first
+```
+
+**The port is the half that makes the rule bite.** On the server a port is
+one class — `DeviceDirectory.existing` — and on the client it is a surface:
+every slice imports `sync/domain/**`, and nobody outside imports
+`sync/data/**`. Both are visible in an import statement, so both are
+checkable without an analyser, which is what `F070` will do with them.
+
+**An edge is written once**, on the slice that reaches, exactly as
+[`doc/adr/00-RULES.md`](../../adr/00-RULES.md) requires of a record. There
+is no `depended_on_by`.
+
+**Decisions are not listed here.** A slice learns which records govern it
+from `bin/cairn adr for <path>`, because the alternative — a list on every
+slice — makes adding one decision an edit to eight files.
+
+## Why there is nothing below this
+
+The registry is the only persisted level between the component and the
+code. Anything finer drifts, because nothing enforces it; the two things
+that are actually enforced are the slice boundary and the compiler
+([P004](../../principles/P004-structure-not-storage.md): name the semantics,
+type them, query them — and only what a query needs).
+
+The shape is recursive anyway. A slice directory may hold child slice
+directories in the same format, so a slice that outgrows one level can be
+cut without inventing a second format. Nothing populates a second level
+today.
+
+## What the rule does not cover
+
+`may_depend_on` governs the source roots. The test roots are owned — every
+test file belongs to a slice, which is how "what governs this path?" stays
+answerable for a test — but the dependency rule does not reach them.
+
+A test constructs the collaborators of the thing it exercises. That is what
+a test is; making each of those constructions a published port would fill
+the registry with fixtures and say nothing about the architecture. The
+client's test tree reaches into other slices' `data/` in eight places today
+and the server's in three, and none of them is an architectural claim.

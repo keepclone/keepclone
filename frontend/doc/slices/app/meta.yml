@@ -1,0 +1,63 @@
+id: app
+title: The composition root — wiring, the sign-in gate, and the bootstrap before it
+
+owns:
+  - frontend/lib/*.dart
+  - frontend/lib/_gen/*.dart
+  - frontend/test/app_test.dart
+  - frontend/test/account_bootstrap_test.dart
+
+may_depend_on:
+  - slice: core
+    via:
+      - frontend/lib/core/**
+    why: >-
+      It builds the theme, the logger, the crypto suite and the transactor
+      before any module exists, because a module takes them as arguments.
+  - slice: database
+    via:
+      - frontend/lib/database/app_database.dart
+    why: >-
+      One database is opened here and handed to every module; nothing else
+      opens one outside a test.
+  - slice: auth
+    via:
+      - frontend/lib/auth/auth_module.dart
+      - frontend/lib/auth/data/**
+      - frontend/lib/auth/domain/**
+      - frontend/lib/auth/presentation/**
+    why: >-
+      The bootstrap restores a session and unlocks the keyring before the
+      module that would own them is built, and the gate chooses between the
+      login screen and the notes list (ADR-0009 — there is no router).
+  - slice: settings
+    via:
+      - frontend/lib/settings/settings_module.dart
+      - frontend/lib/settings/data/device_preferences.dart
+    why: >-
+      The module is constructed first, because the other three read the
+      account's pointers through it; and the theme mode is a device
+      preference the root reads before any screen exists.
+  - slice: notes
+    via:
+      - frontend/lib/notes/notes_module.dart
+      - frontend/lib/notes/presentation/**
+    why: >-
+      The signed-in half of the gate is the notes list, so the root builds
+      the module and pushes its screen.
+  - slice: sync
+    via:
+      - frontend/lib/sync/sync_module.dart
+      - frontend/lib/sync/domain/**
+      - frontend/lib/sync/data/**
+    why: >-
+      The module owns the per-session stack, and the bootstrap queues the
+      account's first records before it exists — the one place a repository
+      is reached from outside its own slice on purpose.
+
+approved_exceptions: []
+
+doc:
+  - frontend/doc/slices/app/app.md
+  - frontend/doc/architecture/layers.md
+  - frontend/doc/architecture/settings-and-bootstrap.md

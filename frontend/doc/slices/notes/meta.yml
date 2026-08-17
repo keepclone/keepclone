@@ -1,0 +1,65 @@
+id: notes
+title: Notes, documents, labels, the editor, the list and the trash
+
+owns:
+  - frontend/lib/notes/**
+  - frontend/lib/_gen/notes/**
+  - frontend/test/notes/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - frontend/lib/core/**
+    why: >-
+      The theme, the transactor its two services open transactions with, the
+      module interface, and the name ordering and relative-time helpers the
+      list renders through.
+  - slice: database
+    via:
+      - frontend/lib/database/app_database.dart
+    why: >-
+      Its six repositories reach their own tables through the generated
+      database, which is the only door to the schema.
+  - slice: auth
+    via:
+      - frontend/lib/auth/presentation/**
+    why: >-
+      There is no router (ADR-0009), so a screen is a widget another slice
+      pushes: the drawer opens the account screen, and the list composes
+      auth's recovery-kit banner.
+  - slice: settings
+    via:
+      - frontend/lib/settings/domain/**
+      - frontend/lib/settings/presentation/**
+    why: >-
+      The account's settings — the retention window the trash reads, the
+      view the list opens in — come through `SettingsService`, and the
+      drawer opens the settings screen.
+  - slice: sync
+    via:
+      - frontend/lib/sync/domain/**
+      - frontend/lib/sync/presentation/**
+      - frontend/lib/sync/sync_module.dart
+    why: >-
+      A note is a record (ADR-0023), so this slice carries record handlers
+      and speaks sync's vocabulary — kinds, payloads, holds, forks — and the
+      list shows sync's banners and status icon.
+
+approved_exceptions:
+  - import: frontend/lib/settings/data/device_preferences.dart
+    from: frontend/lib/notes/presentation/trash/trash_cubit.dart
+    why: >-
+      Whether the trash's retention banner has been dismissed is a device
+      preference, and it deliberately has no service over it: every write
+      through `SettingsService` marks the settings record dirty, and a device
+      preference must not
+      (`frontend/doc/architecture/settings-and-bootstrap.md`). Ending it
+      means publishing two methods from the settings slice or moving the
+      preference; F070 decides between repairing and baselining.
+
+doc:
+  - frontend/doc/slices/notes/notes.md
+  - frontend/doc/architecture/notes-list.md
+  - frontend/doc/architecture/editor.md
+  - frontend/doc/architecture/labels.md
+  - frontend/doc/architecture/trash.md

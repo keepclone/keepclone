@@ -96,6 +96,9 @@ test task: `backend/tool/smoke_test.py` over HTTP, and
 
 - **Vertical slices.** Reduce complexity by proper scoping and reduced
   cross-cutting dependencies (think DDD) and inside a slice by layering.
+  Which slices there are, what each owns and the port every dependency
+  goes through is data, not prose: `frontend/doc/slices/` and
+  `backend/doc/slices/`, checked by `bin/cairn arch check`.
 - **Separation of concerns.** UI logic out of business logic, business logic
   out of storage.
 - **Meaningful names, no abbreviations.** One concept keeps one name across

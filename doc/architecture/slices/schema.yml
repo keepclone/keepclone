@@ -1,0 +1,262 @@
+version: "1.0"
+
+description: >
+  The record format for the slice registries: frontend/doc/slices/ and
+  backend/doc/slices/. One schema covers both, because one tool reads both
+  and the two components are cut on the same idea — a slice owns paths, and
+  reaches another slice through a named port.
+
+  A slice is a directory holding `meta.yml` and a prose page. The fields
+  below are what a program can check; the page is what a reader needs. Both
+  live in the same directory so that the two cannot point at each other and
+  drift, which is what a `doc:` field beside a separate page would allow.
+
+  The registry is deliberately the only persisted level between the
+  component and the code. Anything finer drifts, because nothing enforces
+  it; the two enforceable things are the slice boundary and the compiler.
+  The shape is recursive all the same — a slice directory may hold child
+  slice directories in this same format — so a slice that outgrows one
+  level can be cut without a new format.
+
+  `bin/cairn arch check` reads this file rather than carrying a copy of it,
+  and the pre-commit hook runs that check after `adr check`.
+  doc/architecture/slices/README.md is the page beside it: what the two
+  registries are, and the C4 mapping the words here assume.
+
+###############################################################################
+# Layout
+###############################################################################
+
+registries:
+
+  description: >
+    One registry per component. Nothing per-registry declares itself, so a
+    third component is one block here and a directory of slices — no code
+    change, and no second schema.
+
+    `source_roots` and `test_roots` are both covered by `owns`: every path
+    git tracks under either has to fall into exactly one slice, or it is
+    reported as unowned. They differ in one thing, stated once here:
+    **`may_depend_on` governs the source roots and not the test roots.** A
+    test constructs the collaborators of the thing it exercises — that is
+    what a test is — and turning each of those constructions into a
+    published port would fill the registry with fixtures while saying
+    nothing about the architecture. Ownership still covers the test tree,
+    because "which slice is this file in?" is a question about every file.
+
+  frontend:
+    directory: frontend/doc/slices/
+    source_roots: [frontend/lib]
+    test_roots: [frontend/test]
+
+  backend:
+    directory: backend/doc/slices/
+    source_roots: [backend/src/main]
+    test_roots: [backend/src/test]
+
+slice_directory:
+
+  pattern: "<registry directory>/<id>/"
+  files:
+    meta: "meta.yml — the fields below"
+    page: "<id>.md — what it owns, why the boundary is there"
+
+  nesting: >
+    A slice directory may hold child slice directories in the same shape.
+    Two rules follow, and `arch check` enforces both: a child's `owns` lies
+    inside its parent's, and a child may not depend on a slice its parent
+    may not.
+
+    A child's claim *narrows* its parent's rather than colliding with it —
+    the deepest match owns a path — which is why nesting does not trip the
+    rule about two slices owning one path.
+
+    Nothing populates a second level today.
+
+###############################################################################
+# Fields
+###############################################################################
+
+slice:
+
+  required_fields:
+
+    id:
+      type: string
+      description: >
+        The slice's name, and its directory's. Unique within a registry and
+        not across them: the client and the server both have an `auth` and a
+        `sync`, and they are different slices of different components.
+
+    title:
+      type: string
+      description: >
+        What the slice is, as a sentence — read in a table beside seven
+        others, so it has to stand alone.
+
+    owns:
+      type: list<path_glob>
+      min_items: 1
+      description: >
+        Repo-relative globs for the files that belong to this slice. Every
+        tracked path under the registry's roots must match exactly one
+        slice's `owns`, so these together are a partition of the component.
+
+        Unlike a record's `binds`, a glob here may name a path that does not
+        exist yet — the generated tree, a test package the slice has not
+        needed. `owns` says where a slice's files go, not only where they
+        are, and a new file landing in a place no slice claims is the
+        finding worth having.
+
+    may_depend_on:
+      type: list<dependency>
+      description: >
+        Every other slice this one reaches, and what it reaches it through.
+        Written on the slice that does the reaching and never on the one
+        reached: an edge is recorded once, in one direction, exactly as
+        doc/adr/00-RULES.md requires of a record. The reverse is a query,
+        not data.
+
+        Empty is an answer — `auth` on the server depends on nothing — and
+        the field is still written, so a slice that reaches nowhere says so
+        rather than looking unfinished.
+
+        It governs the registry's source roots. See `registries` above for
+        why the test roots are exempt.
+
+    approved_exceptions:
+      type: list<exception>
+      description: >
+        An import the rule refuses and we allow anyway, each with the reason
+        it is tolerated. It is a drift number: it may shrink, and a new
+        entry is a decision somebody has to argue for rather than a line
+        somebody adds.
+
+        Empty is the normal state. The field is written all the same, so
+        that "none" is visible.
+
+    doc:
+      type: list<path>
+      description: >
+        Repo-relative paths to the pages describing this slice, its own page
+        first. Tracked files, checked: a registry pointing at a page that
+        moved is the failure this field is worth having at all.
+
+###############################################################################
+# A dependency
+###############################################################################
+
+dependency:
+
+  description: >
+    One entry of `may_depend_on`: which slice, through what, and why. The
+    port is the half that makes the rule bite — "notes may use sync" says
+    almost nothing, "notes may use sync through `sync/domain/**`" is
+    checkable in an import statement without an analyser.
+
+  fields:
+
+    slice:
+      type: string
+      required: true
+      description: >
+        The id of the slice reached, in the same registry.
+
+    via:
+      type: list<port>
+      required: true
+      min_items: 1
+      description: >
+        What the dependency goes through, each entry either a repo-relative
+        path glob (`frontend/lib/sync/domain/**`) or a fully qualified class
+        (`com.keepclone.backend.auth.DeviceDirectory`). A value containing a
+        `/` is read as the first, one containing a `.` and no `/` as the
+        second.
+
+        Both forms are visible in an import statement, which is the property
+        that matters: on the client a port is a surface — every slice
+        imports `sync/domain/**`, nobody outside imports `sync/data/**` — and
+        on the server it is one class.
+
+        An entry naming nothing that exists is a finding. A class is
+        resolved against the files the target slice owns under the package
+        its name spells, so a port that was renamed or moved is caught on
+        the commit that did it.
+
+    why:
+      type: string
+      required: true
+      description: >
+        What the reaching slice needs, in the terms the code uses. This is
+        the field that stops an edge being added because it was convenient:
+        a `why` that cannot be written is an edge that should not be.
+
+###############################################################################
+# An approved exception
+###############################################################################
+
+exception:
+
+  description: >
+    One entry of `approved_exceptions`, on the slice that writes the import.
+
+  fields:
+
+    import:
+      type: port
+      required: true
+      description: >
+        What is imported, written exactly as a `via` is — a path or a fully
+        qualified class. It has to name something that exists.
+
+    why:
+      type: string
+      required: true
+      description: >
+        Why it is tolerated, and what would end it. Mandatory: an exception
+        without a reason is indistinguishable from a rule nobody wrote, and
+        the record is invalid without one.
+
+    from:
+      type: path_glob
+      required: false
+      description: >
+        The file that writes the import, when it is one file rather than a
+        habit. It has to be a path this slice owns. Without it the exception
+        covers the whole slice, which is wider than it usually needs to be.
+
+###############################################################################
+# What is deliberately not here
+###############################################################################
+
+rejected:
+
+  patterns: >
+    A list of the shapes a slice uses — module, record handler, service,
+    repository. They repeat across nearly every slice, so the field would
+    have said the same thing eight times, and the ones that carry a rule
+    are already reachable through `bin/cairn adr for <path>` (ADR-0022,
+    ADR-0023, ADR-0025). What is left is what the code says by how it is
+    written. If this is ever missed, a stereotype on the class — in UML's
+    sense — is the cheaper answer than a list here.
+
+  kind: >
+    Feature, infrastructure, composition root. Its only consumer would have
+    been the dependency check, which cares about `may_depend_on` and not
+    about a label; and the composition roots are obvious from their edges.
+
+  reverse_edges: >
+    `depended_on_by` is never written. It is the same rule the decision
+    records keep and for the same reason: two places holding one fact make
+    one of them wrong the first time somebody edits only the other.
+
+  decisions: >
+    A list of the ADRs governing a slice. `binds:` on the record is the
+    single direction, and `bin/cairn adr for <path>` is the query. Adding a
+    decision must not oblige an edit to every slice it touches, which is
+    exactly what a list here would require.
+
+  imports: >
+    The registry states the rule, not the scan. Comparing it against the
+    imports that actually exist is `F070`, and doing it here would remove
+    that task's reason to exist along with its baseline-or-repair decision.

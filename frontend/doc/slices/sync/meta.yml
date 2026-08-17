@@ -1,0 +1,52 @@
+id: sync
+title: The record gateway, the engine, the outbox and everything the wire owes
+
+owns:
+  - frontend/lib/sync/**
+  - frontend/lib/_gen/sync/**
+  - frontend/test/sync/**
+  - frontend/test/integration/live_backend_sync_test.dart
+
+may_depend_on:
+  - slice: core
+    via:
+      - frontend/lib/core/**
+    why: >-
+      The api client and the version header, the crypto suite and HKDF a
+      payload is sealed with, the transactor, and the app version the
+      format rungs are read against.
+  - slice: database
+    via:
+      - frontend/lib/database/app_database.dart
+    why: >-
+      Its six bookkeeping tables — snapshots, heads, the queue, the
+      quarantine, the purges, the applied formats — are reached through the
+      generated database.
+  - slice: auth
+    via:
+      - frontend/lib/auth/domain/**
+    why: >-
+      The keyring is what a payload is sealed with and opened by, and it is
+      auth's to hold; sync takes it and never the store under it.
+
+approved_exceptions:
+  - import: frontend/lib/auth/data/session_store.dart
+    from: frontend/lib/sync/sync_module.dart
+    why: >-
+      `Session` is a value — the token this device holds — and it is
+      declared beside the store that persists it rather than in
+      `auth/domain/`. The module takes a `ValueListenable<Session?>` and
+      rebuilds its per-session stack from it; it never touches the store.
+      Moving the type into `auth/domain/` ends the exception, which is a
+      repair F070 decides on.
+
+doc:
+  - frontend/doc/slices/sync/sync.md
+  - frontend/doc/architecture/sync-engine.md
+  - frontend/doc/architecture/record-gateway.md
+  - frontend/doc/architecture/outbox.md
+  - frontend/doc/architecture/outbox-gate.md
+  - frontend/doc/architecture/sync-scheduler.md
+  - frontend/doc/architecture/sync-status.md
+  - frontend/doc/architecture/rejoining-an-account.md
+  - doc/architecture.md

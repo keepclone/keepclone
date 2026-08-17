@@ -1,0 +1,15 @@
+id: auth
+title: Credentials in both forms, and the act of proving one
+
+owns:
+  - backend/src/main/kotlin/com/keepclone/backend/auth/**
+  - backend/src/test/kotlin/com/keepclone/backend/auth/**
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - backend/doc/slices/auth/auth.md
+  - backend/doc/architecture/authentication.md
+  - doc/security.md

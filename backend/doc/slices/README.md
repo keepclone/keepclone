@@ -1,0 +1,76 @@
+# How the server is cut
+
+Eight slices, each a directory here holding a `meta.yml` a program reads
+and a page a person reads. The format is
+[`doc/architecture/slices/schema.yml`](../../../doc/architecture/slices/schema.yml)
+at the repository root; `bin/cairn arch check` says whether this registry is
+still true, and the pre-commit hook runs it.
+
+What the server *is* — its three jobs, and everything it deliberately does
+not do — is [`../architecture/slices.md`](../architecture/slices.md). This
+page is the cut.
+
+| Slice | Owns | What it is |
+|---|---|---|
+| [`app`](app/app.md) | `BackendApplication.kt`, `application*.yml` | the entry point, and the configuration it boots with |
+| [`config`](config/config.md) | `config/` | the security chain and the error mapping; composition, no wire contract |
+| [`server`](server/server.md) | `server/` | `GET /server/info`, and the API version floor it enforces |
+| [`account`](account/account.md) | `account/` | the account and its opaque documents; registration |
+| [`auth`](auth/auth.md) | `auth/` | credentials in both forms, and the act of proving one |
+| [`sync`](sync/sync.md) | `sync/` | push, pull, purge, the snapshot log and its device cursors |
+| [`schema`](schema/schema.md) | `db/migration/` | the Flyway sequence, which owns the database schema |
+| [`test-support`](test-support/test-support.md) | `test/…/support/` | the Postgres container, and the client the API tests drive |
+
+Cut on one axis — the capability — and each slice holds the tables that
+answer for it
+([ADR-0025](../../../doc/adr/0025-backend-slices-own-their-tables.md)).
+
+## The edges
+
+```text
+config  ──▶ account, auth, server        composition root
+server  ──▶ account
+account ──▶ auth
+sync    ──▶ auth
+auth    ──▶ nothing
+```
+
+| Edge | Port |
+|---|---|
+| `config → account` | `KeyMaterialMissingException`, `RegistrationClosedException` |
+| `config → auth` | `DeviceTokenAuthFilter`, `InvalidApiKeyException` |
+| `config → server` | `ApiVersionFilter`, `ApiVersionTooOldException`, `dto.ApiVersionErrorResponse` |
+| `server → account` | `RegistrationPolicy` |
+| `account → auth` | `AccountKeyService`, `AuthenticatedDevice` |
+| `sync → auth` | `DeviceDirectory`, `AuthenticatedDevice` |
+
+`auth/` imports no other slice, and nothing points into `sync/`. Each `via`
+above is one class, because that is what a port is on this side: a narrow
+published call, not a package
+([ADR-0025](../../../doc/adr/0025-backend-slices-own-their-tables.md)).
+
+**This is more edges than the port table it replaced.** That table listed
+four and did not have `config`'s seven, because a table maintained by hand
+lists the edges somebody remembered. These were measured, and the check
+keeps them honest.
+
+## What this registry cannot see
+
+Two crossings are real and are in no field here, because neither is an
+import:
+
+- **`sync` writes `accounts.last_seq`** in plain SQL, under the account's
+  advisory lock, to allocate a sequence inside push's transaction. It is
+  documented on both sides and the reasoning is in
+  [`sync/sync.md`](sync/sync.md).
+- **The test root is owned but not governed.** `may_depend_on` covers
+  `backend/src/main`; a test constructs what it exercises, and three of them
+  reach another slice's internals to arrange a row —
+  `sync`'s tests take `auth.DeviceRepository` and `auth.InactiveDeviceSignOut`,
+  `auth`'s take `account.RegistrationService`. The reasoning for the
+  exemption is in the schema.
+
+Inside a slice it is small and layered on purpose: controller → service →
+repository. A repository is named after the rows it holds and a table after
+the slice that owns them, so the two meet in the middle —
+`SnapshotsRepository` is the only way to `sync_snapshots`.

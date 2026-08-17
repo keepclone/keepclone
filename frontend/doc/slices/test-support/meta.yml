@@ -1,0 +1,15 @@
+id: test-support
+title: The widget-test harness, the fake services, and the suite's two configs
+
+owns:
+  - frontend/test/support/**
+  - frontend/test/flutter_test_config.dart
+  - frontend/test/integration/flutter_test_config.dart
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - frontend/doc/slices/test-support/test-support.md
+  - frontend/doc/architecture/testing.md
