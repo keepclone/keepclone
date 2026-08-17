@@ -1,11 +1,72 @@
-# ADR-0023: Features reach the wire through one record gateway
+---
+id: ADR-0023
+kind: decision
+title: Features reach the wire through one record gateway
+area: system
+status: accepted
+built: full
+decided: 2026-08-05
+revised: [2026-08-10]
+rationale:
+  - id: r1
+    kind: empirical
+    claim: >-
+      `SyncRepository` imported four feature repositories and carried
+      `_applyLabels`, `_applySettings` and `_applyDevices`;
+      `SnapshotQueue` read five feature tables to build payloads; and
+      `sync/domain/labels_snapshot.dart` imported
+      `notes/domain/label_entry.dart`. That is the module arrow backwards
+      in both directions.
+  - id: r2
+    kind: logical
+    claim: >-
+      Outbound is a trigger, not a payload. Handing the payload in at the
+      call site would serialise the whole label set on every rename and
+      leave the dirty row with nothing to recover from.
+  - id: r3
+    kind: logical
+    claim: >-
+      One binding per kind, because applying a record is one transaction
+      and two owners would mean two writes to coordinate.
+  - id: r4
+    kind: logical
+    claim: >-
+      A freeze applies to one record in both directions, so one owner for
+      both is the only coherent answer; splitting them would have meant
+      two registries with the same keys.
+  - id: r5
+    kind: logical
+    claim: >-
+      Per-kind properties belong on the handler rather than on
+      `RecordKind`: the enum is the wire's own vocabulary and its values
+      are serialised, while what a domain wants before the shell renders
+      is that domain's property. The handler is the same chokepoint one
+      step later, in the layer that has the answer.
+alternatives:
+  - name: A switch on the kind inside the sync layer
+    rejected_because: >-
+      It is what existed: the sync layer importing four feature
+      repositories, and every new kind adding a branch nobody owns.
+  - name: Two registries, one per direction
+    rejected_because: >-
+      The same keys twice, for a freeze that applies to one record in
+      both directions.
+  - name: Hanging the per-kind attributes off RecordKind
+    rejected_because: >-
+      The enum is the wire's vocabulary and its values are serialised;
+      the handler is the same chokepoint one step later and in the right
+      layer.
+refines: [ADR-0016, ADR-0018, ADR-0022]
+binds:
+  - frontend/lib/sync/domain/record_gateway.dart
+  - frontend/lib/sync/domain/record_handler.dart
+  - frontend/lib/*/domain/*_record_handler.dart
+  - frontend/doc/architecture/record-gateway.md
+detail:
+  - frontend/doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-05; widened to both directions 2026-08-10
-- **Refines:** [ADR-0016](0016-snapshot-cadence-and-retention.md),
-  [ADR-0018](0018-records-on-the-wire.md),
-  [ADR-0022](0022-features-are-modules.md)
-- **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
+# ADR-0023: Features reach the wire through one record gateway
 
 `RecordGateway` sits between every feature and the sync machinery. Each
 feature registers one `RecordHandler` for the kind it owns. That handler is

@@ -141,25 +141,16 @@ test task: `backend/tool/smoke_test.py` over HTTP, and
 ## Decisions (ADRs)
 
 Settled decisions live in `doc/adr/`, one numbered file each, indexed in
-`doc/adr/README.md`. Read the index before starting work — every change
-has to leave the recorded decisions intact, whatever part of the system
-it touches.
+`doc/adr/README.md`; the frames they fall out of are in `doc/principles/`.
+Read the index before starting work — every change has to leave the
+recorded decisions intact, whatever part of the system it touches.
 
-- **Never change an ADR in isolation.** Decisions rest on each other: one
-  ADR's reasoning routinely assumes what another one settled, whatever
-  their numbers are. Before editing, re-read the index, name every ADR
-  whose reasoning the change affects, and update those in the same pass.
-- **Talk it through before writing it down.** An ADR records a decision
-  that was argued, not one that was assumed. Bring the trade-offs and a
-  recommendation, and settle them before editing files.
-- **Superseding is bi-directional.** The old ADR gets `Superseded by
-  ADR-NNNN` and keeps its reasoning — the record of why something was
-  abandoned is the point. The new one names what it supersedes, so either
-  file leads to the other.
-- **Update the architecture docs in the same pass.** ADRs record what was
-  decided; `doc/architecture.md` and the component docs describe what was
-  built. When a decision changes, the description of the thing it decided
-  changes with it.
+- **`doc/adr/00-RULES.md` governs both directories** — how a record is
+  edited and what that obliges elsewhere, the four edges, the rule that a
+  reverse edge is never written, and what an agent may change on its own.
+  Read it before writing a decision down, not before reading one.
+- **`doc/adr/schema.yml` is the record format**, and `doc/areas.yml` the
+  `area` vocabulary both directories and the design notes share.
 
 ## Roadmap
 

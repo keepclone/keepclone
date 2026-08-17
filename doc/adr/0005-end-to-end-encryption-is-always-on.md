@@ -1,9 +1,67 @@
-# ADR-0005: End-to-end encryption is always on
+---
+id: ADR-0005
+kind: decision
+title: End-to-end encryption is always on
+area: encryption
+status: accepted
+built: full
+decided: 2026-07-31
+revised: [2026-08-02]
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      `enc` lives in the envelope in the clear, so a per-note choice
+      tells the server which notes are the sensitive ones — one landmark
+      per note. The metadata leaks the rest regardless: labels live in
+      one shared record and rank strings order everything.
+  - id: r2
+    kind: logical
+    claim: >-
+      An account-level switch is not a boolean. Flipping it re-encrypts
+      every record, must survive an app kill while siblings observe a
+      half-converted account, and leaves two payload paths, two test
+      suites and two failure modes permanently.
+  - id: r3
+    kind: logical
+    claim: >-
+      The want behind an opt-out — readable data on a machine you own —
+      is served by a decrypting replica that pulls, decrypts and projects
+      into its own schema. The design already supports it, because such a
+      replica is just another device.
+  - id: r4
+    kind: preference
+    claim: >-
+      Onboarding must not grow. Account creation generates the key
+      material and prompts for nothing, so "open the app and start
+      writing" survives; what replaces a gate is a standing prompt to
+      save the recovery kit — a data-loss risk surfaced as one.
+    owner: user
+alternatives:
+  - name: A per-note encryption choice
+    rejected_because: >-
+      `enc` is in the clear, so the setting itself marks the sensitive
+      notes — one landmark per note, the failure ADR-0018 worked to
+      remove. What people usually mean by it is per-note locking, which
+      is client-side and orthogonal.
+  - name: An account-level opt-out
+    rejected_because: >-
+      A switch that re-encrypts or decrypts an entire account has to
+      survive an app kill while other devices sync, and it costs two
+      payload paths and two failure modes forever for a preference almost
+      nobody exercises twice.
+binds:
+  - frontend/lib/core/crypto/**
+  - frontend/lib/sync/domain/sync_codec.dart
+  - doc/encryption.md
+  - doc/security.md
+derives_from: [ADR-0001]
+detail:
+  - doc/encryption.md
+  - doc/security.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-07-31 (rewritten 2026-08-02)
-- **Detail:** [`doc/encryption.md`](../encryption.md),
-  [`doc/security.md`](../security.md)
+# ADR-0005: End-to-end encryption is always on
 
 Every account is end-to-end encrypted. There is no switch, no per-note choice,
 and no plaintext mode.
@@ -61,7 +119,8 @@ Designed, not built.
 ## The envelope stays
 
 Everything already leaves the device as `{"v":1,"enc":…,"data":…}`, written by
-`SyncCodec`, and the server stores it without opening it. Turning encryption on
+`SyncCodec`, and the server stores it without opening it
+([ADR-0001](0001-server-never-reads-note-content.md)). Turning encryption on
 is a client-only change: a codec that names its suite in `enc` and puts
 ciphertext in `data`. The version marker keeps its original purpose — letting a
 client distinguish "encrypted with something I do not understand" from

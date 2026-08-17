@@ -1,10 +1,77 @@
-# ADR-0012: The change log records only what the server must know
+---
+id: ADR-0012
+kind: decision
+title: The change log records only what the server must know
+area: system
+status: accepted
+built: full
+decided: 2026-08-01
+revised: [2026-08-09]
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      The server may record what it observed, never what a client
+      asserted — and then only when something actually depends on it.
+      That is what leaves the row at six columns with no device id, no
+      timestamps and no change type.
+  - id: r2
+    kind: logical
+    claim: >-
+      `seq` comes from a per-account counter allocated inside the push
+      lock. A Postgres sequence burns numbers on a failed push and
+      `max(seq) + 1` reissues numbers the moment a note is purged;
+      contiguity is what makes the client's echo-suppression check exact.
+  - id: r3
+    kind: logical
+    claim: >-
+      A server-wide sequence would let any client infer total server
+      activity from the gaps between its own pushes — a user-count and
+      activity side channel on a hosted deployment.
+  - id: r4
+    kind: empirical
+    claim: >-
+      The 1 MiB ceiling is derived from sizes already settled rather than
+      picked: a note at Keep's limit is ~43 KB of document JSON and
+      reaches the server at roughly 60 KB after the envelope's base64url
+      expansion, and attachments are deliberately not inlined.
+    evidence: ../encryption.md
+  - id: r5
+    kind: logical
+    claim: >-
+      A timestamp on every write is a precise activity timeline — working
+      hours, sleep schedule, timezone, holidays — and was the most
+      sensitive non-content field in the schema. Order comes from `seq`,
+      so nothing needs one.
+alternatives:
+  - name: A server-wide sequence
+    rejected_because: >-
+      It lets any client infer total server activity from the gaps
+      between its own pushes.
+  - name: A Postgres sequence for seq
+    rejected_because: >-
+      It does not roll back, so a failed push burns numbers and a
+      rolled-back push elsewhere becomes indistinguishable from a
+      concurrent write.
+  - name: max(seq) + 1
+    rejected_because: >-
+      It walks backwards the moment a note is purged and reissues numbers
+      already handed out.
+  - name: Keeping a device id on the log row
+    rejected_because: >-
+      Nothing needs it. A client that drains pull before pushing never
+      pulls its own writes back, and `client_change_id` is unique per
+      account without qualifying by device.
+binds:
+  - backend/src/main/kotlin/com/keepclone/backend/sync/**
+  - backend/src/main/resources/db/migration/V1__init.sql
+  - doc/architecture/wire-contract.md
+derives_from: [ADR-0001]
+detail:
+  - doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-01 (revised 2026-08-09)
-- **Refined by:** [ADR-0028](0028-outbox-gate.md) (push is atomic per
-  record)
-- **Detail:** [`doc/architecture.md`](../architecture.md)
+# ADR-0012: The change log records only what the server must know
 
 The change-log `sync_snapshots` is owned by `sync` domain
 ([ADR-0025](0025-backend-slices-own-their-tables.md)) and a row is:
@@ -93,8 +160,8 @@ So 1 MiB refuses nothing a client would ever legitimately send, and refuses
 the log being used as a general JSON store.
 
 **It is a size check, not a format check.** The server still never looks
-inside, and this must not become the place someone adds a "well, while we're
-measuring it" parse.
+inside ([ADR-0001](0001-server-never-reads-note-content.md)), and this must
+not become the place someone adds a "well, while we're measuring it" parse.
 
 **It bounds a record, not an account.** A push may carry any number of
 snapshots, and an account may hold any number of records, so total storage

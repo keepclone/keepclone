@@ -1,8 +1,70 @@
-# ADR-0003: Auth is opaque per-device tokens, not JWT
+---
+id: ADR-0003
+kind: decision
+title: Auth is opaque per-device tokens, not JWT
+area: auth
+status: accepted
+built: full
+decided: 2026-07-30
+revised: [2026-08-12]
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      The product requirement is "never sign in again", which a
+      never-expiring token expresses honestly and a JWT only reaches by
+      adding a refresh flow. Revocation becomes deleting a row instead of
+      a blocklist that gives back the statelessness JWT was chosen for.
+  - id: r2
+    kind: empirical
+    claim: >-
+      The whole cost is one indexed lookup per request, which is nothing
+      at this scale, and the model is Immich's — a shipped self-hosted
+      product with the same requirement.
+  - id: r3
+    kind: logical
+    claim: >-
+      Hashing is SHA-256 rather than BCrypt because the input is
+      full-entropy random output. A slow KDF would tax every request
+      without making a 2^256 search meaningfully harder.
+  - id: r4
+    kind: preference
+    claim: >-
+      No second identity-provider container. "docker compose up, open the
+      app, register" is the self-hosting experience worth protecting, and
+      OIDC can be added later behind the same filter.
+    owner: user
+  - id: r5
+    kind: preference
+    claim: >-
+      The inactivity threshold is 90 days. A quarter is long enough that
+      no ordinary absence signs a real device out, and short enough that
+      an abandoned device cannot hold an account's deletions open
+      indefinitely.
+    owner: user
+alternatives:
+  - name: JWT with a refresh flow
+    rejected_because: >-
+      It reaches "never sign in again" only by adding refresh, and
+      revocation then needs a blocklist that gives back the statelessness
+      JWT was chosen for.
+  - name: A second identity-provider container
+    rejected_because: >-
+      It costs the self-hosting experience for an option that can be
+      added later behind the same security filter.
+  - name: BCrypt for the token hash
+    rejected_because: >-
+      The input is full-entropy random, so a slow KDF taxes every request
+      without making the search space smaller.
+binds:
+  - backend/src/main/kotlin/com/keepclone/backend/auth/**
+  - frontend/lib/auth/**
+  - backend/doc/architecture/authentication.md
+detail:
+  - backend/doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-07-30 (revised 2026-08-12)
-- **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
+# ADR-0003: Auth is opaque per-device tokens, not JWT
 
 Login issues 256 random bits; the server stores their SHA-256 on the device
 row. No expiry, no refresh flow. The client keeps the token in the OS

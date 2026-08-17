@@ -1,8 +1,65 @@
-# ADR-0013: Deletion converges through trashed state; purge is a separate act
+---
+id: ADR-0013
+kind: decision
+title: Deletion converges through trashed state; purge is a separate act
+area: system
+status: accepted
+built: full
+decided: 2026-08-01
+revised: [2026-08-13]
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      Convergence must not depend on the purge. A purge leaves nothing to
+      pull, so a sibling that already synced the note would never learn
+      it was gone; trashing syncs as an ordinary snapshot, so every
+      device concludes the same thing on its own and the purge is pure
+      garbage collection.
+  - id: r2
+    kind: logical
+    claim: >-
+      The retention clock runs from `trashed_at` rather than
+      `updated_at`, because every device must reach the same due date out
+      of the same snapshot without comparing clocks. Any later write to a
+      trashed note would otherwise grant it another window.
+  - id: r3
+    kind: logical
+    claim: >-
+      A blanked final row expresses the deletion with one less table and
+      no union in pull, and the leak is identical either way: a
+      client-generated v4 UUID existed and is now gone.
+  - id: r4
+    kind: preference
+    claim: >-
+      Neither silently discarding a returning device's edits nor silently
+      undoing a delete is acceptable, so an edit for a purged note is
+      re-created as a note of its own and the user is told.
+    owner: user
+alternatives:
+  - name: A separate deletion table
+    rejected_because: >-
+      A note is its rows, so a blanked final row says the same thing with
+      one less table and no union in pull, and it flows through the
+      existing cursor for free.
+  - name: A tombstone that is never collected
+    rejected_because: >-
+      It would prevent resurrection outright, at the cost of a permanent
+      trail of every deletion the account ever made.
+  - name: updated_at as the retention clock
+    rejected_because: >-
+      It answers a different question. Any later write to a trashed note
+      grants it another window, and a snapshot whose last edit predates
+      its trashing comes due before anyone could see it.
+binds:
+  - frontend/lib/notes/**
+  - backend/src/main/kotlin/com/keepclone/backend/sync/**
+  - doc/architecture/deletion.md
+detail:
+  - doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-01 (revised 2026-08-13)
-- **Detail:** [`doc/architecture.md`](../architecture.md)
+# ADR-0013: Deletion converges through trashed state; purge is a separate act
 
 Deleting a note has two stages that are easy to confuse:
 

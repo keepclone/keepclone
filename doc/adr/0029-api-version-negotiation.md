@@ -1,11 +1,62 @@
-# ADR-0029: The API version rides every request; /server/info names the floor
+---
+id: ADR-0029
+kind: decision
+title: The API version rides every request; /server/info names the floor
+area: system
+status: accepted
+built: full
+decided: 2026-08-09
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      Two compatibility contracts share the word "version" and must not
+      share a mechanism. The payload format is between clients and
+      invisible to the server; the API contract is between client and
+      server, and the server can and should enforce it.
+  - id: r2
+    kind: logical
+    claim: >-
+      The header carries the project's own prefix rather than `X-`,
+      because this is application-level information that will never be
+      standardised. The risk worth insuring against is a future
+      registered header taking a generic name out from under us.
+  - id: r3
+    kind: logical
+    claim: >-
+      Below the floor is a stop, not a sync failure to classify. It
+      blames no queued row, local editing continues offline-first as
+      ever, and the queue drains after the upgrade.
+  - id: r4
+    kind: logical
+    claim: >-
+      The floor is the operator's lever, which is how a catastrophically
+      broken client build is retired without touching devices.
+alternatives:
+  - name: One version number for the API and the payload format
+    rejected_because: >-
+      The server must enforce one of them and must not see the other.
+      They move independently and answer different questions.
+  - name: A generic header name such as Client-Api-Version
+    rejected_because: >-
+      A future registered header could take it out from under us; a
+      vendor prefix costs nothing and makes the collision impossible.
+  - name: Negotiation with ranges or feature flags
+    rejected_because: >-
+      A bigger contract than an integer, with no concrete need for it
+      yet. Record it here when one arrives.
+refines: [ADR-0026]
+depends_on: [ADR-0018]
+binds:
+  - frontend/lib/core/network/api_version.dart
+  - backend/src/main/kotlin/com/keepclone/backend/server/**
+  - backend/src/main/kotlin/com/keepclone/backend/config/**
+  - doc/architecture/versioning.md
+detail:
+  - doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-09
-- **Relates to:** [ADR-0018](0018-records-on-the-wire.md) (which reserved
-  "a versioned wire change" without a mechanism),
-  [ADR-0026](0026-payload-format-versioning.md) (the other axis)
-- **Detail:** [`doc/architecture.md`](../architecture.md)
+# ADR-0029: The API version rides every request; /server/info names the floor
 
 Two compatibility contracts share the word "version" and must not share a
 mechanism. The **payload format** is a contract between clients, invisible
@@ -64,6 +115,16 @@ Additive by design: new fields on `/server/info` and a new header cost
 nothing to extend. Replacing the integer with negotiation (ranges, feature
 flags) is a bigger contract; do not reach for it before a concrete need,
 and record it here when it comes.
+
+## Relations
+
+Depends on [ADR-0018](0018-records-on-the-wire.md), which reserved "a
+versioned wire change" without naming a mechanism; this is that mechanism
+for the client–server half of it.
+
+It refines [ADR-0026](0026-payload-format-versioning.md) by naming the other
+axis. The two share the word "version" and are read together or not at all
+— which is the point of keeping their mechanisms apart.
 
 ## Revisions
 

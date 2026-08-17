@@ -1,9 +1,58 @@
-# ADR-0025: A backend slice owns its tables and is reached by a named call
+---
+id: ADR-0025
+kind: decision
+title: A backend slice owns its tables and is reached by a named call
+area: backend
+status: accepted
+built: full
+decided: 2026-08-07
+rationale:
+  - id: r1
+    kind: empirical
+    claim: >-
+      The packages were cut on two axes at once. `account/` and `device/`
+      were named after tables while `auth/` was named after a capability
+      and owned no table, so it reached into theirs and the reach went
+      both ways — a package cycle, not an accident anyone could tidy away
+      locally.
+  - id: r2
+    kind: logical
+    claim: >-
+      One axis, the capability: a slice is named for what it does and
+      holds the tables that answer for it. A pull cursor living in auth's
+      table read as a design mistake when it was really a storage one.
+  - id: r3
+    kind: logical
+    claim: >-
+      An orphan cursor and a missing cursor are convergent state, not an
+      integrity failure — one pins tombstones a pass longer, the other
+      drops one a pass early — so they are reconciled by a sweep rather
+      than enforced.
+alternatives:
+  - name: A foreign key with on delete cascade
+    rejected_because: >-
+      It puts one slice's behaviour in another slice's migration, where
+      it is invisible to every stack trace and to every test that does
+      not hit Postgres.
+  - name: orphanRemoval on the ORM
+    rejected_because: >-
+      It would require `Device` to hold an association to sync's entity,
+      inverting the very dependency this decision exists to fix.
+  - name: A cross-domain event such as DeviceRevoked
+    rejected_because: >-
+      It makes sync's correctness depend on auth remembering to announce
+      things, and gives auth a reason to know sync exists. A sweep that
+      self-heals beats a notification that only fires where someone
+      published it.
+refines: [ADR-0022]
+binds:
+  - backend/src/main/kotlin/com/keepclone/backend/**
+  - backend/doc/architecture/slices.md
+detail:
+  - backend/doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-07
-- **Refines:** [ADR-0022](0022-features-are-modules.md)
-- **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
+# ADR-0025: A backend slice owns its tables and is reached by a named call
 
 Every top-level package under `com.keepclone.backend` is a vertical slice:
 it owns some tables, serves some routes, and is reached from another slice

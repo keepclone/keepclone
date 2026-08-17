@@ -9,26 +9,34 @@ entry says what it would take to change.
 The security posture these decisions add up to is described in
 [`doc/security.md`](../security.md).
 
-The rules for editing these files are in the root
-[`CLAUDE.md`](../../CLAUDE.md) under "Decisions (ADRs)". The short version:
+The rules for editing these files are in [`00-RULES.md`](00-RULES.md) —
 never change one in isolation, argue it before writing it down, keep
-supersede links pointing both ways, and update
-[`doc/architecture.md`](../architecture.md) in the same pass.
+supersede links pointing both ways in prose, and update
+[`doc/architecture.md`](../architecture.md) in the same pass. The record
+format is [`schema.yml`](schema.yml), and the `area` vocabulary both
+directories share is [`doc/areas.yml`](../areas.yml).
 
 ## The decisions
 
-Area says which part of the system a decision binds: *System* for what
+Every record carries its own `area` and `status`, so this table is a view
+over the frontmatter rather than a second source of it. It is **hand-kept
+until `F066` generates it**: `cairn adr` will read the records, and until
+it exists a new decision is added here by hand.
+
+Area says which part of the project a decision binds — *System* for what
 crosses the wire and how both sides agree on it, *Auth* for identity and
 access, *Encryption* for the key hierarchy, *Client* and *Backend* for what
-is local to one side, *Build* for the toolchain.
+is local to one side, *Build* for the toolchain. The definitions, and each
+value's open-source projection, are in [`doc/areas.yml`](../areas.yml).
 
-Status says two things: whether the decision stands, and whether the code
-does it yet. *Built* means the shipped code realises the decision —
-including a decision to leave something out, where not having the thing is
-the point. *Not built* means it is settled and nothing implements it yet. A
-trailing clause names the part that is missing or was deliberately deferred.
-Revision history is not a status: it lives on each ADR's **Decided** line
-and in git.
+The Status column renders two fields that are no longer one. `status` says
+whether the decision stands — *Accepted* or *Superseded*. `built` says
+whether the code does it yet: *built* includes a decision to leave
+something out, where not having the thing is the point, and *not built*
+means it is settled and nothing implements it yet. A trailing clause is
+that record's `built_note`, naming the part that is missing or was
+deliberately deferred. Revision history is not a status: it lives in each
+record's `## Revisions` section and in git.
 
 | # | Decision | Area | Status |
 |---|---|---|---|

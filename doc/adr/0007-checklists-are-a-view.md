@@ -1,7 +1,35 @@
-# ADR-0007: Checklists are a view over one content model, not a second note kind
+---
+id: ADR-0007
+kind: decision
+title: Checklists are a view over one content model, not a second note kind
+area: client
+status: accepted
+built: none
+decided: 2026-07-31
+rationale:
+  - id: r1
+    kind: empirical
+    claim: >-
+      In Keep, "show checkboxes" is a toggle over the same note: every
+      line gains a checkbox, and inline formatting survives toggling it
+      either way.
+  - id: r2
+    kind: logical
+    claim: >-
+      The intuitive design is two note types and it is wrong. It would
+      split the data model over what is a presentation concern, and break
+      formatting across the toggle.
+alternatives:
+  - name: Two note kinds, a note and a checklist
+    rejected_because: >-
+      It splits the data model over a presentation concern, and inline
+      formatting would not survive the toggle in either direction.
+binds:
+  - frontend/lib/notes/domain/note_content.dart
+  - frontend/lib/notes/presentation/note_editor/**
+---
 
-- **Status:** Accepted, not built
-- **Decided:** 2026-07-31
+# ADR-0007: Checklists are a view over one content model, not a second note kind
 
 In Keep, "show checkboxes" is a toggle over the same note: every line gains
 a checkbox, and inline formatting (bold, italic, per-character) survives

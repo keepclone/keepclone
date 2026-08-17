@@ -1,15 +1,77 @@
-# ADR-0027: Concurrent edits fork and are kept — never silently lost
+---
+id: ADR-0027
+kind: decision
+title: Concurrent edits fork and are kept — never silently lost
+area: system
+status: accepted
+built: full
+decided: 2026-08-09
+rationale:
+  - id: r1
+    kind: empirical
+    claim: >-
+      Pull-before-push does not protect the outbox. A queued snapshot is
+      frozen at flush time, so a device that edits offline, reconnects,
+      pulls and then pushes makes its stale row the newest version
+      everywhere else — and skips its own write, so the pushing device
+      disagrees with its own push.
+  - id: r2
+    kind: logical
+    claim: >-
+      The parent is a change id rather than a `seq`, because a device
+      editing offline chains snapshots whose predecessors have no seq
+      yet. Change ids are client-minted before push, already unique, and
+      already a plaintext column the server dedupes on.
+  - id: r3
+    kind: logical
+    claim: >-
+      The conflict is resolved before the row exits the device, so a
+      forked row is never pushed as the record's newest version. The
+      symmetric check on pull is defence in depth against a client
+      without the gate.
+  - id: r4
+    kind: logical
+    claim: >-
+      History is referenced, never copied. Pre-fork versions belong to
+      both notes equally, duplicating them fabricates two independent
+      pasts, and the client retains no version log to copy from at the
+      moment a fork is detected.
+  - id: r5
+    kind: preference
+    claim: >-
+      Losing one side of a concurrent edit silently is not acceptable
+      whatever the recovery story. The text is the user's own, and a
+      labelled copy in the notes list is the smaller cost.
+    owner: user
+alternatives:
+  - name: A fork-tolerant wire such as CouchDB rev-trees or git
+    rejected_because: >-
+      Parents live inside the ciphertext, so a blind server could no
+      longer answer "current version of record X" — fetch and prioritized
+      bootstrap would degrade to paging history and reconstructing, head
+      selection would become a byte-precise cross-client contract, and
+      every future client would pay DAG logic forever.
+  - name: Pushing the loser into the record's own history
+    rejected_because: >-
+      Durable without a copy, but invisible until a history browser
+      exists, applied twice on every sibling, and it buries fresh
+      divergence where nobody looks.
+  - name: Holding the forked row until the user picks
+    rejected_because: >-
+      Not durable, device-local until resolved, a mandatory decision
+      debt, and it piles up under chained forks.
+refines: [ADR-0002, ADR-0018, ADR-0021]
+depends_on: [ADR-0016, ADR-0013, ADR-0023]
+binds:
+  - frontend/lib/sync/domain/fork_outcome.dart
+  - frontend/lib/sync/data/record_heads_table.dart
+  - frontend/lib/notes/domain/fork_origin.dart
+  - doc/architecture/sync-loop.md
+detail:
+  - doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-09
-- **Refines:** [ADR-0002](0002-notes-sync-as-whole-snapshots.md) (retires
-  its accepted silent loss), [ADR-0018](0018-records-on-the-wire.md)
-  (bounds its claim that the merge resolves staleness),
-  [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)
-- **Depends on:** [ADR-0016](0016-snapshot-cadence-and-retention.md),
-  [ADR-0013](0013-deletion-via-tombstone-and-purge.md) (trash as undo),
-  [ADR-0023](0023-records-route-to-their-domain.md) (per-kind owners)
-- **Detail:** [`doc/architecture.md`](../architecture.md)
+# ADR-0027: Concurrent edits fork and are kept — never silently lost
 
 [ADR-0002](0002-notes-sync-as-whole-snapshots.md) accepted that concurrent
 edits to one note lose one side under last-write-wins, recoverably, since
@@ -159,6 +221,18 @@ Loosening it (toward fork-tolerance) is a format-generation change and a
 new ADR; tightening it further has nothing left to tighten. The parent
 field itself should outlive any such change — removing it would blind
 every future conflict mechanism at once.
+
+## Relations
+
+Refines [ADR-0002](0002-notes-sync-as-whole-snapshots.md) by retiring the
+silent loss it accepted, and [ADR-0018](0018-records-on-the-wire.md) by
+bounding its claim that the merge resolves staleness to the kinds whose
+apply is a merge.
+
+It depends on [ADR-0013](0013-deletion-via-tombstone-and-purge.md) for the
+trash as the undo that makes cleanup reversible, and on
+[ADR-0023](0023-records-route-to-their-domain.md) for the per-kind owners
+§3 hands resolution to.
 
 ## Revisions
 

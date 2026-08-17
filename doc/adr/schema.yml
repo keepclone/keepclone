@@ -1,0 +1,326 @@
+version: "1.0"
+
+description: >
+  The record schema for decisions (doc/adr/) and principles
+  (doc/principles/). One schema covers both kinds, because one tool
+  queries both and `derives_from:` spans them; `kind:` is what separates
+  them, and the separate directories are what keep each index answering
+  its own question.
+
+  A record is a single markdown file with YAML frontmatter: the fields
+  below at the top, the reasoning in prose underneath. The prose is the
+  point. The fields exist so that a program can narrow 35 records to the
+  four that bind a path — not so that the reasoning can be read out of
+  them.
+
+  The rules that govern editing these records are in
+  doc/adr/00-RULES.md. The queries that read this schema are task F066;
+  nothing validates it today.
+
+###############################################################################
+# Layout
+###############################################################################
+
+repository:
+
+  decisions:
+    directory: doc/adr/
+    filename_pattern: "<NNNN>-<slug>.md"
+    index: doc/adr/README.md
+
+  principles:
+    directory: doc/principles/
+    filename_pattern: "<PNNN>-<slug>.md"
+    index: doc/principles/README.md
+
+  detail_directory:
+
+    description: >
+      A record may have a sibling directory of the same name holding
+      detail and evidence — a measurement, a transcript, a diagram too
+      large for the record. It is optional, it holds no metadata, and the
+      file beside it stays the only record. None exists today.
+
+    pattern: "<same name as the record file, without .md>/"
+
+###############################################################################
+# Fields
+###############################################################################
+
+record:
+
+  required_fields:
+
+    id:
+      type: record_id
+      pattern: "^(ADR-[0-9]{4}|P[0-9]{3})$"
+      description: >
+        Permanent identity. It names the file and is what every edge, and
+        every task and document that cites the record, refers to. A record
+        is never renumbered.
+
+    kind:
+      type: enum
+      allowed: [decision, principle]
+      description: >
+        A decision settles one question and can be reopened at a stated
+        cost. A principle is the frame many later decisions fall out of;
+        it has no cost-to-change line because changing it means changing
+        the decisions beneath it. The value must agree with the directory.
+
+    title:
+      type: string
+      description: >
+        What was decided, as a sentence — "the server never reads note
+        content", not "server content policy". It is read in an index
+        beside 30 others, so it has to stand alone.
+
+    area:
+      type: area
+      description: >
+        One value from doc/areas.yml, which also defines each value's
+        open-source projection. An agent that finds no fitting value takes
+        the closest and says so; only the maintainer adds one.
+
+    status:
+      type: enum
+      allowed: [accepted, superseded]
+      description: >
+        Whether the decision stands. It says nothing about whether the
+        code does it — that is `built`, and conflating the two is what
+        this schema replaced.
+
+        A superseded record names no successor: that is the reverse of
+        `supersedes` and is computed. Its prose still points at the record
+        that replaced it, which is a different requirement and stays.
+
+    decided:
+      type: date
+      description: >
+        The day the decision was settled, YYYY-MM-DD. For a record whose
+        header carried "(revised …)", this is the original date and the
+        revisions are in `revised`.
+
+    rationale:
+      type: list<claim>
+      min_items: 1
+      description: >
+        The record's own argument, broken into the claims it actually
+        rests on. Two sharp claims beat five bland ones, and nothing here
+        is invented: each claim is one the prose already makes.
+
+        This is the field that decides what an agent may do with the
+        record, so `kind` is the part to get right. See `claim` below.
+
+    alternatives:
+      type: list<alternative>
+      description: >
+        What was considered and rejected, with the reason. May be empty —
+        some decisions had no live alternative — but an empty list on a
+        record whose prose argues against something is a field that was
+        skipped rather than a decision that had no fork.
+
+    binds:
+      type: list<path_glob>
+      min_items: 1
+      description: >
+        Repo-relative globs for what this record governs: the code it
+        constrains and the documents that describe it normatively. This is
+        what makes "which decisions bind this file" answerable.
+
+        Prefer a directory that will still exist (`frontend/lib/notes/**`)
+        over one that matches everything (`frontend/**`), which narrows
+        nothing. A glob matching no path in the repository today is an
+        error, not a plan.
+
+  fields_by_kind:
+
+    built:
+      applies_to: decision
+      required: true
+      type: enum
+      allowed: [full, partial, none]
+      description: >
+        Whether the shipped code realises the decision. `full` includes a
+        decision to leave something out, where not having the thing is the
+        point. `partial` means a named part is missing or deliberately
+        deferred, and takes a `built_note` saying which.
+
+        Orthogonal to `status`: a decision can be accepted and unbuilt,
+        and one that is superseded may well have shipped. Two fields
+        rather than one enum, because a single one would need about twenty
+        values that nothing could filter.
+
+  optional_fields:
+
+    built_note:
+      type: string
+      description: >
+        One line naming the part that is not built, or the scope a `full`
+        record qualifies. Required in practice whenever `built` is
+        `partial` — "partly built" without saying which part is what the
+        prose status line used to do badly.
+
+    revised:
+      type: list<date>
+      description: >
+        Dates on which the record was revised, from the header line the
+        migration replaced. It is not a substitute for the record's own
+        `## Revisions` section, which carries what changed and why; a
+        record with revisions in its prose and nothing here simply never
+        listed them in its header.
+
+    refines:
+      type: list<record_id>
+      description: >
+        This record adds reasoning that has to be read together with the
+        other one — whatever the shape of the addition. See `edges` below
+        for why this one is wide and why there are only four.
+
+    depends_on:
+      type: list<record_id>
+      description: >
+        This record's reasoning would not hold if the other one were
+        reversed. Narrower than `refines`, and the one an impact query
+        cares about.
+
+    supersedes:
+      type: list<record_id>
+      description: >
+        This record replaces the other one, which keeps its reasoning and
+        moves to `status: superseded`.
+
+    derives_from:
+      type: list<record_id>
+      description: >
+        This record follows from a principle, or from a decision general
+        enough to act as one. Subject to the sentence rule in `edges`.
+
+    detail:
+      type: list<path>
+      description: >
+        Repo-relative paths to the documents that describe the thing this
+        record decided — architecture docs, not evidence. Distinct from
+        `binds`: a document can be pointed at without being governed, and
+        most `detail` paths are `binds` entries too.
+
+###############################################################################
+# Claims
+###############################################################################
+
+claim:
+
+  description: >
+    An entry of `rationale`. Claims are addressable — `ADR-0001#r1` — so
+    another record can rest on one claim rather than on a whole decision.
+    Ids are unique within a record and are never reused after a claim is
+    removed.
+
+  fields:
+
+    id:
+      type: string
+      pattern: "^r[0-9]+$"
+      required: true
+
+    kind:
+      type: enum
+      allowed: [logical, empirical, preference]
+      required: true
+      description: >
+        logical:    follows from another decision, or from the structure
+                    of the problem. No measurement would change it.
+        empirical:  rests on a measurement, an observation of this code,
+                    or a framework's actual behaviour. Carries `evidence`
+                    where a document or file shows it.
+        preference: rests on taste, product judgement or the maintainer's
+                    call. Carries `owner: user`.
+
+    claim:
+      type: string
+      required: true
+      description: >
+        The claim itself, in one or two sentences, in the record's own
+        terms. Not a summary of the section it came from.
+
+    evidence:
+      type: path
+      required: false
+      description: >
+        Where the measurement or observation is written down, relative to
+        the record. Belongs on an `empirical` claim and is what makes
+        "re-measure first" a reachable instruction.
+
+    owner:
+      type: string
+      required: false
+      description: >
+        Who the preference belongs to; `user` is the maintainer. Belongs
+        on a `preference` claim.
+
+  agent_authority:
+
+    description: >
+      What an agent may do with a record follows from its claims rather
+      than from a field declaring it. Read in order, first match wins.
+
+    rules:
+      - "any preference claim:  escalate to the maintainer"
+      - "else any empirical:    re-measure before proposing a change"
+      - "else:                  re-derive and propose, with the reasoning"
+
+###############################################################################
+# Alternatives
+###############################################################################
+
+alternative:
+
+  fields:
+
+    name:
+      type: string
+      required: true
+      description: The shape that was rejected, named as a reader would name it.
+
+    rejected_because:
+      type: string
+      required: true
+      description: >
+        Why it lost — the trade, not the verdict. This is the field that
+        stops a rejected option being proposed again every six months.
+
+###############################################################################
+# Edges
+###############################################################################
+
+edges:
+
+  kinds: [refines, depends_on, supersedes, derives_from]
+
+  why_four: >
+    Eight relation words were in use across the corpus — refines,
+    refined by, depends on, supersedes, revises, mirrors, constrains,
+    relates to. Most were applied once. `relates_to` is a junk drawer;
+    `revises` overlaps `refines`; `mirrors` and `constrains` are shapes of
+    addition, not different relationships. So `refines` is deliberately
+    wide, and the shape that was in the relation word moves into the
+    record's `## Relations` paragraph, where a reader gets it in a
+    sentence instead of a taxonomy.
+
+    A fifth edge kind needs a stated reason, the same way an `area` value
+    does.
+
+  no_reverse_edges: >
+    An edge is recorded once, in one direction, on the record that argues
+    it. `refined_by`, `superseded_by` and `derives` never appear as data —
+    F066 computes the reverse. The prose keeps pointing both ways, which
+    is a separate requirement and stays.
+
+  the_sentence_rule: >
+    An edge exists only where a sentence in the record shows it. The
+    sentence may be one already in the body or one written in the same
+    pass, and it may only state a relationship the record already argues.
+    An edge that would need new reasoning is left out and reported.
+
+    The reasoning is in doc/adr/00-RULES.md, together with the design note
+    it departs from.

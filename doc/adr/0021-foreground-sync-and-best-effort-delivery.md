@@ -1,8 +1,62 @@
-# ADR-0021: Sync runs in the foreground; delivery is best-effort on the way out
+---
+id: ADR-0021
+kind: decision
+title: Sync runs in the foreground; delivery is best-effort on the way out
+area: system
+status: accepted
+built: partial
+built_note: >-
+  platform-scheduled background delivery is deferred, not rejected
+decided: 2026-08-03
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      Mobile operating systems and browsers do not run this app
+      continuously, so "sync all the time" was never on offer — only
+      "sync sometimes, through a platform scheduler, under rules the
+      platform sets".
+  - id: r2
+    kind: logical
+    claim: >-
+      Inbound freshness is not a reason to build that. Notes are read
+      when the app is opened, and sync-on-open makes them fresh at
+      exactly that moment; a device that pulled while nobody was looking
+      spent battery to be ready for a moment that had not arrived.
+  - id: r3
+    kind: logical
+    claim: >-
+      Outbound delivery is a reason. A note can be correct on the device
+      that wrote it and invisible everywhere else until that same device
+      is next opened, possibly days later.
+  - id: r4
+    kind: logical
+    claim: >-
+      Receiving needs no key and sending does, so an unattended push
+      needs the account's keys readable with no user present. That makes
+      scheduled background delivery mutually exclusive with the
+      platform-enforced form of a biometric gate, and the pair has to be
+      decided together.
+alternatives:
+  - name: A platform-scheduled job draining the outbox
+    rejected_because: >-
+      Deferred rather than rejected. It is the one thing that helps when
+      the process is killed outright, and adopting it costs the strong
+      form of the biometric lock permanently.
+  - name: Background sync to propagate deletions
+    rejected_because: >-
+      A device that never comes back online never hears anything, so no
+      amount of background work makes it a guarantee. The answer to a
+      lost device is revoking it, not racing it.
+binds:
+  - frontend/lib/sync/domain/sync_scheduler.dart
+  - frontend/lib/core/lifecycle/**
+  - frontend/doc/architecture/sync-scheduler.md
+detail:
+  - frontend/doc/architecture.md
+---
 
-- **Status:** Accepted, built; background delivery deferred
-- **Decided:** 2026-08-03
-- **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
+# ADR-0021: Sync runs in the foreground; delivery is best-effort on the way out
 
 The app syncs while it is open and online. There is no background sync. An
 edit is delivered by a best-effort push as the app leaves the foreground,

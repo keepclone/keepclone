@@ -1,7 +1,69 @@
-# ADR-0016: Full history is kept; cadence is 5s plus a commit on close
+---
+id: ADR-0016
+kind: decision
+title: Full history is kept; cadence is 5s plus a commit on close
+area: system
+status: accepted
+built: partial
+built_note: the retention policy is deferred, deliberately and by name
+decided: 2026-08-01
+rationale:
+  - id: r1
+    kind: preference
+    claim: >-
+      Note history is a product requirement: every retained snapshot
+      stays until the user or a cleanup job removes it. "Keep the latest,
+      drop the rest" is a decision only the user can make, because only
+      they know which version mattered.
+    owner: user
+  - id: r2
+    kind: logical
+    claim: >-
+      The server cannot compact. It cannot read a version, and each row
+      is already a complete note, so supersession is not a judgement it
+      is able to make.
+  - id: r3
+    kind: empirical
+    claim: >-
+      Five seconds of quiet rather than one is a five-fold cut in rows
+      and API noise for no perceptible loss, and the close-triggered
+      version is the one a user would recognise as "what I wrote".
+  - id: r4
+    kind: logical
+    claim: >-
+      Retained history is what makes one snapshot per note acceptable: a
+      stale-body overwrite is recoverable rather than destructive.
+  - id: r5
+    kind: logical
+    claim: >-
+      Triggers cannot be trusted for correctness, because a killed
+      process fires none of them. The schedule is written down in the
+      same transaction as the change it describes, so whatever survives
+      in the dirty set is what the last process owed and never delivered.
+alternatives:
+  - name: Server-side supersession compaction
+    rejected_because: >-
+      It arrived from an event-sourced design where the server folds
+      events. The server cannot read a version, and only the user knows
+      which one mattered.
+  - name: A one-second debounce
+    rejected_because: >-
+      Five times the rows and the API noise, for a difference nobody
+      perceives.
+  - name: Comparing each note's updatedAt against its last version
+    rejected_because: >-
+      It infers the lost records instead of naming them, mistakes a
+      pulled note for a local edit, covers only kinds with a single
+      timestamp, and has nothing left to compare against once a snapshot
+      has been delivered.
+binds:
+  - frontend/lib/sync/data/snapshot_queue.dart
+  - frontend/lib/sync/data/scheduled_snapshots_table.dart
+  - doc/architecture/history.md
+derives_from: [ADR-0001]
+---
 
-- **Status:** Accepted, built; retention policy deferred
-- **Decided:** 2026-08-01
+# ADR-0016: Full history is kept; cadence is 5s plus a commit on close
 
 Note history is a product requirement: every retained snapshot stays until
 the user or a cleanup job removes it. There is **no supersession

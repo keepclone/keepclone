@@ -1,8 +1,56 @@
-# ADR-0002: Notes sync as whole snapshots, not editor operations
+---
+id: ADR-0002
+kind: decision
+title: Notes sync as whole snapshots, not editor operations
+area: system
+status: accepted
+built: full
+decided: 2026-07-30
+revised: [2026-08-01, 2026-08-09]
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      An operation only means something against the exact document state
+      that produced it. Two devices editing offline produce operations
+      whose positions no longer refer to anything real; a snapshot is
+      self-contained, so applying one never depends on what the receiver
+      did meanwhile.
+  - id: r2
+    kind: empirical
+    claim: >-
+      AppFlowy itself reconciles concurrent editing with a separate Rust
+      CRDT rather than with editor transactions, so the editor's own
+      operation stream was never going to be the merge mechanism.
+  - id: r3
+    kind: logical
+    claim: >-
+      Dropping end-to-end encryption would not buy operational
+      transformation. OT is weeks of work whether or not the server can
+      read content, and for one user's devices it buys little over
+      last-write-wins, so the two questions are independent.
+  - id: r4
+    kind: logical
+    claim: >-
+      The accepted cost is bounded by other decisions rather than by
+      hope: full history keeps a losing write recoverable, and fork
+      detection later retired the silent loss altogether.
+alternatives:
+  - name: Operational transformation or a CRDT over editor operations
+    rejected_because: >-
+      It is the conflict algorithm this project deferred. Positions from
+      an offline device no longer refer to anything real, and reconciling
+      them is weeks of work that AppFlowy does in a separate Rust CRDT
+      rather than in the editor.
+binds:
+  - frontend/lib/sync/**
+  - frontend/lib/notes/domain/note_snapshot.dart
+  - doc/architecture/wire-contract.md
+detail:
+  - doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-07-30 (revised 2026-08-01, 2026-08-09)
-- **Detail:** [`doc/architecture.md`](../architecture.md)
+# ADR-0002: Notes sync as whole snapshots, not editor operations
 
 What crosses the network is a whole-note snapshot. AppFlowy transactions
 stay local, driving undo/redo and deciding *when* to queue.

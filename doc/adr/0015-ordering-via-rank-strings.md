@@ -1,8 +1,49 @@
-# ADR-0015: Note ordering is client-side rank strings
+---
+id: ADR-0015
+kind: decision
+title: Note ordering is client-side rank strings
+area: system
+status: accepted
+built: partial
+built_note: the rank algorithm ships; there is no manual reordering yet
+decided: 2026-08-01
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      `rankBetween(prev, next)` inserts between two items in effectively
+      O(1) instead of renumbering the tail. That matters more here than
+      usual: every reordered note rewrites its whole snapshot, so integer
+      ranks would turn one drag into a re-upload of the entire list.
+  - id: r2
+    kind: logical
+    claim: >-
+      Bootstrap needs no server-side ordering. A new device pulls the
+      latest snapshot per note by `seq` as a best-effort order and sorts
+      locally once the payloads are decrypted.
+  - id: r3
+    kind: empirical
+    claim: >-
+      Rank strings grow about one character every fourth insertion in the
+      worst case, so a rebalance is eventually worth doing — and it is
+      expensive here, because it touches every note and re-uploads every
+      body.
+alternatives:
+  - name: Integer ranks renumbered on insert
+    rejected_because: >-
+      Under one snapshot per note a single drag would re-upload the whole
+      list.
+  - name: Server-side ordering
+    rejected_because: >-
+      The server never learns the order. A new device orders by `seq`
+      until it can decrypt, then sorts locally by whichever key the user
+      prefers.
+binds:
+  - frontend/lib/core/util/rank_between.dart
+  - frontend/lib/notes/domain/note_sort_order.dart
+---
 
-- **Status:** Accepted, partly built; no manual reordering yet
-- **Decided:** 2026-08-01
-- **Implementation:** [`frontend/lib/core/util/rank_between.dart`](../../frontend/lib/core/util/rank_between.dart)
+# ADR-0015: Note ordering is client-side rank strings
 
 Manual note order is a lexicographic rank string stored in the note's
 metadata, inside the payload. The server never learns the order.

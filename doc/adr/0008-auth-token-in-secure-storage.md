@@ -1,7 +1,36 @@
-# ADR-0008: The auth token lives in the platform keychain
+---
+id: ADR-0008
+kind: decision
+title: The auth token lives in the platform keychain
+area: client
+status: accepted
+built: full
+decided: 2026-07-31
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      A credential deserves the keychain. The device id in `key_value`
+      identifies but does not authorize, so it can stay in plain SQLite.
+  - id: r2
+    kind: logical
+    claim: >-
+      The token and the keyring are locked independently, which is what
+      lets a device whose keyring is behind a gate go on receiving:
+      storing ciphertext needs no key, and only sending has to seal.
+alternatives:
+  - name: The plaintext key_value table
+    rejected_because: >-
+      It is where the device id lives, which identifies without
+      authorizing. A bearer token is a credential and belongs in the
+      platform keychain.
+binds:
+  - frontend/lib/auth/data/session_store.dart
+  - frontend/lib/auth/data/keyring_store.dart
+  - frontend/doc/architecture/keys.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-07-31
+# ADR-0008: The auth token lives in the platform keychain
 
 The bearer token goes in `flutter_secure_storage`, not the plaintext
 `key_value` table.

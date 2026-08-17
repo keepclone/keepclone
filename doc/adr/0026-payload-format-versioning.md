@@ -1,13 +1,77 @@
-# ADR-0026: Payload formats are versioned; readers degrade deliberately
+---
+id: ADR-0026
+kind: decision
+title: Payload formats are versioned; readers degrade deliberately
+area: system
+status: accepted
+built: full
+decided: 2026-08-09
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      Devices on one account run different app versions, and in an
+      offline-first system that is the steady state rather than a
+      transition. "The account's format version" therefore does not
+      exist; only this record's does, and every reader must expect
+      payloads both older and newer than itself.
+  - id: r2
+    kind: logical
+    claim: >-
+      The unit is a payload format generation, not the app version. Most
+      releases change no payload shape, so stamping the app version would
+      make every release look like a break and hold records needlessly.
+  - id: r3
+    kind: logical
+    claim: >-
+      A writer can only declare backward bounds, because the future is
+      unknowable at write time. Only the writer knows when a new field
+      couples to known ones badly enough that a blind carry-through would
+      corrupt the record, which is why the limit is a declaration on the
+      record rather than a rule in the reader.
+  - id: r4
+    kind: logical
+    claim: >-
+      There is no bulk migration, ever. A record is rewritten in the
+      current format when it is next edited, which dissolves the
+      mid-migration failure mode entirely: no migration step to crash in,
+      no partial fleet state, no account-level lock.
+  - id: r5
+    kind: logical
+    claim: >-
+      The fields live inside the ciphertext. A plaintext format marker
+      would hand the server a per-record fingerprint of which app wrote
+      what and when, and the server could not act on it anyway, because
+      payload compatibility is a contract between clients.
+alternatives:
+  - name: A global lockdown when a newer record exists
+    rejected_because: >-
+      On platforms where the update is not yet available — store review,
+      distro packaging — it bricks the app for days to protect records
+      the user is not touching. The ladder gives the same guarantee per
+      record.
+  - name: Devices announcing their supported generation in the devices record
+    rejected_because: >-
+      Withdrawn before it shipped. An unnamed device is the default
+      state, so on most accounts nothing would announce anything — and
+      naming devices at enrolment would push a settings record at seq 1
+      deterministically, turning a documented privacy residual into a
+      fact readable from a cold dump.
+  - name: One version number for the API and the payload format
+    rejected_because: >-
+      The server must enforce one of them and must not see the other.
+refines: [ADR-0018]
+depends_on: [ADR-0024, ADR-0016]
+binds:
+  - frontend/lib/sync/domain/payload_format.dart
+  - frontend/lib/sync/data/applied_record_formats_table.dart
+  - doc/architecture/versioning.md
+detail:
+  - doc/architecture.md
+  - doc/security.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-09
-- **Refines:** [ADR-0018](0018-records-on-the-wire.md)
-- **Depends on:** [ADR-0024](0024-unapplicable-records-are-quarantined.md)
-  (the hold), [ADR-0016](0016-snapshot-cadence-and-retention.md) (retained
-  history keeps old formats arriving forever)
-- **Detail:** [`doc/architecture.md`](../architecture.md),
-  [`doc/security.md`](../security.md)
+# ADR-0026: Payload formats are versioned; readers degrade deliberately
 
 Devices on one account run different app versions, and in an offline-first
 system that is the steady state, not a transition: there is always a device
@@ -130,6 +194,14 @@ The fields are additive inside an encrypted payload; adding more envelope
 metadata later is an ordinary generation bump. Removing the ladder would
 mean either freezing the payload format permanently or accepting silent
 misreads across versions — name what replaces it first.
+
+## Relations
+
+Depends on [ADR-0024](0024-unapplicable-records-are-quarantined.md) for the
+hold §2's bottom rung reuses whole, and on
+[ADR-0016](0016-snapshot-cadence-and-retention.md) because retained history
+keeps old formats arriving forever — which is why §4's decoders are never
+deleted.
 
 ## Revisions
 

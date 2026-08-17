@@ -1,7 +1,29 @@
-# ADR-0009: No router until there is a navigation need
+---
+id: ADR-0009
+kind: decision
+title: No router until there is a navigation need
+area: client
+status: accepted
+built: full
+decided: 2026-07-31
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      The app is a notes list, an editor and a sign-in gate. `go_router`
+      earns its place when there is a real navigation need — deep links,
+      web URLs, nested routes — not for a third screen.
+alternatives:
+  - name: go_router with typed routes and the auth gate in its redirect
+    rejected_because: >-
+      It is the right shape once there is a navigation need, and
+      configuration without one until then. Written down as the way in
+      rather than as a rejection.
+binds:
+  - frontend/lib/app.dart
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-07-31
+# ADR-0009: No router until there is a navigation need
 
 Plain `Navigator` plus a conditional in `app.dart`. Auth
 gating is a `ValueListenableBuilder` on `AuthService.session`, not a

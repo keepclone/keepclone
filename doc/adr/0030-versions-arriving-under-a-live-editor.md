@@ -1,16 +1,90 @@
-# ADR-0030: A version arriving under a live editor is held, not applied
+---
+id: ADR-0030
+kind: decision
+title: A version arriving under a live editor is held, not applied
+area: system
+status: accepted
+built: full
+decided: 2026-08-12
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      A session is a continuous writer: everything it types goes into the
+      same two rows an apply would overwrite. So applying underneath it
+      is undone by the next keystroke, and reloading the editor over a
+      live cursor is the interruption fork resolution forbids. That
+      leaves one shape — the arriving version waits.
+  - id: r2
+    kind: logical
+    claim: >-
+      The gate cannot reach this. Assembly is deferred, so until the
+      flush the edit exists only in the domain tables and in the editor's
+      memory; the gate inspects queued rows, and the window before the
+      flush is nobody's.
+  - id: r3
+    kind: logical
+    claim: >-
+      The hold must be durable and must hold the payload. The cursor
+      advances as each page is applied, so a memory-only hold is a
+      permanent loss the moment the process dies — and re-fetching by id
+      returns the record's newest version, which by then is this device's
+      own text.
+  - id: r4
+    kind: preference
+    claim: >-
+      Keep updates a note you are looking at, and being worse than Keep
+      at reading in order to be simpler at writing is the wrong trade. So
+      a session with nothing unassembled reloads rather than holding.
+    owner: user
+  - id: r5
+    kind: logical
+    claim: >-
+      One row per record, superseded by the next version of the same
+      note, because a note is a whole snapshot and the newest held
+      version says everything the ones before it said.
+alternatives:
+  - name: Apply and reload, always
+    rejected_because: >-
+      One rule and almost no code, and it deletes a sentence out from
+      under a cursor mid-word.
+  - name: Apply always, and let the session's own flushes fork at the gate
+    rejected_because: >-
+      The session keeps writing, so the device never converges to the
+      arrived version while the editor is open and the record only
+      settles once the screen closes anyway — having diverged from its
+      own push meanwhile.
+  - name: Hold while the editor is open, regardless of unassembled edits
+    rejected_because: >-
+      A note open and idle would sit stale with no hint while every other
+      device disagreed with it.
+  - name: Hold a re-fetch marker rather than the payload
+    rejected_because: >-
+      It returns the record's newest version — this device's own text by
+      then — and only when online.
+  - name: Re-point the session at the copy
+    rejected_because: >-
+      The record id under a live cursor would change mid-edit, and every
+      screen and controller holding that id would have to follow. The
+      wait costs nothing.
+  - name: Keep the local text as the note and make the arriving version the copy
+    rejected_because: >-
+      Every other device already shows the arriving version, so it would
+      flip their note to this device's text and re-parent a fork nobody
+      else was part of.
+refines: [ADR-0027, ADR-0016, ADR-0024]
+depends_on: [ADR-0028, ADR-0011]
+binds:
+  - frontend/lib/notes/data/held_note_version_repository.dart
+  - frontend/lib/notes/domain/held_note_version.dart
+  - frontend/lib/notes/domain/editor_session.dart
+  - frontend/doc/architecture/editor.md
+detail:
+  - doc/architecture.md
+  - frontend/doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-12
-- **Refines:** [ADR-0027](0027-fork-detection-and-resolution.md) (settles
-  what its §5 left open), [ADR-0016](0016-snapshot-cadence-and-retention.md)
-  (names the window deferred assembly opens)
-- **Depends on:** [ADR-0028](0028-outbox-gate.md),
-  [ADR-0011](0011-one-snapshot-per-note.md)
-- **Mirrors:** [ADR-0024](0024-unapplicable-records-are-quarantined.md), for
-  a different reason — see the cost below
-- **Detail:** [`doc/architecture.md`](../architecture.md),
-  [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
+# ADR-0030: A version arriving under a live editor is held, not applied
 
 [ADR-0027](0027-fork-detection-and-resolution.md) resolves a fork between
 two edits that have been *committed*. It named one case it did not settle:
@@ -209,6 +283,16 @@ Reverting to apply-always means accepting that an edit still in the domain
 tables is destroyed by an arriving version — invisible to the gate, because
 it was never assembled — and that which side survives is settled by whether
 the user happens to press another key.
+
+## Relations
+
+Refines [ADR-0027](0027-fork-detection-and-resolution.md) by settling what
+its §5 left open, and [ADR-0016](0016-snapshot-cadence-and-retention.md) by
+naming the window deferred assembly opens.
+
+It also refines [ADR-0024](0024-unapplicable-records-are-quarantined.md),
+which it mirrors for a different reason — see the cost above: that hold
+keeps what *cannot* be applied, this one what must not be applied **yet**.
 
 ## Revisions
 

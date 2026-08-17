@@ -1,14 +1,74 @@
-# ADR-0028: The outbox is gated; a held row carries a typed reason
+---
+id: ADR-0028
+kind: decision
+title: The outbox is gated; a held row carries a typed reason
+area: system
+status: accepted
+built: full
+decided: 2026-08-09
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      Three different reasons make a queued snapshot unsafe or impossible
+      to push — a fork, a permanent rejection, an inbound hold — and they
+      are one problem: a row the gate must not release. One seam answers
+      all three.
+  - id: r2
+    kind: logical
+    claim: >-
+      A reason is a fact about the row and is recorded on the row. A
+      surface re-deriving it by cross-referencing the quarantine would be
+      inference that holds only while exactly two things can set it.
+  - id: r3
+    kind: logical
+    claim: >-
+      Push is atomic per record rather than per snapshot, because a batch
+      can carry several versions of one record. Storing v3 while refusing
+      v2 would leave a sibling pulling a parent that does not exist,
+      which the fork rule would read as an anomaly.
+  - id: r4
+    kind: logical
+    claim: >-
+      Containment must be a property of the server, not of the client
+      implementing the hold correctly. In a system designed for a fleet
+      of mixed client versions, that is the difference worth paying a
+      less declarative validation path for.
+  - id: r5
+    kind: logical
+    claim: >-
+      A snapshot is assembled from the domain tables, so the next edit of
+      the same record supersedes a held row. That is what makes
+      discarding one safe the moment a newer row exists.
+alternatives:
+  - name: Refusing the whole push request and naming the offending rows
+    rejected_because: >-
+      The smaller change, and containment would then depend on the client
+      implementing the hold correctly. Per-record atomicity makes a
+      record the server cannot store harm only itself, whatever the
+      client does with the answer.
+  - name: One shared reason for both inbound holds
+    rejected_because: >-
+      One of them is not a fault at all. Under a shared word, a version
+      arriving beneath an open editor turned the app bar amber and listed
+      the note among things needing attention — a fault reported about a
+      user who is typing.
+  - name: A 207 Multi-Status response
+    rejected_because: >-
+      WebDAV-flavoured for a plain JSON API. A 200 with a `rejected` list
+      says the same thing, and part of the request did succeed.
+refines: [ADR-0021, ADR-0024, ADR-0012]
+depends_on: [ADR-0027]
+binds:
+  - frontend/lib/sync/domain/outbox_hold.dart
+  - frontend/lib/sync/domain/sync_engine.dart
+  - frontend/lib/sync/domain/sync_failure.dart
+  - frontend/doc/architecture/outbox-gate.md
+detail:
+  - doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-09
-- **Refines:** [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)
-  (what best-effort delivery does with a row it must not deliver), and the
-  outbox settled in task U002
-- **Mirrors:** [ADR-0024](0024-unapplicable-records-are-quarantined.md),
-  outward
-- **Depends on:** [ADR-0027](0027-fork-detection-and-resolution.md)
-- **Detail:** [`doc/architecture.md`](../architecture.md)
+# ADR-0028: The outbox is gated; a held row carries a typed reason
 
 Three different reasons can make a queued snapshot unsafe or impossible to
 push, and before this decision the system had an answer to none of them:
@@ -145,6 +205,17 @@ clients that expect a partial answer. Removing the gate reverts to: one
 permanent rejection wedges all outgoing sync, forked pushes silently
 overwrite, and ADR-0024's outbox freeze has no mechanism. Name which of
 those is being accepted back before touching it.
+
+## Relations
+
+Refines [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md) by
+saying what best-effort delivery does with a row it must not deliver, and
+the outbox task U002 settled by giving its rows a status and a reason.
+
+It refines [ADR-0024](0024-unapplicable-records-are-quarantined.md) as that
+decision's outward mirror — the same freeze read from the sending side —
+and [ADR-0012](0012-blind-append-only-log.md), whose push contract decision
+4 changes from per-request to per-record atomicity.
 
 ## Revisions
 

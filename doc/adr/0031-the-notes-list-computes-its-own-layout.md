@@ -1,16 +1,64 @@
-# ADR-0031: The notes list computes its own layout
+---
+id: ADR-0031
+kind: decision
+title: The notes list computes its own layout
+area: client
+status: accepted
+built: full
+decided: 2026-08-16
+rationale:
+  - id: r1
+    kind: empirical
+    claim: >-
+      Keep's notes list is a masonry: a card is as tall as what is in it.
+      Ours was a `GridView` with a fixed `mainAxisExtent`, so two of the
+      card's own rules — a title that wraps freely and a body of up to
+      ten lines — were unrenderable.
+  - id: r2
+    kind: empirical
+    claim: >-
+      No maintained package does masonry and reordering. The one that
+      does masonry best is 0.7.0, last published about three years ago,
+      and every package that unions the two capabilities is built on it.
+  - id: r3
+    kind: logical
+    claim: >-
+      A card's height must be a declared function of its content, never
+      of the box it is given. A flexible child anywhere down its column
+      would make the prediction wrong silently, and the runtime symptom
+      is cards drawn on top of each other.
+  - id: r4
+    kind: logical
+    claim: >-
+      The durable asset is the geometry model and the sliver is a
+      replaceable adapter — which is why the fallback is the same layout
+      driving a `Stack` of `Positioned` children, correct rather than
+      approximate.
+alternatives:
+  - name: flutter_staggered_grid_view
+    rejected_because: >-
+      Refused on 2026-08-15 because it is not maintained. A future
+      Flutter release breaking it breaks the app's main screen, and
+      vendoring it is the same unmaintained code with our name on it.
+  - name: A RenderSliverMultiBoxAdaptor subclass measuring as it builds
+    rejected_because: >-
+      It needs no predicted heights and pays with estimated scroll
+      extents, expensive backward scrolling and the least familiar code
+      in this repository — and it answers "where is card n" only from
+      inside the render tree.
+  - name: A tolerance in the height-prediction test
+    rejected_because: >-
+      It would hide the next drift as well as the current one.
+refines: [ADR-0015]
+depends_on: [ADR-0006, ADR-0010]
+binds:
+  - frontend/lib/notes/presentation/notes_list/**
+  - frontend/doc/architecture/notes-list.md
+detail:
+  - frontend/doc/architecture/notes-list.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-16
-- **Depends on:** [ADR-0006](0006-appflowy-editor-stays.md) (the editor keeps
-  the document, so a card's preview is a stored string rather than a parse),
-  [ADR-0010](0010-toolchains-pinned-in-repo.md) (the reason a Flutter
-  internal may be mirrored at all)
-- **Constrains:** [ADR-0015](0015-ordering-via-rank-strings.md) — the manual
-  reordering it defers needs to know where each card is, and the model this
-  decides is what will answer that
-- **Detail:**
-  [`frontend/doc/architecture/notes-list.md`](../../frontend/doc/architecture/notes-list.md)
+# ADR-0031: The notes list computes its own layout
 
 Keep's notes list is a masonry: a card is as tall as what is in it, and a
 one-line note sits beside a ten-line one. Ours was a `GridView` with a fixed
@@ -116,3 +164,14 @@ view. That loses lazy building and keeps everything else, and it is correct
 rather than approximate because the geometry is already exact. That
 asymmetry — the durable asset is the model, the sliver is a replaceable
 adapter — is the reason this shape was chosen.
+
+## Relations
+
+Depends on [ADR-0006](0006-appflowy-editor-stays.md), because the editor
+keeps the document and a card's preview is therefore a stored string rather
+than a parse, and on [ADR-0010](0010-toolchains-pinned-in-repo.md), which is
+the reason a Flutter internal may be mirrored at all.
+
+It refines [ADR-0015](0015-ordering-via-rank-strings.md) by constraining it:
+the manual reordering that decision defers needs to know where each card is,
+and the geometry model decided here is what will answer that.

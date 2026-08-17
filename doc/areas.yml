@@ -1,0 +1,135 @@
+version: "1.0"
+
+description: >
+  The `area` vocabulary. One value is carried by every decision in
+  doc/adr/, every principle in doc/principles/, and the header of every
+  design note — so one filter reaches all three levels.
+
+  A record has exactly one area. It says which part of the project the
+  record binds, which is what makes "show me what governs this work" a set
+  operation rather than a search.
+
+  The vocabulary is small on purpose, and it is local. P004 says the shape
+  of these records travels to another project and the vocabulary does not:
+  areas, components and what counts as a slice are this repository's, and
+  are worth keeping curated rather than complete.
+
+###############################################################################
+# The open-source projection
+###############################################################################
+
+projection:
+
+  description: >
+    Every area also declares which half of the project it belongs to. The
+    product and the way the product is made are separable, and separating
+    them one day should be a filter over one field rather than a
+    reorganisation of three directories.
+
+    This is why the field exists before anything reads it: adding it later
+    means revisiting 35 records to decide something that is obvious while
+    each one is being written.
+
+  values:
+
+    system: >
+      The product. These records mean nothing away from keepclone: they
+      describe its wire, its keys, its clients and its build.
+
+    process: >
+      How this repository is worked — the roadmap, the skills, the guards,
+      and the record formats themselves. This is the half that could be
+      useful elsewhere, and the half a reader from outside the project
+      would be looking for.
+
+###############################################################################
+# The values
+###############################################################################
+
+areas:
+
+  system:
+
+    definition: >
+      What crosses the wire and how both sides agree on it: records, the
+      change log, cursors, convergence, conflict, deletion, versioning. A
+      decision is `system` when changing it changes what one side may
+      assume about the other, whichever side implements it.
+
+    projection: system
+
+  auth:
+
+    definition: >
+      Identity and access: accounts, API keys, device tokens, enrolment,
+      revocation, and what being signed out means. Not the content keys —
+      those are `encryption`, and the two secrets are unrelated by
+      construction.
+
+    projection: system
+
+  encryption:
+
+    definition: >
+      The key hierarchy and what wraps what: the keyring, the passphrase,
+      recovery, epochs, the suite, and the envelope's crypto fields.
+
+    projection: system
+
+  client:
+
+    definition: >
+      What is local to the Flutter client and never observable from the
+      server: the editor, the module structure, navigation, storage of
+      secrets on the device, and how a screen is composed.
+
+    projection: system
+
+  backend:
+
+    definition: >
+      What is local to the Spring Boot server: slice ownership, tables,
+      ports between slices, and how a request is served. Not the contract
+      it serves — that is `system`.
+
+    projection: system
+
+  build:
+
+    definition: >
+      The toolchain and how the project is built and pinned: fvm, Gradle,
+      the JDK, container images, and the versions each is held at.
+
+    projection: system
+
+  process:
+
+    definition: >
+      How the work itself is run: the roadmap, the skills, the record
+      formats, the guards in `.claude/` and `.githooks/`, and the division
+      of labour between a tool and an agent.
+
+    projection: process
+
+###############################################################################
+# Rules
+###############################################################################
+
+rules:
+
+  one_area_per_record: >
+    A record carries exactly one area. A decision that genuinely spans two
+    was described at the wrong altitude — split it, or pick the one whose
+    readers must not miss it.
+
+  adding_a_value: >
+    Only the maintainer adds a value, and only with a stated reason, the
+    same way a fifth edge kind would need one. Seven values for 35 records
+    is already close to the point where a filter stops narrowing anything.
+
+    An agent that finds no fitting area takes the closest one, says so in
+    its result, and proposes the value it wanted. It never adds it.
+
+  renaming_a_value: >
+    A rename touches every record carrying it and every document quoting
+    the vocabulary. It is a migration, not an edit.

@@ -1,8 +1,57 @@
-# ADR-0017: Labels are entities locally; label sync is deferred
+---
+id: ADR-0017
+kind: decision
+title: Labels are entities locally; label sync is deferred
+area: system
+status: superseded
+built: partial
+built_note: >-
+  the local label model shipped and survives; the deferred sync question
+  was answered by ADR-0018 rather than by this record
+decided: 2026-08-01
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      Keep lets you create a label before anything carries it, rename one
+      and delete one. None of those are expressible over a list derived
+      from notes: there is nowhere for an empty label to live, and rename
+      and delete need a canonical name to act on.
+  - id: r2
+    kind: logical
+    claim: >-
+      Identity is the name rather than a generated id, which is also how
+      Keep behaves, and it keeps a note's labels a plain array of strings
+      so the snapshot format is untouched.
+  - id: r3
+    kind: preference
+    claim: >-
+      Inventing a wire format as a side effect of building a drawer is
+      exactly what the ADR process is meant to prevent, so the
+      account-scoped sync question is deferred rather than settled in
+      passing.
+    owner: user
+alternatives:
+  - name: A reserved note id acting as an account-settings record
+    rejected_because: >-
+      The server is blind and would not notice, but it overloads "note"
+      to mean two things.
+  - name: A second synced entity kind
+    rejected_because: >-
+      It reintroduces the discriminator ADR-0011 removed.
+  - name: Leaving labels derived from the notes that carry them
+    rejected_because: >-
+      It is what this record exists to escape: an empty label has nowhere
+      to live, and rename and delete have no canonical name to act on.
+binds:
+  - frontend/lib/notes/data/labels_table.dart
+  - frontend/lib/notes/domain/label_entry.dart
+  - frontend/doc/architecture/labels.md
+detail:
+  - frontend/doc/architecture.md
+---
 
-- **Status:** **Superseded by [ADR-0018](0018-records-on-the-wire.md)**
-- **Decided:** 2026-08-01 · **Superseded:** 2026-08-01
-- **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
+# ADR-0017: Labels are entities locally; label sync is deferred
 
 > Superseded within the day. The local model here was right and survives;
 > the deferred sync question it left open is answered by

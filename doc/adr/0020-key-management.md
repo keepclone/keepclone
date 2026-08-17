@@ -1,11 +1,92 @@
-# ADR-0020: A passphrase-wrapped keyring, one recovery kit, no escrow
+---
+id: ADR-0020
+kind: decision
+title: A passphrase-wrapped keyring, one recovery kit, no escrow
+area: encryption
+status: accepted
+built: partial
+built_note: sharing and key rotation are designed and deliberately not built
+decided: 2026-08-02
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      Every record gets a fresh content key wrapped in a list, so sharing
+      later adds entries and re-encrypts nothing. The cost today is 32
+      random bytes, one extra AEAD operation and about 80 bytes per
+      record, which makes it the cheapest option-preserving decision
+      available.
+  - id: r2
+    kind: logical
+    claim: >-
+      The id key never rotates, because deriving record ids from the
+      encryption key would move the account's entry point when that key
+      changed — the one id a fresh device can compute without asking the
+      server.
+  - id: r3
+    kind: preference
+    claim: >-
+      No escrow code path exists in this repository and none will be
+      added. Whoever can recover can read, and keeping it out means "the
+      server cannot read your notes" needs no qualification and there is
+      no escrow branch to audit.
+    owner: user
+  - id: r4
+    kind: logical
+    claim: >-
+      The passphrase is optional and is not a security control. The
+      wrapping defends against one attacker — someone holding a server
+      dump — and against that a generated 128-bit recovery code is
+      stronger than a human-chosen passphrase. What a passphrase buys is
+      memorability.
+  - id: r5
+    kind: empirical
+    claim: >-
+      Pure-Dart Argon2id is not unusably slow: about 590 ms at
+      m=64 MiB, t=2, p=1 on a 2019 six-core laptop and about 170 ms at
+      the OWASP minimum. Parallelism is pinned to 1 because the library
+      runs lanes on spawned isolates, which hangs under `flutter_test`
+      and has no counterpart on web.
+    evidence: ../encryption.md
+alternatives:
+  - name: Encrypting records directly under an account key
+    rejected_because: >-
+      Sharing would become a format change plus a re-upload of everything
+      shared.
+  - name: Key escrow, or any operator recovery path
+    rejected_because: >-
+      Whoever can recover can read. A hosted control plane can store its
+      own wrapping beside the email and billing it already holds; keeping
+      it out of here leaves no escrow branch to audit.
+  - name: sodium
+    rejected_because: >-
+      The stronger primitive, but far less exercised in the Dart
+      ecosystem, and it obtains native code through build hooks — a
+      build-time dependency for Android, web and Linux desktop, against
+      the preference for pinned toolchains.
+  - name: Scheduled key rotation
+    rejected_because: >-
+      Rotation cannot un-expose what is already stored, epochs are
+      event-driven rather than scheduled, and the residual case does not
+      justify a resumable job re-uploading the whole account plus its
+      permanent maintenance.
+  - name: A passphrase demanded at account creation
+    rejected_because: >-
+      It is a convenience rather than a control, and it puts a wall in
+      front of the first note.
+refines: [ADR-0005, ADR-0018]
+binds:
+  - frontend/lib/core/crypto/**
+  - frontend/lib/auth/domain/keyring.dart
+  - frontend/lib/auth/domain/keyring_vault.dart
+  - doc/encryption.md
+  - doc/recovery.md
+detail:
+  - doc/encryption.md
+  - doc/recovery.md
+---
 
-- **Status:** Accepted, built; sharing and rotation deferred
-- **Decided:** 2026-08-02
-- **Refines:** [ADR-0005](0005-end-to-end-encryption-is-always-on.md),
-  [ADR-0018](0018-records-on-the-wire.md)
-- **Detail:** [`doc/encryption.md`](../encryption.md),
-  [`doc/recovery.md`](../recovery.md)
+# ADR-0020: A passphrase-wrapped keyring, one recovery kit, no escrow
 
 Three levels, each answering a different question:
 

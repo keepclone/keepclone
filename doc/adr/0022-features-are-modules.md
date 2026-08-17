@@ -1,8 +1,57 @@
-# ADR-0022: Every feature is a module that wires itself
+---
+id: ADR-0022
+kind: decision
+title: Every feature is a module that wires itself
+area: client
+status: accepted
+built: full
+built_note: >-
+  binding on new work; two features have a module and the rest get one
+  when they are next touched
+decided: 2026-08-03
+rationale:
+  - id: r1
+    kind: empirical
+    claim: >-
+      The periodic sync produced this. Its interval, timer, `ApiClient`,
+      `SyncEngine` and its policy for a failed sync all lived on a widget
+      state in `app.dart`, so the feature had no scope in which to state
+      its four preconditions — two were enforced only as a side effect of
+      a widget being keyed on the session, and two not at all.
+  - id: r2
+    kind: logical
+    claim: >-
+      None of that is fixed by moving code into a folder. It is fixed by
+      the feature having an owner and the composition root having nothing
+      to implement — the concern could not be tested without a widget
+      tree, because its guard was a widget tree.
+  - id: r3
+    kind: logical
+    claim: >-
+      The service owns the transaction boundary, because it is the only
+      thing that sees both the write and its publication. A repository
+      holds rows and queries and is not reached from outside its feature.
+alternatives:
+  - name: Wiring every feature in the composition root
+    rejected_because: >-
+      It leaves the composition root implementing what the feature should
+      own, which is exactly where the preconditions went missing.
+  - name: A visibility rule forbidding features to name each other
+    rejected_because: >-
+      That is not the question this settles. A module publishes what
+      callers need, including a repository if that is the honest answer.
+binds:
+  - frontend/lib/app.dart
+  - frontend/lib/auth/**
+  - frontend/lib/notes/**
+  - frontend/lib/settings/**
+  - frontend/lib/sync/**
+  - frontend/doc/architecture/layers.md
+detail:
+  - frontend/doc/architecture.md
+---
 
-- **Status:** Accepted, built; binding on new work
-- **Decided:** 2026-08-03
-- **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
+# ADR-0022: Every feature is a module that wires itself
 
 Each feature folder — `notes/`, `auth/`, `sync/`, `settings/` — has one
 class that builds the feature, publishes what the rest of the app may use,

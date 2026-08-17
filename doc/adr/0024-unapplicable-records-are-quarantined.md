@@ -1,12 +1,75 @@
-# ADR-0024: A record that cannot be applied is quarantined, not skipped
+---
+id: ADR-0024
+kind: decision
+title: A record that cannot be applied is quarantined, not skipped
+area: system
+status: accepted
+built: full
+decided: 2026-08-05
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      The cursor is forward-only, so a skipped record is not lost for
+      now, it is lost permanently. That is wrong for a device only
+      temporarily unable to read — a locked keyring, an epoch key not yet
+      fetched, a build that predates the record type.
+  - id: r2
+    kind: logical
+    claim: >-
+      Failing the flush is no better. The cursor is persisted after the
+      page is applied, so the page replays and throws forever, and
+      because pull runs before push the outbox never drains either. One
+      bad record wedges sync in both directions while the UI goes on
+      accepting edits.
+  - id: r3
+    kind: logical
+    claim: >-
+      A quarantined record must be frozen outbound too. This device's
+      queued snapshot was built from tables that provably exclude the
+      held version, so pushing it wins under last-write-wins and drops
+      content this device never saw — permanently, for the kinds that
+      keep only their newest version.
+  - id: r4
+    kind: logical
+    claim: >-
+      Order is per record, not global. Nothing in apply reads across
+      records, so a hold on one record does not require holding anything
+      else and replay never needs a global reset.
+  - id: r5
+    kind: logical
+    claim: >-
+      Not every failure is a poison record. A full disk or a corrupt
+      database is a broken device, where retrying is right and
+      quarantining would turn a transient local fault into permanent
+      per-record damage, so the owning domain declares the difference and
+      the catch never widens.
+alternatives:
+  - name: Skipping an unreadable record and advancing the cursor
+    rejected_because: >-
+      Forward-only means the record is lost permanently, including for
+      the upgrade that would have understood it.
+  - name: Letting the failure abort the flush
+    rejected_because: >-
+      The page replays forever and the outbox never drains behind it —
+      one bad record wedges sync in both directions.
+  - name: A reset-all-local-state recovery
+    rejected_because: >-
+      Per-record atomicity makes it unnecessary rather than merely
+      unpleasant: a throw mid-apply leaves nothing behind to reset.
+refines: [ADR-0021, ADR-0018]
+depends_on: [ADR-0023]
+binds:
+  - frontend/lib/sync/data/quarantine_repository.dart
+  - frontend/lib/sync/domain/sync_engine.dart
+  - frontend/lib/sync/domain/unreadable_record.dart
+  - frontend/doc/architecture/sync-engine.md
+detail:
+  - frontend/doc/architecture.md
+  - doc/encryption.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-05
-- **Refines:** [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md),
-  [ADR-0018](0018-records-on-the-wire.md)
-- **Depends on:** [ADR-0023](0023-records-route-to-their-domain.md)
-- **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md),
-  [`doc/encryption.md`](../encryption.md)
+# ADR-0024: A record that cannot be applied is quarantined, not skipped
 
 A record this device cannot apply is **held**, and the record it belongs to
 is **frozen in both directions** until the hold clears. The cursor keeps

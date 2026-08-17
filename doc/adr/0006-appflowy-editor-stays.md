@@ -1,8 +1,42 @@
-# ADR-0006: AppFlowy Editor stays
+---
+id: ADR-0006
+kind: decision
+title: AppFlowy Editor stays
+area: client
+status: accepted
+built: full
+decided: 2026-07-31
+rationale:
+  - id: r1
+    kind: empirical
+    claim: >-
+      It is integrated and working, and it covers Keep's formatting —
+      roughly h1/h2, bold, italic, underline, clear-formatting — with
+      room to grow.
+  - id: r2
+    kind: logical
+    claim: >-
+      It is heavier than needed, and that is affordable because the sync
+      layer does not depend on it: what crosses the network is a snapshot
+      the server never parses, so swapping editors later is a
+      client-local migration rather than a protocol change.
+alternatives:
+  - name: super_editor
+    rejected_because: >-
+      Finer per-line control, and worth a spike only when the checklist
+      experience fights us — not before.
+  - name: flutter_quill
+    rejected_because: >-
+      A Delta model close to Keep's line model, and the same timing: a
+      spike when checklists fight us, not a swap now.
+binds:
+  - frontend/lib/notes/presentation/note_editor/**
+  - frontend/doc/architecture/editor.md
+detail:
+  - frontend/doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-07-31
-- **Detail:** [`frontend/doc/architecture.md`](../../frontend/doc/architecture.md)
+# ADR-0006: AppFlowy Editor stays
 
 ## Why
 

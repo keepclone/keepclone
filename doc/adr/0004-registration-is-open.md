@@ -1,7 +1,35 @@
-# ADR-0004: Registration is open
+---
+id: ADR-0004
+kind: decision
+title: Registration is open
+area: auth
+status: accepted
+built: full
+decided: 2026-07-30
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      The deployment target is a private network — a LAN or WireGuard —
+      where reachability is the real gate. Anyone who can reach the API
+      is already inside the perimeter that matters.
+  - id: r2
+    kind: preference
+    claim: >-
+      Admin-provisioning adds an operational step to a single-user
+      install for security the network perimeter already provides.
+    owner: user
+alternatives:
+  - name: Admin-provisioned accounts
+    rejected_because: >-
+      It adds an operational step to a single-user install for security
+      the network perimeter already provides.
+binds:
+  - backend/src/main/kotlin/com/keepclone/backend/account/**
+  - backend/src/main/kotlin/com/keepclone/backend/server/**
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-07-30
+# ADR-0004: Registration is open
 
 Anyone who can reach the API can create an account.
 

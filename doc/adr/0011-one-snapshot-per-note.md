@@ -1,9 +1,54 @@
-# ADR-0011: One snapshot per note — no note/document split on the wire
+---
+id: ADR-0011
+kind: decision
+title: One snapshot per note — no note/document split on the wire
+area: system
+status: accepted
+built: full
+decided: 2026-08-01
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      The split existed because the two halves were expected to sync
+      differently — note-domain events beside document operations, for
+      OT. Once documents became snapshots the note-domain change log was
+      the last piece of an abandoned model: write-only, never read, never
+      returned by pull.
+  - id: r2
+    kind: empirical
+    claim: >-
+      Bandwidth is not the argument. A metadata write re-uploads ~1.5 KB
+      for a typical note and ~43 KB for one at Keep's ~20k character
+      limit, which at a few dozen metadata actions a day is noise.
+  - id: r3
+    kind: logical
+    claim: >-
+      The real cost — a metadata write carrying a possibly-stale body —
+      is narrowed by clients draining pull before they push and made
+      recoverable by retained history.
+  - id: r4
+    kind: logical
+    claim: >-
+      The split would have cost a stream discriminator the server has to
+      see in order to group by it: a column that exists only to serve a
+      distinction the server is not supposed to have.
+alternatives:
+  - name: Two snapshot streams per note, metadata and document
+    rejected_because: >-
+      It needs a discriminator column the server would have to read, a
+      second convergence domain, and a client that merges two streams per
+      note — for a bandwidth saving that is noise at this size.
+refines: [ADR-0002]
+binds:
+  - frontend/lib/notes/domain/note_snapshot.dart
+  - frontend/lib/sync/**
+  - doc/architecture/records.md
+detail:
+  - doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-01
-- **Refines:** [ADR-0002](0002-notes-sync-as-whole-snapshots.md)
-- **Detail:** [`doc/architecture.md`](../architecture.md)
+# ADR-0011: One snapshot per note — no note/document split on the wire
 
 A note syncs as **one snapshot** carrying both its metadata (title, pinned,
 archived, labels, rank, `trashed_at`) and its document content. The server

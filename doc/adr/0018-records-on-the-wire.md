@@ -1,12 +1,86 @@
-# ADR-0018: Records on the wire; notes, labels and settings are all records
+---
+id: ADR-0018
+kind: decision
+title: Records on the wire; notes, labels and settings are all records
+area: system
+status: accepted
+built: full
+decided: 2026-08-01
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      A label can exist before any note carries it, and renaming one must
+      not rewrite every note. Neither is expressible with labels as
+      strings, so labels need a home on the wire and notes must reference
+      them by id.
+  - id: r2
+    kind: logical
+    claim: >-
+      Every additional table is a permanent leak. A server storing labels
+      in a `label` table knows how much label data each account has and
+      which rows to look at first, and that property is not recoverable
+      once given away.
+  - id: r3
+    kind: logical
+    claim: >-
+      One table forces append-only anyway: a blind server cannot know
+      which rows to mutate rather than append without a discriminator on
+      the row, and that discriminator is exactly the thing that must not
+      exist.
+  - id: r4
+    kind: logical
+    claim: >-
+      Deriving the settings record id keeps "no record id is special"
+      true as an invariant. A constant is a landmark, and landmarks
+      accrete: the next feature copies the pattern until the server holds
+      a map of the data model.
+  - id: r5
+    kind: logical
+    claim: >-
+      The labels record is a map merged by union with last-write-wins per
+      entry, because two devices creating labels concurrently produce
+      different ids and both must survive — which a single
+      last-write-wins blob would clobber.
+alternatives:
+  - name: Semantic tables per kind
+    rejected_because: >-
+      They read better in psql and hand the server a permanent map of the
+      data model. The ergonomics loss is confined to ad-hoc sessions; the
+      privacy loss is not recoverable.
+  - name: A mutable row per kind with optimistic concurrency
+    rejected_because: >-
+      Two write paths, two failure modes and a pull that merges sequences
+      across tables — to detect a conflict the merge already resolves for
+      the kinds it was true of.
+  - name: A well-known constant settings record id
+    rejected_because: >-
+      A landmark by value, and landmarks accrete. The derivation costs
+      one HKDF and keeps the invariant intact.
+  - name: Dropping a label entry outright on delete
+    rejected_because: >-
+      The merge function would resurrect it from any device holding an
+      older copy, and an interrupted run would leave notes pointing at
+      nothing.
+  - name: Normalising a note's label ids when it is saved
+    rejected_because: >-
+      It would inject changes the user did not make into retained
+      history, and alias resolution is mandatory regardless — so it only
+      buys fewer map lookups.
+supersedes: [ADR-0017]
+refines: [ADR-0011, ADR-0012]
+binds:
+  - frontend/lib/sync/domain/record_ids.dart
+  - frontend/lib/sync/**
+  - backend/src/main/kotlin/com/keepclone/backend/sync/**
+  - doc/architecture/records.md
+  - doc/architecture/account-records.md
+detail:
+  - doc/architecture.md
+  - doc/security.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-01
-- **Supersedes:** [ADR-0017](0017-labels-are-entities.md)
-- **Refines:** [ADR-0011](0011-one-snapshot-per-note.md),
-  [ADR-0012](0012-blind-append-only-log.md)
-- **Detail:** [`doc/architecture.md`](../architecture.md),
-  [`doc/security.md`](../security.md)
+# ADR-0018: Records on the wire; notes, labels and settings are all records
 
 The sync log stores **records**: an opaque id and an opaque blob. A note is a
 record. The account's labels are a record. The account's settings are a

@@ -1,10 +1,76 @@
-# ADR-0019: Accounts authenticate with an API key, not email and password
+---
+id: ADR-0019
+kind: decision
+title: Accounts authenticate with an API key, not email and password
+area: auth
+status: accepted
+built: full
+decided: 2026-08-02
+revised: [2026-08-07]
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      The audit was one-sided. Email was a lookup key for login and
+      nothing else — never verified, never sent to, no reset flow — and
+      it was the only personal datum in the schema, which the security
+      document had to list as something the server knows even with
+      encryption fully on.
+  - id: r2
+    kind: logical
+    claim: >-
+      The password's entire job was to be a memorable string that could
+      enrol a second device, and it cost BCrypt, a dummy-hash timing
+      defence, email normalisation, a unique-index race on registration
+      and two error codes.
+  - id: r3
+    kind: logical
+    claim: >-
+      The key must not become the bearer token. Per-device identity is
+      load-bearing for sync — a tombstone may only be dropped once every
+      device's cursor is past it — and one shared key makes devices
+      indistinguishable.
+  - id: r4
+    kind: logical
+    claim: >-
+      A hosted offering does need email, billing and consent, and none of
+      that belongs in a server whose defining property is that it cannot
+      read anything. API keys are the correct seam for that control
+      plane, not an obstacle to it.
+  - id: r5
+    kind: preference
+    claim: >-
+      The user should still have to keep exactly one thing, so account
+      creation produces a recovery kit — server URL, API key, recovery
+      code — shown once.
+    owner: user
+alternatives:
+  - name: Email and password
+    rejected_because: >-
+      Email was never verified or sent to and was the only personal datum
+      in the schema; the password bought one memorable enrolment string
+      for the cost of BCrypt, a timing defence, normalisation and a
+      registration race.
+  - name: The API key as the bearer token on every request
+    rejected_because: >-
+      One shared key across devices makes them indistinguishable, so
+      either tombstone collection dies or a device id goes back onto the
+      wire, which the sync contract forbids.
+  - name: Cascading a key revocation to the devices it enrolled
+    rejected_because: >-
+      Rotating a key would become a mass logout. Revoking a device is the
+      primary action and is real on its own.
+refines: [ADR-0003, ADR-0004]
+binds:
+  - backend/src/main/kotlin/com/keepclone/backend/auth/**
+  - frontend/lib/auth/**
+  - backend/doc/architecture/authentication.md
+derives_from: [ADR-0001]
+detail:
+  - backend/doc/architecture.md
+---
 
-- **Status:** Accepted, built
-- **Decided:** 2026-08-02 (revised 2026-08-07)
-- **Revises:** [ADR-0003](0003-opaque-per-device-tokens.md),
-  [ADR-0004](0004-registration-is-open.md)
-- **Detail:** [`backend/doc/architecture.md`](../../backend/doc/architecture.md)
+# ADR-0019: Accounts authenticate with an API key, not email and password
 
 An account has no email and no password. It has one or more **API keys**: 256
 random bits, stored as a SHA-256 hash. A key is an *enrolment* credential —

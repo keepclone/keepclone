@@ -1,7 +1,59 @@
-# ADR-0014: Attachments are content-addressed blobs, not inlined content
+---
+id: ADR-0014
+kind: decision
+title: Attachments are content-addressed blobs, not inlined content
+area: system
+status: accepted
+built: none
+decided: 2026-08-01
+rationale:
+  - id: r1
+    kind: empirical
+    claim: >-
+      Inlining multiplies every number in the system by a thousand. A
+      metadata write re-uploads the whole note, which is trivial at
+      ~1.5 KB and untenable at 2 MB, and retained history would keep
+      every version of every blob.
+  - id: r2
+    kind: logical
+    claim: >-
+      A snapshot is ordered by `seq` and versioned; an attachment is
+      immutable, has no versions and nothing to order, and dedup needs
+      the hash as its key. The shape is different, so the table is.
+  - id: r3
+    kind: logical
+    claim: >-
+      Hashing the ciphertext rather than the plaintext keeps accounts
+      isolated structurally: two accounts encrypting the same image use
+      different keys, so there is no shared blob, no cross-account delete
+      and no confirmation-of-file oracle.
+  - id: r4
+    kind: logical
+    claim: >-
+      Only the client can see which hashes an encrypted document
+      references, so the client identifies orphans and the server
+      executes without understanding — the same division of labour as
+      note deletion.
+alternatives:
+  - name: Inlining attachments in content_json
+    rejected_because: >-
+      Every metadata write would re-upload megabytes, and retained
+      history would keep every version of every blob.
+  - name: Hashing the plaintext, or convergent encryption
+    rejected_because: >-
+      It restores cross-account dedup that is worthless for a personal
+      notes app, and hands the server a confirmation-of-file oracle.
+  - name: Sharing the snapshot table
+    rejected_because: >-
+      Pull pages by row count, so one page could be hundreds of
+      megabytes and a device syncing text would download every voice
+      memo.
+binds:
+  - backend/src/main/kotlin/com/keepclone/backend/sync/**
+  - doc/architecture/records.md
+---
 
-- **Status:** Accepted, not built
-- **Decided:** 2026-08-01
+# ADR-0014: Attachments are content-addressed blobs, not inlined content
 
 Images and voice recordings are encrypted client-side, uploaded once to
 their own endpoint, and referenced from the document by hash. They do not
