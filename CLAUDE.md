@@ -54,11 +54,14 @@ rest. From the repo root:
 
 ```bash
 cd backend  && ./gradlew test        # unit + integration; needs a Docker daemon
-cd frontend && fvm dart format .     # must cd into frontend before using fvm; always use fvm and not a OS installation!
+cd frontend && fvm dart format .
 cd frontend && fvm dart run build_runner build --delete-conflicting-outputs
 cd frontend && fvm flutter analyze   # must be clean before a change is done
 cd frontend && fvm flutter test      # unit + widget + integration tests
 ```
+
+A `PreToolUse` hook refuses a Bash call that runs the toolchain any other
+way; `bin/doc/guard.md` says what it refuses and what it does not.
 
 The full stack comes up from `backend/` with `docker compose up --build -d`,
 on `:8080`. Two checks run by hand against a running stack and belong to no

@@ -51,3 +51,11 @@ bin/cairn task check --install-hook    # run the checks before each commit
 That turns on the tracked `.githooks/pre-commit`, which today refuses a
 commit naming a task by its directory instead of its id — a directory
 that moves twice in a task's life, while its id never changes.
+
+The second guard needs no install line: `.claude/settings.json` is
+tracked, and it runs `bin/cairn guard bash` before every Bash call an
+agent makes, refusing one that would run `fvm` outside `frontend/` or
+`flutter` or `dart` without it. Claude Code approves a project hook once
+per worktree — `/hooks` shows whether a session loaded it — and until
+then the guard is inert. What it refuses and what it cannot see is in
+[`bin/doc/guard.md`](bin/doc/guard.md).
