@@ -549,7 +549,7 @@ class _StripSurface extends StatelessWidget {
 /// `push_pin_outlined`, and the tooltip flips with it, so the state is said
 /// twice before any fill is involved. A third signal would buy nothing and
 /// would put the app's accent in the app bar, where the accent means nothing
-/// at all (`doc/roadmap/tasks/F048-editor-control-chrome/10-description.md`).
+/// at all (`F048`).
 class _PinAndArchive extends StatelessWidget {
   const _PinAndArchive({
     required this.session,

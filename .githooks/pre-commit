@@ -1,0 +1,3 @@
+#!/bin/sh
+# A task is referenced by its id, never by its path (doc/roadmap/00-RULES.md).
+exec bin/cairn task check

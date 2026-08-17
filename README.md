@@ -36,3 +36,18 @@ backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
   [`frontend/doc/architecture.md`](frontend/doc/architecture.md) for how it's built
 - [`backend/README.md`](backend/README.md) — run the server (`docker compose up`),
   and [`backend/doc/architecture.md`](backend/doc/architecture.md) for how it's built
+
+## Working in this repository
+
+[`bin/cairn`](bin/README.md) is one entry point over the project's own
+records — what to work on next, where a task lives, and the checks that
+keep those records honest. Once per clone:
+
+```sh
+pip install pyyaml                     # cairn needs Python 3 and PyYAML
+bin/cairn task check --install-hook    # run the checks before each commit
+```
+
+That turns on the tracked `.githooks/pre-commit`, which today refuses a
+commit naming a task by its directory instead of its id — a directory
+that moves twice in a task's life, while its id never changes.

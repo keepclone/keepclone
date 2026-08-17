@@ -744,8 +744,7 @@ void main() {
     // Pin and archive are toggles, and this screen makes a filled rounded
     // rectangle mean "on" in the formatting row — but their glyph already
     // flips and the tooltip flips with it, so a third signal would only put
-    // the app's accent in the app bar
-    // (`doc/roadmap/tasks/F048-editor-control-chrome/10-description.md`).
+    // the app's accent in the app bar (`F048`).
     final note = await harness.noteService.createNote();
 
     await openEditor(tester, harness, note.id);
