@@ -34,6 +34,8 @@ alternatives:
       and the first feature that depends on it ends end-to-end encryption
       as a client-only concern. Every device holds a full replica, so
       search is client-side anyway.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0001
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/**
   - doc/architecture/wire-contract.md

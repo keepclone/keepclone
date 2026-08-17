@@ -48,6 +48,8 @@ alternatives:
       A device that never comes back online never hears anything, so no
       amount of background work makes it a guarantee. The answer to a
       lost device is revoking it, not racing it.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0021
 binds:
   - frontend/lib/sync/domain/sync_scheduler.dart
   - frontend/lib/core/lifecycle/**

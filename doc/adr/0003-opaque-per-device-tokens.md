@@ -56,6 +56,8 @@ alternatives:
     rejected_because: >-
       The input is full-entropy random, so a slow KDF taxes every request
       without making the search space smaller.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0003
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/auth/**
   - frontend/lib/auth/**

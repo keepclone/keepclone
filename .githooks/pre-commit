@@ -1,3 +1,5 @@
 #!/bin/sh
 # A task is referenced by its id, never by its path (doc/roadmap/00-RULES.md).
-exec bin/cairn task check
+bin/cairn task check || exit 1
+# A decision graph that is still well-formed (doc/adr/00-RULES.md).
+exec bin/cairn adr check

@@ -151,6 +151,9 @@ recorded decisions intact, whatever part of the system it touches.
   Read it before writing a decision down, not before reading one.
 - **`doc/adr/schema.yml` is the record format**, and `doc/areas.yml` the
   `area` vocabulary both directories and the design notes share.
+- **`bin/cairn adr for <path>` says which decisions bind a path**, so the
+  ones governing the file you are about to change are a command rather
+  than a search; `adr graph <id>` adds the edges in both directions.
 
 ## Roadmap
 

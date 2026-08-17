@@ -19,9 +19,17 @@ directories share is [`doc/areas.yml`](../areas.yml).
 ## The decisions
 
 Every record carries its own `area` and `status`, so this table is a view
-over the frontmatter rather than a second source of it. It is **hand-kept
-until `F066` generates it**: `cairn adr` will read the records, and until
-it exists a new decision is added here by hand.
+over the frontmatter rather than a second source of it, and
+**`bin/cairn adr list --table` renders it** from the records. It prints
+to stdout: the file stays hand-kept, so adding a decision is a paste
+rather than a build step, and the frontmatter is what the two are
+reconciled against.
+
+Reading the index is not the only way in. `bin/cairn adr for <path>`
+names the records that bind a file or a directory, which is the question
+this table gets opened for; `bin/cairn adr graph <id>` adds the edges in
+both directions. [`bin/doc/adr.md`](../../bin/doc/adr.md) is the
+reference.
 
 Area says which part of the project a decision binds — *System* for what
 crosses the wire and how both sides agree on it, *Auth* for identity and
@@ -54,14 +62,14 @@ record's `## Revisions` section and in git.
 | [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | System | Accepted, built |
 | [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | System | Accepted, built |
 | [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | System | Accepted, not built |
-| [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | System | Accepted, partly built; no manual reordering yet |
-| [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | System | Accepted, built; retention policy deferred |
+| [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | System | Accepted, partly built; the rank algorithm ships; there is no manual reordering yet |
+| [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | System | Accepted, partly built; the retention policy is deferred, deliberately and by name |
 | [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | System | Superseded by [0018](0018-records-on-the-wire.md) |
 | [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | System | Accepted, built |
 | [0019](0019-api-keys-not-passwords.md) | Accounts authenticate with an API key, not email and password | Auth | Accepted, built |
-| [0020](0020-key-management.md) | A passphrase-wrapped keyring, one recovery kit, no escrow | Encryption | Accepted, built; sharing and rotation deferred |
-| [0021](0021-foreground-sync-and-best-effort-delivery.md) | Sync runs in the foreground; delivery is best-effort on the way out | System | Accepted, built; background delivery deferred |
-| [0022](0022-features-are-modules.md) | Every feature is a module that wires itself | Client | Accepted, built; binding on new work |
+| [0020](0020-key-management.md) | A passphrase-wrapped keyring, one recovery kit, no escrow | Encryption | Accepted, partly built; sharing and key rotation are designed and deliberately not built |
+| [0021](0021-foreground-sync-and-best-effort-delivery.md) | Sync runs in the foreground; delivery is best-effort on the way out | System | Accepted, partly built; platform-scheduled background delivery is deferred, not rejected |
+| [0022](0022-features-are-modules.md) | Every feature is a module that wires itself | Client | Accepted, built; binding on new work; two features have a module and the rest get one when they are next touched |
 | [0023](0023-records-route-to-their-domain.md) | Features reach the wire through one record gateway | System | Accepted, built |
 | [0024](0024-unapplicable-records-are-quarantined.md) | A record that cannot be applied is quarantined, not skipped | System | Accepted, built |
 | [0025](0025-backend-slices-own-their-tables.md) | A backend slice owns its tables and is reached by a named call | Backend | Accepted, built |
@@ -70,4 +78,4 @@ record's `## Revisions` section and in git.
 | [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | System | Accepted, built |
 | [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | System | Accepted, built |
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | System | Accepted, built |
-| [0031](0031-the-notes-list-computes-its-own-layout.md) | The notes list predicts its cards' heights and packs them itself | Client | Accepted, built |
+| [0031](0031-the-notes-list-computes-its-own-layout.md) | The notes list computes its own layout | Client | Accepted, built |

@@ -59,6 +59,8 @@ alternatives:
       says the same thing, and part of the request did succeed.
 refines: [ADR-0021, ADR-0024, ADR-0012]
 depends_on: [ADR-0027]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0028
 binds:
   - frontend/lib/sync/domain/outbox_hold.dart
   - frontend/lib/sync/domain/sync_engine.dart

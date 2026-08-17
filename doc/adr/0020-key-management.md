@@ -75,6 +75,8 @@ alternatives:
       It is a convenience rather than a control, and it puts a wall in
       front of the first note.
 refines: [ADR-0005, ADR-0018]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0020
 binds:
   - frontend/lib/core/crypto/**
   - frontend/lib/auth/domain/keyring.dart

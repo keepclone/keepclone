@@ -9,9 +9,10 @@ two invocations you would actually type.
 
 So no row enumerates a flag. Parameters appear only inside an example you
 could paste, and a reader who needs to know what a flag does follows that
-row's reference. The three reference pages are
+row's reference. The four reference pages are
 [`bin/doc/roadmap.md`](../bin/doc/roadmap.md),
-[`bin/doc/task.md`](../bin/doc/task.md) and
+[`bin/doc/task.md`](../bin/doc/task.md),
+[`bin/doc/adr.md`](../bin/doc/adr.md) and
 [`bin/doc/guard.md`](../bin/doc/guard.md);
 [`bin/README.md`](../bin/README.md) covers the tool itself — what to
 install, the command tree, the exit codes.
@@ -40,6 +41,7 @@ agent loads every turn; they are repeated below with the rest.
 | [Is the board still honest?](#is-the-board-still-honest) |
 | [This task is reviewed: finish it](#this-task-is-reviewed-finish-it) |
 | [What will the harness refuse before it runs?](#what-will-the-harness-refuse-before-it-runs) |
+| [What governs this file, and what does this decision rest on?](#what-governs-this-file-and-what-does-this-decision-rest-on) |
 | [Is the code still good?](#is-the-code-still-good) |
 | [Does the running stack actually work?](#does-the-running-stack-actually-work) |
 
@@ -259,6 +261,95 @@ what a call would do without spending a turn finding out:
 ```sh
 echo '{"tool_name":"Bash","cwd":"'"$PWD"'","tool_input":{"command":"fvm flutter test"}}' \
   | bin/cairn guard bash
+```
+
+---
+
+## What governs this file, and what does this decision rest on?
+
+Thirty-five records, seven areas, 82 `binds` globs. Narrowing them to
+the four that bind a path is a set operation over typed fields; deciding
+whether those four allow what you are about to write is not
+([P001](principles/P001-tool-narrows-agent-argues.md)). These commands
+do the first half. None of them writes a record.
+
+### `bin/cairn adr for <path>`
+
+**Who** both, and **agent** especially · **Reference**
+[`bin/doc/adr.md`](../bin/doc/adr.md#adr-for)
+
+Which decisions and principles bind a file or a directory. The failure
+this prevents is not a slow search: an agent does not grep for something
+whose existence it does not suspect, and then writes code that quietly
+contradicts a settled decision. The query does not have to exist yet,
+which is the main case — you are about to create the file. It
+over-returns rather than miss one.
+
+```sh
+bin/cairn adr for frontend/lib/notes
+bin/cairn adr for backend/src/main/kotlin/com/keepclone/backend/sync
+```
+
+### `bin/cairn adr graph <id>`
+
+**Who** both, and **agent** especially · **Reference**
+[`bin/doc/adr.md`](../bin/doc/adr.md#adr-graph)
+
+What a record refines, depends on, supersedes and derives from — and
+what does each of those to it. Reverse edges are never written down, so
+this is the only thing that can answer the second half: reading the file
+tells you what it points at and nothing about what leans on it. For a
+principle it also names the roadmap tasks carrying `derives_from`.
+
+```sh
+bin/cairn adr graph ADR-0012
+bin/cairn adr graph P001
+```
+
+### `bin/cairn adr rests-on <id>#<claim>`
+
+**Who** both · **Reference**
+[`bin/doc/adr.md`](../bin/doc/adr.md#adr-rests-on)
+
+What is built on one claim, so that invalidating a measurement finds
+everything that has to be re-read. Typed edges and prose mentions come
+back separately, because one is a relationship a tool can traverse and
+the other is a sentence somebody wrote.
+
+```sh
+bin/cairn adr rests-on ADR-0001#r1
+```
+
+### `bin/cairn adr check`
+
+**Who** both · **Reference**
+[`bin/doc/adr.md`](../bin/doc/adr.md#adr-check)
+
+Dangling references, cycles, a superseded record something still rests
+on, a missing field, an unknown claim kind, a `binds` glob matching
+nothing. The pre-commit hook runs it after `task check`, so running it
+yourself only moves a refusal earlier, where it is cheap. It reads its
+vocabulary from `doc/adr/schema.yml` and `doc/areas.yml`, so the schema
+stays the one place a field is declared.
+
+```sh
+bin/cairn adr check
+```
+
+### `bin/cairn adr list`
+
+**Who** both · **Reference**
+[`bin/doc/adr.md`](../bin/doc/adr.md#adr-list)
+
+Every record as one line, and with `--table` the index table
+`doc/adr/README.md` carries — printed to stdout for the maintainer to
+paste, never written. Adding a decision otherwise means editing the
+record and then editing the index to say the same thing again, which is
+the pair that drifts.
+
+```sh
+bin/cairn adr list | grep ' none '   # settled, and nothing implements it
+bin/cairn adr list --table
 ```
 
 ---

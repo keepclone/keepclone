@@ -47,6 +47,8 @@ alternatives:
       yet. Record it here when one arrives.
 refines: [ADR-0026]
 depends_on: [ADR-0018]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0029
 binds:
   - frontend/lib/core/network/api_version.dart
   - backend/src/main/kotlin/com/keepclone/backend/server/**

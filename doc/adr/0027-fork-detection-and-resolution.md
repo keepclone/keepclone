@@ -62,6 +62,8 @@ alternatives:
       debt, and it piles up under chained forks.
 refines: [ADR-0002, ADR-0018, ADR-0021]
 depends_on: [ADR-0016, ADR-0013, ADR-0023]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0027
 binds:
   - frontend/lib/sync/domain/fork_outcome.dart
   - frontend/lib/sync/data/record_heads_table.dart

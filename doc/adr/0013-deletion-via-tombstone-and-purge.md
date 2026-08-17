@@ -51,6 +51,8 @@ alternatives:
       It answers a different question. Any later write to a trashed note
       grants it another window, and a snapshot whose last edit predates
       its trashing comes due before anyone could see it.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0013
 binds:
   - frontend/lib/notes/**
   - backend/src/main/kotlin/com/keepclone/backend/sync/**

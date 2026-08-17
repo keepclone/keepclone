@@ -14,8 +14,10 @@ description: >
   them.
 
   The rules that govern editing these records are in
-  doc/adr/00-RULES.md. The queries that read this schema are task F066;
-  nothing validates it today.
+  doc/adr/00-RULES.md. `bin/cairn adr` reads this file rather than
+  carrying a copy of it, and `bin/cairn adr check` — which the
+  pre-commit hook runs — validates every record against what is
+  declared here.
 
 ###############################################################################
 # Layout
@@ -310,11 +312,21 @@ edges:
     A fifth edge kind needs a stated reason, the same way an `area` value
     does.
 
+  claim_suffix: >
+    An edge value may name one claim inside the record it points at:
+    `depends_on: [ADR-0001#r1]`. The suffix is optional everywhere —
+    with it the edge rests on that one claim, without it on the whole
+    record — and naming a claim the target has not got is a finding.
+
+    `bin/cairn adr rests-on ADR-0001#r1` reads these, and reports the
+    records whose prose names the same token beside them, kept apart.
+
   no_reverse_edges: >
     An edge is recorded once, in one direction, on the record that argues
     it. `refined_by`, `superseded_by` and `derives` never appear as data —
-    F066 computes the reverse. The prose keeps pointing both ways, which
-    is a separate requirement and stays.
+    `bin/cairn adr graph <id>` computes the reverse, and every record's
+    frontmatter carries a comment saying so. The prose keeps pointing
+    both ways, which is a separate requirement and stays.
 
   the_sentence_rule: >
     An edge exists only where a sentence in the record shows it. The

@@ -48,6 +48,8 @@ alternatives:
       Pull pages by row count, so one page could be hundreds of
       megabytes and a device syncing text would download every voice
       memo.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0014
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - doc/architecture/records.md

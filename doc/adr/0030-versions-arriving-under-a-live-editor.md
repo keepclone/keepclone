@@ -74,6 +74,8 @@ alternatives:
       else was part of.
 refines: [ADR-0027, ADR-0016, ADR-0024]
 depends_on: [ADR-0028, ADR-0011]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0030
 binds:
   - frontend/lib/notes/data/held_note_version_repository.dart
   - frontend/lib/notes/domain/held_note_version.dart

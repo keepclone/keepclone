@@ -57,6 +57,8 @@ alternatives:
       the handler is the same chokepoint one step later and in the right
       layer.
 refines: [ADR-0016, ADR-0018, ADR-0022]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0023
 binds:
   - frontend/lib/sync/domain/record_gateway.dart
   - frontend/lib/sync/domain/record_handler.dart

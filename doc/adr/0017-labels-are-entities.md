@@ -43,6 +43,8 @@ alternatives:
     rejected_because: >-
       It is what this record exists to escape: an empty label has nowhere
       to live, and rename and delete have no canonical name to act on.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0017
 binds:
   - frontend/lib/notes/data/labels_table.dart
   - frontend/lib/notes/domain/label_entry.dart

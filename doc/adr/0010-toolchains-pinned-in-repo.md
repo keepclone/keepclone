@@ -20,14 +20,8 @@ rationale:
       foojay resolver, so a version manager beside it would duplicate
       what the build does and add a tool to install first.
 alternatives:
-  - name: mise
-    rejected_because: >-
-      Another tool to install, duplicating what the Gradle wrapper plus
-      toolchains and the foojay resolver already do natively.
-  - name: .sdkmanrc
-    rejected_because: >-
-      Same cost as mise, and it pins only the JVM side while the client
-      still needs fvm.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0010
 binds:
   - frontend/.fvmrc
   - frontend/pubspec.yaml
@@ -43,8 +37,4 @@ foojay resolver, which downloads JDK 25 itself.
 ## Why
 
 A contributor needs only *some* JDK to launch Gradle, and `fvm` for the
-client — the build pins the real versions. Chosen over `mise` or
-`.sdkmanrc`, which require installing another tool and duplicate what
-Gradle already does natively.
-
-Versions: Spring Boot 4.1, Java 25, Postgres 17, Kotlin per the Boot BOM.
+client — the build pins the real versions.

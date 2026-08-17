@@ -40,6 +40,8 @@ alternatives:
       second convergence domain, and a client that merges two streams per
       note — for a bandwidth saving that is noise at this size.
 refines: [ADR-0002]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0011
 binds:
   - frontend/lib/notes/domain/note_snapshot.dart
   - frontend/lib/sync/**

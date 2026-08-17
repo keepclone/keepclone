@@ -62,6 +62,8 @@ alternatives:
       The server must enforce one of them and must not see the other.
 refines: [ADR-0018]
 depends_on: [ADR-0024, ADR-0016]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0026
 binds:
   - frontend/lib/sync/domain/payload_format.dart
   - frontend/lib/sync/data/applied_record_formats_table.dart

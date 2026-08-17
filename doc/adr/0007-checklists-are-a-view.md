@@ -24,6 +24,8 @@ alternatives:
     rejected_because: >-
       It splits the data model over a presentation concern, and inline
       formatting would not survive the toggle in either direction.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0007
 binds:
   - frontend/lib/notes/domain/note_content.dart
   - frontend/lib/notes/presentation/note_editor/**

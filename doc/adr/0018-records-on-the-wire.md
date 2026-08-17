@@ -69,6 +69,8 @@ alternatives:
       buys fewer map lookups.
 supersedes: [ADR-0017]
 refines: [ADR-0011, ADR-0012]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0018
 binds:
   - frontend/lib/sync/domain/record_ids.dart
   - frontend/lib/sync/**

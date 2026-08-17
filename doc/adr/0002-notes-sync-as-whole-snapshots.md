@@ -42,6 +42,8 @@ alternatives:
       an offline device no longer refer to anything real, and reconciling
       them is weeks of work that AppFlowy does in a separate Rust CRDT
       rather than in the editor.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0002
 binds:
   - frontend/lib/sync/**
   - frontend/lib/notes/domain/note_snapshot.dart

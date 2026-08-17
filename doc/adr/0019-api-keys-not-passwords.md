@@ -61,6 +61,8 @@ alternatives:
       Rotating a key would become a mass logout. Revoking a device is the
       primary action and is real on its own.
 refines: [ADR-0003, ADR-0004]
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0019
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/auth/**
   - frontend/lib/auth/**

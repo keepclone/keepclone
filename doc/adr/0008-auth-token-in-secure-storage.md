@@ -24,6 +24,8 @@ alternatives:
       It is where the device id lives, which identifies without
       authorizing. A bearer token is a credential and belongs in the
       platform keychain.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0008
 binds:
   - frontend/lib/auth/data/session_store.dart
   - frontend/lib/auth/data/keyring_store.dart

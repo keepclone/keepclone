@@ -62,6 +62,8 @@ alternatives:
       Nothing needs it. A client that drains pull before pushing never
       pulls its own writes back, and `client_change_id` is unique per
       account without qualifying by device.
+# Reverse edges are derived, never written:
+#   bin/cairn adr graph ADR-0012
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - backend/src/main/resources/db/migration/V1__init.sql
