@@ -160,9 +160,11 @@ it touches.
 `doc/roadmap/instructions.md` is the workflow it runs on — read it before
 creating, preparing or finishing a task, not only before browsing one.
 
-- **A task is a directory**, `tasks/<id>-<slug>/`, whatever its status. The
-  status lives in its `00-meta.yml`; changing it is a one-line edit, never a
-  directory move.
+- **A task is a directory**, `<id>-<slug>/`, in one of three tiers under
+  `tasks/`: the working set at the top, `backlog/`, and `archive/` for what
+  is finished. The status lives in its `00-meta.yml` and the tier follows
+  from it — `bin/cairn task organize` moves the directory in the same commit
+  as the status edit. Reference a task by its id, never by its path.
 - **`doc/roadmap/00-RULES.md` governs the roadmap itself** — how tasks are
   referenced, how ids are allocated, what the tooling may not do. Read it
   before changing the roadmap's structure, not before working a task.

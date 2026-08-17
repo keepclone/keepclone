@@ -27,7 +27,9 @@
   // this mapping the YAML extension falls back to whatever it has cached,
   // which reported ai_confidence, ai_confidence_reason and updated as
   // disallowed even though doc/roadmap/schema.yml defines all three.
+  // The glob is `**` rather than `*` because a task sits in one of three
+  // tiers: at the top level, under backlog/ or under archive/.
   "yaml.schemas": {
-    "./doc/roadmap/task-meta.schema.json": "doc/roadmap/tasks/*/00-meta.yml"
+    "./doc/roadmap/task-meta.schema.json": "doc/roadmap/tasks/**/00-meta.yml"
   }
 }
