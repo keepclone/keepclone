@@ -27,6 +27,9 @@ belongs on the client.
 
 - `README.md` — what this is and an index of where to find what
 - `doc/adr/` — decisions that are settled, and why (start at its README)
+- `doc/principles/` — the frames decisions fall out of; few, and binding
+- `doc/design-notes/` — thinking that has not settled; each note ends in
+  the principles, decisions and tasks it produced, and what stayed open
 - `doc/architecture.md` — the system: data model, sync protocol, wire
   contract. An index; each scope has its own file under `doc/architecture/`
 - `doc/prototype.md` — product scope, and what is deliberately out of it
@@ -160,6 +163,9 @@ creating, preparing or finishing a task, not only before browsing one.
 - **A task is a directory**, `tasks/<id>-<slug>/`, whatever its status. The
   status lives in its `00-meta.yml`; changing it is a one-line edit, never a
   directory move.
+- **`doc/roadmap/00-RULES.md` governs the roadmap itself** — how tasks are
+  referenced, how ids are allocated, what the tooling may not do. Read it
+  before changing the roadmap's structure, not before working a task.
 - **`bin/roadmap.py` is read-only by design** (`status`, `next`).
   It reports the board and never writes it — task files are edited by hand.
 - **Follow the skill that matches the activity.** `doc/roadmap/skills/` has

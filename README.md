@@ -20,6 +20,10 @@ backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
   and how that keeps end-to-end encryption possible
 - [`doc/adr/`](doc/adr/README.md) — every settled decision, and the
   reasoning that settled it
+- [`doc/principles/`](doc/principles/README.md) — the frames those
+  decisions fall out of
+- [`doc/design-notes/`](doc/design-notes/) — the thinking that has not
+  settled yet, dated, each ending in what became of it
 - [`doc/security.md`](doc/security.md) — threat model: what a host can and
   cannot learn, and what is deliberately not defended against
 - [`doc/encryption.md`](doc/encryption.md) — how keys are made, stored and
