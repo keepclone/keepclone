@@ -32,6 +32,8 @@ backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
   passphrase is lost, in plain language
 - [`doc/roadmap/`](doc/roadmap/ROADMAP.md) — the single backlog: every open
   task, the release it sits in, and `bin/cairn roadmap next` for what to pick up
+- [`doc/toolbox.md`](doc/toolbox.md) — which command answers which question:
+  every command this repository is run with, what it is for, and who for
 - [`frontend/README.md`](frontend/README.md) — build/run/test the client, and
   [`frontend/doc/architecture.md`](frontend/doc/architecture.md) for how it's built
 - [`backend/README.md`](backend/README.md) — run the server (`docker compose up`),
@@ -59,3 +61,8 @@ agent makes, refusing one that would run `fvm` outside `frontend/` or
 per worktree — `/hooks` shows whether a session loaded it — and until
 then the guard is inert. What it refuses and what it cannot see is in
 [`bin/doc/guard.md`](bin/doc/guard.md).
+
+Everything either of you would run here — `bin/cairn`, both toolchains,
+the three suites and the two checks that need a running stack — has a row
+in [`doc/toolbox.md`](doc/toolbox.md) saying what it answers, who reaches
+for it, and how it is used day to day.

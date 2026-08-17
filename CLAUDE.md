@@ -60,6 +60,10 @@ cd frontend && fvm flutter analyze   # must be clean before a change is done
 cd frontend && fvm flutter test      # unit + widget + integration tests
 ```
 
+`doc/toolbox.md` is the full list — every command run here, the question
+it answers and who reaches for it. A command without a row there is not
+shipped.
+
 A `PreToolUse` hook refuses a Bash call that runs the toolchain any other
 way; `bin/doc/guard.md` says what it refuses and what it does not.
 

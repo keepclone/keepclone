@@ -1,0 +1,406 @@
+# The toolbox
+
+Which command answers which question. Every command this repository is
+run with has a row here: what it is for, who reaches for it, and one or
+two invocations you would actually type.
+
+> **This page says what exists and why you would reach for it.
+> `bin/doc/*.md` says how it works.**
+
+So no row enumerates a flag. Parameters appear only inside an example you
+could paste, and a reader who needs to know what a flag does follows that
+row's reference. The three reference pages are
+[`bin/doc/roadmap.md`](../bin/doc/roadmap.md),
+[`bin/doc/task.md`](../bin/doc/task.md) and
+[`bin/doc/guard.md`](../bin/doc/guard.md);
+[`bin/README.md`](../bin/README.md) covers the tool itself — what to
+install, the command tree, the exit codes.
+
+**A command without a row here is not shipped.**
+`bin/tests/test_toolbox.py` holds both halves of that: every command in
+the real parser tree has a row, and every `bin/cairn` invocation on this
+page names a command that exists. It checks that a row is there. It runs
+nothing — whether an example still works, and whether the rows that are
+not `bin/cairn` still do, is the reader's judgement and no test's.
+
+The rows marked **agent** are as much the point of this page as the rest
+([P001](principles/P001-tool-narrows-agent-argues.md)): a command is
+deterministic, fast and costs no tokens, and working the same answer out
+by reasoning is none of the three. Those rows say what the agent would
+otherwise be doing by hand.
+
+`bin/cairn` needs Python 3 and PyYAML. [`CLAUDE.md`](../CLAUDE.md) keeps
+the toolchain lines it has always carried, because that is the file an
+agent loads every turn; they are repeated below with the rest.
+
+| Question |
+| -------- |
+| [What should I work on, and where does everything stand?](#what-should-i-work-on-and-where-does-everything-stand) |
+| [Where is that task, and how do I make or move one?](#where-is-that-task-and-how-do-i-make-or-move-one) |
+| [Is the board still honest?](#is-the-board-still-honest) |
+| [This task is reviewed: finish it](#this-task-is-reviewed-finish-it) |
+| [What will the harness refuse before it runs?](#what-will-the-harness-refuse-before-it-runs) |
+| [Is the code still good?](#is-the-code-still-good) |
+| [Does the running stack actually work?](#does-the-running-stack-actually-work) |
+
+---
+
+## What should I work on, and where does everything stand?
+
+### `bin/cairn roadmap next`
+
+**Who** both · **Reference**
+[`bin/doc/roadmap.md`](../bin/doc/roadmap.md#roadmap-next)
+
+Ranks the whole board — milestone order, then lifecycle status, then the
+milestone's own sequence, then ICE — drops every task with a dependency
+that is not `done`, and names the skill that moves the winner on. An
+agent asked to pick something up otherwise opens every `00-meta.yml` and
+ranks them itself, which is slower and disagrees with the board.
+
+```sh
+bin/cairn roadmap next
+bin/cairn roadmap next --json
+```
+
+### `bin/cairn roadmap status`
+
+**Who** both · **Reference**
+[`bin/doc/roadmap.md`](../bin/doc/roadmap.md#roadmap-status)
+
+The whole board, one line per task — milestone, id, status, holder,
+title — so filtering is `grep` and counting is `awk`, and the answer
+costs one command rather than a walk over a hundred `00-meta.yml` files.
+The holder column is derived from branch names across every worktree, so
+"is somebody already on this?" is answered from `main`, before the work
+is merged and without a claim anyone has to remember to release — which
+is not a question this checkout can answer on its own at all.
+
+```sh
+bin/cairn roadmap status | grep '^v1 '     # the milestone being worked
+bin/cairn roadmap status -d | grep '⚠'     # a prerequisite planned too late
+```
+
+### `bin/cairn roadmap overview`
+
+**Who** maintainer · **Reference**
+[`bin/doc/roadmap.md`](../bin/doc/roadmap.md#roadmap-overview)
+
+Writes every task's metadata and its whole description to `gen/tasks.csv`
+for the passes a spreadsheet is better at: re-scoring a milestone, or
+reading fifty abstracts in a row. It is the one command in this group
+that writes, and it writes only under `gen/`.
+`bin/cairn roadmap task-overview` is the same command under the name it
+had as a script.
+
+```sh
+bin/cairn roadmap overview
+bin/cairn roadmap overview --output gen/v1.csv
+```
+
+---
+
+## Where is that task, and how do I make or move one?
+
+### `bin/cairn task new`
+
+**Who** both, and **agent** especially · **Reference**
+[`bin/doc/task.md`](../bin/doc/task.md#task-new)
+
+Allocates the next free id against every working tree, every local branch
+and every remote-tracking ref, then writes the two files in the shape
+`schema.yml` declares, with every field that needs judgement left empty.
+Three worktrees share one `.git` here, so an id worked out by listing the
+directory you are standing in collides with one worked out next door —
+and the collision stays invisible until the branches meet. It is the half
+of creating a task that has one right answer.
+
+```sh
+bin/cairn task new --type B --slug trash-restores-twice \
+    --title "Restore from trash runs twice"
+bin/cairn task new --type B --slug trash-restores-twice \
+    --title "Restore from trash runs twice" --dry-run
+```
+
+### `bin/cairn task path <ID>`
+
+**Who** both, and **agent** especially · **Reference**
+[`bin/doc/task.md`](../bin/doc/task.md#task-path)
+
+The task's directory, one line and nothing else, so it composes into the
+next command. A task moves tier twice in its life — into the working set
+when it is prepared, into the archive when it is accepted — while its id
+never changes, so an agent that remembers a path is remembering something
+with a short life, and one that guesses a tier guesses wrong. Referencing
+a task by its path is also a finding: see `bin/cairn task check` below.
+
+```sh
+bin/cairn task path D011
+cat "$(bin/cairn task path D011)"/10-description.md
+```
+
+### `bin/cairn task place <ID>`
+
+**Who** both · **Reference**
+[`bin/doc/task.md`](../bin/doc/task.md#task-place)
+
+A task's milestone is one line in its `00-meta.yml`, and its position is
+one line in that milestone's `tasks:` list. Editing either by hand leaves
+the other behind and the two then disagree silently. The position is the
+half that outranks every score — it is where the plan overrides ICE — so
+a milestone given without one is refused rather than appended.
+
+```sh
+bin/cairn task place F014 --milestone v2 --after F026
+bin/cairn task place F014 --first        # reorder where it already is
+```
+
+### `bin/cairn task organize`
+
+**Who** both · **Reference**
+[`bin/doc/task.md`](../bin/doc/task.md#task-organize)
+
+Puts every task in the tier its status implies, with `git mv`, so the
+move is staged alongside the status edit that caused it and lands in one
+commit. Both directions are the same command, because the tier is a
+function of the status rather than of a direction of travel. An agent
+that moves the directory itself gets the rename unstaged and the commit
+refused.
+
+```sh
+bin/cairn task organize          # every task that is out of place
+bin/cairn task organize F059     # only this one, in either direction
+```
+
+---
+
+## Is the board still honest?
+
+### `bin/cairn task check`
+
+**Who** both · **Reference**
+[`bin/doc/task.md`](../bin/doc/task.md#task-check)
+
+Four rules in one pass: a tracked file naming a task by its path, a task
+outside the tier its status implies, an id two directories claim anywhere
+in the repository, and a task and a milestone that contradict each other.
+Every finding names the command that repairs it. The pre-commit hook runs
+this same check, so running it yourself only moves a refusal earlier,
+where it is cheap — which is the whole reason an agent should run it
+before proposing a commit rather than after one is refused.
+
+```sh
+bin/cairn task check
+```
+
+### `bin/cairn task check --install-hook`
+
+**Who** maintainer, once per clone · **Reference**
+[`bin/doc/task.md`](../bin/doc/task.md#the-hook)
+
+Points `core.hooksPath` at the tracked `.githooks/`, where `pre-commit`
+runs the check above. Turning it on is per clone because that setting is
+git config rather than repository content, so a fresh clone has the hook
+script and not the hook. Worktrees sharing one `.git` are turned on
+together, and running it twice is safe.
+
+```sh
+bin/cairn task check --install-hook
+```
+
+---
+
+## This task is reviewed: finish it
+
+### `bin/cairn task accept <ID>`
+
+**Who** maintainer · **Reference**
+[`bin/doc/task.md`](../bin/doc/task.md#task-accept)
+
+The one transition that touches three things at once: `review → done` in
+`00-meta.yml`, the directory into `tasks/archive/`, and both folded onto
+the commit that did the work. The status edit is the one that gets
+forgotten, and by the time it is noticed the branch has usually been
+merged — which costs an interactive rebase plus a hard reset across the
+other worktrees. Every reason it would refuse is answered before the
+first write, so a branch it will not accept is left exactly as it found
+it. The merge is printed rather than run, and nothing here pushes.
+
+Accepting is the maintainer's step and deliberately has no skill, which
+is why `bin/cairn roadmap next` reports `human-review` for a task sitting
+in `review`.
+
+```sh
+bin/cairn task accept F060
+bin/cairn task accept F060 --dry-run
+```
+
+---
+
+## What will the harness refuse before it runs?
+
+### `bin/cairn guard bash`
+
+**Who** both, though the harness is what calls it · **Reference**
+[`bin/doc/guard.md`](../bin/doc/guard.md)
+
+Claude Code runs this before every Bash call an agent makes. It refuses
+`fvm` outside `frontend/`, and `flutter` or `dart` unpinned anywhere, and
+every refusal carries the command to send instead — so an agent that
+reads the refusal corrects itself in one turn instead of retrying. Doubt
+counts as a refusal: `cd $TARGET` in front of `fvm` leaves the directory
+unknown. It refuses what would run and never what is merely mentioned, so
+grepping the docs for `flutter test` passes.
+
+It is inert until the maintainer approves the project hook, per worktree;
+`/hooks` lists what a session actually loaded. Run by hand it answers
+what a call would do without spending a turn finding out:
+
+```sh
+echo '{"tool_name":"Bash","cwd":"'"$PWD"'","tool_input":{"command":"fvm flutter test"}}' \
+  | bin/cairn guard bash
+```
+
+---
+
+## Is the code still good?
+
+`fvm` runs from inside `frontend/` and nowhere else, which is why each
+line below carries its own `cd`; the shortened form is what
+`bin/cairn guard bash` exists to refuse. These are the lines
+[`CLAUDE.md`](../CLAUDE.md) carries, and it carries them because they
+were got wrong twice
+([P003](principles/P003-repeated-violation-becomes-a-guard.md)).
+
+### `cd frontend && fvm flutter analyze`
+
+**Who** both · **Reference** [`frontend/CLAUDE.md`](../frontend/CLAUDE.md)
+
+Static analysis over the client, and a gate rather than an opinion: a
+change is not done while this is not clean. It catches the unused import,
+the dead null check and the deprecated call that no test will ever fail
+on.
+
+```sh
+cd frontend && fvm flutter analyze
+```
+
+### `cd frontend && fvm flutter test`
+
+**Who** both · **Reference**
+[`frontend/README.md`](../frontend/README.md#testing)
+
+Unit, widget and integration tests. One of them,
+`test/integration/live_backend_sync_test.dart`, drives the real sync
+stack against a running backend and is the only test that catches client
+and server disagreeing about the wire format — and it skips itself when
+no backend is up. So a green suite on its own does not mean the wire was
+checked; bring the stack up first if the change touches it.
+
+```sh
+cd frontend && fvm flutter test
+```
+
+### `cd frontend && fvm dart format .`
+
+**Who** both · **Reference** [`frontend/CLAUDE.md`](../frontend/CLAUDE.md)
+
+Formats the client. Run it before analyze and before proposing a commit,
+so the diff is about the change rather than about whitespace.
+
+```sh
+cd frontend && fvm dart format .
+```
+
+### `cd frontend && fvm dart run build_runner build`
+
+**Who** both · **Reference**
+[`frontend/README.md`](../frontend/README.md#code-generation)
+
+Regenerates `lib/_gen/` after any `@freezed` or Drift `@DriftDatabase`
+change. The analyzer errors that follow such an edit are usually codegen
+that has not run yet rather than code that is wrong, so this is the first
+thing to try when a freshly edited model does not compile.
+
+```sh
+cd frontend && fvm dart run build_runner build --delete-conflicting-outputs
+```
+
+### `cd backend && ./gradlew test`
+
+**Who** both · **Reference**
+[`backend/README.md`](../backend/README.md#develop)
+
+Unit and integration tests. The integration half runs against a real
+Postgres in Testcontainers, so it needs a Docker daemon — a failure that
+reads like a connection error is usually a daemon that is not running,
+not a broken test. The build downloads and pins its own JDK, so there is
+nothing else to install.
+
+```sh
+cd backend && ./gradlew test
+```
+
+### `python3 -m unittest discover -s bin/tests`
+
+**Who** both · **Reference** [`bin/README.md`](../bin/README.md#tests)
+
+`bin/cairn`'s own suite, standard library only. It carries the backstops
+the two hooks cannot give: a commit made with `--no-verify` and a clone
+where nobody ran the install line both slip past the pre-commit hook, and
+this suite runs the same checks over this repository anyway. Every one of
+them reads.
+
+```sh
+python3 -m unittest discover -s bin/tests
+```
+
+---
+
+## Does the running stack actually work?
+
+### `cd backend && docker compose up --build -d`
+
+**Who** both · **Reference** [`backend/README.md`](../backend/README.md#run-it)
+
+Postgres plus the backend on `:8080`, schema migrated on startup. That is
+the whole deployment, and it is also the precondition for the two checks
+below and for the frontend's live sync test. Once per clone in the sense
+that matters: everything that talks to a server needs this first.
+
+```sh
+cd backend && docker compose up --build -d
+curl localhost:8080/actuator/health
+```
+
+### `cd backend && python3 tool/smoke_test.py`
+
+**Who** both · **Reference**
+[`backend/README.md`](../backend/README.md#check-it-end-to-end)
+
+Drives every endpoint over HTTP against a running stack: account
+creation, two-device enrolment, key material, push and pull, deletion and
+both purges, key management, account isolation and version negotiation.
+It belongs to no task's done gate, because it needs a stack that no test
+task brings up — which is exactly why it is worth running by hand after a
+change to the wire.
+
+```sh
+cd backend && python3 tool/smoke_test.py
+```
+
+### `cd frontend && python3 tool/golden_path_check.py`
+
+**Who** maintainer, or an agent with a device attached · **Reference**
+[`frontend/README.md`](../frontend/README.md#testing)
+
+Drives the whole golden path on a connected device or emulator — enrol,
+create a note, edit it, format it, label it, trash it, and sync each of
+those — reading the screens through `adb` and the results out of the
+on-device database. It needs a device *and* a running backend. It is the
+only check that sees what a person sees, which is the class of defect the
+widget tests structurally cannot reach.
+
+```sh
+cd frontend && python3 tool/golden_path_check.py
+```
