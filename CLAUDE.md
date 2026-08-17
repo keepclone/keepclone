@@ -37,7 +37,7 @@ belongs on the client.
 - `doc/encryption.md` — the key hierarchy, and what wraps what
 - `doc/recovery.md` — how an account survives a lost device
 - `doc/roadmap/` — the single backlog, and in `instructions.md` the workflow
-  it runs on (`doc/roadmap/bin/roadmap.py status`)
+  it runs on (`bin/cairn roadmap status`)
 - `frontend/doc/architecture.md`, `backend/doc/architecture.md` — how each
   component is built; both are indexes into an `architecture/` folder beside
   them
@@ -166,7 +166,7 @@ creating, preparing or finishing a task, not only before browsing one.
 - **`doc/roadmap/00-RULES.md` governs the roadmap itself** — how tasks are
   referenced, how ids are allocated, what the tooling may not do. Read it
   before changing the roadmap's structure, not before working a task.
-- **`bin/roadmap.py` is read-only by design** (`status`, `next`).
+- **`bin/cairn roadmap` is read-only by design** (`status`, `next`).
   It reports the board and never writes it — task files are edited by hand.
 - **Follow the skill that matches the activity.** `doc/roadmap/skills/` has
   one file each for creating, preparing, executing, splitting and updating a

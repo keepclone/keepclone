@@ -31,7 +31,7 @@ backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
 - [`doc/recovery.md`](doc/recovery.md) — what to do when a device, a kit or a
   passphrase is lost, in plain language
 - [`doc/roadmap/`](doc/roadmap/ROADMAP.md) — the single backlog: every open
-  task, the release it sits in, and `bin/roadmap.py next` for what to pick up
+  task, the release it sits in, and `bin/cairn roadmap next` for what to pick up
 - [`frontend/README.md`](frontend/README.md) — build/run/test the client, and
   [`frontend/doc/architecture.md`](frontend/doc/architecture.md) for how it's built
 - [`backend/README.md`](backend/README.md) — run the server (`docker compose up`),
