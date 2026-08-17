@@ -9,11 +9,12 @@ two invocations you would actually type.
 
 So no row enumerates a flag. Parameters appear only inside an example you
 could paste, and a reader who needs to know what a flag does follows that
-row's reference. The five reference pages are
+row's reference. The six reference pages are
 [`bin/doc/roadmap.md`](../bin/doc/roadmap.md),
 [`bin/doc/task.md`](../bin/doc/task.md),
 [`bin/doc/adr.md`](../bin/doc/adr.md),
-[`bin/doc/arch.md`](../bin/doc/arch.md) and
+[`bin/doc/arch.md`](../bin/doc/arch.md),
+[`bin/doc/context.md`](../bin/doc/context.md) and
 [`bin/doc/guard.md`](../bin/doc/guard.md);
 [`bin/README.md`](../bin/README.md) covers the tool itself — what to
 install, the command tree, the exit codes.
@@ -42,6 +43,7 @@ agent loads every turn; they are repeated below with the rest.
 | [Is the board still honest?](#is-the-board-still-honest) |
 | [This task is reviewed: finish it](#this-task-is-reviewed-finish-it) |
 | [What will the harness refuse before it runs?](#what-will-the-harness-refuse-before-it-runs) |
+| [What governs this path, and who else is in it?](#what-governs-this-path-and-who-else-is-in-it) |
 | [What governs this file, and what does this decision rest on?](#what-governs-this-file-and-what-does-this-decision-rest-on) |
 | [Which slice is this, and what may it reach?](#which-slice-is-this-and-what-may-it-reach) |
 | [Is the code still good?](#is-the-code-still-good) |
@@ -263,6 +265,33 @@ what a call would do without spending a turn finding out:
 ```sh
 echo '{"tool_name":"Bash","cwd":"'"$PWD"'","tool_input":{"command":"fvm flutter test"}}' \
   | bin/cairn guard bash
+```
+
+---
+
+## What governs this path, and who else is in it?
+
+### `bin/cairn context <path>`
+
+**Who** both, and **agent** especially · **Reference**
+[`bin/doc/context.md`](../bin/doc/context.md)
+
+The first command to run before changing a file. It answers four
+questions at once — which slice this is and what that slice may reach,
+which decisions and principles bind it, which traps are aimed at it, and
+which unfinished tasks are already in it — where an agent would
+otherwise open the architecture index, then a component page, then the
+ADR index, then the traps, and hope the right ones were among them. The
+fourth question is not answerable by reading at all: nothing but this
+says who else is in the code.
+
+The query does not have to exist, which is the main case — you are about
+to create the file. It names what to open next rather than inlining it,
+and it over-returns rather than miss one.
+
+```sh
+bin/cairn context frontend/lib/notes/presentation/notes_list.dart
+bin/cairn context frontend/lib doc/security.md --json
 ```
 
 ---

@@ -1,0 +1,194 @@
+version: "1.0"
+
+description: >
+  The record format for a trap: a fact about how the system or a framework
+  behaves that someone who does not know it would get wrong. Traps have been
+  prose since the beginning — a bullet in a "things that bit us" file — and
+  prose is found only by whoever opens that file. A binding makes the trap
+  answer a question about a path instead.
+
+  A trap is a heading in the document its subject already has, followed by a
+  fenced `yaml` block carrying `binds:`, followed by the prose. One home: the
+  fields and the sentences cannot drift apart, which is the same argument
+  doc/architecture/slices/schema.yml makes for keeping `meta.yml` beside its
+  page.
+
+  `bin/cairn context <path>` is what reads it — the traps aimed at a path come
+  back beside the slice, the decisions and the open tasks — and
+  `bin/cairn arch check` is what keeps it honest. This file is the vocabulary
+  both of them read; neither carries a copy of it.
+
+  **The format lands with F069, the entries with D012.** Until that task
+  re-files them, every trap in the repository is still a bullet with no
+  binding, and `context` answers `none bind this path`. That is the honest
+  state and not a defect.
+
+###############################################################################
+# The block
+###############################################################################
+
+block:
+
+  fence: yaml
+
+  marker: trap
+
+  description: >
+    A fenced `yaml` block whose top-level key is `trap:`. The key is what marks
+    it: a fenced `yaml` block in a document is otherwise just an example, and a
+    scanner that took every one of them would find a trap in every reference
+    page that shows one.
+
+    Fences nest by length, as CommonMark defines them — a three-backtick block
+    inside a four-backtick fence is content of the outer fence and not a block
+    of its own. That is what lets a document explain this format without
+    registering a trap nobody wrote.
+
+  example: |
+    ### AppBar applies surfaceTint at elevation 3
+
+    ```yaml
+    trap:
+      binds:
+        - frontend/lib/core/theme/**
+    ```
+
+    A shared colour role is not a shared colour: Material tints the bar and
+    not the body behind it.
+
+  title: >
+    The heading above the block, at any level, nearest first. It is what
+    `context` prints, so it has to read as a claim on its own — "AppBar applies
+    surfaceTint at elevation 3", not "Theming". A block with no heading above
+    it is a finding: there would be nothing to name it by.
+
+  anchor: >
+    The heading's own anchor, lowercased with punctuation dropped and spaces
+    turned into hyphens, the way a markdown renderer builds one. `context`
+    sends the reader to `<path>#<anchor>` rather than inlining the prose.
+
+  body: >
+    Everything after the block until the next heading. It is the trap: why the
+    behaviour surprises, and what to write instead. Nothing reads it as data.
+
+###############################################################################
+# Fields
+###############################################################################
+
+trap:
+
+  required_fields:
+
+    binds:
+      type: list<path_glob>
+      min_items: 1
+      description: >
+        Repo-relative globs for the paths this trap is about, matched exactly
+        as a record's `binds` is — `*` never crosses a `/`, and `**` stands for
+        any number of segments. A glob matching nothing the repository tracks
+        is a finding: a trap bound to a path that moved is a trap nobody will
+        be shown again.
+
+        Bind the code the trap is about, never the document holding it. The
+        question `context` answers is "what governs this path?", and a trap
+        that binds its own page answers it for the one reader who had already
+        found it.
+
+###############################################################################
+# Where a trap may live
+###############################################################################
+
+scanned:
+
+  description: >
+    Every tracked markdown file below these roots is read for `trap:` blocks,
+    and — this is the half that makes the format worth having — so is every
+    tracked markdown file outside them. A block in a file the roots do not
+    cover is reported as misplaced rather than passed over in silence. A trap
+    nothing surfaces is the failure this whole format is about.
+
+  roots:
+    - doc/
+    - frontend/doc/
+    - backend/doc/
+    - bin/doc/
+
+  exclusions:
+
+    doc/roadmap/tasks/**: >
+      A task directory is working material. Its plan quotes the format while
+      arguing about it, and its result quotes it again; neither is a trap being
+      declared. Long-term knowledge leaves the task by design
+      (doc/roadmap/instructions.md), so a trap that belongs to the repository
+      is written where its subject is and not here.
+
+    doc/design-notes/**: >
+      A design note is thinking that has not settled. It ends in the
+      principles, decisions and tasks it produced, and a trap it is still
+      weighing has not become one yet.
+
+  note: >
+    Both exclusions are carved out of the whole question: a block in either is
+    neither a trap nor a finding. They are the two places where quoting this
+    format is ordinary.
+
+    Only markdown is read, so this file — and any other schema describing the
+    format — cannot register itself.
+
+###############################################################################
+# What is a trap at all
+###############################################################################
+
+filter:
+
+  test: >
+    Would someone who does not know this write wrong code?
+
+  description: >
+    That is the whole filter, and it is the one doc/roadmap/instructions.md
+    already applies when it routes a fact out of a task log. It keeps out the
+    two things that would otherwise fill the format: a fact the code states
+    plainly, and a decision. A decision goes to doc/adr/ — it is a choice that
+    could have gone the other way, and a trap is not a choice at all.
+
+  placement: >
+    Beside its subject: the theming doc for a theming trap, the persistence doc
+    for a Drift one. The three "things that bit us" files are for the traps
+    that belong to no single page — cross-cutting at the root, and one per
+    component for what is cross-cutting within it.
+
+###############################################################################
+# What is deliberately not here
+###############################################################################
+
+rejected:
+
+  trap_id: >
+    `TRAP-0007`, addressable like a record. Nothing points at a trap — no edge,
+    no `depends_on`, no claim reference — so an id would be a name with no
+    reader. `<path>#<anchor>` already addresses one, and a renamed heading
+    breaks a link that a person can see rather than a graph that a tool
+    believes.
+
+  sidecar_file: >
+    A `traps.yml` beside the page, holding the bindings for the prose in it.
+    Fields in one file and sentences in another, pointing at each other by
+    heading — which is exactly what the slice schema rejects, and it drifts the
+    first time somebody edits only the prose.
+
+  html_comment: >
+    `<!-- trap: binds: ... -->`, invisible in the rendered page. Invisible is
+    the defect: a reader rewording the paragraph never sees the binding, so it
+    goes stale silently. A fenced block is part of what a reader edits.
+
+  one_file_per_trap: >
+    An ADR-shaped record for two sentences. It buys a schema and an index for
+    something that is not a decision, and it moves the trap away from the
+    subject it was written to explain — which is the failure D012 exists to
+    repair.
+
+  status_and_dates: >
+    `retired`, `decided`, `revised`. A trap that stopped being true is deleted;
+    unlike a decision, nothing rests on it having existed. The one exception is
+    a trap retired by an ADR, and that sentence belongs in the prose, where the
+    reader who is about to reintroduce the mistake will read it.

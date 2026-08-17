@@ -25,6 +25,10 @@ belongs on the client.
 
 ## Start here
 
+- **`bin/cairn context <path>`** — everything that governs the file you
+  are about to change: its slice and what that slice may reach, the
+  decisions that bind it, the traps aimed at it, and the unfinished
+  tasks already in it. Run it first; the pages below are what it names
 - `README.md` — what this is and an index of where to find what
 - `doc/adr/` — decisions that are settled, and why (start at its README)
 - `doc/principles/` — the frames decisions fall out of; few, and binding
