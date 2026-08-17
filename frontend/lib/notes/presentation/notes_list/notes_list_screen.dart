@@ -35,6 +35,15 @@ import 'widgets/sort_order_sheet.dart';
 const _gridPadding = EdgeInsets.all(12);
 const _cardSpacing = 12.0;
 
+/// The same grid once a header sits above it: the header carries the space
+/// at the top, so the grid keeps only its sides and its bottom.
+const _sectionGridPadding = EdgeInsets.fromLTRB(12, 0, 12, 12);
+
+/// A header's own space — 12 above it and 8 down to its cards, which leaves
+/// 24 between a section's last card and the next header. A section break has
+/// to read as wider than the 12 between two cards.
+const _sectionHeaderPadding = EdgeInsets.fromLTRB(12, 12, 12, 8);
+
 class NotesListScreen extends StatefulWidget {
   const NotesListScreen({super.key});
 
@@ -248,19 +257,89 @@ class _NotesBody extends StatelessWidget {
       builder: (context, status, _) {
         final messages = attentionMessagesFor(status);
         return LayoutBuilder(
-          builder: (context, constraints) => _NotesMasonry(
-            items: state.notes,
-            labelIndex: state.labelIndex,
-            columnCount: state.columnCount,
-            // A note is its own record, so its id is the record's
-            // (`doc/adr/0018-records-on-the-wire.md`). Absent for a note
-            // whose only hold is its own editor's, which is not a fault.
-            attentionMessages: messages,
-            width: constraints.maxWidth,
-            onOpenNote: (noteId) => _openNote(context, noteId),
+          builder: (context, constraints) => CustomScrollView(
+            slivers: [
+              for (final section in _sections) ...[
+                if (section.header case final header?)
+                  SliverToBoxAdapter(child: _SectionHeader(header)),
+                _NotesMasonry(
+                  items: section.items,
+                  padding: section.padding,
+                  labelIndex: state.labelIndex,
+                  columnCount: state.columnCount,
+                  // A note is its own record, so its id is the record's
+                  // (`doc/adr/0018-records-on-the-wire.md`). Absent for a
+                  // note whose only hold is its own editor's, which is not
+                  // a fault.
+                  attentionMessages: messages,
+                  width: constraints.maxWidth,
+                  onOpenNote: (noteId) => _openNote(context, noteId),
+                ),
+              ],
+            ],
           ),
         );
       },
+    );
+  }
+
+  /// How the list is cut up: one unnamed run of every note, or the pinned
+  /// ones under their header and the rest under theirs.
+  ///
+  /// **Headers appear if and only if something is pinned.** With nothing
+  /// pinned there is nothing to explain and the list is the flat one it has
+  /// always been; with everything pinned there is no second group, and a
+  /// header over an empty grid would say the list has more in it than it
+  /// does.
+  List<_Section> get _sections {
+    final pinned = state.pinnedNotes;
+    if (pinned.isEmpty) return [_Section(header: null, items: state.notes)];
+    final others = state.otherNotes;
+    return [
+      _Section(header: 'Pinned', items: pinned),
+      if (others.isNotEmpty) _Section(header: 'Others', items: others),
+    ];
+  }
+}
+
+/// A run of the list drawn as one grid, and the header naming it.
+///
+/// A null [header] is the whole list rather than a section of it, which is
+/// what the list is whenever nothing is pinned.
+class _Section {
+  const _Section({required this.header, required this.items});
+
+  final String? header;
+  final List<NoteListItem> items;
+
+  EdgeInsets get padding => header == null ? _gridPadding : _sectionGridPadding;
+}
+
+/// Names one section of the list.
+///
+/// Sentence case off the theme, and not Keep's uppercase small caps: every
+/// text style here comes from `textTheme` (`frontend/CLAUDE.md`), and a
+/// hardcoded letter-spacing would be the one typographic decision in the
+/// tree that a raised font scale cannot correct.
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: _sectionHeaderPadding,
+      child: Semantics(
+        header: true,
+        child: Text(
+          title,
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -278,9 +357,15 @@ class _NotesBody extends StatelessWidget {
 /// included: a marker takes 22 pixels off the title's width, which is enough
 /// to wrap it onto another line and make the card taller than the layout
 /// says it is.
+///
+/// **This is a sliver, so it belongs in a [CustomScrollView] and nowhere
+/// else.** Two of them ride in the notes list's one scroll view, each over
+/// its own section and each with a layout of its own: one layout sliced in
+/// half would draw the second section at the first's scroll offsets.
 class _NotesMasonry extends StatefulWidget {
   const _NotesMasonry({
     required this.items,
+    required this.padding,
     required this.labelIndex,
     required this.columnCount,
     required this.attentionMessages,
@@ -289,6 +374,12 @@ class _NotesMasonry extends StatefulWidget {
   });
 
   final List<NoteListItem> items;
+
+  /// What is left around this section's cards. It comes from the caller
+  /// because a sectioned grid gives its top edge to the header above it, and
+  /// the geometry is packed across whatever width it leaves.
+  final EdgeInsets padding;
+
   final LabelIndex labelIndex;
   final int columnCount;
   final Map<String, String> attentionMessages;
@@ -326,12 +417,13 @@ class _NotesMasonryState extends State<_NotesMasonry> {
   bool _readsTheSameAs(_NotesMasonry old) =>
       old.columnCount == widget.columnCount &&
       old.width == widget.width &&
+      old.padding == widget.padding &&
       identical(old.labelIndex, widget.labelIndex) &&
       listEquals(old.items, widget.items) &&
       mapEquals(old.attentionMessages, widget.attentionMessages);
 
   void _recompute() {
-    final width = math.max(0.0, widget.width - _gridPadding.horizontal);
+    final width = math.max(0.0, widget.width - widget.padding.horizontal);
     final columnWidth = MasonryLayout.columnWidthFor(
       width: width,
       columnCount: widget.columnCount,
@@ -372,14 +464,19 @@ class _NotesMasonryState extends State<_NotesMasonry> {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      padding: _gridPadding,
-      gridDelegate: MasonryGridDelegate(_layout),
-      itemCount: widget.items.length,
-      itemBuilder: _buildCard,
+    return SliverPadding(
+      padding: widget.padding,
+      sliver: SliverGrid.builder(
+        gridDelegate: MasonryGridDelegate(_layout),
+        itemCount: widget.items.length,
+        itemBuilder: _buildCard,
+      ),
     );
   }
 
+  /// [index] is this instance's own, never the whole list's: two sections
+  /// mean two index spaces, and reading `state.notes` here would repeat the
+  /// pinned notes under `Others`.
   Widget _buildCard(BuildContext context, int index) {
     final item = widget.items[index];
     return NoteCard(

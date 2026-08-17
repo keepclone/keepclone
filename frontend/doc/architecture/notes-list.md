@@ -114,10 +114,42 @@ since added. The key is now the `NoteListItem` itself — a value, so it
 compares by content and costs a reference rather than a copy of the text —
 with the strip's entries and the marker beside it.
 
+## Sections, and the two index spaces they create
+
+Pinned notes sit under a `Pinned` header and the rest under `Others`, which
+is what tells a user why three notes moved to the top. No card carries a pin
+marker, and none carries a pin control: the section is the whole of what the
+list says about pinning, and the control is the editor's.
+
+**Headers appear if and only if something is pinned.** With nothing pinned
+the list is one grid over every note, at the padding it always had; with
+everything pinned there is a `Pinned` header and nothing after it, because a
+header over an empty grid claims there is more below it.
+
+The shape is a `CustomScrollView` holding, per section, a `SliverToBoxAdapter`
+header and a `_NotesMasonry` — which is a **sliver**, and therefore belongs in
+a scroll view and nowhere else. Each section gets its own instance, so each
+has its own `MasonryLayout` over its own heights: one layout sliced in half
+would draw the second section at the first's scroll offsets. Measuring does
+not double, because an instance measures only the notes it was handed.
+
+**Two sections mean two index spaces**, and that is where this goes wrong
+quietly. An `itemBuilder` that reaches for the whole list instead of its own
+instance's slice compiles, renders, and repeats the pinned notes under
+`Others`. Neither empty case catches it; the ordering assertion in
+`notes_list_screen_test.dart` does.
+
+Which notes are in which group is `NotesListState.pinnedNotes` /
+`otherNotes` — derived getters over a list the query already ordered
+pinned-first (`data/note_repository.dart`), so there is no second list to
+disagree with `notes` and no partitioning in the widget.
+
+A note keeps its pin when it is archived, so **the archive sections its
+notes too**. Keep unarchives on pin instead; changing that is a question for
+`NoteService`, not for this screen.
+
 ## What this leaves for later
 
-- **Sections.** Pinned and other notes become two grid slivers in one
-  `CustomScrollView`, each with its own `MasonryLayout`.
 - **Reordering.** The model already knows every card's rect, so "which index
   is under this point" is a method on `MasonryLayout` rather than a reach
   into the render tree. That is the reason the geometry is a value.

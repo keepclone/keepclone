@@ -46,4 +46,20 @@ abstract class NotesListState with _$NotesListState {
     final id = labelFilterId;
     return id == null ? null : labelIndex.nameOf(id);
   }
+
+  /// The pinned notes, in the order [notes] already has them.
+  ///
+  /// Derived rather than stored, and not worked out in the widget: the query
+  /// returns pinned notes first (`notes/data/note_repository.dart`), so the
+  /// list only has to be cut, and a second stored list is a copy that can
+  /// disagree with [notes].
+  List<NoteListItem> get pinnedNotes => _partitionedBy(pinned: true);
+
+  /// Everything [pinnedNotes] left, in the same order.
+  List<NoteListItem> get otherNotes => _partitionedBy(pinned: false);
+
+  List<NoteListItem> _partitionedBy({required bool pinned}) => [
+    for (final item in notes)
+      if (item.note.pinned == pinned) item,
+  ];
 }

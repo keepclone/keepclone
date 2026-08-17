@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
+import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
@@ -230,9 +231,8 @@ void main() {
     harness,
   ) async {
     // A card says nothing about pinned state, in either direction: the
-    // control is the editor's, and what the list owes the user is a section
-    // for pinned notes rather than a marker on each one (`F052`). Until
-    // that lands, pinning shows only in the order the list is in.
+    // control is the editor's, and what says a note is pinned is the section
+    // it sits in rather than a marker on the card.
     final note = await harness.noteService.createNote();
     await harness.noteService.createNote();
 
@@ -244,6 +244,105 @@ void main() {
 
     check(find.byIcon(Icons.push_pin).evaluate()).isEmpty();
     check(find.byIcon(Icons.push_pin_outlined).evaluate()).isEmpty();
+  });
+
+  group('the list puts its pinned notes in a section of their own', () {
+    testWithHarness('pinning a note puts it under the pinned header', (
+      tester,
+      harness,
+    ) async {
+      // The whole point of the sections, and the assertion `F050` gave up
+      // when it took the pin icon off the card: pinning has to be visible in
+      // the list, and the header is now what makes it so.
+      final milk = await _noteTitled(harness, 'Milk');
+      await _noteTitled(harness, 'Bread');
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+
+      await harness.noteService.togglePinned(milk.id);
+      await tester.pumpAndSettle();
+
+      check(find.text('Pinned').evaluate()).isNotEmpty();
+      check(find.text('Others').evaluate()).isNotEmpty();
+      // Above the header that names what comes after it — which is what
+      // fails if a section ever renders the whole list rather than its own
+      // half of it.
+      check(
+        _topOf(tester, _cardTitled('Milk')),
+      ).isLessThan(_topOf(tester, find.text('Others')));
+      check(
+        _topOf(tester, find.text('Others')),
+      ).isLessThan(_topOf(tester, _cardTitled('Bread')));
+    });
+
+    testWithHarness('a list with nothing pinned shows no headers', (
+      tester,
+      harness,
+    ) async {
+      // The common case: most accounts have nothing pinned, and they get the
+      // flat list they had before there were sections.
+      await _noteTitled(harness, 'Milk');
+      await _noteTitled(harness, 'Bread');
+
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+
+      check(find.text('Pinned').evaluate()).isEmpty();
+      check(find.text('Others').evaluate()).isEmpty();
+      check(find.byType(NoteCard).evaluate()).length.equals(2);
+      // And the same geometry as before there were sections: the padding
+      // moved from the grid onto a sliver around it, which is exactly the
+      // kind of move that regresses the case most accounts are in.
+      final viewport = tester.getRect(find.byType(CustomScrollView));
+      check(
+        _topOf(tester, _cardTitled('Milk')),
+      ).equals(viewport.top + _gridPadding);
+    });
+
+    testWithHarness('a list with everything pinned shows no others header', (
+      tester,
+      harness,
+    ) async {
+      // A header over an empty grid would claim there is more below it.
+      final milk = await _noteTitled(harness, 'Milk');
+      final bread = await _noteTitled(harness, 'Bread');
+      await harness.noteService.togglePinned(milk.id);
+      await harness.noteService.togglePinned(bread.id);
+
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+
+      check(find.text('Pinned').evaluate()).isNotEmpty();
+      check(find.text('Others').evaluate()).isEmpty();
+      check(find.byType(NoteCard).evaluate()).length.equals(2);
+    });
+
+    testWithHarness('the archive view sections its pinned notes too', (
+      tester,
+      harness,
+    ) async {
+      // A note keeps its pin when it is archived — `NoteService` writes only
+      // `archived` — so the archive can hold pinned notes and says which
+      // they are. Keep unarchives on pin instead; that is a domain question
+      // and not this screen's to answer.
+      final milk = await _noteTitled(harness, 'Milk');
+      final bread = await _noteTitled(harness, 'Bread');
+      await harness.noteService.toggleArchived(milk.id);
+      await harness.noteService.toggleArchived(bread.id);
+      await harness.noteService.togglePinned(milk.id);
+
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Archive'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Pinned').evaluate()).isNotEmpty();
+      check(
+        _topOf(tester, _cardTitled('Milk')),
+      ).isLessThan(_topOf(tester, find.text('Others')));
+    });
   });
 
   group('the list lays itself out from the heights of its cards', () {
@@ -352,7 +451,7 @@ void main() {
       await _sixtyNotes(harness);
       await tester.pumpWidget(harness.wrap(const NotesListScreen()));
       await tester.pumpAndSettle();
-      final position = _gridPosition(tester);
+      final position = _listPosition(tester);
       final fromTheTop = position.maxScrollExtent;
 
       position.jumpTo(fromTheTop / 2);
@@ -370,13 +469,13 @@ void main() {
       await _sixtyNotes(harness);
       await tester.pumpWidget(harness.wrap(const NotesListScreen()));
       await tester.pumpAndSettle();
-      final position = _gridPosition(tester);
+      final position = _listPosition(tester);
 
       position.jumpTo(position.maxScrollExtent);
       await tester.pumpAndSettle();
 
-      final grid = tester.getRect(find.byType(GridView));
-      check(_deepestCardBottom(tester)).equals(grid.bottom - _gridPadding);
+      final viewport = tester.getRect(find.byType(CustomScrollView));
+      check(_deepestCardBottom(tester)).equals(viewport.bottom - _gridPadding);
     });
   });
 }
@@ -407,10 +506,13 @@ double _deepestCardBottom(WidgetTester tester) {
   return deepest;
 }
 
-/// The grid's own scroll position, and not the drawer's or the app bar's.
-ScrollPosition _gridPosition(WidgetTester tester) {
+/// The list's own scroll position, and not the drawer's or the app bar's.
+///
+/// One scroll view holds every section, so this is the position whether the
+/// list is sectioned or flat.
+ScrollPosition _listPosition(WidgetTester tester) {
   final scrollable = find.descendant(
-    of: find.byType(GridView),
+    of: find.byType(CustomScrollView),
     matching: find.byType(Scrollable),
   );
   return tester.state<ScrollableState>(scrollable).position;
@@ -457,16 +559,21 @@ Future<void> _writeBody(TestHarness harness, String noteId, String text) async {
 
 /// A note the list can tell apart, titled through the service so the whole
 /// query the screen reads is exercised.
-Future<void> _noteTitled(TestHarness harness, String title) async {
+Future<Note> _noteTitled(TestHarness harness, String title) async {
   final note = await harness.noteService.createNote();
   await harness.noteService.updateTitle(note.id, title);
+  return note;
 }
 
+/// The card showing [title], whichever section it ended up in.
+Finder _cardTitled(String title) =>
+    find.ancestor(of: find.text(title), matching: find.byType(NoteCard));
+
 /// The height of the card showing [title], as the grid laid it out.
-double _cardHeightOf(WidgetTester tester, String title) {
-  final card = find.ancestor(
-    of: find.text(title),
-    matching: find.byType(NoteCard),
-  );
-  return tester.getSize(card).height;
-}
+double _cardHeightOf(WidgetTester tester, String title) =>
+    tester.getSize(_cardTitled(title)).height;
+
+/// How far down the screen something starts, which is all the section tests
+/// need: they compare a card against the header of the section below it.
+double _topOf(WidgetTester tester, Finder finder) =>
+    tester.getTopLeft(finder).dy;
