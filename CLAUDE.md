@@ -136,8 +136,11 @@ test task: `backend/tool/smoke_test.py` over HTTP, and
 - **Explain WHY, not WHAT.** The code already shows what it does; a comment
   earns its place by giving the reason or the constraint.
 - **Document the surprise.** If something took real effort to work out, put
-  that where the next person will look for it. Both architecture docs have a
-  "things that bit us" section for exactly this.
+  that where the next person will look for it: a heading stating the claim
+  on the page its subject already has, a `trap:` block naming the code paths
+  it is about, then the prose. `doc/architecture/traps/schema.yml` is the
+  format and `bin/cairn context <path>` is what hands it to the next
+  reader.
 - **Write for the next reader, not the reviewer.** Never leave comments that
   narrate the change ("now uses X", "fixed to handle Y") — they are noise
   the moment they merge.

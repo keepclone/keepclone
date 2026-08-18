@@ -111,3 +111,65 @@ There is one schema version. Earlier upgrade steps described shapes no
 installation ever shipped, so with no production data to preserve they were
 folded into the initial schema — matching the backend, which carries a single
 `V1__init.sql` for the same reason.
+
+## A drift stream re-runs on any write to the tables it reads
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/database/**
+    - frontend/lib/notes/data/**
+```
+
+It emits the result without comparing it to the last one. A query watching a
+single row therefore fires for every change to every other row — so a
+watcher whose emissions cost something (a rebuild, a notification) wants
+`.distinct()` and a value-equal model to make it mean anything.
+
+## A drift `textEnum` column needs its enum imported by `app_database.dart`
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/database/**
+```
+
+Not just by the table file. The generated code is a `part` of that library,
+and a part sees only what its parent imports — so the analyzer stays happy
+while the compiler fails with "'LabelState' isn't a type" from a file you
+did not write.
+
+## A drift transaction travels by `Zone`, in both directions
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/core/transactor.dart
+    - frontend/lib/sync/data/**
+```
+
+That is what lets `SnapshotQueue` write its dirty row into whatever
+transaction the calling service opened, without being handed anything. It is
+also why a debounce timer armed inside that call is a bug: the timer
+inherits the transaction's zone, so its flush resolves to a transaction that
+committed minutes earlier and drift throws "Cannot use the database after
+the transaction completed". The queue captures the zone it was *built* in
+and creates its timers there.
+
+## A transaction around each helper is not a transaction around the operation
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/core/transactor.dart
+    - frontend/lib/notes/domain/**
+```
+
+`LabelService.purge` writes the `purged` marker and then strips the id from
+every note carrying it. Each half opened one of its own — enough for either
+alone, and it reads as covered — so the operation had no boundary at all: a
+process ending between them left the label reading as gone while every note
+still carried an id that resolved only to a marker, and nothing came back to
+strip it. Transactions nest, so the fix is one `Transactor.run` around the
+caller. The boundary belongs where the invariant is, and an invariant
+spanning two writes is never inside either one.

@@ -40,6 +40,24 @@ computed from card heights before any card is built
 > discriminator column purely to serve a distinction it is not supposed to
 > have. Read ADR-0011 before "fixing" it in either direction.
 
+### `notes.updated_at` is not the note's *content* version
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/database/**
+    - frontend/lib/notes/presentation/notes_list/**
+```
+
+It stamps writes to the note row — title, pinned, archived — and a body edit
+goes to the `documents` row and deliberately leaves it alone, as above. So
+anything caching per note and keyed on that timestamp is stale for the
+single most common edit there is. It cost the notes list a card measured
+while its note was empty and kept at that height once ten lines had been
+typed into it, overflowing by 179 pixels on a device while every test
+passed. Cache on the content, not on a stamp that looks like it stands for
+the content.
+
 ### Why AppFlowy, and when to revisit it
 
 Decided in [ADR-0006](../../../doc/adr/0006-appflowy-editor-stays.md). AppFlowy
@@ -74,6 +92,17 @@ Two things fall out of this almost for free:
   (b) marks the note dirty — in one transaction, so text can never
   end up safe on this device and unknown to every other. A future
   remote-accepted change would go through the same funnel.
+
+### `Document.blank(withInitialText: false)` has zero nodes
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/domain/editor_session.dart
+```
+
+A brand new note needs `withInitialText: true`, or there's nowhere for a
+cursor to land — the note looks fine but is silently untappable.
 
 ### Closing an editor settles the note
 

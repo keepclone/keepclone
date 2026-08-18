@@ -40,7 +40,8 @@ would swap the checkmark that ends the edit for an Enter key that breaks the
 line, which is the other half of what a title should not offer.
 `TextInputType.text` is the pairing that keeps Android's multi-line input flag
 off the field, on which its IME draws its own return key whatever action was
-requested ([`things-that-bit-us.md`](things-that-bit-us.md)); Flutter's
+requested ([below](#letting-a-textfield-wrap-changes-the-key-on-the-keyboard));
+Flutter's
 assertion only forbids the reverse, a `newline` action on a `text` keyboard.
 
 So the key is `next` on every platform, and Enter on a hardware keyboard does
@@ -79,6 +80,43 @@ gestures on one small target is how a label gets removed by someone who
 meant to look at it. An unlabelled note renders no strip at all; an empty
 one inside the scroll container would be a permanent gap under every note.
 
+#### Letting a `TextField` wrap changes the key on the keyboard
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+The two look like separate settings and are one chain: `TextField` derives
+the keyboard type from `maxLines` (`maxLines == 1 ? text : multiline`) and
+`EditableText` derives the action from the keyboard type (`multiline` →
+`newline`, anything else → `done`). So `maxLines: null` alone turns a
+field's checkmark into an Enter key. Wherever both matter, state all four —
+`maxLines`, `keyboardType`, `textInputAction`, and a callback — and read
+Flutter's assertion the right way round: it forbids only a `newline` action
+on a `text` keyboard, so `next` is available with either type. The editor's
+title is the case (`B017`).
+
+#### A programmatically placed caret is not scrolled into view
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+Not by AppFlowy, and not by anything under it. The editor scrolls for a drag
+and for its own arrow-key commands and for nothing else, so a selection this
+app places — the title's handoff to the body — can land below the fold with
+the keyboard over it. Neither of the two levers on `AppFlowyScrollService` is
+the answer, and they fail differently per platform: `jumpToBottom()` is an
+*empty method* on mobile, and `jumpTo(index)` is guarded by the visible range
+on desktop and unguarded on mobile. `editorState.scrollableState` is the
+`ScrollableState` of the one list the whole note is rendered in — the same
+handle AppFlowy's own mobile scroll service reads its extents from — and it
+behaves the same everywhere.
+
 ### Every line sits at one pitch, and an empty body says `Note`
 
 `note_editor_style.dart` holds both halves of that, because both are
@@ -96,7 +134,8 @@ height. Three defaults contributed to the difference:
 `BlockComponentConfiguration.padding` (`vertical: 4`, so 8px between two
 paragraphs), `EditorStyle.padding` (`vertical: 8`, and applied around
 *every* block rather than once around the document — see
-[`things-that-bit-us.md`](things-that-bit-us.md), 16px more), and
+[below](#editorstylepadding-is-per-block-not-around-the-document), 16px
+more), and
 `applyHeightToFirstAscent` / `applyHeightToLastDescent`, both false, which
 lay a single line out at the font's own ascent and descent instead of at
 `fontSize × lineHeight`. Zeroing the two paddings without the height
@@ -121,6 +160,26 @@ document, never written into a `Node`, so it cannot reach `content_json`, a
 snapshot, or the preview on a card. Replacing the packaged hint also
 removes `Type '/' for commands` from desktop and web; slash commands still
 work, they are simply no longer advertised.
+
+#### `EditorStyle.padding` is per block, not around the document
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+`PageBlockComponent` wraps *each top-level node* in a
+`Container(padding: editorState.editorStyle.padding)` — both in the
+shrink-wrapped `Column` and in the `ScrollablePositionedList` branch — so a
+vertical figure there is not an inset at all: it is paid above the first
+line, below the last, and twice over between every pair of lines a return
+separated. The note editor carried `vertical: 8` believing it was the
+document's inset, and it was 16 of the 24px that stood between two typed
+lines while two wrapped ones sat at the text's own pitch — two thirds of a
+gap that the block padding alone could not account for. The name says
+document; the code says line spacing. A note's inset is the header's and the
+footer's own padding (`B015`).
 
 ## A new note opens focused; an existing one opens to be read
 
@@ -169,7 +228,8 @@ editor's own tap handling re-attaches a moment later, and it is that attach
 which shows the keyboard — but only if it is allowed to run at all. Left
 alone, AppFlowy's text input service returns early for a value it already
 holds, so on Android a tap landing where the caret already is raises nothing
-([`things-that-bit-us.md`](things-that-bit-us.md)). That is not a corner case:
+([below](#appflowy-does-not-re-show-the-keyboard-for-an-unchanged-texteditingvalue)).
+That is not a corner case:
 every tap in the white space of a short note resolves to the end of the
 document, and an empty note has nothing else to tap.
 
@@ -177,7 +237,7 @@ document, and an empty note has nothing else to tap.
 The `Scaffold` this sits in removes the bottom view inset from the
 `MediaQuery` it gives its body, so a widget in there is told the keyboard is
 down while it is up — and every tap mid-typing closed and re-opened it
-([`things-that-bit-us.md`](things-that-bit-us.md)).
+([below](#a-scaffold-hides-the-keyboard-from-its-own-body)).
 
 **The screen now carries two `Listener`s for two different reasons, and they
 are deliberately not one widget.** The trash notice speaks *after* the fact,
@@ -196,6 +256,48 @@ editor emits the selection anyway, and the connection this closed lets the
 attach through. On a note long enough to scroll the scroll wins and nothing
 is raised — verified on a device both ways.
 
+### AppFlowy does not re-show the keyboard for an unchanged `TextEditingValue`
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+`NonDeltaTextInputService.attach` returns at its first line when the value it
+is handed equals the one it holds, and `TextInputConnection.show()` is below
+that return — so on Android a tap that resolves to the position the caret
+already has updates the selection and raises nothing. Every tap in the white
+space of a short note resolves to the end of the document, so the *second*
+one is swallowed; an empty note cannot get its keyboard back at all. The
+desktop path hides this: its selection service consults the registered
+gesture interceptors, and the keyboard service's own `canTap` closes the
+connection first, which is what makes the following attach pass the guard.
+The mobile selection service keeps that interceptor list and never asks it.
+`RaiseKeyboardOnTap` does from this side what the desktop interceptor does
+(`B013`).
+
+### A `Scaffold` hides the keyboard from its own body
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+`resizeToAvoidBottomInset` is what shrinks the body around the keyboard, and
+the way it does that is `MediaQuery.removeViewInsets(removeBottom: true)`
+around the body slot (`scaffold.dart:2760`) — the body has been resized
+already, so the inset would be counted twice. A widget inside there asking
+`MediaQuery.viewInsetsOf(context).bottom` is therefore told zero while the
+keyboard is up. `RaiseKeyboardOnTap` shipped that way for an afternoon and
+closed and re-opened the keyboard under every tap mid-typing; the question
+goes to `View.of(context).viewInsets` instead, which is the window's own and
+nobody's to remove. The trap is worse than a wrong answer: its unit test
+passed, because a widget pumped on its own gets a `MediaQuery` derived
+straight from the view. What caught it is mounting the widget in a `Scaffold`
+the way the screen does.
+
 ## A note that refuses edits keeps the keyboard down
 
 Disabling the hook is not enough, and `editable: false` is not either.
@@ -203,7 +305,7 @@ Disabling the hook is not enough, and `editable: false` is not either.
 selection without asking whether the editor is editable, and a read-only note
 is still selectable — that is what keeps it copyable. So a tap in a trashed
 note used to raise an inert keyboard over half the note
-([`things-that-bit-us.md`](things-that-bit-us.md)).
+([below](#editable-false-does-not-keep-the-ime-shut)).
 
 The only lever is `disableKeyboardService`, and it is spent per platform,
 because the service is also what carries the `commandShortcutEvents` — copy
@@ -221,6 +323,26 @@ the keyboard one is dropped. The platform question goes to
 resolves through `dart:io` and could not be overridden in a test. Mobile web
 loses Ctrl+C on a read-only note, accepted: a browser on a phone is a
 soft-keyboard platform first.
+
+### `editable: false` does not keep the IME shut
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+And there is exactly one lever that does.
+`KeyboardServiceWidgetState._onSelectionChanged` attaches the text input
+service on *any* non-null selection and never asks `editorState.editable`;
+the attach ends in `TextInputConnection.show()`. A read-only note still
+resolves a tap into a selection — that is what keeps it copyable — so it
+raised a keyboard nothing could be typed into. Nothing intercepts that:
+`AppFlowyKeyboardServiceInterceptor` sees IME *deltas*, not the attach;
+`closeKeyboard()` is `TextInput.clearClient` and not `TextInput.hide`, so it
+races the attach rather than undoing it. Only `disableKeyboardService: true`
+stops it, and it takes the `commandShortcutEvents` — copy and select-all —
+with it, which is why the note editor spends it per platform (`B016`).
 
 ## Typing `#` attaches a label
 
@@ -408,6 +530,30 @@ is `B014`'s rather than decoration — it is what holds the row clear of the
 gesture inset while the keyboard is down. Both rows put it back explicitly.
 Its 80dp fixed height was *not* put back: the strip is as tall as its
 buttons (64dp), and every dp it gives up is a line of note.
+
+### A `Scaffold` never lifts its `bottomNavigationBar` over the keyboard
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+The neighbouring trap is why that is easy to get backwards. The body is inset
+by the keyboard and has `viewInsets` *removed* from its `MediaQuery`; the
+bottom slot is inset by nothing and keeps `viewInsets` intact
+(`_addIfNonNull`, `removeBottomInset` defaults to false). So the two slots
+need opposite treatment: down in the body ask the view, up in the slot ask
+the `MediaQuery` — and the slot has to ask, because `_ScaffoldLayout`
+positions it at `size.height - bottomWidgetsHeight` and reads the keyboard
+only for the body and the FAB. Padding the widget in the slot by
+`viewInsets.bottom` is the whole fix, and the half that is easy to delete by
+accident is the second one: the Scaffold measures the *padded* child, so
+`bottomWidgetsHeight` grows by the keyboard too, and
+`contentBottom = height - max(viewInsets.bottom, bottomWidgetsHeight)` pulls
+the body's bottom up to where the strip starts. Without it the strip would be
+lifted onto the keyboard and would cover the last lines of the body —
+including the line being typed (`B014`).
 
 ### Each bar paints a surface exactly while the note runs under it
 

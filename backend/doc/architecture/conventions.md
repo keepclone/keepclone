@@ -17,3 +17,42 @@
   needs Docker.
 - **Tests drive the HTTP API, not services directly**, so they exercise the
   real wire contract including its JSON naming.
+
+## Spring Boot 4 split its starters per technology
+
+```yaml
+trap:
+  binds:
+    - backend/build.gradle.kts
+```
+
+`flyway-core` alone does not auto-configure Flyway (migrations silently
+never run, then Hibernate fails validation against an empty schema) — it
+needs `spring-boot-starter-flyway`. Likewise MockMvc now comes from
+`spring-boot-starter-webmvc-test`, and `AutoConfigureMockMvc` moved to
+`org.springframework.boot.webmvc.test.autoconfigure`.
+
+## Boot 4 ships Jackson 3
+
+```yaml
+trap:
+  binds:
+    - backend/build.gradle.kts
+    - backend/src/main/kotlin/com/keepclone/backend/**
+```
+
+The package root is `tools.jackson`, and `JsonNode.asText()` is now
+`asString()`.
+
+## Testcontainers 2.0 renamed its artifacts
+
+```yaml
+trap:
+  binds:
+    - backend/build.gradle.kts
+    - backend/src/test/kotlin/com/keepclone/backend/support/**
+```
+
+It is `testcontainers-postgresql`, not `postgresql`; `PostgreSQLContainer`
+moved to `org.testcontainers.postgresql`, and it dropped its generic
+parameter.

@@ -14,43 +14,81 @@ Migrations are immutable and a change is a new `V<n>__<name>.sql`.
 
 ## Five details that are load-bearing
 
-**Sequence allocation.** `seq` comes from a counter column on `accounts`,
-incremented inside the account's advisory lock. Not a Postgres sequence: a
-sequence does not roll back, so a failed push burns numbers and leaves holes
-a client cannot distinguish from a concurrent write. Not `max(seq) + 1`
-either, which walks backwards the moment a note is purged and reissues
-numbers already handed out.
+### Sequence allocation
 
-**The advisory lock.** `push` takes `pg_advisory_xact_lock` on the account
-so that sequence order equals commit order. Without it two concurrent pushes
-can commit out of order, and a reader that saw the higher sequence first
-would advance its cursor past a change it never received — losing it
-silently. Contention is a non-issue at one person's handful of devices, and
-it buys a cursor that can actually be trusted.
+`seq` comes from a counter column on `accounts`, incremented inside the
+account's advisory lock. Not a Postgres sequence: a sequence does not roll
+back, so a failed push burns numbers and leaves holes a client cannot
+distinguish from a concurrent write. Not `max(seq) + 1` either, which walks
+backwards the moment a note is purged and reissues numbers already handed
+out.
 
-**The order of `pull`'s two reads.** `pull` reads the account's high-water
-mark *before* it reads its page of rows, and that order is load-bearing.
-Each statement in a READ COMMITTED transaction sees its own snapshot, so a
-push committing between the two reads has to land on one side or the other.
-Read the mark last and it counts that push while the page does not contain
-it: the returned cursor moves past a row the caller never received, and
-because the cursor only goes forward, no later pull can ask for it again —
-the change is lost for good. Read the mark first and it can only be stale,
-which is safe: sequences are allocated under push's advisory lock, so a
-committed mark of `M` means every row up to `M` is already visible to the
-query that follows. `pull` deliberately does not take that lock itself — the
-early read gives the same guarantee without blocking every write behind a
-read that runs every five seconds per device.
+### The advisory lock makes sequence order equal commit order
 
-**Idempotency.** `(account_id, client_change_id)` is unique, and
-`client_change_id` is a client-generated UUID. A push whose response was
-lost — a phone that dropped off wifi mid-sync — can be replayed verbatim:
-the insert becomes a no-op and the ack is unchanged. Keep both the
-constraint and `on conflict do nothing returning`.
+```yaml
+trap:
+  binds:
+    - backend/src/main/kotlin/com/keepclone/backend/sync/**
+    - backend/src/main/resources/db/migration/**
+```
 
-**A pull writes its cursor even when it delivers nothing.** The empty page is
-the branch every caught-up device takes, and it is what creates a device's
-cursor row in the first place. Until that row exists the device is invisible
-to tombstone collection ([`tombstone-collection.md`](tombstone-collection.md)),
-so skipping the write on an empty page would let a tombstone be dropped
-before the device it was meant for ever asked.
+`push` takes `pg_advisory_xact_lock` on the account for that reason. Without
+it two concurrent pushes can commit out of order, and a reader that saw the
+higher sequence first would advance its cursor past a change it never
+received — losing it silently. Contention is a non-issue at one person's
+handful of devices, and it buys a cursor that can actually be trusted.
+
+### The order of `pull`'s two reads
+
+`pull` reads the account's high-water mark *before* it reads its page of
+rows, and that order is load-bearing. Each statement in a READ COMMITTED
+transaction sees its own snapshot, so a push committing between the two
+reads has to land on one side or the other. Read the mark last and it counts
+that push while the page does not contain it: the returned cursor moves past
+a row the caller never received, and because the cursor only goes forward,
+no later pull can ask for it again — the change is lost for good. Read the
+mark first and it can only be stale, which is safe: sequences are allocated
+under push's advisory lock, so a committed mark of `M` means every row up to
+`M` is already visible to the query that follows. `pull` deliberately does
+not take that lock itself — the early read gives the same guarantee without
+blocking every write behind a read that runs every five seconds per device.
+
+### Idempotency
+
+`(account_id, client_change_id)` is unique, and `client_change_id` is a
+client-generated UUID. A push whose response was lost — a phone that dropped
+off wifi mid-sync — can be replayed verbatim: the insert becomes a no-op and
+the ack is unchanged. Keep both the constraint and `on conflict do nothing
+returning`.
+
+### A pull writes its cursor even when it delivers nothing
+
+The empty page is the branch every caught-up device takes, and it is what
+creates a device's cursor row in the first place. Until that row exists the
+device is invisible to tombstone collection
+([`tombstone-collection.md`](tombstone-collection.md)), so skipping the
+write on an empty page would let a tombstone be dropped before the device it
+was meant for ever asked.
+## `pg_advisory_xact_lock` returns `void`
+
+```yaml
+trap:
+  binds:
+    - backend/src/main/kotlin/com/keepclone/backend/sync/**
+```
+
+The JDBC driver cannot read that as a number; the row has to be read
+untyped.
+
+## pgjdbc will not hand you an `Instant` for a `timestamptz`
+
+```yaml
+trap:
+  binds:
+    - backend/src/main/kotlin/com/keepclone/backend/sync/**
+    - backend/src/main/kotlin/com/keepclone/backend/account/**
+```
+
+Hibernate maps one fine, so entity fields hide this; raw `JdbcClient` code
+does not. Read the column as an `OffsetDateTime` and convert, and bind
+parameters the same way round (`DeviceCursorsRepository`).

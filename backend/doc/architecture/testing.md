@@ -21,3 +21,17 @@ On the client side, `frontend/test/integration/live_backend_sync_test.dart`
 runs the *real* client sync stack against this backend and is the only test
 that can catch the two sides disagreeing about the wire format. It skips
 itself when no backend is reachable.
+
+## Constructor injection in a test class wants `@Autowired` on the constructor
+
+```yaml
+trap:
+  binds:
+    - backend/src/test/kotlin/com/keepclone/backend/**
+```
+
+Not on the parameters. Spring's default
+`TestConstructor.AutowireMode.ANNOTATED` accepts either, but Kotlin 2.3
+warns on the parameter form (`KT-73255`): an annotation on a `val` parameter
+will start applying to the backing field too. `class FooTest @Autowired
+constructor(...)` says the same thing without the ambiguity.

@@ -17,4 +17,13 @@ covers only what is local to the backend.
 | [What is not built yet](architecture/scope-and-limits.md) | The backend-specific half of the root doc's list |
 | [Conventions](architecture/conventions.md) | Stack choices, Flyway's ownership of the schema, Testcontainers, tests that drive HTTP |
 | [Testing](architecture/testing.md) | How to run them, and how `smoke_test.py` divides the wire with the client's own checks |
-| [A few things that bit us](architecture/things-that-bit-us.md) | Boot 4, Jackson 3, Testcontainers 2, pgjdbc and Kotlin traps |
+
+**The traps are on the pages their subjects are on.** The Boot 4, Jackson 3
+and Testcontainers 2 upgrades are in
+[`conventions.md`](architecture/conventions.md), pgjdbc's and the advisory
+lock's in [`persistence.md`](architecture/persistence.md), the filter and
+`SNAKE_CASE` ones in [`api.md`](architecture/api.md) — each under a heading
+that states the claim, carrying the paths it is about.
+`bin/cairn context <path>` is what finds them, and
+[`doc/architecture/traps/schema.yml`](../../doc/architecture/traps/schema.yml)
+is the format.

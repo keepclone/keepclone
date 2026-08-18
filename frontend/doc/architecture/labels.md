@@ -69,3 +69,36 @@ That is why label filtering is **not** in `NoteRepository`: deciding whether
 a note's raw ids mean the label being filtered on needs the label set, so
 `NotesListCubit` watches both and joins them. The index reaches the UI
 anyway, because rendering a note's chips needs it too.
+
+## `String.compareTo` sorts by UTF-16 code unit, so "Ärzte" comes after "Zoo"
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/core/util/name_order.dart
+    - frontend/lib/notes/domain/**
+```
+
+Anywhere a list of user-typed text is shown alphabetically, sort through
+`core/util/name_order.dart` rather than directly. Note that
+`NoteSortOrder.title` still does not — it orders in SQL, where a Dart
+comparator cannot reach, so it needs either a folded sort column or the list
+sorted in Dart.
+
+## An `IconButton` renders its icon 12 pixels in from where a bare `Icon` would
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/labels/**
+```
+
+`padding: EdgeInsets.zero` with tight `constraints` does not bring it back.
+`MaterialTapTargetSize.padded` — the default everywhere but desktop —
+inflates the button's *layout* box to 48 square, not only its hit area, so
+the icon stays centred in 48 however tight the constraints are. Aligning the
+two takes three settings for the one property: zero padding, a `minimumSize`
+of the icon's own width, and `tapTargetSize: MaterialTapTargetSize.shrinkWrap`.
+It matters wherever a row swaps a quiet `Icon` for a button when it wakes —
+the labels page's create row does — because the shift moves the `ListTile`
+title with it, and the user reads that as the field jumping (`F051`).

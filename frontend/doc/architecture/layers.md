@@ -105,3 +105,32 @@ labels domain queued a record for, and there was nothing to assemble. The
 dependency runs one way — nothing in the note domain holds a `LabelService`
 — which is why `NotesModule` can build one before the other and no binding
 is needed.
+
+## Generated output lives in `lib/_gen/`
+
+```yaml
+trap:
+  binds:
+    - frontend/build.yaml
+```
+
+freezed and json_serializable write there, mirroring the source tree, via a
+`build_extensions` override — see `build.yaml`.
+
+## `device_info_plus` will not build against Android Gradle Plugin below 8.3
+
+```yaml
+trap:
+  binds:
+    - frontend/android/settings.gradle
+    - frontend/android/gradle/wrapper/gradle-wrapper.properties
+    - frontend/.fvmrc
+```
+
+It arrives transitively through `appflowy_editor`, so nothing in this repo
+imports it and the failure reads as an unrelated build error in a package
+nobody chose. That floor is why `android/settings.gradle` pins AGP 8.3.2 with
+Gradle 8.4, against Flutter 3.32.0 in `.fvmrc`. That the versions are pinned
+in the repository at all is
+[ADR-0010](../../../doc/adr/0010-toolchains-pinned-in-repo.md); which
+versions, and why not older, is this.

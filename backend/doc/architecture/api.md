@@ -107,3 +107,50 @@ otherwise the only active device on an account would rescan its whole
 history forever — but it never advances past a row the same call did not
 deliver, which is what
 [`persistence.md`](persistence.md)'s read order buys.
+
+## A servlet filter is outside `@RestControllerAdvice`'s reach
+
+```yaml
+trap:
+  binds:
+    - backend/src/main/kotlin/com/keepclone/backend/server/**
+    - backend/src/main/kotlin/com/keepclone/backend/config/**
+```
+
+Anything it throws unwinds past `DispatcherServlet`, so `ApiExceptionHandler`
+never sees it and the container renders its own error page — a different body
+shape than the whole API otherwise has. `ApiVersionFilter` injects the
+`handlerExceptionResolver` bean and resolves through it, which puts the
+failure back on the ordinary path. The alternative, writing the JSON by hand
+in the filter, gives the client two error shapes to parse.
+
+## Jackson's `SNAKE_CASE` strategy renames bean properties, not map keys
+
+```yaml
+trap:
+  binds:
+    - backend/src/main/kotlin/com/keepclone/backend/server/**
+    - backend/src/main/kotlin/com/keepclone/backend/config/**
+```
+
+A handler returning `mapOf("minApiVersion" to 1)` sends camelCase, silently
+breaking the wire convention that every DTO follows. Error bodies carrying
+more than the `error` code are data classes for that reason.
+
+## Cascading validation into a list needs a compiler flag
+
+```yaml
+trap:
+  binds:
+    - backend/build.gradle.kts
+    - backend/src/main/kotlin/com/keepclone/backend/server/**
+```
+
+Hibernate Validator deprecated `@Valid` on the container itself (`HV000271`)
+in favour of the type argument, `List<@Valid SnapshotDto>` — but Kotlin drops
+`TYPE_USE` annotations when writing bytecode unless the build passes
+`-Xemit-jvm-type-annotations`. Without the flag the annotation compiles,
+disappears, and every nested constraint silently stops firing. Push no longer
+uses that form — its snapshot rules are service code now, for the reason
+above — so the trap is only waiting for the next endpoint that takes a list
+of objects. Keep the flag, and keep a test that would notice.

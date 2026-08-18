@@ -171,3 +171,36 @@ a package nor a render object: it is the same `MasonryLayout` driving a
 loses lazy building — and nothing else, because the geometry is already
 exact rather than discovered. Take it only after writing down what the
 render sliver actually did.
+
+## A `Chip`'s outline is layout, not paint
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/notes_list/layout/**
+```
+
+`_RenderChip` sizes the content box, applies half the density adjustment and
+adds the padding — and then `Ink` pads its child by the decoration's
+`dimensions`, which for a shape with a one-pixel `BorderSide` is
+`EdgeInsets.all(1)`. So a chip is two pixels wider and two taller than
+Material's own arithmetic accounts for. `NoteCardMetrics` predicted 144.5×28
+against a measured 146.5×30 until that was found, which is one chip row of
+error on a card.
+
+## A `SliverGrid`'s scroll extent is already exact if its layout's is
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/notes_list/layout/**
+```
+
+`SliverChildBuilderDelegate.estimateMaxScrollOffset` returns null, and the
+usual next step is `_extrapolateMaxScrollOffset`, which averages the
+children on screen over the ones that are not — wrong for a masonry.
+`SliverGrid` overrides that fallback with
+`gridDelegate.getLayout(constraints).computeMaxScrollOffset(...)`, so a grid
+layout that knows its own height needs no child-delegate subclass at all.
+One was written and then deleted, and only a test that scrolls to the end
+and checks the last card sits flush proves which of the two is answering.

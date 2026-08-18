@@ -10,8 +10,9 @@ and they catch what solitary ones cannot: provider wiring, record-handler
 binding, the query behind the screen. The price is that the whole slice
 runs on `testWidgets`' fake clock, which is Flutter's standard widget-test
 contract, met here on every test rather than rarely. Two rules follow, both
-learned the expensive way ([`things-that-bit-us.md`](things-that-bit-us.md)
-has the detail):
+learned the expensive way; the traps below have the detail, starting with
+[the one that deadlocks a widget
+test](#await-servicewatchsomethingfirst-deadlocks-a-widget-test):
 
 - **Pump; never await real async.** A drift *future* resolves under the
   fake clock, a drift *stream*'s emission does not. Assert through the
@@ -23,7 +24,7 @@ has the detail):
   first — so no test carries that ordering by hand. It forwards a
   `variant`, which is how a test says which platform it means: a test host
   reports Android whatever it runs on
-  ([`things-that-bit-us.md`](things-that-bit-us.md)).
+  ([below](#a-test-host-reports-targetplatformandroid)).
 - And if something is stuck anyway, it fails in 30 seconds with its own
   name (`test/flutter_test_config.dart`) rather than hanging until somebody
   kills the runner.
@@ -64,3 +65,179 @@ two simulated devices through push and cross-device pull. It's the only
 test that catches the client and server disagreeing about the wire format,
 since everything else stubs the network out. It skips itself when no
 backend is reachable.
+
+## `await subscription.cancel()` never resumes under a fake clock
+
+```yaml
+trap:
+  binds:
+    - frontend/test/**
+    - frontend/lib/sync/domain/sync_scheduler.dart
+    - frontend/lib/notes/domain/editor_session.dart
+```
+
+With nothing to unwind, `cancel()` returns Dart's shared pre-completed
+future, which belongs to the *root* zone — so the continuation is scheduled
+on the real microtask queue, which `fake_async` (and therefore every widget
+test) never turns. `SyncScheduler`'s teardown hung on exactly this. The
+cancel itself takes effect synchronously, so do not await it. The same trap
+sits behind `Future<void>.value()` as a "nothing to wait for" placeholder:
+`EditorSession` holds `Future<void>?` and skips the await instead.
+
+## `await service.watchSomething().first` deadlocks a widget test
+
+```yaml
+trap:
+  binds:
+    - frontend/test/**
+```
+
+And nothing says so. Not a drift quirk but the fake clock's general
+contract: nothing that rides a real timer resolves by awaiting inside
+`testWidgets`. Drift schedules a watched query's emissions on timers, only
+`pump` turns that clock — and the body that would pump is the thing blocked
+on the await. Nobody breaks the circle. Assert through the widget tree, or
+await a *future* read (`getNote`, a plain select) — those complete on
+microtasks, which the fake clock drains itself. A stream's own contract
+belongs in a VM test, where the clock is real. And `tester.runAsync` is not
+the way out: it delivers a drift *future* but hangs on a drift *stream*,
+because the emission timer sits in the fake zone's queue, which `runAsync`
+steps outside of rather than turns. `readWatched`, a helper built on the
+belief that it was (`B011`), timed out on its first caller (`F011`) and was
+deleted.
+
+## A hung widget test used to look identical to a slow one
+
+```yaml
+trap:
+  binds:
+    - frontend/test/flutter_test_config.dart
+```
+
+The binding's default timeout is ten minutes: no output, no name, nothing to
+read. `test/flutter_test_config.dart` sets it to 30 seconds for the whole
+suite, which is more than thirty times the slowest test here, so anything
+reaching it is stuck rather than slow — and the runner names it.
+
+## A backgrounded app does not finish a route transition
+
+```yaml
+trap:
+  binds:
+    - frontend/test/support/**
+    - frontend/test/app_test.dart
+```
+
+After `handleAppLifecycleStateChanged(hidden)`, a `pageBack()` in `app_test`
+leaves the editor exactly where it was; the tree then comes down in the
+binding's own cleanup, *after* the test body has closed the database. So a
+screen still on screen at the end of a test settles against a database that
+is gone, and — because `App.dispose` unbinds the record handlers first —
+against a gateway that no longer routes its kind. `EditorSession._settle`
+logs rather than throws for that reason, which is safe: `scheduled_snapshots`
+still owes whatever snapshot it missed
+([ADR-0016](../../../doc/adr/0016-snapshot-cadence-and-retention.md)).
+`testWithHarness` closes an open editor before teardown for every test —
+through the navigator, not the back button, since an editor mounted as
+`home` has neither a button nor anything to pop — and `app_test` does the
+same in its own fixture.
+
+## `flutter_test` hides a widget test's real network calls
+
+```yaml
+trap:
+  binds:
+    - frontend/test/**
+```
+
+It does not prevent them. `TestWidgetsFlutterBinding` installs an
+`HttpOverrides` whose client answers 400 to everything, so a widget test
+that reaches for the network neither fails nor connects — it quietly asserts
+against a 400 nobody wrote. `app_test.dart` signs in with a real session, so
+once the lifecycle callback began asking for a push (`F039`) it was doing
+exactly that. The fix is a seam, not a note: `App` takes an optional
+`AuthenticatedApiClientFactory`, `null` in `main.dart` and a fake transport
+in the test. Configuring `Session.serverUrl` is not the same thing — the
+address is still dialled for real.
+
+## The binding's `HttpOverrides` reaches every file in the suite
+
+```yaml
+trap:
+  binds:
+    - frontend/test/integration/**
+```
+
+Not only the widget tests. `test/flutter_test_config.dart` initialises the
+binding for all of them, to set the timeout above, and the binding installs
+the override in its constructor — so a plain VM test gets it too, whether or
+not it ever pumps a widget. When it reached `test/integration/`, nothing
+failed: `_backendIsUp` read the 400 as "no backend" and the whole file
+skipped itself, indistinguishable from a machine that never started a
+backend — silence, from the only tests that catch the client and server
+disagreeing about the wire (`F011`). The shield is structural rather than a
+line in one file: `test/integration/` has a `flutter_test_config.dart` of
+its own that initialises nothing, and the tool takes the *nearest* config
+and stops looking — so every future file in that directory is covered too.
+
+## Argon2id never completes inside `testWidgets`, at any `p`
+
+```yaml
+trap:
+  binds:
+    - frontend/test/**
+    - frontend/lib/core/crypto/**
+```
+
+It yields through real timers, and a widget test's clock is fake, so the
+await simply never returns — the test hangs until the runner kills it rather
+than failing with anything to read. That is a second, separate reason not to
+reach for the real crypto from a widget test: `passphrase_screen_test.dart`
+drives a hand-written `PassphraseService` and leaves the derivation to
+`passphrase_service_test.dart`, which is an ordinary VM test.
+
+## The test host always builds AppFlowy's desktop selection service
+
+```yaml
+trap:
+  binds:
+    - frontend/test/notes/**
+```
+
+Whatever `defaultTargetPlatform` says. `SelectionServiceWidget` picks its
+service with `PlatformExtension.isDesktopOrWeb`, which resolves through
+`universal_platform` to `dart:io` — so `fvm flutter test` always builds the
+desktop service, bug-free by construction. Anything about mobile selection
+or the IME is verified on a device and guarded in tests by the widgets this
+repo owns, not by the editor's behaviour.
+
+## A test host reports `TargetPlatform.android`
+
+```yaml
+trap:
+  binds:
+    - frontend/test/**
+```
+
+On Linux as much as anywhere: `defaultTargetPlatform` checks for
+`FLUTTER_TEST` in the environment and answers Android whatever the OS is. So
+a platform-gated branch is *not* exercised on both sides by running the
+suite twice on different machines, and a test that means desktop has to say
+so — with `TargetPlatformVariant`, which `testWithHarness` forwards. It has
+to be that and not an assignment to `debugDefaultTargetPlatformOverride`:
+the binding asserts foundation's debug variables are unset the moment the
+test body returns, which is *before* any `addTearDown` callback runs.
+
+## A widget test measures a card against the test window, not against itself
+
+```yaml
+trap:
+  binds:
+    - frontend/test/notes/**
+```
+
+`Align` inside `MaterialApp.home` hands its child the screen's 600 pixels,
+so a card that wants 630 is squeezed to 600 and the failure reads as a
+`RenderFlex` overflow of exactly 30 — which looks like a wrong prediction
+and is not one. Measuring a widget's natural height needs an unbounded main
+axis: a `SingleChildScrollView` around the `Align` is enough.

@@ -2,10 +2,10 @@ version: "1.0"
 
 description: >
   The record format for a trap: a fact about how the system or a framework
-  behaves that someone who does not know it would get wrong. Traps have been
-  prose since the beginning — a bullet in a "things that bit us" file — and
-  prose is found only by whoever opens that file. A binding makes the trap
-  answer a question about a path instead.
+  behaves that someone who does not know it would get wrong. Traps used to be
+  prose collected per component, in a file every agent loaded and almost none
+  needed, and prose is found only by whoever opens the file holding it. A
+  binding makes the trap answer a question about a path instead.
 
   A trap is a heading in the document its subject already has, followed by a
   fenced `yaml` block carrying `binds:`, followed by the prose. One home: the
@@ -17,11 +17,6 @@ description: >
   back beside the slice, the decisions and the open tasks — and
   `bin/cairn arch check` is what keeps it honest. This file is the vocabulary
   both of them read; neither carries a copy of it.
-
-  **The format lands with F069, the entries with D012.** Until that task
-  re-files them, every trap in the repository is still a bullet with no
-  binding, and `context` answers `none bind this path`. That is the honest
-  state and not a defect.
 
 ###############################################################################
 # The block
@@ -153,9 +148,10 @@ filter:
 
   placement: >
     Beside its subject: the theming doc for a theming trap, the persistence doc
-    for a Drift one. The three "things that bit us" files are for the traps
-    that belong to no single page — cross-cutting at the root, and one per
-    component for what is cross-cutting within it.
+    for a Drift one. There is no fallback file for a trap that belongs to no
+    page, and none was needed: every trap re-filed when this format landed had
+    a subject page already. One that seems not to is a sign the page it needs
+    has not been written yet.
 
 ###############################################################################
 # What is deliberately not here
@@ -184,8 +180,8 @@ rejected:
   one_file_per_trap: >
     An ADR-shaped record for two sentences. It buys a schema and an index for
     something that is not a decision, and it moves the trap away from the
-    subject it was written to explain — which is the failure D012 exists to
-    repair.
+    subject it was written to explain — which is the failure re-filing them
+    beside their subjects repaired.
 
   status_and_dates: >
     `retired`, `decided`, `revised`. A trap that stopped being true is deleted;

@@ -52,5 +52,13 @@ covers only what is local to the client.
 | Page | What you will find there |
 |---|---|
 | [What's not here (yet)](architecture/scope-and-limits.md) | The client-side gaps, and what is declined rather than missing |
-| [A few things that bit us](architecture/things-that-bit-us.md) | Drift, lifecycle, fake-clock and Argon2 traps, each with the failure it caused |
 | [Testing](architecture/testing.md) | Why widget tests here are sociable, the two rules that follow, and what the golden-path check drives |
+
+**The traps are on the pages their subjects are on.** Drift's stream and
+zone behaviour is in [`persistence.md`](architecture/persistence.md), the
+fake clock's in [`testing.md`](architecture/testing.md), AppFlowy's and the
+`Scaffold`'s in [`editor-screen.md`](architecture/editor-screen.md) — each
+under a heading that states the claim, carrying the paths it is about.
+`bin/cairn context <path>` is what finds them, and
+[`doc/architecture/traps/schema.yml`](../../doc/architecture/traps/schema.yml)
+is the format.

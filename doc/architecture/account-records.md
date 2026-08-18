@@ -59,6 +59,21 @@ is what stops an older snapshot, arriving after a device answered but before
 it pushed, from reopening a question the user already settled. Nothing in the
 app un-saves a kit, so there is no case the OR gets wrong.
 
+### An unpredictable id is not an anonymous one
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/settings/domain/**
+    - frontend/lib/core/crypto/**
+```
+
+The derived settings id was rendered as bare hex while every other record id
+was a v4 UUID, so a host with a dump could pick it out of any account with
+`where record_id not like '%-%'` — the value gave nothing away, the shape
+gave everything. It now derives into a v4. Any future derived identifier has
+to be indistinguishable in *form* from the ones around it, not just in value.
+
 ## Labels
 
 One record holds the whole label set, as a map from id to entry, and clients

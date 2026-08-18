@@ -72,3 +72,32 @@ What is reported about a held version — through `SyncModule.quarantinedRecords
 constant naming the failure. Never a message: `FormatException` prints its
 `source`, and `parseRecordTime` puts the field it choked on into its
 `message`, so the obvious implementation copies note text into a bug report.
+
+## Dart's own exceptions quote the payload that broke them
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/sync/domain/**
+```
+
+`FormatException` prints its `source` from `toString()`, and this app's
+`parseRecordTime` puts the offending field into its `message` — so the
+obvious "report what went wrong" on a quarantined record ships note text
+into a field the user pastes into a bug report. What is stored and logged is
+a constant from `sync/domain/unreadable_record.dart` and never a message;
+`QuarantineDetail` exists as a separate type from `QuarantinedRecord` so the
+reportable shape has no payload field to leak.
+
+## A `pull` whose cursor does not advance is an infinite loop
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/sync/domain/sync_engine.dart
+```
+
+The loop ends on an empty page, so a server handing back rows beyond the
+cursor it returns spins forever. `SyncEngine` now breaks and warns instead;
+it was a test fake that got this wrong first, which is the cheap way to find
+out.

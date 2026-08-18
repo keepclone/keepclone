@@ -32,6 +32,21 @@ has to open the transaction. It is a rail rather than a convention:
 `markDirty` reads `Transactor.inTransaction` and refuses outside one, because
 the failure it prevents is silent.
 
+### You cannot reconcile against the outbox, because a delivered row is gone
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/sync/**
+```
+
+"Re-queue any note newer than its newest queue row" reads like the obvious
+recovery for an edit lost to a process kill, and it re-queues the entire
+account: an online device's steady state is *no* queue rows at all, so every
+note qualifies, and every launch would deposit a duplicate retained version
+of each one. What is durable enough to compare against is the *schedule*,
+not the result — `scheduled_snapshots`, above.
+
 ## What this device owes the server
 
 `record_snapshots` is an **outbox**: a row is deleted once the server has
@@ -79,18 +94,26 @@ a callback, so `app.dart` wires the exit in one line rather than growing a
 `App` because what it calls is `SyncModule.deliverOnTheWayOut`, and the sync
 module is only reachable there.
 
-**It listens on `hidden`, not on `paused`.** `AppLifecycleState.paused` is
-only ever entered on iOS and Android and `detached` only there and on the
-web, so an observer built on either is silently dead on desktop. `hidden` is
-the state every platform reaches — an app about to be paused on mobile, a
-minimized window on desktop, a hidden tab on the web — and Flutter
-synthesizes it on the way to the others so that a cross-platform handler can
-be written once. A desktop window closing passes through none of them, so
-`didRequestAppExit` covers that separately; it is the only exit the app can
-*await* rather than merely start, and it never answers `cancel`, because a
-window that will not shut is worse than a lost edit. Everywhere else the
-callback is started and not awaited, and it can fire more than once for one
-exit, so what hangs off it has to be safe to call again.
+### `AppLifecycleState.paused` does not exist outside iOS and Android
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/core/lifecycle/**
+```
+
+**So `OnLeavingForeground` listens on `hidden`.** `detached` is only ever
+entered on those two platforms and the web, so an observer built on either
+of the others is silently dead on desktop. `hidden` is the state every
+platform reaches — an app about to be paused on mobile, a minimized window
+on desktop, a hidden tab on the web — and Flutter synthesizes it on the way
+to the others so that a cross-platform handler can be written once. A
+desktop window closing passes through none of them, so `didRequestAppExit`
+covers that separately; it is the only exit the app can *await* rather than
+merely start, and it never answers `cancel`, because a window that will not
+shut is worse than a lost edit. Everywhere else the callback is started and
+not awaited, and it can fire more than once for one exit, so what hangs off
+it has to be safe to call again.
 
 None of that is load-bearing. **The flush is the optimization; the stored
 schedule is the guarantee.** A killed process reports nothing on any

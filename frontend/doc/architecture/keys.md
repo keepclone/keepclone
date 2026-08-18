@@ -58,3 +58,16 @@ biometric lock is `F031`'s, and it no longer waits on this.
 `RecordIds Function()`: it is built at startup and the keys arrive at sign-in,
 so a value captured at construction would be the wrong one for the account
 that eventually signs in.
+
+## An Argon2 tag length is an input, not a window
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/core/crypto/**
+```
+
+A 24-byte tag is not the first 24 bytes of the 32-byte one.
+`test/core/argon2id_vector_test.dart` pins both against the C library's
+vectors; keep it, because a `cryptography` upgrade that changed the output
+would otherwise make every existing keyring silently unopenable.

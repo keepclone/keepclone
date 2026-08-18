@@ -69,3 +69,16 @@ their own endpoint — never inlined into a snapshot, which would multiply
 every size in the system
 ([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md)). Designed,
 not built.
+
+## Dart's `DateTime.toIso8601String()` omits the offset for local times
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/sync/**
+    - backend/src/main/kotlin/com/keepclone/backend/sync/**
+```
+
+A client with a naive `DateTime` was unparseable by the server for that
+reason. Retired by ADR-0012 — no timestamp crosses the wire any more — but
+worth knowing if one is ever reintroduced.

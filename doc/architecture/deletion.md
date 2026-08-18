@@ -47,3 +47,19 @@ it affected: what it would be asking about is a choice this decision has
 already made either way, and a modal in front of someone who has just signed
 back in would leave the edits in limbo until they answered. See
 [`sync-loop.md`](sync-loop.md) for how the rejoin pass decides which is which.
+
+## A nearby timestamp is not the timestamp
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/domain/**
+    - frontend/lib/notes/data/**
+```
+
+Trash retention was measured from `updated_at` because trashing happened to
+stamp it, so the two agreed on the day the code was written and nothing held
+them together afterwards: any later write to a trashed note silently
+restarted its seven days. Where a deadline is derived from a time, the record
+has to carry *that* time — `trashed_at` — rather than one that usually
+resembles it.
