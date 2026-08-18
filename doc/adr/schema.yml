@@ -23,6 +23,9 @@ description: >
 # Layout
 ###############################################################################
 
+# Where the records are is `.cairn/cairn.yml`'s answer, and that is the
+# one the tool reads. This block records the layout for a reader, and
+# the two say the same thing: `records.adr` and `records.principles`.
 repository:
 
   decisions:
