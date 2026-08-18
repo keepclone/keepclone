@@ -46,7 +46,11 @@ doc:                  the pages describing it, its own first
 one class — `DeviceDirectory.existing` — and on the client it is a surface:
 every slice imports `sync/domain/**`, and nobody outside imports
 `sync/data/**`. Both are visible in an import statement, so both are
-checkable without an analyser, which is what `F070` will do with them.
+checkable without an analyser, and `bin/cairn arch check` does exactly
+that: it reads every import under the source roots and reports the ones
+`may_depend_on` does not permit. `bin/cairn arch usage` reports the same
+scan the other way round — how many imports go through each port, which
+is what says whether forbidding one would cost a line or thirty.
 
 **An edge is written once**, on the slice that reaches, exactly as
 [`doc/adr/00-RULES.md`](../../adr/00-RULES.md) requires of a record. There

@@ -54,8 +54,9 @@ approved_exceptions:
       through `SettingsService` marks the settings record dirty, and a device
       preference must not
       (`frontend/doc/architecture/settings-and-bootstrap.md`). Ending it
-      means publishing two methods from the settings slice or moving the
-      preference; F070 decides between repairing and baselining.
+      means publishing a device-preference read from the settings slice, or
+      moving the preference — a repair with a design decision of its own,
+      which is why it is recorded here rather than done in passing.
 
 doc:
   - frontend/doc/slices/notes/notes.md

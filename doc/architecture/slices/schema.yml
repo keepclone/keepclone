@@ -226,6 +226,56 @@ exception:
         covers the whole slice, which is wider than it usually needs to be.
 
 ###############################################################################
+# What the rule is checked against
+###############################################################################
+
+imports:
+
+  description: >
+    `may_depend_on` is only a rule because something compares it against the
+    imports that actually exist. `bin/cairn arch check` reads every tracked
+    source file under each registry's `source_roots`, extracts its imports,
+    resolves each to a repo-relative path, and asks which slice owns it. An
+    import that stays inside its own slice is not a crossing and is not
+    recorded.
+
+    Language follows the file extension rather than a field here: `.dart`
+    takes the Dart rules and `.kt` the Kotlin ones, so a third component in
+    either language is one `registries:` block above and no code change.
+    Both are read only at the start of a line, which is what stops a fully
+    qualified name in a comment becoming an edge nobody wrote.
+
+  reported: >
+    error   — an import crossing a boundary no `via` covers and no
+              `approved_exceptions` entry excuses. The fix is a
+              `may_depend_on` entry with a `why`, or an exception argued
+              for; softening the rule is not one.
+
+    error   — an `approved_exceptions` entry no import matches. The record
+              names something that is not there, which is what `ports`
+              already reports about a `via`, and deleting it is a pure win.
+
+    notice  — a `via` or an edge no import goes through. Over-permission is
+              a smell rather than a defect, so it prints and leaves the exit
+              code alone. A `via` counts as used at one matching import, not
+              at all of them: the port is a surface, and a slice reaching
+              part of it has not drifted.
+
+  baseline: >
+    There is none, and none is wanted. The check was turned on over a
+    repository measured to have no violations — 197 cross-slice imports on
+    the client and 13 on the server, all of them either permitted or one of
+    the two recorded exceptions. `approved_exceptions` is the only baseline
+    there will be: it records exactly this, per import, with a reason and
+    the condition that ends it, and it is a drift number that only shrinks.
+
+  counting: >
+    `bin/cairn arch usage` reports the same scan the other way round — how
+    many imports go through each edge and each `via`, and which files write
+    them. That is what says whether forbidding a port would cost one line or
+    thirty, and it is deliberately not a finding.
+
+###############################################################################
 # What is deliberately not here
 ###############################################################################
 
@@ -255,8 +305,3 @@ rejected:
     single direction, and `bin/cairn adr for <path>` is the query. Adding a
     decision must not oblige an edit to every slice it touches, which is
     exactly what a list here would require.
-
-  imports: >
-    The registry states the rule, not the scan. Comparing it against the
-    imports that actually exist is `F070`, and doing it here would remove
-    that task's reason to exist along with its baseline-or-repair decision.

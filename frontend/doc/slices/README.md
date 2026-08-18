@@ -79,8 +79,14 @@ Both reach into another slice's `data/`, and each says what would end it:
 | `notes/presentation/trash/trash_cubit.dart` | `settings/data/device_preferences.dart` | a device preference has no service over it on purpose — every write through `SettingsService` marks the settings record dirty |
 | `sync/sync_module.dart` | `auth/data/session_store.dart` | `Session` is a value declared beside the store that persists it; moving it to `auth/domain/` ends this |
 
-That is the whole list, and it is a number that only shrinks. `F070` decides
-between repairing them and baselining them when it turns the import scan on.
+That is the whole list, and it is a number that only shrinks — the only
+baseline there is. `bin/cairn arch check` reads the imports under `lib/`
+against `may_depend_on` and refuses a commit that adds a crossing neither a
+`via` nor an entry above permits; it was turned on over a client that had
+none beyond these two, so no other baseline was needed and none is wanted.
+Repairing either is separate work with a design decision of its own: moving
+`Session` into `auth/domain/`, and publishing a device-preference read that
+does not mark the settings record dirty.
 
 ## What this registry does not govern
 

@@ -401,13 +401,33 @@ per slice, against the schema they share in
 Whether the registries still describe the code: a field the schema does
 not allow, two slices claiming one path, a path under `frontend/lib`,
 `frontend/test` or `backend/src` that no slice owns, a port that names
-nothing, an exception with no reason. The pre-commit hook runs it after
-`adr check`, so running it yourself only moves a refusal earlier, where
-it is cheap. It reads no imports — comparing the rule against the
-imports that exist is a separate command that does not exist yet.
+nothing, an exception with no reason — and an import under `frontend/lib`
+or `backend/src/main` crossing a boundary `may_depend_on` does not permit.
+The pre-commit hook runs it after `adr check`, so running it yourself only
+moves a refusal earlier, where it is cheap. Over-permission — a port
+nothing goes through any more — prints as a notice and leaves the exit
+code alone.
 
 ```sh
 bin/cairn arch check
+```
+
+---
+
+### `bin/cairn arch usage`
+
+**Who** both · **Reference**
+[`bin/doc/arch.md`](../bin/doc/arch.md#arch-usage)
+
+How heavily each permitted port is actually used: per edge and per `via`,
+how many imports go through it and which files write them. That is what
+says whether forbidding a port would cost one line or thirty, which is
+the question to answer before proposing a boundary — and no rule reports
+it, because a count is not a finding.
+
+```sh
+bin/cairn arch usage
+bin/cairn arch usage --json
 ```
 
 ---

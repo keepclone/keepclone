@@ -56,13 +56,20 @@ keeps them honest.
 
 ## What this registry cannot see
 
-Two crossings are real and are in no field here, because neither is an
-import:
+`bin/cairn arch check` reads every `import` under `src/main` and compares
+it against the edges above, so a crossing written as an import cannot drift
+unnoticed. Three things are outside what that can see:
 
 - **`sync` writes `accounts.last_seq`** in plain SQL, under the account's
   advisory lock, to allocate a sequence inside push's transaction. It is
   documented on both sides and the reasoning is in
   [`sync/sync.md`](sync/sync.md).
+- **A fully qualified name in a KDoc comment.** The scan reads a line only
+  when it begins `import`, so the reference to `…sync.Snapshot` in
+  `account/KeyMaterial.kt` and to `…auth.DeviceTokenAuthFilter` in
+  `server/ApiVersionFilter.kt` are prose rather than edges. That is
+  deliberate: without the anchor each would appear here as a crossing
+  nobody wrote.
 - **The test root is owned but not governed.** `may_depend_on` covers
   `backend/src/main`; a test constructs what it exercises, and three of them
   reach another slice's internals to arrange a row —

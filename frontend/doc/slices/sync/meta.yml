@@ -37,8 +37,9 @@ approved_exceptions:
       declared beside the store that persists it rather than in
       `auth/domain/`. The module takes a `ValueListenable<Session?>` and
       rebuilds its per-session stack from it; it never touches the store.
-      Moving the type into `auth/domain/` ends the exception, which is a
-      repair F070 decides on.
+      Moving the type into `auth/domain/` ends the exception — a repair with
+      a design decision of its own, which is why it is recorded here rather
+      than done in passing.
 
 doc:
   - frontend/doc/slices/sync/sync.md
