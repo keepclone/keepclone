@@ -11,6 +11,11 @@ frontend/   Flutter client (Android, web, Linux desktop)
 backend/    Sync server (Spring Boot + Kotlin + Postgres)
 ```
 
+The tools this repository is worked with are not in it. `../cairn` reads
+its records and `../cairn/roady` its board, and `../keepclone-roadmap`
+is that board. All four are sibling directories; a checkout without them
+still builds, and the pre-commit hook says so rather than blocking.
+
 Stack-specific rules live in `frontend/CLAUDE.md` and `backend/CLAUDE.md`.
 Those load when you open files in those directories — read the relevant one
 before working there rather than assuming this file is the whole story.
@@ -25,10 +30,11 @@ belongs on the client.
 
 ## Start here
 
-- **`bin/cairn context <path>`** — everything that governs the file you
-  are about to change: its slice and what that slice may reach, the
-  decisions that bind it, the traps aimed at it, and the unfinished
-  tasks already in it. Run it first; the pages below are what it names
+- **`../cairn/bin/cairn context <path>`** — everything that governs the
+  file you are about to change: its slice and what that slice may
+  reach, the decisions that bind it, the traps aimed at it, and the
+  unfinished tasks already in it. Run it first; the pages below are
+  what it names
 - `README.md` — what this is and an index of where to find what
 - `doc/adr/` — decisions that are settled, and why (start at its README)
 - `doc/principles/` — the frames decisions fall out of; few, and binding
@@ -40,8 +46,9 @@ belongs on the client.
 - `doc/security.md` — the threat model and what the server can learn
 - `doc/encryption.md` — the key hierarchy, and what wraps what
 - `doc/recovery.md` — how an account survives a lost device
-- `doc/roadmap/` — the single backlog, and in `instructions.md` the workflow
-  it runs on (`bin/roady roadmap status`)
+- `../keepclone-roadmap/` — the single backlog, and in its
+  `instructions.md` the workflow it runs on
+  (`../cairn/roady/bin/roady roadmap status`)
 - `frontend/doc/architecture.md`, `backend/doc/architecture.md` — how each
   component is built; both are indexes into an `architecture/` folder beside
   them
@@ -102,7 +109,7 @@ test task: `backend/tool/smoke_test.py` over HTTP, and
   cross-cutting dependencies (think DDD) and inside a slice by layering.
   Which slices there are, what each owns and the port every dependency
   goes through is data, not prose: `frontend/doc/slices/` and
-  `backend/doc/slices/`, checked by `bin/cairn arch check`.
+  `backend/doc/slices/`, checked by `../cairn/bin/cairn arch check`.
 - **Separation of concerns.** UI logic out of business logic, business logic
   out of storage.
 - **Meaningful names, no abbreviations.** One concept keeps one name across
@@ -139,8 +146,8 @@ test task: `backend/tool/smoke_test.py` over HTTP, and
   that where the next person will look for it: a heading stating the claim
   on the page its subject already has, a `trap:` block naming the code paths
   it is about, then the prose. `doc/architecture/traps/schema.yml` is the
-  format and `bin/cairn context <path>` is what hands it to the next
-  reader.
+  format and `../cairn/bin/cairn context <path>` is what hands it to
+  the next reader.
 - **Write for the next reader, not the reviewer.** Never leave comments that
   narrate the change ("now uses X", "fixed to handle Y") — they are noise
   the moment they merge.
@@ -151,9 +158,10 @@ test task: `backend/tool/smoke_test.py` over HTTP, and
 ## Decisions (ADRs)
 
 Settled decisions live in `doc/adr/`, one numbered file each, indexed in
-`doc/adr/README.md`; the frames they fall out of are in `doc/principles/`.
-Read the index before starting work — every change has to leave the
-recorded decisions intact, whatever part of the system it touches.
+`doc/adr/README.md`; `doc/principles/` is where a frame this project's
+decisions fall out of would go, and holds none yet. Read the index
+before starting work — every change has to leave the recorded decisions
+intact, whatever part of the system it touches.
 
 - **`doc/adr/00-RULES.md` governs both directories** — how a record is
   edited and what that obliges elsewhere, the four edges, the rule that a
@@ -161,34 +169,48 @@ recorded decisions intact, whatever part of the system it touches.
   Read it before writing a decision down, not before reading one.
 - **`doc/adr/schema.yml` is the record format**, and `doc/areas.yml` the
   `area` vocabulary both directories and the design notes share.
-- **`bin/cairn adr for <path>` says which decisions bind a path**, so the
-  ones governing the file you are about to change are a command rather
-  than a search; `adr graph <id>` adds the edges in both directions.
+- **`../cairn/bin/cairn adr for <path>` says which decisions bind a
+  path**, so the ones governing the file you are about to change are a
+  command rather than a search; `adr graph <id>` adds the edges in both
+  directions.
 
 ## Roadmap
 
-`doc/roadmap/` is the backlog and the only record of what is planned.
-`doc/roadmap/instructions.md` is the workflow it runs on — read it before
-creating, preparing or finishing a task, not only before browsing one.
+The board is not in this repository. `../keepclone-roadmap` is the
+store, read and written by roady — a sibling directory, single and
+shared, never a branch of the thing it describes:
+
+```bash
+../cairn/roady/bin/roady roadmap status
+../cairn/roady/bin/roady roadmap next
+../cairn/roady/bin/roady task path F048
+```
 
 - **A task is a directory**, `<id>-<slug>/`, in one of three tiers under
-  `tasks/`: the working set at the top, `backlog/`, and `archive/` for what
-  is finished. The status lives in its `00-meta.yml` and the tier follows
-  from it — `bin/roady task organize` moves the directory in the same commit
-  as the status edit. Reference a task by its id, never by its path.
-- **`doc/roadmap/00-RULES.md` governs the roadmap itself** — how tasks are
-  referenced, how ids are allocated, what the tooling may not do. Read it
-  before changing the roadmap's structure, not before working a task.
-- **`bin/roady roadmap` is read-only by design** (`status`, `next`).
-  It reports the board and never writes it — task files are edited by hand.
-- **Follow the skill that matches the activity.** `doc/roadmap/skills/` has
-  one file per task activity — create, prepare, execute, split, update —
-  and `design-sparring.md` for the session upstream of them, where a design
-  question is drawn, argued and closed in records. Accepting a task is the
-  maintainer's step and has no skill.
-- **Long-term knowledge leaves the task.** ADRs, architecture and developer
-  docs hold what outlives the work; the plan, prompt, log and result stay in
-  the task directory.
+  `tasks/`: the working set at the top, `backlog/`, and `archive/` for
+  what is finished. The status lives in its `00-meta.yml` and the tier
+  follows from it — `roady task organize` moves the directory in the
+  same commit as the status edit. Reference a task by its id, never by
+  its path.
+- **The store carries its own rules.** `00-RULES.md` governs the board
+  itself and `instructions.md` the workflow it runs on; both are in
+  `../keepclone-roadmap`, beside the schema every record there is read
+  against. Read `instructions.md` before creating, preparing or
+  finishing a task.
+- **`roady roadmap` is read-only by design** (`status`, `next`). It
+  reports the board and never writes it.
+- **Follow the skill that matches the activity.**
+  `../cairn/roady/skills/` has one file per task activity — create,
+  prepare, execute, split, update — and
+  `../cairn/skills/design-sparring.md` is the session upstream of them.
+  Accepting a task is the maintainer's step and has no skill.
+- **Long-term knowledge leaves the task.** ADRs, architecture and
+  developer docs in *this* repository hold what outlives the work; the
+  plan, log and result stay in the task directory, in the store.
+- **A change spanning two repositories is one commit in each.** The one
+  carrying most of the change takes the `Closes <ID>` footer; the others
+  name the id in the body without a keyword, so a footer scan finds
+  exactly one.
 
 ## Commits
 

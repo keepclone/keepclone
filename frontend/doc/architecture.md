@@ -6,7 +6,7 @@ it spans both sides of the wire, so it lives once in
 reasoning in [`doc/adr/`](../../doc/adr/README.md). Read that first; this
 covers only what is local to the client.
 
-> See [`doc/roadmap/`](../../doc/roadmap/ROADMAP.md) for what is still open
+> See [the board](../../../keepclone-roadmap/ROADMAP.md) for what is still open
 > here — the client tasks are the ones carrying `components: frontend`.
 
 ## The app

@@ -8,9 +8,9 @@
 # the format by showing it.
 
 records:
-  adr:        doc/adr          # the decisions, and the schema they are read against
-  areas:      doc/areas.yml    # the area vocabulary both kinds of record share
-  principles: doc/principles   # the principles
+  adr:        doc/adr          # the decisions, and their schema
+  areas:      doc/areas.yml    # the vocabulary both kinds of record share
+  principles: doc/principles   # empty: the concept is kept, records are earned
 
 architecture:
   slices: doc/architecture/slices/schema.yml
@@ -18,10 +18,9 @@ architecture:
 
 # Which tool holds the work records, and where it keeps them. cairn
 # does not read that store: it runs the provider and passes the store,
-# so this is the declaration its questions are answered from. The
-# provider is a named integration point, not a plugin — roady is the
-# only value this cairn accepts, and roady keeps its own file beside
-# this one.
+# so this is the declaration its questions are answered from. The store
+# is a sibling directory — single and shared, never a branch of the
+# thing it describes.
 roadmap:
   provider: roady
-  store:    doc/roadmap
+  store:    ../keepclone-roadmap

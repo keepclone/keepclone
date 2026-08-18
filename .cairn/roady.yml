@@ -1,21 +1,15 @@
 # Where this repository's work records are, and who roady writes as.
 #
 # roady finds this file by walking up from the working directory, the
-# way git finds .git. A path is relative to this file's repository
-# unless it is absolute; ~ expands. An absent key falls back to roady's
-# default, which is what every value below already is — the file is
-# complete so that it documents the format by showing it.
+# way git finds .git. The store is a sibling directory: single and
+# shared, so every working tree of this repository is a sibling of it
+# and ../keepclone-roadmap resolves identically from each one.
 
-store: doc/roadmap
+store: ../keepclone-roadmap
 
-# Who the store's own commits are made by. Read and checked today,
-# applied once the store is a repository of its own (T024): while it
-# shares a repository with the product, a commit under this name would
-# be a commit the maintainer did not make.
 identity:
   name:  roady
   email: roady@localhost
 
-# Left to roady: <store>/gen/tasks.csv, beside the roadmap it
-# describes, so that moving the store moves the overview with it.
+# Left to roady: <store>/gen/tasks.csv.
 overview:

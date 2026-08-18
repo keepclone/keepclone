@@ -28,7 +28,7 @@ reconciled against.
 Reading the index is not the only way in. `bin/cairn adr for <path>`
 names the records that bind a file or a directory, which is the question
 this table gets opened for; `bin/cairn adr graph <id>` adds the edges in
-both directions. [`bin/doc/adr.md`](../../bin/doc/adr.md) is the
+both directions. [`bin/doc/adr.md`](../../../cairn/doc/reference/adr.md) is the
 reference.
 
 Area says which part of the project a decision binds — *System* for what

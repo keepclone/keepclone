@@ -65,7 +65,7 @@ slice — makes adding one decision an edit to eight files.
 The registry is the only persisted level between the component and the
 code. Anything finer drifts, because nothing enforces it; the two things
 that are actually enforced are the slice boundary and the compiler
-([P004](../../principles/P004-structure-not-storage.md): name the semantics,
+([P004](../../../../cairn/doc/principles/P004-structure-not-storage.md): name the semantics,
 type them, query them — and only what a query needs).
 
 The shape is recursive anyway. A slice directory may hold child slice

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/bin/cairn\" guard bash"
+            "command": "\"$CLAUDE_PROJECT_DIR/../cairn/bin/cairn\" guard bash"
           }
         ]
       }

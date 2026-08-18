@@ -117,12 +117,6 @@ scanned:
       (doc/roadmap/instructions.md), so a trap that belongs to the repository
       is written where its subject is and not here.
 
-    bin/tests/project/**: >
-      The fixture project cairn's own suite is run against. Its pages
-      carry a trap because a suite that never read one would prove
-      nothing; the block is about the fixture's code, not this
-      repository's, and the fixture is read as a repository of its own.
-
     doc/design-notes/**: >
       A design note is thinking that has not settled. It ends in the
       principles, decisions and tasks it produced, and a trap it is still

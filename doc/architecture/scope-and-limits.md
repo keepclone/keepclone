@@ -61,4 +61,4 @@ it closes quietly.
 - **Multi-user collaboration** and a hosted multi-tenant mode.
 
 The client half of this work is tracked with the rest of the backlog in
-[`doc/roadmap/`](../roadmap/ROADMAP.md).
+[`doc/roadmap/`](../../../keepclone-roadmap/ROADMAP.md).
