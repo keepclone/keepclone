@@ -7,6 +7,13 @@ two invocations you would actually type.
 > **This page says what exists and why you would reach for it.
 > `bin/doc/*.md` says how it works.**
 
+Two tools are on it. `bin/roady` holds the work records — what is
+planned, what is being worked on, what is done. `bin/cairn` holds the
+project's own records — the decisions, the slice registries, the traps,
+and what governs a path. They ship separately and a project may adopt
+either alone; where they meet, cairn asks roady a question over the
+command line.
+
 So no row enumerates a flag. Parameters appear only inside an example you
 could paste, and a reader who needs to know what a flag does follows that
 row's reference. The six reference pages are
@@ -20,11 +27,12 @@ row's reference. The six reference pages are
 install, the command tree, the exit codes.
 
 **A command without a row here is not shipped.**
-`bin/tests/test_toolbox.py` holds both halves of that: every command in
-the real parser tree has a row, and every `bin/cairn` invocation on this
-page names a command that exists. It checks that a row is there. It runs
-nothing — whether an example still works, and whether the rows that are
-not `bin/cairn` still do, is the reader's judgement and no test's.
+`bin/tests/test_toolbox.py` and `bin/roady_tests/test_toolbox.py` hold
+both halves of that, one parser tree each: every command in the real
+tree has a row, and every `bin/cairn` or `bin/roady` invocation on this
+page names a command that exists. They check that a row is there. They
+run nothing — whether an example still works, and whether the rows that
+are neither tool's still do, is the reader's judgement and no test's.
 
 The rows marked **agent** are as much the point of this page as the rest
 ([P001](principles/P001-tool-narrows-agent-argues.md)): a command is
@@ -32,7 +40,7 @@ deterministic, fast and costs no tokens, and working the same answer out
 by reasoning is none of the three. Those rows say what the agent would
 otherwise be doing by hand.
 
-`bin/cairn` needs Python 3 and PyYAML. [`CLAUDE.md`](../CLAUDE.md) keeps
+Both tools need Python 3 and PyYAML. [`CLAUDE.md`](../CLAUDE.md) keeps
 the toolchain lines it has always carried, because that is the file an
 agent loads every turn; they are repeated below with the rest.
 
@@ -53,7 +61,7 @@ agent loads every turn; they are repeated below with the rest.
 
 ## What should I work on, and where does everything stand?
 
-### `bin/cairn roadmap next`
+### `bin/roady roadmap next`
 
 **Who** both · **Reference**
 [`bin/doc/roadmap.md`](../bin/doc/roadmap.md#roadmap-next)
@@ -65,11 +73,11 @@ agent asked to pick something up otherwise opens every `00-meta.yml` and
 ranks them itself, which is slower and disagrees with the board.
 
 ```sh
-bin/cairn roadmap next
-bin/cairn roadmap next --json
+bin/roady roadmap next
+bin/roady roadmap next --json
 ```
 
-### `bin/cairn roadmap status`
+### `bin/roady roadmap status`
 
 **Who** both · **Reference**
 [`bin/doc/roadmap.md`](../bin/doc/roadmap.md#roadmap-status)
@@ -83,11 +91,11 @@ is merged and without a claim anyone has to remember to release — which
 is not a question this checkout can answer on its own at all.
 
 ```sh
-bin/cairn roadmap status | grep '^v1 '     # the milestone being worked
-bin/cairn roadmap status -d | grep '⚠'     # a prerequisite planned too late
+bin/roady roadmap status | grep '^v1 '     # the milestone being worked
+bin/roady roadmap status -d | grep '⚠'     # a prerequisite planned too late
 ```
 
-### `bin/cairn roadmap overview`
+### `bin/roady roadmap overview`
 
 **Who** maintainer · **Reference**
 [`bin/doc/roadmap.md`](../bin/doc/roadmap.md#roadmap-overview)
@@ -96,19 +104,19 @@ Writes every task's metadata and its whole description to `gen/tasks.csv`
 for the passes a spreadsheet is better at: re-scoring a milestone, or
 reading fifty abstracts in a row. It is the one command in this group
 that writes, and it writes only under `gen/`.
-`bin/cairn roadmap task-overview` is the same command under the name it
+`bin/roady roadmap task-overview` is the same command under the name it
 had as a script.
 
 ```sh
-bin/cairn roadmap overview
-bin/cairn roadmap overview --output gen/v1.csv
+bin/roady roadmap overview
+bin/roady roadmap overview --output gen/v1.csv
 ```
 
 ---
 
 ## Where is that task, and how do I make or move one?
 
-### `bin/cairn task new`
+### `bin/roady task new`
 
 **Who** both, and **agent** especially · **Reference**
 [`bin/doc/task.md`](../bin/doc/task.md#task-new)
@@ -122,13 +130,50 @@ and the collision stays invisible until the branches meet. It is the half
 of creating a task that has one right answer.
 
 ```sh
-bin/cairn task new --type B --slug trash-restores-twice \
+bin/roady task new --type B --slug trash-restores-twice \
     --title "Restore from trash runs twice"
-bin/cairn task new --type B --slug trash-restores-twice \
+bin/roady task new --type B --slug trash-restores-twice \
     --title "Restore from trash runs twice" --dry-run
 ```
 
-### `bin/cairn task path <ID>`
+### `bin/roady task touching <path>`
+
+**Who** agent · **Reference**
+[`bin/doc/task.md`](../bin/doc/task.md#task-touching)
+
+Who else is already in this code. It reads what every unfinished task
+*says* — its description and its plan — rather than a field somebody
+would have had to keep true, so it needs no backfill and is honest
+today. Where it is wrong it over-returns, which costs a read rather
+than hiding a collision.
+
+This is the one question cairn asks roady:
+`bin/cairn context <path>` prints the answer as its `tasks` section, by
+running this command. Asked by hand it is the same answer without the
+four other sections.
+
+```sh
+bin/roady task touching frontend/lib/notes
+bin/roady task touching frontend/lib/notes backend/src --json
+```
+
+### `bin/roady task deriving <ID>`
+
+**Who** agent · **Reference**
+[`bin/doc/task.md`](../bin/doc/task.md#task-deriving)
+
+What came out of a decision or a principle. Only the forward half of
+that edge is ever written down — the task carries
+`derives_from: [P001]` and the record carries nothing — so the reverse
+is a question about the work records. `bin/cairn adr graph <id>` prints
+it beside the edges it computes itself, by running this command.
+
+```sh
+bin/roady task deriving P001
+bin/roady task deriving ADR-0012 --json
+```
+
+### `bin/roady task path <ID>`
 
 **Who** both, and **agent** especially · **Reference**
 [`bin/doc/task.md`](../bin/doc/task.md#task-path)
@@ -138,14 +183,14 @@ next command. A task moves tier twice in its life — into the working set
 when it is prepared, into the archive when it is accepted — while its id
 never changes, so an agent that remembers a path is remembering something
 with a short life, and one that guesses a tier guesses wrong. Referencing
-a task by its path is also a finding: see `bin/cairn task check` below.
+a task by its path is also a finding: see `bin/roady task check` below.
 
 ```sh
-bin/cairn task path D011
-cat "$(bin/cairn task path D011)"/10-description.md
+bin/roady task path D011
+cat "$(bin/roady task path D011)"/10-description.md
 ```
 
-### `bin/cairn task place <ID>`
+### `bin/roady task place <ID>`
 
 **Who** both · **Reference**
 [`bin/doc/task.md`](../bin/doc/task.md#task-place)
@@ -157,11 +202,11 @@ half that outranks every score — it is where the plan overrides ICE — so
 a milestone given without one is refused rather than appended.
 
 ```sh
-bin/cairn task place F014 --milestone v2 --after F026
-bin/cairn task place F014 --first        # reorder where it already is
+bin/roady task place F014 --milestone v2 --after F026
+bin/roady task place F014 --first        # reorder where it already is
 ```
 
-### `bin/cairn task organize`
+### `bin/roady task organize`
 
 **Who** both · **Reference**
 [`bin/doc/task.md`](../bin/doc/task.md#task-organize)
@@ -174,15 +219,15 @@ that moves the directory itself gets the rename unstaged and the commit
 refused.
 
 ```sh
-bin/cairn task organize          # every task that is out of place
-bin/cairn task organize F059     # only this one, in either direction
+bin/roady task organize          # every task that is out of place
+bin/roady task organize F059     # only this one, in either direction
 ```
 
 ---
 
 ## Is the board still honest?
 
-### `bin/cairn task check`
+### `bin/roady task check`
 
 **Who** both · **Reference**
 [`bin/doc/task.md`](../bin/doc/task.md#task-check)
@@ -196,10 +241,10 @@ where it is cheap — which is the whole reason an agent should run it
 before proposing a commit rather than after one is refused.
 
 ```sh
-bin/cairn task check
+bin/roady task check
 ```
 
-### `bin/cairn task check --install-hook`
+### `bin/roady task check --install-hook`
 
 **Who** maintainer, once per clone · **Reference**
 [`bin/doc/task.md`](../bin/doc/task.md#the-hook)
@@ -211,14 +256,14 @@ script and not the hook. Worktrees sharing one `.git` are turned on
 together, and running it twice is safe.
 
 ```sh
-bin/cairn task check --install-hook
+bin/roady task check --install-hook
 ```
 
 ---
 
 ## This task is reviewed: finish it
 
-### `bin/cairn task accept <ID>`
+### `bin/roady task accept <ID>`
 
 **Who** maintainer · **Reference**
 [`bin/doc/task.md`](../bin/doc/task.md#task-accept)
@@ -233,12 +278,12 @@ first write, so a branch it will not accept is left exactly as it found
 it. The merge is printed rather than run, and nothing here pushes.
 
 Accepting is the maintainer's step and deliberately has no skill, which
-is why `bin/cairn roadmap next` reports `human-review` for a task sitting
+is why `bin/roady roadmap next` reports `human-review` for a task sitting
 in `review`.
 
 ```sh
-bin/cairn task accept F060
-bin/cairn task accept F060 --dry-run
+bin/roady task accept F060
+bin/roady task accept F060 --dry-run
 ```
 
 ---

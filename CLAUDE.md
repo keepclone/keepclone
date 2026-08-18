@@ -41,7 +41,7 @@ belongs on the client.
 - `doc/encryption.md` — the key hierarchy, and what wraps what
 - `doc/recovery.md` — how an account survives a lost device
 - `doc/roadmap/` — the single backlog, and in `instructions.md` the workflow
-  it runs on (`bin/cairn roadmap status`)
+  it runs on (`bin/roady roadmap status`)
 - `frontend/doc/architecture.md`, `backend/doc/architecture.md` — how each
   component is built; both are indexes into an `architecture/` folder beside
   them
@@ -174,12 +174,12 @@ creating, preparing or finishing a task, not only before browsing one.
 - **A task is a directory**, `<id>-<slug>/`, in one of three tiers under
   `tasks/`: the working set at the top, `backlog/`, and `archive/` for what
   is finished. The status lives in its `00-meta.yml` and the tier follows
-  from it — `bin/cairn task organize` moves the directory in the same commit
+  from it — `bin/roady task organize` moves the directory in the same commit
   as the status edit. Reference a task by its id, never by its path.
 - **`doc/roadmap/00-RULES.md` governs the roadmap itself** — how tasks are
   referenced, how ids are allocated, what the tooling may not do. Read it
   before changing the roadmap's structure, not before working a task.
-- **`bin/cairn roadmap` is read-only by design** (`status`, `next`).
+- **`bin/roady roadmap` is read-only by design** (`status`, `next`).
   It reports the board and never writes it — task files are edited by hand.
 - **Follow the skill that matches the activity.** `doc/roadmap/skills/` has
   one file per task activity — create, prepare, execute, split, update —

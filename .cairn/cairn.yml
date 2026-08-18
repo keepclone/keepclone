@@ -16,14 +16,12 @@ architecture:
   slices: doc/architecture/slices/schema.yml
   traps:  doc/architecture/traps/schema.yml
 
-# Which tool holds the work records, and where it keeps them. The
-# provider is a named integration point, not a plugin: roady is the
-# only value this cairn accepts.
+# Which tool holds the work records, and where it keeps them. cairn
+# does not read that store: it runs the provider and passes the store,
+# so this is the declaration its questions are answered from. The
+# provider is a named integration point, not a plugin — roady is the
+# only value this cairn accepts, and roady keeps its own file beside
+# this one.
 roadmap:
   provider: roady
   store:    doc/roadmap
-
-output:
-  # Left to cairn: <store>/gen/tasks.csv, beside the roadmap it
-  # describes, so that moving the store moves the overview with it.
-  overview:

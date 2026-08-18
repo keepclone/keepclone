@@ -1,6 +1,6 @@
 #!/bin/sh
 # A task is referenced by its id, never by its path (doc/roadmap/00-RULES.md).
-bin/cairn task check || exit 1
+bin/roady task check || exit 1
 # A decision graph that is still well-formed (doc/adr/00-RULES.md).
 bin/cairn adr check || exit 1
 # Registries that still describe the code (doc/architecture/slices/).

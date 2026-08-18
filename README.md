@@ -31,7 +31,7 @@ backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
 - [`doc/recovery.md`](doc/recovery.md) — what to do when a device, a kit or a
   passphrase is lost, in plain language
 - [`doc/roadmap/`](doc/roadmap/ROADMAP.md) — the single backlog: every open
-  task, the release it sits in, and `bin/cairn roadmap next` for what to pick up
+  task, the release it sits in, and `bin/roady roadmap next` for what to pick up
 - [`doc/toolbox.md`](doc/toolbox.md) — which command answers which question:
   every command this repository is run with, what it is for, and who for
 - [`frontend/README.md`](frontend/README.md) — build/run/test the client, and
@@ -47,7 +47,7 @@ keep those records honest. Once per clone:
 
 ```sh
 pip install pyyaml                     # cairn needs Python 3 and PyYAML
-bin/cairn task check --install-hook    # run the checks before each commit
+bin/roady task check --install-hook    # run the checks before each commit
 ```
 
 That turns on the tracked `.githooks/pre-commit`, which today refuses a
