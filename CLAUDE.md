@@ -182,8 +182,10 @@ creating, preparing or finishing a task, not only before browsing one.
 - **`bin/cairn roadmap` is read-only by design** (`status`, `next`).
   It reports the board and never writes it — task files are edited by hand.
 - **Follow the skill that matches the activity.** `doc/roadmap/skills/` has
-  one file each for creating, preparing, executing, splitting and updating a
-  task. Accepting a task is the maintainer's step and has no skill.
+  one file per task activity — create, prepare, execute, split, update —
+  and `design-sparring.md` for the session upstream of them, where a design
+  question is drawn, argued and closed in records. Accepting a task is the
+  maintainer's step and has no skill.
 - **Long-term knowledge leaves the task.** ADRs, architecture and developer
   docs hold what outlives the work; the plan, prompt, log and result stay in
   the task directory.
