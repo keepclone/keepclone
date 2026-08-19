@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../../core/util/name_order.dart';
 import '../../database/app_database.dart';
 import '../domain/fork_origin.dart';
 import '../domain/note.dart';
@@ -39,11 +40,7 @@ class NoteRepository {
         ..orderBy([
           // Pinned first always: pinning exists to override the ordering.
           (t) => OrderingTerm.desc(t.pinned),
-          switch (order) {
-            NoteSortOrder.lastEdited => (t) => OrderingTerm.desc(t.updatedAt),
-            NoteSortOrder.dateCreated => (t) => OrderingTerm.desc(t.createdAt),
-            NoteSortOrder.title => (t) => OrderingTerm.asc(t.title),
-          },
+          ..._termsFor(order),
         ]),
     ).watch().map(_groupByListItem);
   }
@@ -221,6 +218,7 @@ class NoteRepository {
           NotesCompanion.insert(
             id: note.id,
             title: Value(note.title),
+            titleFolded: foldName(note.title),
             createdAt: note.createdAt,
             updatedAt: note.updatedAt,
           ),
@@ -247,6 +245,9 @@ class NoteRepository {
         await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
           NotesCompanion(
             title: Value.absentIfNull(title),
+            titleFolded: Value.absentIfNull(
+              title == null ? null : foldName(title),
+            ),
             pinned: Value.absentIfNull(pinned),
             archived: Value.absentIfNull(archived),
             updatedAt: Value(DateTime.now()),
@@ -360,6 +361,7 @@ class NoteRepository {
           NotesCompanion.insert(
             id: noteId,
             title: Value(snapshot.title),
+            titleFolded: foldName(snapshot.title),
             pinned: Value(snapshot.pinned),
             archived: Value(snapshot.archived),
             colour: Value(snapshot.colour),
@@ -414,6 +416,35 @@ class NoteRepository {
         _db.documents.noteId.equalsExp(_db.notes.id),
       ),
     ]);
+  }
+
+  /// What one [NoteSortOrder] orders by, under the pinned term every order
+  /// shares. A list rather than a term because title needs four.
+  ///
+  /// Title orders by `title_folded`, not by `title`: SQLite's `BINARY`
+  /// collation compares UTF-8 bytes, so `apple` would land after `Zoo` and
+  /// `Ärzte` after both. `NOCASE` folds `A-Z` only and there is no ICU here,
+  /// so the rule is stored on the row instead
+  /// (`core/util/name_order.dart`).
+  ///
+  /// The three terms under it are the untitled tail. Most notes in Keep have
+  /// no title, and an empty fold sorts before every letter, so leaving them
+  /// where the alphabet puts them buries every titled note under them:
+  /// `title_folded = ''` buckets them last (`0` before `1`), newest edited
+  /// first within the bucket. `id` breaks what is left, because `updatedAt`
+  /// is stored to the second and two notes sharing one would otherwise be
+  /// free to swap between emissions.
+  List<OrderClauseGenerator<$NotesTable>> _termsFor(NoteSortOrder order) {
+    return switch (order) {
+      NoteSortOrder.lastEdited => [(t) => OrderingTerm.desc(t.updatedAt)],
+      NoteSortOrder.dateCreated => [(t) => OrderingTerm.desc(t.createdAt)],
+      NoteSortOrder.title => [
+        (t) => OrderingTerm.asc(t.titleFolded.equals('')),
+        (t) => OrderingTerm.asc(t.titleFolded),
+        (t) => OrderingTerm.desc(t.updatedAt),
+        (t) => OrderingTerm.asc(t.id),
+      ],
+    };
   }
 
   /// The requested note ids as a subquery, for a `NOT IN` that stays inside

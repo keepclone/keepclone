@@ -24,7 +24,7 @@ import 'package:diacritic/diacritic.dart';
 /// collation, which Dart's `intl` does not ship; the trade is deliberate,
 /// because one wrong locale beats every locale being wrong.
 int compareNames(String a, String b) {
-  final folded = _fold(a).compareTo(_fold(b));
+  final folded = foldName(a).compareTo(foldName(b));
   return folded != 0 ? folded : a.toLowerCase().compareTo(b.toLowerCase());
 }
 
@@ -44,7 +44,7 @@ int compareNames(String a, String b) {
 /// Whitespace is not trimmed, because [compareNames] does not trim either
 /// and a rule that disagreed with itself is what this pair exists to avoid.
 /// Trim typed input where it is read, before asking.
-bool namesMatch(String a, String b) => _fold(a) == _fold(b);
+bool namesMatch(String a, String b) => foldName(a) == foldName(b);
 
 /// Whether [name] contains [query], by the fold [compareNames] orders by.
 ///
@@ -59,13 +59,23 @@ bool namesMatch(String a, String b) => _fold(a) == _fold(b);
 /// Whitespace is not trimmed, for the reason [namesMatch] does not trim
 /// either. Trim typed input where it is read.
 bool nameContains(String name, String query) =>
-    _fold(name).contains(_fold(query));
+    foldName(name).contains(foldName(query));
 
-/// Lower-cased and stripped of accents.
+/// [name] lower-cased and stripped of accents -- the key the three
+/// functions above compare, exposed so a **stored sort key** can be written
+/// from the same rule.
 ///
 /// `ß` is expanded before the table runs because `removeDiacritics` maps it
 /// to a single `s`, which would sort "Straße" beside "Strase" rather than
 /// beside "Strasse". Everything else the package's table handles, including
 /// the ligatures (æ, œ) and the letters with strokes (ø, ł).
-String _fold(String value) =>
-    removeDiacritics(value.toLowerCase().replaceAll('ß', 'ss'));
+///
+/// Reach for it only where the comparison cannot happen in Dart -- the
+/// notes list orders in SQL, and `notes.title_folded` is this
+/// (`frontend/doc/architecture/persistence.md`). In memory, order through
+/// [compareNames] and ask about sameness through [namesMatch]: comparing
+/// two folds directly loses the tie-break that makes the order total, and
+/// nothing here trims, so a stored key keeps whatever whitespace the name
+/// had.
+String foldName(String name) =>
+    removeDiacritics(name.toLowerCase().replaceAll('ß', 'ss'));

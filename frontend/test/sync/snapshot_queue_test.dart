@@ -4,6 +4,7 @@ import 'package:checks/checks.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/util/name_order.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
@@ -52,6 +53,7 @@ void main() {
           NotesCompanion.insert(
             id: noteId,
             title: Value(title),
+            titleFolded: foldName(title),
             createdAt: now,
             updatedAt: now,
           ),

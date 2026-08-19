@@ -9,6 +9,22 @@ import 'package:drift/drift.dart';
 class Notes extends Table {
   TextColumn get id => text()();
   TextColumn get title => text().withDefault(const Constant(''))();
+
+  /// The title as `core/util/name_order.dart` folds it, so SQL can order by
+  /// the rule the label lists order by -- case and accents stripped, "Ärzte"
+  /// filed under `a` rather than after `z`.
+  ///
+  /// Derived and local, like `documents.preview`: not on `NoteSnapshot`, not
+  /// on the wire, and adding it bumped no payload format
+  /// (`doc/adr/0026-payload-format-versioning.md`). It has no default on
+  /// purpose -- that makes it a required argument of
+  /// `NotesCompanion.insert`, so a new insert cannot leave a note filed
+  /// under nothing.
+  ///
+  /// Changing the fold means backfilling this column. Nothing shows a stale
+  /// one at runtime; the list is simply in the wrong order
+  /// (`frontend/doc/architecture/persistence.md`).
+  TextColumn get titleFolded => text()();
   BoolColumn get pinned => boolean().withDefault(const Constant(false))();
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
   DateTimeColumn get createdAt => dateTime()();

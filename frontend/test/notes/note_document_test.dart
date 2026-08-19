@@ -54,7 +54,12 @@ void main() {
     await database
         .into(database.notes)
         .insert(
-          NotesCompanion.insert(id: noteId, createdAt: now, updatedAt: now),
+          NotesCompanion.insert(
+            id: noteId,
+            titleFolded: '',
+            createdAt: now,
+            updatedAt: now,
+          ),
         );
   }
 

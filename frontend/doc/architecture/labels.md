@@ -80,10 +80,13 @@ trap:
 ```
 
 Anywhere a list of user-typed text is shown alphabetically, sort through
-`core/util/name_order.dart` rather than directly. Note that
-`NoteSortOrder.title` still does not — it orders in SQL, where a Dart
-comparator cannot reach, so it needs either a folded sort column or the list
-sorted in Dart.
+`core/util/name_order.dart` rather than directly. The label lists compare in
+Dart, through `compareNames`. `NoteSortOrder.title` cannot: it orders in SQL,
+where a comparator cannot reach, and SQLite's `BINARY` collation has the same
+fault plus a case one. So it stores the fold instead — `notes.title_folded`,
+written by `foldName` at every path that writes a title
+([`persistence.md`](persistence.md)). One rule, reached two ways; changing it
+means backfilling that column.
 
 ## An `IconButton` renders its icon 12 pixels in from where a bare `Icon` would
 

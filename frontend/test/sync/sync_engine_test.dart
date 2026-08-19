@@ -411,6 +411,7 @@ void main() {
             NotesCompanion.insert(
               id: 'note-1',
               title: const Value('mine'),
+              titleFolded: 'mine',
               createdAt: DateTime.now(),
               updatedAt: DateTime.now(),
             ),
@@ -463,6 +464,7 @@ void main() {
         .insert(
           NotesCompanion.insert(
             id: 'note-1',
+            titleFolded: '',
             trashedAt: Value(longAgo),
             createdAt: longAgo,
             updatedAt: longAgo,
@@ -481,6 +483,7 @@ void main() {
         .insert(
           NotesCompanion.insert(
             id: 'note-1',
+            titleFolded: '',
             trashedAt: Value(DateTime.now()),
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
@@ -504,6 +507,7 @@ void main() {
         .insert(
           NotesCompanion.insert(
             id: 'note-1',
+            titleFolded: '',
             trashedAt: Value(longAgo),
             createdAt: longAgo,
             updatedAt: DateTime.now(),
@@ -525,6 +529,7 @@ void main() {
         .insert(
           NotesCompanion.insert(
             id: 'note-1',
+            titleFolded: '',
             trashedAt: Value(DateTime.now()),
             createdAt: longAgo,
             updatedAt: longAgo,
@@ -547,6 +552,7 @@ void main() {
         .insert(
           NotesCompanion.insert(
             id: 'note-1',
+            titleFolded: '',
             createdAt: longAgo,
             updatedAt: longAgo,
           ),
@@ -567,6 +573,7 @@ void main() {
           .insert(
             NotesCompanion.insert(
               id: 'note-1',
+              titleFolded: '',
               trashedAt: Value(longAgo),
               createdAt: longAgo,
               updatedAt: longAgo,

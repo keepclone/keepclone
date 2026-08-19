@@ -2,7 +2,7 @@
 
 | Table | Purpose |
 |---|---|
-| `notes` | Note-domain state |
+| `notes` | Note-domain state, and the folded title the list orders by |
 | `documents` | Document-domain state (one row per note), and the preview derived from it |
 | `held_note_versions` | versions waiting for an editor to close |
 | `labels` | the account's labels: one row per entry, four states |
@@ -38,6 +38,26 @@ also what lets the list know how tall a card is before it builds it
 ([`editor.md`](editor.md)). Its length cap is a *storage*
 bound; how much of it is shown is the card's decision. A note nobody has
 opened has no row here at all, and reads as the empty preview it renders.
+
+**`notes.title_folded` is the same species, with a weaker guarantee.** It
+holds the title as `core/util/name_order.dart` folds it — case and accents
+stripped, so `Ärzte` files under `a` and not after `z` — and it exists
+because the notes list orders in SQL, where a Dart comparator cannot reach.
+SQLite's default `BINARY` collation compares UTF-8 bytes, `NOCASE` folds
+`A–Z` only, and there is no ICU here, so the rule is stored on the row rather
+than applied at read time; the label lists reach the same rule through
+`compareNames` ([`labels.md`](labels.md)). Nothing sends it, for the reason
+nothing sends the preview: it is not on `NoteSnapshot` and adding it bumped
+no payload format
+([ADR-0026](../../../doc/adr/0026-payload-format-versioning.md)).
+
+Where it differs from `documents.preview` is the number of writers — three,
+not one: `NoteRepository.insert`, `update` and `replace`. The column has no
+default, which makes the fold a required argument of `NotesCompanion.insert`
+and puts two of the three beyond forgetting; `update` writes an all-optional
+companion and cannot be caught that way, so a test per write path stands in
+for the compiler. **Changing the fold means backfilling the column.** Nothing
+shows a stale one at runtime — the list is simply in the wrong order.
 
 `note_purge_requests` is a domain table for the same reason
 `held_note_versions` is: *which notes this domain has finished with* is a

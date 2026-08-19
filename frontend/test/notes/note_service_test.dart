@@ -12,7 +12,9 @@ import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/note.dart';
+import 'package:keepclone/notes/domain/note_list_item.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/notes/domain/note_sort_order.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
@@ -68,7 +70,12 @@ void main() {
   /// ordering by `updatedAt` needs notes whose stamps differ by more than the
   /// second the column is stored to.
   Future<void> seedNote(String id, DateTime at) {
-    final row = NotesCompanion.insert(id: id, createdAt: at, updatedAt: at);
+    final row = NotesCompanion.insert(
+      id: id,
+      titleFolded: '',
+      createdAt: at,
+      updatedAt: at,
+    );
     return database.into(database.notes).insert(row);
   }
 
@@ -438,6 +445,153 @@ void main() {
 
     final after = await service.watchNotes(archived: false).first;
     check(after.map((i) => i.note.id)).deepEquals([older, newer]);
+  });
+
+  group('the title order', () {
+    /// A titled note, written the way the app writes one: created here,
+    /// then named. `createNote` takes no title -- a new note is untitled
+    /// until the editor gives it one.
+    Future<String> titledNote(String title) async {
+      final note = await service.createNote();
+      await service.updateTitle(note.id, title);
+      return note.id;
+    }
+
+    Future<List<NoteListItem>> byTitle() =>
+        service.watchNotes(archived: false, order: NoteSortOrder.title).first;
+
+    test('files a name by its fold, not by its bytes', () async {
+      for (final title in ['Zoo', 'Ärzte', 'apple', 'Zebra', 'Apfel']) {
+        await titledNote(title);
+      }
+
+      // The raw column would give Apfel, Zebra, Zoo, apple, Ärzte: SQLite
+      // compares UTF-8 bytes, so every lowercase initial lands after every
+      // uppercase one and every accented one after `z`.
+      check(
+        (await byTitle()).map((i) => i.note.title),
+      ).deepEquals(['Apfel', 'apple', 'Ärzte', 'Zebra', 'Zoo']);
+    });
+
+    test(
+      'an untitled note comes after every titled one, newest first',
+      () async {
+        // Most notes in Keep have no title, and the empty fold sorts before
+        // every letter -- left in the alphabet they would bury the titled run.
+        const older = '11111111-1111-4111-8111-111111111111';
+        const newer = '22222222-2222-4222-8222-222222222222';
+        await seedNote(older, DateTime.now().subtract(const Duration(days: 2)));
+        await seedNote(newer, DateTime.now().subtract(const Duration(days: 1)));
+        final zoo = await titledNote('Zoo');
+
+        check(
+          (await byTitle()).map((i) => i.note.id),
+        ).deepEquals([zoo, newer, older]);
+      },
+    );
+
+    test(
+      'two untitled notes edited in the same second keep one order',
+      () async {
+        // `updatedAt` is stored to the second, so these tie on every term but
+        // the id. Seeded in reverse, so the order they come back in cannot be
+        // the order they went in, and read twice, because a tie SQLite is free
+        // to break either way is one that swaps between emissions.
+        final sameSecond = DateTime.now();
+        const first = '11111111-1111-4111-8111-111111111111';
+        const second = '22222222-2222-4222-8222-222222222222';
+        await seedNote(second, sameSecond);
+        await seedNote(first, sameSecond);
+
+        check(
+          (await byTitle()).map((i) => i.note.id),
+        ).deepEquals([first, second]);
+        check(
+          (await byTitle()).map((i) => i.note.id),
+        ).deepEquals([first, second]);
+      },
+    );
+
+    test('a pinned note still comes first, whatever its name', () async {
+      await titledNote('Apfel');
+      final zoo = await titledNote('Zoo');
+      await service.togglePinned(zoo);
+
+      check(
+        (await byTitle()).map((i) => i.note.title),
+      ).deepEquals(['Zoo', 'Apfel']);
+    });
+  });
+
+  group('the stored fold', () {
+    Future<String?> foldOf(String noteId) async {
+      final row = await (database.select(
+        database.notes,
+      )..where((t) => t.id.equals(noteId))).getSingleOrNull();
+      return row?.titleFolded;
+    }
+
+    test('a note created on this device carries it', () async {
+      // Driven at the repository, because a note created through the
+      // service has no title to fold: it is named afterwards. What is
+      // guarded is the path -- the column has no default, so this insert
+      // cannot compile without the fold.
+      const id = '11111111-1111-4111-8111-111111111111';
+      final now = DateTime.now();
+      await NoteRepository(database).insert(
+        Note(
+          id: id,
+          title: 'Ärzte',
+          pinned: false,
+          archived: false,
+          labelIds: const [],
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      check(await foldOf(id)).equals('arzte');
+    });
+
+    test(
+      'a retitle rewrites it, so nothing stays filed under the old name',
+      () async {
+        final note = await service.createNote();
+        await service.updateTitle(note.id, 'Zoo');
+        await service.updateTitle(note.id, 'Straße');
+
+        check(await foldOf(note.id)).equals('strasse');
+      },
+    );
+
+    test('an edit that is not a retitle leaves it alone', () async {
+      // The one the compiler cannot catch: `update` builds an all-optional
+      // companion, so a write naming no title must not clear the fold.
+      final note = await service.createNote();
+      await service.updateTitle(note.id, 'Zoo');
+      await service.togglePinned(note.id);
+
+      check(await foldOf(note.id)).equals('zoo');
+    });
+
+    test('a snapshot applied from sync carries it', () async {
+      const id = '33333333-3333-4333-8333-333333333333';
+      final now = DateTime.now();
+      await service.applyRemote(
+        id,
+        NoteSnapshot(
+          title: 'Öl',
+          pinned: false,
+          archived: false,
+          labelIds: const [],
+          createdAt: now,
+          updatedAt: now,
+          document: null,
+        ),
+      );
+
+      check(await foldOf(id)).equals('ol');
+    });
   });
 
   group('a note\'s colour', () {

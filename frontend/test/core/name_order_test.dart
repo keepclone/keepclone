@@ -93,6 +93,37 @@ void main() {
     });
   });
 
+  group('foldName', () {
+    test('a stored key sorts by the same rule the comparison does', () {
+      // What `notes.title_folded` holds, so the notes list -- which orders
+      // in SQL, where a Dart comparator cannot reach -- files a name where
+      // the label lists file it.
+      check(foldName('Ärzte')).equals('arzte');
+      check(foldName('Zoo')).equals('zoo');
+      check(
+        ['Zoo', 'Ärzte', 'apple', 'Zebra', 'Apfel'].map(foldName).toList()
+          ..sort(),
+      ).deepEquals(['apfel', 'apple', 'arzte', 'zebra', 'zoo']);
+    });
+
+    test('sharp s expands, so it keys beside ss and not beside s', () {
+      check(foldName('Straße')).equals('strasse');
+    });
+
+    test('an untitled name folds to the empty key', () {
+      // Which is what buckets an untitled note out of the alphabet: the
+      // notes list orders `title_folded = ''` last.
+      check(foldName('')).equals('');
+    });
+
+    test('whitespace is not trimmed, so a blank title is not empty', () {
+      // Deliberate, for the reason namesMatch does not trim: a rule that
+      // disagreed with itself is what this module exists to avoid. A
+      // whitespace-only title therefore keys into the titled run.
+      check(foldName('  ')).equals('  ');
+    });
+  });
+
   group('nameContains', () {
     test('a filter folds the same way the order does', () {
       // The point of sharing the fold: typing either spelling has to find

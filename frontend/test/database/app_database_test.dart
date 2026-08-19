@@ -18,7 +18,12 @@ void main() {
     await database
         .into(database.notes)
         .insert(
-          NotesCompanion.insert(id: 'note-1', createdAt: now, updatedAt: now),
+          NotesCompanion.insert(
+            id: 'note-1',
+            titleFolded: '',
+            createdAt: now,
+            updatedAt: now,
+          ),
         );
 
     final row = await (database.select(
@@ -45,7 +50,12 @@ void main() {
     await database
         .into(database.notes)
         .insert(
-          NotesCompanion.insert(id: 'note-1', createdAt: now, updatedAt: now),
+          NotesCompanion.insert(
+            id: 'note-1',
+            titleFolded: '',
+            createdAt: now,
+            updatedAt: now,
+          ),
         );
     await pumpEventQueue();
 

@@ -366,6 +366,7 @@ void main() {
         .insert(
           NotesCompanion.insert(
             id: malformedNote,
+            titleFolded: '',
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
           ),
