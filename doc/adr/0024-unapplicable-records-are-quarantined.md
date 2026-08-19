@@ -60,7 +60,7 @@ alternatives:
 refines: [ADR-0021, ADR-0018]
 depends_on: [ADR-0023]
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0024
+#   cairn adr graph ADR-0024
 binds:
   - frontend/lib/sync/data/quarantine_repository.dart
   - frontend/lib/sync/domain/sync_engine.dart

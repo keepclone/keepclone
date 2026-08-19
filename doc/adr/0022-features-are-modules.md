@@ -41,7 +41,7 @@ alternatives:
       That is not the question this settles. A module publishes what
       callers need, including a repository if that is the honest answer.
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0022
+#   cairn adr graph ADR-0022
 binds:
   - frontend/lib/app.dart
   - frontend/lib/auth/**

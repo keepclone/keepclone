@@ -58,7 +58,7 @@ alternatives:
       layer.
 refines: [ADR-0016, ADR-0018, ADR-0022]
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0023
+#   cairn adr graph ADR-0023
 binds:
   - frontend/lib/sync/domain/record_gateway.dart
   - frontend/lib/sync/domain/record_handler.dart

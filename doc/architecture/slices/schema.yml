@@ -18,7 +18,7 @@ description: >
   slice directories in this same format — so a slice that outgrows one
   level can be cut without a new format.
 
-  `bin/cairn arch check` reads this file rather than carrying a copy of it,
+  `cairn arch check` reads this file rather than carrying a copy of it,
   and the pre-commit hook runs that check after `adr check`.
   doc/architecture/slices/README.md is the page beside it: what the two
   registries are, and the C4 mapping the words here assume.
@@ -233,7 +233,7 @@ imports:
 
   description: >
     `may_depend_on` is only a rule because something compares it against the
-    imports that actually exist. `bin/cairn arch check` reads every tracked
+    imports that actually exist. `cairn arch check` reads every tracked
     source file under each registry's `source_roots`, extracts its imports,
     resolves each to a repo-relative path, and asks which slice owns it. An
     import that stays inside its own slice is not a crossing and is not
@@ -270,7 +270,7 @@ imports:
     the condition that ends it, and it is a drift number that only shrinks.
 
   counting: >
-    `bin/cairn arch usage` reports the same scan the other way round — how
+    `cairn arch usage` reports the same scan the other way round — how
     many imports go through each edge and each `via`, and which files write
     them. That is what says whether forbidding a port would cost one line or
     thirty, and it is deliberately not a finding.
@@ -285,7 +285,7 @@ rejected:
     A list of the shapes a slice uses — module, record handler, service,
     repository. They repeat across nearly every slice, so the field would
     have said the same thing eight times, and the ones that carry a rule
-    are already reachable through `bin/cairn adr for <path>` (ADR-0022,
+    are already reachable through `cairn adr for <path>` (ADR-0022,
     ADR-0023, ADR-0025). What is left is what the code says by how it is
     written. If this is ever missed, a stereotype on the class — in UML's
     sense — is the cheaper answer than a list here.
@@ -302,6 +302,6 @@ rejected:
 
   decisions: >
     A list of the ADRs governing a slice. `binds:` on the record is the
-    single direction, and `bin/cairn adr for <path>` is the query. Adding a
+    single direction, and `cairn adr for <path>` is the query. Adding a
     decision must not oblige an edit to every slice it touches, which is
     exactly what a list here would require.

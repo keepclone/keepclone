@@ -57,7 +57,7 @@ alternatives:
       timestamp, and has nothing left to compare against once a snapshot
       has been delivered.
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0016
+#   cairn adr graph ADR-0016
 binds:
   - frontend/lib/sync/data/snapshot_queue.dart
   - frontend/lib/sync/data/scheduled_snapshots_table.dart

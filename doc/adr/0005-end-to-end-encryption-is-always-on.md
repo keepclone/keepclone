@@ -51,7 +51,7 @@ alternatives:
       payload paths and two failure modes forever for a preference almost
       nobody exercises twice.
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0005
+#   cairn adr graph ADR-0005
 binds:
   - frontend/lib/core/crypto/**
   - frontend/lib/sync/domain/sync_codec.dart

@@ -3,7 +3,7 @@
 Eight slices, each a directory here holding a `meta.yml` a program reads and
 a page a person reads. The format is
 [`doc/architecture/slices/schema.yml`](../../../doc/architecture/slices/schema.yml)
-at the repository root; `bin/cairn arch check` says whether this registry is
+at the repository root; `cairn arch check` says whether this registry is
 still true, and the pre-commit hook runs it.
 
 How a slice is layered *inside* — presentation → service → data, the module
@@ -80,7 +80,7 @@ Both reach into another slice's `data/`, and each says what would end it:
 | `sync/sync_module.dart` | `auth/data/session_store.dart` | `Session` is a value declared beside the store that persists it; moving it to `auth/domain/` ends this |
 
 That is the whole list, and it is a number that only shrinks — the only
-baseline there is. `bin/cairn arch check` reads the imports under `lib/`
+baseline there is. `cairn arch check` reads the imports under `lib/`
 against `may_depend_on` and refuses a commit that adds a crossing neither a
 `via` nor an entry above permits; it was turned on over a client that had
 none beyond these two, so no other baseline was needed and none is wanted.

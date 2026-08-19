@@ -24,6 +24,6 @@ and Testcontainers 2 upgrades are in
 lock's in [`persistence.md`](architecture/persistence.md), the filter and
 `SNAKE_CASE` ones in [`api.md`](architecture/api.md) — each under a heading
 that states the claim, carrying the paths it is about.
-`bin/cairn context <path>` is what finds them, and
+`cairn context <path>` is what finds them, and
 [`doc/architecture/traps/schema.yml`](../../doc/architecture/traps/schema.yml)
 is the format.

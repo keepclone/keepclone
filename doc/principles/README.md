@@ -10,6 +10,6 @@ tools that enforce them. They are in `../../cairn/doc/principles/`.
 
 The directory stays because the concept does. A principle here would be
 about the product: something every decision about notes, sync or keys
-falls out of. `bin/cairn adr check` reads this directory the moment one
+falls out of. `cairn adr check` reads this directory the moment one
 is written, and the format is the same as a decision's
 ([`../adr/schema.yml`](../adr/schema.yml)).

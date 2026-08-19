@@ -27,7 +27,7 @@ That is the entire protocol. Everything below is a consequence.
 | [History and retention](architecture/history.md) | Which versions survive, when a snapshot is taken, and the two purge endpoints |
 | [The slice registries](architecture/slices/README.md) | How each component is cut into slices, what a slice record says, and the C4 mapping the two registries share |
 | [Scope and limits](architecture/scope-and-limits.md) | What a blind server costs, stated plainly, and everything that is designed but not built |
-| [The trap format](architecture/traps/schema.yml) | How a trap is written so that `bin/cairn context <path>` finds it: a heading, a `binds:` block, and the prose |
+| [The trap format](architecture/traps/schema.yml) | How a trap is written so that `cairn context <path>` finds it: a heading, a `binds:` block, and the prose |
 
 Component-local detail lives next to the code:
 

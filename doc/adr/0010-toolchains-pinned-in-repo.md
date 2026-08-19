@@ -21,7 +21,7 @@ rationale:
       what the build does and add a tool to install first.
 alternatives:
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0010
+#   cairn adr graph ADR-0010
 binds:
   - frontend/.fvmrc
   - frontend/pubspec.yaml

@@ -12,7 +12,7 @@ roadmap and what's still missing.
 
 **Which slices there are and what each owns is
 [the registry](../slices/README.md)** — one directory per slice, with the
-ports every cross-slice import goes through, and `bin/cairn arch check`
+ports every cross-slice import goes through, and `cairn arch check`
 keeps it true. This page is what happens *inside* one.
 
 **Feature-first, matching the backend's package-by-feature layout.** Within a

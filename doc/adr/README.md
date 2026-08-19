@@ -20,15 +20,16 @@ directories share is [`doc/areas.yml`](../areas.yml).
 
 Every record carries its own `area` and `status`, so this table is a view
 over the frontmatter rather than a second source of it, and
-**`bin/cairn adr list --table` renders it** from the records. It prints
+**`cairn adr list --table` renders it** from the records. It prints
 to stdout: the file stays hand-kept, so adding a decision is a paste
 rather than a build step, and the frontmatter is what the two are
 reconciled against.
 
-Reading the index is not the only way in. `bin/cairn adr for <path>`
+Reading the index is not the only way in. `cairn adr for <path>`
 names the records that bind a file or a directory, which is the question
-this table gets opened for; `bin/cairn adr graph <id>` adds the edges in
-both directions. [`bin/doc/adr.md`](../../../cairn/doc/reference/adr.md) is the
+this table gets opened for; `cairn adr graph <id>` adds the edges in
+both directions. cairn's own
+[`doc/reference/adr.md`](../../../cairn/doc/reference/adr.md) is the
 reference.
 
 Area says which part of the project a decision binds — *System* for what

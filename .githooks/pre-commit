@@ -1,16 +1,15 @@
 #!/bin/sh
-# The tools are siblings: this repository is worked with them, and does
-# not contain them. A checkout without them beside it skips the checks
-# rather than blocking the commit.
-CAIRN=../cairn/bin/cairn
-ROADY=../cairn/roady/bin/roady
-
-[ -x "$ROADY" ] || { echo "roady is not beside this repository; skipping" >&2; exit 0; }
-[ -x "$CAIRN" ] || { echo "cairn is not beside this repository; skipping" >&2; exit 0; }
+# The tools are not in this repository: they are installed, and found on
+# the PATH rather than at a path this file spells out. A checkout
+# without them skips the checks rather than blocking the commit.
+command -v roady >/dev/null 2>&1 ||
+  { echo "roady is not on the PATH; skipping" >&2; exit 0; }
+command -v cairn >/dev/null 2>&1 ||
+  { echo "cairn is not on the PATH; skipping" >&2; exit 0; }
 
 # A task is referenced by its id, never by its path.
-"$ROADY" task check || exit 1
+roady task check || exit 1
 # A decision graph that is still well-formed (doc/adr/00-RULES.md).
-"$CAIRN" adr check || exit 1
+cairn adr check || exit 1
 # Registries that still describe the code (doc/architecture/slices/).
-exec "$CAIRN" arch check
+exec cairn arch check

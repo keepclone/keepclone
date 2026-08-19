@@ -123,6 +123,6 @@ Spring Boot 4 split its starters per technology, ships Jackson 3
 autoconfiguration. Testcontainers 2.0 renamed its artifacts. All three are
 written up with their symptoms in `backend/doc/architecture/conventions.md`;
 the rest sit on the page their subject is on, and
-`bin/cairn context <path>` lists the ones aimed at the file you are about to
+`cairn context <path>` lists the ones aimed at the file you are about to
 change. Ask it before debugging a dependency or import that looks like it
 should obviously work.

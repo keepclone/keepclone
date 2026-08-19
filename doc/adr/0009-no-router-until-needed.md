@@ -20,7 +20,7 @@ alternatives:
       configuration without one until then. Written down as the way in
       rather than as a rejection.
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0009
+#   cairn adr graph ADR-0009
 binds:
   - frontend/lib/app.dart
 ---

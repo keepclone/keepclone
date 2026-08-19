@@ -59,6 +59,6 @@ zone behaviour is in [`persistence.md`](architecture/persistence.md), the
 fake clock's in [`testing.md`](architecture/testing.md), AppFlowy's and the
 `Scaffold`'s in [`editor-screen.md`](architecture/editor-screen.md) — each
 under a heading that states the claim, carrying the paths it is about.
-`bin/cairn context <path>` is what finds them, and
+`cairn context <path>` is what finds them, and
 [`doc/architecture/traps/schema.yml`](../../doc/architecture/traps/schema.yml)
 is the format.

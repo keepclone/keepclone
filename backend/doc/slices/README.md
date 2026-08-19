@@ -3,7 +3,7 @@
 Eight slices, each a directory here holding a `meta.yml` a program reads
 and a page a person reads. The format is
 [`doc/architecture/slices/schema.yml`](../../../doc/architecture/slices/schema.yml)
-at the repository root; `bin/cairn arch check` says whether this registry is
+at the repository root; `cairn arch check` says whether this registry is
 still true, and the pre-commit hook runs it.
 
 What the server *is* — its three jobs, and everything it deliberately does
@@ -56,7 +56,7 @@ keeps them honest.
 
 ## What this registry cannot see
 
-`bin/cairn arch check` reads every `import` under `src/main` and compares
+`cairn arch check` reads every `import` under `src/main` and compares
 it against the edges above, so a crossing written as an import cannot drift
 unnoticed. Three things are outside what that can see:
 

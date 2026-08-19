@@ -33,7 +33,7 @@ sequence would not roll back, and a failed push would burn numbers a client
 cannot tell apart from a sibling's write.
 
 It is written here rather than as an `approved_exception` because there is
-no import to record. No registry field can hold it, and `bin/cairn arch
+no import to record. No registry field can hold it, and `cairn arch
 check` cannot find it either — the scan reads import statements, and there
 is none — which is exactly why it is on this page.
 

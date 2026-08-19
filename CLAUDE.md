@@ -11,10 +11,12 @@ frontend/   Flutter client (Android, web, Linux desktop)
 backend/    Sync server (Spring Boot + Kotlin + Postgres)
 ```
 
-The tools this repository is worked with are not in it. `../cairn` reads
-its records and `../cairn/roady` its board, and `../keepclone-roadmap`
-is that board. All four are sibling directories; a checkout without them
-still builds, and the pre-commit hook says so rather than blocking.
+The tools this repository is worked with are not in it. `cairn` reads its
+records and `roady` its board; both are on the `PATH`, and where they are
+installed is deliberately not written down here. The board itself is a
+sibling directory — `roady roadmap store` prints it. A checkout without
+any of them still builds, and the pre-commit hook says so rather than
+blocking.
 
 Stack-specific rules live in `frontend/CLAUDE.md` and `backend/CLAUDE.md`.
 Those load when you open files in those directories — read the relevant one
@@ -30,11 +32,10 @@ belongs on the client.
 
 ## Start here
 
-- **`../cairn/bin/cairn context <path>`** — everything that governs the
-  file you are about to change: its slice and what that slice may
-  reach, the decisions that bind it, the traps aimed at it, and the
-  unfinished tasks already in it. Run it first; the pages below are
-  what it names
+- **`cairn context <path>`** — everything that governs the file you are
+  about to change: its slice and what that slice may reach, the
+  decisions that bind it, the traps aimed at it, and the unfinished
+  tasks already in it. Run it first; the pages below are what it names
 - `README.md` — what this is and an index of where to find what
 - `doc/adr/` — decisions that are settled, and why (start at its README)
 - `doc/principles/` — the frames decisions fall out of; few, and binding
@@ -46,9 +47,9 @@ belongs on the client.
 - `doc/security.md` — the threat model and what the server can learn
 - `doc/encryption.md` — the key hierarchy, and what wraps what
 - `doc/recovery.md` — how an account survives a lost device
-- `../keepclone-roadmap/` — the single backlog, and in its
-  `instructions.md` the workflow it runs on
-  (`../cairn/roady/bin/roady roadmap status`)
+- **the store** — the single backlog, and in its `instructions.md` the
+  workflow it runs on. `roady roadmap store` says where it is;
+  `roady roadmap status` says what is on it
 - `frontend/doc/architecture.md`, `backend/doc/architecture.md` — how each
   component is built; both are indexes into an `architecture/` folder beside
   them
@@ -76,7 +77,8 @@ it answers and who reaches for it. A command without a row there is not
 shipped.
 
 A `PreToolUse` hook refuses a Bash call that runs the toolchain any other
-way; `bin/doc/guard.md` says what it refuses and what it does not.
+way; cairn's own `doc/reference/guard.md` says what it refuses and what
+it does not.
 
 The full stack comes up from `backend/` with `docker compose up --build -d`,
 on `:8080`. Two checks run by hand against a running stack and belong to no
@@ -109,7 +111,7 @@ test task: `backend/tool/smoke_test.py` over HTTP, and
   cross-cutting dependencies (think DDD) and inside a slice by layering.
   Which slices there are, what each owns and the port every dependency
   goes through is data, not prose: `frontend/doc/slices/` and
-  `backend/doc/slices/`, checked by `../cairn/bin/cairn arch check`.
+  `backend/doc/slices/`, checked by `cairn arch check`.
 - **Separation of concerns.** UI logic out of business logic, business logic
   out of storage.
 - **Meaningful names, no abbreviations.** One concept keeps one name across
@@ -146,8 +148,8 @@ test task: `backend/tool/smoke_test.py` over HTTP, and
   that where the next person will look for it: a heading stating the claim
   on the page its subject already has, a `trap:` block naming the code paths
   it is about, then the prose. `doc/architecture/traps/schema.yml` is the
-  format and `../cairn/bin/cairn context <path>` is what hands it to
-  the next reader.
+  format and `cairn context <path>` is what hands it to the next
+  reader.
 - **Write for the next reader, not the reviewer.** Never leave comments that
   narrate the change ("now uses X", "fixed to handle Y") — they are noise
   the moment they merge.
@@ -169,21 +171,21 @@ intact, whatever part of the system it touches.
   Read it before writing a decision down, not before reading one.
 - **`doc/adr/schema.yml` is the record format**, and `doc/areas.yml` the
   `area` vocabulary both directories and the design notes share.
-- **`../cairn/bin/cairn adr for <path>` says which decisions bind a
-  path**, so the ones governing the file you are about to change are a
-  command rather than a search; `adr graph <id>` adds the edges in both
-  directions.
+- **`cairn adr for <path>` says which decisions bind a path**, so the
+  ones governing the file you are about to change are a command rather
+  than a search; `adr graph <id>` adds the edges in both directions.
 
 ## Roadmap
 
-The board is not in this repository. `../keepclone-roadmap` is the
-store, read and written by roady — a sibling directory, single and
-shared, never a branch of the thing it describes:
+The board is not in this repository. It is a sibling directory, read and
+written by roady — single and shared, never a branch of the thing it
+describes. Ask where it is rather than writing the path down:
 
 ```bash
-../cairn/roady/bin/roady roadmap status
-../cairn/roady/bin/roady roadmap next
-../cairn/roady/bin/roady task path F048
+roady roadmap status
+roady roadmap next
+roady roadmap store
+roady task path F048
 ```
 
 - **A task is a directory**, `<id>-<slug>/`, in one of three tiers under
@@ -193,16 +195,18 @@ shared, never a branch of the thing it describes:
   same commit as the status edit. Reference a task by its id, never by
   its path.
 - **The store carries its own rules.** `00-RULES.md` governs the board
-  itself and `instructions.md` the workflow it runs on; both are in
-  `../keepclone-roadmap`, beside the schema every record there is read
-  against. Read `instructions.md` before creating, preparing or
-  finishing a task.
+  itself and `instructions.md` the workflow it runs on; both are in the
+  store, beside the schema every record there is read against. Read
+  `instructions.md` before creating, preparing or finishing a task.
 - **`roady roadmap` is read-only by design** (`status`, `next`). It
   reports the board and never writes it.
-- **Follow the skill that matches the activity.**
-  `../cairn/roady/skills/` has one file per task activity — create,
-  prepare, execute, split, update — and
-  `../cairn/skills/design-sparring.md` is the session upstream of them.
+- **Follow the skill that matches the activity.** A skill is referred
+  to by its **name**, never by a path: `roady skills list` has one per
+  task activity — `task-create`, `task-prepare`, `task-execute`,
+  `task-split`, `task-update` — and `cairn skills list` the sessions
+  upstream of them, of which `design-sparring` is the one a task
+  usually comes out of. `skills path <name>` prints the file, and
+  `skills install <directory>` puts them where a harness reads them.
   Accepting a task is the maintainer's step and has no skill.
 - **Long-term knowledge leaves the task.** ADRs, architecture and
   developer docs in *this* repository hold what outlives the work; the
@@ -217,12 +221,11 @@ shared, never a branch of the thing it describes:
 Where the workflow, the tooling or the instructions got in the way.
 Record it; never judge it. You are deep in one task, you cannot see
 whether this recurs, and you have an interest in moving on — it is
-judged later, across several tasks, by
-`../cairn/skills/workflow-retro.md`.
+judged later, across several tasks, by the `workflow-retro` skill.
 
 ```bash
-../cairn/bin/cairn friction store    # where a report goes
-../cairn/bin/cairn friction list     # what is waiting to be judged
+cairn friction store    # where a report goes
+cairn friction list     # what is waiting to be judged
 ```
 
 - **One file per activity that hit it**, `<skill>-<origin>.md` under the
@@ -239,8 +242,9 @@ judged later, across several tasks, by
 - **Observation, never a proposal.** What happened — the rule that was
   ambiguous, the check that could not fail, the file that was not where
   the instruction said — not what to do about it.
-  `../cairn/doc/friction/00-RULES.md` is the shape and the only place it
-  is written down.
+  `cairn friction store` finds the store, and the `00-RULES.md` beside
+  cairn's own `doc/friction/` is the shape — the only place it is
+  written down.
 
 ## Commits
 

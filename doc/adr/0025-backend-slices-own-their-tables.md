@@ -46,7 +46,7 @@ alternatives:
       published it.
 refines: [ADR-0022]
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0025
+#   cairn adr graph ADR-0025
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/**
   - backend/doc/architecture/slices.md

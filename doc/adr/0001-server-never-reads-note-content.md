@@ -35,7 +35,7 @@ alternatives:
       as a client-only concern. Every device holds a full replica, so
       search is client-side anyway.
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0001
+#   cairn adr graph ADR-0001
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/**
   - doc/architecture/wire-contract.md

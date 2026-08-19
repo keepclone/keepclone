@@ -15,7 +15,7 @@ a port would fill the registry with fixtures.
 
 It is registered all the same, because the coverage rule has no exemptions:
 every tracked file under `backend/src` belongs to exactly one slice, and
-`bin/cairn context` has to be able to answer for a test file too.
+`cairn context` has to be able to answer for a test file too.
 
 ## What a change here obliges
 

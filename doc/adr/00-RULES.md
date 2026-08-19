@@ -91,7 +91,7 @@ derives_from: "this record follows from a principle, or from a decision
 
 An edge value may name one claim inside its target — `depends_on:
 [ADR-0001#r1]`. The suffix is optional: with it the edge rests on that
-claim alone, without it on the whole record. `bin/cairn adr rests-on
+claim alone, without it on the whole record. `cairn adr rests-on
 ADR-0001#r1` is what makes the narrow form worth writing, because
 invalidating a measurement then finds everything built on it.
 
@@ -115,7 +115,7 @@ sentence.
 
 Each edge is recorded once, in one direction, on the record that argues it.
 `refined_by`, `superseded_by` and `derives` never appear as data —
-`bin/cairn adr graph <id>` computes the reverse from the forward edges.
+`cairn adr graph <id>` computes the reverse from the forward edges.
 
 Every record's frontmatter carries two comment lines above `binds:`
 saying so and naming that command, so a reader who opens the file
@@ -123,10 +123,10 @@ instead of asking does not conclude that nothing points at it:
 
 ```yaml
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0018
+#   cairn adr graph ADR-0018
 ```
 
-`bin/cairn adr check` reports a record that lost them.
+`cairn adr check` reports a record that lost them.
 
 This is why a principle no longer lists the tasks it produced. The task
 carries `derives_from: [P00N]` in its `00-meta.yml`, which is the end that

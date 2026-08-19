@@ -24,7 +24,7 @@ keeping them there is what makes everything else hang together.
 
 **Which slices there are, what each owns and the port every edge goes
 through is [the registry](../slices/README.md)** — one directory per
-slice, and `bin/cairn arch check` keeps it true. What is worth saying in
+slice, and `cairn arch check` keeps it true. What is worth saying in
 prose is why the cut falls where it does.
 
 Cut on one axis — the capability — and each slice holds the tables that

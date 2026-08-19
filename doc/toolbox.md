@@ -16,15 +16,21 @@ each has a toolbox page of its own:
 | Where is that task, and how do I make or move one? | [roady](../../cairn/roady/doc/toolbox.md) |
 | Is the board still honest? | [roady](../../cairn/roady/doc/toolbox.md) |
 | This task is reviewed: finish it | [roady](../../cairn/roady/doc/toolbox.md) |
+| Where is the board, and which task procedure do I follow? | [roady](../../cairn/roady/doc/toolbox.md) |
 | What will the harness refuse before it runs? | [cairn](../../cairn/doc/toolbox.md) |
 | What governs this path, and who else is in it? | [cairn](../../cairn/doc/toolbox.md) |
 | What governs this file, and what does this decision rest on? | [cairn](../../cairn/doc/toolbox.md) |
 | Which slice is this, and what may it reach? | [cairn](../../cairn/doc/toolbox.md) |
 | What got in the way, and has nobody judged it yet? | [cairn](../../cairn/doc/toolbox.md) |
+| Which design or audit procedure do I follow? | [cairn](../../cairn/doc/toolbox.md) |
 
-Every one of those is run as `../cairn/bin/cairn <group> …` or
-`../cairn/roady/bin/roady <group> …` from this repository's root, and
-the pre-commit hook runs the three checks that guard these records.
+Every one of those is run as `cairn <group> …` or `roady <group> …`.
+Both are on the `PATH` and find this repository by walking up for
+`.cairn/`, the way git finds `.git`, so where they are installed is not
+something this page has to know. A procedure is asked for by name the
+same way — `roady skills list`, `cairn skills list` — and never by a
+path into a checkout that may have moved. The pre-commit hook runs the
+three checks that guard these records.
 
 What is left is this repository's own, and nothing checks that a row
 here is still true but a reader:
@@ -40,7 +46,7 @@ here is still true but a reader:
 
 `fvm` runs from inside `frontend/` and nowhere else, which is why each
 line below carries its own `cd`; the shortened form is what
-`bin/cairn guard bash` exists to refuse. These are the lines
+`cairn guard bash` exists to refuse. These are the lines
 [`CLAUDE.md`](../CLAUDE.md) carries, and it carries them because they
 were got wrong twice
 ([P003](../../cairn/doc/principles/P003-repeated-violation-becomes-a-guard.md)).
@@ -118,7 +124,7 @@ cd backend && ./gradlew test
 
 **Who** both · **Reference** [`cairn/README.md`](../../cairn/README.md#tests)
 
-`bin/cairn`'s own suite, standard library only. It carries the backstops
+`cairn`'s own suite, standard library only. It carries the backstops
 the two hooks cannot give: a commit made with `--no-verify` and a clone
 where nobody ran the install line both slip past the pre-commit hook, and
 this suite runs the same checks over this repository anyway. Every one of

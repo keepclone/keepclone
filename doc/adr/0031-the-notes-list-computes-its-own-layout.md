@@ -52,7 +52,7 @@ alternatives:
 refines: [ADR-0015]
 depends_on: [ADR-0006, ADR-0010]
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0031
+#   cairn adr graph ADR-0031
 binds:
   - frontend/lib/notes/presentation/notes_list/**
   - frontend/doc/architecture/notes-list.md

@@ -25,7 +25,7 @@ alternatives:
       It adds an operational step to a single-user install for security
       the network perimeter already provides.
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0004
+#   cairn adr graph ADR-0004
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/account/**
   - backend/src/main/kotlin/com/keepclone/backend/server/**

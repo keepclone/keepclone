@@ -30,7 +30,7 @@ alternatives:
       A Delta model close to Keep's line model, and the same timing: a
       spike when checklists fight us, not a swap now.
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0006
+#   cairn adr graph ADR-0006
 binds:
   - frontend/lib/notes/presentation/note_editor/**
   - frontend/doc/architecture/editor.md

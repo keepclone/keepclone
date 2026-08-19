@@ -39,7 +39,7 @@ alternatives:
       until it can decrypt, then sorts locally by whichever key the user
       prefers.
 # Reverse edges are derived, never written:
-#   bin/cairn adr graph ADR-0015
+#   cairn adr graph ADR-0015
 binds:
   - frontend/lib/core/util/rank_between.dart
   - frontend/lib/notes/domain/note_sort_order.dart

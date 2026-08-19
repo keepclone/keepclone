@@ -14,8 +14,8 @@ description: >
   them.
 
   The rules that govern editing these records are in
-  doc/adr/00-RULES.md. `bin/cairn adr` reads this file rather than
-  carrying a copy of it, and `bin/cairn adr check` — which the
+  doc/adr/00-RULES.md. `cairn adr` reads this file rather than
+  carrying a copy of it, and `cairn adr check` — which the
   pre-commit hook runs — validates every record against what is
   declared here.
 
@@ -321,13 +321,13 @@ edges:
     with it the edge rests on that one claim, without it on the whole
     record — and naming a claim the target has not got is a finding.
 
-    `bin/cairn adr rests-on ADR-0001#r1` reads these, and reports the
+    `cairn adr rests-on ADR-0001#r1` reads these, and reports the
     records whose prose names the same token beside them, kept apart.
 
   no_reverse_edges: >
     An edge is recorded once, in one direction, on the record that argues
     it. `refined_by`, `superseded_by` and `derives` never appear as data —
-    `bin/cairn adr graph <id>` computes the reverse, and every record's
+    `cairn adr graph <id>` computes the reverse, and every record's
     frontmatter carries a comment saying so. The prose keeps pointing
     both ways, which is a separate requirement and stays.
 

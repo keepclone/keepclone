@@ -13,9 +13,9 @@ description: >
   doc/architecture/slices/schema.yml makes for keeping `meta.yml` beside its
   page.
 
-  `bin/cairn context <path>` is what reads it — the traps aimed at a path come
+  `cairn context <path>` is what reads it — the traps aimed at a path come
   back beside the slice, the decisions and the open tasks — and
-  `bin/cairn arch check` is what keeps it honest. This file is the vocabulary
+  `cairn arch check` is what keeps it honest. This file is the vocabulary
   both of them read; neither carries a copy of it.
 
 ###############################################################################
@@ -106,7 +106,6 @@ scanned:
     - doc/
     - frontend/doc/
     - backend/doc/
-    - bin/doc/
 
   exclusions:
 
@@ -114,8 +113,10 @@ scanned:
       A task directory is working material. Its plan quotes the format while
       arguing about it, and its result quotes it again; neither is a trap being
       declared. Long-term knowledge leaves the task by design
-      (doc/roadmap/instructions.md), so a trap that belongs to the repository
-      is written where its subject is and not here.
+      (`instructions.md` in the store), so a trap that belongs to the repository
+      is written where its subject is and not here. The store left this
+      repository; the exclusion stays because a checkout that puts one
+      back here must not start declaring traps from its tasks.
 
     doc/design-notes/**: >
       A design note is thinking that has not settled. It ends in the

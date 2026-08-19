@@ -8,7 +8,7 @@ Two registries, one per component, and one schema over both:
 | [`backend/doc/slices/`](../../../backend/doc/slices/README.md) | `backend/src/main`, `backend/src/test` | how the server is cut |
 
 The format is [`schema.yml`](schema.yml) beside this page, and
-`bin/cairn arch check` is what says a registry is still true — a field the
+`cairn arch check` is what says a registry is still true — a field the
 schema does not allow, two slices owning one path, a path no slice owns, a
 port that no longer exists. The pre-commit hook runs it after `adr check`.
 
@@ -46,9 +46,9 @@ doc:                  the pages describing it, its own first
 one class — `DeviceDirectory.existing` — and on the client it is a surface:
 every slice imports `sync/domain/**`, and nobody outside imports
 `sync/data/**`. Both are visible in an import statement, so both are
-checkable without an analyser, and `bin/cairn arch check` does exactly
+checkable without an analyser, and `cairn arch check` does exactly
 that: it reads every import under the source roots and reports the ones
-`may_depend_on` does not permit. `bin/cairn arch usage` reports the same
+`may_depend_on` does not permit. `cairn arch usage` reports the same
 scan the other way round — how many imports go through each port, which
 is what says whether forbidding one would cost a line or thirty.
 
@@ -57,7 +57,7 @@ is what says whether forbidding one would cost a line or thirty.
 is no `depended_on_by`.
 
 **Decisions are not listed here.** A slice learns which records govern it
-from `bin/cairn adr for <path>`, because the alternative — a list on every
+from `cairn adr for <path>`, because the alternative — a list on every
 slice — makes adding one decision an edit to eight files.
 
 ## Why there is nothing below this
