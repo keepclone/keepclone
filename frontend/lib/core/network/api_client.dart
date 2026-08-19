@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'api_timeouts.dart';
 import 'api_version.dart';
 
 /// Thrown when the backend rejects a call or cannot be reached.
@@ -60,6 +61,12 @@ final class SessionRejected extends ApiException {
 /// same moment, so both are fixed when the client is built. That is what
 /// frees specific clients like `AccountApiClient` from mentioning tokens
 /// at all — they describe endpoints, and this describes who is calling them.
+///
+/// **Every call through it is bounded**, in the two phases a request has
+/// (`api_timeouts.dart`). One place, because every caller funnels through
+/// [_sendRaw]: the sync loop, the login screen and the account screen's
+/// Sync button hang on the same code otherwise, and each would have had to
+/// remember a bound of its own.
 class ApiClient {
   /// A client for the endpoints that are reached before there is a session:
   /// `/server/info`, `/accounts`, `/auth/enrol`.
@@ -68,8 +75,17 @@ class ApiClient {
   /// the credential in the *body* was refused — a bad API key — and never
   /// that a session ended. There is no session to end, which is why this
   /// constructor does not offer [SessionRejected] reporting.
-  ApiClient.anonymous({required Uri baseUrl, http.Client? httpClient})
-    : this._(baseUrl: baseUrl, httpClient: httpClient);
+  ApiClient.anonymous({
+    required Uri baseUrl,
+    http.Client? httpClient,
+    Duration headersTimeout = defaultHeadersTimeout,
+    Duration bodyTimeout = defaultBodyTimeout,
+  }) : this._(
+         baseUrl: baseUrl,
+         httpClient: httpClient,
+         headersTimeout: headersTimeout,
+         bodyTimeout: bodyTimeout,
+       );
 
   /// A client for one session, carrying [token] on every request.
   ///
@@ -84,25 +100,42 @@ class ApiClient {
     required String token,
     http.Client? httpClient,
     Future<void> Function(String rejectedToken)? onSessionRejected,
+    Duration headersTimeout = defaultHeadersTimeout,
+    Duration bodyTimeout = defaultBodyTimeout,
   }) : this._(
          baseUrl: baseUrl,
          httpClient: httpClient,
          token: token,
          onSessionRejected: onSessionRejected,
+         headersTimeout: headersTimeout,
+         bodyTimeout: bodyTimeout,
        );
 
   ApiClient._({
     required Uri baseUrl,
+    required Duration headersTimeout,
+    required Duration bodyTimeout,
     http.Client? httpClient,
     String? token,
     Future<void> Function(String rejectedToken)? onSessionRejected,
   }) : _baseUrl = baseUrl,
        _httpClient = httpClient ?? http.Client(),
+       _headersTimeout = headersTimeout,
+       _bodyTimeout = bodyTimeout,
        _token = token,
        _onSessionRejected = onSessionRejected;
 
   final Uri _baseUrl;
   final http.Client _httpClient;
+
+  /// How long a request may take to reach its response headers, and how long
+  /// the body may then take.
+  ///
+  /// Injected so a test can prove the bound without waiting it out, and
+  /// defaulted from `api_timeouts.dart`, which is where the two numbers and
+  /// the reason they differ are written down.
+  final Duration _headersTimeout;
+  final Duration _bodyTimeout;
 
   /// This client's session, or null when it is anonymous.
   final String? _token;
@@ -170,13 +203,25 @@ class ApiClient {
           if (token != null) 'Authorization': 'Bearer $token',
         });
       if (body != null) request.body = jsonEncode(body);
-      response = await http.Response.fromStream(
-        await _httpClient.send(request),
-      );
+      // Bounded in two phases, because they fail for different reasons: a
+      // route that has gone away can only ever hang before the headers, and
+      // only the body gets slower with a larger answer.
+      //
+      // A bound that expires abandons the future rather than aborting the
+      // transport — the socket stays open until the platform gives up on it.
+      // That is the trade: closing the shared `http.Client` would abort every
+      // other call in flight, and what matters here is that the *app* stops
+      // waiting, not that the kernel does.
+      final streamed = await _httpClient.send(request).timeout(_headersTimeout);
+      response = await http.Response.fromStream(streamed).timeout(_bodyTimeout);
     } on Object catch (error) {
       // Offline is the normal case for this app rather than an exception, so
       // transport failures surface as the same type as protocol failures and
-      // callers have one thing to handle.
+      // callers have one thing to handle. A `TimeoutException` is one of
+      // them, deliberately: `classifySyncFailure` reads a null status as
+      // "could not reach the server", and a bound that expired means exactly
+      // that. Given a type of its own it would classify as a defect and turn
+      // the app bar amber over an unplugged cable.
       throw ApiException(message: 'could not reach the server: $error');
     }
 

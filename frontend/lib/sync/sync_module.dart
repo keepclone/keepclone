@@ -83,6 +83,12 @@ class SyncModule implements Module {
       quarantine: _quarantine,
       recordGateway: _recordGateway,
     );
+    // Here because this is the one place holding both the queue and the
+    // tracker. Without it the status learns of a queued edit only when the
+    // next attempt publishes an outcome, so an edit was invisible for the
+    // debounce window *plus* the rest of the tick — up to ten seconds of a
+    // checkmark over an undelivered change.
+    _snapshotQueue.onQueuedWith(refreshStatus);
     _session.addListener(_onSessionChanged);
     // With whatever it already holds: `main.dart` restores a session before
     // `runApp`, so a returning user must not wait for a transition that
@@ -262,9 +268,10 @@ class SyncModule implements Module {
   /// `OnLeavingForeground` starts this without awaiting when the platform is
   /// merely telling the app it is going, and awaits it on the desktop exit
   /// request, where the platform is asking. The timeout exists for that
-  /// second case: `ApiClient` sets no request timeout of its own, so an
-  /// unbounded wait would let a server that accepts a connection and then
-  /// says nothing hold the window open indefinitely.
+  /// second case, and is not made redundant by the bound `ApiClient` now
+  /// puts on every request: that one is generous enough for a working
+  /// server on a slow connection, and a close button is not willing to wait
+  /// ten seconds to find out. This bounds the window, not the request.
   ///
   /// Never throws, and reports rather than returns: a timed-out or failed
   /// exit push is an ordinary outcome on a best-effort path. Nothing is lost

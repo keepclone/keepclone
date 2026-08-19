@@ -25,9 +25,10 @@ at the next launch, which is what covers the exits nothing is told about
 the app it is going, so the attempt is started and never awaited — nothing
 may delay the app leaving. `didRequestAppExit`, the desktop close button, is
 the platform *asking*, and `OnLeavingForeground` awaits it. So the exit push
-is bounded by a two-second timeout there: `ApiClient` sets no request
-timeout of its own, and an unbounded wait would turn a server that accepts a
-connection and then says nothing into a window that will not close. A
+is bounded by a two-second timeout there. `ApiClient` bounds every request it
+makes, but generously enough for a working server on a slow connection, and a
+close button is not willing to wait that long to find out — so this bound is
+on the *window*, not on the request, and stays two seconds. A
 timed-out attempt reports `SyncSkipReason.timedOut` rather than a failure —
 the flush it started may still be running, and a queue row is forgotten only
 on the server's acknowledgement, so nothing is lost either way.
@@ -71,6 +72,49 @@ anything out of the purge loop — is logged at severe with its stack.
 Before this, the widget that owned the timer caught only `ApiException`, so
 all of that became an unhandled async error with no handler and no log,
 every five seconds.
+
+### A dropped route hangs for over two minutes unless the request is bounded
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/core/network/**
+```
+
+A server whose address stops being routable — the ordinary case for a
+self-hosted backend reached over a VPN — does not refuse the connection, it
+swallows it. The attempt then runs until the platform exhausts its SYN
+retries: measured at **2 m 10 s** on Linux and Android, six retries being the
+default on both. Neither Dart nor `package:http` bounds that on its own, so
+for as long as `ApiClient` set no timeout the whole chain below could not
+fire — the loop went on ticking every five seconds, each tick finding a flush
+in flight and publishing `SyncSkipped(alreadyRunning)`, and the app bar went
+on saying everything was synced.
+
+**Two bounds, not one** (`core/network/api_timeouts.dart`). A request has two
+phases and they fail for different reasons: `Client.send` completes when the
+response *headers* arrive, `Response.fromStream` when the body has been read.
+A route that is gone can only ever hang in the first, and only the second
+gets slower with a larger answer — so the first is 10 s and the second 20 s.
+One number would have to be either too tight for a big first pull page or too
+loose to notice a dead link in seconds.
+
+**Both phases exist on the web too.** `BrowserClient.send` completes when
+`fetch` resolves, which is when the headers are in; the body is a stream read
+afterwards, exactly as `IOClient`'s is. A `kIsWeb` widening of the headers
+bound was written into this task's plan on the belief that web buffered the
+whole response before completing `send`, and reading `package:http` 1.6.0
+disproved it.
+
+`.timeout` abandons the future rather than aborting the transport, so the
+socket stays open until the platform gives up on it. That is the trade:
+closing the shared `http.Client` would abort every other call in flight, and
+what has to stop waiting is the app, not the kernel.
+
+A bound that expires must arrive as an `ApiException` with a null status,
+like every other transport failure — that is what `classifySyncFailure` reads
+as unreachable. Given a type of its own it would classify as a defect and
+turn the app bar amber over an unplugged cable.
 
 **What a failure *is* lives apart from what is reported about it.**
 `classifySyncFailure` answers the first — unreachable, temporary,

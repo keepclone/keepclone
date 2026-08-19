@@ -143,6 +143,27 @@ a bug report ([ADR-0024](../../../doc/adr/0024-unapplicable-records-are-quaranti
 §9). "Which note is this?" is answered by the marker on the note's own
 card, not by putting a title on the list.
 
+**A fact this rests on has to reach it within one tick.** The model has been
+honest since `F001`; twice it was told too late, and both times the surface
+was confidently wrong rather than merely behind.
+
+- **That the server cannot be reached** arrives from a `SyncUnreachable`
+  outcome, and nothing else sets it. That outcome needs an attempt to have
+  *failed*, so it could not arrive before the platform gave up on a dropped
+  route — over two minutes, during which the app bar showed the checkmark.
+  The bound that fixes it is on the request, in `ApiClient`, and the reasoning
+  is on [`sync-scheduler.md`](sync-scheduler.md).
+- **That an edit is queued** arrives from `SnapshotQueue.onQueuedWith`, which
+  `SyncModule` installs as `refreshStatus`. The tracker re-reads on an
+  outcome and on nothing else, so before the hook a debounced edit was
+  uncounted for the five-second window and then until the next tick published
+  something — a checkmark over an undelivered change for up to ten seconds.
+
+Neither is about how the status is rendered, and neither needed a new state:
+`waiting` is already reached from `pendingChanges > 0` or
+`lastAttemptUnreachable`. The status was right about what it knew; it was
+told late.
+
 **The tracker owns no timer.** The scheduler ticks while a session is
 active and publishes an outcome each time, so staleness is re-evaluated at
 least that often; while suspended there is no session and the login screen

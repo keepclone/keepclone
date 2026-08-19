@@ -35,8 +35,10 @@ class _FakeServer extends http.BaseClient {
   final int? pushStatusCode;
 
   /// When set, every call waits on it before answering: a server that has
-  /// accepted the connection and then says nothing. `ApiClient` sets no
-  /// request timeout, so this hangs until the test releases it.
+  /// accepted the connection and then says nothing. It stalls the phase
+  /// before the response headers, which is the one `ApiClient`'s aggressive
+  /// bound governs — so a test either releases it or hands the client a
+  /// bound short enough to give up on it.
   final Future<void>? gate;
 
   final List<Uri> requests = [];
@@ -125,6 +127,7 @@ class _Fixture {
     int? pushStatusCode,
     Future<void>? gate,
     Duration exitPushTimeout = const Duration(seconds: 2),
+    Duration headersTimeout = const Duration(seconds: 10),
   }) : sessions = ValueNotifier<Session?>(session) {
     // A debounce long enough never to fire on its own: a test that wants the
     // buffer taken calls the thing that takes it, rather than racing a timer.
@@ -160,6 +163,7 @@ class _Fixture {
             rejections++;
             sessions.value = null;
           },
+          headersTimeout: headersTimeout,
         );
       },
       // Long enough never to fire: these tests drive `syncNow`, and what
@@ -293,6 +297,55 @@ void main() {
     await fixture.module.teardown;
 
     check(fixture.servers.single.closed).isTrue();
+
+    await fixture.close();
+  });
+
+  test('a server that never answers is reported offline, not waited '
+      'on', () async {
+    // The regression this task exists to prevent. The chain from a
+    // transport failure to `isOffline` was already right; what was
+    // missing was the bound that lets the failure happen at all, so
+    // nothing short of the platform's SYN-retry budget — measured at
+    // 2 m 10 s — ever reached it, and the app bar said "everything is
+    // synced" throughout.
+    final gate = Completer<void>();
+    final fixture = _Fixture(
+      session: _session(),
+      gate: gate.future,
+      headersTimeout: const Duration(milliseconds: 20),
+    );
+    await fixture.settle();
+
+    check(await fixture.module.syncNow()).isA<SyncUnreachable>();
+    await pumpEventQueue();
+
+    check(fixture.module.status.value.isOffline).isTrue();
+
+    // Let the abandoned request finish, so teardown is not waiting on it.
+    gate.complete();
+    await fixture.close();
+  });
+
+  test('an edit reaching the outbox is counted without waiting for a '
+      'tick', () async {
+    // The other half of the same sentence: a fact the status rests on has
+    // to reach it within one tick. The debounce holds an edit for five
+    // seconds and the status was re-read only when an attempt published an
+    // outcome, so the checkmark stayed wrong for the rest of the tick on
+    // top of that.
+    final fixture = _Fixture(session: _session());
+    await fixture.settle();
+    final note = await fixture.notes.createNote();
+    check(fixture.module.status.value.pendingChanges).equals(0);
+
+    await fixture.snapshotQueue.flush(note.id);
+    await pumpEventQueue();
+
+    check(fixture.module.status.value.pendingChanges).equals(1);
+    // Nothing was asked of the server: the count moved because the row
+    // appeared, not because an attempt reported one.
+    check(fixture.servers.single.requests).isEmpty();
 
     await fixture.close();
   });

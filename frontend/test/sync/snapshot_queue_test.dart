@@ -178,6 +178,52 @@ void main() {
     check(await queued()).isEmpty();
   });
 
+  group('what the queue tells whoever is watching it', () {
+    // Installed the way the assembler and the cadence are, and for the same
+    // reason: this queue outlives every module. `SyncModule` installs a
+    // status refresh — the outbox depth is a fact the sync surface shows,
+    // and until this hook existed nothing told it a row had appeared.
+
+    test('a committed row is announced once', () async {
+      var announced = 0;
+      queue.onQueuedWith(() => announced++);
+      await givenNote(noteOne);
+
+      await queue.markDirty(noteOne, RecordKind.note);
+      await queue.flush(noteOne);
+
+      check(announced).equals(1);
+      check(await queued()).length.equals(1);
+    });
+
+    test('a flush that writes nothing announces nothing', () async {
+      // Otherwise every editor closing on an untouched note would spend a
+      // read on an outbox that has not moved.
+      var announced = 0;
+      queue.onQueuedWith(() => announced++);
+      await givenNote(noteOne, title: 'untouched');
+
+      await queue.flush(noteOne);
+      await queue.markDirty(missingNote, RecordKind.note);
+      await queue.flush(missingNote);
+
+      check(announced).equals(0);
+    });
+
+    test('the debounce firing on its own announces the row too', () async {
+      // The reported defect: an edit that queues itself is the case where
+      // nobody is around to ask for a refresh.
+      var announced = 0;
+      queue.onQueuedWith(() => announced++);
+      await givenNote(noteOne);
+
+      await queue.markDirty(noteOne, RecordKind.note);
+      await Future<void>.delayed(debounce * 3);
+
+      check(announced).equals(1);
+    });
+  });
+
   test('a schedule commits with the write that caused it, or not at '
       'all', () async {
     // A schedule is a promise to push something that was written. A write

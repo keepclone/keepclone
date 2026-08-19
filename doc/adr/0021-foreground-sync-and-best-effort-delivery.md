@@ -173,11 +173,14 @@ together or not at all.
   app can genuinely wait for. So it does, bounded by a two-second timeout,
   which makes it the only exit here with a real chance of delivering.
 
-  The bound is not a style choice. `ApiClient` sets no request timeout of
-  its own, so an unbounded wait would let a server that accepts a connection
-  and then says nothing hold the window open indefinitely — a lost edit
-  turned into a window that will not close, which is a worse trade than the
-  one this decision accepts. A timed-out attempt is reported as a skip, not
+  The bound is not a style choice. An unbounded wait would let a server that
+  accepts a connection and then says nothing hold the window open
+  indefinitely — a lost edit turned into a window that will not close, which
+  is a worse trade than the one this decision accepts. `B018` has since given
+  every request a bound of its own, and this one survives it unchanged: that
+  bound is sized for a working server on a slow connection, and a close
+  button is not willing to wait ten seconds to find out. Two seconds is a
+  statement about the window. A timed-out attempt is reported as a skip, not
   a failure: the flush it started may well still be running, and nothing is
   lost either way, because a queue row is forgotten only on the server's
   acknowledgement.

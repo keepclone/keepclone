@@ -92,6 +92,8 @@ class SnapshotQueue {
 
   RecordAssembler? _assemble;
 
+  void Function()? _onQueued;
+
   /// How this queue turns a dirty record into a payload.
   ///
   /// Installed by `RecordGateway`'s constructor rather than taken here, so
@@ -110,6 +112,20 @@ class SnapshotQueue {
   /// uses the new value. The alternative is re-arming every pending timer to
   /// shorten a window the user did not ask to shorten.
   void debounceWith(Duration Function() debounce) => _debounce = debounce;
+
+  /// Told when a snapshot has become a row the server is owed.
+  ///
+  /// Installed the way [assembleWith] and [debounceWith] are, and for the
+  /// same reason: this queue outlives every module, so it cannot take a
+  /// collaborator in its constructor. `SyncModule` installs a status
+  /// refresh — the outbox depth is a fact the sync surface shows, and
+  /// nothing else tells it a row appeared, so the checkmark stayed wrong
+  /// from the moment the debounce fired until the next tick published an
+  /// outcome.
+  ///
+  /// A bare `void Function()`: the queue must go on knowing nothing about
+  /// sync, which record was written or what anyone does with the news.
+  void onQueuedWith(void Function() onQueued) => _onQueued = onQueued;
 
   /// Notes that [recordId] is owed to the account, and takes its snapshot
   /// once it has been quiet for the debounce window.
@@ -154,6 +170,7 @@ class SnapshotQueue {
 
     final payload = await _assembler(recordId, dirty.kind);
 
+    var queued = false;
     await _db.transaction(() async {
       // Not while the record is dirty again: assembling is asynchronous, so
       // an edit arriving during it has already written a fresh row, and
@@ -192,7 +209,13 @@ class SnapshotQueue {
               parentChangeId: Value(parentChangeId),
             ),
           );
+      queued = true;
     });
+    // After the commit, and only for a payload that became a row: told
+    // early, a listener would read an outbox that does not hold the change
+    // yet — and a rolled-back transaction would have announced one that
+    // never existed.
+    if (queued) _onQueued?.call();
   }
 
   /// The version an edit taken now started from.
