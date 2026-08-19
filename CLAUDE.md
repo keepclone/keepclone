@@ -212,6 +212,36 @@ shared, never a branch of the thing it describes:
   name the id in the body without a keyword, so a footer scan finds
   exactly one.
 
+## Friction
+
+Where the workflow, the tooling or the instructions got in the way.
+Record it; never judge it. You are deep in one task, you cannot see
+whether this recurs, and you have an interest in moving on — it is
+judged later, across several tasks, by
+`../cairn/skills/workflow-retro.md`.
+
+```bash
+../cairn/bin/cairn friction store    # where a report goes
+../cairn/bin/cairn friction list     # what is waiting to be judged
+```
+
+- **One file per activity that hit it**, `<skill>-<origin>.md` under the
+  store's `reports/`: the skill that was running, and the task id it was
+  about — a date where there was none. A second session on the same pair
+  appends to the file it finds. The store is outside every checkout, so
+  ask the command where it is.
+- **No report when there was no friction.** An agent required to file
+  something finds something, and a manufactured item hides the recurring
+  one.
+- **Say in chat which it was**, at the end of every session that ran a
+  skill: `friction: none`, or the path it wrote. That line is what
+  prompts the next pass.
+- **Observation, never a proposal.** What happened — the rule that was
+  ambiguous, the check that could not fail, the file that was not where
+  the instruction said — not what to do about it.
+  `../cairn/doc/friction/00-RULES.md` is the shape and the only place it
+  is written down.
+
 ## Commits
 
 Keep the commit message short. Do not commit, instead propose a commit message

@@ -20,6 +20,7 @@ each has a toolbox page of its own:
 | What governs this path, and who else is in it? | [cairn](../../cairn/doc/toolbox.md) |
 | What governs this file, and what does this decision rest on? | [cairn](../../cairn/doc/toolbox.md) |
 | Which slice is this, and what may it reach? | [cairn](../../cairn/doc/toolbox.md) |
+| What got in the way, and has nobody judged it yet? | [cairn](../../cairn/doc/toolbox.md) |
 
 Every one of those is run as `../cairn/bin/cairn <group> …` or
 `../cairn/roady/bin/roady <group> …` from this repository's root, and

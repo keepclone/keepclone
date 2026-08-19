@@ -24,3 +24,11 @@ architecture:
 roadmap:
   provider: roady
   store:    ../keepclone-roadmap
+
+# Where friction reports go: what got in the way while working here,
+# recorded by whoever hit it and judged later, across several tasks.
+# The store is outside every checkout on purpose — several worktrees
+# share one inbox — and it is not a git repository. Its rules are
+# ../cairn/doc/friction/00-RULES.md.
+friction:
+  store: ../keepclone-friction
