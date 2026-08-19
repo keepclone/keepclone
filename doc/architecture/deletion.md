@@ -27,9 +27,14 @@ read into it.
 **Purging** happens when a client observes the window has elapsed.
 `DELETE /sync/records/{recordId}` drops every row and writes a tombstone —
 `deleted = true`, no content — in one transaction. The tombstone goes once
-every active device's cursor is past it, which is why an inactive device is
-eventually signed out ([ADR-0003](../adr/0003-opaque-per-device-tokens.md)):
-otherwise a phone in a drawer pins every tombstone forever.
+every active device's cursor is past it, and an account with **no** device
+left is the same rule with an empty set: nobody is waiting, so it goes then
+too. That is why an inactive device is eventually signed out
+([ADR-0003](../adr/0003-opaque-per-device-tokens.md)) — otherwise a phone in
+a drawer pins every tombstone forever — and why signing the *last* one out
+does not strand them instead. A device coming back to such an account enrols,
+re-reads the log from the start and finds the deletion by absence, so the
+tombstone was never its evidence.
 
 Correctness never depends on the purge running. Deletion converges through
 the trashed snapshot; the purge is garbage collection. That is also what

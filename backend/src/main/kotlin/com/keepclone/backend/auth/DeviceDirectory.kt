@@ -16,9 +16,10 @@ data class EnrolledDevice(
 /**
  * What this slice will answer about the devices it holds, and the whole of it.
  *
- * Both questions are shaped so the caller cannot turn them into "give me
- * everything": one takes a set of ids and answers which of *those* exist, the
- * other takes a point in time and a limit. Neither enumerates
+ * Every question is shaped so the caller cannot turn it into "give me
+ * everything": one takes a set of ids and answers which of *those* exist, one
+ * takes a point in time and a limit, and one takes a single account and
+ * answers yes or no. None enumerates
  * (`doc/adr/0025-backend-slices-own-their-tables.md`).
  *
  * Nothing here knows why anyone is asking. `sync/` uses these to keep its own
@@ -56,4 +57,22 @@ class DeviceDirectory(private val devices: DeviceRepository) {
             enrolledAt,
             Limit.of(limit),
         ).map { EnrolledDevice(it.id, it.accountId, it.createdAt) }
+
+    /**
+     * Whether [accountId] still holds any enrolled device.
+     *
+     * A boolean about an account the caller already named, for the same
+     * reason the two above are shaped as they are: it says nothing about
+     * devices, how many there are or whose they might be, and it cannot be
+     * walked into a list.
+     *
+     * False is a real answer here, not a lookup that came back empty. The
+     * last device of an account is signed out after 90 days of silence, and
+     * an account can sit in that state until someone enrols again with the
+     * recovery kit -- which is why a caller may act on it rather than
+     * treating it as missing data.
+     */
+    @Transactional(readOnly = true)
+    fun hasDevices(accountId: UUID): Boolean =
+        devices.existsByAccountId(accountId)
 }

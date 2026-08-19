@@ -20,8 +20,9 @@ import java.util.UUID
 
 /**
  * A tombstone exists only to tell siblings a note is gone, so it may be
- * dropped once they have all heard. These cover the two halves of making that
- * terminate: waiting for every device, and eventually giving up on one.
+ * dropped once they have all heard. These cover what makes that terminate:
+ * waiting for every device, eventually giving up on one, and reading an
+ * account with no device left as one where every sibling has heard.
  *
  * Driven through [SyncMaintenance] rather than by calling
  * [SyncService.collectTombstones] directly, because the pass is the contract:
@@ -38,6 +39,7 @@ class TombstoneCollectionTest @Autowired constructor(
     private val maintenance: SyncMaintenance,
     private val signOut: InactiveDeviceSignOut,
     private val devices: DeviceRepository,
+    private val deviceCursors: DeviceCursorsRepository,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)
@@ -46,17 +48,24 @@ class TombstoneCollectionTest @Autowired constructor(
     private lateinit var deviceA: String
     private lateinit var deviceB: String
 
+    // Kept so a test can enrol a device the account did not start with. It
+    // outlives every device it issued, which is what makes an account
+    // recoverable after the last of them is signed out (`doc/recovery.md`).
+    private lateinit var apiKey: String
+
     // Device ids must be unique per test: the schema scopes them per account,
     // but these tests look rows up across the whole table.
     private lateinit var deviceAId: String
     private lateinit var deviceBId: String
+    private lateinit var deviceCId: String
 
     @BeforeEach
     fun setUp() {
         val run = System.nanoTime()
         deviceAId = "device-a-$run"
         deviceBId = "device-b-$run"
-        val apiKey = api.readJson(api.createAccount())["api_key"].asString()
+        deviceCId = "device-c-$run"
+        apiKey = api.readJson(api.createAccount())["api_key"].asString()
         deviceA = api.enrol(apiKey, deviceAId)
         deviceB = api.enrol(apiKey, deviceBId)
         accountId = deviceRow(deviceAId).accountId
@@ -80,6 +89,17 @@ class TombstoneCollectionTest @Autowired constructor(
         val stale = deviceRow(deviceId)
         stale.lastSeenAt = Instant.now().minus(365, ChronoUnit.DAYS)
         devices.save(stale)
+    }
+
+    /**
+     * Puts a device's enrolment far enough in the past that the seeding step
+     * no longer looks that far back, which is the state the documented
+     * seeding stall leaves the tail of an oversized page in.
+     */
+    private fun ageOutOfTheSeedWindow(deviceId: String) {
+        val old = deviceRow(deviceId)
+        old.createdAt = Instant.now().minus(365, ChronoUnit.DAYS)
+        devices.save(old)
     }
 
     /**
@@ -165,5 +185,55 @@ class TombstoneCollectionTest @Autowired constructor(
         val seen = api.readJson(api.pull(deviceB, cursor))
 
         assertThat(tombstonesIn(seen)).isEqualTo(1)
+    }
+
+    @Test
+    fun `an account with no device left has its tombstones collected`() {
+        purgedNote()
+        api.pull(deviceA)
+        goSilent(deviceAId)
+        goSilent(deviceBId)
+
+        signOut.run()
+        maintenance.run()
+
+        // Otherwise the sign-out inverts its own purpose: it exists to stop a
+        // phone in a drawer pinning tombstones forever, and signing the last
+        // one out would make them permanent because nothing is left to
+        // advance the minimum.
+        //
+        // Asserted through a device that enrols afterwards because that is
+        // the only way back into an account with no device
+        // (`doc/recovery.md`), and it needs no tombstone: it re-reads the log
+        // from the start and finds deletions by absence.
+        val deviceC = api.enrol(apiKey, deviceCId)
+        assertThat(tombstonesFromScratch(deviceC)).isEqualTo(0)
+    }
+
+    @Test
+    fun `a device the seeding step cannot reach still holds a tombstone`() {
+        purgedNote()
+
+        // This pass is what moves `devices_swept_through` off the epoch that
+        // V1 seeds it at. Without it the seed window still reaches back
+        // before every device ever enrolled, so the cursors dropped below
+        // would simply be seeded again and the test would pass for the wrong
+        // reason. It collects nothing: the seeded cursors sit at 0.
+        maintenance.run()
+        ageOutOfTheSeedWindow(deviceAId)
+        ageOutOfTheSeedWindow(deviceBId)
+        deviceCursors.forget(
+            listOf(deviceRow(deviceAId).id, deviceRow(deviceBId).id),
+        )
+
+        maintenance.run()
+
+        // The cursor set is empty and auth still holds both devices, so the
+        // two sources disagree and nothing is collected. This is the
+        // documented seeding stall reproduced -- a full page of devices
+        // sharing one enrolment instant leaves the tail unseeded on every
+        // later pass too -- and it is why an empty cursor set is confirmed
+        // with auth rather than read as "nobody left to wait for".
+        assertThat(tombstonesFromScratch(deviceA)).isEqualTo(1)
     }
 }

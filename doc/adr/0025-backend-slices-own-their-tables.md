@@ -6,6 +6,7 @@ area: backend
 status: accepted
 built: full
 decided: 2026-08-07
+revised: [2026-08-19]
 rationale:
   - id: r1
     kind: empirical
@@ -121,6 +122,7 @@ another, it calls a published port and the call points one way:
 | account -> auth | `AccountKeyService.mint(accountId)` |
 | sync -> auth | `DeviceDirectory.existing(deviceRowIds)` |
 | sync -> auth | `DeviceDirectory.enrolledSince(instant, limit)` |
+| sync -> auth | `DeviceDirectory.hasDevices(accountId)` |
 
 `auth/` names no other slice. Nothing points back into `sync/`.
 
@@ -206,3 +208,14 @@ amending it again rather than reverting a numbered step.
   they hold, `ChangeLogStore` -> `SnapshotsRepository` and `SyncCursorStore`
   -> `DeviceCursorsRepository`. Nothing about ownership, the ports or the
   wire changed. `V1__init.sql` was amended in place, per "To change" above.
+
+- **2026-08-19** — A third `sync -> auth` row, above: `hasDevices(accountId)`
+  (task `U003`). Tombstone collection had a state it could not read off its
+  own table — an account whose cursor set is empty because no device is left,
+  as against one whose cursors are merely wrong — and it now asks the slice
+  that owns devices instead of inferring it
+  ([ADR-0013](0013-deletion-via-tombstone-and-purge.md)). Same shape as its
+  two siblings: one account the caller already named, a boolean back, no way
+  to walk it into a list. Nothing about ownership or the direction of the
+  arrow changed, and the "a slice can publish too much" cost above is why the
+  row is written here rather than only in the code.

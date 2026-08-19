@@ -12,9 +12,12 @@ may_depend_on:
       - com.keepclone.backend.auth.DeviceDirectory
     why: >-
       Every endpoint takes its account from the authenticated principal, and
-      the cursor reconciler asks the one question it needs about auth's rows
-      — which devices still exist, and which have enrolled since a moment —
-      through a class that states it rather than by reading the table.
+      everything sync needs to know about auth's rows is asked through a
+      class that states the question rather than by reading the table: which
+      devices still exist, which have enrolled since a moment, and whether an
+      account has any device left at all. The first two keep the cursor
+      reconciler honest; the third tells an account that ran out of devices
+      apart from a cursor table that is merely wrong.
 
 approved_exceptions: []
 

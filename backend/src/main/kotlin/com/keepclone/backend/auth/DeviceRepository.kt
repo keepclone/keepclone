@@ -34,6 +34,15 @@ interface DeviceRepository : JpaRepository<Device, UUID> {
     @Query("select device.id from Device device where device.id in :ids")
     fun findIdsIn(@Param("ids") ids: Collection<UUID>): List<UUID>
 
+    /**
+     * Whether this account has any device at all.
+     *
+     * Answers with a boolean rather than the rows: the caller is asking
+     * whether there is anyone left to wait for, and it needs no index of
+     * its own -- `uq_auth_devices_account_device` leads with `account_id`.
+     */
+    fun existsByAccountId(accountId: UUID): Boolean
+
     /** Enrolments from [createdAt] onwards, oldest first, for a delta scan. */
     fun findAllByCreatedAtGreaterThanEqualOrderByCreatedAtAsc(
         createdAt: Instant,

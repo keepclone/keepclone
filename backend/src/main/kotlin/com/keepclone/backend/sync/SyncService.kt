@@ -1,6 +1,7 @@
 package com.keepclone.backend.sync
 
 import com.keepclone.backend.auth.AuthenticatedDevice
+import com.keepclone.backend.auth.DeviceDirectory
 import com.keepclone.backend.sync.dto.FetchRecordsRequest
 import com.keepclone.backend.sync.dto.PullRequest
 import com.keepclone.backend.sync.dto.PullResponse
@@ -34,6 +35,7 @@ import java.util.UUID
 class SyncService(
     private val snapshots: SnapshotsRepository,
     private val deviceCursors: DeviceCursorsRepository,
+    private val devices: DeviceDirectory,
     private val syncProperties: SyncProperties,
 ) {
 
@@ -252,18 +254,64 @@ class SyncService(
     /**
      * Removes tombstones every device on the account has already pulled.
      *
-     * An account with no cursors at all collects nothing. That is the
-     * fail-safe: a lookup that goes wrong makes this collect *less* rather
-     * than more, and a tombstone kept too long costs storage while one
-     * dropped too early costs a note that comes back from the dead.
+     * An account holding no cursor at all is two different states wearing one
+     * shape, and they are told apart by asking `auth/` rather than by reading
+     * the absence:
+     *
+     * - **auth has no device either.** Every device is gone, so there is
+     *   nobody left to deliver to and every tombstone has been delivered
+     *   everywhere it was ever going. They go.
+     * - **auth still has a device.** The two sources disagree, which means
+     *   this slice's derived state is wrong -- a sweep that overreached, or
+     *   the seeding stall in [DeviceCursorReconciler.seedMissingCursors]. Then
+     *   nothing is collected. That is the fail-safe, and it is attached to the
+     *   disagreement rather than to the absence: a lookup that goes wrong must
+     *   collect *less* rather than more, because a tombstone kept too long
+     *   costs storage while one dropped too early costs a note that comes back
+     *   from the dead.
      */
     @Transactional
     fun collectTombstones(accountId: UUID): Int {
         snapshots.lockAccount(accountId)
-        val lowest = deviceCursors.lowestCursor(accountId) ?: return 0
+        val lowest = deviceCursors.lowestCursor(accountId)
+            ?: return collectFromDevicelessAccount(accountId)
         return snapshots.purgeDeliveredTombstones(accountId, lowest)
     }
+
+    /**
+     * Collects on an account whose cursor set is empty, once `auth/` confirms
+     * there is no device behind it.
+     *
+     * Dropping a tombstone is safe here because no device can arrive at such
+     * an account except by enrolling, and enrolment already accounts for a
+     * tombstone that was collected while it was away: a database bound to
+     * nobody has nothing to reconcile, one bound to another account is wiped,
+     * and one bound to *this* account rejoins -- forgetting its cursor,
+     * re-reading the log from the start, and finding deletions by absence
+     * (`doc/adr/0003-opaque-per-device-tokens.md`,
+     * `doc/adr/0013-deletion-via-tombstone-and-purge.md`). The account's live
+     * snapshots are untouched, which is what `doc/recovery.md` promises
+     * someone coming back with the recovery kit.
+     */
+    private fun collectFromDevicelessAccount(accountId: UUID): Int {
+        if (devices.hasDevices(accountId)) return 0
+        return snapshots.purgeDeliveredTombstones(
+            accountId,
+            NO_DEVICE_LEFT_TO_WAIT_FOR,
+        )
+    }
 }
+
+/**
+ * The cursor an account with no devices is collected up to.
+ *
+ * Collection purges every tombstone at or below the *minimum* of the account's
+ * cursors, and the minimum over an empty set is +infinity -- every tombstone
+ * is below it, because there is no device whose position could be lower. This
+ * names that reading rather than reaching for a second delete statement that
+ * would say the same thing without saying why.
+ */
+private const val NO_DEVICE_LEFT_TO_WAIT_FOR = Long.MAX_VALUE
 
 /** Where a snapshot ended up, and whether this push is what put it there. */
 private data class StoredSnapshot(val seq: Long, val wasAllocated: Boolean)

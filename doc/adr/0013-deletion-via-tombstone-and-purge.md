@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-13]
+revised: [2026-08-13, 2026-08-19]
 rationale:
   - id: r1
     kind: logical
@@ -74,7 +74,8 @@ Deleting a note has two stages that are easy to confuse:
    `DELETE /sync/records/{recordId}` drops every row for that note and writes a
    tombstone — one row, `deleted = true`, no content — in one transaction.
    The tombstone itself is dropped once every active device's cursor is past
-   its `seq`.
+   its `seq`, and an account with no device left satisfies that over an empty
+   set: nobody is waiting, so its tombstones go too.
 
 The trash period is client-side metadata — the server never learns when a
 note is due to be purged — and it defaults to Keep's 7 days. It is a
@@ -295,3 +296,59 @@ cost of a permanent trail. That trade was rejected.
   trash before its timer runs out. The gap between purged and still-listed
   used to be bounded by the window; it is now bounded by when that sibling
   next pulls.
+
+- **2026-08-19** — An account with **no device at all** collects its
+  tombstones (task `U003`). The rejected alternative above — a tombstone that
+  is never collected — was still in force in exactly one place, and this
+  closes it.
+
+  The pass took the minimum of the account's cursors and gave up when there
+  were none. That answered two different states with one rule. One is sync's
+  own derived state being wrong; the other is an account whose last device
+  was signed out after 90 days of silence, where the cursors were dropped
+  behind it and nothing is left to advance a minimum. In the second, the
+  sign-out inverted its own purpose: it exists so a phone in a drawer cannot
+  pin tombstones forever, and signing that phone out made them permanent
+  instead.
+
+  **An empty cursor set now reads as delivered everywhere.** The minimum over
+  an empty set is +infinity — there is no device whose position could be
+  lower — so every tombstone is below it. That is not a weakening of the
+  promise this record makes; it is the promise, evaluated where the set of
+  devices is empty.
+
+  The numbered list above now says so in a clause. It did not need one to be
+  *true* — "once every active device's cursor is past its `seq`" holds
+  vacuously over an empty set, which is the whole argument — and that is why
+  the clause is worth adding: the sentence was correct, was read by whoever
+  wrote the collector, and the empty set was still answered the other way.
+  A rule stated only in its general form is one whose degenerate case gets
+  decided by whoever implements it.
+
+  **What makes it safe is the client contract, already recorded.** No device
+  can arrive at a deviceless account except by enrolling, and the 2026-08-12
+  entries here and on [ADR-0003](0003-opaque-per-device-tokens.md) settled
+  what enrolment does with a tombstone that went while it was away: a
+  database bound to nobody has nothing to reconcile, one bound to another
+  account is wiped, and one bound to *this* account rejoins — forgetting its
+  cursor, re-reading the log from the start, and finding deletions by absence
+  rather than by tombstone. The tombstone was never the evidence for that
+  device. Only tombstones go; the account's live snapshots stay, which is
+  what `doc/recovery.md` promises someone coming back with the recovery kit.
+
+  **It is confirmed with `auth/`, not inferred from the absence.** The
+  deviceless state is read off the slice that owns devices —
+  `DeviceDirectory.hasDevices(accountId)`, a third question on the port
+  ([ADR-0025](0025-backend-slices-own-their-tables.md)) — and not off sync's
+  own cursor table being empty. Where the two disagree, nothing is collected.
+  That keeps the fail-safe the early return was written for, now attached to
+  the disagreement rather than to the absence: a bug in the orphan sweep, or
+  the documented stall in the seeding step, must still collect *less* rather
+  than more. What is genuinely given up is the case where `auth_devices` is
+  itself wrong rather than merely unreachable — both questions read that one
+  table, and there is no cheaper second source.
+
+  It also makes a claim elsewhere true that was not. The 90-day inactivity
+  threshold is described in [ADR-0003](0003-opaque-per-device-tokens.md) as
+  the ceiling on how long a tombstone can survive; before this it was not one
+  for an account that ran out of devices.
