@@ -130,8 +130,11 @@ depends on which kind of client sent it, and only the API boundary knows
 that ([`auth.md`](auth.md)): it raises `SessionRejected`, which the
 classifier reports as `SyncSessionRejected` and does not act on — the
 session has already ended, and the scheduler stops because the session went
-null. The outcome exists so a user who pressed "Sync now" is told why
-nothing happened. It is named for the *session* because two other refusals
+null. The outcome exists so the status does not record a revocation as a
+failure: the tracker branches on it and marks neither offline nor failed,
+and what the user sees is the login screen the auth gate swapped in
+([`auth.md`](auth.md)). It is named for the *session* because two other
+refusals
 share this classifier and neither is this one: content the server will never
 accept is `SyncRejected`, with the rows it named already held, and a client
 below the API floor is `SyncUpdateRequired`, which blames no row. The

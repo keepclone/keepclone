@@ -142,11 +142,6 @@ class SyncModule implements Module {
     Provider<SyncModule>.value(value: this),
   ];
 
-  /// What each flush attempt did — the periodic ones and the requested ones
-  /// alike. Broadcast and without replay; [status] is built on it, and the
-  /// account screen reports the outcome of a sync the user asked for.
-  Stream<SyncOutcome> get outcomes => _scheduler.outcomes;
-
   /// Whether this build is below the server's API floor, so sync has stopped
   /// and the user has to update the app
   /// (`doc/adr/0029-api-version-negotiation.md` §4).

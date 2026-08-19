@@ -128,9 +128,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
 
   /// The account screen, and a fresh read of the status on the way back.
   ///
-  /// Both header buttons land here: the sync icon says what is outstanding,
-  /// and the one thing to do about all of it -- sync now, sign out, look at
-  /// the devices -- is on that screen.
+  /// It says nothing about sync -- that is the icon beside this button
+  /// (`doc/adr/0032-what-the-app-says-about-sync.md` §6). The status is
+  /// re-read anyway, because signing out and coming back is a session
+  /// change and the count on the badge has to follow it.
   Future<void> _openAccount(BuildContext context, NotesListCubit cubit) async {
     await Navigator.of(
       context,

@@ -270,8 +270,13 @@ ladder above decides only the colour.
 - **Downloading will rarely be seen.** Most pulls deliver nothing. The
   state earns its place at first enrolment and on a slow link, which is
   exactly where the checkmark was least trustworthy.
-- **The account screen is one tap further from the sync icon.** Its own
-  button is beside it and always was.
+- **The account screen is one tap further from the sync icon**, and it no
+  longer answers any of this itself. It kept a Sync tile and its own
+  `Sync now` while this screen was being built; both came off once the
+  screen was there, because the same facts on two pages, refreshed on two
+  schedules, is the defect §2 exists to prevent one layer up. The account
+  screen still reads the pending count in its sign-out dialog, which is not
+  a report of sync but the price of signing out.
 
 ## To change
 

@@ -19,13 +19,15 @@ list never redraws.
 **Most controls are found by the name they publish, but icon-only buttons
 have none to publish.** Flutter maps an `IconButton`'s tooltip to Android's
 `setTooltipText`, which `uiautomator dump` does not record at all, so pin,
-formatting, more, close and account come out of the tree as anonymous
-buttons. They are located by their place in a row instead -- and the row is
-anchored on a button that *is* named (the app bar's back or drawer button) or
-on the lowest button on screen, so none of this is a pixel coordinate and
-none of it breaks when the keyboard moves a bar. What it does depend on is
-the order of the actions in the bar, which is why each index below names the
-bar it counts along.
+formatting, more and close come out of the tree as anonymous buttons. The
+sync icon is the near miss: it publishes a semantics label, but the label is
+whatever sync is saying at that moment, so it cannot be looked up by a fixed
+name either. All of them are located by their place in a row instead -- and
+the row is anchored on a button that *is* named (the app bar's back or
+drawer button) or on the lowest button on screen, so none of this is a pixel
+coordinate and none of it breaks when the keyboard moves a bar. What it does
+depend on is the order of the actions in the bar, which is why each index
+below names the bar it counts along.
 
 **It needs a running backend**, because enrolment is against a real server:
 there is no mock transport in the app. Start it first, or this fails before
@@ -106,9 +108,10 @@ OPEN_DRAWER = "Open navigation menu"
 # (`note_editor_screen.dart`).
 PIN_ACTION = 0
 # App bar of the notes list, after the drawer button: columns, sort order,
-# sync status, account (`notes_list_screen.dart`). The sync icon opens the
-# sync screen now, so the account is the last one and the only one.
-ACCOUNT_ACTION = -1
+# sync status, account (`notes_list_screen.dart`). The sync icon is the only
+# way in to what sync is doing -- the account screen says nothing about it
+# (`doc/adr/0032-what-the-app-says-about-sync.md` §6).
+SYNC_ACTION = -2
 # Bottom bar of the editor: add, colour, markup, [undo, redo], more
 # (`editor_bottom_bar.dart`). Undo and redo come and go with the history,
 # which is why markup is counted from the left and more from the right.
@@ -1041,19 +1044,19 @@ def step_restart(device: Device) -> None:
 
 
 def step_sync(device: Device) -> None:
-    """Asks for a sync from the account screen and waits for it to settle.
+    """Asks for a sync from the sync screen and waits for it to settle.
 
     Pressing the button more than once is not impatience: an edit is
     debounced before it becomes a queue row (`SnapshotQueue`), so the first
     press can honestly have nothing to send yet.
     """
-    step("Syncing from the account screen")
+    step("Syncing from the sync screen")
     tap_bar_until(
         device,
         app_bar_actions,
-        ACCOUNT_ACTION,
+        SYNC_ACTION,
         lambda t: find_labelled(t, SYNC_NOW) is not None,
-        "account button",
+        "sync icon",
     )
 
     def settled(tree: ET.ElementTree) -> bool:
@@ -1074,12 +1077,12 @@ def step_sync(device: Device) -> None:
     )
     require(
         settled(tree),
-        "the account screen never said everything was synced -- something is "
+        "the sync screen never said everything was synced -- something is "
         "still queued, held or quarantined",
         device,
         "never_synced",
     )
-    ok(f"account screen says {EVERYTHING_SYNCED!r}")
+    ok(f"sync screen says {EVERYTHING_SYNCED!r}")
     tap_labelled(device, BACK)
     time.sleep(2)
 

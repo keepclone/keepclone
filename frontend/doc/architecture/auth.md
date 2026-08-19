@@ -71,10 +71,14 @@ out the session just created.
 
 Two things a revocation deliberately does **not** do: it does not touch
 local data or the keyring ([`keys.md`](keys.md)), and it does not explain
-itself on the gate. Saying so is the sync surface's: the account screen
-reports `SyncSessionRejected` to whoever pressed "Sync now", and the ambient
-status leaves the outcome alone, because a session that has ended is not a
-state a signed-out shell has anything to say about. What becomes of unsynced
-edits after re-login is settled: enrolment marks them, and the pass in
+itself on the gate. **Nothing says it in words**, and that is deliberate on
+both sides: the ambient status leaves `SyncSessionRejected` alone, because a
+session that has ended is not a state a signed-out shell has anything to say
+about, and what the user sees instead is the login screen the gate swapped
+in. The outcome earns its place by what it stops — a revocation recorded as
+a failed or unreachable sync — rather than by anything it puts on screen.
+
+What becomes of unsynced edits after re-login is settled: enrolment marks
+them, and the pass in
 [`rejoining-an-account.md`](rejoining-an-account.md) filters them against a
 fresh reading of the log.

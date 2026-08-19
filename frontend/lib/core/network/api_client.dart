@@ -64,8 +64,8 @@ final class SessionRejected extends ApiException {
 ///
 /// **Every call through it is bounded**, in the two phases a request has
 /// (`api_timeouts.dart`). One place, because every caller funnels through
-/// [_sendRaw]: the sync loop, the login screen and the account screen's
-/// Sync button hang on the same code otherwise, and each would have had to
+/// [_sendRaw]: the sync loop, the login screen and the sync screen's
+/// `Sync now` hang on the same code otherwise, and each would have had to
 /// remember a bound of its own.
 class ApiClient {
   /// A client for the endpoints that are reached before there is a session:

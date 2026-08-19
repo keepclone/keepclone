@@ -4,9 +4,8 @@ import '../domain/sync_status.dart';
 /// What the sync status says, in one sentence.
 ///
 /// The single source every surface reads — the app bar icon's tooltip and
-/// semantics label, the account screen's Sync tile, the sync screen's
-/// headline — so that the glanceable version and the explained version
-/// cannot drift apart.
+/// semantics label, and the sync screen's headline — so that the glanceable
+/// version and the explained version cannot drift apart.
 ///
 /// **Health first, activity second**
 /// (`doc/adr/0032-what-the-app-says-about-sync.md` §5). The activity floor

@@ -258,9 +258,14 @@ not arrived yet does arrive, and the retry is what applies the record then.
   `UpdateRequiredBanner` and `RecoveryKitBanner` in the notes list, and
   stays down while the first of those is up — a client below the API floor
   is systemic by definition, and two banners for one fact is one too many.
-- **The account screen** keeps its Sync tile, which says the same sentence
-  with the last-synced line under it and has the other `Sync now`, and a
-  tile into `SyncScreen` that is absent while nothing is held.
+- **The account screen says nothing about sync**, and that is the decision
+  rather than an omission. It carried a Sync tile and a way in to the held
+  records while `SyncScreen` was the only place either lived; once the icon
+  opened a screen that answers the same questions in full, the tile was the
+  same facts on a second page, refreshed on its own schedule — which is the
+  shape of the defect this page opens with. The one status it still reads is
+  the pending count in the sign-out dialog, and that is not a report: it is
+  what tells the user they are about to lose work.
 - **The note itself.** `NoteCard` takes an `attentionMessage` — a plain
   sentence, resolved by the list from `attentionMessagesFor`, so notes'
   presentation never imports sync's domain types — and marks the card with

@@ -30,12 +30,13 @@ may_depend_on:
   - slice: sync
     via:
       - frontend/lib/sync/domain/**
-      - frontend/lib/sync/presentation/**
       - frontend/lib/sync/sync_module.dart
     why: >-
       Device names are a record like any other (ADR-0023), so this slice
-      carries a `RecordHandler` and speaks sync's vocabulary; and the account
-      screen composes sync's status surfaces rather than rendering its own.
+      carries a `RecordHandler` and speaks sync's vocabulary; and the
+      sign-out dialog reads the pending count, because that is what tells
+      the user what signing out costs. It reaches none of sync's widgets:
+      what sync is doing is reported on sync's own screen (ADR-0032).
 
 approved_exceptions: []
 
