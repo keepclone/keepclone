@@ -43,9 +43,42 @@ interface DeviceRepository : JpaRepository<Device, UUID> {
      */
     fun existsByAccountId(accountId: UUID): Boolean
 
-    /** Enrolments from [createdAt] onwards, oldest first, for a delta scan. */
-    fun findAllByCreatedAtGreaterThanEqualOrderByCreatedAtAsc(
+    /**
+     * Enrolments from [createdAt] onwards, oldest first, for a delta scan.
+     *
+     * Ordered by `(created_at, id)` rather than by time alone so the caller
+     * has a key it can always resume from: `created_at` is not unique, and a
+     * page whose rows all share one instant leaves a time-only cursor with
+     * nowhere to go.
+     */
+    fun findAllByCreatedAtGreaterThanEqualOrderByCreatedAtAscIdAsc(
         createdAt: Instant,
+        limit: Limit,
+    ): List<Device>
+
+    /**
+     * The same scan, resumed strictly after one row of it.
+     *
+     * The pair is the key. Comparing `created_at` alone cannot express
+     * "after this row" when several rows share the instant — the caller
+     * would either re-read them forever or step over the ones it has not
+     * seen — so the tie is broken on `id`, which is unique.
+     *
+     * Declared rather than derived because Spring Data has no method-name
+     * form for a row comparison; the `or` and its bracketing are the whole
+     * point and must not be flattened.
+     */
+    @Query(
+        """
+        select device from Device device
+        where device.createdAt > :createdAt
+           or (device.createdAt = :createdAt and device.id > :afterDeviceRowId)
+        order by device.createdAt asc, device.id asc
+        """,
+    )
+    fun findAllEnrolledAfter(
+        @Param("createdAt") createdAt: Instant,
+        @Param("afterDeviceRowId") afterDeviceRowId: UUID,
         limit: Limit,
     ): List<Device>
 }

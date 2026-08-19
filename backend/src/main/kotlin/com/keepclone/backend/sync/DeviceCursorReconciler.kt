@@ -1,9 +1,9 @@
 package com.keepclone.backend.sync
 
 import com.keepclone.backend.auth.DeviceDirectory
-import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Instant
+import java.util.UUID
 
 /**
  * Keeps `sync`'s cursor table in step with the devices `auth` actually holds.
@@ -18,6 +18,8 @@ import java.time.Instant
  *
  * Every pass is bounded and resumable: it works in pages, each page is one
  * statement, and stopping halfway costs nothing but the work not yet done.
+ * Both passes page on a key that is unique, so neither can reach a point it
+ * cannot resume from.
  */
 @Service
 class DeviceCursorReconciler(
@@ -25,8 +27,6 @@ class DeviceCursorReconciler(
     private val devices: DeviceDirectory,
     private val properties: SyncProperties,
 ) {
-
-    private val logger = LoggerFactory.getLogger(DeviceCursorReconciler::class.java)
 
     /**
      * Gives a cursor to devices that enrolled and then went quiet.
@@ -37,6 +37,10 @@ class DeviceCursorReconciler(
      * a tombstone for one of those records could be collected before it ever
      * asks -- leaving it with a local copy of a note deleted elsewhere.
      *
+     * Pages on `(created_at, device_row_id)`. The pair is load-bearing: the
+     * watermark is a time, but times are not unique, and a page whose rows
+     * all bear one instant has no later time to resume from.
+     *
      * @return how many cursors were created.
      */
     fun seedMissingCursors(): Int {
@@ -44,10 +48,11 @@ class DeviceCursorReconciler(
         val batchSize = properties.maintenanceBatchSize
         var since = deviceCursors.devicesSweptThrough()
             .minus(properties.seedWindowOverlap)
+        var after: UUID? = null
         var seeded = 0
 
         while (true) {
-            val page = devices.enrolledSince(since, batchSize)
+            val page = devices.enrolledSince(since, after, batchSize)
             page.forEach { seeded += deviceCursors.seed(it.deviceRowId, it.accountId) }
 
             if (page.size < batchSize) {
@@ -58,19 +63,12 @@ class DeviceCursorReconciler(
                 return seeded
             }
 
-            val oldestUnseen = page.last().enrolledAt
-            if (oldestUnseen == since) {
-                // A full page all bearing one instant: there is no later
-                // point to resume from, so leave the watermark alone and let
-                // the next pass retry rather than skip the tail.
-                logger.warn(
-                    "seeding stalled at {} -- more than {} devices share one enrolment instant",
-                    since,
-                    batchSize,
-                )
-                return seeded
-            }
-            since = oldestUnseen
+            // Both halves of the key, because `created_at` is not unique.
+            // Carrying the row id is what lets a page whose rows all share
+            // one instant be walked through rather than stopped at: there is
+            // always a next row, so the loop always advances.
+            since = page.last().enrolledAt
+            after = page.last().deviceRowId
         }
     }
 

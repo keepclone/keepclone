@@ -262,13 +262,13 @@ class SyncService(
      *   nobody left to deliver to and every tombstone has been delivered
      *   everywhere it was ever going. They go.
      * - **auth still has a device.** The two sources disagree, which means
-     *   this slice's derived state is wrong -- a sweep that overreached, or
-     *   the seeding stall in [DeviceCursorReconciler.seedMissingCursors]. Then
-     *   nothing is collected. That is the fail-safe, and it is attached to the
-     *   disagreement rather than to the absence: a lookup that goes wrong must
-     *   collect *less* rather than more, because a tombstone kept too long
-     *   costs storage while one dropped too early costs a note that comes back
-     *   from the dead.
+     *   this slice's derived state has not caught up -- a device that
+     *   enrolled between this pass's seed step and its collect step, or a
+     *   sweep that overreached. Then nothing is collected. That is the
+     *   fail-safe, and it is attached to the disagreement rather than to the
+     *   absence: a lookup that goes wrong must collect *less* rather than
+     *   more, because a tombstone kept too long costs storage while one
+     *   dropped too early costs a note that comes back from the dead.
      */
     @Transactional
     fun collectTombstones(accountId: UUID): Int {

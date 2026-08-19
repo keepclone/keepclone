@@ -93,8 +93,12 @@ class TombstoneCollectionTest @Autowired constructor(
 
     /**
      * Puts a device's enrolment far enough in the past that the seeding step
-     * no longer looks that far back, which is the state the documented
-     * seeding stall leaves the tail of an oversized page in.
+     * no longer looks that far back.
+     *
+     * The seed window reaches back a fixed overlap before the watermark, so
+     * a device older than that is one the pass will not re-seed however many
+     * times it runs. That is how a device auth still holds ends up with no
+     * cursor, which is the state these tests need.
      */
     private fun ageOutOfTheSeedWindow(deviceId: String) {
         val old = deviceRow(deviceId)
@@ -229,11 +233,10 @@ class TombstoneCollectionTest @Autowired constructor(
         maintenance.run()
 
         // The cursor set is empty and auth still holds both devices, so the
-        // two sources disagree and nothing is collected. This is the
-        // documented seeding stall reproduced -- a full page of devices
-        // sharing one enrolment instant leaves the tail unseeded on every
-        // later pass too -- and it is why an empty cursor set is confirmed
-        // with auth rather than read as "nobody left to wait for".
+        // two sources disagree and nothing is collected. That is why an
+        // empty cursor set is confirmed with auth rather than read as
+        // "nobody left to wait for": a missing cursor means the derived
+        // state has not caught up, not that nobody is waiting.
         assertThat(tombstonesFromScratch(deviceA)).isEqualTo(1)
     }
 }

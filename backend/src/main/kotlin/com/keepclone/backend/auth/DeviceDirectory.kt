@@ -41,22 +41,46 @@ class DeviceDirectory(private val devices: DeviceRepository) {
     }
 
     /**
-     * Devices enrolled at or after [enrolledAt], oldest first, at most [limit].
+     * Devices enrolled at or after [enrolledAt], oldest first, at most
+     * [limit] — resumed strictly after [afterDeviceRowId] when one is given.
      *
      * `created_at` and not a modification time: re-enrolling from a known
      * device rotates its token on the existing row without touching
      * `created_at`, and such a device is not new to anyone asking this.
      *
-     * Inclusive at the lower bound so a caller resuming from the last row it
-     * saw cannot step over rows sharing that instant. It gets that row again,
-     * which every caller here is expected to tolerate.
+     * **The order is `(created_at, id)` and the resume key is the pair.**
+     * `created_at` is not unique, so a caller paging by time alone has
+     * nowhere to resume from once a whole page shares one instant: asking
+     * from that instant again returns the same page, and asking from after
+     * it steps over the rows it has not seen. The id breaks the tie, and a
+     * caller that carries both back can always advance.
+     *
+     * [afterDeviceRowId] is null for the first page of a pass, which is the
+     * inclusive lower bound the caller's overlap window needs — `created_at`
+     * is stamped when the entity is constructed rather than when it commits,
+     * so a row can appear bearing a timestamp an earlier pass swept past and
+     * an exclusive bound would lose it. Only the *tie* is exclusive.
      */
     @Transactional(readOnly = true)
-    fun enrolledSince(enrolledAt: Instant, limit: Int): List<EnrolledDevice> =
-        devices.findAllByCreatedAtGreaterThanEqualOrderByCreatedAtAsc(
-            enrolledAt,
-            Limit.of(limit),
-        ).map { EnrolledDevice(it.id, it.accountId, it.createdAt) }
+    fun enrolledSince(
+        enrolledAt: Instant,
+        afterDeviceRowId: UUID?,
+        limit: Int,
+    ): List<EnrolledDevice> {
+        val page = if (afterDeviceRowId == null) {
+            devices.findAllByCreatedAtGreaterThanEqualOrderByCreatedAtAscIdAsc(
+                enrolledAt,
+                Limit.of(limit),
+            )
+        } else {
+            devices.findAllEnrolledAfter(
+                enrolledAt,
+                afterDeviceRowId,
+                Limit.of(limit),
+            )
+        }
+        return page.map { EnrolledDevice(it.id, it.accountId, it.createdAt) }
+    }
 
     /**
      * Whether [accountId] still holds any enrolled device.

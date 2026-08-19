@@ -6,7 +6,7 @@ area: backend
 status: accepted
 built: full
 decided: 2026-08-07
-revised: [2026-08-19]
+revised: [2026-08-19, 2026-08-20]
 rationale:
   - id: r1
     kind: empirical
@@ -121,7 +121,7 @@ another, it calls a published port and the call points one way:
 | server -> account | `RegistrationPolicy.isOpen()` |
 | account -> auth | `AccountKeyService.mint(accountId)` |
 | sync -> auth | `DeviceDirectory.existing(deviceRowIds)` |
-| sync -> auth | `DeviceDirectory.enrolledSince(instant, limit)` |
+| sync -> auth | `DeviceDirectory.enrolledSince(instant, after, limit)` |
 | sync -> auth | `DeviceDirectory.hasDevices(accountId)` |
 
 `auth/` names no other slice. Nothing points back into `sync/`.
@@ -164,9 +164,11 @@ Three mechanisms were considered and rejected:
 So sync's maintenance pass asks, in both directions, and both questions are
 bounded and resumable. It pages over its own cursor table asking
 `existing(batch)` and drops what auth no longer has; and it asks
-`enrolledSince(watermark, limit)` for devices that enrolled and then went
-quiet, seeding their cursors. Ordinary devices never need the second one —
-the first pull seeds its own row, including when the page comes back empty.
+`enrolledSince(watermark, after, limit)` for devices that enrolled and then
+went quiet, seeding their cursors. Both page on a key that is unique, which
+is what "resumable" costs: see the 2026-08-20 revision. Ordinary devices
+never need the second one — the first pull seeds its own row, including when
+the page comes back empty.
 
 Account deletion, when it is built, is the opposite case: a real invariant
 across every slice, with an operation the user is waiting on. That is where
@@ -219,3 +221,28 @@ amending it again rather than reverting a numbered step.
   to walk it into a list. Nothing about ownership or the direction of the
   arrow changed, and the "a slice can publish too much" cost above is why the
   row is written here rather than only in the code.
+
+- **2026-08-20** — `enrolledSince` takes a resume id (task `B019`). The row
+  above changed shape; the table did not grow.
+
+  "Bounded and resumable" was a property this decision claimed and one of
+  its two ports did not have. Seeding paged by `created_at` and resumed from
+  the last row it saw, and `created_at` is not unique: a full page whose rows
+  all shared one instant left the pass with no legal move — resuming from
+  that instant re-reads the same page, resuming after it steps over rows
+  never seen — so it stopped, and every later pass stopped in the same place.
+  The tail was never seeded.
+
+  The fix is the keyset the sweep already used on its own side:
+  `(created_at, device_row_id)`, unique, so there is always a next row. The
+  port grows a nullable `afterDeviceRowId` rather than gaining a sibling
+  method, because a second row here would be a second way to ask one
+  question — and the "keep it short" cost above is about the number of rows,
+  not their arity. Null means the first page of a pass, which keeps the
+  inclusive lower bound the overlap window needs; only the *tie* is
+  exclusive.
+
+  Worth saying plainly, because it is the general lesson and not a detail of
+  this port: **a resumable pass has to page on a unique key.** A key that is
+  merely usually-distinct gives a loop that usually advances, and the case
+  where it does not is invisible until it happens.
