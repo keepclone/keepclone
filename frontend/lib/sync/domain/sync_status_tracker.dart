@@ -5,7 +5,10 @@ import 'package:logging/logging.dart';
 
 import '../data/quarantine_repository.dart';
 import '../data/sync_repository.dart';
+import 'outbox_hold.dart';
+import 'quarantined_record.dart';
 import 'record_gateway.dart';
+import 'sync_activity_latch.dart';
 import 'sync_outcome.dart';
 import 'sync_status.dart';
 
@@ -20,14 +23,17 @@ import 'sync_status.dart';
 /// Everything is injected and it builds nothing, which is what lets a test
 /// drive it with a controller, a fake clock and an in-memory database.
 ///
-/// **No timer of its own.** The scheduler ticks while a session is active and
+/// **No clock of its own.** The scheduler ticks while a session is active and
 /// publishes an outcome every time, so staleness is re-evaluated at least
 /// that often; while suspended there is no session and the login screen is
-/// what is on screen. A timer here would also have to be unwound in the
-/// widget-test harness, whose teardown ordering is already load-bearing. The
-/// cost is that staleness rides somebody else's loop: if a change ever stops
-/// that loop while a session is live, this freezes at whatever it last
-/// computed.
+/// what is on screen. The cost is that staleness rides somebody else's loop:
+/// if a change ever stops that loop while a session is live, this freezes at
+/// whatever it last computed.
+///
+/// The one timer here is the activity floor
+/// (`doc/adr/0032-what-the-app-says-about-sync.md` §5), which runs only while
+/// a flush is reporting phases and is cancelled in [dispose] — a pending one
+/// is what a widget test's binding reports as a leak.
 class SyncStatusTracker {
   SyncStatusTracker({
     required Stream<SyncOutcome> outcomes,
@@ -37,6 +43,8 @@ class SyncStatusTracker {
     required RecordGateway recordGateway,
     DateTime Function() now = DateTime.now,
     Duration staleAfter = const Duration(hours: 24),
+    Duration stuckAfter = const Duration(days: 7),
+    SyncActivityLatch Function(void Function() onChanged)? activityLatch,
     Logger? logger,
   }) : _updateRequired = updateRequired,
        _syncRepository = syncRepository,
@@ -44,8 +52,10 @@ class SyncStatusTracker {
        _recordGateway = recordGateway,
        _now = now,
        _staleAfter = staleAfter,
+       _stuckAfter = stuckAfter,
        _logger = logger ?? Logger('SyncStatusTracker') {
     _watchingSince = now();
+    _activity = (activityLatch ?? _defaultLatch)(_republish);
     _outcomes = outcomes.listen(_onOutcome);
     _updateRequired.addListener(_onUpdateRequired);
     // Started here rather than on the first frame: this is built with the
@@ -60,7 +70,13 @@ class SyncStatusTracker {
   final RecordGateway _recordGateway;
   final DateTime Function() _now;
   final Duration _staleAfter;
+  final Duration _stuckAfter;
   final Logger _logger;
+
+  /// What sync is doing, held visible for a beat
+  /// (`doc/adr/0032-what-the-app-says-about-sync.md` §5). It is here rather
+  /// than in a widget so every surface reads one answer.
+  late final SyncActivityLatch _activity;
 
   late final StreamSubscription<SyncOutcome> _outcomes;
 
@@ -70,6 +86,12 @@ class SyncStatusTracker {
   late final DateTime _watchingSince;
 
   final ValueNotifier<SyncStatus> _status = ValueNotifier(SyncStatus.unknown);
+
+  /// The last reading of the database, kept so that an activity change can
+  /// republish without going back to disk. A flush reports up to three
+  /// phases and the floor expires on a timer; re-reading the outbox for each
+  /// would be four queries to change one enum. Null until the first read.
+  _Facts? _facts;
 
   /// The last attempt could not reach the server.
   bool _offline = false;
@@ -89,6 +111,13 @@ class SyncStatusTracker {
   /// [SyncStatus.unknown] and is replaced by the first read.
   ValueListenable<SyncStatus> get status => _status;
 
+  /// What sync is doing now, for the engine to call as it goes.
+  ///
+  /// Wired in `SyncModule` at assembly rather than pulled from an engine
+  /// this would have to re-find: the engine belongs to one session and this
+  /// outlives every one of them.
+  void reportActivity(SyncActivity activity) => _activity.report(activity);
+
   /// Re-reads the facts and republishes.
   ///
   /// For a caller that changed something sync has not been told about yet —
@@ -106,6 +135,9 @@ class SyncStatusTracker {
 
   Future<void> _tearDown() async {
     _disposed = true;
+    // Before anything is awaited: a floor still pending is a timer the
+    // widget-test binding reports as a leak the moment the body returns.
+    _activity.dispose();
     // Not awaited, for the reason `SyncScheduler._tearDown` documents:
     // `cancel()` unlinks synchronously but returns a root-zone future that
     // never resumes under a fake clock.
@@ -176,18 +208,58 @@ class SyncStatusTracker {
     // two queries for one number is how the count this task removes came to
     // disagree with the other one.
     if (_disposed) return;
-    _status.value = SyncStatus.from(
-      now: _now(),
-      watchingSince: _watchingSince,
-      staleAfter: _staleAfter,
+    _facts = _Facts(
       lastSuccessfulSync: lastSuccessfulSync,
       pendingChanges: pendingChanges,
       held: held,
       quarantined: quarantined,
+    );
+    _republish();
+  }
+
+  /// Derives and publishes from the last reading, at the current instant.
+  ///
+  /// Called by [_read] and by the activity latch. Staleness is re-derived
+  /// each time, which is what lets an escalation land on a tick that read
+  /// nothing new.
+  void _republish() {
+    final facts = _facts;
+    // Nothing has been read yet, so there is nothing to say beyond the seed
+    // the notifier already holds.
+    if (facts == null || _disposed) return;
+    _status.value = SyncStatus.from(
+      now: _now(),
+      watchingSince: _watchingSince,
+      staleAfter: _staleAfter,
+      stuckAfter: _stuckAfter,
+      activity: _activity.activity,
+      lastSuccessfulSync: facts.lastSuccessfulSync,
+      pendingChanges: facts.pendingChanges,
+      held: facts.held,
+      quarantined: facts.quarantined,
       updateRequired: _updateRequired.value,
       lastAttemptFailed: _failed,
       lastAttemptUnreachable: _offline,
       severityOf: _recordGateway.severityOf,
     );
   }
+
+  static SyncActivityLatch _defaultLatch(void Function() onChanged) =>
+      SyncActivityLatch(onChanged: onChanged);
+}
+
+/// One reading of the database, so that an activity change can be published
+/// without taking another.
+class _Facts {
+  const _Facts({
+    required this.lastSuccessfulSync,
+    required this.pendingChanges,
+    required this.held,
+    required this.quarantined,
+  });
+
+  final DateTime? lastSuccessfulSync;
+  final int pendingChanges;
+  final List<OutboxHoldDetail> held;
+  final List<QuarantineDetail> quarantined;
 }

@@ -38,10 +38,14 @@ class _FakeEngine implements SyncEngine {
 /// logger because `package:logging` publishes to the root only, while
 /// `hierarchicalLoggingEnabled` is false.
 class _Harness {
-  _Harness({Duration interval = const Duration(seconds: 5)}) {
+  /// [async] is passed only by a test that asks the scheduler what time it
+  /// is. `fake_async` moves timers, not `DateTime.now`, so the clock has to
+  /// be read from its elapsed duration or the two disagree.
+  _Harness({Duration interval = const Duration(seconds: 5), FakeAsync? async}) {
     scheduler = SyncScheduler(
       activation: activations.stream,
       interval: interval,
+      now: async == null ? DateTime.now : () => epoch.add(async.elapsed),
       logger: Logger(_loggerName),
     );
     _outcomes = scheduler.outcomes.listen(outcomes.add);
@@ -85,7 +89,56 @@ class _Harness {
   }
 }
 
+/// Where a faked clock starts, so an instant the scheduler names can be
+/// compared against one the test wrote down.
+final epoch = DateTime.utc(2026, 8, 19, 12);
+
 void main() {
+  test('there is no next attempt while there is no loop', () {
+    fakeAsync((async) {
+      final harness = _Harness(async: async);
+
+      check(harness.scheduler.nextAttemptAt).isNull();
+
+      harness.disposeWith(async);
+    });
+  });
+
+  test('the next attempt is one interval past the last firing', () {
+    fakeAsync((async) {
+      final harness = _Harness(async: async);
+      harness.activate(_FakeEngine());
+      async.flushMicrotasks();
+
+      // The loop has just started, so the first firing is an interval out.
+      check(harness.scheduler.nextAttemptAt) //
+          .equals(epoch.add(const Duration(seconds: 5)));
+
+      async.elapse(const Duration(seconds: 5));
+      async.flushMicrotasks();
+
+      check(harness.scheduler.nextAttemptAt) //
+          .equals(epoch.add(const Duration(seconds: 10)));
+
+      harness.disposeWith(async);
+    });
+  });
+
+  test('a suspended scheduler names no next attempt', () {
+    fakeAsync((async) {
+      final harness = _Harness(async: async);
+      harness.activate(_FakeEngine());
+      async.flushMicrotasks();
+
+      harness.suspend();
+      async.flushMicrotasks();
+
+      check(harness.scheduler.nextAttemptAt).isNull();
+
+      harness.disposeWith(async);
+    });
+  });
+
   test('a throwing sync step is logged and published, not swallowed', () {
     fakeAsync((async) {
       final harness = _Harness();

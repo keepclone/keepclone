@@ -10,6 +10,7 @@ import 'package:keepclone/sync/presentation/sync_status_text.dart';
 
 final now = DateTime.utc(2026, 8, 13, 12);
 const staleAfter = Duration(hours: 24);
+const stuckAfter = Duration(days: 7);
 
 /// The severity the four shipped handlers declare, without building them:
 /// that they declare these is `record_gateway_test.dart`'s to assert, and
@@ -34,6 +35,7 @@ QuarantineDetail quarantined(String errorType, {RecordKind? kind}) =>
     );
 
 SyncStatus statusOf({
+  SyncActivity activity = SyncActivity.idle,
   DateTime? lastSuccessfulSync,
   DateTime? watchingSince,
   int pendingChanges = 0,
@@ -46,6 +48,8 @@ SyncStatus statusOf({
   now: now,
   watchingSince: watchingSince ?? now,
   staleAfter: staleAfter,
+  stuckAfter: stuckAfter,
+  activity: activity,
   lastSuccessfulSync: lastSuccessfulSync,
   pendingChanges: pendingChanges,
   held: held,
@@ -56,92 +60,221 @@ SyncStatus statusOf({
   severityOf: severityOfKind,
 );
 
+/// A device that reached the server [ago] ago and cannot now.
+SyncStatus offlineFor(Duration ago) => statusOf(
+  lastSuccessfulSync: now.subtract(ago),
+  lastAttemptUnreachable: true,
+);
+
 void main() {
-  group('the state', () {
-    test('nothing outstanding reads as synced', () {
+  group('the health axis', () {
+    test('nothing in the way is healthy', () {
       final status = statusOf(lastSuccessfulSync: now);
 
-      check(status.state).equals(SyncState.synced);
+      check(status.health).equals(SyncHealth.healthy);
       check(status.remedy).equals(SyncRemedy.none);
     });
 
-    test('a queued change reads as waiting', () {
+    test('queued work alone is still healthy', () {
+      // Three changes on a working connection are not a health problem;
+      // what says they are waiting is the activity and the count.
       final status = statusOf(lastSuccessfulSync: now, pendingChanges: 3);
 
-      check(status.state).equals(SyncState.waiting);
+      check(status.health).equals(SyncHealth.healthy);
       check(status.pendingChanges).equals(3);
     });
 
-    test('being offline reads as waiting while the last success is recent', () {
-      final status = statusOf(
-        lastSuccessfulSync: now.subtract(const Duration(hours: 23)),
-        lastAttemptUnreachable: true,
-      );
-
-      check(status.state).equals(SyncState.waiting);
+    test('a server that cannot be reached is blocked', () {
+      check(offlineFor(const Duration(minutes: 5)).health) //
+          .equals(SyncHealth.blocked);
     });
 
-    test('being offline reads as attention once a day has passed', () {
-      final status = statusOf(
-        lastSuccessfulSync: now.subtract(const Duration(hours: 25)),
-        lastAttemptUnreachable: true,
-      );
+    test('an attempt that failed for another reason is blocked', () {
+      final status = statusOf(lastSuccessfulSync: now, lastAttemptFailed: true);
 
-      check(status.state).equals(SyncState.attention);
+      check(status.health).equals(SyncHealth.blocked);
     });
 
-    test('a day without a sync reads as attention with nothing queued', () {
+    test('a device that has not synced in a day is blocked', () {
       final status = statusOf(
-        lastSuccessfulSync: now.subtract(const Duration(days: 7)),
+        lastSuccessfulSync: now.subtract(const Duration(days: 2)),
       );
 
-      check(status.state).equals(SyncState.attention);
-      check(status.pendingChanges).equals(0);
+      check(status.health).equals(SyncHealth.blocked);
       check(status.isStale).isTrue();
     });
 
-    test('a device that has never synced is stale a day after it started', () {
-      final recent = statusOf(
-        watchingSince: now.subtract(const Duration(hours: 23)),
-      );
-      final old = statusOf(
-        watchingSince: now.subtract(const Duration(hours: 25)),
-      );
+    test(
+      'a device that has never synced is blocked a day after it started',
+      () {
+        final recent = statusOf(
+          watchingSince: now.subtract(const Duration(hours: 23)),
+        );
+        final old = statusOf(
+          watchingSince: now.subtract(const Duration(hours: 25)),
+        );
 
-      check(recent.state).equals(SyncState.synced);
-      check(old.state).equals(SyncState.attention);
-    });
+        check(recent.health).equals(SyncHealth.healthy);
+        check(old.health).equals(SyncHealth.blocked);
+      },
+    );
 
-    test('a failure that is not connectivity reads as attention', () {
-      final status = statusOf(lastSuccessfulSync: now, lastAttemptFailed: true);
-
-      check(status.state).equals(SyncState.attention);
-    });
-
-    test('held rows read as attention', () {
+    test('a held row is broken, not blocked', () {
       final status = statusOf(
         lastSuccessfulSync: now,
         held: [heldRow(OutboxHold.conflict)],
       );
 
-      check(status.state).equals(SyncState.attention);
+      check(status.health).equals(SyncHealth.broken);
       check(status.heldRows).equals(1);
     });
 
-    test('quarantined versions read as attention', () {
+    test('a quarantined version is broken', () {
       final status = statusOf(
         lastSuccessfulSync: now,
         quarantined: [quarantined(undecryptableEnvelope)],
       );
 
-      check(status.state).equals(SyncState.attention);
+      check(status.health).equals(SyncHealth.broken);
       check(status.quarantinedVersions).equals(1);
     });
 
-    test('being below the API floor reads as attention', () {
+    test('being below the API floor is broken', () {
       final status = statusOf(lastSuccessfulSync: now, updateRequired: true);
 
-      check(status.state).equals(SyncState.attention);
+      check(status.health).equals(SyncHealth.broken);
+    });
+
+    test('a set-aside record outranks being offline', () {
+      // Both are true; the one a retry cannot clear is what to say.
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        lastAttemptUnreachable: true,
+        quarantined: [quarantined(malformedPayload, kind: RecordKind.note)],
+      );
+
+      check(status.health).equals(SyncHealth.broken);
+    });
+  });
+
+  group('the loudness ladder', () {
+    test('a healthy device is calm', () {
+      check(statusOf(lastSuccessfulSync: now).loudness) //
+          .equals(SyncLoudness.calm);
+      check(
+        statusOf(lastSuccessfulSync: now, pendingChanges: 4).loudness,
+      ).equals(SyncLoudness.calm);
+    });
+
+    test('being offline is calm while it is recent', () {
+      check(offlineFor(const Duration(hours: 23)).loudness) //
+          .equals(SyncLoudness.calm);
+    });
+
+    test('and warns once the first window has passed', () {
+      check(offlineFor(const Duration(hours: 25)).loudness) //
+          .equals(SyncLoudness.warn);
+    });
+
+    test('the first window is a day, at its boundary', () {
+      check(offlineFor(const Duration(hours: 24)).loudness) //
+          .equals(SyncLoudness.calm);
+      check(
+        offlineFor(const Duration(hours: 24, seconds: 1)).loudness,
+      ).equals(SyncLoudness.warn);
+    });
+
+    test('and it alarms once the second window has passed', () {
+      // A week unreachable is not a connection that comes back on its own,
+      // so it reads as loudly as a state a retry cannot fix.
+      check(offlineFor(const Duration(days: 8)).loudness) //
+          .equals(SyncLoudness.alarm);
+    });
+
+    test('the second window is seven days, at its boundary', () {
+      check(offlineFor(const Duration(days: 7)).loudness) //
+          .equals(SyncLoudness.warn);
+      check(
+        offlineFor(const Duration(days: 7, seconds: 1)).loudness,
+      ).equals(SyncLoudness.alarm);
+    });
+
+    test('a failed attempt escalates on the same clock as being offline', () {
+      final recent = statusOf(lastSuccessfulSync: now, lastAttemptFailed: true);
+      final old = statusOf(
+        lastSuccessfulSync: now.subtract(const Duration(days: 2)),
+        lastAttemptFailed: true,
+      );
+
+      check(recent.loudness).equals(SyncLoudness.calm);
+      check(old.loudness).equals(SyncLoudness.warn);
+    });
+
+    test('a broken record of one note warns', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        held: [heldRow(OutboxHold.conflict)],
+      );
+
+      check(status.loudness).equals(SyncLoudness.warn);
+    });
+
+    test('a broken record of the account\'s own state alarms', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        held: [heldRow(OutboxHold.conflict, kind: RecordKind.settings)],
+      );
+
+      check(status.loudness).equals(SyncLoudness.alarm);
+    });
+
+    test('a version nobody could name a kind for alarms', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        quarantined: [quarantined(malformedEnvelope)],
+      );
+
+      check(status.loudness).equals(SyncLoudness.alarm);
+    });
+
+    test('a broken state is loud straight away, window or not', () {
+      // The escalation windows belong to the blocked half. A record set
+      // aside a second ago is already as bad as it is going to get.
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        held: [heldRow(OutboxHold.rejectedPermanently)],
+      );
+
+      check(status.isStale).isFalse();
+      check(status.loudness).equals(SyncLoudness.warn);
+    });
+  });
+
+  group('the activity axis', () {
+    test('it is carried through, and is nobody else\'s business', () {
+      for (final activity in SyncActivity.values) {
+        final status = statusOf(lastSuccessfulSync: now, activity: activity);
+
+        check(status.activity, because: activity.name).equals(activity);
+        check(status.health, because: activity.name) //
+            .equals(SyncHealth.healthy);
+        check(status.loudness, because: activity.name) //
+            .equals(SyncLoudness.calm);
+      }
+    });
+
+    test('a device is settled only with nothing running and nothing owed', () {
+      check(statusOf(lastSuccessfulSync: now).isSettled).isTrue();
+      check(
+        statusOf(
+          lastSuccessfulSync: now,
+          activity: SyncActivity.uploading,
+        ).isSettled,
+      ).isFalse();
+      check(
+        statusOf(lastSuccessfulSync: now, pendingChanges: 1).isSettled,
+      ).isFalse();
+      check(offlineFor(const Duration(minutes: 1)).isSettled).isFalse();
     });
   });
 
@@ -150,14 +283,14 @@ void main() {
     // any other inbound hold, and is the one hold nothing has gone wrong
     // about (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
 
-    test('a row held only by its owning domain reads as waiting', () {
+    test('a row held only by its owning domain leaves sync healthy', () {
       final status = statusOf(
         lastSuccessfulSync: now,
         pendingChanges: 1,
         held: [heldRow(OutboxHold.frozenByOwningDomain)],
       );
 
-      check(status.state).equals(SyncState.waiting);
+      check(status.health).equals(SyncHealth.healthy);
       check(status.heldRows).equals(0);
       check(status.pendingChanges).equals(1);
     });
@@ -184,7 +317,7 @@ void main() {
         ],
       );
 
-      check(status.state).equals(SyncState.waiting);
+      check(status.health).equals(SyncHealth.healthy);
       check(status.severity).equals(SyncSeverity.local);
     });
 
@@ -198,7 +331,7 @@ void main() {
         ],
       );
 
-      check(status.state).equals(SyncState.attention);
+      check(status.health).equals(SyncHealth.broken);
       check(status.remedy).equals(SyncRemedy.report);
       check(status.heldRows).equals(1);
     });
@@ -239,6 +372,19 @@ void main() {
       );
 
       check(before).not((it) => it.equals(after));
+    });
+
+    test('an activity that changed makes a different value', () {
+      check(statusOf(lastSuccessfulSync: now)).not(
+        (it) => it.equals(
+          statusOf(lastSuccessfulSync: now, activity: SyncActivity.downloading),
+        ),
+      );
+    });
+
+    test('the seed is not equal to a device that has read its facts', () {
+      check(SyncStatus.unknown.observed).isFalse();
+      check(SyncStatus.unknown).not((it) => it.equals(statusOf()));
     });
   });
 
@@ -365,9 +511,6 @@ void main() {
         ).equals(SyncRemedy.syncNow);
       }
       check(
-        statusOf(lastSuccessfulSync: now, pendingChanges: 1).remedy,
-      ).equals(SyncRemedy.syncNow);
-      check(
         statusOf(lastSuccessfulSync: now, lastAttemptFailed: true).remedy,
       ).equals(SyncRemedy.syncNow);
     });
@@ -394,23 +537,52 @@ void main() {
       check(sentence(statusOf())).equals('Nothing is waiting to sync');
     });
 
-    test('queued work is counted, and outranks being offline', () {
+    test('each activity says what it is doing', () {
+      check(
+        sentence(
+          statusOf(lastSuccessfulSync: now, activity: SyncActivity.downloading),
+        ),
+      ).equals('Downloading new data from the server');
+      check(
+        sentence(
+          statusOf(lastSuccessfulSync: now, activity: SyncActivity.uploading),
+        ),
+      ).equals('Uploading your changes to the server');
+    });
+
+    test('an activity outranks the queue it is draining', () {
+      // Rows are forgotten only once the server has acknowledged them, so
+      // the count is still standing while the push is in flight.
       final status = statusOf(
         lastSuccessfulSync: now,
         pendingChanges: 2,
-        lastAttemptUnreachable: true,
+        activity: SyncActivity.uploading,
       );
 
-      check(sentence(status)).equals('2 change(s) waiting to be sent');
+      check(sentence(status)).equals('Uploading your changes to the server');
     });
 
-    test('being offline with nothing queued says where the work is', () {
+    test('a running activity never speaks over bad news', () {
+      // The floor holds an activity for a beat, which must not delay the
+      // fact that the attempt it belonged to has failed.
       final status = statusOf(
         lastSuccessfulSync: now,
+        activity: SyncActivity.downloading,
         lastAttemptUnreachable: true,
       );
 
       check(sentence(status)) //
+          .equals('Offline. Your changes are saved on this device.');
+    });
+
+    test('queued work is counted while nothing is running', () {
+      final status = statusOf(lastSuccessfulSync: now, pendingChanges: 2);
+
+      check(sentence(status)).equals('2 change(s) waiting to be sent');
+    });
+
+    test('being offline says where the work is', () {
+      check(sentence(offlineFor(const Duration(minutes: 2)))) //
           .equals('Offline. Your changes are saved on this device.');
     });
 
@@ -441,7 +613,10 @@ void main() {
     test('a failed attempt is named as one', () {
       final status = statusOf(lastSuccessfulSync: now, lastAttemptFailed: true);
 
-      check(sentence(status)).equals('The last sync failed. Try again.');
+      check(sentence(status)).equals(
+        'The last sync failed. Trying again '
+        'shortly.',
+      );
     });
 
     test('each remedy has its own sentence', () {
@@ -456,6 +631,14 @@ void main() {
           ),
         ),
       ).equals('Some records could not be read or were refused.');
+      check(
+        sentence(
+          statusOf(
+            lastSuccessfulSync: now,
+            held: [heldRow(OutboxHold.conflict)],
+          ),
+        ),
+      ).equals('Some records are set aside and are not syncing.');
     });
 
     test('the last successful sync is reported separately', () {
@@ -483,6 +666,57 @@ void main() {
           ),
         ),
       ).equals('1 change(s) held back, 2 version(s) could not be applied');
+    });
+  });
+
+  group('the impact, in both directions', () {
+    test('each side is correct with the other one empty', () {
+      final onlyOutbound = statusOf(
+        lastSuccessfulSync: now.subtract(const Duration(hours: 2)),
+        pendingChanges: 3,
+        lastAttemptUnreachable: true,
+      );
+      final onlyInbound = offlineFor(const Duration(hours: 2));
+
+      check(outboundImpact(onlyOutbound)) //
+          .equals('3 changes made here have not reached the server yet.');
+      check(inboundImpact(onlyOutbound, now)).equals(
+        'Nothing has come in since 2 hours ago, so this device may not be '
+        'showing the latest.',
+      );
+
+      check(outboundImpact(onlyInbound)) //
+          .equals('Nothing is waiting to go out.');
+      check(inboundImpact(onlyInbound, now)).equals(
+        'Nothing has come in since 2 hours ago, so this device may not be '
+        'showing the latest.',
+      );
+    });
+
+    test('one change is one change', () {
+      check(outboundImpact(statusOf(pendingChanges: 1))) //
+          .equals('1 change made here has not reached the server yet.');
+    });
+
+    test('a device that can sync is not told it may be missing something', () {
+      check(inboundImpact(statusOf(lastSuccessfulSync: now), now)).isNull();
+      check(
+        inboundImpact(
+          statusOf(lastSuccessfulSync: now, pendingChanges: 5),
+          now,
+        ),
+      ).isNull();
+    });
+
+    test('a device that has never heard anything says that instead', () {
+      final status = statusOf(
+        watchingSince: now.subtract(const Duration(days: 2)),
+      );
+
+      check(inboundImpact(status, now)).equals(
+        'Nothing has come in from the server yet, so notes from your other '
+        'devices may be missing.',
+      );
     });
   });
 }

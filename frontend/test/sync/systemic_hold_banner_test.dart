@@ -15,7 +15,7 @@ import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
-import 'package:keepclone/sync/presentation/records_needing_attention_screen.dart';
+import 'package:keepclone/sync/presentation/sync_screen.dart';
 import 'package:keepclone/sync/presentation/systemic_hold_banner.dart';
 import 'package:keepclone/sync/presentation/update_required_banner.dart';
 import 'package:keepclone/sync/sync_module.dart';
@@ -157,7 +157,7 @@ void main() {
     await tester.tap(find.text('See what is held'));
     await tester.pumpAndSettle();
 
-    check(find.byType(RecordsNeedingAttentionScreen).evaluate()).isNotEmpty();
+    check(find.byType(SyncScreen).evaluate()).isNotEmpty();
   });
 
   testWidgets('it stays down while the update banner says the same thing', (

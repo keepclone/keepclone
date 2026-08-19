@@ -38,7 +38,7 @@ covers only what is local to the client.
 | [When sync runs, and what happens when it fails](architecture/sync-scheduler.md) | The scheduler, the module's per-session stack, the activation value, failure classification, and the API floor |
 | [The record gateway](architecture/record-gateway.md) | The sealed envelope at the transport boundary, one handler per slice in both directions, addressing, and deletion routing |
 | [Settings, device preferences, and bootstrap](architecture/settings-and-bootstrap.md) | Where applying a record is not an overwrite, what the settings row carries, what stays on the device, and the fetch before the first pull |
-| [What sync says about itself](architecture/sync-status.md) | One `SyncStatus` behind every surface: the three states, severity, the escalation, and the three screens that read it |
+| [What sync says about itself](architecture/sync-status.md) | One `SyncStatus` behind every surface: the two axes, how loud each cell is, the activity floor, and the screens that read it |
 
 ## Account
 

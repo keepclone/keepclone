@@ -30,8 +30,10 @@ class SyncScheduler {
   SyncScheduler({
     required Stream<SyncActivation> activation,
     Duration interval = const Duration(seconds: 5),
+    DateTime Function() now = DateTime.now,
     Logger? logger,
   }) : _interval = interval,
+       _now = now,
        _logger = logger ?? Logger('SyncScheduler') {
     // In the constructor, before anything can be emitted: an activation
     // arriving with no subscriber would be buffered at best and dropped at
@@ -40,6 +42,7 @@ class SyncScheduler {
   }
 
   final Duration _interval;
+  final DateTime Function() _now;
   final Logger _logger;
 
   late final StreamSubscription<SyncActivation> _activations;
@@ -53,6 +56,11 @@ class SyncScheduler {
 
   Future<SyncOutcome>? _inFlight;
   Timer? _timer;
+
+  /// When the loop last started or last fired, so that the next firing is a
+  /// known instant rather than a guess. Null while there is no loop.
+  DateTime? _tickedAt;
+
   bool _disposed = false;
   Future<void>? _teardown;
 
@@ -68,6 +76,23 @@ class SyncScheduler {
   /// What each attempt did. Broadcast, and without replay: a listener sees
   /// attempts made after it subscribed.
   Stream<SyncOutcome> get outcomes => _outcomes.stream;
+
+  /// When the loop fires next, or null while there is no loop — suspended,
+  /// disposed, or stopped because this build is below the API floor.
+  ///
+  /// The interval is fixed, so this is arithmetic rather than a schedule to
+  /// keep: the last firing plus the interval. An instant and not a duration,
+  /// because the surface that counts down does the subtracting itself once a
+  /// second and a stored duration would be stale between attempts
+  /// (`doc/adr/0032-what-the-app-says-about-sync.md` §7).
+  ///
+  /// A flush the user asked for does not move it. `Timer.periodic` keeps its
+  /// own schedule, and saying otherwise would be a countdown that lied.
+  DateTime? get nextAttemptAt {
+    final tickedAt = _tickedAt;
+    if (_timer == null || tickedAt == null) return null;
+    return tickedAt.add(_interval);
+  }
 
   /// Whether this build is below the server's API floor, and sync has
   /// therefore stopped (`doc/adr/0029-api-version-negotiation.md` §4).
@@ -117,6 +142,7 @@ class SyncScheduler {
     _disposed = true;
     _timer?.cancel();
     _timer = null;
+    _tickedAt = null;
     // Deliberately not awaited. `cancel()` unlinks the subscription
     // synchronously, but when there is nothing to unwind it returns Dart's
     // shared pre-completed future, which belongs to the *root* zone --
@@ -148,6 +174,7 @@ class SyncScheduler {
         // A new stack may be pointed at a different server, so the floor
         // that stopped the last one says nothing about this one.
         _updateRequired.value = false;
+        _tickedAt = _now();
         _timer = Timer.periodic(_interval, (_) => unawaited(_tick()));
       case SyncSuspended():
         break;
@@ -159,6 +186,7 @@ class SyncScheduler {
   Future<void> _release() async {
     _timer?.cancel();
     _timer = null;
+    _tickedAt = null;
     final released = _active;
     _active = null;
     await _inFlight;
@@ -167,6 +195,7 @@ class SyncScheduler {
 
   Future<void> _tick() async {
     if (_disposed) return;
+    _tickedAt = _now();
     if (_inFlight != null) {
       _publish(_active, const SyncSkipped(SyncSkipReason.alreadyRunning));
       return;
@@ -260,6 +289,7 @@ class SyncScheduler {
         // provoked once and not every interval until the app is updated.
         _timer?.cancel();
         _timer = null;
+        _tickedAt = null;
         _updateRequired.value = true;
       case SyncCompleted():
       case SyncSessionRejected():

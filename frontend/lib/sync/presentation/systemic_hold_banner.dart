@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../domain/sync_severity.dart';
 import '../domain/sync_status.dart';
 import '../sync_module.dart';
-import 'records_needing_attention_screen.dart';
+import 'sync_screen.dart';
 import 'sync_status_text.dart';
 
 /// The escalation a systemic hold is owed
@@ -25,8 +25,7 @@ import 'sync_status_text.dart';
 /// same thing is one too many.
 ///
 /// It pushes the screen itself rather than taking an injected callback:
-/// both live in this layer, so there is no boundary to keep. The injection
-/// on `SyncStatusIcon` exists only because its target belongs to auth.
+/// both live in this layer, so there is no boundary to keep.
 class SystemicHoldBanner extends StatelessWidget {
   const SystemicHoldBanner({super.key});
 
@@ -53,9 +52,7 @@ class SystemicHoldBanner extends StatelessWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const RecordsNeedingAttentionScreen(),
-                ),
+                MaterialPageRoute<void>(builder: (_) => const SyncScreen()),
               ),
               child: const Text('See what is held'),
             ),
@@ -66,7 +63,7 @@ class SystemicHoldBanner extends StatelessWidget {
   }
 
   bool _escalates(SyncStatus status) =>
-      status.state == SyncState.attention &&
+      status.health == SyncHealth.broken &&
       status.severity == SyncSeverity.systemic &&
       !status.updateRequired;
 }

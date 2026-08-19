@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
-import 'package:keepclone/sync/presentation/records_needing_attention_screen.dart';
+import 'package:keepclone/sync/presentation/sync_screen.dart';
 
 import '../support/test_harness.dart';
 
@@ -66,20 +66,65 @@ String? Function() interceptClipboard(WidgetTester tester) {
 void main() {
   Future<void> show(WidgetTester tester, TestHarness harness) async {
     await harness.syncModule.refreshStatus();
-    await tester.pumpWidget(
-      harness.wrap(const RecordsNeedingAttentionScreen()),
-    );
+    await tester.pumpWidget(harness.wrap(const SyncScreen()));
     await tester.pumpAndSettle();
   }
 
-  testWithHarness('nothing held says so, and says what that means', (
+  testWithHarness('a settled device is told so in both directions', (
     tester,
     harness,
   ) async {
     await show(tester, harness);
 
-    expect(find.textContaining('Nothing is held'), findsOne);
-    expect(find.textContaining('has reached the server'), findsOne);
+    expect(find.text('Nothing is waiting to go out.'), findsOne);
+    expect(find.textContaining('No record is held'), findsOne);
+    // Inbound has nothing to warn about while sync is healthy.
+    expect(find.textContaining('may not be showing the latest'), findsNothing);
+  });
+
+  testWithHarness('the outbound impact counts what has not gone out', (
+    tester,
+    harness,
+  ) async {
+    await harness.noteService.createNote();
+    await harness.snapshotQueue.flushAll();
+
+    await show(tester, harness);
+
+    expect(
+      find.text('1 change made here has not reached the server yet.'),
+      findsOne,
+    );
+  });
+
+  testWithHarness('a device that cannot pull is told what that costs it', (
+    tester,
+    harness,
+  ) async {
+    // The outbox is empty and the screen still has news: "nothing is
+    // waiting to go out" beside "this device may not be showing the latest"
+    // is the pair that had no sentence before.
+    await quarantineAVersion(harness, 'record-1');
+
+    await show(tester, harness);
+
+    expect(find.text('Nothing is waiting to go out.'), findsOne);
+    expect(
+      find.textContaining('notes from your other devices may be missing'),
+      findsOne,
+    );
+  });
+
+  testWithHarness('the next attempt is not counted down with no loop running', (
+    tester,
+    harness,
+  ) async {
+    // The harness has no session, so the scheduler is suspended and there
+    // is no instant to name. Nothing ticks.
+    await show(tester, harness);
+
+    expect(find.textContaining('Next attempt'), findsNothing);
+    expect(find.text('Sync now'), findsOne);
   });
 
   testWithHarness('a held row names the record, its kind and why', (
@@ -155,7 +200,7 @@ void main() {
 
     await show(tester, harness);
 
-    expect(find.textContaining('Nothing is held'), findsOne);
+    expect(find.textContaining('No record is held'), findsOne);
     expect(find.byType(Card), findsNothing);
   });
 
@@ -175,7 +220,7 @@ void main() {
     // (`doc/adr/0028-outbox-gate.md` §5).
     check(await harness.syncRepository.heldRowCount()).equals(0);
     expect(find.textContaining('goes out again with the next sync'), findsOne);
-    expect(find.textContaining('Nothing is held'), findsOne);
+    expect(find.textContaining('No record is held'), findsOne);
 
     await harness.snapshotQueue.flushAll();
   });

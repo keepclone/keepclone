@@ -6,7 +6,7 @@ import 'package:provider/provider.dart';
 import '../../sync/domain/record_attention.dart';
 import '../../sync/domain/sync_outcome.dart';
 import '../../sync/domain/sync_status.dart';
-import '../../sync/presentation/records_needing_attention_screen.dart';
+import '../../sync/presentation/sync_screen.dart';
 import '../../sync/presentation/sync_status_text.dart';
 import '../../sync/sync_module.dart';
 import '../domain/auth_service.dart';
@@ -230,11 +230,9 @@ class _HeldRecordsTile extends StatelessWidget {
           title: const Text('What is held'),
           subtitle: Text('${records.length} record(s) held or not applied'),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => const RecordsNeedingAttentionScreen(),
-            ),
-          ),
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const SyncScreen())),
         );
       },
     );

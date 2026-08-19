@@ -1,0 +1,291 @@
+---
+id: ADR-0032
+kind: decision
+title: Sync is reported on two axes — what it is doing, and whether it can
+area: client
+status: accepted
+built: full
+decided: 2026-08-19
+rationale:
+  - id: r1
+    kind: logical
+    claim: >-
+      "What is it doing" — idle, downloading, uploading — and "can it" —
+      fine, blocked for now, blocked for good — are independent questions.
+      Every sentence the app wants to say is a cell in that grid, so one
+      enum cannot carry them: the axes multiply where values would only
+      concatenate, and each new fact doubles the enum again.
+  - id: r2
+    kind: empirical
+    claim: >-
+      A checkmark was shown for the whole of an attempt, because the model
+      had no way to say an attempt was running. A user who edits a note and
+      looks up saw a state claiming a delivery that had not happened, which
+      is the reverse of what the icon is for.
+  - id: r3
+    kind: preference
+    claim: >-
+      Being offline is normal in an offline-first app, so it stays quiet
+      while it is recent and escalates on time alone. An amber that is
+      usually correct is one people learn to ignore, and time is what
+      separates "on a train" from "the server address moved last week".
+    owner: user
+  - id: r4
+    kind: preference
+    claim: >-
+      An activity is shown the moment it starts, for at least one second,
+      gently animated. Seeing a short sync after every edit is what builds
+      trust that the app is doing its job, so a delay-before-showing would
+      hide exactly the sync the user just caused.
+    owner: user
+  - id: r5
+    kind: empirical
+    claim: >-
+      Without that floor the activity states would be unobservable on a
+      healthy connection: the loop is a fixed five seconds and a whole
+      flush against a nearby server finishes well under one. The floor is
+      not polish, it is what makes the state visible at all.
+    evidence: ../../frontend/lib/sync/domain/sync_scheduler.dart
+  - id: r6
+    kind: logical
+    claim: >-
+      An idle poll is not activity. Publishing every attempt's phases would
+      strobe the icon for one second in every five, forever, and a settled
+      icon is worth more than that literalism — so a phase is published
+      only when it has work: rows to push, records actually received.
+  - id: r7
+    kind: logical
+    claim: >-
+      How loud to be is derived once, in the domain, from health, severity
+      and time. Two surfaces deriving it from the same value independently
+      is how a glyph and its tooltip come to disagree, which is the defect
+      F001 removed one layer down.
+  - id: r8
+    kind: logical
+    claim: >-
+      A live countdown belongs to the screen that shows it, never to the
+      status. The status is one value compared by value so that a
+      five-second republish does not rebuild the tree; a field that moves
+      with the clock would defeat that for every surface at once.
+alternatives:
+  - name: More values on the one state enum — syncing, offline, broken
+    rejected_because: >-
+      The two questions are orthogonal, so the enum would need the product
+      and not the sum: six values to say what two axes say, and twelve the
+      next time a fact is added. It is also how the current enum came to
+      render "your edits are on their way" and "this device cannot reach
+      its server" as the same glyph.
+  - name: Amber the moment the server cannot be reached
+    rejected_because: >-
+      Offline is the expected state of an offline-first app, not a fault.
+      A warning that is usually correct is one people stop reading, and it
+      would fire on every lift and every tunnel.
+  - name: Wait a few hundred milliseconds before showing an activity
+    rejected_because: >-
+      It hides exactly the sync the user just caused. The short visible
+      sync after an edit is the point of the state, not an artefact of it.
+  - name: Publish every attempt's phases literally
+    rejected_because: >-
+      A five-second loop against an idle server would strobe the icon
+      forever and say nothing. The phases carry work or they are not
+      published.
+  - name: Carry the progress on SyncOutcome
+    rejected_because: >-
+      It is documented as what one attempt did — a terminal fact — and
+      mixing transient progress into a sealed class would make every
+      existing switch over it wrong in a way the compiler cannot point at.
+  - name: A bottom sheet for the detail surface
+    rejected_because: >-
+      A phone idiom worn in the wrong place on desktop and web, cramped at
+      raised font scale, and awkward for content that changes underneath
+      the reader. The glance-level answer is already free on the tooltip,
+      so the tapped surface should be optimised for detail.
+  - name: Replace SyncSeverity with the new axes
+    rejected_because: >-
+      What a hold costs the account is the owning domain's answer, and
+      neither axis asks that question. Severity becomes the input that
+      decides red from amber inside a broken state.
+  - name: Carry the next attempt as a Duration on the status
+    rejected_because: >-
+      The status is republished on outcomes, so a stored duration is stale
+      between them — and a duration refreshed to stay true would rebuild
+      the notes grid behind the app bar once a second.
+depends_on: [ADR-0024, ADR-0028]
+# Reverse edges are derived, never written:
+#   cairn adr graph ADR-0032
+binds:
+  - frontend/lib/sync/domain/sync_status.dart
+  - frontend/lib/sync/domain/sync_activity.dart
+  - frontend/lib/sync/domain/sync_activity_latch.dart
+  - frontend/lib/sync/presentation/**
+  - frontend/doc/architecture/sync-status.md
+detail:
+  - frontend/doc/architecture/sync-status.md
+  - frontend/doc/architecture.md
+---
+
+# ADR-0032: Sync is reported on two axes — what it is doing, and whether it can
+
+`F001` built one enum — `synced | waiting | attention` — and argued that
+"syncing now" was deliberately absent and that being offline was quiet.
+Both are reopened here, on evidence from use. This record is what the
+shell decides with the freedom
+[ADR-0028](0028-outbox-gate.md) §6 and
+[ADR-0024](0024-unapplicable-records-are-quarantined.md) §6 hand it when
+they say severity is the domain's and loudness is the shell's.
+
+## The defect this closes
+
+**The checkmark lied.** `cloud_done_outlined` was shown for the whole time
+an attempt was running, because the model had no way to say an attempt was
+running. Editing a note and looking up showed a state that claimed a
+delivery which had not happened.
+
+**Offline and sending were the same glyph.** `waiting` was reached from
+`pendingChanges > 0` *or* `lastAttemptUnreachable`, and both rendered as
+`cloud_upload_outlined` in `onSurfaceVariant`. "Your edits are on their
+way" and "this device cannot reach its server" are not the same news.
+
+**One enum was carrying two questions.** *What is it doing* and *can it*
+are independent, and every sentence the app wants to say is a cell in that
+grid. That is why no amount of adding values produced them: the axes
+multiply, they do not concatenate.
+
+## What is decided
+
+**1. Two axes, and the single state enum is gone.**
+
+```dart
+enum SyncActivity { idle, downloading, uploading }
+enum SyncHealth   { healthy, blocked, broken }
+```
+
+`SyncActivity` is what sync is doing *now*. `SyncHealth` is whether it can:
+`healthy` is nothing in the way, `blocked` is something a retry may clear —
+the server was not reached, an attempt failed, nothing has synced in a while
+— and `broken` is a record set aside, or a build below the API floor. The
+cut between blocked and broken is the one `SyncRemedy` already drew between
+"try again" and "update the app" or "report", which is why the health axis
+cost almost nothing to add.
+
+Queued work is not a health question. Three changes waiting on a working
+connection are `healthy`; what says they are waiting is the activity and
+the count on the badge.
+
+**2. How loud to be is a third value, derived from the first two and from
+time.**
+
+```
+healthy                                    -> calm
+blocked, recent                            -> calm   (offline is normal)
+blocked, past 24 hours                     -> warn
+blocked, past 7 days                       -> alarm
+broken, severity local                     -> warn
+broken, severity systemic, or a kind nobody could read -> alarm
+```
+
+`SyncLoudness` lives in the domain beside the derivation, not in the icon.
+The glyph, the colour, the tooltip and the screen all read the same
+answer, so they cannot disagree — which is `F001`'s own defect one layer
+up.
+
+**The two windows are 24 hours and 7 days.** The first reuses the
+staleness window `F001` already argued for: a device that has not pulled
+in a day is showing stale notes. The second is new, and it is what makes a
+retryable state eventually as loud as an unretryable one — a week
+unreachable is not a connection that comes back on its own.
+
+**3. Severity keeps its meaning and becomes an input.** What a hold costs
+the account stays the owning domain's answer
+([ADR-0024](0024-unapplicable-records-are-quarantined.md) §6,
+[ADR-0028](0028-outbox-gate.md) §6). It decides red from amber *within* a
+broken state; it is not replaced by either new axis, and neither axis
+answers what it answers.
+
+**4. An activity is published only when it has work.** Downloading is
+reported when a page actually delivers records this device did not write,
+and uploading before a non-empty batch goes out. An attempt that finds
+nothing reports nothing, so the five-second loop against an idle server
+leaves the icon settled.
+
+**5. An activity is entered at once and held for one second.** A whole
+flush against a nearby server finishes well under a second against a
+five-second loop, so without a floor the states would be built and never
+seen. The floor is a latch in the domain rather than in the widget,
+because two surfaces reading the same value must not latch independently.
+
+**Health is never latched.** The floor may delay good news settling; it
+may not delay bad news arriving. That is enforced by rendering health
+first: a glyph or a sentence is chosen by health, and only a `healthy`
+status is described by its activity. So an attempt that pulled a page and
+then failed says it cannot reach the server, not that it is downloading.
+
+**6. The tapped surface is a page, and the icon opens it.** The app bar
+icon led to the account screen, where the answer to "why" was one tile
+deeper and listed *records*. It now opens a sync screen that says, in the
+user's terms: what is happening, why it cannot happen if it cannot, when
+the next attempt is, and the impact in both directions — how many changes
+have not gone out, and since when this device may not be seeing other
+devices' changes. The record-level list `F046` built is kept as its last
+section, not replaced.
+
+A page rather than a bottom sheet: it survives raised font scale, is
+neutral on desktop and web where a modal sheet is a phone idiom worn in
+the wrong place, and handles content that changes underneath the reader.
+It is a plain `Navigator` push like every other screen here
+([ADR-0009](0009-no-router-until-needed.md)).
+
+**7. The countdown belongs to that page.** The next attempt is a `DateTime`
+the scheduler exposes and the page subtracts from `now` itself, once a
+second. It is deliberately **not** carried on the status: the status is
+compared by value precisely so that republishing it every five seconds does
+not rebuild the notes grid, and a field that moves with the clock would
+make every surface rebuild on somebody else's timer.
+
+## What the user sees
+
+| Health | Activity | Glyph | Sentence |
+| --- | --- | --- | --- |
+| healthy | idle, nothing queued | cloud with a check | Everything is synced |
+| healthy | idle, changes queued | cloud with an up arrow | *n* change(s) waiting to be sent |
+| healthy | downloading | cloud with a down arrow, pulsing | Downloading new data from the server |
+| healthy | uploading | cloud with an up arrow, pulsing | Uploading your changes to the server |
+| blocked | any | crossed-out cloud | Offline …, the last sync failed …, not synced since … |
+| broken | any | sync-problem | update the app, report it, or try again |
+
+Colour is never the only carrier: every cell's sentence is on the tooltip
+and on the icon's semantics label, as `F001` established, and the loudness
+ladder above decides only the colour.
+
+## Cost accepted
+
+- **A failed attempt is calm until the first window.** It used to be amber
+  at once. The retry is five seconds away and a transient refusal that
+  clears on the next tick is not worth a warning, so it now escalates on
+  the same clock as being offline. The screen says it immediately, and the
+  glyph says sync is not happening.
+- **The icon can lag the truth by up to a second.** That is the floor, and
+  it is what the floor is for. It cannot lag a *failure*, because health is
+  rendered first.
+- **Downloading will rarely be seen.** Most pulls deliver nothing. The
+  state earns its place at first enrolment and on a slow link, which is
+  exactly where the checkmark was least trustworthy.
+- **The account screen is one tap further from the sync icon.** Its own
+  button is beside it and always was.
+
+## To change
+
+Client-only. Nothing here crosses the wire, no schema moves, and the
+outbox, the gate, the quarantine and the scheduler's interval are
+untouched. Reverting means going back to one enum and accepting that a
+running attempt is indistinguishable from a finished one.
+
+## Relations
+
+It settles what [ADR-0028](0028-outbox-gate.md) §6 and
+[ADR-0024](0024-unapplicable-records-are-quarantined.md) §6 left to the
+shell, and its loudness ladder takes their severity as an input — so
+reversing either would leave the broken half of the ladder with nothing to
+read. It leaves [ADR-0009](0009-no-router-until-needed.md) standing rather than
+reopening it: a second screen reached from an app bar icon is still not a
+navigation need.

@@ -160,6 +160,15 @@ class SyncModule implements Module {
   /// snapshots still queue, and the queue drains after the upgrade.
   ValueListenable<bool> get updateRequired => _scheduler.updateRequired;
 
+  /// When the loop attempts a flush next, or null while it is not running.
+  ///
+  /// Read live rather than carried on [status]: the instant moves with every
+  /// tick, and a field that moves would defeat the value equality that keeps
+  /// a five-second republish from rebuilding the notes grid
+  /// (`doc/adr/0032-what-the-app-says-about-sync.md` §7). The one surface
+  /// that counts down subtracts from `now` itself.
+  DateTime? get nextAttemptAt => _scheduler.nextAttemptAt;
+
   /// The state of sync, as one value, for every surface that shows any of
   /// it.
   ///
@@ -167,6 +176,15 @@ class SyncModule implements Module {
   /// and the sentence beside it all come from here, so they cannot drift
   /// apart the way two independently refreshed counts did.
   ValueListenable<SyncStatus> get status => _tracker.status;
+
+  /// Puts the shell into an activity without an engine to report one.
+  ///
+  /// The engine belongs to a session, and a widget test has none — so this
+  /// is the only way to see what the icon draws while sync is working. In
+  /// the app the reporter is wired at assembly and nothing else calls it.
+  @visibleForTesting
+  void reportActivity(SyncActivity activity) =>
+      _tracker.reportActivity(activity);
 
   /// Re-reads the status now, for a caller that just changed something.
   ///
@@ -358,6 +376,10 @@ class SyncModule implements Module {
         beforeFirstPull: _beforeFirstPull,
         transactor: _transactor,
         appVersion: appVersion,
+        // Pushed into the tracker rather than pulled from here: the engine
+        // belongs to one session and the tracker outlives every one of them,
+        // so it would have to re-find whichever engine is current.
+        onActivity: _tracker.reportActivity,
         transport: HttpSyncTransport(
           apiClient: SyncApiClient(apiClient),
           codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),

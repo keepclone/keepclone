@@ -80,3 +80,4 @@ record's `## Revisions` section and in git.
 | [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | System | Accepted, built |
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | System | Accepted, built |
 | [0031](0031-the-notes-list-computes-its-own-layout.md) | The notes list computes its own layout | Client | Accepted, built |
+| [0032](0032-what-the-app-says-about-sync.md) | Sync is reported on two axes — what it is doing, and whether it can | Client | Accepted, built |

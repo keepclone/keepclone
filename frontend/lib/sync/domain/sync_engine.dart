@@ -12,6 +12,7 @@ import 'record_head.dart';
 import 'record_kind.dart';
 import 'record_payload.dart';
 import 'rejoin_reconciler.dart';
+import 'sync_activity.dart';
 import 'sync_failure.dart';
 import 'sync_transport.dart';
 import 'unreadable_record.dart';
@@ -38,6 +39,9 @@ class _PulledLog {
   final Set<String> delivered;
 }
 
+/// The default [SyncEngine.onActivity]: an engine nobody is watching.
+void _saysNothing(SyncActivity activity) {}
+
 /// Drains the local queue through a [SyncTransport] and applies what comes
 /// back.
 ///
@@ -55,8 +59,10 @@ class SyncEngine {
     required SyncTransport transport,
     required Transactor transactor,
     required String appVersion,
+    void Function(SyncActivity activity) onActivity = _saysNothing,
     Logger? logger,
-  }) : _syncRepository = syncRepository,
+  }) : _onActivity = onActivity,
+       _syncRepository = syncRepository,
        _quarantine = quarantine,
        _gateway = recordGateway,
        _beforeFirstPull = beforeFirstPull,
@@ -71,6 +77,20 @@ class SyncEngine {
   final BeforeFirstPull _beforeFirstPull;
   final SyncTransport _transport;
   final Transactor _transactor;
+
+  /// Which half of a flush this is in, for whoever renders it
+  /// (`doc/adr/0032-what-the-app-says-about-sync.md` §4).
+  ///
+  /// A callback rather than another `SyncOutcome`: an outcome is what one
+  /// attempt *did* and is terminal, and mixing transient progress into that
+  /// sealed class would make every existing `switch` over it wrong in a way
+  /// the compiler cannot point at.
+  ///
+  /// **Reported only where there is work.** A pull that delivers nothing and
+  /// a push with an empty queue say nothing at all, so the five-second loop
+  /// against an idle server leaves the icon settled. Defaulted, because
+  /// nothing but the shell cares.
+  final void Function(SyncActivity activity) _onActivity;
 
   /// Written onto every held version, so a hold that a later build fixes
   /// can be told from one it did not
@@ -98,6 +118,17 @@ class SyncEngine {
   );
 
   Future<void> flush() async {
+    try {
+      await _flush();
+    } finally {
+      // Whatever happened, nothing is in flight any more -- including on the
+      // early return the rejoin re-read takes, and on the way out of a
+      // throw the scheduler is about to classify.
+      _onActivity(SyncActivity.idle);
+    }
+  }
+
+  Future<void> _flush() async {
     await _replayHeld();
     await _fetchFirst();
 
@@ -147,6 +178,10 @@ class SyncEngine {
   Future<void> _fetchAndApply(List<String> recordIds) async {
     if (recordIds.isEmpty) return;
     final records = await _transport.fetchRecords(recordIds);
+    // After the answer, not before the question: the step runs on every
+    // first flush and a fresh account has none of these records, so asking
+    // for them is not news arriving.
+    if (records.isNotEmpty) _onActivity(SyncActivity.downloading);
     await _applyAll(records);
   }
 
@@ -176,6 +211,9 @@ class SyncEngine {
       final incoming = result.snapshots
           .where((snapshot) => !_ownSequences.remove(snapshot.seq))
           .toList(growable: false);
+      // This device's own writes coming back are not news arriving, so an
+      // echo alone leaves the icon settled.
+      if (incoming.isNotEmpty) _onActivity(SyncActivity.downloading);
       applied += await _applyAll(incoming, reReading: reReading);
       if (reReading) _rememberDelivered(result.snapshots, delivered);
 
@@ -536,6 +574,7 @@ class SyncEngine {
     final queued = await _gate();
     if (queued.isEmpty) return;
 
+    _onActivity(SyncActivity.uploading);
     final ack = await _deliver(queued);
     final delivered = queued
         .where((s) => ack.seqByClientChangeId.containsKey(s.clientChangeId))

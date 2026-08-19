@@ -9,6 +9,7 @@ import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
+import 'package:keepclone/sync/domain/sync_activity_latch.dart';
 import 'package:keepclone/sync/domain/sync_outcome.dart';
 import 'package:keepclone/sync/domain/sync_severity.dart';
 import 'package:keepclone/sync/domain/sync_status.dart';
@@ -28,6 +29,7 @@ void main() {
   late StreamController<SyncOutcome> outcomes;
   late ValueNotifier<bool> updateRequired;
   late DateTime clock;
+  late _FakeFloor floor;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
@@ -43,6 +45,7 @@ void main() {
     outcomes = StreamController<SyncOutcome>.broadcast();
     updateRequired = ValueNotifier<bool>(false);
     clock = startedAt;
+    floor = _FakeFloor();
   });
 
   tearDown(() async {
@@ -60,6 +63,8 @@ void main() {
       quarantine: quarantine,
       recordGateway: services.gateway,
       now: () => clock,
+      activityLatch: (onChanged) =>
+          SyncActivityLatch(onChanged: onChanged, schedule: floor.schedule),
     );
     addTearDown(tracker.dispose);
     return tracker;
@@ -82,19 +87,20 @@ void main() {
   test('a device with nothing outstanding and no history is settled', () async {
     final status = await settle(buildTracker());
 
-    check(status.state).equals(SyncState.synced);
+    check(status.health).equals(SyncHealth.healthy);
     check(status.lastSuccessfulSync).isNull();
     check(status.pendingChanges).equals(0);
   });
 
-  test('a queued change is waiting, and is counted', () async {
+  test('a queued change is counted, and is not a health problem', () async {
     final tracker = buildTracker();
     await queueOneChange();
 
     final status = await settle(tracker);
 
-    check(status.state).equals(SyncState.waiting);
+    check(status.health).equals(SyncHealth.healthy);
     check(status.pendingChanges).equals(1);
+    check(status.isSettled).isFalse();
   });
 
   test('a completed sync is remembered across a restart', () async {
@@ -109,7 +115,7 @@ void main() {
     final status = await settle(second);
 
     check(status.lastSuccessfulSync).equals(startedAt);
-    check(status.state).equals(SyncState.synced);
+    check(status.health).equals(SyncHealth.healthy);
   });
 
   test('a stored timestamp is reported before anything syncs', () async {
@@ -119,7 +125,7 @@ void main() {
     final status = await settle(buildTracker());
 
     check(status.lastSuccessfulSync).equals(earlier);
-    check(status.state).equals(SyncState.synced);
+    check(status.health).equals(SyncHealth.healthy);
   });
 
   test('a value that will not parse reads as never synced', () async {
@@ -137,39 +143,50 @@ void main() {
     check(status.lastSuccessfulSync).isNull();
   });
 
-  test('being offline escalates once a day has passed', () async {
+  test('being offline is quiet, and gets louder on time alone', () async {
     final tracker = buildTracker();
     outcomes.add(const SyncCompleted());
     await settle(tracker);
 
     clock = startedAt.add(const Duration(hours: 23));
     outcomes.add(const SyncUnreachable());
-    check((await settle(tracker)).state).equals(SyncState.waiting);
+    final quiet = await settle(tracker);
+    check(quiet.health).equals(SyncHealth.blocked);
+    check(quiet.loudness).equals(SyncLoudness.calm);
 
+    // Nothing about the device changed; only the clock did.
     clock = startedAt.add(const Duration(hours: 25));
-    check((await settle(tracker)).state).equals(SyncState.attention);
+    check((await settle(tracker)).loudness).equals(SyncLoudness.warn);
+
+    clock = startedAt.add(const Duration(days: 8));
+    check((await settle(tracker)).loudness).equals(SyncLoudness.alarm);
   });
 
   test('a device that has never synced escalates too', () async {
     final tracker = buildTracker();
-    check((await settle(tracker)).state).equals(SyncState.synced);
+    check((await settle(tracker)).health).equals(SyncHealth.healthy);
 
     clock = startedAt.add(const Duration(hours: 25));
 
-    check((await settle(tracker)).state).equals(SyncState.attention);
+    final stale = await settle(tracker);
+    check(stale.health).equals(SyncHealth.blocked);
+    check(stale.loudness).equals(SyncLoudness.warn);
   });
 
-  test('a failure that is not connectivity needs attention at once', () async {
-    final tracker = buildTracker();
-    outcomes.add(SyncFailed(StateError('no keyring'), StackTrace.current));
+  test(
+    'a failure that is not connectivity blocks until one succeeds',
+    () async {
+      final tracker = buildTracker();
+      outcomes.add(SyncFailed(StateError('no keyring'), StackTrace.current));
 
-    final failed = await settle(tracker);
-    check(failed.state).equals(SyncState.attention);
-    check(failed.remedy).equals(SyncRemedy.syncNow);
+      final failed = await settle(tracker);
+      check(failed.health).equals(SyncHealth.blocked);
+      check(failed.remedy).equals(SyncRemedy.syncNow);
 
-    outcomes.add(const SyncCompleted());
-    check((await settle(tracker)).state).equals(SyncState.synced);
-  });
+      outcomes.add(const SyncCompleted());
+      check((await settle(tracker)).health).equals(SyncHealth.healthy);
+    },
+  );
 
   test('a rejected session and a skipped attempt change nothing', () async {
     final tracker = buildTracker();
@@ -180,7 +197,7 @@ void main() {
     outcomes.add(const SyncSkipped(SyncSkipReason.suspended));
 
     final status = await settle(tracker);
-    check(status.state).equals(SyncState.synced);
+    check(status.health).equals(SyncHealth.healthy);
     check(status.lastSuccessfulSync).equals(startedAt);
   });
 
@@ -192,7 +209,7 @@ void main() {
     updateRequired.value = true;
 
     final status = await settle(tracker);
-    check(status.state).equals(SyncState.attention);
+    check(status.health).equals(SyncHealth.broken);
     check(status.severity).equals(SyncSeverity.systemic);
     check(status.remedy).equals(SyncRemedy.updateTheApp);
   });
@@ -211,9 +228,58 @@ void main() {
     final status = await settle(buildTracker());
 
     check(status.quarantinedVersions).equals(1);
-    check(status.state).equals(SyncState.attention);
+    check(status.health).equals(SyncHealth.broken);
     check(status.severity).equals(SyncSeverity.systemic);
     check(status.remedy).equals(SyncRemedy.syncNow);
+  });
+
+  test('what the engine says it is doing reaches the status', () async {
+    final tracker = buildTracker();
+    await settle(tracker);
+
+    tracker.reportActivity(SyncActivity.uploading);
+
+    // Published straight away, without another read: the facts behind it
+    // have not changed, only what is being done about them.
+    check(tracker.status.value.activity).equals(SyncActivity.uploading);
+  });
+
+  test('and it stays visible until the floor lifts', () async {
+    final tracker = buildTracker();
+    await settle(tracker);
+
+    tracker.reportActivity(SyncActivity.uploading);
+    // The whole flush finished inside the floor, which is the ordinary case
+    // against a nearby server.
+    tracker.reportActivity(SyncActivity.idle);
+    check(tracker.status.value.activity).equals(SyncActivity.uploading);
+
+    floor.expire();
+    check(tracker.status.value.activity).equals(SyncActivity.idle);
+  });
+
+  test('an attempt with no work leaves the icon settled', () async {
+    final tracker = buildTracker();
+    outcomes.add(const SyncCompleted());
+    final settled = await settle(tracker);
+
+    // The engine reports the phases it has work for and the idle it always
+    // has, which is what an empty five-second poll amounts to.
+    tracker.reportActivity(SyncActivity.idle);
+
+    check(tracker.status.value).equals(settled);
+    check(floor.isRunning).isFalse();
+  });
+
+  test('a floor still pending does not outlive the tracker', () async {
+    final tracker = buildTracker();
+    await settle(tracker);
+    tracker.reportActivity(SyncActivity.downloading);
+    check(floor.isRunning).isTrue();
+
+    await tracker.dispose();
+
+    check(floor.isRunning).isFalse();
   });
 
   test('the status survives a read that fails', () async {
@@ -230,4 +296,45 @@ void main() {
 
     // The tearDown closes it again, which drift accepts.
   });
+}
+
+/// The activity floor, driven by hand.
+///
+/// A test that waits a real second is a test that will one day wait two, and
+/// the floor is the one thing here that is deliberately slower than the code
+/// it delays.
+class _FakeFloor {
+  void Function()? _pending;
+
+  bool get isRunning => _pending != null;
+
+  Timer schedule(Duration delay, void Function() action) {
+    _pending = action;
+    return _FakeTimer(() => _pending = null);
+  }
+
+  void expire() {
+    final action = _pending;
+    _pending = null;
+    action?.call();
+  }
+}
+
+class _FakeTimer implements Timer {
+  _FakeTimer(this._onCancel);
+
+  final void Function() _onCancel;
+  bool _active = true;
+
+  @override
+  bool get isActive => _active;
+
+  @override
+  int get tick => 0;
+
+  @override
+  void cancel() {
+    _active = false;
+    _onCancel();
+  }
 }

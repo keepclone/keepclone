@@ -3,27 +3,69 @@ import '../domain/sync_status.dart';
 
 /// What the sync status says, in one sentence.
 ///
-/// The single source both surfaces read — the app bar icon's tooltip and the
-/// account screen's Sync tile — so that the glanceable version and the
-/// explained version cannot drift apart. That drift is the defect this task
-/// closes, one layer down.
+/// The single source every surface reads — the app bar icon's tooltip and
+/// semantics label, the account screen's Sync tile, the sync screen's
+/// headline — so that the glanceable version and the explained version
+/// cannot drift apart.
 ///
-/// The sentence names the remedy the status carries, because an attention
-/// state the user cannot act on is only an alarm.
-String sentenceFor(SyncStatus status, DateTime now) => switch (status.state) {
-  SyncState.synced =>
-    status.lastSuccessfulSync == null
-        ? 'Nothing is waiting to sync'
-        : 'Everything is synced',
-  SyncState.waiting => _waitingSentence(status),
-  SyncState.attention => _attentionSentence(status, now),
-};
+/// **Health first, activity second**
+/// (`doc/adr/0032-what-the-app-says-about-sync.md` §5). The activity floor
+/// may hold "uploading" on screen for a beat after a flush has failed, so
+/// only a healthy status is described by what it is doing. That is what
+/// keeps the latch from ever delaying bad news.
+///
+/// A broken status names the remedy it carries, because a state the user
+/// cannot act on is only an alarm.
+String sentenceFor(SyncStatus status, DateTime now) {
+  // The seed, before the first read comes back. Not a health value: it says
+  // the facts have not been looked at, which is not a claim about any of
+  // them.
+  if (!status.observed) return 'Checking…';
+  return switch (status.health) {
+    SyncHealth.broken => _brokenSentence(status, now),
+    SyncHealth.blocked => _blockedSentence(status, now),
+    SyncHealth.healthy => _healthySentence(status),
+  };
+}
 
 /// When this device last finished a sync, for a surface with room to say it.
 String lastSyncedFor(SyncStatus status, DateTime now) {
   final last = status.lastSuccessfulSync;
   if (last == null) return 'Never synced on this device';
   return 'Last synced ${relativeTime(last, now)}';
+}
+
+/// What this device still owes the server, always sayable.
+///
+/// Half of the impact the sync screen owes the user, and correct on its own:
+/// "nothing is waiting to go out" beside "this device may not be showing the
+/// latest" is a real pair of sentences, and rolling the two directions into
+/// one number would hide which of them is happening
+/// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §8,
+/// `doc/adr/0028-outbox-gate.md` §7).
+String outboundImpact(SyncStatus status) {
+  final count = status.pendingChanges;
+  if (count == 0) return 'Nothing is waiting to go out.';
+  if (count == 1) return '1 change made here has not reached the server yet.';
+  return '$count changes made here have not reached the server yet.';
+}
+
+/// What this device may not be seeing, or null when it is up to date.
+///
+/// The other half, and the one that had no sentence before: a device with an
+/// empty outbox and no way to pull looks settled and is not.
+/// `lastSuccessfulSync` already answers "when did this device last hear from
+/// the server", because a flush is pull-then-push — so the fact is old and
+/// only the sentence is new.
+String? inboundImpact(SyncStatus status, DateTime now) {
+  if (status.health == SyncHealth.healthy) return null;
+  final last = status.lastSuccessfulSync;
+  if (last == null) {
+    return 'Nothing has come in from the server yet, so notes from your '
+        'other devices may be missing.';
+  }
+  return 'Nothing has come in since ${relativeTime(last, now)}, so this '
+      'device may not be showing the latest.';
 }
 
 /// What is set aside in either direction, or null when nothing is.
@@ -42,45 +84,59 @@ String? heldAndQuarantinedFor(SyncStatus status) {
   return parts.isEmpty ? null : parts.join(', ');
 }
 
-/// The pending count first: a number the user can compare against what they
-/// remember typing beats a state word. Being offline is what is left when
-/// nothing is queued.
+/// The activity first, because it is the thing that is happening; then the
+/// queue, because a number the user can compare against what they remember
+/// typing beats a state word.
 ///
-/// Neither holds only for [SyncStatus.unknown], the seed published before the
-/// first read comes back — which is why "checking" is a sentence here and not
-/// a fourth state.
-String _waitingSentence(SyncStatus status) {
-  if (status.pendingChanges > 0) {
-    return '${status.pendingChanges} change(s) waiting to be sent';
-  }
+/// The settled sentence is the only one that claims a delivery, and it is
+/// reachable only with nothing running and nothing outstanding — which is
+/// the whole point of the activity axis.
+String _healthySentence(SyncStatus status) => switch (status.activity) {
+  SyncActivity.downloading => 'Downloading new data from the server',
+  SyncActivity.uploading => 'Uploading your changes to the server',
+  SyncActivity.idle when status.pendingChanges > 0 =>
+    '${status.pendingChanges} change(s) waiting to be sent',
+  SyncActivity.idle =>
+    status.lastSuccessfulSync == null
+        ? 'Nothing is waiting to sync'
+        : 'Everything is synced',
+};
+
+/// Sync is not happening, and a later attempt may well fix it. Being offline
+/// is named as itself rather than as a failure, because that is what it is.
+String _blockedSentence(SyncStatus status, DateTime now) {
+  if (status.isStale) return _staleSentence(status, now);
   if (status.isOffline) {
     return 'Offline. Your changes are saved on this device.';
   }
-  return 'Checking…';
+  return 'The last sync failed. Trying again shortly.';
 }
 
-String _attentionSentence(SyncStatus status, DateTime now) =>
+String _staleSentence(SyncStatus status, DateTime now) {
+  final last = status.lastSuccessfulSync;
+  if (last == null) {
+    return 'This device has not synced yet. Check the connection and sync '
+        'again.';
+  }
+  return 'Not synced since ${relativeTime(last, now)}. Check the connection '
+      'and sync again.';
+}
+
+/// Sync cannot continue on its own: a record is set aside, or this build is
+/// below the server's floor. One remedy, worst first.
+String _brokenSentence(SyncStatus status, DateTime now) =>
     switch (status.remedy) {
       SyncRemedy.updateTheApp =>
         'This app is too old to sync some records. Update it.',
       SyncRemedy.report => 'Some records could not be read or were refused.',
-      // `none` is unreachable from a derived status — it is what a settled
-      // one carries — and it belongs here rather than in its own branch,
-      // because "try again" is the honest thing to say about an attention
-      // state with nothing more specific to name.
-      SyncRemedy.syncNow || SyncRemedy.none => _tryAgainSentence(status, now),
+      // `none` is unreachable from a derived broken status — it is what a
+      // healthy one carries — and it belongs here rather than in its own
+      // branch, because "try again" is the honest thing to say about a
+      // broken state with nothing more specific to name.
+      SyncRemedy.syncNow || SyncRemedy.none => _setAsideSentence(status, now),
     };
 
-String _tryAgainSentence(SyncStatus status, DateTime now) {
-  if (status.isStale) {
-    final last = status.lastSuccessfulSync;
-    if (last == null) {
-      return 'This device has not synced yet. Check the connection and '
-          'sync again.';
-    }
-    return 'Not synced since ${relativeTime(last, now)}. Check the '
-        'connection and sync again.';
-  }
-  if (status.lastAttemptFailed) return 'The last sync failed. Try again.';
-  return 'Some changes have not reached the server yet.';
+String _setAsideSentence(SyncStatus status, DateTime now) {
+  if (status.isStale) return _staleSentence(status, now);
+  return 'Some records are set aside and are not syncing.';
 }

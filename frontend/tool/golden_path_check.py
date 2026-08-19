@@ -106,8 +106,8 @@ OPEN_DRAWER = "Open navigation menu"
 # (`note_editor_screen.dart`).
 PIN_ACTION = 0
 # App bar of the notes list, after the drawer button: columns, sort order,
-# sync status, account (`notes_list_screen.dart`). Both of the last two open
-# the account screen; the last is the one that always does.
+# sync status, account (`notes_list_screen.dart`). The sync icon opens the
+# sync screen now, so the account is the last one and the only one.
 ACCOUNT_ACTION = -1
 # Bottom bar of the editor: add, colour, markup, [undo, redo], more
 # (`editor_bottom_bar.dart`). Undo and redo come and go with the history,

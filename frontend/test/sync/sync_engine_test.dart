@@ -23,6 +23,7 @@ import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/settings/domain/settings_snapshot.dart';
+import 'package:keepclone/sync/domain/sync_activity.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
@@ -251,6 +252,7 @@ void main() {
   late SyncEngine syncEngine;
   late NoteService noteService;
   late List<LogRecord> logged;
+  late List<SyncActivity> reported;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
@@ -265,6 +267,7 @@ void main() {
     syncRepository = SyncRepository(database);
     server = _FakeServer();
     logged = [];
+    reported = [];
     final logger = Logger.detached('test.SyncEngine')
       ..level = Level.ALL
       ..onRecord.listen(logged.add);
@@ -277,6 +280,7 @@ void main() {
       transport: server,
       transactor: services.transactor,
       appVersion: appVersion,
+      onActivity: reported.add,
       logger: logger,
     );
   });
@@ -897,6 +901,56 @@ void main() {
         check(warnings.where((m) => m.contains(sharedNoteId))).isNotEmpty();
       },
     );
+  });
+
+  group('what the engine says it is doing', () {
+    // The shell shows an activity for at least a second, so an attempt that
+    // announced a phase it had no work for would strobe the icon once every
+    // five seconds forever (`doc/adr/0032-what-the-app-says-about-sync.md`
+    // §4).
+
+    test('an attempt with nothing to do says only that it is idle', () async {
+      await syncEngine.flush();
+
+      check(reported).deepEquals([SyncActivity.idle]);
+    });
+
+    test('a push with rows to send says it is uploading first', () async {
+      await queueLocalSnapshot('note-1', 'one');
+
+      await syncEngine.flush();
+
+      check(reported).deepEquals([SyncActivity.uploading, SyncActivity.idle]);
+    });
+
+    test('a pull that delivers records says it is downloading', () async {
+      server.writeFromSibling('note-1', snapshotOf('from the laptop'));
+
+      await syncEngine.flush();
+
+      check(reported).deepEquals([SyncActivity.downloading, SyncActivity.idle]);
+    });
+
+    test('this device\'s own writes coming back are not a download', () async {
+      await queueLocalSnapshot('note-1', 'one');
+      await syncEngine.flush();
+      reported.clear();
+
+      // The push left the cursor behind its own row, so the next pull hands
+      // it straight back -- and an echo is not news arriving.
+      await syncEngine.flush();
+
+      check(reported).deepEquals([SyncActivity.idle]);
+    });
+
+    test('a flush that throws still settles', () async {
+      await queueLocalSnapshot('note-1', 'one');
+      server.failNextPush = true;
+
+      await check(syncEngine.flush()).throws<Object>();
+
+      check(reported.last).equals(SyncActivity.idle);
+    });
   });
 }
 

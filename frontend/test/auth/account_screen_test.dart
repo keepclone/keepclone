@@ -6,7 +6,7 @@ import 'package:keepclone/auth/presentation/passphrase_screen.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
-import 'package:keepclone/sync/presentation/records_needing_attention_screen.dart';
+import 'package:keepclone/sync/presentation/sync_screen.dart';
 
 import '../support/test_auth.dart';
 import '../support/test_harness.dart';
@@ -104,7 +104,7 @@ void main() {
     await tester.tap(find.text('What is held'));
     await tester.pumpAndSettle();
 
-    check(find.byType(RecordsNeedingAttentionScreen).evaluate()).isNotEmpty();
+    check(find.byType(SyncScreen).evaluate()).isNotEmpty();
   });
 
   testWithHarness('and nothing held leaves no entry to a screen saying so', (

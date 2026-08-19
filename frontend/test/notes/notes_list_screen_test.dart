@@ -10,6 +10,7 @@ import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
+import 'package:keepclone/sync/presentation/sync_screen.dart';
 
 import '../support/test_harness.dart';
 
@@ -139,7 +140,7 @@ void main() {
     check(find.byIcon(Icons.cloud_upload_outlined).evaluate()).isNotEmpty();
   });
 
-  testWithHarness('tapping the sync icon opens the account screen', (
+  testWithHarness('tapping the sync icon opens the screen that explains it', (
     tester,
     harness,
   ) async {
@@ -149,7 +150,11 @@ void main() {
     await tester.tap(find.byIcon(Icons.cloud_done_outlined));
     await tester.pumpAndSettle();
 
-    check(find.byType(AccountScreen).evaluate()).isNotEmpty();
+    // Not the account screen any more: what the icon reports is sync's, and
+    // the account button is the one beside it
+    // (`doc/adr/0032-what-the-app-says-about-sync.md` §6).
+    check(find.byType(SyncScreen).evaluate()).isNotEmpty();
+    check(find.byType(AccountScreen).evaluate()).isEmpty();
   });
 
   testWithHarness('a note whose record is held is marked, and says why', (

@@ -47,6 +47,8 @@ SyncStatus statusOf({
   now: now,
   watchingSince: now,
   staleAfter: const Duration(hours: 24),
+  stuckAfter: const Duration(days: 7),
+  activity: SyncActivity.idle,
   lastSuccessfulSync: now,
   pendingChanges: held.length,
   held: held,

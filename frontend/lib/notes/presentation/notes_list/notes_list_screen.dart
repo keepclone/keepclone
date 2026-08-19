@@ -163,10 +163,11 @@ class _NotesListScreenState extends State<NotesListScreen> {
               },
             ),
             actions: [
-              // Beside the account, and opening it: the state it reports is
-              // the account's, and everything it names a remedy for is
-              // actioned there.
-              SyncStatusIcon(onPressed: () => _openAccount(context, cubit)),
+              // Beside the account button, and opening the sync screen
+              // rather than the account: what it reports is sync's, and the
+              // answer to "why, and what does that cost me" is there
+              // (`doc/adr/0032-what-the-app-says-about-sync.md` §6).
+              const SyncStatusIcon(),
               IconButton(
                 tooltip: 'Account',
                 icon: const Icon(Icons.account_circle_outlined),
