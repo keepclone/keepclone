@@ -14,6 +14,7 @@ bridges them via one property in `application.yml`).
 | `POST /auth/keys` | mint a key, returned exactly once |
 | `DELETE /auth/keys/{id}` | revoke a key |
 | `GET /account/key-material` | the account's wrapped keyring, for a device that is unlocking |
+| `POST /account/key-material` | store an account's first keyring, adopting an account that has none |
 | `PUT /account/key-material` | replace it, after a passphrase change |
 | `POST /sync/push` | store snapshots, get back the `seq` range they occupied and what was refused |
 | `POST /sync/pull` | get snapshots after a cursor |
@@ -23,6 +24,16 @@ bridges them via one property in `application.yml`).
 
 `push` and `pull` mirror the client's `SyncTransport` exactly — that
 interface is the specification this was built to satisfy.
+
+**Key material is created once and replaced by a holder.** `POST` answers
+**409** `key_material_exists` when the account already has some and `PUT`
+answers **404** `no_key_material` when it has none, so which verb a client
+sends is what says whether it means to adopt an account or to rewrap one.
+Both are single conditional statements — `insert ... on conflict do nothing`
+and a filtered `update` — whose affected-row count is the answer, which is
+what makes two devices adopting one keyless account at the same moment
+resolve to exactly one winner without the server reading either document
+([`doc/encryption.md`](../../../doc/encryption.md)).
 
 **`/auth` is a mixed-authentication prefix.** `POST /auth/enrol` is anonymous
 because a device that has not enrolled has nothing to authenticate with,

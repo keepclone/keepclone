@@ -107,10 +107,32 @@ A `GET` that answers `404 {"error": "no_key_material"}` is a real answer, not
 a fault: the account has never had keys. The enrolling device then **adopts
 the account** — it generates a keyring and uploads it, which is the same path
 account creation takes. Records already in such an account carry `enc: "none"`
-and stay readable, and everything written afterwards is sealed. The narrow
-race this leaves is two devices adopting one keyless account inside a single
-round trip, where the later upload wins; it is not defended against, because
-it needs an account nobody has signed into since keys existed.
+and stay readable, and everything written afterwards is sealed.
+
+**Adoption is a create, and the server refuses a second one.** `POST` stores
+an account's first key material and answers `409
+{"error": "key_material_exists"}` to any later one, leaving what is stored
+byte for byte as the winner wrote it; `PUT` only ever replaces, and answers
+the same `404` as `GET` on an account that has none. The intent rides the
+verb rather than a flag a client could forget. The guard is a conditional
+statement whose affected-row count is the answer, so two adoptions arriving
+together cannot both succeed — the server still never looks inside the
+document.
+
+**A device that loses that race opens what the winner stored.** Its `POST` is
+refused, so it re-reads the account's material and unlocks it: first with the
+recovery code of the keyring it just generated, which is what makes an upload
+whose *answer* was lost harmless — if that upload did land, the material
+coming back is its own — and otherwise with the secret the user typed. With
+no secret it fails saying another device set the account's keys up first,
+leaving no session and no stored keyring. What it never does is write again,
+because overwriting the winner's material would strand every record the
+winner has already sealed.
+
+What stays unhandled is a device that cannot complete even the re-read —
+offline throughout, or killed mid-upload. It loses the keyring it generated,
+which costs an *empty* account: adoption only ever runs where nothing is
+sealed yet, so the user starts again.
 
 ## The record envelope
 

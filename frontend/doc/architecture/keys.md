@@ -24,6 +24,20 @@ code opens the keyring — and creating an account generates both instead of
 asking. Afterwards the keyring is read from the keychain and nothing asks
 again during ordinary use.
 
+**Adopting a keyless account is a create, and any failure of it is settled by
+reading.** `AuthService._adopt` generates a keyring and `POST`s it; the server
+stores an account's first material once and refuses a second one, so two
+devices adopting inside a round trip cannot both win. Whatever the `POST`
+fails with, the device re-reads what the account holds and opens *that*
+rather than writing again — with the recovery code of the keyring it just
+generated first, so an upload whose answer was lost lands on the keys it
+uploaded, and with the secret the user typed otherwise. Material that comes
+back missing means the upload never landed, and the failure the upload gave
+is what the user sees, so an offline device is told it could not reach the
+server rather than that the account has no keys. `_open` is the one place
+that turns material plus a secret into a keyring, and the unlocking path
+calls it too.
+
 **The one other place is the passphrase screen**, which is a rewrap and never
 a rotation: `PassphraseService` reads the account's key material, opens it
 with the secret offered, seals the keyring that came out under the new

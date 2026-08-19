@@ -92,6 +92,22 @@ class _FakeServer {
   /// which is exactly what the server reports as a 404.
   String? keyMaterialJson;
 
+  /// Key material another device stores in the moment between this one
+  /// reading and finding none and its own upload arriving.
+  ///
+  /// That gap is the whole of the race, and it is the only way to arrange it:
+  /// the loser cannot be told it lost until it tries to write.
+  String? adoptedAfterRead;
+
+  /// Whether an adoption is stored and its answer never gets back, standing
+  /// in for a timeout or a connection dropped after the write committed.
+  bool loseAdoptionResponse = false;
+
+  /// Whether an adoption never reaches the server at all.
+  bool adoptionNeverLands = false;
+
+  int adoptions = 0;
+
   http.Client get client => MockClient((request) async {
     paths.add(request.url.path);
 
@@ -106,13 +122,9 @@ class _FakeServer {
             : {'account_id': accountId, 'api_key': 'kc_minted'},
         createAccountStatus,
       ),
-      ('GET', '/account/key-material') => _json(
-        keyMaterialJson == null
-            ? {'error': 'no_key_material'}
-            : {'material_json': keyMaterialJson},
-        keyMaterialJson == null ? 404 : 200,
-      ),
-      ('PUT', '/account/key-material') => _storeKeyMaterial(request.body),
+      ('GET', '/account/key-material') => _readKeyMaterial(),
+      ('POST', '/account/key-material') => _adoptKeyMaterial(request.body),
+      ('PUT', '/account/key-material') => _replaceKeyMaterial(request.body),
       _ => _json(
         enrolStatus >= 400
             ? {'error': 'invalid_api_key'}
@@ -126,11 +138,40 @@ class _FakeServer {
     };
   });
 
-  http.Response _storeKeyMaterial(String body) {
-    keyMaterialJson =
-        (jsonDecode(body) as Map<String, Object?>)['material_json'] as String;
+  http.Response _readKeyMaterial() {
+    final material = keyMaterialJson;
+    if (material == null) {
+      keyMaterialJson = adoptedAfterRead;
+      return _json(const {'error': 'no_key_material'}, 404);
+    }
+    return _json({'material_json': material}, 200);
+  }
+
+  http.Response _adoptKeyMaterial(String body) {
+    if (adoptionNeverLands) {
+      throw http.ClientException('the connection went away');
+    }
+    if (keyMaterialJson != null) {
+      return _json(const {'error': 'key_material_exists'}, 409);
+    }
+    adoptions++;
+    keyMaterialJson = _materialFrom(body);
+    if (loseAdoptionResponse) {
+      throw http.ClientException('the connection went away');
+    }
     return _json(const {}, 204);
   }
+
+  http.Response _replaceKeyMaterial(String body) {
+    if (keyMaterialJson == null) {
+      return _json(const {'error': 'no_key_material'}, 404);
+    }
+    keyMaterialJson = _materialFrom(body);
+    return _json(const {}, 204);
+  }
+
+  String _materialFrom(String body) =>
+      (jsonDecode(body) as Map<String, Object?>)['material_json']! as String;
 
   http.Response _json(Map<String, Object?> body, int status) => http.Response(
     jsonEncode(body),
@@ -290,6 +331,83 @@ void main() {
 
     check(server.keyMaterialJson).isNotNull();
     check(authService.keyring).isNotNull();
+  });
+
+  test('adopting a keyless account keeps the keys it uploaded', () async {
+    await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+
+    check(server.adoptions).equals(1);
+    final reopened = await vault.unlock(
+      material: KeyMaterial.decode(server.keyMaterialJson!),
+      secret: authService.keyring!.recoveryCode,
+    );
+    check(reopened.idKey).deepEquals(authService.keyring!.idKey);
+  });
+
+  test('losing the adoption race lands on the winner\'s keys', () async {
+    final winner = await vault.create();
+    server.adoptedAfterRead = winner.material.encode();
+
+    await authService.enrol(
+      serverUrl: serverUrl,
+      apiKey: 'kc_key',
+      secret: winner.keyring.recoveryCode,
+    );
+
+    // The winner's keys, and its material still exactly as it wrote it --
+    // anything else would strand the records it has already sealed.
+    check(authService.keyring!.idKey).deepEquals(winner.keyring.idKey);
+    check(server.keyMaterialJson).equals(winner.material.encode());
+  });
+
+  test('losing the race without a secret says what happened', () async {
+    server.adoptedAfterRead = (await vault.create()).material.encode();
+    final winning = server.adoptedAfterRead;
+
+    await check(
+      authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key'),
+    ).throws<UnlockFailure>((it) {
+      it
+          .has((failure) => failure.message, 'message')
+          .contains('another device');
+    });
+
+    check(store.session).isNull();
+    check(keyringStore.keyring).isNull();
+    check(server.keyMaterialJson).equals(winning);
+  });
+
+  test('an adoption whose answer was lost still enrols', () async {
+    // The upload landed; only the response did not. Our own recovery code
+    // opens what comes back, so the account keeps the keys it already holds
+    // rather than losing the one copy of the code that opens them.
+    server.loseAdoptionResponse = true;
+
+    await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+
+    check(server.adoptions).equals(1);
+    final reopened = await vault.unlock(
+      material: KeyMaterial.decode(server.keyMaterialJson!),
+      secret: authService.keyring!.recoveryCode,
+    );
+    check(reopened.idKey).deepEquals(authService.keyring!.idKey);
+    check(store.session).isNotNull();
+  });
+
+  test('an adoption that never landed reports why', () async {
+    server.adoptionNeverLands = true;
+
+    await check(
+      authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key'),
+    ).throws<ApiException>((it) {
+      it
+          .has((failure) => failure.message, 'message')
+          .contains('could not reach the server');
+    });
+
+    check(server.keyMaterialJson).isNull();
+    check(store.session).isNull();
+    check(keyringStore.keyring).isNull();
   });
 
   test('a failed account creation does not attempt an enrolment', () async {

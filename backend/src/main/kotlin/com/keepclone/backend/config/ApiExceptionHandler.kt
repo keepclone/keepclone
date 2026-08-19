@@ -1,5 +1,6 @@
 package com.keepclone.backend.config
 
+import com.keepclone.backend.account.KeyMaterialExistsException
 import com.keepclone.backend.account.KeyMaterialMissingException
 import com.keepclone.backend.auth.InvalidApiKeyException
 import com.keepclone.backend.account.RegistrationClosedException
@@ -34,6 +35,15 @@ class ApiExceptionHandler {
     @ExceptionHandler(KeyMaterialMissingException::class)
     fun handleMissingKeyMaterial(exception: KeyMaterialMissingException) =
         error(HttpStatus.NOT_FOUND, "no_key_material")
+
+    /**
+     * A 409 that means "another device adopted this account first". The
+     * caller has to tell it apart from a refused write, because the way out
+     * is to read what is there and open it -- never to write again.
+     */
+    @ExceptionHandler(KeyMaterialExistsException::class)
+    fun handleKeyMaterialExists(exception: KeyMaterialExistsException) =
+        error(HttpStatus.CONFLICT, "key_material_exists")
 
     /**
      * The one failure whose body carries more than a code: a client below the

@@ -133,7 +133,7 @@ class PassphraseService {
   }
 
   Future<void> _upload(KeyMaterial material) =>
-      _requireAccount().storeKeyMaterial(material.encode());
+      _requireAccount().replaceKeyMaterial(material.encode());
 
   /// Throws rather than returning null: reaching here signed out is a wiring
   /// mistake, since the sign-in gate replaces every screen that could ask.

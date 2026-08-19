@@ -3,8 +3,9 @@
 same way the Flutter client drives it.
 
 Exercises the whole loop against a running server: register an account -> log
-in two devices -> store the account's wrapped key material and read it back
-unchanged from the other device -> push a whole-note snapshot from one -> pull it from the
+in two devices -> adopt the account by storing its wrapped key material,
+confirm a second adoption is refused and read the first back unchanged from
+the other device -> push a whole-note snapshot from one -> pull it from the
 other -> confirm the push ack reports a contiguous sequence range, which is
 what lets a client skip its own writes -> confirm a cursor only returns what
 is new and never runs past what it handed over -> confirm a replayed push is
@@ -185,15 +186,44 @@ def run(api: Api) -> Checks:
             ],
         }
     )
-    status, _ = api.put(
+    status, body = api.put(
         "/account/key-material", {"material_json": wrapped_keyring}, token_a
     )
-    check("storing key material returns 204", status == 204, f"status={status}")
+    check(
+        "a rewrap of an account with no keys is refused",
+        status == 404 and body["error"] == "no_key_material",
+        f"status={status} body={json.dumps(body)}",
+    )
+    status, _ = api.get("/account/key-material", token_a)
+    check("the refused rewrap stored nothing", status == 404, f"status={status}")
+
+    status, _ = api.post(
+        "/account/key-material", {"material_json": wrapped_keyring}, token_a
+    )
+    check("adopting the account returns 204", status == 204, f"status={status}")
 
     status, material = api.get("/account/key-material", token_b)
     check("the sibling device reads the same key material", status == 200)
     check(
         "key material survives the round trip unchanged",
+        material["material_json"] == wrapped_keyring,
+        json.dumps(material),
+    )
+
+    # The losing side of two devices adopting one keyless account. The winner's
+    # document has to survive it byte for byte, or the records it has already
+    # sealed become unreadable to everyone (doc/encryption.md).
+    status, body = api.post(
+        "/account/key-material", {"material_json": "a second keyring"}, token_b
+    )
+    check(
+        "a second adoption is refused",
+        status == 409 and body["error"] == "key_material_exists",
+        f"status={status} body={json.dumps(body)}",
+    )
+    _, material = api.get("/account/key-material", token_a)
+    check(
+        "the refused adoption left the first keyring alone",
         material["material_json"] == wrapped_keyring,
         json.dumps(material),
     )

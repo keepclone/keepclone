@@ -151,7 +151,7 @@ class AuthService {
     // Before the session, deliberately: an enrolment that cannot produce keys
     // must fail whole rather than leave a signed-in device that renders
     // nothing.
-    final keyring = await _unlockOrCreateKeys(
+    final keyring = await _unlockOrAdoptKeys(
       _accountApiClientFactory(serverUrl, response.token),
       secret,
     );
@@ -244,38 +244,85 @@ class AuthService {
     _session.value = null;
   }
 
-  /// Opens the account's keys, or mints them for an account that has none.
-  ///
-  /// Absent key material means nobody has ever enrolled this account with
-  /// encryption, so this device adopts it by generating keys and uploading
-  /// them. Records already in the log stay readable — they predate encryption
-  /// and carry `enc: "none"` — and everything written from now on is sealed.
-  ///
-  /// The narrow race this leaves is two devices adopting one keyless account
-  /// at the same time, where the later upload wins and the earlier device's
-  /// new records become unreadable. It is not defended against, because it
-  /// needs an account nobody has signed into since keys existed and two people
-  /// joining it within one round trip.
-  Future<Keyring> _unlockOrCreateKeys(
+  /// Opens the account's keys, or adopts an account that has none.
+  Future<Keyring> _unlockOrAdoptKeys(
     AccountApiClient account,
     String? secret,
   ) async {
     final stored = await account.keyMaterial();
-    if (stored == null) {
-      final created = await _keyringVault.create();
-      await account.storeKeyMaterial(created.material.encode());
+    if (stored == null) return _adopt(account, secret);
+    return _open(material: stored, secret: secret);
+  }
+
+  /// Claims a keyless account by generating its keys.
+  ///
+  /// Absent key material means nobody has ever enrolled this account with
+  /// encryption. Records already in the log stay readable — they predate
+  /// encryption and carry `enc: "none"` — and everything written from now on
+  /// is sealed.
+  ///
+  /// **The upload is a create, and any failure of it is settled by reading.**
+  /// The server stores an account's first key material once and refuses a
+  /// second one, so two devices adopting inside a single round trip cannot
+  /// both win; the loser opens what the winner stored rather than overwriting
+  /// keys the winner is already sealing records with. The same branch settles
+  /// an upload whose answer was lost, which is why it is one branch and not
+  /// two: what came back is either the winner's material or our own.
+  ///
+  /// What stays lost is an adoption that cannot complete even the re-read —
+  /// offline throughout, or killed mid-upload. It costs an empty account,
+  /// since adoption only ever runs where nothing is sealed yet, and the user
+  /// starts again.
+  Future<Keyring> _adopt(AccountApiClient account, String? secret) async {
+    final created = await _keyringVault.create();
+    try {
+      await account.createKeyMaterial(created.material.encode());
       return created.keyring;
+    } on ApiException {
+      final stored = await account.keyMaterial();
+      // Nothing to open, so the upload never landed: the failure worth
+      // reporting is the one the upload itself gave, which is what tells an
+      // offline device it could not reach the server.
+      if (stored == null) rethrow;
+      return _open(material: stored, secret: secret, ours: created.keyring);
+    }
+  }
+
+  /// Turns the account's stored material and the secret offered into keys.
+  ///
+  /// [ours] is the keyring this device generated a moment ago, when there is
+  /// one, and it is tried first: an upload answered ambiguously may well have
+  /// landed, and if it did then the material that came back is the one our own
+  /// recovery code opens. That is what keeps a dropped response from costing
+  /// the account the only copy of a recovery code the server already holds
+  /// material for.
+  Future<Keyring> _open({
+    required String material,
+    required String? secret,
+    Keyring? ours,
+  }) async {
+    final stored = KeyMaterial.decode(material);
+    if (ours != null) {
+      try {
+        return await _keyringVault.unlock(
+          material: stored,
+          secret: ours.recoveryCode,
+        );
+      } on UnlockFailure {
+        // It opens something else, so another device adopted this account
+        // first and only its secret gets in from here.
+      }
     }
 
     if (secret == null || secret.trim().isEmpty) {
-      throw const UnlockFailure(
-        'this account needs your recovery code or passphrase',
+      throw UnlockFailure(
+        ours == null
+            ? 'this account needs your recovery code or passphrase'
+            : "another device set up this account's keys first, so this one "
+                  "needs that device's recovery code",
       );
     }
-    return _keyringVault.unlock(
-      material: KeyMaterial.decode(stored),
-      secret: secret,
-    );
+    return _keyringVault.unlock(material: stored, secret: secret);
   }
 
   void dispose() => _session.dispose();

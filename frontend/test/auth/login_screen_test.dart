@@ -94,7 +94,16 @@ AuthService _authServiceWith({
       );
     }
     if (request.url.path == '/account/key-material') {
-      if (request.method == 'PUT') {
+      // Adoption is a create the server refuses a second time; these tests
+      // only ever reach that verb, since a rewrap lives on another screen.
+      if (request.method == 'POST' && storedKeyMaterial != null) {
+        return http.Response(
+          jsonEncode({'error': 'key_material_exists'}),
+          409,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method != 'GET') {
         storedKeyMaterial =
             (jsonDecode(request.body) as Map<String, Object?>)['material_json']
                 as String;

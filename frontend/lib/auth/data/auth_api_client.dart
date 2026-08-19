@@ -83,11 +83,26 @@ class AccountApiClient {
     }
   }
 
+  /// Stores the account's first key material, adopting a keyless account.
+  ///
+  /// Throws [ApiException] carrying `key_material_exists` when the account
+  /// already has some: another device adopted it first, and the way on is to
+  /// read what is there and open it, never to write again. The server refuses
+  /// this even when both uploads arrive at once, so the winner's document is
+  /// what every device ends up holding (`doc/encryption.md`).
+  Future<void> createKeyMaterial(String materialJson) => _api.postJson(
+    '/account/key-material',
+    KeyMaterialDto(materialJson: materialJson).toJson(),
+  );
+
   /// Replaces the account's key material with [materialJson].
   ///
   /// Whole-document replacement, because that is what a rewrap produces: the
   /// keyring is unchanged and only the sealed copies of it differ.
-  Future<void> storeKeyMaterial(String materialJson) => _api.putJson(
+  ///
+  /// It creates nothing. An account with no material throws [ApiException]
+  /// carrying `no_key_material`, so a rewrap can never become an adoption.
+  Future<void> replaceKeyMaterial(String materialJson) => _api.putJson(
     '/account/key-material',
     KeyMaterialDto(materialJson: materialJson).toJson(),
   );

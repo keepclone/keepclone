@@ -31,6 +31,15 @@ the server has nothing to unwrap it with
 ([ADR-0001](../../../../doc/adr/0001-server-never-reads-note-content.md),
 `doc/encryption.md`). The column is a string to this slice.
 
+**It is created once and replaced by a holder**, and both are enforced
+without reading it: `create` inserts on conflict do nothing, `replace`
+updates a row that has to exist, and a zero affected-row count is what
+raises `KeyMaterialExistsException` or `KeyMaterialMissingException`. An
+`existsById` followed by `save` would look equivalent and would not be —
+neither transaction sees the other's uncommitted row, so two devices
+adopting one keyless account would both succeed and the later one would
+strand the records the earlier one had already sealed.
+
 ## What a change here obliges
 
 **An endpoint takes the account from `AuthenticatedDevice`**, never from a

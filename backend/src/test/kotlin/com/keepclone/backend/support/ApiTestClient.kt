@@ -69,7 +69,12 @@ class ApiTestClient(
     fun readKeyMaterial(token: String): MvcResult =
         getJson("/account/key-material", token)
 
-    fun storeKeyMaterial(token: String, materialJson: String): MvcResult =
+    /** Adoption: the account's first key material. */
+    fun createKeyMaterial(token: String, materialJson: String): MvcResult =
+        postJson("/account/key-material", mapOf("material_json" to materialJson), token)
+
+    /** A rewrap: replaces material the account already has. */
+    fun replaceKeyMaterial(token: String, materialJson: String): MvcResult =
         putJson("/account/key-material", mapOf("material_json" to materialJson), token)
 
     /** Sends no `Authorization` header at all when [token] is null. */

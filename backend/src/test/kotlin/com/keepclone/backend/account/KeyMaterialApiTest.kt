@@ -11,13 +11,18 @@ import org.springframework.context.annotation.Import
 import org.springframework.http.HttpStatus
 import org.springframework.test.web.servlet.MockMvc
 import tools.jackson.databind.ObjectMapper
+import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 
 /**
  * The account's wrapped keyring over the wire.
  *
  * These tests exist mostly to pin what the server does *not* do: it does not
- * parse the document, does not judge it, and does not invent one when an
- * account has none (`doc/encryption.md`).
+ * parse the document, does not judge it, does not invent one when an account
+ * has none, and does not let one device's adoption overwrite another's
+ * (`doc/encryption.md`).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -25,6 +30,7 @@ import tools.jackson.databind.ObjectMapper
 class KeyMaterialApiTest @Autowired constructor(
     mockMvc: MockMvc,
     objectMapper: ObjectMapper,
+    private val keyMaterial: KeyMaterialService,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)
@@ -39,17 +45,26 @@ class KeyMaterialApiTest @Autowired constructor(
     fun `key material comes back byte for byte`() {
         val token = api.enrolNewAccount()
 
-        api.storeKeyMaterial(token, wrappedKeyring)
+        api.createKeyMaterial(token, wrappedKeyring)
 
         val stored = api.readJson(api.readKeyMaterial(token))
         assertThat(stored["material_json"].asString()).isEqualTo(wrappedKeyring)
     }
 
     @Test
+    fun `adopting an account answers 204`() {
+        val token = api.enrolNewAccount()
+
+        val result = api.createKeyMaterial(token, wrappedKeyring)
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.NO_CONTENT.value())
+    }
+
+    @Test
     fun `a second device reads what the first one stored`() {
         val apiKey = api.readJson(api.createAccount())["api_key"].asString()
         val first = api.enrol(apiKey, "device-a")
-        api.storeKeyMaterial(first, wrappedKeyring)
+        api.createKeyMaterial(first, wrappedKeyring)
 
         val second = api.enrol(apiKey, "device-b")
 
@@ -62,7 +77,7 @@ class KeyMaterialApiTest @Autowired constructor(
         val token = api.enrolNewAccount()
         val notJson = "this is not a document the server understands {{{"
 
-        api.storeKeyMaterial(token, notJson)
+        api.createKeyMaterial(token, notJson)
 
         assertThat(api.readJson(api.readKeyMaterial(token))["material_json"].asString())
             .isEqualTo(notJson)
@@ -79,24 +94,87 @@ class KeyMaterialApiTest @Autowired constructor(
     }
 
     @Test
-    fun `storing key material again replaces it`() {
+    fun `a second adoption is refused and changes nothing`() {
         val token = api.enrolNewAccount()
-        api.storeKeyMaterial(token, wrappedKeyring)
+        api.createKeyMaterial(token, wrappedKeyring)
+
+        val result = api.createKeyMaterial(token, "a keyring nobody else can open")
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.CONFLICT.value())
+        assertThat(api.readJson(result)["error"].asString())
+            .isEqualTo("key_material_exists")
+        assertThat(api.readJson(api.readKeyMaterial(token))["material_json"].asString())
+            .isEqualTo(wrappedKeyring)
+    }
+
+    /**
+     * The one case that has to reach past the HTTP boundary: MockMvc runs a
+     * request on the calling thread, so two adoptions can only be made to
+     * overlap by calling the service from two of them.
+     */
+    @Test
+    fun `two devices adopting at once leave exactly one keyring`() {
+        val accountId = UUID.fromString(
+            api.readJson(api.createAccount())["account_id"].asString(),
+        )
+        val documents = listOf("keyring from device a", "keyring from device b")
+        val start = CyclicBarrier(documents.size)
+        val threads = Executors.newFixedThreadPool(documents.size)
+
+        // Nothing here reads before it writes: a check followed by a save
+        // would let both through, because neither transaction can see the
+        // other's uncommitted row.
+        val stored = documents.map { document ->
+            threads.submit(
+                Callable {
+                    start.await()
+                    try {
+                        keyMaterial.create(accountId, document)
+                        document
+                    } catch (refused: KeyMaterialExistsException) {
+                        null
+                    }
+                },
+            )
+        }.mapNotNull { it.get() }
+        threads.shutdown()
+
+        assertThat(stored).hasSize(1)
+        assertThat(keyMaterial.read(accountId)).isEqualTo(stored.single())
+    }
+
+    @Test
+    fun `a rewrap replaces what the account had`() {
+        val token = api.enrolNewAccount()
+        api.createKeyMaterial(token, wrappedKeyring)
 
         val rewrapped = wrappedKeyring.replace("recovery", "passphrase")
-        api.storeKeyMaterial(token, rewrapped)
+        val result = api.replaceKeyMaterial(token, rewrapped)
 
+        assertThat(result.response.status).isEqualTo(HttpStatus.NO_CONTENT.value())
         assertThat(api.readJson(api.readKeyMaterial(token))["material_json"].asString())
             .isEqualTo(rewrapped)
+    }
+
+    @Test
+    fun `a rewrap of an account with no keys is refused and stores nothing`() {
+        val token = api.enrolNewAccount()
+
+        val result = api.replaceKeyMaterial(token, wrappedKeyring)
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.NOT_FOUND.value())
+        assertThat(api.readJson(result)["error"].asString()).isEqualTo("no_key_material")
+        assertThat(api.readKeyMaterial(token).response.status)
+            .isEqualTo(HttpStatus.NOT_FOUND.value())
     }
 
     @Test
     fun `one account cannot read or overwrite another's key material`() {
         val mine = api.enrolNewAccount("device-a")
         val theirs = api.enrolNewAccount("device-b")
-        api.storeKeyMaterial(theirs, wrappedKeyring)
+        api.createKeyMaterial(theirs, wrappedKeyring)
 
-        api.storeKeyMaterial(mine, "mine")
+        api.createKeyMaterial(mine, "mine")
 
         assertThat(api.readJson(api.readKeyMaterial(mine))["material_json"].asString())
             .isEqualTo("mine")
@@ -108,7 +186,7 @@ class KeyMaterialApiTest @Autowired constructor(
     fun `an empty document is refused`() {
         val token = api.enrolNewAccount()
 
-        val result = api.storeKeyMaterial(token, "")
+        val result = api.createKeyMaterial(token, "")
 
         assertThat(result.response.status).isEqualTo(HttpStatus.BAD_REQUEST.value())
     }
@@ -117,7 +195,7 @@ class KeyMaterialApiTest @Autowired constructor(
     fun `a document too large to be a keyring is refused`() {
         val token = api.enrolNewAccount()
 
-        val result = api.storeKeyMaterial(token, "x".repeat(16385))
+        val result = api.createKeyMaterial(token, "x".repeat(16385))
 
         assertThat(result.response.status).isEqualTo(HttpStatus.BAD_REQUEST.value())
     }
@@ -130,7 +208,14 @@ class KeyMaterialApiTest @Autowired constructor(
     }
 
     @Test
-    fun `storing key material requires a token`() {
+    fun `adopting an account requires a token`() {
+        val result = api.postJson("/account/key-material", mapOf("material_json" to "x"))
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.UNAUTHORIZED.value())
+    }
+
+    @Test
+    fun `rewrapping requires a token`() {
         val result = api.putJson("/account/key-material", mapOf("material_json" to "x"))
 
         assertThat(result.response.status).isEqualTo(HttpStatus.UNAUTHORIZED.value())

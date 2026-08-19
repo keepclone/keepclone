@@ -347,3 +347,35 @@ unopenable.
   with no stored secret — would otherwise be unreachable for the one user who
   needs it, the one who has forgotten the passphrase they are trying to
   replace.
+
+- **2026-08-19** — Adoption of a keyless account is now a **create the server
+  refuses twice**, which this record left as a race it named and accepted.
+  `POST /account/key-material` stores an account's first key material and
+  answers `409 key_material_exists` to any later one; `PUT` stops creating and
+  answers `404 no_key_material` when there is none, so a rewrap can never
+  become an adoption. The intent rides the verb rather than a flag a client
+  could forget, and the check is an affected-row count rather than a read, so
+  two devices adopting at the same moment resolve to one winner without the
+  server ever looking inside the document.
+
+  The client settles it by re-reading rather than by guessing. A refused
+  upload — and equally an upload answered ambiguously, which is the same
+  branch — fetches what the account now holds and opens it, trying the
+  recovery code of the keyring it just generated before the secret the user
+  typed. That second case is the older loss this closes: a device whose
+  response was dropped used to discard the keyring it had uploaded, taking
+  with it the only copy of the recovery code for material the server already
+  held.
+
+  **`apiVersion` stayed 1**, against
+  [ADR-0029](0029-api-version-negotiation.md) §1, which calls
+  `PUT`-no-longer-creating a breaking change. The maintainer's call: v1 has
+  not shipped, no client is deployed and there is no production data, so
+  there is no build the bump would protect. Recorded here rather than
+  re-argued in code.
+
+  What is still accepted: a device that cannot complete even the re-read —
+  offline throughout, or killed mid-upload — loses the keyring it generated.
+  That costs an *empty* account, because adoption only ever runs where nothing
+  is sealed yet. Nothing about the wrapping, the recovery kit or the escrow
+  position changes.
