@@ -1,0 +1,37 @@
+{
+	"folders": [
+		{
+			"name": "keepclone",
+			"path": ".."
+		},
+		{
+			"name": "roadmap",
+			"path": "../../roadmap"
+		},
+		{
+			"name": "friction",
+			"path": "../../friction"
+		},
+		{
+			"name": "agent1",
+			"path": "../../agent1"
+		},
+		{
+			"name": "agent2",
+			"path": "../../agent2"
+		},
+		{
+			"name": "agent3",
+			"path": "../../agent3"
+		},
+		{
+			"path": "../../../cairn"
+		}
+	],
+	"settings": {
+		"dart.flutterSdkPath": "../frontend/.fvm/flutter_sdk",
+		"yaml.schemas": {
+			"./doc/roadmap/task-meta.schema.json": "doc/roadmap/tasks/**/00-meta.yml"
+		}
+	}
+}
