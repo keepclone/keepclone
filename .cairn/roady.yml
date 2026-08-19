@@ -5,7 +5,7 @@
 # shared, so every working tree of this repository is a sibling of it
 # and ../keepclone-roadmap resolves identically from each one.
 
-store: ../keepclone-roadmap
+store: ../roadmap
 
 identity:
   name:  roady
