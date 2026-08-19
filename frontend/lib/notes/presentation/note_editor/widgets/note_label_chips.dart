@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../../domain/label_entry.dart';
 
 /// The note's labels, as they read under its body.
@@ -18,6 +19,12 @@ import '../../../domain/label_entry.dart';
 /// Renders nothing when the note has no labels. It sits inside the editor's
 /// scroll container, and an empty strip there would be a permanent blank gap
 /// under every unlabelled note.
+///
+/// **The chips paint no fill of their own** ([AppTheme.chipsWithoutAFill]).
+/// They sit on the note, and on a coloured one a `Chip`'s opaque
+/// `canvasColor` would be a grey blob in the middle of a screen that is
+/// otherwise all one colour. On an uncoloured note it changes nothing: the
+/// fill and the screen behind it are the same `surface`.
 class NoteLabelChips extends StatelessWidget {
   const NoteLabelChips({
     super.key,
@@ -41,19 +48,22 @@ class NoteLabelChips extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (labels.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 8, bottom: 16),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        children: [
-          for (final label in labels)
-            ActionChip(
-              label: Text(label.name),
-              visualDensity: VisualDensity.compact,
-              onPressed: enabled ? onOpenLabels : null,
-            ),
-        ],
+    return Theme(
+      data: AppTheme.chipsWithoutAFill(Theme.of(context)),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 16),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final label in labels)
+              ActionChip(
+                label: Text(label.name),
+                visualDensity: VisualDensity.compact,
+                onPressed: enabled ? onOpenLabels : null,
+              ),
+          ],
+        ),
       ),
     );
   }

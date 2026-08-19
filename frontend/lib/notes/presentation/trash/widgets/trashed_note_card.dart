@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/note_palette.dart';
 import '../../../domain/note_list_item.dart';
 
 /// A trashed note's card: what it says, and the only two things left to do
@@ -42,6 +43,13 @@ class TrashedNoteCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final title = item.note.title;
     return Card(
+      color: NotePalette.surfaceOf(
+        item.note.colour,
+        Theme.of(context).colorScheme.brightness,
+      ),
+      // Cleared for the reason `NoteCard` states: a card that blends a tint
+      // into the swatch paints something near the colour rather than it.
+      surfaceTintColor: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         child: Padding(

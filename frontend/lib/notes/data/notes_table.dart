@@ -14,6 +14,15 @@ class Notes extends Table {
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
 
+  /// The note's colour as `#RRGGBB`, or null for Default.
+  ///
+  /// A string, and the raw one the record carried. It is stored exactly as
+  /// given and never parsed here, which is what lets a value this build
+  /// cannot read survive a read and a re-push unchanged instead of being
+  /// normalised away -- `core/theme/note_palette.dart` is what reads it, at
+  /// render time (`doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md`).
+  TextColumn get colour => text().nullable()();
+
   /// Lexicographic manual-order key (see `util/rank_between.dart`), null
   /// until the note is first reordered. A string rather than an integer so
   /// that moving one note rewrites one row -- which matters here, because a

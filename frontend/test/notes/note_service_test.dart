@@ -440,6 +440,124 @@ void main() {
     check(after.map((i) => i.note.id)).deepEquals([older, newer]);
   });
 
+  group('a note\'s colour', () {
+    const coral = '#FAAFA8';
+
+    Future<int> queuedCount() async =>
+        (await database.select(database.recordSnapshots).get()).length;
+
+    test('is written and owed to the account like any other edit', () async {
+      final note = await service.createNote();
+      await pumpEventQueue();
+      final before = await queuedCount();
+
+      await service.setColour(note.id, coral);
+      await pumpEventQueue();
+
+      check(
+        await service.getNote(note.id),
+      ).isNotNull().has((n) => n.colour, 'colour').equals(coral);
+      check(await queuedCount()).equals(before + 1);
+      check((await latestQueued()).colour).equals(coral);
+    });
+
+    test('set again to what it already is writes nothing', () async {
+      // The sheet applies live and stays open, so a user comparing five
+      // colours comes back past the one they started on. Without this that
+      // would queue a version and restamp `updatedAt`, moving the note up a
+      // list it never changed in.
+      final note = await service.createNote();
+      await service.setColour(note.id, coral);
+      await pumpEventQueue();
+      final before = await queuedCount();
+      final unchanged = await service.getNote(note.id);
+
+      await service.setColour(note.id, coral);
+      await pumpEventQueue();
+
+      check(await queuedCount()).equals(before);
+      // `Note` compares by value, so this says nothing about it moved --
+      // `updatedAt` included, which is what the list is ordered by.
+      check(await service.getNote(note.id)).equals(unchanged);
+    });
+
+    test('cleared to Default stores nothing and queues a version', () async {
+      // Default is a real choice rather than the absence of one, so it is an
+      // edit the other devices are owed.
+      final note = await service.createNote();
+      await service.setColour(note.id, coral);
+      await pumpEventQueue();
+      final before = await queuedCount();
+
+      await service.setColour(note.id, null);
+      await pumpEventQueue();
+
+      check(
+        await service.getNote(note.id),
+      ).isNotNull().has((n) => n.colour, 'colour').isNull();
+      check(await queuedCount()).equals(before + 1);
+      check((await latestQueued()).colour).isNull();
+    });
+
+    test(
+      'this build cannot read is stored and pushed back unchanged',
+      () async {
+        // An importer may write a colour from a palette this app has never
+        // heard of. It renders uncoloured here and has to reach the next
+        // device intact, or a mixed fleet quietly strips it.
+        const foreign = 'oklch(0.7 0.1 200)';
+        final note = await service.createNote();
+        final now = DateTime.now();
+
+        await service.applyRemote(
+          note.id,
+          NoteSnapshot(
+            title: 'Groceries',
+            pinned: false,
+            archived: false,
+            labelIds: const [],
+            createdAt: now,
+            updatedAt: now,
+            colour: foreign,
+            document: null,
+          ),
+        );
+        await service.updateTitle(note.id, 'Shopping');
+        await pumpEventQueue();
+
+        check((await latestQueued()).colour).equals(foreign);
+      },
+    );
+
+    test('travels with a conflict copy', () async {
+      // The copy is the user's own edit kept as a note of its own, so it
+      // carries what they set on it.
+      final note = await service.createNote();
+      final now = DateTime.now();
+
+      await service.keepBoth(
+        note.id,
+        NoteSnapshot(
+          title: 'Groceries',
+          pinned: false,
+          archived: false,
+          labelIds: const [],
+          createdAt: now,
+          updatedAt: now,
+          colour: coral,
+          document: null,
+        ),
+        basedOn: 'change-1',
+      );
+
+      final notes = await service.watchNotes(archived: false).first;
+      final copy = notes.where(
+        (item) => item.note.title.startsWith('Conflicted copy'),
+      );
+      check(copy).single.has((i) => i.note.colour, 'colour').equals(coral);
+    });
+  });
+
   test('watchNote emits the note again every time it changes', () async {
     final note = await service.createNote();
     final titles = <String?>[];

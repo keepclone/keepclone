@@ -29,6 +29,14 @@ abstract class Note with _$Note {
     required DateTime createdAt,
     required DateTime updatedAt,
 
+    /// The note's colour as `#RRGGBB`, or null for Default.
+    ///
+    /// The raw string the record carries, not a parsed colour: the palette
+    /// resolves it at render time, and a value this build cannot read
+    /// renders uncoloured rather than being lost on the way in
+    /// (`core/theme/note_palette.dart`).
+    String? colour,
+
     /// When the note went to the trash, or null while it is live.
     ///
     /// Here rather than passed to the screens that care, so that a note

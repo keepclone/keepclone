@@ -81,3 +81,4 @@ record's `## Revisions` section and in git.
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | System | Accepted, built |
 | [0031](0031-the-notes-list-computes-its-own-layout.md) | The notes list computes its own layout | Client | Accepted, built |
 | [0032](0032-what-the-app-says-about-sync.md) | Sync is reported on two axes — what it is doing, and whether it can | Client | Accepted, built |
+| [0033](0033-note-colour-is-a-hex-rendered-per-brightness.md) | A note's colour is a hex on the record, rendered per brightness | System | Accepted, built |

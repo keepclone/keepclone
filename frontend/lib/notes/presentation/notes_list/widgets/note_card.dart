@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/note_palette.dart';
 import '../../../domain/label_entry.dart';
 import '../../../domain/label_index.dart';
 import '../../../domain/note_list_item.dart';
@@ -133,6 +134,10 @@ abstract final class NoteCardGeometry {
 /// child anywhere on the vertical axis would make that untrue silently, and
 /// the list's layout wrong with it
 /// (`frontend/doc/architecture/notes-list.md`).
+///
+/// **A colour is this card's surface and never a row of it.** That is what
+/// keeps a coloured card and an uncoloured one with the same content exactly
+/// as tall as each other, so nothing about colour reaches the prediction.
 class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
@@ -167,6 +172,17 @@ class NoteCard extends StatelessWidget {
     final message = attentionMessage;
     return Card(
       margin: NoteCardGeometry.margin,
+      color: NotePalette.surfaceOf(
+        note.colour,
+        Theme.of(context).colorScheme.brightness,
+      ),
+      // Cleared so the card paints the swatch rather than something near it.
+      // `Material` blends `surfaceTintColor` in at the card's elevation, and
+      // a colour that is nearly the one asked for is invisible in light and
+      // enough to miss a contrast bar in dark. Material 3 already defaults
+      // this to transparent; stated here because the swatch is not a default
+      // this app is willing to inherit.
+      surfaceTintColor: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         child: Padding(
@@ -228,6 +244,12 @@ class NoteCard extends StatelessWidget {
 /// layout constraint of this widget, while the index owns one rule about
 /// presenting them — the order they come back in — and the drawer and the
 /// pickers read that same list unbudgeted.
+///
+/// **The strip runs on [AppTheme.chipsWithoutAFill]**, because a `Chip`
+/// paints an opaque `canvasColor` behind itself whatever its own
+/// `backgroundColor` says — grey blobs over a coloured card. The reasoning
+/// is on that member; the strip's own business is that nothing here is a
+/// control, so nothing here has a fill to justify.
 class _LabelStrip extends StatelessWidget {
   const _LabelStrip({required this.labels});
 
@@ -235,14 +257,17 @@ class _LabelStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: NoteCardGeometry.labelGap,
-      runSpacing: NoteCardGeometry.labelGap,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        for (final entry in NoteCardGeometry.labelStripEntries(labels))
-          _LabelChip(text: entry),
-      ],
+    return Theme(
+      data: AppTheme.chipsWithoutAFill(Theme.of(context)),
+      child: Wrap(
+        spacing: NoteCardGeometry.labelGap,
+        runSpacing: NoteCardGeometry.labelGap,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          for (final entry in NoteCardGeometry.labelStripEntries(labels))
+            _LabelChip(text: entry),
+        ],
+      ),
     );
   }
 }

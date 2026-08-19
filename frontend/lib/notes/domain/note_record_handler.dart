@@ -32,6 +32,7 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
     'title',
     'pinned',
     'archived',
+    'colour',
     'label_ids',
     'created_at',
     'updated_at',

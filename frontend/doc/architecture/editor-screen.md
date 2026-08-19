@@ -407,20 +407,29 @@ choice as a block insertion rather than as an edit plus a label.
 
 `EditorBottomBar` is the frame the rest of the editor work hangs on: add,
 colour, markup, undo, redo and more, left to right, with three bottom sheets
-behind them. Most of what it offers does not exist yet — attachments and checkboxes
-behind the plus, note colour behind the palette, search / copy / send behind
-the more button — and each of those opens one plain
+behind them. Some of what it offers does not exist yet — attachments and
+checkboxes behind the plus, search / copy / send behind the more button — and
+each of those opens one plain
 `showNotYetImplementedDialog` rather than being absent. **That is the
 deliverable, not a shortcut**: the shape of the editor is decided once, and
-each entry is wired by the task that builds its feature. Two entries lead
-somewhere today: labels, to the existing labels screen, and delete.
+each entry is wired by the task that builds its feature. Three entries lead
+somewhere today: the palette, labels, to the existing labels screen, and
+delete.
 
 **Each sheet returns the choice; the bar decides what a choice can do.**
 `showAddToNoteSheet` and `showNoteActionsSheet` pop with an enum value the
 way `showSortOrderSheet` pops with a sort order, so "which of these is built"
 is one exhaustive `switch` in `_MoreButton` instead of five `Navigator` calls
 spread through the sheet rows. When a feature lands, the compiler names the
-place to wire it.
+place to wire it. The palette is the one sheet that does not pop with an
+answer, and for a reason of its own: it stays open and reports each tap, so
+what it hands back is a callback rather than a return value.
+
+**Colour goes through the bar the way delete does.** It carries the note's
+current colour so the sheet opens on the right tile, and reports a choice
+through `onColourChosen`; the screen wires that to `EditorSession.setColour`.
+The bar writes nothing itself, which is what lets the same sheet serve a
+selection over several notes later.
 
 **Delete is the screen's, though the control is the bar's.** The bar reports
 the choice through an `onDelete` callback and does none of it:
@@ -447,10 +456,26 @@ gone out to the other devices. The window, the navigator and the messenger
 are all read before the first `await`, because the context they come from is
 about to lose its route.
 
-**The palette sheet is empty on purpose.** Where the palette lives is settled
-here; which colours it holds and where one is stored on the record is not.
-Swatches that did nothing would prejudge that and would be the one
-placeholder in this editor that looks like a working control.
+**The palette sheet applies live and stays open**, which is what Keep does
+and what choosing a colour actually is: a comparison. A sheet that popped on
+the first tap would make the user reopen it to see the next colour against
+the note. `showNoteColourSheet` therefore reports every tap through an
+`onChosen` callback instead of popping with an answer, and holds the ticked
+tile itself so the tick moves without waiting for the note to come back
+through the database — which the sheet does not read, because it is meant to
+serve `F023`'s selection over several notes as well as one note's editor. It
+takes the current colour and reports a choice; that is its whole contract.
+
+It offers Default and Keep's eleven. The tiles are painted in the brightness
+the app is in, so each one shows what the note will look like, and what a tap
+reports is always the light hex — the colour's identity rather than its
+rendering
+([ADR-0033](../../../doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md)).
+The tick is matched case-insensitively, so a note imported with a lower-case
+hex shows as wearing that swatch instead of inviting the user to "fix" a
+colour that is already right. Every tile carries its name as a tooltip and a
+semantics label: what it says, it says in colour, and a colour is not
+something every user can read.
 
 **The app bar keeps pin and archive, and nothing else.** Undo, redo and
 labels used to sit there and are now the bar's, because one screen offering
@@ -561,6 +586,28 @@ One rule read from both ends of one scroll view: a bar paints nothing at the
 edge it is joined to, and `AppTheme.barSurface` the moment the note runs past
 it. A note short enough not to scroll leaves both bars bare, which is what
 stops one note from looking like three stacked panels.
+
+**A coloured note moves the whole statement onto its own colour.** The
+screen wears the note's surface — body, app bar and bottom strip — the way
+Keep does, rather than a coloured panel between two grey bars; the colour is
+resolved once in `_buildScreen` and handed to all three, so they cannot
+disagree about it. The bar's step is then taken off *that* colour
+(`NotePalette.barSurfaceOf`) instead of off `surface`, which is what keeps
+"the note runs on under here" true on a coloured note instead of losing it or
+contradicting it. Default and a value this build cannot read are the same
+thing here — no colour — and every one of the three falls back to its scheme
+role.
+
+`barSurfaceOf` blends the colour toward `onSurface` at 0.07. One expression
+for both brightnesses, and it is right in both because `onSurface` is dark in
+the light scheme and light in the dark one — so it darkens the step in light
+and lifts it in dark, which is the direction Material states elevation in
+each. **The alpha is a ceiling rather than a taste**: the controls on that bar
+are `onSurface` over it, and 0.07 is the largest step that keeps all eleven
+clear of 4.5:1 in dark. Fog is the binding one, at 4.54:1; 0.08 drops it to
+4.46. What it buys is a step of the same order as the uncoloured one —
+1.13–1.15 against 1.16 in light, 1.14–1.20 against 1.28 in dark — and
+`control_chrome_contrast_test.dart` holds both halves of that.
 
 **The role is `surfaceContainerHigh`, and the token it ought to be is
 `surfaceContainerLow`.** A bar over content is the layer a *filled* chip sits

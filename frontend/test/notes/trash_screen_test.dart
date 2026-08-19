@@ -2,6 +2,7 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 import 'package:keepclone/notes/presentation/trash/trash_screen.dart';
@@ -31,6 +32,34 @@ void main() {
 
     check(find.byType(TrashScreen).evaluate()).isNotEmpty();
     check(find.text('Shopping list').evaluate()).isNotEmpty();
+  });
+
+  testWithHarness('a trashed note keeps its colour', (tester, harness) async {
+    // The trash is where a note is recognised rather than read, and its
+    // colour is a large part of how one is recognised.
+    final coral = NotePalette.swatches.first;
+    final noteId = await trashedNote(harness, 'Shopping list');
+    await harness.noteService.setColour(noteId, coral.value);
+
+    await tester.pumpWidget(harness.wrap(const TrashScreen()));
+    await tester.pumpAndSettle();
+
+    final material = tester.widget<Material>(
+      find
+          .descendant(
+            of: find.byType(TrashedNoteCard),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    check(material.color).isNotNull();
+    check(
+      ElevationOverlay.applySurfaceTint(
+        material.color ?? coral.light,
+        material.surfaceTintColor,
+        material.elevation,
+      ),
+    ).equals(coral.light);
   });
 
   testWithHarness('an empty trash says so', (tester, harness) async {

@@ -57,6 +57,8 @@ class EditorBottomBar extends StatelessWidget {
     required this.onRedo,
     required this.onMarkup,
     required this.onDelete,
+    required this.onColourChosen,
+    this.colour,
     this.readOnly = false,
     this.trash,
   });
@@ -83,6 +85,19 @@ class EditorBottomBar extends StatelessWidget {
   /// and this bar is built from facts so a test can drive it without any of
   /// them.
   final VoidCallback onDelete;
+
+  /// The note's colour as `#RRGGBB`, or null for Default.
+  ///
+  /// The bar carries it only so the palette opens with the right tile
+  /// ticked; what it paints is the strip's business, not a control's.
+  final String? colour;
+
+  /// Reports the colour the user picked, null being Default.
+  ///
+  /// The bar reports and does not write, the same way [onDelete] does: the
+  /// sheet is meant to serve `F023`'s selection over several notes too, and a
+  /// control that reached for a note service could not.
+  final ValueChanged<String?> onColourChosen;
 
   /// Whether this note is one this device may not write.
   ///
@@ -138,7 +153,11 @@ class EditorBottomBar extends StatelessWidget {
               ),
               SayWhyDisabled(
                 onTap: sayWhy,
-                child: _ColourButton(enabled: !trashed),
+                child: _ColourButton(
+                  enabled: !trashed,
+                  colour: colour,
+                  onChosen: onColourChosen,
+                ),
               ),
               SayWhyDisabled(
                 onTap: sayWhy,
@@ -189,17 +208,34 @@ class _AddToNoteButton extends StatelessWidget {
   }
 }
 
+/// Opens the palette on the note's current colour, and passes on every
+/// choice made in it.
+///
+/// The sheet stays open and applies as it goes, so this reports each tap
+/// rather than one outcome at the end.
 class _ColourButton extends StatelessWidget {
-  const _ColourButton({required this.enabled});
+  const _ColourButton({
+    required this.enabled,
+    required this.colour,
+    required this.onChosen,
+  });
 
   final bool enabled;
+  final String? colour;
+  final ValueChanged<String?> onChosen;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: 'Colour',
       icon: const Icon(Icons.palette_outlined),
-      onPressed: enabled ? () => showNoteColourSheet(context) : null,
+      onPressed: enabled
+          ? () => showNoteColourSheet(
+              context,
+              selected: colour,
+              onChosen: onChosen,
+            )
+          : null,
     );
   }
 }

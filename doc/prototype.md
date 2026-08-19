@@ -22,6 +22,9 @@ how it's built.
 - [x] Pin notes
 - [x] Archive notes
 - [x] Labels: an inline picker in the editor, and a screen to manage them
+- [x] Note colour: Keep's eleven plus Default, stored as one hex on the
+      record and rendered per brightness
+      ([ADR-0033](adr/0033-note-colour-is-a-hex-rendered-per-brightness.md))
 - [x] Trash: a deleted note waits out a retention window — 7 days like
       Keep, or 14 or 30 — before it is purged everywhere
 - [x] Offline-first: works fully with no server, survives app restart
@@ -57,7 +60,7 @@ how it's built.
 - [ ] FTS search — the screen opens, and nothing searches yet. It has to be
       client-side, because the server never sees plaintext.
 - [ ] Drag-to-reorder (notes and checkbox items)
-- [ ] Background colors/images
+- [ ] Background images
 - [ ] Version history: older versions are kept, at a cadence you choose in
       settings, and nothing shows them yet
 - [ ] Sharing and key rotation — specified in

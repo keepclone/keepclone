@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/core/theme/note_palette.dart';
 
 /// The editor's control chrome, held to `frontend/CLAUDE.md`'s 4.5:1.
 ///
@@ -94,6 +95,99 @@ void main() {
       check(colours.onSurfaceVariant).not((c) {
         c.equals(colours.onSurface);
       });
+    }
+  });
+
+  group('a coloured note is one the text still reads on', () {
+    // The palette is Keep's, and this scheme is not: nothing guarantees the
+    // two agree until it is checked. `onSurface` is what a note's title, its
+    // body and its editor's controls are all drawn in, so it is the one pair
+    // that decides whether a swatch is usable at all.
+    for (final theme in {
+      'light': AppTheme.light(),
+      'dark': AppTheme.dark(),
+    }.entries) {
+      final colours = theme.value.colorScheme;
+
+      for (final swatch in NotePalette.swatches) {
+        test('${swatch.name} reads at 4.5:1 in ${theme.key}', () {
+          final surface = NotePalette.surfaceOf(
+            swatch.value,
+            colours.brightness,
+          );
+
+          check(
+            contrast(colours.onSurface, surface ?? colours.surface),
+          ).isGreaterOrEqual(4.5);
+        });
+
+        test('and so does a bar over ${swatch.name} in ${theme.key}', () {
+          // The strip and the app bar paint this, and an off style toggle
+          // and a disabled action sit on it with no fill of their own. It is
+          // what bounds the step `NotePalette.barSurfaceOf` may take.
+          final surface =
+              NotePalette.surfaceOf(swatch.value, colours.brightness) ??
+              colours.surface;
+
+          final bar = NotePalette.barSurfaceOf(surface, colours);
+
+          check(contrast(colours.onSurface, bar)).isGreaterOrEqual(4.5);
+        });
+      }
+    }
+
+    test('and so is any colour an importer sends, at every hue', () {
+      // The derivation exists for a palette this app has never heard of, so
+      // what it has to hold for is every hue rather than the eleven: the
+      // worst case is a fully saturated one, and it is not in the table.
+      final colours = AppTheme.dark().colorScheme;
+
+      for (var hue = 0.0; hue < 360; hue += 5) {
+        final source = HSLColor.fromAHSL(1, hue, 1, 0.5).toColor();
+        final hex = NotePalette.hexOf(source);
+
+        final derived = NotePalette.surfaceOf(hex, Brightness.dark);
+
+        check(
+          contrast(colours.onSurface, derived ?? colours.surface),
+          because: 'a note imported at hue $hue',
+        ).isGreaterOrEqual(4.5);
+      }
+    });
+  });
+
+  test('a bar over a coloured note is a step off it, of the usual size', () {
+    // The same statement the uncoloured editor makes, moved onto the note's
+    // own colour: the bar has to be visible over the note, and it must not
+    // become a band -- so it is measured against the step the screen already
+    // spends between `surface` and `barSurface`.
+    double step(Color from, Color to) => contrast(from, to) - 1;
+
+    for (final theme in {
+      'light': AppTheme.light(),
+      'dark': AppTheme.dark(),
+    }.entries) {
+      final colours = theme.value.colorScheme;
+      final plain = step(colours.surface, AppTheme.barSurface(colours));
+
+      for (final swatch in NotePalette.swatches) {
+        final surface =
+            NotePalette.surfaceOf(swatch.value, colours.brightness) ??
+            colours.surface;
+
+        final taken = step(surface, NotePalette.barSurfaceOf(surface, colours));
+
+        check(
+          taken,
+          because: '${swatch.name} in ${theme.key} has to show a bar over it',
+        ).isGreaterThan(0);
+        check(
+            taken / plain,
+            because: '${swatch.name} in ${theme.key} takes the usual step',
+          )
+          ..isGreaterOrEqual(0.4)
+          ..isLessOrEqual(2);
+      }
     }
   });
 

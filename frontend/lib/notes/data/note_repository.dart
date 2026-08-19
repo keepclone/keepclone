@@ -120,6 +120,7 @@ class NoteRepository {
       labelIds: labels.map((row) => row.labelId).toList(growable: false),
       createdAt: note.createdAt,
       updatedAt: note.updatedAt,
+      colour: note.colour,
       rank: note.rank,
       trashedAt: note.trashedAt,
       forkedFrom: _forkOriginOf(note),
@@ -232,9 +233,10 @@ class NoteRepository {
   /// A field left null is left alone, so `update(noteId)` naming nothing is
   /// the stamp for a change that happened in another table.
   ///
-  /// Trash state is deliberately not among them: it is a transition rather
-  /// than a value, and one nullable parameter cannot say both "leave it
-  /// alone" and "clear it". [trash] and [restore] own it.
+  /// Trash state and colour are deliberately not among them, for one
+  /// reason: a nullable parameter cannot say both "leave it alone" and
+  /// "clear it", and both of those have a cleared state somebody chooses.
+  /// [trash] and [restore] own the first, [setColour] the second.
   Future<bool> update(
     String noteId, {
     String? title,
@@ -247,6 +249,28 @@ class NoteRepository {
             title: Value.absentIfNull(title),
             pinned: Value.absentIfNull(pinned),
             archived: Value.absentIfNull(archived),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+    return updated > 0;
+  }
+
+  /// Gives the note a colour, or takes it away, and says whether that
+  /// changed anything.
+  ///
+  /// Its own method rather than a fourth parameter on [update], for the
+  /// reason the comment there gives about trash state: Default is a real
+  /// choice, so one nullable parameter cannot say both "leave it alone" and
+  /// "clear it". Here null means Default, and it is the only thing it means.
+  ///
+  /// The value is written exactly as given. Whether it is a colour this
+  /// build can render is `core/theme/note_palette.dart`'s question, asked
+  /// when the note is drawn.
+  Future<bool> setColour(String noteId, String? colour) async {
+    final updated =
+        await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
+          NotesCompanion(
+            colour: Value(colour),
             updatedAt: Value(DateTime.now()),
           ),
         );
@@ -338,6 +362,7 @@ class NoteRepository {
             title: Value(snapshot.title),
             pinned: Value(snapshot.pinned),
             archived: Value(snapshot.archived),
+            colour: Value(snapshot.colour),
             rank: Value(snapshot.rank),
             trashedAt: Value(snapshot.trashedAt),
             createdAt: snapshot.createdAt,
@@ -489,6 +514,7 @@ class NoteRepository {
       labelIds: labelIds,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      colour: row.colour,
       trashedAt: row.trashedAt,
     );
   }

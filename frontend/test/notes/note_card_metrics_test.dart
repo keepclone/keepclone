@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_index.dart';
 import 'package:keepclone/notes/domain/note.dart';
@@ -72,6 +73,13 @@ final _cases = <_CardCase>[
     preview: 'milk',
     marked: true,
   ),
+  _CardCase('a coloured note', preview: 'milk', coloured: true),
+  _CardCase(
+    'a coloured note with three labels',
+    preview: 'milk',
+    labels: ['Groceries', 'Household', 'Weekends'],
+    coloured: true,
+  ),
   _CardCase(
     'the marker beside a title that wraps, with three labels',
     title: 'A title far longer than one line of this card can hold, and more',
@@ -106,6 +114,27 @@ void main() {
       });
     }
   }
+
+  testWidgets('a colour is a surface and never a row of the card', (
+    tester,
+  ) async {
+    // `NoteCardMetrics` walks the card's rows; a colour adds none, so a
+    // coloured card and an uncoloured one with the same content are exactly
+    // as tall as each other. The day that stops being true the list packs
+    // from wrong numbers and draws cards on top of each other
+    // (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`).
+    final metrics = await _metricsOf(tester, columnWidth: _narrowColumnWidth);
+    final plain = _item(title: 'Shopping', preview: _lorem);
+    final coloured = _item(
+      title: 'Shopping',
+      preview: _lorem,
+      colour: NotePalette.swatches.first.value,
+    );
+
+    check(
+      metrics.heightOf(coloured, labels: const [], marked: false),
+    ).equals(metrics.heightOf(plain, labels: const [], marked: false));
+  });
 
   testWidgets('a note whose body grew is measured again, not remembered', (
     tester,
@@ -204,6 +233,7 @@ Widget _underTest({
     title: testCase.title,
     preview: testCase.preview,
     labelNames: testCase.labels,
+    colour: testCase.coloured ? NotePalette.swatches.first.value : null,
   );
   return _harness(
     textScale: textScale,
@@ -245,6 +275,7 @@ NoteListItem _item({
   required String preview,
   List<String> labelNames = const [],
   bool edited = false,
+  String? colour,
 }) => NoteListItem(
   note: Note(
     id: 'note-1',
@@ -254,6 +285,7 @@ NoteListItem _item({
     labelIds: [for (final name in labelNames) _idOf(name)],
     createdAt: DateTime.utc(2026, 8, 16),
     updatedAt: DateTime.utc(2026, 8, edited ? 17 : 16),
+    colour: colour,
   ),
   preview: preview,
 );
@@ -278,6 +310,7 @@ class _CardCase {
     required this.preview,
     this.labels = const [],
     this.marked = false,
+    this.coloured = false,
   });
 
   final String name;
@@ -285,4 +318,9 @@ class _CardCase {
   final String preview;
   final List<String> labels;
   final bool marked;
+
+  /// Whether the note wears one of the eleven. It must not move a single
+  /// number, which is why it is in the matrix rather than only in a case of
+  /// its own.
+  final bool coloured;
 }

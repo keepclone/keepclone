@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_index.dart';
 import 'package:keepclone/notes/domain/note.dart';
@@ -153,6 +154,65 @@ void main() {
     check(paragraph.didExceedMaxLines).isTrue();
   });
 
+  testWithHarness(
+    'a coloured card paints the swatch and not something near it',
+    (tester, harness) async {
+      // `Material` blends `surfaceTintColor` in at the card's elevation, so a
+      // card can be handed the right colour and paint a different one. Read
+      // what reaches the screen rather than what was passed in.
+      final coral = NotePalette.swatches.first;
+      await tester.pumpWidget(
+        harness.wrap(
+          _measured(_card(labelNames: const [], colour: coral.value)),
+        ),
+      );
+
+      check(_cardSurfaceOf(tester)).equals(coral.light);
+    },
+  );
+
+  testWithHarness('and its label chips paint no fill over that colour', (
+    tester,
+    harness,
+  ) async {
+    // A `Chip` paints an opaque `canvasColor` behind its shape whatever its
+    // own `backgroundColor` says, so without the theme the strip runs on
+    // these would be grey blobs on the swatch. This is the test that fails
+    // if a Flutter release moves that default back.
+    final coral = NotePalette.swatches.first;
+    await tester.pumpWidget(
+      harness.wrap(
+        _measured(_card(labelNames: ['Books'], colour: coral.value)),
+      ),
+    );
+
+    final fills = find.descendant(
+      of: find.byType(Chip),
+      matching: find.byType(PhysicalShape),
+    );
+    check(fills.evaluate()).isNotEmpty();
+    for (final element in fills.evaluate()) {
+      final shape = element.renderObject as RenderPhysicalShape?;
+      check(shape).isNotNull().has((s) => s.color.a, 'alpha').equals(0);
+    }
+  });
+
+  testWithHarness('a colour it cannot read leaves the card uncoloured', (
+    tester,
+    harness,
+  ) async {
+    // The note keeps the value; the card simply has nothing to paint with
+    // it. Nothing throws and no card is missing.
+    await tester.pumpWidget(
+      harness.wrap(
+        _measured(_card(labelNames: const [], colour: 'rgb(250 175 168)')),
+      ),
+    );
+
+    final card = tester.widget<Card>(find.byType(Card));
+    check(card.color).isNull();
+  });
+
   testWithHarness('a card laid out at its predicted height does not overflow', (
     tester,
     harness,
@@ -167,11 +227,31 @@ void main() {
   });
 }
 
+/// The colour the card actually puts on screen.
+///
+/// Not `Card.color`, which is only what it was handed: `Material` blends
+/// `surfaceTintColor` in at its own elevation before painting.
+Color? _cardSurfaceOf(WidgetTester tester) {
+  final material = tester.widget<Material>(
+    find
+        .descendant(of: find.byType(Card), matching: find.byType(Material))
+        .first,
+  );
+  final colour = material.color;
+  if (colour == null) return null;
+  return ElevationOverlay.applySurfaceTint(
+    colour,
+    material.surfaceTintColor,
+    material.elevation,
+  );
+}
+
 NoteCard _card({
   required List<String> labelNames,
   String title = 'Shopping',
   String preview = 'milk, bread and coffee',
   String? attentionMessage,
+  String? colour,
 }) {
   final labelIds = labelNames.map(_idOf).toList(growable: false);
   return NoteCard(
@@ -184,6 +264,7 @@ NoteCard _card({
         labelIds: labelIds,
         createdAt: DateTime.utc(2026, 8, 15),
         updatedAt: DateTime.utc(2026, 8, 15),
+        colour: colour,
       ),
       preview: preview,
     ),

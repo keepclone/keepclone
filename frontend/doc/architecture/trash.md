@@ -19,6 +19,15 @@ opened end up. The editor's own `watchNote` deliberately does *not* join that
 column — it would re-run per keystroke for a string the editor never reads
 ([`editor.md`](editor.md)).
 
+**A trashed note keeps its colour**, and it is the one thing about a note's
+appearance this card *does* copy from `NoteCard` — same
+`NotePalette.surfaceOf`, same cleared `surfaceTintColor`
+([ADR-0033](../../../doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md)).
+The trash is where a note is recognised rather than read, and its colour is
+a large part of how one is recognised. What it does not copy is the label
+strip, for the reason above: a note in a holding pen is being recognised,
+not filed.
+
 What the trash does not share is the list's layout. Its grid is a fixed
 220-pixel tile, so its card may hang the preview off an `Expanded`; a card
 whose height the list *predicts* may not, and `NoteCard` says so

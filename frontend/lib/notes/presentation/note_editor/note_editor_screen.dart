@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import '../../../settings/domain/settings_service.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/note_palette.dart';
 import '../../../sync/domain/record_attention.dart';
 import '../../../sync/domain/sync_status.dart';
 import '../../../sync/presentation/record_attention_text.dart';
@@ -192,12 +193,26 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         final trashedAt = session.note.trashedAt;
         final readOnly = (attention?.isFrozen ?? false) || trashedAt != null;
         final colours = Theme.of(context).colorScheme;
+        // The whole screen wears the note's colour, the way Keep does:
+        // resolved once here so the body, the app bar and the strip cannot
+        // disagree about it. Null is Default, and every one of the three
+        // falls back to its scheme role.
+        final noteColour = NotePalette.surfaceOf(
+          session.note.colour,
+          colours.brightness,
+        );
         return Scaffold(
+          backgroundColor: noteColour,
           appBar: AppBar(
             // Nothing at rest, and a surface once the note runs under it.
             // Material decides *when*; this decides which colour, so that the
-            // strip at the other end of the note can wear the same one.
-            backgroundColor: AppTheme.editorAppBarBackground(colours),
+            // strip at the other end of the note can wear the same one. On a
+            // coloured note "nothing" is that colour rather than `surface`,
+            // so the bar is part of the note instead of a grey lid on it.
+            backgroundColor: AppTheme.editorAppBarBackground(
+              colours,
+              noteColour: noteColour,
+            ),
             // Without this the two bars wear the same role and still do not
             // match: `AppBar` raises itself to elevation 3 once the note is
             // under it, and `Material` blends `surfaceTintColor` in at that
@@ -279,6 +294,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           bottomNavigationBar: _AboveTheKeyboard(
             child: _StripSurface(
               painted: _noteRunsUnderStrip,
+              noteColour: noteColour,
               child: _bottomStrip(
                 session,
                 readOnly: readOnly,
@@ -440,6 +456,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     return EditorBottomBar(
       noteId: widget.noteId,
       lastEditedAt: session.note.updatedAt,
+      colour: session.note.colour,
+      onColourChosen: session.setColour,
       canUndo: session.canUndo,
       canRedo: session.canRedo,
       onUndo: session.undo,
@@ -515,15 +533,27 @@ class _NoteScroll extends StatelessWidget {
 /// screen edge and the gesture inset is coloured with the strip rather than
 /// left as a bare band under it.
 class _StripSurface extends StatelessWidget {
-  const _StripSurface({required this.painted, required this.child});
+  const _StripSurface({
+    required this.painted,
+    required this.noteColour,
+    required this.child,
+  });
 
   final bool painted;
+
+  /// What the note itself is painting, or null when it has no colour. Both
+  /// of the strip's states are derived from it, so the bar steps off the
+  /// note rather than off a scheme role the note is not wearing.
+  final Color? noteColour;
+
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final colours = Theme.of(context).colorScheme;
-    final surface = painted ? AppTheme.barSurface(colours) : colours.surface;
+    final surface = painted
+        ? AppTheme.barSurface(colours, noteColour: noteColour)
+        : noteColour ?? colours.surface;
     return AnimatedContainer(
       // The same duration a theme change takes, which is what the app bar's
       // own scrolled-under transition runs on: the two ends of the note have

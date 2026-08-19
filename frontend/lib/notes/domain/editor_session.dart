@@ -150,6 +150,14 @@ class EditorSession extends ChangeNotifier {
 
   Future<void> toggleArchived() => _noteService.toggleArchived(_note.id);
 
+  /// Gives the note a colour, or takes it away with null for Default.
+  ///
+  /// Nothing is mirrored here: the new colour arrives back through the note
+  /// watch like every other field, which is what keeps this session and the
+  /// list beside it from disagreeing.
+  Future<void> setColour(String? colour) =>
+      _noteService.setColour(_note.id, colour);
+
   /// Attaches a label by name, creating it if the account has never used it.
   ///
   /// Typing a name is how most labels come into existence, so the label

@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/add_to_note_sheet.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
@@ -22,6 +23,8 @@ void main() {
     VoidCallback? onRedo,
     VoidCallback? onMarkup,
     VoidCallback? onDelete,
+    String? colour,
+    ValueChanged<String?>? onColourChosen,
     double gestureInset = 0,
   }) async {
     final bar = EditorBottomBar(
@@ -33,6 +36,8 @@ void main() {
       onRedo: onRedo ?? () {},
       onMarkup: onMarkup ?? () {},
       onDelete: onDelete ?? () {},
+      colour: colour,
+      onColourChosen: onColourChosen ?? (_) {},
       readOnly: readOnly,
     );
     await tester.pumpWidget(
@@ -331,7 +336,7 @@ void main() {
     }
   });
 
-  testWithHarness('the colour button opens a sheet with no colours in it', (
+  testWithHarness('the colour button opens the palette', (
     tester,
     harness,
   ) async {
@@ -340,7 +345,73 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.text('Colour').evaluate()).isNotEmpty();
-    check(find.text('Note colours are not built yet.').evaluate()).isNotEmpty();
+    // Default and Keep's eleven, each named so the choice is not carried by
+    // colour alone.
+    check(find.byTooltip('Default').evaluate()).isNotEmpty();
+    for (final swatch in NotePalette.swatches) {
+      check(
+        find.byTooltip(swatch.name).evaluate(),
+        because: swatch.name,
+      ).isNotEmpty();
+    }
+  });
+
+  testWithHarness('and a tap reports the swatch and leaves the sheet up', (
+    tester,
+    harness,
+  ) async {
+    // Choosing a colour is a comparison, so the sheet applies as it goes
+    // rather than popping with an answer.
+    final chosen = <String?>[];
+    await showBar(tester, harness, onColourChosen: chosen.add);
+    await tester.tap(find.byTooltip('Colour'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Coral'));
+    await tester.pumpAndSettle();
+
+    check(chosen).deepEquals([NotePalette.swatches.first.value]);
+    check(find.byTooltip('Coral').evaluate()).isNotEmpty();
+  });
+
+  testWithHarness('and Default reports no colour at all', (
+    tester,
+    harness,
+  ) async {
+    final chosen = <String?>[];
+    await showBar(
+      tester,
+      harness,
+      colour: NotePalette.swatches.first.value,
+      onColourChosen: chosen.add,
+    );
+    await tester.tap(find.byTooltip('Colour'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Default'));
+    await tester.pumpAndSettle();
+
+    check(chosen).deepEquals([null]);
+  });
+
+  testWithHarness('and the note\'s own colour is the one ticked', (
+    tester,
+    harness,
+  ) async {
+    // Matched however the value was spelled: a note imported with a
+    // lower-case hex is wearing that swatch, and a sheet that ticked nothing
+    // would invite the user to "fix" a colour that is already right.
+    final sand = NotePalette.swatches[2];
+    await showBar(tester, harness, colour: sand.value.toLowerCase());
+    await tester.tap(find.byTooltip('Colour'));
+    await tester.pumpAndSettle();
+
+    final ticked = find.descendant(
+      of: find.byTooltip(sand.name),
+      matching: find.byIcon(Icons.check),
+    );
+    check(ticked.evaluate()).isNotEmpty();
+    check(find.byIcon(Icons.check).evaluate()).length.equals(1);
   });
 
   testWithHarness('the more button offers five actions on the note', (

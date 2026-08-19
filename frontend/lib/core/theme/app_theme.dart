@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'note_palette.dart';
+
 /// Centralized Material 3 theme, seeded from a single color per
 /// CLAUDE.md's `ColorScheme.fromSeed` guidance.
 abstract final class AppTheme {
@@ -41,6 +43,12 @@ abstract final class AppTheme {
   /// bottom strip are one rule seen from two ends rather than two behaviours
   /// that can drift.
   ///
+  /// **[noteColour] moves the whole statement onto the note's own colour**
+  /// rather than switching it off. A coloured note runs on under its bars
+  /// exactly as an uncoloured one does, so the step is taken off the colour
+  /// it is stepping over (`NotePalette.barSurfaceOf`); the scheme role below
+  /// is what a note with no colour of its own steps over.
+  ///
   /// **`surfaceContainerLow` is the token this ought to be and is not.** It
   /// is what a *filled* chip resolves, which is the layer a bar over the note
   /// belongs to. But on this app's amber seed it lands three values off
@@ -50,7 +58,10 @@ abstract final class AppTheme {
   /// is the largest step available that still leaves an enabled control's
   /// `surfaceContainerHighest` fill a step above it, so the ladder stays in
   /// order: the note, a bar over it, the pressable things on that bar.
-  static Color barSurface(ColorScheme colours) => colours.surfaceContainerHigh;
+  static Color barSurface(ColorScheme colours, {Color? noteColour}) =>
+      noteColour == null
+      ? colours.surfaceContainerHigh
+      : NotePalette.barSurfaceOf(noteColour, colours);
 
   /// The editor app bar's background, which is nothing until the note runs
   /// under it.
@@ -62,12 +73,35 @@ abstract final class AppTheme {
   ///
   /// Scoped to the editor rather than put on `ThemeData.appBarTheme`: no
   /// other screen has been asked to behave this way.
-  static Color editorAppBarBackground(ColorScheme colours) =>
-      WidgetStateColor.resolveWith(
-        (states) => states.contains(WidgetState.scrolledUnder)
-            ? barSurface(colours)
-            : colours.surface,
-      );
+  ///
+  /// On a note with a [noteColour] the bar wears that colour at rest, which
+  /// is what makes the whole screen one surface instead of a coloured panel
+  /// between two grey bars.
+  static Color editorAppBarBackground(
+    ColorScheme colours, {
+    Color? noteColour,
+  }) => WidgetStateColor.resolveWith(
+    (states) => states.contains(WidgetState.scrolledUnder)
+        ? barSurface(colours, noteColour: noteColour)
+        : noteColour ?? colours.surface,
+  );
+
+  /// [theme] with the fill a `Chip` paints behind itself taken away, for a
+  /// strip of chips that sits on a note.
+  ///
+  /// **A `Chip` paints an opaque `canvasColor`, and no chip property reaches
+  /// it.** `RawChip` wraps itself in a `Material` with no colour of its own,
+  /// and a `Material` of the default `canvas` type falls back to
+  /// `ThemeData.canvasColor` — `surface`, under Material 3. Its
+  /// `backgroundColor` only reaches the `Ink` inside that, which the M3
+  /// defaults leave unset. So on a coloured note the chips would be grey
+  /// blobs over it, and taking `canvasColor` away for the subtree is the one
+  /// lever there is.
+  ///
+  /// It costs nothing on a note with no colour: what the chips stop painting
+  /// there is the same `surface` the screen behind them already paints.
+  static ThemeData chipsWithoutAFill(ThemeData theme) =>
+      theme.copyWith(canvasColor: Colors.transparent);
 
   /// How far [scrolledUnderEdge] reaches back over what is passing under it.
   ///

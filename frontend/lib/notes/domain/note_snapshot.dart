@@ -23,6 +23,7 @@ class NoteSnapshot {
     required this.createdAt,
     required this.updatedAt,
     required this.document,
+    this.colour,
     this.rank,
     this.trashedAt,
     this.forkedFrom,
@@ -45,6 +46,19 @@ class NoteSnapshot {
 
   /// AppFlowy's `Document.toJson()`, or null for a note never opened.
   final Map<String, Object?>? document;
+
+  /// The note's colour as `#RRGGBB`, or null for Default.
+  ///
+  /// **The stored value is always the light one**, whatever brightness the
+  /// palette was open in: it is the colour's identity, not its rendering,
+  /// and each device paints its own brightness from it
+  /// (`doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md`).
+  ///
+  /// Carried verbatim in both directions. A value this build cannot read
+  /// renders uncoloured and is re-emitted exactly as it arrived, so a device
+  /// that does understand it keeps it -- colour is decoration, and holding
+  /// the record over one would cost the user their text.
+  final String? colour;
 
   /// Lexicographic manual-order key; null until the note is first reordered.
   final String? rank;
@@ -82,6 +96,7 @@ class NoteSnapshot {
       'label_ids': labelIds,
       'created_at': createdAt.toUtc().toIso8601String(),
       'updated_at': updatedAt.toUtc().toIso8601String(),
+      if (colour != null) 'colour': colour,
       if (rank != null) 'rank': rank,
       if (trashedStamp != null) 'trashed_at': trashedStamp,
       if (forkedFrom != null) 'forked_from': forkedFrom?.toJson(),
@@ -105,6 +120,10 @@ class NoteSnapshot {
           (json['label_ids'] as List?)?.cast<String>() ?? const <String>[],
       createdAt: parseRecordTime(json['created_at']),
       updatedAt: parseRecordTime(json['updated_at']),
+      // Read as a string or not at all. A cast would throw on a writer that
+      // sent a number, and a note whose payload throws is a note quarantined
+      // over its decoration.
+      colour: json['colour'] is String ? json['colour'] as String : null,
       rank: json['rank'] as String?,
       trashedAt: parseOptionalRecordTime(json['trashed_at']),
       forkedFrom: ForkOrigin.fromJson(json['forked_from']),

@@ -1,6 +1,8 @@
 # What's not here (yet)
 
-Reminders, background colors/images, FTS search. Concurrent edits now fork
+Reminders, background images, FTS search. A note's *colour* is built
+([ADR-0033](../../../doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md));
+the image behind one is not, and is out of scope. Concurrent edits now fork
 and keep both sides; what is missing is the surface for *reviewing* a
 conflict copy — comparing the two, merging by hand, collapsing back to one
 (F013).

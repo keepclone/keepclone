@@ -255,6 +255,61 @@ void main() {
     });
   });
 
+  group('a note carries its colour across the wire', () {
+    // Additive, round-trippable, coupled to nothing: exactly the case
+    // ADR-0026 §3 covers, which is why the generation is not bumped for it.
+    const coral = '#FAAFA8';
+
+    NoteSnapshot noteWith({String? colour}) {
+      final now = DateTime.utc(2026, 8, 19);
+      return NoteSnapshot(
+        title: 'Groceries',
+        pinned: false,
+        archived: false,
+        labelIds: const [],
+        createdAt: now,
+        updatedAt: now,
+        colour: colour,
+        document: null,
+      );
+    }
+
+    test('a colour written here reads back as itself', () {
+      final read = NoteSnapshot.fromJson(noteWith(colour: coral).toJson());
+
+      check(read.colour).equals(coral);
+    });
+
+    test('and a note with none emits no field at all', () {
+      // Absence is how Default is expressed, and nothing else is inferred
+      // from it -- the same reading `trashed_at` has.
+      final json = noteWith().toJson();
+
+      check(json.containsKey('colour')).isFalse();
+      check(NoteSnapshot.fromJson(json).colour).isNull();
+    });
+
+    test('a value this build cannot read survives a read and a re-push', () {
+      // Colour is decoration: a device that cannot render one still has to
+      // hand it back intact, or a fleet where one client understands more
+      // colours than another would quietly strip them.
+      const foreign = 'oklch(0.7 0.1 200)';
+
+      final read = NoteSnapshot.fromJson(noteWith(colour: foreign).toJson());
+
+      check(read.colour).equals(foreign);
+      check(read.toJson()['colour']).equals(foreign);
+    });
+
+    test('a colour that is not a string reads as none, and throws not', () {
+      // A cast would throw, and a note whose payload throws is a note
+      // quarantined over its decoration.
+      final json = noteWith().toJson()..['colour'] = 42;
+
+      check(NoteSnapshot.fromJson(json).colour).isNull();
+    });
+  });
+
   group('what this device writes carries the stamp', () {
     late AppDatabase database;
     late SnapshotQueue queue;
@@ -274,6 +329,10 @@ void main() {
     Future<List<Map<String, Object?>>> assembledPayloads() async {
       final note = await services.notes.createNote();
       await services.notes.updateTitle(note.id, 'typed here');
+      // Coloured, so the note assembled here exercises every field it
+      // declares: an undeclared one would be carried by the gateway as if a
+      // newer writer had added it, and the check below is what says so.
+      await services.notes.setColour(note.id, '#FAAFA8');
       await services.labels.create('work');
       await services.devices.rename(deviceId: 'device-a', name: 'Pixel 8');
       await services.settings.markRecoveryKitSaved();
@@ -299,6 +358,16 @@ void main() {
         check(payload['min_read'], because: '${payload['kind']}').equals(1);
         check(payload['min_write'], because: '${payload['kind']}').equals(1);
       }
+    });
+
+    test('and a note carries the colour it was given', () async {
+      final payloads = await assembledPayloads();
+
+      final note = payloads.firstWhere(
+        (payload) => payload['kind'] == RecordKind.note.wireName,
+      );
+
+      check(note['colour']).equals('#FAAFA8');
     });
 
     test('and a kind assembles no field it has not declared', () async {

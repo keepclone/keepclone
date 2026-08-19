@@ -7,8 +7,8 @@ one — that is [`wire-contract.md`](wire-contract.md).
 ## One note, one snapshot
 
 A note syncs as a single snapshot carrying both its metadata (title,
-pinned, archived, labels, rank, `trashed_at`) and its document content
-([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
+pinned, archived, labels, `colour`, rank, `trashed_at`) and its document
+content ([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
 
 The client still separates Note from Document as a UI and state boundary —
 the notes list reads note state without touching document blobs, and
@@ -72,6 +72,25 @@ gateway — rather than a branch in the sync layer
 
 The three kinds that are not notes have their own page:
 [`account-records.md`](account-records.md).
+
+## Colour
+
+**A note's colour is one hex string, `#RRGGBB`, and it is always the light
+value** ([ADR-0033](../adr/0033-note-colour-is-a-hex-rendered-per-brightness.md)).
+Absent means Default. It is a value rather than a name from a closed set, so
+an importer translates whatever palette it came from into the field instead
+of agreeing a vocabulary with this app first; each client then renders its
+own brightness from the one stored value, which is what keeps the same note
+the same colour across devices that are not in the same theme.
+
+**A reader that meets anything else shows the note uncoloured**, throws
+nothing, quarantines nothing, and hands the value back exactly as it
+arrived. Colour is decoration: holding a record over it would cost the user
+their text, and normalising it would strip it for every device that does
+understand it. It is a declared payload field, so the round-trip is the
+client's own column rather than ADR-0026 §3's carry-through of unknown
+fields. The field is additive and coupled to nothing, so it did not bump the
+payload generation.
 
 ## Ordering
 

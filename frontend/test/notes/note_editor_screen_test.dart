@@ -5,6 +5,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
@@ -905,6 +906,104 @@ void main() {
       );
       check(scrollbar.evaluate()).isNotEmpty();
     });
+
+    /// The colour the screen behind the note paints.
+    ///
+    /// The `Scaffold`'s own background `Material`, which is the first one
+    /// under it -- read rather than taken off the widget, for the reason
+    /// [appBarSurfaceOf] gives.
+    Color? bodySurfaceOf(WidgetTester tester) {
+      final material = tester.widget<Material>(
+        find
+            .descendant(
+              of: find.byType(Scaffold),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      final colour = material.color;
+      if (colour == null) return null;
+      return ElevationOverlay.applySurfaceTint(
+        colour,
+        material.surfaceTintColor,
+        material.elevation,
+      );
+    }
+
+    /// [note] wearing Coral, which is the first of Keep's eleven.
+    Future<NoteSwatch> colour(TestHarness harness, String noteId) async {
+      final coral = NotePalette.swatches.first;
+      await harness.noteService.setColour(noteId, coral.value);
+      return coral;
+    }
+
+    testWithHarness('a coloured note is worn by the whole screen', (
+      tester,
+      harness,
+    ) async {
+      // Keep colours the screen, not a panel between two grey bars. `F048`
+      // and `F056` made the two bars one statement seen from two ends, and
+      // both ends resolve off the note's colour so they cannot disagree
+      // about it.
+      final note = await harness.noteService.createNote();
+      final coral = await colour(harness, note.id);
+
+      await openEditor(tester, harness, note.id);
+
+      check(bodySurfaceOf(tester)).equals(coral.light);
+      check(appBarSurfaceOf(tester)).equals(coral.light);
+      check(stripSurfaceOf(tester)).equals(coral.light);
+    });
+
+    testWithHarness('and the bar over it steps off the colour, not surface', (
+      tester,
+      harness,
+    ) async {
+      // The statement survives the colour rather than being lost to it: the
+      // strip still says "the note runs on under here", in a step taken off
+      // what the note is actually painting.
+      final note = await aLongNote(harness, lines: 60);
+      final coral = await colour(harness, note.id);
+
+      await openEditor(tester, harness, note.id);
+
+      final expected = NotePalette.barSurfaceOf(coral.light, colours);
+      check(stripSurfaceOf(tester)).equals(expected);
+      check(stripSurfaceOf(tester)).not((c) => c.equals(coral.light));
+      check(appBarSurfaceOf(tester)).equals(coral.light);
+    });
+
+    testWithHarness('and the app bar takes the same step once scrolled', (
+      tester,
+      harness,
+    ) async {
+      final note = await aLongNote(harness, lines: 60);
+      final coral = await colour(harness, note.id);
+      await openEditor(tester, harness, note.id);
+
+      await tester.drag(find.byType(AppFlowyEditor), const Offset(0, -400));
+      await tester.pumpAndSettle();
+
+      check(
+        appBarSurfaceOf(tester),
+      ).equals(NotePalette.barSurfaceOf(coral.light, colours));
+    });
+
+    testWithHarness('a colour the build cannot read leaves the screen bare', (
+      tester,
+      harness,
+    ) async {
+      // The note keeps the value and the screen simply has nothing to paint
+      // with it. Nothing throws, and the editor still opens.
+      final note = await harness.noteService.createNote();
+      await harness.noteService.setColour(note.id, 'rgb(250 175 168)');
+
+      await openEditor(tester, harness, note.id);
+
+      check(bodySurfaceOf(tester)).equals(colours.surface);
+      check(appBarSurfaceOf(tester)).equals(colours.surface);
+      check(stripSurfaceOf(tester)).equals(colours.surface);
+    });
   });
 
   group('the note\'s labels, under its body', () {
@@ -1432,9 +1531,7 @@ void main() {
       await tester.tap(find.byTooltip('Colour'));
       await tester.pumpAndSettle();
 
-      check(
-        find.text('Note colours are not built yet.').evaluate(),
-      ).isNotEmpty();
+      check(find.byTooltip('Default').evaluate()).isNotEmpty();
       check(find.text('Notes in Trash cannot be edited.').evaluate()).isEmpty();
     });
 

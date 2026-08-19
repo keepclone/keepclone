@@ -83,6 +83,58 @@ hold them together.
 + padding + outline`. The matrix test is what will notice if a release moves
 it.
 
+## A colour is a surface, and deliberately not an input
+
+A note's colour is `Card.color` and nothing else
+([ADR-0033](../../../doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md)).
+It adds no row, so it is not a term in the prediction and
+`NoteCardGeometry` does not mention it: a coloured card and an uncoloured
+one holding the same thing are exactly as tall as each other, and
+`note_card_metrics_test.dart` carries that as a case of its own as well as
+two coloured arrangements in the matrix.
+
+That is the whole reason to state it. Every other thing a card shows is a
+row, and a colour that had been added as one — a strip, a bar down the edge
+— would have had to enter the arithmetic above, where anything that enters
+is a number that can drift.
+
+`NotePalette.surfaceOf` resolves the note's stored hex against the
+brightness the app is in, and answers null for Default *and* for a value
+this build cannot read. Null is what `Card.color` wants for "the theme
+decides", so the unreadable case needs no branch here at all.
+
+**`surfaceTintColor` is cleared on the card.** `Material` blends the tint in
+at the card's elevation, so a card handed a swatch would paint something
+near it rather than it — invisible in light, and enough to miss a contrast
+bar in dark. Material 3 already defaults it to transparent; the card states
+it because a swatch is not a default worth inheriting, and
+`note_card_test.dart` asserts the colour that reaches the screen rather than
+the one that was passed in.
+
+### A `Chip` paints an opaque `canvasColor`, whatever its `backgroundColor` says
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/notes_list/widgets/note_card.dart
+    - frontend/lib/notes/presentation/note_editor/widgets/note_label_chips.dart
+    - frontend/lib/core/theme/app_theme.dart
+```
+
+`RawChip` wraps itself in a `Material` with no colour of its own, and a
+`Material` of the default `canvas` type falls back to `ThemeData.canvasColor`
+— `colorScheme.surface`, under Material 3. The chip's `backgroundColor` and
+`color` only reach the `Ink` *inside* that `Material`, which the M3 defaults
+leave unset. So a chip on a coloured card is a grey blob over the swatch, and
+no chip property reaches the thing painting it.
+
+The lever is the theme: `AppTheme.chipsWithoutAFill` is the app theme with
+`canvasColor` taken away, and both chip strips — the card's labels and the
+editor's — run on it. It costs nothing on an uncoloured note, where the fill
+and the surface behind it are the same colour. `note_card_test.dart` reads
+the `RenderPhysicalShape` the chip paints and asserts it is transparent, so a
+Flutter release that changes this fails there rather than on screen.
+
 ## Recomputing, and when
 
 `_NotesMasonry` is stateful for one reason: **the heights are not worked out

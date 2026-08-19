@@ -173,6 +173,26 @@ class NoteService {
     await _write(noteId, archived: !note.archived);
   }
 
+  /// Gives the note a colour, or takes it away with null for Default.
+  ///
+  /// **The note is read first, and a value it already has writes nothing.**
+  /// The palette applies on tap and stays open, so a user comparing five
+  /// colours comes back to the one they started on; without this that round
+  /// trip would queue a version per tap and stamp `updatedAt` each time,
+  /// moving the note up a list it never changed in. The debounce coalesces
+  /// the taps that *do* change something
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`), which makes trying
+  /// colours no worse than typing.
+  ///
+  /// [colour] is stored exactly as given. What it renders as, and whether
+  /// this build can render it at all, is the palette's question and is asked
+  /// when the note is drawn (`core/theme/note_palette.dart`).
+  Future<void> setColour(String noteId, String? colour) async {
+    final note = await getNote(noteId);
+    if (note == null || note.colour == colour) return;
+    await _writeThenQueue(noteId, () => _notes.setColour(noteId, colour));
+  }
+
   /// Moves a note to the trash.
   ///
   /// This is an ordinary edit, not a deletion: it syncs as a snapshot like
@@ -513,6 +533,7 @@ class NoteService {
       // The user's own edit time, not now: this is the version they typed,
       // and the list is ordered by when a note was last written to.
       updatedAt: forked.updatedAt,
+      colour: forked.colour,
       trashedAt: forked.trashedAt,
       // Deliberately unranked. A rank is a position among siblings, and two
       // notes claiming one position is exactly the ambiguity rank strings
