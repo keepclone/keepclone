@@ -330,7 +330,7 @@ class _MoreButton extends StatelessWidget {
     // the compiler where its entry is wired.
     switch (chosen) {
       case NoteAction.labels:
-        await openLabelSelection(context, noteId: noteId);
+        await openLabelSelection(context, noteIds: [noteId]);
       case NoteAction.delete:
         onDelete();
       case NoteAction.searchInNote:

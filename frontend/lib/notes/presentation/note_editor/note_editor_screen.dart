@@ -281,8 +281,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                       ),
                       footer: NoteLabelChips(
                         labels: session.labels,
-                        onOpenLabels: () =>
-                            openLabelSelection(context, noteId: widget.noteId),
+                        onOpenLabels: () => openLabelSelection(
+                          context,
+                          noteIds: [widget.noteId],
+                        ),
                         enabled: !readOnly,
                       ),
                     ),

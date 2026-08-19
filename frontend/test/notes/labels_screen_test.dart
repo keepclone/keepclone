@@ -114,7 +114,9 @@ void main() {
     await harness.labelService.trash(labelId);
     await harness.labelService.restore(labelId);
 
-    await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
+    await tester.pumpWidget(
+      harness.wrap(LabelsScreen.select(noteIds: [note.id])),
+    );
     await tester.pumpAndSettle();
 
     // Trashing rewrote no note, so the tick is still there afterwards.
@@ -170,7 +172,9 @@ void main() {
     final note = await harness.noteService.createNote();
     await harness.labelService.create('work');
 
-    await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
+    await tester.pumpWidget(
+      harness.wrap(LabelsScreen.select(noteIds: [note.id])),
+    );
     await tester.pumpAndSettle();
 
     // The page is reached to tick a label far more often than to type one,
@@ -192,7 +196,9 @@ void main() {
     final note = await harness.noteService.createNote();
     await harness.labelService.create('work');
 
-    await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
+    await tester.pumpWidget(
+      harness.wrap(LabelsScreen.select(noteIds: [note.id])),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'home');
     await tester.pumpAndSettle();
@@ -207,7 +213,9 @@ void main() {
     final note = await harness.noteService.createNote();
     await harness.labelService.create('work');
 
-    await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
+    await tester.pumpWidget(
+      harness.wrap(LabelsScreen.select(noteIds: [note.id])),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'work');
     await tester.pumpAndSettle();
@@ -222,7 +230,9 @@ void main() {
     final note = await harness.noteService.createNote();
     await harness.labelService.create('work');
 
-    await tester.pumpWidget(harness.wrap(LabelsScreen.select(noteId: note.id)));
+    await tester.pumpWidget(
+      harness.wrap(LabelsScreen.select(noteIds: [note.id])),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'home');
     await tester.pumpAndSettle();
@@ -244,7 +254,7 @@ void main() {
       final note = await harness.noteService.createNote();
 
       await tester.pumpWidget(
-        harness.wrap(LabelsScreen.select(noteId: note.id)),
+        harness.wrap(LabelsScreen.select(noteIds: [note.id])),
       );
       await tester.pumpAndSettle();
 
@@ -263,7 +273,7 @@ void main() {
       final note = await harness.noteService.createNote();
 
       await tester.pumpWidget(
-        harness.wrap(LabelsScreen.select(noteId: note.id)),
+        harness.wrap(LabelsScreen.select(noteIds: [note.id])),
       );
       await tester.pumpAndSettle();
       await tester.enterText(createField, 'work');
@@ -288,7 +298,7 @@ void main() {
       await harness.labelService.create('work');
 
       await tester.pumpWidget(
-        harness.wrap(LabelsScreen.select(noteId: note.id)),
+        harness.wrap(LabelsScreen.select(noteIds: [note.id])),
       );
       await tester.pumpAndSettle();
 
@@ -307,7 +317,7 @@ void main() {
       await harness.labelService.trash(workId);
 
       await tester.pumpWidget(
-        harness.wrap(LabelsScreen.select(noteId: note.id)),
+        harness.wrap(LabelsScreen.select(noteIds: [note.id])),
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'work');
@@ -321,6 +331,181 @@ void main() {
       check(labelled!.labelIds).deepEquals([workId]);
     },
   );
+
+  group('labelling a selection of notes', () {
+    /// Two notes and one label, which is the smallest selection that can
+    /// disagree about carrying it.
+    Future<(List<String>, String)> twoNotesAndALabel(
+      TestHarness harness,
+    ) async {
+      final first = await harness.noteService.createNote();
+      final second = await harness.noteService.createNote();
+      final labelId = (await harness.labelService.create('work'))!;
+      return ([first.id, second.id], labelId);
+    }
+
+    /// The tri-state the row shows for "work": true, false, or null for the
+    /// dash that says only some of the notes carry it.
+    bool? tickFor(WidgetTester tester, String name) => tester
+        .widget<CheckboxListTile>(find.widgetWithText(CheckboxListTile, name))
+        .value;
+
+    Future<List<String>> labelsOn(TestHarness harness, String noteId) async {
+      final note = await harness.noteService.getNote(noteId);
+      return note!.labelIds;
+    }
+
+    testWithHarness('the app bar counts what is being labelled', (
+      tester,
+      harness,
+    ) async {
+      // An account with no labels yet, which is the state the app bar is a
+      // title in rather than a filter field.
+      final first = await harness.noteService.createNote();
+      final second = await harness.noteService.createNote();
+
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteIds: [first.id, second.id])),
+      );
+      await tester.pumpAndSettle();
+
+      check(find.text('Label 2 notes').evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('a label every selected note carries is ticked', (
+      tester,
+      harness,
+    ) async {
+      final (noteIds, labelId) = await twoNotesAndALabel(harness);
+      for (final noteId in noteIds) {
+        await harness.noteService.addLabel(noteId: noteId, labelId: labelId);
+      }
+
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteIds: noteIds)),
+      );
+      await tester.pumpAndSettle();
+
+      check(tickFor(tester, 'work')).equals(true);
+    });
+
+    testWithHarness('a label only some of them carry is indeterminate', (
+      tester,
+      harness,
+    ) async {
+      // The third state, and the only thing a selection adds to this row: a
+      // ticked box would claim both notes have it and an empty one that
+      // neither does.
+      final (noteIds, labelId) = await twoNotesAndALabel(harness);
+      await harness.noteService.addLabel(
+        noteId: noteIds.first,
+        labelId: labelId,
+      );
+
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteIds: noteIds)),
+      );
+      await tester.pumpAndSettle();
+
+      check(tickFor(tester, 'work')).isNull();
+    });
+
+    testWithHarness('ticking it puts it on the notes that were missing it', (
+      tester,
+      harness,
+    ) async {
+      final (noteIds, labelId) = await twoNotesAndALabel(harness);
+      await harness.noteService.addLabel(
+        noteId: noteIds.first,
+        labelId: labelId,
+      );
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteIds: noteIds)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('work'));
+      await tester.pumpAndSettle();
+
+      check(await labelsOn(harness, noteIds.first)).deepEquals([labelId]);
+      check(await labelsOn(harness, noteIds.last)).deepEquals([labelId]);
+      check(tickFor(tester, 'work')).equals(true);
+    });
+
+    testWithHarness('unticking it takes it off all of them', (
+      tester,
+      harness,
+    ) async {
+      final (noteIds, labelId) = await twoNotesAndALabel(harness);
+      for (final noteId in noteIds) {
+        await harness.noteService.addLabel(noteId: noteId, labelId: labelId);
+      }
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteIds: noteIds)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('work'));
+      await tester.pumpAndSettle();
+
+      check(await labelsOn(harness, noteIds.first)).isEmpty();
+      check(await labelsOn(harness, noteIds.last)).isEmpty();
+      check(tickFor(tester, 'work')).equals(false);
+    });
+
+    testWithHarness('unticking takes both sides of a merge off every note', (
+      tester,
+      harness,
+    ) async {
+      // A note can carry both ids of a merged label, and leaving either
+      // behind resolves the label straight back onto it.
+      final first = await harness.noteService.createNote();
+      final second = await harness.noteService.createNote();
+      final kept = (await harness.labelService.create('work'))!;
+      final alias = (await harness.labelService.create('job'))!;
+      final noteIds = [first.id, second.id];
+      for (final noteId in noteIds) {
+        await harness.noteService.addLabel(noteId: noteId, labelId: kept);
+        await harness.noteService.addLabel(noteId: noteId, labelId: alias);
+      }
+      // Both ids now mean "work", and a note carrying both is what a device
+      // that labelled it on either side of the merge ends up with.
+      await harness.labelService.merge(loserId: alias, winnerId: kept);
+
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteIds: noteIds)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('work'));
+      await tester.pumpAndSettle();
+
+      check(await labelsOn(harness, noteIds.first)).isEmpty();
+      check(await labelsOn(harness, noteIds.last)).isEmpty();
+    });
+
+    testWithHarness('a label created here lands on every selected note', (
+      tester,
+      harness,
+    ) async {
+      final first = await harness.noteService.createNote();
+      final second = await harness.noteService.createNote();
+      final noteIds = [first.id, second.id];
+
+      await tester.pumpWidget(
+        harness.wrap(LabelsScreen.select(noteIds: noteIds)),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(createField, 'work');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final index = await harness.labelService.index();
+      for (final noteId in noteIds) {
+        final carried = index.activeOf(await labelsOn(harness, noteId));
+        check(carried.map((label) => label.name)).deepEquals(['work']);
+      }
+    });
+  });
 
   testWithHarness("the drawer's create entry lands in a focused create field", (
     tester,

@@ -12,12 +12,16 @@ import '../../../sync/presentation/record_attention_text.dart';
 import '../../../sync/presentation/sync_status_icon.dart';
 import '../../../sync/presentation/systemic_hold_banner.dart';
 import '../../../sync/presentation/update_required_banner.dart';
+import '../../../settings/domain/settings_service.dart';
 import '../../../sync/sync_module.dart';
 import '../../domain/label_index.dart';
 import '../../domain/note_copy_notice.dart';
 import '../../domain/note_list_item.dart';
+import '../labels/labels_screen.dart';
 import '../note_editor/note_editor_screen.dart';
+import '../note_editor/widgets/note_colour_sheet.dart';
 import '../search/search_screen.dart';
+import '../trash/widgets/trash_confirmations.dart';
 import 'layout/masonry_grid_delegate.dart';
 import 'layout/masonry_layout.dart';
 import 'layout/note_card_metrics.dart';
@@ -26,6 +30,7 @@ import 'notes_list_state.dart';
 import 'widgets/app_drawer.dart';
 import 'widgets/note_card.dart';
 import 'widgets/notes_search_bar.dart';
+import 'widgets/selection_app_bar.dart';
 import 'widgets/sort_order_sheet.dart';
 
 /// The padding around the grid, and the gap between two cards in it.
@@ -139,86 +144,234 @@ class _NotesListScreenState extends State<NotesListScreen> {
     await cubit.refreshStatus();
   }
 
+  /// Archives the selection, or takes it back out of the archive, and says
+  /// so with an undo.
+  ///
+  /// No question first: archiving is reversible, the notes are still in the
+  /// archive view, and the undo beside the notice is the same call with the
+  /// value flipped.
+  ///
+  /// The ids and the messenger are both read before the write. The selection
+  /// empties itself as the notes leave the view — which is what ends
+  /// multi-select here — so an undo reading it afterwards would act on
+  /// nothing.
+  Future<void> _archiveSelection(
+    NotesListCubit cubit,
+    NotesListState state,
+  ) async {
+    final noteIds = state.selectedNoteIds.toList(growable: false);
+    final archived = state.view != NotesView.archived;
+    final messenger = ScaffoldMessenger.of(context);
+    await cubit.setArchived(noteIds, archived: archived);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          '${_countOf(noteIds)} ${archived ? 'archived' : 'unarchived'}',
+        ),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => cubit.setArchived(noteIds, archived: !archived),
+        ),
+      ),
+    );
+  }
+
+  /// Asks, then moves the selection to the trash, and offers the undo.
+  ///
+  /// The question names the account's retention window rather than seven
+  /// days, for the reason the editor's own trashing does: a device that has
+  /// pulled a longer window has to say the longer one. The undo survives it
+  /// because the two catch different mistakes — the dialog a press that was
+  /// not meant, the notice a decision that changes once the notes are gone
+  /// from the list.
+  Future<void> _deleteSelection(
+    NotesListCubit cubit,
+    NotesListState state,
+  ) async {
+    final noteIds = state.selectedNoteIds.toList(growable: false);
+    final messenger = ScaffoldMessenger.of(context);
+    final window = context.read<SettingsService>().current.trashWindow;
+    final confirmed = await confirmTrashNotes(
+      context,
+      count: noteIds.length,
+      window: window,
+    );
+    if (!confirmed) return;
+    await cubit.trashNotes(noteIds);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('${_countOf(noteIds)} moved to trash'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => cubit.restoreNotes(noteIds),
+        ),
+      ),
+    );
+  }
+
+  /// Ticks labels over the whole selection, on the screen one note already
+  /// uses.
+  ///
+  /// Nothing to do on the way back: the list watches the notes and the label
+  /// set, so whatever happened there has already arrived.
+  Future<void> _labelSelection(NotesListState state) =>
+      openLabelSelection(context, noteIds: state.selectedNoteIds.toList());
+
+  /// "3 notes", or "1 note", which is how every notice on this screen counts.
+  String _countOf(List<String> noteIds) =>
+      '${noteIds.length} ${noteIds.length == 1 ? 'note' : 'notes'}';
+
   @override
   Widget build(BuildContext context) {
     return BlocBuilder<NotesListCubit, NotesListState>(
       builder: (context, state) {
         final cubit = context.read<NotesListCubit>();
+        final selected = state.selectedNoteIds.toList(growable: false);
 
-        return Scaffold(
-          appBar: AppBar(
-            titleSpacing: 0,
-            title: NotesSearchBar(
-              columnCount: state.columnCount,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
-              ),
-              onToggleColumns: () =>
-                  cubit.setColumnCount(state.columnCount == 1 ? 2 : 1),
-              onSelectOrder: () async {
-                final order = await showSortOrderSheet(
-                  context,
-                  selected: state.sortOrder,
-                );
-                if (order != null) cubit.setSortOrder(order);
-              },
+        return PopScope(
+          // Back leaves the selection rather than the screen, which is what
+          // a user who long-pressed by accident presses. It is the only pop
+          // this app intercepts.
+          canPop: !state.selecting,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) cubit.clearSelection();
+          },
+          child: Scaffold(
+            appBar: state.selecting
+                ? SelectionAppBar(
+                    count: selected.length,
+                    allPinned: state.allSelectedPinned,
+                    archived: state.view == NotesView.archived,
+                    onClose: cubit.clearSelection,
+                    // Sets a value over the whole selection rather than
+                    // toggling each note: ten toggles over a mixed selection
+                    // invert each note instead of doing what was pressed.
+                    onPin: () => cubit.setPinned(
+                      selected,
+                      pinned: !state.allSelectedPinned,
+                    ),
+                    onColour: () => showNoteColourSheet(
+                      context,
+                      selected: state.sharedColour,
+                      onChosen: (colour) => cubit.setColour(selected, colour),
+                    ),
+                    onLabel: () => _labelSelection(state),
+                    onArchive: () => _archiveSelection(cubit, state),
+                    onDelete: () => _deleteSelection(cubit, state),
+                  )
+                : _ListAppBar(
+                    state: state,
+                    cubit: cubit,
+                    onOpenAccount: () => _openAccount(context, cubit),
+                  ),
+            drawer: AppDrawer(
+              view: state.view,
+              labelFilterId: state.labelFilterId,
+              labelIndex: state.labelIndex,
+              onShowNotes: cubit.showActiveNotes,
+              onShowArchive: cubit.showArchivedNotes,
+              onShowLabel: cubit.showLabel,
             ),
-            actions: [
-              // Beside the account button, and opening the sync screen
-              // rather than the account: what it reports is sync's, and the
-              // answer to "why, and what does that cost me" is there
-              // (`doc/adr/0032-what-the-app-says-about-sync.md` §6).
-              const SyncStatusIcon(),
-              IconButton(
-                tooltip: 'Account',
-                icon: const Icon(Icons.account_circle_outlined),
-                onPressed: () => _openAccount(context, cubit),
-              ),
-              const SizedBox(width: 4),
-            ],
-          ),
-          drawer: AppDrawer(
-            view: state.view,
-            labelFilterId: state.labelFilterId,
-            labelIndex: state.labelIndex,
-            onShowNotes: cubit.showActiveNotes,
-            onShowArchive: cubit.showArchivedNotes,
-            onShowLabel: cubit.showLabel,
-          ),
-          body: Column(
-            children: [
-              // First, because it is the one that explains why nothing is
-              // reaching the server; the kit reminder can wait behind it.
-              const UpdateRequiredBanner(),
-              // Between the two on purpose: it explains less than "this app
-              // is too old to sync at all" and more than a reminder to save
-              // the recovery kit. It shows nothing while that first banner
-              // is up.
-              const SystemicHoldBanner(),
-              const RecoveryKitBanner(),
-              Expanded(
-                child: _NotesBody(state: state, cubit: cubit),
-              ),
-            ],
-          ),
-          floatingActionButton: FloatingActionButton(
-            onPressed: () async {
-              final note = await cubit.createNote();
-              if (!context.mounted) return;
-              await Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  // The one place that knows the note is new, and therefore
-                  // the only one that can say it may be discarded again.
-                  builder: (_) =>
-                      NoteEditorScreen(noteId: note.id, justCreated: true),
+            // The edge swipe would otherwise fight the long press that
+            // starts a selection, and the drawer goes nowhere a selection
+            // survives anyway.
+            drawerEnableOpenDragGesture: !state.selecting,
+            body: Column(
+              children: [
+                // First, because it is the one that explains why nothing is
+                // reaching the server; the kit reminder can wait behind it.
+                const UpdateRequiredBanner(),
+                // Between the two on purpose: it explains less than "this
+                // app is too old to sync at all" and more than a reminder to
+                // save the recovery kit. It shows nothing while that first
+                // banner is up.
+                const SystemicHoldBanner(),
+                const RecoveryKitBanner(),
+                Expanded(
+                  child: _NotesBody(state: state, cubit: cubit),
                 ),
-              );
-              await cubit.refreshStatus();
-            },
-            child: const Icon(Icons.add),
+              ],
+            ),
+            // Hidden while selecting, as Keep hides it: creating a note has
+            // nothing to do with the notes that are selected.
+            floatingActionButton: state.selecting
+                ? null
+                : FloatingActionButton(
+                    onPressed: () async {
+                      final note = await cubit.createNote();
+                      if (!context.mounted) return;
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          // The one place that knows the note is new, and
+                          // therefore the only one that can say it may be
+                          // discarded again.
+                          builder: (_) => NoteEditorScreen(
+                            noteId: note.id,
+                            justCreated: true,
+                          ),
+                        ),
+                      );
+                      await cubit.refreshStatus();
+                    },
+                    child: const Icon(Icons.add),
+                  ),
           ),
         );
       },
+    );
+  }
+}
+
+/// The list's ordinary app bar: the search field, and what is beside it.
+///
+/// A widget of its own so that the swap to [SelectionAppBar] is one line
+/// rather than two bars inlined in a ternary.
+class _ListAppBar extends StatelessWidget implements PreferredSizeWidget {
+  const _ListAppBar({
+    required this.state,
+    required this.cubit,
+    required this.onOpenAccount,
+  });
+
+  final NotesListState state;
+  final NotesListCubit cubit;
+  final VoidCallback onOpenAccount;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+
+  @override
+  Widget build(BuildContext context) {
+    return AppBar(
+      titleSpacing: 0,
+      title: NotesSearchBar(
+        columnCount: state.columnCount,
+        onTap: () => Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const SearchScreen())),
+        onToggleColumns: () =>
+            cubit.setColumnCount(state.columnCount == 1 ? 2 : 1),
+        onSelectOrder: () async {
+          final order = await showSortOrderSheet(
+            context,
+            selected: state.sortOrder,
+          );
+          if (order != null) cubit.setSortOrder(order);
+        },
+      ),
+      actions: [
+        // Beside the account button, and opening the sync screen rather than
+        // the account: what it reports is sync's, and the answer to "why,
+        // and what does that cost me" is there
+        // (`doc/adr/0032-what-the-app-says-about-sync.md` §6).
+        const SyncStatusIcon(),
+        IconButton(
+          tooltip: 'Account',
+          icon: const Icon(Icons.account_circle_outlined),
+          onPressed: onOpenAccount,
+        ),
+        const SizedBox(width: 4),
+      ],
     );
   }
 }
@@ -234,6 +387,19 @@ class _NotesBody extends StatelessWidget {
 
   final NotesListState state;
   final NotesListCubit cubit;
+
+  /// What a tap on a card does, which is not the same thing twice.
+  ///
+  /// While a selection is on, a tap adds a note to it or takes it out --
+  /// Keep's rule, and the reason a user can build a selection without
+  /// long-pressing every card. Otherwise it opens the note.
+  void _tapCard(BuildContext context, String noteId) {
+    if (state.selecting) {
+      cubit.toggleSelected(noteId);
+      return;
+    }
+    unawaited(_openNote(context, noteId));
+  }
 
   Future<void> _openNote(BuildContext context, String noteId) async {
     await Navigator.of(context).push(
@@ -275,7 +441,9 @@ class _NotesBody extends StatelessWidget {
                   // a fault.
                   attentionMessages: messages,
                   width: constraints.maxWidth,
-                  onOpenNote: (noteId) => _openNote(context, noteId),
+                  selectedNoteIds: state.selectedNoteIds,
+                  onTapNote: (noteId) => _tapCard(context, noteId),
+                  onLongPressNote: cubit.toggleSelected,
                 ),
               ],
             ],
@@ -372,7 +540,9 @@ class _NotesMasonry extends StatefulWidget {
     required this.columnCount,
     required this.attentionMessages,
     required this.width,
-    required this.onOpenNote,
+    required this.selectedNoteIds,
+    required this.onTapNote,
+    required this.onLongPressNote,
   });
 
   final List<NoteListItem> items;
@@ -389,7 +559,14 @@ class _NotesMasonry extends StatefulWidget {
   /// What the body was given across, padding included.
   final double width;
 
-  final void Function(String noteId) onOpenNote;
+  /// Which of these notes are selected. Not among the inputs the layout is
+  /// recomputed on, and that is the point: a selection border is drawn
+  /// inside a card's own bounds, so selecting one cannot change how tall it
+  /// is (`widgets/note_card.dart`).
+  final Set<String> selectedNoteIds;
+
+  final void Function(String noteId) onTapNote;
+  final void Function(String noteId) onLongPressNote;
 
   @override
   State<_NotesMasonry> createState() => _NotesMasonryState();
@@ -485,7 +662,9 @@ class _NotesMasonryState extends State<_NotesMasonry> {
       item: item,
       labelIndex: widget.labelIndex,
       attentionMessage: widget.attentionMessages[item.note.id],
-      onTap: () => widget.onOpenNote(item.note.id),
+      selected: widget.selectedNoteIds.contains(item.note.id),
+      onTap: () => widget.onTapNote(item.note.id),
+      onLongPress: () => widget.onLongPressNote(item.note.id),
     );
   }
 }

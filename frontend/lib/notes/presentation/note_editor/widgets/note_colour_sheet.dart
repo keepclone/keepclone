@@ -12,8 +12,9 @@ import '../../../../core/theme/note_palette.dart';
 /// is what keeps that from queueing a version per tap.
 ///
 /// It takes the current colour and reports a choice rather than reaching for
-/// a note, so the same sheet serves the editor's bottom bar and, later,
-/// `F023`'s selection bar over several notes at once.
+/// a note, so the same sheet serves the editor's bottom bar and the notes
+/// list's selection bar, which applies what it reports to every selected
+/// note.
 Future<void> showNoteColourSheet(
   BuildContext context, {
   required String? selected,

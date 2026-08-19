@@ -34,6 +34,7 @@ class NotesListCubit extends Cubit<NotesListState> {
            labelIndex: LabelIndex.empty,
            columnCount: 2,
            sortOrder: NoteSortOrder.lastEdited,
+           selectedNoteIds: const {},
          ),
        ) {
     _subscribeToNotes();
@@ -88,7 +89,30 @@ class NotesListCubit extends Cubit<NotesListState> {
                 (item) => _labelIndex.carriesLabel(item.note.labelIds, labelId),
               )
               .toList(growable: false);
-    emit(state.copyWith(notes: visible, labelIndex: _labelIndex));
+    emit(
+      state.copyWith(
+        notes: visible,
+        labelIndex: _labelIndex,
+        selectedNoteIds: _stillVisible(visible),
+      ),
+    );
+  }
+
+  /// The selection with everything that has left the list dropped.
+  ///
+  /// A note trashed, archived or filtered away on this device or another one
+  /// is not something the next press may act on, and the count must not read
+  /// higher than what is on screen. Pruning to empty leaves multi-select,
+  /// which is the same rule as deselecting the last note by hand -- and it is
+  /// what ends the mode after an archive or a delete, since those take every
+  /// selected note out of the view they were selected in.
+  Set<String> _stillVisible(List<NoteListItem> visible) {
+    if (state.selectedNoteIds.isEmpty) return const {};
+    final ids = {for (final item in visible) item.note.id};
+    return {
+      for (final id in state.selectedNoteIds)
+        if (ids.contains(id)) id,
+    };
   }
 
   /// Switches the visible slice, clearing the list first so the previous
@@ -102,6 +126,9 @@ class NotesListCubit extends Cubit<NotesListState> {
         labelFilterId: labelId,
         labelIndex: _labelIndex,
         notes: const [],
+        // The archive and the main list are different sets of notes, and a
+        // selection carried across is a selection of notes nobody can see.
+        selectedNoteIds: const {},
       ),
     );
     _subscribeToNotes();
@@ -113,6 +140,62 @@ class NotesListCubit extends Cubit<NotesListState> {
 
   void showLabel(String labelId) =>
       _switchTo(NotesView.label, labelId: labelId);
+
+  /// Adds a note to the selection, or takes it out.
+  ///
+  /// The one way in and the one way out: a long press and a tap while
+  /// selecting both land here, so entering multi-select and adding the
+  /// second note are the same operation.
+  void toggleSelected(String noteId) {
+    final selected = {...state.selectedNoteIds};
+    if (!selected.remove(noteId)) selected.add(noteId);
+    emit(state.copyWith(selectedNoteIds: selected));
+  }
+
+  /// Leaves multi-select, which is what close and the back gesture do.
+  void clearSelection() {
+    if (state.selectedNoteIds.isEmpty) return;
+    emit(state.copyWith(selectedNoteIds: const {}));
+  }
+
+  /// Pins every note named, or unpins them all.
+  ///
+  /// The selection survives it: the notes are still in the list, under the
+  /// pinned header, and the bar's control has become its opposite. What ends
+  /// multi-select is the notes leaving the view, which pinning does not do.
+  Future<void> setPinned(List<String> noteIds, {required bool pinned}) =>
+      _act(() => _noteService.setPinned(noteIds, pinned: pinned));
+
+  /// Archives every note named, or takes them back out of the archive.
+  ///
+  /// Both directions through one method, because the bar's entry is one
+  /// control reading the view it is in -- and because the undo beside
+  /// "archived" is this call with the value flipped.
+  Future<void> setArchived(List<String> noteIds, {required bool archived}) =>
+      _act(() => _noteService.setArchived(noteIds, archived: archived));
+
+  /// Gives every note named the same colour, or clears them all.
+  Future<void> setColour(List<String> noteIds, String? colour) =>
+      _act(() => _noteService.setColourOfAll(noteIds, colour));
+
+  /// Moves every note named to the trash.
+  Future<void> trashNotes(List<String> noteIds) =>
+      _act(() => _noteService.trashAll(noteIds));
+
+  /// Takes every note named back out of the trash, which is the undo beside
+  /// "moved to trash".
+  Future<void> restoreNotes(List<String> noteIds) =>
+      _act(() => _noteService.restoreAll(noteIds));
+
+  /// One write, and a fresh reading of what sync is owed afterwards.
+  ///
+  /// The count on the header is a function of the queue, and a batch adds a
+  /// row per note to it. Reading it here is the same courtesy the screen
+  /// already does on the way back from the editor.
+  Future<void> _act(Future<void> Function() write) async {
+    await write();
+    await refreshStatus();
+  }
 
   void setColumnCount(int columns) {
     if (state.columnCount == columns) return;

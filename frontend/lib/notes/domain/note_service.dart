@@ -210,6 +210,58 @@ class NoteService {
   Future<void> restore(String noteId) =>
       _writeThenQueue(noteId, () => _notes.restore(noteId));
 
+  /// Pins every note in [noteIds], or unpins every one of them.
+  ///
+  /// A value rather than a toggle, because the selection it comes from can
+  /// be mixed, and ten toggles over a mixed selection invert each note
+  /// instead of doing what the user pressed. Which value it is, is the
+  /// selection bar's question
+  /// (`notes/presentation/notes_list/widgets/selection_app_bar.dart`).
+  Future<void> setPinned(Iterable<String> noteIds, {required bool pinned}) =>
+      _overEach(noteIds, (noteId) => _write(noteId, pinned: pinned));
+
+  /// Archives every note in [noteIds], or takes every one of them back out.
+  Future<void> setArchived(
+    Iterable<String> noteIds, {
+    required bool archived,
+  }) => _overEach(noteIds, (noteId) => _write(noteId, archived: archived));
+
+  /// Gives every note in [noteIds] the same colour, or clears them all.
+  Future<void> setColourOfAll(Iterable<String> noteIds, String? colour) =>
+      _overEach(noteIds, (noteId) => setColour(noteId, colour));
+
+  /// Moves every note in [noteIds] to the trash.
+  Future<void> trashAll(Iterable<String> noteIds) => _overEach(noteIds, trash);
+
+  /// Takes every note in [noteIds] back out of the trash, which is what the
+  /// undo beside "moved to trash" asks for.
+  Future<void> restoreAll(Iterable<String> noteIds) =>
+      _overEach(noteIds, restore);
+
+  /// Runs [write] for every note named, so a selection changes whole or not
+  /// at all.
+  ///
+  /// Ten notes are ten rows, ten snapshots and ten outbox rows however this
+  /// is written -- a note is the unit of sync
+  /// (`doc/adr/0011-one-snapshot-per-note.md`) -- so the transaction buys
+  /// atomicity and nothing else, which is what it is for.
+  ///
+  /// [Transactor] is reentrant, so the per-note writes above nest into this
+  /// transaction rather than opening one each. That is what lets a batch
+  /// reuse them: every `markDirty` still lands inside the transaction that
+  /// wrote the row it promises
+  /// (`doc/adr/0016-snapshot-cadence-and-retention.md`).
+  Future<void> _overEach(
+    Iterable<String> noteIds,
+    Future<void> Function(String noteId) write,
+  ) {
+    return _transactor.run(() async {
+      for (final noteId in noteIds) {
+        await write(noteId);
+      }
+    });
+  }
+
   /// Asks for a note to be dropped now rather than at the end of its time in
   /// the trash.
   ///
@@ -268,6 +320,44 @@ class NoteService {
         await touch(noteId);
       }
     });
+  }
+
+  /// Puts one label on every note in [noteIds], in one transaction.
+  ///
+  /// A note that already carries it is left alone by [addLabel], which is
+  /// what makes ticking a row over a mixed selection put the label on the
+  /// notes missing it and nothing more.
+  Future<void> addLabelToAll({
+    required Iterable<String> noteIds,
+    required String labelId,
+  }) => _overEach(
+    noteIds,
+    (noteId) => addLabel(noteId: noteId, labelId: labelId),
+  );
+
+  /// Takes every id in [labelIds] off every note in [noteIds].
+  ///
+  /// **A plural of ids, not of labels.** A note can carry both sides of a
+  /// merge, so taking one label off a selection means unlinking every raw id
+  /// that resolves to it -- which is [LabelIndex.idsResolvingTo]'s answer and
+  /// the caller's to work out, since only the caller has the index.
+  ///
+  /// One [touch] per note whatever the number of links that moved: a note is
+  /// one record, and the same note touched twice would queue the same
+  /// version twice.
+  Future<void> removeLabelsFromAll({
+    required Iterable<String> noteIds,
+    required Iterable<String> labelIds,
+  }) => _overEach(noteIds, (noteId) => _unlinkAll(noteId, labelIds));
+
+  Future<void> _unlinkAll(String noteId, Iterable<String> labelIds) async {
+    var unlinked = false;
+    for (final labelId in labelIds) {
+      if (await _notes.unlinkLabel(noteId: noteId, labelId: labelId)) {
+        unlinked = true;
+      }
+    }
+    if (unlinked) await touch(noteId);
   }
 
   /// Records that something about the note changed even though no column of

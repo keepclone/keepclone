@@ -34,6 +34,27 @@ Future<bool> confirmTrashNote(
   action: 'Delete',
 );
 
+/// Whether the user confirmed moving [count] notes to the trash.
+///
+/// A selection of one asks the singular question, word for word: what the
+/// user is deleting is one note, and a sentence counting it would read as a
+/// different act from the same press in the editor.
+Future<bool> confirmTrashNotes(
+  BuildContext context, {
+  required int count,
+  required Duration window,
+}) {
+  if (count == 1) return confirmTrashNote(context, window: window);
+  return _confirm(
+    context,
+    title: 'Delete $count notes?',
+    message:
+        'These $count notes will be moved to the trash and permanently '
+        'deleted from all your devices after ${window.inDays} days.',
+    action: 'Delete',
+  );
+}
+
 /// Whether the user confirmed dropping one note for good.
 Future<bool> confirmDeleteForever(BuildContext context) => _confirm(
   context,

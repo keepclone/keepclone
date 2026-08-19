@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
+import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/domain/note.dart';
+import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
+import 'package:keepclone/notes/presentation/notes_list/widgets/notes_search_bar.dart';
+import 'package:keepclone/notes/presentation/notes_list/widgets/selection_app_bar.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
@@ -350,6 +354,438 @@ void main() {
     });
   });
 
+  group('selecting notes on the list', () {
+    /// Enters multi-select the way a user does, and on the card they meant.
+    Future<void> longPress(WidgetTester tester, String title) async {
+      await tester.longPress(_cardTitled(title));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapCard(WidgetTester tester, String title) async {
+      await tester.tap(_cardTitled(title));
+      await tester.pumpAndSettle();
+    }
+
+    /// The count on the selection bar, or null when the bar is not up.
+    String? selectionCount(WidgetTester tester) {
+      final bar = find.byType(SelectionAppBar);
+      if (bar.evaluate().isEmpty) return null;
+      final title = find.descendant(of: bar, matching: find.byType(Text));
+      return tester.widget<Text>(title.first).data;
+    }
+
+    /// Opens the overflow and picks one of its entries.
+    Future<void> chooseFromMore(WidgetTester tester, String entry) async {
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(entry));
+      await tester.pumpAndSettle();
+    }
+
+    /// Two notes on the list, one long-pressed and both selected.
+    Future<List<Note>> selectBoth(
+      WidgetTester tester,
+      TestHarness harness,
+    ) async {
+      final milk = await _noteTitled(harness, 'Milk');
+      final bread = await _noteTitled(harness, 'Bread');
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await longPress(tester, 'Milk');
+      await tapCard(tester, 'Bread');
+      return [milk, bread];
+    }
+
+    /// The note as it now stands. A future read rather than the stream the
+    /// screen watches: awaiting a drift stream in a widget test deadlocks
+    /// against the fake clock (`frontend/doc/architecture/testing.md`).
+    Future<Note> stored(TestHarness harness, Note note) async =>
+        (await harness.noteService.getNote(note.id))!;
+
+    testWithHarness('a long press selects the card it was on', (
+      tester,
+      harness,
+    ) async {
+      await _noteTitled(harness, 'Milk');
+      await _noteTitled(harness, 'Bread');
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+
+      await longPress(tester, 'Milk');
+
+      check(selectionCount(tester)).equals('1');
+      check(_cardFor(tester, 'Milk').selected).isTrue();
+      check(_cardFor(tester, 'Bread').selected).isFalse();
+      // The search bar and the button that makes notes both go: every
+      // control on screen now acts on the selection.
+      check(find.byType(NotesSearchBar).evaluate()).isEmpty();
+      check(find.byType(FloatingActionButton).evaluate()).isEmpty();
+    });
+
+    testWithHarness('a tap while selecting adds a note instead of opening it', (
+      tester,
+      harness,
+    ) async {
+      await selectBoth(tester, harness);
+
+      check(selectionCount(tester)).equals('2');
+      check(find.byType(NoteEditorScreen).evaluate()).isEmpty();
+    });
+
+    testWithHarness('and a second tap takes it back out', (
+      tester,
+      harness,
+    ) async {
+      await selectBoth(tester, harness);
+
+      await tapCard(tester, 'Bread');
+
+      check(selectionCount(tester)).equals('1');
+      check(_cardFor(tester, 'Bread').selected).isFalse();
+    });
+
+    testWithHarness('deselecting the last note leaves multi-select', (
+      tester,
+      harness,
+    ) async {
+      // Keep's rule: a bar over nothing offers actions with no subject.
+      await selectBoth(tester, harness);
+
+      await tapCard(tester, 'Bread');
+      await tapCard(tester, 'Milk');
+
+      check(find.byType(SelectionAppBar).evaluate()).isEmpty();
+      check(find.byType(NotesSearchBar).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('close leaves it with nothing selected', (
+      tester,
+      harness,
+    ) async {
+      await selectBoth(tester, harness);
+
+      await tester.tap(find.byTooltip('Cancel selection'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(SelectionAppBar).evaluate()).isEmpty();
+      check(_cardFor(tester, 'Milk').selected).isFalse();
+    });
+
+    testWithHarness('the system back gesture does too, and keeps the screen', (
+      tester,
+      harness,
+    ) async {
+      await selectBoth(tester, harness);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      check(find.byType(SelectionAppBar).evaluate()).isEmpty();
+      check(find.byType(NotesListScreen).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('a tap after leaving opens the note again', (
+      tester,
+      harness,
+    ) async {
+      // The tap has two meanings and only one of them may survive the
+      // selection it belonged to.
+      await selectBoth(tester, harness);
+      await tester.tap(find.byTooltip('Cancel selection'));
+      await tester.pumpAndSettle();
+
+      await tapCard(tester, 'Milk');
+
+      check(find.byType(NoteEditorScreen).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('pinning the selection moves it under the pinned header', (
+      tester,
+      harness,
+    ) async {
+      final notes = await selectBoth(tester, harness);
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Pinned').evaluate()).isNotEmpty();
+      for (final note in notes) {
+        check((await stored(harness, note)).pinned).isTrue();
+      }
+      // No control came back onto the card to say so: the section is what
+      // says it, and the bar is what did it.
+      check(find.byIcon(Icons.push_pin_outlined).evaluate()).isEmpty();
+    });
+
+    testWithHarness('a mixed selection pins rather than inverting itself', (
+      tester,
+      harness,
+    ) async {
+      // Ten toggles over a mixed selection invert each note instead of
+      // doing what the user pressed. The control sets a value.
+      final milk = await _noteTitled(harness, 'Milk');
+      final bread = await _noteTitled(harness, 'Bread');
+      await harness.noteService.togglePinned(milk.id);
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await longPress(tester, 'Milk');
+      await tapCard(tester, 'Bread');
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      check((await stored(harness, milk)).pinned).isTrue();
+      check((await stored(harness, bread)).pinned).isTrue();
+    });
+
+    testWithHarness('a selection that is all pinned offers to unpin it', (
+      tester,
+      harness,
+    ) async {
+      final notes = await selectBoth(tester, harness);
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      check(find.byTooltip('Unpin').evaluate()).isNotEmpty();
+      await tester.tap(find.byTooltip('Unpin'));
+      await tester.pumpAndSettle();
+
+      for (final note in notes) {
+        check((await stored(harness, note)).pinned).isFalse();
+      }
+    });
+
+    testWithHarness('colouring the selection paints every note in it', (
+      tester,
+      harness,
+    ) async {
+      final notes = await selectBoth(tester, harness);
+
+      await tester.tap(find.byTooltip('Colour'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Coral'));
+      await tester.pumpAndSettle();
+
+      for (final note in notes) {
+        check(
+          (await stored(harness, note)).colour,
+        ).equals(NotePalette.swatches.first.value);
+      }
+    });
+
+    testWithHarness('labelling it opens the label screen over both notes', (
+      tester,
+      harness,
+    ) async {
+      await selectBoth(tester, harness);
+
+      await tester.tap(find.byTooltip('Label'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Label 2 notes').evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('archiving it takes both notes out and offers an undo', (
+      tester,
+      harness,
+    ) async {
+      await selectBoth(tester, harness);
+
+      await chooseFromMore(tester, 'Archive');
+
+      check(find.text('2 notes archived').evaluate()).isNotEmpty();
+      check(find.text('No notes yet').evaluate()).isNotEmpty();
+      // The notes left the view, so the selection emptied itself with them.
+      check(find.byType(SelectionAppBar).evaluate()).isEmpty();
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(NoteCard).evaluate()).length.equals(2);
+    });
+
+    testWithHarness('deleting it asks first, naming the retention window', (
+      tester,
+      harness,
+    ) async {
+      final notes = await selectBoth(tester, harness);
+
+      await chooseFromMore(tester, 'Delete');
+
+      check(find.text('Delete 2 notes?').evaluate()).isNotEmpty();
+      check(find.textContaining('after 7 days').evaluate()).isNotEmpty();
+      // Nothing has happened yet, which is what makes the question worth
+      // asking.
+      for (final note in notes) {
+        check((await stored(harness, note)).trashedAt).isNull();
+      }
+    });
+
+    testWithHarness('and then trashes both, with an undo', (
+      tester,
+      harness,
+    ) async {
+      final notes = await selectBoth(tester, harness);
+      await chooseFromMore(tester, 'Delete');
+
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      check(find.text('2 notes moved to trash').evaluate()).isNotEmpty();
+      for (final note in notes) {
+        check((await stored(harness, note)).trashedAt).isNotNull();
+      }
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      for (final note in notes) {
+        check((await stored(harness, note)).trashedAt).isNull();
+      }
+      check(find.byType(NoteCard).evaluate()).length.equals(2);
+    });
+
+    testWithHarness('cancelling the question leaves the selection alone', (
+      tester,
+      harness,
+    ) async {
+      final notes = await selectBoth(tester, harness);
+      await chooseFromMore(tester, 'Delete');
+
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      for (final note in notes) {
+        check((await stored(harness, note)).trashedAt).isNull();
+      }
+      check(selectionCount(tester)).equals('2');
+    });
+
+    testWithHarness('a selection of one asks the question in the singular', (
+      tester,
+      harness,
+    ) async {
+      // The same sentence the editor asks: what is being deleted is one
+      // note, and counting it would read as a different act.
+      await _noteTitled(harness, 'Milk');
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await longPress(tester, 'Milk');
+
+      await chooseFromMore(tester, 'Delete');
+
+      check(find.text('Delete note?').evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('the archive selects too, and its menu unarchives', (
+      tester,
+      harness,
+    ) async {
+      // One control reading the view it is in, rather than a second entry
+      // that is wrong in one of them.
+      final milk = await _noteTitled(harness, 'Milk');
+      final bread = await _noteTitled(harness, 'Bread');
+      await harness.noteService.setArchived([
+        milk.id,
+        bread.id,
+      ], archived: true);
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Archive'));
+      await tester.pumpAndSettle();
+
+      await longPress(tester, 'Milk');
+      await tapCard(tester, 'Bread');
+      await chooseFromMore(tester, 'Unarchive');
+
+      check(find.text('2 notes unarchived').evaluate()).isNotEmpty();
+      for (final note in [milk, bread]) {
+        check((await stored(harness, note)).archived).isFalse();
+      }
+    });
+
+    testWithHarness('a label view selects the same way the main list does', (
+      tester,
+      harness,
+    ) async {
+      // One screen serves all three views, so this is free once selection
+      // exists -- and free is not the same as covered.
+      final milk = await _noteTitled(harness, 'Milk');
+      final labelId = (await harness.labelService.create('work'))!;
+      await harness.noteService.addLabel(noteId: milk.id, labelId: labelId);
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      // The drawer's entry, not the chip of the same name on the card
+      // behind it.
+      await tester.tap(
+        find.descendant(of: find.byType(Drawer), matching: find.text('work')),
+      );
+      await tester.pumpAndSettle();
+
+      await longPress(tester, 'Milk');
+
+      check(selectionCount(tester)).equals('1');
+    });
+
+    testWithHarness('the drawer is out of reach while a selection is on', (
+      tester,
+      harness,
+    ) async {
+      // Which is how a selection stays in the view it was made in: the
+      // archive and the main list are different sets of notes, and a
+      // selection carried across is a selection of notes nobody can see.
+      // The edge swipe goes too, because it would fight the long press.
+      await selectBoth(tester, harness);
+
+      check(find.byTooltip('Open navigation menu').evaluate()).isEmpty();
+      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+      check(scaffold.drawerEnableOpenDragGesture).isFalse();
+    });
+
+    testWithHarness('a note trashed elsewhere drops out of the selection', (
+      tester,
+      harness,
+    ) async {
+      // The count must never read higher than what is on screen, and the
+      // next press must not reach a note that has left the list.
+      final milk = await _noteTitled(harness, 'Milk');
+      await _noteTitled(harness, 'Bread');
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await longPress(tester, 'Milk');
+      await tapCard(tester, 'Bread');
+
+      await harness.noteService.trash(milk.id);
+      await tester.pumpAndSettle();
+
+      check(selectionCount(tester)).equals('1');
+    });
+
+    testWithHarness('the bar offers archive and delete, and nothing else', (
+      tester,
+      harness,
+    ) async {
+      // No copy: there is no user-facing copy operation in this app, and a
+      // disabled row would promise one.
+      await selectBoth(tester, harness);
+
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+
+      check(
+        find.byWidgetPredicate((widget) => widget is PopupMenuItem).evaluate(),
+      ).length.equals(2);
+      check(find.text('Archive').evaluate()).isNotEmpty();
+      check(find.text('Delete').evaluate()).isNotEmpty();
+      check(find.textContaining('Copy').evaluate()).isEmpty();
+      check(find.textContaining('Duplicate').evaluate()).isEmpty();
+    });
+  });
+
   group('the list lays itself out from the heights of its cards', () {
     testWithHarness('a short note gets a shorter card than a long one', (
       tester,
@@ -573,6 +1009,10 @@ Future<Note> _noteTitled(TestHarness harness, String title) async {
 /// The card showing [title], whichever section it ended up in.
 Finder _cardTitled(String title) =>
     find.ancestor(of: find.text(title), matching: find.byType(NoteCard));
+
+/// The card widget itself, for the state it was built with.
+NoteCard _cardFor(WidgetTester tester, String title) =>
+    tester.widget<NoteCard>(_cardTitled(title));
 
 /// The height of the card showing [title], as the grid laid it out.
 double _cardHeightOf(WidgetTester tester, String title) =>

@@ -117,9 +117,9 @@ abstract final class NoteCardGeometry {
 ///
 /// **That is everything it shows.** It offers no way to pin or archive the
 /// note, and says nothing about either state: both are the editor's, one tap
-/// away, and a card that carried them was mostly buttons. Keep's cards carry
-/// neither control either. Pinned notes are legible through the order the
-/// list is in until `F052` gives them a section of their own.
+/// away, or the selection bar's over several notes at once, and a card that
+/// carried them was mostly buttons. Keep's cards carry neither control
+/// either. What says a note is pinned is the section it sits in.
 ///
 /// Everything it draws comes from the one [NoteListItem] it is handed, and it
 /// reads nothing else: the preview was computed when the document was written
@@ -138,12 +138,17 @@ abstract final class NoteCardGeometry {
 /// **A colour is this card's surface and never a row of it.** That is what
 /// keeps a coloured card and an uncoloured one with the same content exactly
 /// as tall as each other, so nothing about colour reaches the prediction.
+/// [selected] is the same promise, kept a different way: the border is drawn
+/// inside the card's own bounds, so a selected card is exactly as tall as an
+/// unselected one and the prediction never hears about selection at all.
 class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
     required this.item,
     required this.labelIndex,
     required this.onTap,
+    this.onLongPress,
+    this.selected = false,
     this.attentionMessage,
   });
 
@@ -165,72 +170,126 @@ class NoteCard extends StatelessWidget {
 
   final VoidCallback onTap;
 
+  /// What a long press on this card asks for, or null where nothing does.
+  ///
+  /// It is the whole of this card's part in multi-select: the list decides
+  /// what a press means and what a tap means while one is on
+  /// (`notes_list_screen.dart`).
+  final VoidCallback? onLongPress;
+
+  /// Whether this note is in the list's selection, which the card says with
+  /// a border and nothing else.
+  ///
+  /// No checkbox and no overlay: `F050` took the controls off a card on
+  /// purpose, and the count and the actions are the selection bar's.
+  final bool selected;
+
   @override
   Widget build(BuildContext context) {
     final note = item.note;
     final labels = labelIndex.activeOf(note.labelIds);
     final message = attentionMessage;
-    return Card(
-      margin: NoteCardGeometry.margin,
-      color: NotePalette.surfaceOf(
-        note.colour,
-        Theme.of(context).colorScheme.brightness,
-      ),
-      // Cleared so the card paints the swatch rather than something near it.
-      // `Material` blends `surfaceTintColor` in at the card's elevation, and
-      // a colour that is nearly the one asked for is invisible in light and
-      // enough to miss a contrast bar in dark. Material 3 already defaults
-      // this to transparent; stated here because the swatch is not a default
-      // this app is willing to inherit.
-      surfaceTintColor: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: NoteCardGeometry.padding,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                // The marker sits beside the title's first line rather than
-                // in the middle of it: a title of six lines centres nothing
-                // useful.
+    final theme = Theme.of(context);
+    return Semantics(
+      // A border is a state only a sighted user can read, and a state only
+      // some users can read is not one the app has reported.
+      selected: selected,
+      child: GestureDetector(
+        // One `LongPressGestureRecognizer` for this card, which is what
+        // `F026` extends rather than replaces: a detector builds a single
+        // recognizer for the whole `onLongPress*` family, so the drag's
+        // `onLongPressMoveUpdate` is a second callback on this one rather
+        // than a second recognizer competing with it in the arena. It is
+        // deliberately unwired here -- a half-built drag is worse than none.
+        onLongPressStart: onLongPress == null ? null : (_) => onLongPress!(),
+        child: Card(
+          margin: NoteCardGeometry.margin,
+          // Painted inside the card rather than padded into it: a `Material`
+          // draws its shape's border within the box it was given, so
+          // selecting a card moves nothing and `NoteCardMetrics` has to know
+          // nothing about it. `note_card_test.dart` measures a selected card
+          // against an unselected one and asserts they are the same height.
+          shape: selected
+              ? RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(_cornerRadius),
+                  side: BorderSide(
+                    color: theme.colorScheme.primary,
+                    width: _borderWidth,
+                  ),
+                )
+              : null,
+          color: NotePalette.surfaceOf(
+            note.colour,
+            theme.colorScheme.brightness,
+          ),
+          // Cleared so the card paints the swatch rather than something near
+          // it. `Material` blends `surfaceTintColor` in at the card's
+          // elevation, and a colour that is nearly the one asked for is
+          // invisible in light and enough to miss a contrast bar in dark.
+          // Material 3 already defaults this to transparent; stated here
+          // because the swatch is not a default this app is willing to
+          // inherit.
+          surfaceTintColor: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: NoteCardGeometry.padding,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (message != null) ...[
-                    _AttentionMarker(message: message),
-                    const SizedBox(width: NoteCardGeometry.markerGap),
-                  ],
-                  // The card's one flexible child, and it divides the row's
-                  // width rather than the column's height: without it a
-                  // `Text` in a `Row` lays out unbounded and runs off the
-                  // side instead of wrapping.
-                  Expanded(
-                    child: Text(
-                      note.title.isEmpty ? 'Untitled note' : note.title,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+                  Row(
+                    // The marker sits beside the title's first line rather
+                    // than in the middle of it: a title of six lines centres
+                    // nothing useful.
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (message != null) ...[
+                        _AttentionMarker(message: message),
+                        const SizedBox(width: NoteCardGeometry.markerGap),
+                      ],
+                      // The card's one flexible child, and it divides the
+                      // row's width rather than the column's height: without
+                      // it a `Text` in a `Row` lays out unbounded and runs
+                      // off the side instead of wrapping.
+                      Expanded(
+                        child: Text(
+                          note.title.isEmpty ? 'Untitled note' : note.title,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ),
+                    ],
                   ),
+                  const SizedBox(height: NoteCardGeometry.titleGap),
+                  Text(
+                    item.preview,
+                    maxLines: NoteCardGeometry.previewMaxLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  if (labels.isNotEmpty) ...[
+                    const SizedBox(height: NoteCardGeometry.labelStripGap),
+                    _LabelStrip(labels: labels),
+                  ],
                 ],
               ),
-              const SizedBox(height: NoteCardGeometry.titleGap),
-              Text(
-                item.preview,
-                maxLines: NoteCardGeometry.previewMaxLines,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              if (labels.isNotEmpty) ...[
-                const SizedBox(height: NoteCardGeometry.labelStripGap),
-                _LabelStrip(labels: labels),
-              ],
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 }
+
+/// Material's own card radius, mirrored because a shape carrying a
+/// [BorderSide] has to state its corner too and `CardTheme` leaves that to
+/// the framework's defaults. Not in [NoteCardGeometry]: nothing here is a
+/// number the card's height is made of.
+const _cornerRadius = 12.0;
+
+/// Wide enough to read as chosen on a coloured card, and drawn inside the
+/// card either way, so it costs no layout.
+const _borderWidth = 2.0;
 
 /// The note's labels, at most three entries of them.
 ///

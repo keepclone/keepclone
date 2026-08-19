@@ -31,6 +31,18 @@ abstract class NotesListState with _$NotesListState {
     required LabelIndex labelIndex,
     required int columnCount,
     required NoteSortOrder sortOrder,
+
+    /// The notes a batch action would act on, by id.
+    ///
+    /// Ids rather than items, because the list underneath re-emits: a note
+    /// another device edits arrives as a new [NoteListItem] and the same id.
+    /// Empty is the ordinary state and is what [selecting] means by "not
+    /// selecting" -- there is no second flag that can disagree with it
+    /// (`frontend/doc/architecture/notes-list.md`).
+    ///
+    /// `freezed` compares collections deeply, so a set here is a value like
+    /// every other field.
+    required Set<String> selectedNoteIds,
   }) = _NotesListState;
 
   const NotesListState._();
@@ -62,4 +74,43 @@ abstract class NotesListState with _$NotesListState {
     for (final item in notes)
       if (item.note.pinned == pinned) item,
   ];
+
+  /// Whether the list is in multi-select, which is exactly "something is
+  /// selected".
+  ///
+  /// Keep's rule, and the reason deselecting the last note leaves the mode:
+  /// a selection bar over nothing offers actions with no subject.
+  bool get selecting => selectedNoteIds.isNotEmpty;
+
+  /// The selected notes, in the order the list already has them.
+  ///
+  /// The cubit prunes [selectedNoteIds] to what is visible, so this is as
+  /// long as the selection is; it is derived rather than stored for the
+  /// reason [pinnedNotes] is.
+  List<NoteListItem> get selectedNotes => [
+    for (final item in notes)
+      if (selectedNoteIds.contains(item.note.id)) item,
+  ];
+
+  /// Whether every selected note is already pinned.
+  ///
+  /// What turns the bar's pin control into an unpin: the action sets a value
+  /// over the whole selection rather than toggling each note, so a mixed
+  /// selection pins rather than inverting itself.
+  bool get allSelectedPinned {
+    final selected = selectedNotes;
+    return selected.isNotEmpty && selected.every((item) => item.note.pinned);
+  }
+
+  /// The colour every selected note is wearing, or null when they disagree.
+  ///
+  /// Null is also Default, and the palette ticks Default for a mixed
+  /// selection because of it. That is the one answer that cannot mislead:
+  /// tapping it is what makes the selection agree.
+  String? get sharedColour {
+    final selected = selectedNotes;
+    if (selected.isEmpty) return null;
+    final first = selected.first.note.colour;
+    return selected.every((item) => item.note.colour == first) ? first : null;
+  }
 }

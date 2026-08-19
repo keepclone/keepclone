@@ -171,7 +171,8 @@ with the strip's entries and the marker beside it.
 Pinned notes sit under a `Pinned` header and the rest under `Others`, which
 is what tells a user why three notes moved to the top. No card carries a pin
 marker, and none carries a pin control: the section is the whole of what the
-list says about pinning, and the control is the editor's.
+list says about pinning, and the controls are the editor's and the selection
+bar's.
 
 **Headers appear if and only if something is pinned.** With nothing pinned
 the list is one grid over every note, at the padding it always had; with
@@ -200,11 +201,105 @@ A note keeps its pin when it is archived, so **the archive sections its
 notes too**. Keep unarchives on pin instead; changing that is a question for
 `NoteService`, not for this screen.
 
+## Multi-select, and the gesture it leaves behind
+
+A long press on a card enters multi-select and selects it; a tap while one
+is on adds a note or takes it out, and the app bar is replaced by
+`widgets/selection_app_bar.dart` — close, the count, pin, colour, label, and
+an overflow carrying archive and delete. While it is up the button that
+makes notes is hidden, the drawer's edge swipe is off, and the system back
+gesture leaves the selection instead of the screen.
+
+**The selection is a set of ids on `NotesListState`.** Ids and not items,
+because the list underneath re-emits: a note another device edits arrives as
+a new `NoteListItem` under the same id. `selecting` is "the set is not
+empty", so there is no second flag to disagree with it, and everything the
+bar shows — the count, whether the pin control pins or unpins, which colour
+is ticked — is a getter over that set and the visible notes.
+
+Three rules keep it honest, all in the cubit:
+
+- **`_emitVisibleNotes` prunes it to what is still visible.** A note
+  trashed on another device drops out rather than being acted on by the next
+  press, and the count can never read higher than what is on screen.
+- **Pruning to empty leaves multi-select**, which is the same rule as
+  deselecting the last note by hand. It is also what ends the mode after an
+  archive or a delete: those take every selected note out of the view it was
+  selected in, so nothing has to clear the selection explicitly.
+- **`_switchTo` clears it.** The drawer is out of reach while selecting, so
+  nothing drives this today; it is what keeps a selection from surviving a
+  view change if one ever can.
+
+### One recognizer per card, and only half of it is used
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/notes_list/widgets/note_card.dart
+```
+
+The long press belongs to `F026` as much as to selection: the interaction is
+one gesture — press to select, keep holding and move to drag — and it cannot
+be built from a `LongPressDraggable` beside a long-press callback, because
+both want the pointer at the same instant and the arena grants it to one of
+them.
+
+So the card wraps its `Card` in a plain `GestureDetector` and gives it
+`onLongPressStart`. Flutter builds **one** `LongPressGestureRecognizer` for
+the whole `onLongPress*` family, so the drag's `onLongPressMoveUpdate` is a
+second callback on that same recognizer rather than a competitor to it. It
+is deliberately unwired: a half-built drag is worse than none and would be
+rewritten there. `InkWell.onLongPress` would have been the wrong recognizer
+— it reports the press and nothing after it.
+
+### The selection border is paint, not layout
+
+The card's `shape` carries a `BorderSide` when it is selected. A `Material`
+draws a shape's border *inside* the box it was given, so the card does not
+move and `NoteCardMetrics` never hears about selection — which is the whole
+point, since the memo in `_NotesMasonry` is keyed on content and a card's
+predicted height must stay a function of what it holds. Selection is
+therefore *not* among the inputs the layout is recomputed on.
+
+`note_card_test.dart` measures a selected card against an unselected one and
+asserts the heights are equal, and lays a selected card out in its predicted
+box. If that ever fails, the answer is an overlay —
+`Positioned.fill(IgnorePointer(DecoratedBox(...)))` over the card's child,
+which costs no layout by construction — and never a term in
+`NoteCardGeometry`.
+
+### A batch is one transaction and ten records
+
+`NoteService.setPinned`, `setArchived`, `setColourOfAll`, `trashAll`,
+`restoreAll`, `addLabelToAll` and `removeLabelsFromAll` each open one
+transaction around the existing per-note writes. Ten notes are ten rows, ten
+snapshots and ten outbox rows however it is written — a note is the unit of
+sync ([ADR-0011](../../../doc/adr/0011-one-snapshot-per-note.md)) — so the
+transaction buys atomicity and nothing else. `Transactor` is reentrant,
+which is what lets the batch reuse the single-note paths: each `markDirty`
+still lands inside the transaction that wrote the row it promises
+([ADR-0016](../../../doc/adr/0016-snapshot-cadence-and-retention.md)).
+
+**The bar's actions set a value; they do not toggle one.** A selection can be
+mixed, and ten `togglePinned` calls over a mixed selection invert each note
+rather than doing what the user pressed. The pin control reads
+`allSelectedPinned` and unpins only when every selected note is already
+pinned. The single-note toggles stay as they are: the editor is their caller,
+and a toggle is the right verb for one note with its state on screen.
+
+Labelling a selection is the same screen one note uses
+(`presentation/labels/labels_screen.dart`), over a list of ids: a row is
+ticked when every
+selected note carries the label, shows a dash when only some do, and a press
+means "on unless they all have it already".
+
 ## What this leaves for later
 
 - **Reordering.** The model already knows every card's rect, so "which index
   is under this point" is a method on `MasonryLayout` rather than a reach
-  into the render tree. That is the reason the geometry is a value.
+  into the render tree. That is the reason the geometry is a value — and the
+  recognizer the drag escalates out of is already on the card, with its
+  movement callback free.
 - **A width-derived column count.** The count is an input, so deriving it
   from the available width is one line here rather than a rewrite.
 - **The trash's layout.** Its cards read the same `NoteListItem` this list

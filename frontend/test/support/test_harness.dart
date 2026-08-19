@@ -91,8 +91,9 @@ void testWithHarness(
 /// editor tests mount the screen as `home`, where there is no button and
 /// nothing to pop: those return here untouched, their tree comes down in
 /// teardown, and the settle takes the logged path above. A sheet or dialog
-/// left open is popped on the way. Nothing in `lib/` intercepts a pop
-/// (`PopScope` is unused), so this does what the button would.
+/// left open is popped on the way. The one `PopScope` in `lib/` is the notes
+/// list's, and it only intercepts a pop while notes are selected, so this
+/// does what the button would for every editor route.
 ///
 /// **A pop does not always finish here.** In the tests that put the app
 /// into `hidden` first, the transition never completes and the editor is

@@ -26,11 +26,12 @@ const _longPreview =
 
 /// The busiest card there is: every row at its worst, and three labels long
 /// enough that each one takes a row of the strip to itself.
-NoteCard _busiestCard() => _card(
+NoteCard _busiestCard({bool selected = false}) => _card(
   labelNames: ['Groceries', 'Household', 'Weekends'],
   title: 'A title far longer than one line of this card can hold',
   preview: _longPreview,
   attentionMessage: 'This device does not have the key to read it',
+  selected: selected,
 );
 
 void main() {
@@ -213,6 +214,122 @@ void main() {
     check(card.color).isNull();
   });
 
+  group('a selected card', () {
+    testWithHarness('is exactly as tall as an unselected one', (
+      tester,
+      harness,
+    ) async {
+      // The property the whole list rests on. `NoteCardMetrics` predicts a
+      // card's height from its content, and selection is not content: the
+      // border is drawn inside the card's own bounds, so a selected card
+      // must not move by a pixel. If this ever fails, the answer is an
+      // overlay in the card -- never a term in `NoteCardGeometry`.
+      await tester.pumpWidget(
+        harness.wrap(
+          Row(
+            children: [
+              _measured(_busiestCard()),
+              _measured(_busiestCard(selected: true)),
+            ],
+          ),
+        ),
+      );
+
+      final cards = find.byType(NoteCard);
+      check(
+        tester.getSize(cards.last).height,
+      ).equals(tester.getSize(cards.first).height);
+    });
+
+    testWithHarness('laid out at its predicted height does not overflow', (
+      tester,
+      harness,
+    ) async {
+      // The same claim through the box the grid actually hands a card: the
+      // prediction knows nothing about selection, so a selected card has to
+      // fit the height it would have had without it.
+      await tester.pumpWidget(
+        harness.wrap(_inItsPredictedBox(_busiestCard(selected: true))),
+      );
+
+      check(tester.takeException()).isNull();
+    });
+
+    testWithHarness('says it is selected, and not only in colour', (
+      tester,
+      harness,
+    ) async {
+      // A border is a state only a sighted user can read.
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(
+        harness.wrap(_measured(_card(labelNames: const [], selected: true))),
+      );
+
+      check(
+        tester
+            .getSemantics(find.byType(NoteCard))
+            .hasFlag(SemanticsFlag.isSelected),
+      ).isTrue();
+      handle.dispose();
+    });
+  });
+
+  group("a card's gestures", () {
+    testWithHarness('a long press reports the press and not a tap', (
+      tester,
+      harness,
+    ) async {
+      // The seam `F026` extends: one recognizer per card, whose press half
+      // is used here and whose movement half is the drag's.
+      var tapped = false;
+      var pressed = false;
+      await tester.pumpWidget(
+        harness.wrap(
+          _measured(
+            _card(
+              labelNames: const [],
+              onTap: () => tapped = true,
+              onLongPress: () => pressed = true,
+            ),
+          ),
+        ),
+      );
+
+      await tester.longPress(find.byType(NoteCard));
+      await tester.pumpAndSettle();
+
+      check(pressed).isTrue();
+      check(tapped).isFalse();
+    });
+
+    testWithHarness('a tap still opens the note while a press is offered', (
+      tester,
+      harness,
+    ) async {
+      // The two are different recognizers in one arena, and a long press
+      // winning on timeout must not cost the card its tap.
+      var tapped = false;
+      var pressed = false;
+      await tester.pumpWidget(
+        harness.wrap(
+          _measured(
+            _card(
+              labelNames: const [],
+              onTap: () => tapped = true,
+              onLongPress: () => pressed = true,
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byType(NoteCard));
+      await tester.pumpAndSettle();
+
+      check(tapped).isTrue();
+      check(pressed).isFalse();
+    });
+  });
+
   testWithHarness('a card laid out at its predicted height does not overflow', (
     tester,
     harness,
@@ -252,6 +369,9 @@ NoteCard _card({
   String preview = 'milk, bread and coffee',
   String? attentionMessage,
   String? colour,
+  bool selected = false,
+  VoidCallback? onTap,
+  VoidCallback? onLongPress,
 }) {
   final labelIds = labelNames.map(_idOf).toList(growable: false);
   return NoteCard(
@@ -270,7 +390,9 @@ NoteCard _card({
     ),
     labelIndex: _labelIndex(labelNames),
     attentionMessage: attentionMessage,
-    onTap: () {},
+    selected: selected,
+    onTap: onTap ?? () {},
+    onLongPress: onLongPress,
   );
 }
 

@@ -8,21 +8,24 @@ import '../../domain/label_index.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note_service.dart';
 
-/// Opens the label-selection screen for one note.
+/// Opens the label-selection screen over [noteIds].
 ///
-/// A function rather than two `Navigator.push` calls, because two surfaces
-/// reach this screen -- the editor's more menu and the chips under its body
-/// -- and them agreeing on the route is the requirement, not a coincidence.
+/// A function rather than three `Navigator.push` calls, because three
+/// surfaces reach this screen -- the editor's more menu, the chips under its
+/// body, and the notes list's selection bar -- and them agreeing on the
+/// route is the requirement, not a coincidence. The first two pass the one
+/// note they are open on.
 ///
 /// Nothing to do on the way back: an open [EditorSession] watches both the
-/// note and the label set, so whatever happened there has already arrived.
+/// note and the label set, and the list watches both too, so whatever
+/// happened there has already arrived.
 Future<void> openLabelSelection(
   BuildContext context, {
-  required String noteId,
+  required List<String> noteIds,
 }) {
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => LabelsScreen.select(noteId: noteId),
+      builder: (_) => LabelsScreen.select(noteIds: noteIds),
     ),
   );
 }
@@ -36,14 +39,14 @@ enum LabelsMode {
   /// Rename, delete and create labels, and empty the label trash.
   edit,
 
-  /// Tick labels on and off a note.
+  /// Tick labels on and off the notes it was opened over.
   select,
 }
 
 class LabelsScreen extends StatefulWidget {
   const LabelsScreen.edit({super.key})
     : mode = LabelsMode.edit,
-      noteId = null,
+      noteIds = null,
       _startCreating = false;
 
   /// The same page as [LabelsScreen.edit], landing in its create row.
@@ -55,17 +58,20 @@ class LabelsScreen extends StatefulWidget {
   /// either way, only the focus starts elsewhere.
   const LabelsScreen.create({super.key})
     : mode = LabelsMode.edit,
-      noteId = null,
+      noteIds = null,
       _startCreating = true;
 
-  const LabelsScreen.select({super.key, required String this.noteId})
+  /// Labels one note or a whole selection of them; the screen is the same
+  /// either way, and a row over several notes has a third state the
+  /// single-note case never reaches.
+  const LabelsScreen.select({super.key, required List<String> this.noteIds})
     : mode = LabelsMode.select,
       _startCreating = false;
 
   final LabelsMode mode;
 
-  /// The note being labelled; null in [LabelsMode.edit].
-  final String? noteId;
+  /// The notes being labelled; null in [LabelsMode.edit].
+  final List<String>? noteIds;
 
   /// Whether the create row opens focused. Not part of the screen's API:
   /// callers say which constructor they mean.
@@ -85,9 +91,12 @@ class _LabelsScreenState extends State<LabelsScreen> {
   bool _creating = false;
   String _filter = '';
 
-  /// The raw ids the note carries, which are resolved before they are
-  /// compared with anything.
-  List<String> _noteLabelIds = const [];
+  /// The raw ids each selected note carries, which are resolved before they
+  /// are compared with anything.
+  ///
+  /// Per note rather than pooled, because what a row shows is how many of
+  /// them carry the label and not whether any does.
+  Map<String, List<String>> _labelIdsByNote = const {};
 
   @override
   void initState() {
@@ -100,16 +109,42 @@ class _LabelsScreenState extends State<LabelsScreen> {
     if (widget.mode == LabelsMode.select) _loadNoteLabels();
   }
 
-  /// Reads the note's current labels so the checkboxes start ticked.
+  /// Reads what the selected notes carry, so the checkboxes start right.
   void _loadNoteLabels() {
-    final noteId = widget.noteId;
-    if (noteId == null) return;
-    unawaited(
-      context.read<NoteService>().getNote(noteId).then((note) {
-        if (!mounted || note == null) return;
-        setState(() => _noteLabelIds = note.labelIds);
-      }),
-    );
+    final noteIds = widget.noteIds;
+    if (noteIds == null) return;
+    unawaited(_readNoteLabels(context.read<NoteService>(), noteIds));
+  }
+
+  /// Re-reads every selected note, which is what each write here ends with.
+  ///
+  /// The service is handed in rather than looked up, because this runs after
+  /// a write and the context it would be looked up through may be gone by
+  /// then.
+  Future<void> _readNoteLabels(NoteService notes, List<String> noteIds) async {
+    final carried = <String, List<String>>{};
+    for (final noteId in noteIds) {
+      final note = await notes.getNote(noteId);
+      if (note != null) carried[noteId] = note.labelIds;
+    }
+    if (!mounted) return;
+    setState(() => _labelIdsByNote = carried);
+  }
+
+  /// Whether every selected note carries [labelId], none of them do, or only
+  /// some -- which is the dash, and the only state a selection adds.
+  bool? _carriedBy(LabelIndex index, String labelId) {
+    final carrying = _labelIdsByNote.values
+        .where((labelIds) => index.carriesLabel(labelIds, labelId))
+        .length;
+    if (carrying == 0) return false;
+    return carrying == _labelIdsByNote.length ? true : null;
+  }
+
+  /// What the app bar says this visit is for.
+  String get _selectTitle {
+    final count = widget.noteIds?.length ?? 0;
+    return count == 1 ? 'Label note' : 'Label $count notes';
   }
 
   @override
@@ -150,54 +185,58 @@ class _LabelsScreenState extends State<LabelsScreen> {
       _cancelCreate();
       return;
     }
-    await _createOnNote(name);
+    await _createOnNotes(name);
     if (mounted) _cancelCreate();
   }
 
-  /// Creates the label a typed name asks for and puts it on the note.
+  /// Creates the label a typed name asks for and puts it on every selected
+  /// note.
   ///
-  /// Two services in sequence, the pair [_toggleOnNote] already sequences:
+  /// Two services in sequence, the pair [_setOnNotes] already sequences:
   /// which id a name lands on is the label domain's answer --
   /// [LabelService.idForName] restores a trashed entry rather than minting a
-  /// second one -- and the reference on the note is [NoteService]'s to
+  /// second one -- and the references on the notes are [NoteService]'s to
   /// record. Nothing is cleared afterwards: the name now answers to a label,
   /// so the offer disappears and the row it names appears ticked, which is
   /// the feedback.
-  Future<void> _createOnNote(String name) async {
-    final noteId = widget.noteId;
-    if (noteId == null) return;
+  Future<void> _createOnNotes(String name) async {
+    final noteIds = widget.noteIds;
+    if (noteIds == null) return;
     final labels = context.read<LabelService>();
     final notes = context.read<NoteService>();
 
     final labelId = await labels.idForName(name);
-    await notes.addLabel(noteId: noteId, labelId: labelId);
-    final note = await notes.getNote(noteId);
-    if (!mounted || note == null) return;
-    setState(() => _noteLabelIds = note.labelIds);
+    await notes.addLabelToAll(noteIds: noteIds, labelId: labelId);
+    await _readNoteLabels(notes, noteIds);
   }
 
-  Future<void> _toggleOnNote(
+  /// Puts one label on every selected note, or takes it off all of them.
+  ///
+  /// One write for the whole selection either way, so a press lands on every
+  /// note or on none of them (`notes/domain/note_service.dart`).
+  Future<void> _setOnNotes(
     LabelIndex index,
-    String labelId,
-    bool selected,
-  ) async {
-    final noteId = widget.noteId;
-    if (noteId == null) return;
+    String labelId, {
+    required bool carried,
+  }) async {
+    final noteIds = widget.noteIds;
+    if (noteIds == null) return;
     final notes = context.read<NoteService>();
 
-    if (selected) {
-      await notes.addLabel(noteId: noteId, labelId: labelId);
+    if (carried) {
+      await notes.addLabelToAll(noteIds: noteIds, labelId: labelId);
     } else {
       // Both sides of a merge have to go, or the label resolves back onto
-      // the note the moment the screen redraws.
-      for (final id in index.idsResolvingTo(_noteLabelIds, labelId)) {
-        await notes.removeLabel(noteId: noteId, labelId: id);
-      }
+      // the notes the moment the screen redraws. Which raw ids those are is
+      // per note, so the set is the union over the selection.
+      final resolving = {
+        for (final labelIds in _labelIdsByNote.values)
+          ...index.idsResolvingTo(labelIds, labelId),
+      };
+      await notes.removeLabelsFromAll(noteIds: noteIds, labelIds: resolving);
     }
 
-    final note = await notes.getNote(noteId);
-    if (!mounted || note == null) return;
-    setState(() => _noteLabelIds = note.labelIds);
+    await _readNoteLabels(notes, noteIds);
   }
 
   Future<void> _confirmTrash(ActiveLabel label) async {
@@ -298,7 +337,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
                     ),
                     onChanged: (value) => setState(() => _filter = value),
                   )
-                : Text(selecting ? 'Label note' : 'Edit labels'),
+                : Text(selecting ? _selectTitle : 'Edit labels'),
           ),
           body: ListView(
             children: [
@@ -314,17 +353,16 @@ class _LabelsScreenState extends State<LabelsScreen> {
               if (filtering && createName != null)
                 _CreateNameRow(
                   name: createName,
-                  onTap: () => _createOnNote(createName),
+                  onTap: () => _createOnNotes(createName),
                 ),
               for (final label in visible)
                 if (selecting)
-                  CheckboxListTile(
+                  _LabelSelectRow(
                     key: ValueKey(label.id),
-                    value: index.carriesLabel(_noteLabelIds, label.id),
-                    title: Text(label.name),
-                    controlAffinity: ListTileControlAffinity.trailing,
-                    onChanged: (value) =>
-                        _toggleOnNote(index, label.id, value ?? false),
+                    name: label.name,
+                    carried: _carriedBy(index, label.id),
+                    onChanged: ({required carried}) =>
+                        _setOnNotes(index, label.id, carried: carried),
                   )
                 else if (_editingId == label.id)
                   _EditLabelRow(
@@ -465,6 +503,42 @@ class _CreateLabelRow extends StatelessWidget {
         ),
         if (creating) rule,
       ],
+    );
+  }
+}
+
+/// One label over the selection: ticked when every selected note carries it,
+/// a dash when only some of them do.
+class _LabelSelectRow extends StatelessWidget {
+  const _LabelSelectRow({
+    super.key,
+    required this.name,
+    required this.carried,
+    required this.onChanged,
+  });
+
+  final String name;
+
+  /// Every selected note, none of them, or -- as null -- some. The third
+  /// state is the only thing a selection adds to this row.
+  final bool? carried;
+
+  /// Called with what the press asks for: on unless every selected note
+  /// already carries the label, in which case it comes off all of them.
+  ///
+  /// Never the tri-state cycle's own next value. A [Checkbox] with
+  /// `tristate` set cycles false, true, null, which would make a second tap
+  /// on a ticked row mean "some" -- an answer a picker cannot act on.
+  final void Function({required bool carried}) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return CheckboxListTile(
+      value: carried,
+      tristate: true,
+      title: Text(name),
+      controlAffinity: ListTileControlAffinity.trailing,
+      onChanged: (_) => onChanged(carried: carried != true),
     );
   }
 }

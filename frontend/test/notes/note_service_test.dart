@@ -670,6 +670,197 @@ void main() {
     ).isNotNull().has((n) => n.title, 'title').equals('');
   });
 
+  group('a batch over a selection', () {
+    /// Two notes to act on, and a third the selection leaves alone.
+    Future<List<Note>> threeNotes() async => [
+      await service.createNote(),
+      await service.createNote(),
+      await service.createNote(),
+    ];
+
+    /// The record ids queued since the last time the queue was emptied.
+    Future<Set<String>> queuedIds() async {
+      final rows = await database.select(database.recordSnapshots).get();
+      return rows.map((row) => row.recordId).toSet();
+    }
+
+    test('pins every note in it, and only those', () async {
+      final notes = await threeNotes();
+
+      await service.setPinned([notes[0].id, notes[1].id], pinned: true);
+
+      check((await service.getNote(notes[0].id))!.pinned).isTrue();
+      check((await service.getNote(notes[1].id))!.pinned).isTrue();
+      check((await service.getNote(notes[2].id))!.pinned).isFalse();
+    });
+
+    test('sets the value rather than toggling each note', () async {
+      // The mixed selection: one note is already pinned, and pinning must
+      // leave it pinned rather than inverting it.
+      final notes = await threeNotes();
+      await service.togglePinned(notes[0].id);
+
+      await service.setPinned([notes[0].id, notes[1].id], pinned: true);
+
+      check((await service.getNote(notes[0].id))!.pinned).isTrue();
+      check((await service.getNote(notes[1].id))!.pinned).isTrue();
+    });
+
+    test('unpins the same way', () async {
+      final notes = await threeNotes();
+      await service.setPinned([notes[0].id, notes[1].id], pinned: true);
+
+      await service.setPinned([notes[0].id, notes[1].id], pinned: false);
+
+      check((await service.getNote(notes[0].id))!.pinned).isFalse();
+      check((await service.getNote(notes[1].id))!.pinned).isFalse();
+    });
+
+    test('archives every note in it, and takes them back out', () async {
+      final notes = await threeNotes();
+
+      await service.setArchived([notes[0].id, notes[1].id], archived: true);
+      check((await service.watchNotes(archived: true).first).length).equals(2);
+
+      await service.setArchived([notes[0].id, notes[1].id], archived: false);
+      check(await service.watchNotes(archived: true).first).isEmpty();
+    });
+
+    test('colours every note in it', () async {
+      final notes = await threeNotes();
+
+      await service.setColourOfAll([notes[0].id, notes[1].id], '#FAAFA8');
+
+      check((await service.getNote(notes[0].id))!.colour).equals('#FAAFA8');
+      check((await service.getNote(notes[1].id))!.colour).equals('#FAAFA8');
+      check((await service.getNote(notes[2].id))!.colour).isNull();
+    });
+
+    test('trashes every note in it, and restores them', () async {
+      final notes = await threeNotes();
+
+      await service.trashAll([notes[0].id, notes[1].id]);
+      check(
+        (await service.watchTrash().first).map((item) => item.note.id).toSet(),
+      ).deepEquals({notes[0].id, notes[1].id});
+
+      await service.restoreAll([notes[0].id, notes[1].id]);
+      check(await service.watchTrash().first).isEmpty();
+    });
+
+    test('queues one version per note, because a note is one record', () async {
+      // Nothing about a batch can be coalesced on the wire
+      // (`doc/adr/0011-one-snapshot-per-note.md`): what the transaction buys
+      // is that all of them are owed, or none is.
+      final notes = await threeNotes();
+      await pumpEventQueue();
+      await database.delete(database.recordSnapshots).go();
+
+      await service.setPinned([notes[0].id, notes[1].id], pinned: true);
+      await pumpEventQueue();
+
+      check(await queuedIds()).deepEquals({notes[0].id, notes[1].id});
+    });
+
+    test('lands whole or not at all', () async {
+      // The failure the one transaction exists for: the second note's
+      // promise cannot be written, and the first note must not keep the
+      // edit it already made.
+      final notes = await threeNotes();
+      final failing = NoteService(
+        notes: NoteRepository(database),
+        documents: DocumentRepository(database),
+        heldVersions: HeldNoteVersionRepository(database),
+        gateway: _FailingGateway(database),
+        transactor: DatabaseTransactor(database),
+      );
+
+      await check(
+        failing.setPinned([notes[0].id, notes[1].id], pinned: true),
+      ).throws<StateError>();
+
+      check((await service.getNote(notes[0].id))!.pinned).isFalse();
+      check((await service.getNote(notes[1].id))!.pinned).isFalse();
+    });
+
+    test('puts a label on the notes missing it, and leaves the rest', () async {
+      final notes = await threeNotes();
+      await service.addLabel(noteId: notes[0].id, labelId: 'label-work');
+
+      await service.addLabelToAll(
+        noteIds: [notes[0].id, notes[1].id],
+        labelId: 'label-work',
+      );
+
+      check(
+        (await service.getNote(notes[0].id))!.labelIds,
+      ).deepEquals(['label-work']);
+      check(
+        (await service.getNote(notes[1].id))!.labelIds,
+      ).deepEquals(['label-work']);
+      check((await service.getNote(notes[2].id))!.labelIds).isEmpty();
+    });
+
+    test('takes every id given off every note given', () async {
+      // Both sides of a merge, which is what a note that picked up two ids
+      // for one label carries: leaving either behind resolves the label
+      // straight back onto the note.
+      final notes = await threeNotes();
+      for (final note in notes.take(2)) {
+        await service.addLabel(noteId: note.id, labelId: 'label-work');
+        await service.addLabel(noteId: note.id, labelId: 'label-merged');
+      }
+
+      await service.removeLabelsFromAll(
+        noteIds: [notes[0].id, notes[1].id],
+        labelIds: ['label-work', 'label-merged'],
+      );
+
+      check((await service.getNote(notes[0].id))!.labelIds).isEmpty();
+      check((await service.getNote(notes[1].id))!.labelIds).isEmpty();
+    });
+
+    test(
+      'queues one version for a note whatever the links that moved',
+      () async {
+        // Two links off one note is one edit to one record, and a second
+        // `touch` would stamp `updatedAt` twice for a change the user made
+        // once.
+        final note = await service.createNote();
+        await service.addLabel(noteId: note.id, labelId: 'label-work');
+        await service.addLabel(noteId: note.id, labelId: 'label-merged');
+        final before = (await service.getNote(note.id))!.updatedAt;
+
+        await service.removeLabelsFromAll(
+          noteIds: [note.id],
+          labelIds: ['label-work', 'label-merged'],
+        );
+        await pumpEventQueue();
+
+        check((await latestQueued()).labelIds).isEmpty();
+        check(
+          (await service.getNote(note.id))!.updatedAt,
+        ).isGreaterOrEqual(before);
+      },
+    );
+
+    test('a note carrying none of the ids is left unqueued', () async {
+      // Nothing changed on it, so there is no version to push -- the same
+      // rule every single-note write here follows.
+      final notes = await threeNotes();
+      await pumpEventQueue();
+      await database.delete(database.recordSnapshots).go();
+
+      await service.removeLabelsFromAll(
+        noteIds: [notes[0].id, notes[1].id],
+        labelIds: ['label-work'],
+      );
+      await pumpEventQueue();
+
+      check(await queuedIds()).isEmpty();
+    });
+  });
+
   test('nothing is written when the transaction cannot be opened', () async {
     final unguarded = NoteService(
       notes: NoteRepository(database),
