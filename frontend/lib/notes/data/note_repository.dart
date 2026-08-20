@@ -67,13 +67,21 @@ class NoteRepository {
   /// than in Dart keeps this one watched query: drift re-runs it when either
   /// table changes, so requesting a purge empties the card out of the trash
   /// with nothing having to say so.
+  ///
+  /// `id` closes the order for the reason it closes every order on the list:
+  /// `trashAll` stamps one `updatedAt` across a whole selection, so a batch
+  /// delete lands a run of cards this column cannot tell apart, and a re-run
+  /// of the query would otherwise be free to shuffle it.
   Stream<List<NoteListItem>> watchTrash() {
     return _withLabelsAndPreview(
       _db.select(_db.notes)
         ..where(
           (t) => t.trashedAt.isNotNull() & t.id.isNotInQuery(_purgeRequested()),
         )
-        ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]),
+        ..orderBy([
+          (t) => OrderingTerm.desc(t.updatedAt),
+          (t) => OrderingTerm.asc(t.id),
+        ]),
     ).watch().map(_groupByListItem);
   }
 
@@ -461,7 +469,8 @@ class NoteRepository {
   }
 
   /// What one [NoteSortOrder] orders by, under the pinned term every order
-  /// shares. A list rather than a term because title needs four.
+  /// shares. A list rather than a term because no order is a single column:
+  /// every one of them closes on `id`, and title needs four.
   ///
   /// Title orders by `title_folded`, not by `title`: SQLite's `BINARY`
   /// collation compares UTF-8 bytes, so `apple` would land after `Zoo` and
@@ -469,30 +478,35 @@ class NoteRepository {
   /// so the rule is stored on the row instead
   /// (`core/util/name_order.dart`).
   ///
-  /// The three terms under it are the untitled tail. Most notes in Keep have
+  /// The two terms under it are the untitled tail. Most notes in Keep have
   /// no title, and an empty fold sorts before every letter, so leaving them
   /// where the alphabet puts them buries every titled note under them:
   /// `title_folded = ''` buckets them last (`0` before `1`), newest edited
-  /// first within the bucket. `id` breaks what is left, because `updatedAt`
-  /// is stored to the second and two notes sharing one would otherwise be
-  /// free to swap between emissions.
+  /// first within the bucket.
+  ///
+  /// **Every order closes on `id`**, because no column above it separates
+  /// every pair of notes. `updatedAt` and `createdAt` are stored to the
+  /// second, and a selection written in one transaction -- five notes
+  /// coloured or trashed at once -- lands one stamp on all of them; every
+  /// untitled note folds to the same empty string; and minting a `rank` is
+  /// deterministic, so two devices that were offline when they made their
+  /// first note hold the same one. With nothing underneath, SQLite is free
+  /// to order such a run either way, and free to decide again on every
+  /// emission.
   ///
   /// **[direction] reaches exactly one term per order**: the axis the order
-  /// is named after -- `updatedAt`, `createdAt`, `titleFolded`. The other
-  /// three look every bit as flippable and are not. `title_folded = ''` is
-  /// a bucketing rule and not a place in the alphabet, so reversing it
+  /// is named after -- `updatedAt`, `createdAt`, `titleFolded`. The terms
+  /// beside it look every bit as flippable and are not. `title_folded = ''`
+  /// is a bucketing rule and not a place in the alphabet, so reversing it
   /// answers "reverse the titles" with a screen of notes that have none;
-  /// the tail's `updatedAt` and the closing `id` are the residual order of
-  /// a bucket the user is not sorting, and a tie-break that only has to be
-  /// stable.
+  /// the title tail's `updatedAt` is the residual order of a bucket the
+  /// user is not sorting; and the closing `id` is a tie-break, whose only
+  /// job is to be stable.
   ///
   /// **[NoteSortOrder.manual] reaches none of them**: it is the order the
   /// user dragged the notes into, so there is nothing for a reversal to
   /// mean, and it is [NoteSortOrder.reversible]'s job to keep the sheet from
-  /// offering one. Its `id` is not decoration either -- minting is
-  /// deterministic, so two devices that were offline when they made their
-  /// first note hold the same rank, and without a tie-break SQLite is free
-  /// to order that pair differently on each of them.
+  /// offering one.
   List<OrderClauseGenerator<$NotesTable>> _termsFor(
     NoteSortOrder order,
     NoteSortDirection direction,
@@ -508,9 +522,11 @@ class NoteRepository {
       ],
       NoteSortOrder.lastEdited => [
         (t) => OrderingTerm(expression: t.updatedAt, mode: axis),
+        (t) => OrderingTerm.asc(t.id),
       ],
       NoteSortOrder.dateCreated => [
         (t) => OrderingTerm(expression: t.createdAt, mode: axis),
+        (t) => OrderingTerm.asc(t.id),
       ],
       NoteSortOrder.title => [
         (t) => OrderingTerm.asc(t.titleFolded.equals('')),

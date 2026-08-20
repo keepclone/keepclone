@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
@@ -78,6 +79,20 @@ void main() {
       titleFolded: '',
       createdAt: at,
       updatedAt: at,
+    );
+    return database.into(database.notes).insert(row);
+  }
+
+  /// A note already in the trash at [at], stamped the way a batch delete
+  /// leaves a selection: one `updatedAt` across the whole of it.
+  Future<void> seedTrashedNote(String id, DateTime at) {
+    final row = NotesCompanion.insert(
+      rank: 'n',
+      id: id,
+      titleFolded: '',
+      createdAt: at,
+      updatedAt: at,
+      trashedAt: Value(at),
     );
     return database.into(database.notes).insert(row);
   }
@@ -524,6 +539,76 @@ void main() {
       check(
         (await byTitle()).map((i) => i.note.title),
       ).deepEquals(['Zoo', 'Apfel']);
+    });
+  });
+
+  group('the two date orders', () {
+    /// Both columns are stored to the second, and every batch on the
+    /// multi-select bar writes its whole selection inside one transaction --
+    /// colouring five notes at once lands five identical stamps. A tied run
+    /// is an ordinary gesture here rather than a coincidence, so the
+    /// closing `id` is what keeps the cards from swapping under the user.
+    const first = '11111111-1111-4111-8111-111111111111';
+    const second = '22222222-2222-4222-8222-222222222222';
+
+    Future<List<String>> idsIn(
+      NoteSortOrder order, [
+      NoteSortDirection? direction,
+    ]) async {
+      final items = await service
+          .watchNotes(archived: false, order: order, direction: direction)
+          .first;
+      return [for (final item in items) item.note.id];
+    }
+
+    /// The pair, seeded in reverse so the order they come back in cannot be
+    /// the order they went in.
+    Future<void> seedTiedPair() async {
+      final sameSecond = DateTime.now();
+      await seedNote(second, sameSecond);
+      await seedNote(first, sameSecond);
+    }
+
+    test('two notes edited in the same second keep one order', () async {
+      await seedTiedPair();
+
+      // Read twice, because a tie SQLite is free to break either way is one
+      // that swaps between emissions rather than one that comes back wrong
+      // the first time.
+      check(await idsIn(NoteSortOrder.lastEdited)).deepEquals([first, second]);
+      check(await idsIn(NoteSortOrder.lastEdited)).deepEquals([first, second]);
+
+      // The tie-break is literal: turning the order around reverses
+      // `updated_at`, which these two share, and reaches nothing else.
+      check(
+        await idsIn(NoteSortOrder.lastEdited, NoteSortDirection.ascending),
+      ).deepEquals([first, second]);
+    });
+
+    test('two notes created in the same second keep one order', () async {
+      await seedTiedPair();
+
+      check(await idsIn(NoteSortOrder.dateCreated)).deepEquals([first, second]);
+      check(await idsIn(NoteSortOrder.dateCreated)).deepEquals([first, second]);
+      check(
+        await idsIn(NoteSortOrder.dateCreated, NoteSortDirection.ascending),
+      ).deepEquals([first, second]);
+    });
+
+    test('two notes trashed in the same second keep one order', () async {
+      // Inserted trashed rather than put there through `trashAll`, which
+      // stamps `DateTime.now()` per note and so could straddle a second
+      // boundary -- the tie is the thing under test and has to be certain.
+      final sameSecond = DateTime.now();
+      await seedTrashedNote(second, sameSecond);
+      await seedTrashedNote(first, sameSecond);
+
+      Future<List<String>> trashIds() async => [
+        for (final item in await service.watchTrash().first) item.note.id,
+      ];
+
+      check(await trashIds()).deepEquals([first, second]);
+      check(await trashIds()).deepEquals([first, second]);
     });
   });
 

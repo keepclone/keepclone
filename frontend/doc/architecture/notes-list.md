@@ -257,7 +257,7 @@ around; a radio that is already on reports that tap only because the row is
 `toggleable`. Only that row carries an arrow, because one on any other would
 state a direction the list is not running in.
 
-### A direction reverses one ordering term, and the four beside it are not it
+### A direction reverses one ordering term, and the ones beside it are not it
 
 ```yaml
 trap:
@@ -267,10 +267,20 @@ trap:
 ```
 
 `watchNotes` orders by `pinned DESC` and then by `_termsFor(order,
-direction)`, which for the title order is four terms. The direction reaches
-exactly one of them — `updated_at`, `created_at` or `title_folded`,
-whichever the order is named after — and none at all under `manual`. The
-others look every bit as flippable and are not:
+direction)` — two terms for each date order, four for title:
+
+```
+manual:       rank ASC,               id ASC
+lastEdited:   updated_at <axis>,      id ASC
+dateCreated:  created_at <axis>,      id ASC
+title:        title_folded = '' ASC,  title_folded <axis>,
+              updated_at DESC,        id ASC
+```
+
+The direction reaches `<axis>` and nothing else — `updated_at`,
+`created_at` or `title_folded`, whichever the order is named after — and
+nothing at all under `manual`. The terms beside it look every bit as
+flippable and are not:
 
 - **`pinned DESC`** is not part of an ordering at all. Pinning exists to
   override one.
@@ -278,10 +288,19 @@ others look every bit as flippable and are not:
   bucketing rule and not a place in the alphabet — an untitled note has no
   title to show in reverse — so flipping it answers "reverse the titles"
   with a screen of notes that have none.
-- **the tail's `updated_at DESC`** is the residual order of a bucket the
-  user is not sorting.
-- **`id ASC`** is a tie-break and only has to be stable, since `updated_at`
-  is stored to the second.
+- **the title tail's `updated_at DESC`** is the residual order of a bucket
+  the user is not sorting.
+- **the closing `id ASC`**, which every order ends on, is a tie-break and
+  only has to be stable. Reversing it would turn a run the user cannot
+  order into one that reorders itself when the direction changes.
+
+Every order needs that closing term, because none of the columns above it
+separates every pair of notes. Both date columns are stored to the second,
+and a batch written in one transaction — five notes coloured, or trashed —
+lands one `updated_at` on all of them; every untitled note folds to the
+same empty string; a deterministic first `rank` is the same on two devices
+that were offline when they made their first note. `watchTrash` orders by
+`updated_at DESC, id ASC` for the first of those reasons.
 
 Nothing throws when this is got wrong. The list comes back in an order
 nobody asked for, and a plausible-looking one. What catches it is that
