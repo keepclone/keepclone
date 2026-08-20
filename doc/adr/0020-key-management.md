@@ -82,6 +82,7 @@ binds:
   - frontend/lib/auth/domain/keyring.dart
   - frontend/lib/auth/domain/keyring_vault.dart
   - frontend/lib/auth/domain/account_keys_service.dart
+  - frontend/lib/auth/auth_module.dart
   - doc/encryption.md
   - doc/recovery.md
 detail:

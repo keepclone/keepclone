@@ -98,6 +98,39 @@ biometric lock is `F031`'s, and it no longer waits on this.
 so a value captured at construction would be the wrong one for the account
 that eventually signs in.
 
+## A device cannot notice its account's keys are gone
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/auth/auth_module.dart
+    - frontend/lib/auth/domain/account_keys_service.dart
+```
+
+**Nothing in ordinary operation reads `account_key_material`.** The keyring is
+unwrapped once, at enrolment, and lives in the keychain from then on; the
+codec seals and opens records with *that* copy. So an account whose key
+material the server has lost — an operator restored a backup without the row
+(`doc/security.md`) — looks entirely healthy from a device that enrolled
+before the loss. Every note opens, sync pushes and pulls, and no call fails.
+
+That is why `AuthModule` asks on purpose, once per session. **The check is the
+only thing that makes the state visible**, and deleting it would look free:
+no test fails, no sync error appears, nothing degrades. What comes back is the
+old behaviour, in which the user meets the state only by walking into
+something that makes it unrecoverable — signing out on the advice of a
+passphrase screen that could not know better, or connecting a new device,
+which used to adopt the account with fresh keys and split it for good.
+
+The `account_has_records` guard on the server closes the second path and the
+reworded passphrase screen closes the first. This check is what gets the user
+to the *repair* before either — while the device holding the only copy of the
+keys is still holding them.
+
+If the request ever has to leave the session-start path, move it rather than
+drop it: hanging it off sync recovering would also close the gap where a
+device that launches offline is told nothing until the next launch.
+
 ## An Argon2 tag length is an input, not a window
 
 ```yaml
