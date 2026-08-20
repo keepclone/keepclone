@@ -34,8 +34,8 @@ class NotesListCubit extends Cubit<NotesListState> {
            labelFilterId: null,
            labelIndex: LabelIndex.empty,
            columnCount: 2,
-           sortOrder: NoteSortOrder.lastEdited,
-           sortDirection: NoteSortOrder.lastEdited.naturalDirection,
+           sortOrder: NoteSortOrder.manual,
+           sortDirection: NoteSortOrder.manual.naturalDirection,
            selectedNoteIds: const {},
          ),
        ) {
@@ -217,6 +217,15 @@ class NotesListCubit extends Cubit<NotesListState> {
     emit(state.copyWith(sortOrder: order, sortDirection: direction));
     _subscribeToNotes();
   }
+
+  /// Puts the note at [rank], which is where a drop left it.
+  ///
+  /// One write for one note: the rank was computed to sort between the
+  /// notes it landed between, so nothing around it moves
+  /// (`doc/adr/0015-ordering-via-rank-strings.md`). Through [_act] like
+  /// every other write here, so the badge is re-read.
+  Future<void> moveNote(String noteId, String rank) =>
+      _act(() => _noteService.setRank(noteId, rank));
 
   /// Copies this device made without asking, as they are created.
   ///

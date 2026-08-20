@@ -83,6 +83,7 @@ class _StubHandler extends RecordHandler<String> {
 NoteSnapshot noteSnapshot(String title) {
   final now = DateTime.now();
   return NoteSnapshot(
+    rank: 'n',
     title: title,
     pinned: false,
     archived: false,

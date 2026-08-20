@@ -228,10 +228,43 @@ class NoteRepository {
             id: note.id,
             title: Value(note.title),
             titleFolded: foldName(note.title),
+            rank: note.rank,
             createdAt: note.createdAt,
             updatedAt: note.updatedAt,
           ),
         );
+  }
+
+  /// The lowest rank any note in the account holds, or null when there are
+  /// none yet.
+  ///
+  /// Over every note -- archived and trashed included -- because a rank is
+  /// one order across the whole account and a note can move between those
+  /// views without being reordered. Filtering to the active list would mint
+  /// a "top" that sits underneath an archived note the moment it comes back
+  /// out.
+  Future<String?> lowestRank() async {
+    final lowest = _db.notes.rank.min();
+    final row = await (_db.selectOnly(
+      _db.notes,
+    )..addColumns([lowest])).getSingle();
+    return row.read(lowest);
+  }
+
+  /// Puts the note at [rank], stamps `updatedAt`, and says whether a row was
+  /// there to move.
+  ///
+  /// One row, always: a drop computes a rank that already sorts between the
+  /// note's new neighbours, so nothing around it is renumbered
+  /// (`doc/adr/0015-ordering-via-rank-strings.md`). The stamp is the same
+  /// reading [setColour] makes -- the note record changed, and the change is
+  /// owed to the account.
+  Future<bool> setRank(String noteId, String rank) async {
+    final moved =
+        await (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
+          NotesCompanion(rank: Value(rank), updatedAt: Value(DateTime.now())),
+        );
+    return moved > 0;
   }
 
   /// Applies the fields the caller named, stamps `updatedAt`, and says
@@ -374,7 +407,7 @@ class NoteRepository {
             pinned: Value(snapshot.pinned),
             archived: Value(snapshot.archived),
             colour: Value(snapshot.colour),
-            rank: Value(snapshot.rank),
+            rank: snapshot.rank,
             trashedAt: Value(snapshot.trashedAt),
             createdAt: snapshot.createdAt,
             updatedAt: snapshot.updatedAt,
@@ -452,6 +485,14 @@ class NoteRepository {
   /// the tail's `updatedAt` and the closing `id` are the residual order of
   /// a bucket the user is not sorting, and a tie-break that only has to be
   /// stable.
+  ///
+  /// **[NoteSortOrder.manual] reaches none of them**: it is the order the
+  /// user dragged the notes into, so there is nothing for a reversal to
+  /// mean, and it is [NoteSortOrder.reversible]'s job to keep the sheet from
+  /// offering one. Its `id` is not decoration either -- minting is
+  /// deterministic, so two devices that were offline when they made their
+  /// first note hold the same rank, and without a tie-break SQLite is free
+  /// to order that pair differently on each of them.
   List<OrderClauseGenerator<$NotesTable>> _termsFor(
     NoteSortOrder order,
     NoteSortDirection direction,
@@ -461,6 +502,10 @@ class NoteRepository {
       NoteSortDirection.descending => OrderingMode.desc,
     };
     return switch (order) {
+      NoteSortOrder.manual => [
+        (t) => OrderingTerm.asc(t.rank),
+        (t) => OrderingTerm.asc(t.id),
+      ],
       NoteSortOrder.lastEdited => [
         (t) => OrderingTerm(expression: t.updatedAt, mode: axis),
       ],
@@ -574,6 +619,7 @@ class NoteRepository {
       labelIds: labelIds,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      rank: row.rank,
       colour: row.colour,
       trashedAt: row.trashedAt,
     );

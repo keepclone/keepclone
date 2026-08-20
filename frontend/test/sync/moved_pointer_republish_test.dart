@@ -27,6 +27,7 @@ const movedDevicesRecord = '8b2e4f60-3c5d-4e7f-9a01-2b3c4d5e6f70';
 const noteRecord = '9c3f5a71-4d6e-4f80-ab12-3c4d5e6f7081';
 
 final noteSnapshot = NoteSnapshot(
+  rank: 'n',
   title: 'from the laptop',
   pinned: false,
   archived: false,

@@ -23,8 +23,8 @@ class NoteSnapshot {
     required this.createdAt,
     required this.updatedAt,
     required this.document,
+    required this.rank,
     this.colour,
-    this.rank,
     this.trashedAt,
     this.forkedFrom,
   });
@@ -60,8 +60,20 @@ class NoteSnapshot {
   /// the record over one would cost the user their text.
   final String? colour;
 
-  /// Lexicographic manual-order key; null until the note is first reordered.
-  final String? rank;
+  /// The note's place in the user's own order
+  /// (`core/util/rank_between.dart`).
+  ///
+  /// **Required, in both directions.** Every note has one from the moment it
+  /// is created, so a payload without one is not an older note, it is a
+  /// malformed record -- and [fromJson] refuses it rather than filling one
+  /// in. A substituted rank would be a position nobody chose, pushed back to
+  /// the account as though somebody had.
+  ///
+  /// Two notes may legitimately share one: minting is deterministic, so two
+  /// devices that were offline when they made their first note compute the
+  /// same string. The list breaks that tie by id, which is what makes the
+  /// order identical everywhere (`notes/data/note_repository.dart`).
+  final String rank;
 
   /// When the note went to the trash, or null while it is live.
   ///
@@ -97,7 +109,7 @@ class NoteSnapshot {
       'created_at': createdAt.toUtc().toIso8601String(),
       'updated_at': updatedAt.toUtc().toIso8601String(),
       if (colour != null) 'colour': colour,
-      if (rank != null) 'rank': rank,
+      'rank': rank,
       if (trashedStamp != null) 'trashed_at': trashedStamp,
       if (forkedFrom != null) 'forked_from': forkedFrom?.toJson(),
       if (document != null) 'document': document,
@@ -124,10 +136,24 @@ class NoteSnapshot {
       // sent a number, and a note whose payload throws is a note quarantined
       // over its decoration.
       colour: json['colour'] is String ? json['colour'] as String : null,
-      rank: json['rank'] as String?,
+      rank: _requiredRank(json['rank']),
       trashedAt: parseOptionalRecordTime(json['trashed_at']),
       forkedFrom: ForkOrigin.fromJson(json['forked_from']),
       document: (json['document'] as Map?)?.cast<String, Object?>(),
     );
+  }
+
+  /// The rank a note payload has to carry, or a refusal.
+  ///
+  /// Unlike [colour], there is nothing sensible to fall back to: every
+  /// reader below this orders by the field, and a note handed a rank it was
+  /// never given lands somewhere nobody put it -- on this device and, once
+  /// re-pushed, on every other. Holding the one record instead is what
+  /// ADR-0024 is for.
+  static String _requiredRank(Object? value) {
+    if (value is! String) {
+      throw FormatException('expected a rank, got $value');
+    }
+    return value;
   }
 }

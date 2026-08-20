@@ -459,6 +459,7 @@ void main() {
 NoteSnapshot _snapshotOf(String title, {DateTime? trashedAt}) {
   final now = DateTime.now();
   return NoteSnapshot(
+    rank: 'n',
     title: title,
     pinned: false,
     archived: false,

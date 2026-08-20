@@ -1205,7 +1205,7 @@ def check_note(cursor, device: Device, *, trashed: bool) -> str:
     sync checks below look the note up in `record_heads`.
     """
     cursor.execute(
-        "SELECT id, title, pinned, trashed_at FROM notes WHERE title = ?",
+        "SELECT id, title, pinned, rank, trashed_at FROM notes WHERE title = ?",
         (TITLE_TEXT,),
     )
     rows = cursor.fetchall()
@@ -1215,10 +1215,18 @@ def check_note(cursor, device: Device, *, trashed: bool) -> str:
         device,
         "db_note_count",
     )
-    note_id, title, pinned, trashed_at = rows[0]
+    note_id, title, pinned, rank, trashed_at = rows[0]
     require(
         bool(pinned), "the note is not pinned in the database", device,
         "db_not_pinned",
+    )
+    # Every note carries a place in the user's own order, minted when it was
+    # created (`doc/adr/0015-ordering-via-rank-strings.md`). The column is NOT
+    # NULL, so a missing one would have failed the insert -- what this catches
+    # is minting that ran and produced nothing.
+    require(
+        bool(rank), "the note was created without a rank", device,
+        "db_no_rank",
     )
     if trashed:
         require(

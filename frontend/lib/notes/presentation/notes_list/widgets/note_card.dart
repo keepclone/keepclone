@@ -148,6 +148,8 @@ class NoteCard extends StatelessWidget {
     required this.labelIndex,
     required this.onTap,
     this.onLongPress,
+    this.onPressMove,
+    this.onPressEnd,
     this.selected = false,
     this.attentionMessage,
   });
@@ -177,6 +179,22 @@ class NoteCard extends StatelessWidget {
   /// (`notes_list_screen.dart`).
   final VoidCallback? onLongPress;
 
+  /// The finger moving while the press is still held, with where this card
+  /// currently is on screen.
+  ///
+  /// The rect is measured here because this is the only widget that has the
+  /// card's render box; what it *means* -- whether the movement is past the
+  /// slop, which slot the pointer is over, whether a drag has begun at all
+  /// -- is the list's, exactly as [onLongPress] is
+  /// (`notes_list_screen.dart`). Null wherever nothing reorders, which is
+  /// how the archive, a label view and every other order end up with a
+  /// working long press and no drag.
+  final void Function(LongPressMoveUpdateDetails details, Rect cardGlobalRect)?
+  onPressMove;
+
+  /// The press ending, which is where a drag is dropped.
+  final VoidCallback? onPressEnd;
+
   /// Whether this note is in the list's selection, which the card says with
   /// a border and nothing else.
   ///
@@ -195,13 +213,18 @@ class NoteCard extends StatelessWidget {
       // some users can read is not one the app has reported.
       selected: selected,
       child: GestureDetector(
-        // One `LongPressGestureRecognizer` for this card, which is what
-        // `F026` extends rather than replaces: a detector builds a single
-        // recognizer for the whole `onLongPress*` family, so the drag's
-        // `onLongPressMoveUpdate` is a second callback on this one rather
-        // than a second recognizer competing with it in the arena. It is
-        // deliberately unwired here -- a half-built drag is worse than none.
+        // One `LongPressGestureRecognizer` for this card, and all three of
+        // these hang off it: a detector builds a single recognizer for the
+        // whole `onLongPress*` family, so the drag's move and end are
+        // further callbacks on the recognizer that selects rather than a
+        // second one competing with it in the arena. That is why press to
+        // select and hold-and-move to drag can be one gesture at all
+        // (`frontend/doc/architecture/notes-list.md`).
         onLongPressStart: onLongPress == null ? null : (_) => onLongPress!(),
+        onLongPressMoveUpdate: onPressMove == null
+            ? null
+            : (details) => _reportMove(context, details),
+        onLongPressEnd: onPressEnd == null ? null : (_) => onPressEnd!(),
         child: Card(
           margin: NoteCardGeometry.margin,
           // Painted inside the card rather than padded into it: a `Material`
@@ -278,6 +301,16 @@ class NoteCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// Says where the finger is and where this card is, in one call.
+  ///
+  /// A card whose box is not laid out yet reports nothing: there is no rect
+  /// to anchor a drag to, and the next update will have one.
+  void _reportMove(BuildContext context, LongPressMoveUpdateDetails details) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    onPressMove!(details, box.localToGlobal(Offset.zero) & box.size);
   }
 }
 

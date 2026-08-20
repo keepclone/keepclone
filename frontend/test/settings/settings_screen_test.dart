@@ -16,6 +16,7 @@ Future<void> givenALongTrashedNote(TestHarness harness) async {
   await harness.noteService.applyRemote(
     trashedNote,
     NoteSnapshot(
+      rank: 'n',
       title: 'old',
       pinned: false,
       archived: false,

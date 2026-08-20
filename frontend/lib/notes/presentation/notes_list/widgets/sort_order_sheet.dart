@@ -15,6 +15,11 @@ import '../../../domain/note_sort_order.dart';
 /// Tapping the row that is in force -- or the arrow it carries -- turns it
 /// around. Only that row has an arrow: one on any other would state a
 /// direction the list is not running in.
+///
+/// **Manual is the exception, and carries no arrow at all**: the order is
+/// what the user dragged the notes into, so there is nothing for a reversal
+/// to mean, and tapping the row while it is in force closes the sheet having
+/// changed nothing (`notes/domain/note_sort_order.dart`).
 Future<({NoteSortOrder order, NoteSortDirection direction})?>
 showSortOrderSheet(
   BuildContext context, {
@@ -46,10 +51,11 @@ showSortOrderSheet(
               // What lets the row already in force report a tap at all: a
               // radio that is on is otherwise inert, and its second job is
               // to flip. It reports that tap as null, which is the branch
-              // below.
-              toggleable: order == selected,
+              // below. Off on an order that does not reverse, so the row is
+              // inert again and a tap on it dismisses the sheet unchanged.
+              toggleable: order == selected && order.reversible,
               title: Text(order.label),
-              secondary: order == selected
+              secondary: order == selected && order.reversible
                   ? _DirectionButton(order: order, direction: direction)
                   : null,
               onChanged: (value) => Navigator.of(context).pop(
@@ -80,6 +86,8 @@ class _DirectionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final other = direction.flipped;
     return IconButton(
+      // Never null here: this button is built only for a reversible order,
+      // which is the same condition that gives one a label.
       tooltip: 'Sort ${order.directionLabel(other)}',
       icon: Icon(switch (direction) {
         NoteSortDirection.ascending => Icons.arrow_upward,

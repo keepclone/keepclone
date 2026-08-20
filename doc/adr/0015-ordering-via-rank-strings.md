@@ -5,7 +5,9 @@ title: Note ordering is client-side rank strings
 area: system
 status: accepted
 built: partial
-built_note: the rank algorithm ships; there is no manual reordering yet
+built_note: >-
+  minting, the manual order and the drag that writes it all ship; the
+  rebalance in "Rebalancing" is not built and no task exists for it
 decided: 2026-08-01
 rationale:
   - id: r1
@@ -43,6 +45,8 @@ alternatives:
 binds:
   - frontend/lib/core/util/rank_between.dart
   - frontend/lib/notes/domain/note_sort_order.dart
+  - frontend/lib/notes/domain/note_service.dart
+  - frontend/lib/notes/data/note_repository.dart
 ---
 
 # ADR-0015: Note ordering is client-side rank strings
@@ -73,8 +77,18 @@ touches every note, and therefore re-uploads every body.
 Treat it as a **history-preserving rewrite, not a new version**. Push the
 rebalanced snapshots, then call `POST /sync/snapshots:purge` with the
 superseded sequences, so history gains nothing and storage ends up lower
-after GC. It is a rare, explicit maintenance action holding the account's
-advisory lock — never something that runs opportunistically.
+after GC. It is a rare, explicit maintenance action — never something that
+runs opportunistically.
+
+**No lock spans it, and none can.** This said the rebalance holds the
+account's advisory lock, and nothing in the protocol lets a client hold one:
+`SyncService.purgeSnapshots` does take it, through
+`SnapshotsRepository.lockAccount`, but that is `pg_advisory_xact_lock` —
+held for the duration of that one request's transaction and released with
+it. The rebalance is therefore a sequence of ordinary requests, each
+serialized on the account's lock server-side and none of them serialized
+against the next. A device that pushes an edit between the rewrite and the
+purge is a device whose edit lands normally.
 
 Dropping rows out from under a device whose cursor is behind is safe in this
 specific case because the replacement is content-identical apart from the

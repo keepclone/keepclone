@@ -39,11 +39,20 @@ class Notes extends Table {
   /// render time (`doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md`).
   TextColumn get colour => text().nullable()();
 
-  /// Lexicographic manual-order key (see `util/rank_between.dart`), null
-  /// until the note is first reordered. A string rather than an integer so
-  /// that moving one note rewrites one row -- which matters here, because a
-  /// note is also the unit of sync.
-  TextColumn get rank => text().nullable()();
+  /// The note's place in the user's own order (see `util/rank_between.dart`).
+  ///
+  /// A string rather than an integer so that moving one note rewrites one
+  /// row -- which matters here, because a note is also the unit of sync.
+  ///
+  /// **Every note has one**, minted at the top of the account when the note
+  /// is created and rewritten only by a drag. It has no default on purpose,
+  /// for the reason [titleFolded] has none: that makes it a required
+  /// argument of `NotesCompanion.insert`, so a new insert cannot leave a
+  /// note out of the order it is about to be shown in. Nothing substitutes
+  /// for a missing one anywhere above this column -- a required field a
+  /// reader quietly fills in is not a required field
+  /// (`doc/adr/0015-ordering-via-rank-strings.md`).
+  TextColumn get rank => text()();
 
   /// When the note went to the trash, or null while it is live.
   ///

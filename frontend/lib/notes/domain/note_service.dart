@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
+import '../../core/util/rank_between.dart';
 import '../../settings/domain/client_settings.dart';
 import '../../sync/domain/deleted_record.dart';
 import '../../sync/domain/record_gateway.dart';
@@ -145,21 +146,51 @@ class NoteService {
 
   Future<Note> createNote() async {
     final now = DateTime.now();
-    final note = Note(
-      id: _uuid.v4(),
-      title: '',
-      pinned: false,
-      archived: false,
-      labelIds: const [],
-      createdAt: now,
-      updatedAt: now,
-    );
+    late Note note;
     await _transactor.run(() async {
+      note = Note(
+        id: _uuid.v4(),
+        title: '',
+        pinned: false,
+        archived: false,
+        labelIds: const [],
+        createdAt: now,
+        updatedAt: now,
+        rank: await _mintTopRank(),
+      );
       await _notes.insert(note);
       await _gateway.markDirty(RecordKind.note, subject: note.id);
     });
     return note;
   }
+
+  /// A rank above every note this device knows about.
+  ///
+  /// **Everything created here is created at the top**: a new note, a
+  /// conflict copy, and a copy restored after another device deleted the
+  /// original. One rule, and the only one that can cover all three --
+  /// `resolveDeleted` has no surviving original for a copy to sit beside.
+  ///
+  /// Called inside the transaction that does the insert, so the note it
+  /// reads the lowest rank from cannot be inserted between the two.
+  ///
+  /// It is deterministic, so two devices that were offline when they made
+  /// their first note mint the same string. That tie is accepted and broken
+  /// by id in the query (`data/note_repository.dart`); a suffix here would
+  /// make it unlikely rather than impossible, since two concurrent drags
+  /// into one slot tie whatever minting does.
+  Future<String> _mintTopRank() async =>
+      rankBetween(null, await _notes.lowestRank());
+
+  /// Moves the note to [rank], which is one row and one record.
+  ///
+  /// The rank is computed by the caller from the notes the drop landed
+  /// between, because the list already holds them
+  /// (`presentation/notes_list/layout/note_reorder_drag.dart`). Nothing
+  /// around the note is renumbered: that is the whole point of ranking with
+  /// strings (`doc/adr/0015-ordering-via-rank-strings.md`).
+  Future<void> setRank(String noteId, String rank) =>
+      _writeThenQueue(noteId, () => _notes.setRank(noteId, rank));
 
   Future<void> updateTitle(String noteId, String title) =>
       _write(noteId, title: title);
@@ -628,10 +659,12 @@ class NoteService {
       updatedAt: forked.updatedAt,
       colour: forked.colour,
       trashedAt: forked.trashedAt,
-      // Deliberately unranked. A rank is a position among siblings, and two
-      // notes claiming one position is exactly the ambiguity rank strings
-      // exist to remove (`doc/adr/0015-ordering-via-rank-strings.md`).
-      //
+      // At the top, and deliberately not beside the note it forked off. A
+      // copy is a note this device made without being asked, so it goes
+      // where everything this device makes goes -- which is also the only
+      // rule `resolveDeleted` can follow, since the original it would have
+      // sat beside is gone.
+      rank: await _mintTopRank(),
       // No origin when this device never knew a version of the note to have
       // forked off. The pointer is for a history view to follow, and one
       // that dangles from birth is worse than none.

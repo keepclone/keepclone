@@ -200,6 +200,7 @@ String brokenNotePayload() => encodeRecordPayload({
 String notePayload(String title) {
   final now = DateTime.now();
   return NoteSnapshot(
+    rank: 'n',
     title: title,
     pinned: false,
     archived: false,

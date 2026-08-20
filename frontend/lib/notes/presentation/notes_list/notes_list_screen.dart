@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -16,8 +17,10 @@ import '../../../sync/presentation/update_required_banner.dart';
 import '../../../settings/domain/settings_service.dart';
 import '../../../sync/sync_module.dart';
 import '../../domain/label_index.dart';
+import '../../../core/util/rank_between.dart';
 import '../../domain/note_copy_notice.dart';
 import '../../domain/note_list_item.dart';
+import '../../domain/note_sort_order.dart';
 import '../labels/labels_screen.dart';
 import '../note_editor/note_editor_screen.dart';
 import '../note_editor/widgets/note_colour_sheet.dart';
@@ -26,10 +29,12 @@ import '../trash/widgets/trash_confirmations.dart';
 import 'layout/masonry_grid_delegate.dart';
 import 'layout/masonry_layout.dart';
 import 'layout/note_card_metrics.dart';
+import 'layout/note_reorder_drag.dart';
 import 'notes_list_cubit.dart';
 import 'notes_list_state.dart';
 import 'widgets/app_drawer.dart';
 import 'widgets/note_card.dart';
+import 'widgets/settling_card.dart';
 import 'widgets/notes_search_bar.dart';
 import 'widgets/selection_app_bar.dart';
 import 'widgets/sort_order_sheet.dart';
@@ -49,6 +54,15 @@ const _sectionGridPadding = EdgeInsets.fromLTRB(12, 0, 12, 12);
 /// 24 between a section's last card and the next header. A section break has
 /// to read as wider than the 12 between two cards.
 const _sectionHeaderPadding = EdgeInsets.fromLTRB(12, 12, 12, 8);
+
+/// How fast a drag at the list's edge scrolls it, per pixel of overscroll.
+///
+/// Material's own number for a dragged reorder — `ReorderableListView`'s
+/// `_kDefaultAutoScrollVelocityScalar`, which is private — so a drag here
+/// scrolls at the speed the platform's own reordering does. The framework
+/// requires the value rather than defaulting it, which is why it is written
+/// down at all.
+const _autoScrollVelocity = 50.0;
 
 class NotesListScreen extends StatefulWidget {
   const NotesListScreen({super.key});
@@ -450,8 +464,11 @@ class _NotesBody extends StatelessWidget {
                   attentionMessages: messages,
                   width: constraints.maxWidth,
                   selectedNoteIds: state.selectedNoteIds,
+                  reorderable: _reorderable,
                   onTapNote: (noteId) => _tapCard(context, noteId),
                   onLongPressNote: cubit.toggleSelected,
+                  onDragStart: cubit.clearSelection,
+                  onMoveNote: cubit.moveNote,
                 ),
               ],
             ],
@@ -460,6 +477,17 @@ class _NotesBody extends StatelessWidget {
       },
     );
   }
+
+  /// Whether a held press on a card may drag it somewhere else.
+  ///
+  /// The main list under the manual order, and nowhere else. The archive, a
+  /// label view and the trash offer no order control at all, and the other
+  /// three orders are the note's own dates and title -- there is nothing for
+  /// a drag to write in any of them. **Nothing says so on screen**: the drag
+  /// simply is not there, and a long press still selects, which is also what
+  /// Keep does.
+  bool get _reorderable =>
+      state.view == NotesView.active && state.sortOrder == NoteSortOrder.manual;
 
   /// How the list is cut up: one unnamed run of every note, or the pinned
   /// ones under their header and the rest under theirs.
@@ -549,8 +577,11 @@ class _NotesMasonry extends StatefulWidget {
     required this.attentionMessages,
     required this.width,
     required this.selectedNoteIds,
+    required this.reorderable,
     required this.onTapNote,
     required this.onLongPressNote,
+    required this.onDragStart,
+    required this.onMoveNote,
   });
 
   final List<NoteListItem> items;
@@ -573,8 +604,22 @@ class _NotesMasonry extends StatefulWidget {
   /// is (`widgets/note_card.dart`).
   final Set<String> selectedNoteIds;
 
+  /// Whether a held press on a card may drag it into a new position here.
+  ///
+  /// False leaves both drag callbacks off the cards, which is the whole of
+  /// how the archive, a label view and the other three orders end up with a
+  /// working long press and no drag at all.
+  final bool reorderable;
+
   final void Function(String noteId) onTapNote;
   final void Function(String noteId) onLongPressNote;
+
+  /// A drag has taken over from the press that started it, so multi-select
+  /// ends and the app bar goes back to normal.
+  final VoidCallback onDragStart;
+
+  /// A drop, as the one rank it writes.
+  final void Function(String noteId, String rank) onMoveNote;
 
   @override
   State<_NotesMasonry> createState() => _NotesMasonryState();
@@ -583,6 +628,37 @@ class _NotesMasonry extends StatefulWidget {
 class _NotesMasonryState extends State<_NotesMasonry> {
   NoteCardMetrics? _metrics;
   late MasonryLayout _layout;
+
+  /// The order this section is currently drawn in, which is not always the
+  /// one it was handed: mid-drag it is the preview, and just after a drop it
+  /// is what the drop left behind.
+  late List<NoteListItem> _items;
+
+  /// The drag in progress, or null when the finger is not holding a card.
+  NoteReorderDrag? _drag;
+
+  /// The order a drop left behind, held until the query comes back with it.
+  ///
+  /// Without this the cards would snap home the instant the finger lifts and
+  /// move again a frame later, when the write reaches the stream — one drop
+  /// read as two movements.
+  List<NoteListItem>? _settled;
+
+  /// The card under the finger, drawn on the overlay so it is above every
+  /// other card and outside this sliver's clip.
+  OverlayEntry? _floatingCard;
+
+  /// Where that card is, as its own value so that following the finger
+  /// rebuilds one widget rather than the section.
+  final ValueNotifier<Offset> _floatingAt = ValueNotifier(Offset.zero);
+  Size _floatingSize = Size.zero;
+
+  EdgeDraggingAutoScroller? _autoScroller;
+
+  /// The last global pointer position, kept because the auto-scroller moves
+  /// the list under a finger that has not moved and the target has to be
+  /// worked out again from where it still is.
+  Offset? _pointer;
 
   /// Here rather than in `initState`, because the text scale and the theme
   /// are dependencies: this runs once before the first build and again
@@ -597,7 +673,17 @@ class _NotesMasonryState extends State<_NotesMasonry> {
   void didUpdateWidget(covariant _NotesMasonry oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_readsTheSameAs(oldWidget)) return;
+    // A fresh list is the query's answer and outranks anything held here.
+    if (!listEquals(oldWidget.items, widget.items)) _settled = null;
     _recompute();
+  }
+
+  @override
+  void dispose() {
+    _autoScroller?.stopAutoScroll();
+    _floatingCard?.remove();
+    _floatingAt.dispose();
+    super.dispose();
   }
 
   /// Whether nothing that can change a card's height has changed.
@@ -610,6 +696,10 @@ class _NotesMasonryState extends State<_NotesMasonry> {
       mapEquals(old.attentionMessages, widget.attentionMessages);
 
   void _recompute() {
+    final drag = _drag;
+    _items = drag != null
+        ? drag.previewOrder(widget.items)
+        : _settled ?? widget.items;
     final width = math.max(0.0, widget.width - widget.padding.horizontal);
     final columnWidth = MasonryLayout.columnWidthFor(
       width: width,
@@ -639,7 +729,7 @@ class _NotesMasonryState extends State<_NotesMasonry> {
   }
 
   List<double> _heights(NoteCardMetrics metrics) => [
-    for (final item in widget.items) _heightOf(item, metrics),
+    for (final item in _items) _heightOf(item, metrics),
   ];
 
   double _heightOf(NoteListItem item, NoteCardMetrics metrics) {
@@ -655,24 +745,190 @@ class _NotesMasonryState extends State<_NotesMasonry> {
       padding: widget.padding,
       sliver: SliverGrid.builder(
         gridDelegate: MasonryGridDelegate(_layout),
-        itemCount: widget.items.length,
+        itemCount: _items.length,
         itemBuilder: _buildCard,
+        // Without it a re-pack rebuilds each element at its new index and
+        // the settle has no state left to animate from: the card would
+        // appear in its new tile rather than travel to it.
+        findChildIndexCallback: _indexOfNote,
       ),
     );
+  }
+
+  /// Which slot a note is in now, so that a card keeps its element across a
+  /// re-pack rather than being rebuilt at whatever index it landed on.
+  int? _indexOfNote(Key key) {
+    if (key is! ValueKey<String>) return null;
+    final index = _items.indexWhere((item) => item.note.id == key.value);
+    return index < 0 ? null : index;
   }
 
   /// [index] is this instance's own, never the whole list's: two sections
   /// mean two index spaces, and reading `state.notes` here would repeat the
   /// pinned notes under `Others`.
   Widget _buildCard(BuildContext context, int index) {
-    final item = widget.items[index];
+    final item = _items[index];
+    // The dragged note's tile paints nothing -- the card the finger is
+    // holding is the one on the overlay, and the gap this leaves *is* the
+    // preview of where it would land. It stays in the tree all the same,
+    // because the gesture is running on **its** recognizer: a tile emptied
+    // to a box takes the card out, disposes the recognizer with it, and the
+    // drop is never reported at all.
+    return Opacity(
+      key: ValueKey(item.note.id),
+      opacity: item.note.id == _drag?.noteId ? 0 : 1,
+      child: SettlingCard(
+        placedAt: _layout.rectOf(index).topLeft,
+        child: _cardFor(item),
+      ),
+    );
+  }
+
+  NoteCard _cardFor(NoteListItem item, {bool floating = false}) {
     return NoteCard(
       item: item,
       labelIndex: widget.labelIndex,
       attentionMessage: widget.attentionMessages[item.note.id],
-      selected: widget.selectedNoteIds.contains(item.note.id),
-      onTap: () => widget.onTapNote(item.note.id),
-      onLongPress: () => widget.onLongPressNote(item.note.id),
+      selected: floating || widget.selectedNoteIds.contains(item.note.id),
+      onTap: floating ? () {} : () => widget.onTapNote(item.note.id),
+      onLongPress: floating ? null : () => widget.onLongPressNote(item.note.id),
+      onPressMove: !widget.reorderable || floating
+          ? null
+          : (details, cardRect) => _onPressMove(item, details, cardRect),
+      onPressEnd: !widget.reorderable || floating ? null : _onPressEnd,
     );
+  }
+
+  /// The finger moving while a card is held: either the start of a drag or
+  /// the continuation of one.
+  ///
+  /// The slop is what keeps a press that wobbles from becoming a drag: below
+  /// it this is still the long press that selected the card, and the list is
+  /// waiting to hear which of the two gestures the user meant.
+  void _onPressMove(
+    NoteListItem item,
+    LongPressMoveUpdateDetails details,
+    Rect cardRect,
+  ) {
+    _pointer = details.globalPosition;
+    if (_drag == null) {
+      if (details.offsetFromOrigin.distance < kTouchSlop) return;
+      _startDrag(item, details, cardRect);
+      return;
+    }
+    _floatingAt.value = details.globalPosition - _drag!.grab;
+    _autoScroller?.startAutoScrollIfNecessary(
+      _floatingAt.value & _floatingSize,
+    );
+    _aimAtPointer();
+  }
+
+  /// Takes the card off the list and puts it under the finger.
+  ///
+  /// The anchor is read here and never again: `cardRect` is where this card
+  /// is *before* anything re-packs, so the packed area's origin is that
+  /// less the tile the layout has it in. Everything after this is the
+  /// scroll offset, which is a number
+  /// (`layout/note_reorder_drag.dart`).
+  void _startDrag(
+    NoteListItem item,
+    LongPressMoveUpdateDetails details,
+    Rect cardRect,
+  ) {
+    final scrollable = Scrollable.maybeOf(context);
+    final index = _items.indexOf(item);
+    if (scrollable == null || index < 0) return;
+    // The press selected this card on the way in, and the gesture has just
+    // turned out to be the other one.
+    widget.onDragStart();
+    _floatingSize = cardRect.size;
+    _floatingAt.value = cardRect.topLeft;
+    _autoScroller = EdgeDraggingAutoScroller(
+      scrollable,
+      onScrollViewScrolled: _aimAtPointer,
+      velocityScalar: _autoScrollVelocity,
+    );
+    _showFloatingCard(item);
+    setState(() {
+      _drag = NoteReorderDrag(
+        noteId: item.note.id,
+        from: index,
+        target: index,
+        grab: details.globalPosition - cardRect.topLeft,
+        origin: cardRect.topLeft - _layout.rectOf(index).topLeft,
+        startScrollOffset: scrollable.position.pixels,
+      );
+      _recompute();
+    });
+  }
+
+  /// Works out which slot the pointer is over now, and re-packs when it has
+  /// changed.
+  ///
+  /// Also the auto-scroller's callback: the list moving under a stationary
+  /// finger changes the answer exactly as moving the finger does.
+  void _aimAtPointer() {
+    final drag = _drag;
+    final pointer = _pointer;
+    final scrollable = Scrollable.maybeOf(context);
+    if (drag == null || pointer == null || scrollable == null) return;
+    final point = drag.pointerInLayout(pointer, scrollable.position.pixels);
+    final aimed = drag.towardsPreviewIndex(_layout.insertionIndexAt(point));
+    if (aimed.target == drag.target) return;
+    setState(() {
+      _drag = aimed;
+      _recompute();
+    });
+  }
+
+  /// The drop: one rank for the note that moved, and nothing at all for a
+  /// drag that ended where it began.
+  void _onPressEnd() {
+    final drag = _drag;
+    _autoScroller?.stopAutoScroll();
+    _autoScroller = null;
+    _floatingCard?.remove();
+    _floatingCard = null;
+    _pointer = null;
+    if (drag == null) return;
+    final preview = drag.previewOrder(widget.items);
+    if (drag.moves) {
+      final between = drag.neighboursIn(preview);
+      widget.onMoveNote(
+        drag.noteId,
+        rankBetween(between.previous, between.next),
+      );
+    }
+    setState(() {
+      _settled = drag.moves ? preview : null;
+      _drag = null;
+      _recompute();
+    });
+  }
+
+  /// Puts the dragged card on the overlay, following [_floatingAt].
+  ///
+  /// A `Material` around it because an overlay entry has none above it, and
+  /// a card is a Material widget; `IgnorePointer` because the gesture that
+  /// moves it belongs to the card still in the list.
+  void _showFloatingCard(NoteListItem item) {
+    final entry = OverlayEntry(
+      builder: (context) => ValueListenableBuilder<Offset>(
+        valueListenable: _floatingAt,
+        child: Material(
+          type: MaterialType.transparency,
+          child: IgnorePointer(child: _cardFor(item, floating: true)),
+        ),
+        builder: (context, at, child) => Positioned(
+          left: at.dx,
+          top: at.dy,
+          width: _floatingSize.width,
+          height: _floatingSize.height,
+          child: child!,
+        ),
+      ),
+    );
+    Overlay.of(context).insert(entry);
+    _floatingCard = entry;
   }
 }

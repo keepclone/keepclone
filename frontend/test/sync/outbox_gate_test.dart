@@ -214,6 +214,7 @@ class _UnresolvableHandler extends RecordHandler<Map<String, Object?>> {
 String notePayload(String title, {String? parentChangeId}) {
   final now = DateTime.now();
   final payload = NoteSnapshot(
+    rank: 'n',
     title: title,
     pinned: false,
     archived: false,

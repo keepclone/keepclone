@@ -149,6 +149,68 @@ void main() {
       }
     }
   });
+  group('where a point would insert', () {
+    // Two columns of 100 wide, 12 apart. Left holds card 0 (100 tall) then
+    // card 3; right holds card 1 (20) then card 2 (30) at top 32.
+    final layout = _layout([100, 20, 30, 200]);
+
+    test('the top half of a card inserts before it', () {
+      check(layout.insertionIndexAt(const Offset(50, 10))).equals(0);
+    });
+
+    test('and the bottom half after it', () {
+      check(layout.insertionIndexAt(const Offset(50, 90))).equals(1);
+    });
+
+    test('the centre line itself inserts before its own card', () {
+      // Exactly one of the two halves has to own it, and "before" is the
+      // one that keeps a drop on the very first pixel of the list at 0.
+      check(layout.insertionIndexAt(layout.rectOf(1).center)).equals(1);
+    });
+
+    test('a point in a gap resolves to the nearest card', () {
+      // Right column ends at 62 while left runs to 100, so this is empty
+      // space -- and a pointer in it still has to mean something. Card 2 is
+      // the closest centre, and the point is below it.
+      check(layout.insertionIndexAt(const Offset(160, 80))).equals(3);
+    });
+
+    test('a point past the last card inserts at the end', () {
+      check(
+        layout.insertionIndexAt(const Offset(50, 1000)),
+      ).equals(layout.cardCount);
+    });
+
+    test('a point above everything inserts at the front', () {
+      check(layout.insertionIndexAt(const Offset(50, -40))).equals(0);
+    });
+
+    test('a point level with two cards picks the one it is over', () {
+      // The same y in each column, and the answer is the column the x is
+      // in: distance is measured to a centre, not to a row.
+      check(layout.insertionIndexAt(const Offset(10, 10))).equals(0);
+      check(layout.insertionIndexAt(const Offset(200, 10))).equals(1);
+    });
+
+    test('an empty layout has one insertion, and it is the first', () {
+      check(_layout(const []).insertionIndexAt(const Offset(50, 50))).equals(0);
+    });
+
+    test('every answer is a position the list has', () {
+      // The property the drag rests on: the index is used to splice a list
+      // of that many items, so anything outside `0..cardCount` is a crash
+      // or a silently dropped note.
+      final packed = _layout(_generatedHeights(count: 40));
+      for (var y = -50.0; y < packed.extent + 50; y += 7) {
+        for (final x in const [-10.0, 10.0, 106.0, 200.0, 260.0]) {
+          final index = packed.insertionIndexAt(Offset(x, y));
+          check(index, because: 'at ($x, $y)')
+            ..isGreaterOrEqual(0)
+            ..isLessOrEqual(packed.cardCount);
+        }
+      }
+    });
+  });
 }
 
 MasonryLayout _layout(List<double> heights, {int columnCount = 2}) =>

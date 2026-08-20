@@ -278,6 +278,7 @@ NoteListItem _item({
   String? colour,
 }) => NoteListItem(
   note: Note(
+    rank: 'n',
     id: 'note-1',
     title: title,
     pinned: false,

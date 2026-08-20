@@ -139,7 +139,9 @@ them needs no predicted heights — and pays for that with estimated scroll
 extents, expensive backward scrolling, and the least familiar code in this
 repository. It also answers "where is card *n*" only from inside the render
 tree, which is the wrong place for the reordering
-[ADR-0015](0015-ordering-via-rank-strings.md) defers to ask.
+[ADR-0015](0015-ordering-via-rank-strings.md) leaves to the client to ask.
+That question is now `MasonryLayout.insertionIndexAt`, on the value rather
+than in the render tree, which is what this decision bought.
 
 ## What it costs
 

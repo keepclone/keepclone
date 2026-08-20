@@ -26,10 +26,15 @@ it closes quietly.
 - **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
   client must do when it re-logs-in holding stale edits; that half is not
   built.
-- **Trash, ordering, history and search in the UI.** The model carries
-  `trashedAt` and `rank` and the sync layer honours them, but no screen
-  surfaces a trash view, drag-to-reorder, version history or search. Search
-  in particular needs a local index, since the server never sees plaintext.
+- **History and search in the UI.** The model retains versions and the sync
+  layer honours them, but no screen surfaces version history or search.
+  Search in particular needs a local index, since the server never sees
+  plaintext.
+- **Rebalancing the ranks.** Manual order is built end to end — every note
+  is minted with a rank, a drag on the notes list writes one, and the list
+  orders by it — but the rank strings grow, and the rewrite that shortens
+  them again is designed and unbuilt
+  ([ADR-0015](../adr/0015-ordering-via-rank-strings.md)).
 - **The blind storage-metrics endpoint** the history UI and cleanup job need.
   Until it exists the label maintenance list can offer restore and delete,
   but cannot say what anything costs.

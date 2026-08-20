@@ -203,8 +203,8 @@ notes too**. Keep unarchives on pin instead; changing that is a question for
 
 ## The order the list runs in, and which way
 
-Three orders — last edited, date created, title — and, on the one in force,
-a direction. Both sit on `NotesListState` for the session and neither is
+Four orders — manual, last edited, date created, title — and, on the one in
+force, a direction. Both sit on `NotesListState` for the session and neither is
 written anywhere; `F055` is where the order, and the direction with it,
 starts being remembered.
 
@@ -212,6 +212,13 @@ Both are **query** state and not list state. A drift stream carries its own
 `ORDER BY`, so changing either re-subscribes (`notes_list_cubit.dart`) and
 nothing is ever reversed in memory — which is also why the cubit's guard has
 to compare both before it drops a subscription and builds a new one.
+
+**Manual is first in the enum and is what the app starts on.** It orders by
+`rank ASC, id ASC` — the order the user dragged the notes into — and it is
+the one order a direction does not reach: reversing an arrangement somebody
+made by hand has nothing to mean, so `NoteSortOrder.reversible` is false for
+it, the sheet gives that row no arrow and `_termsFor` ignores the direction
+it is handed. The `id` is not decoration; see the tie trap below.
 
 `widgets/sort_order_sheet.dart` stays a radio list and stays one tap.
 Tapping a row that is not in force picks that order at its
@@ -234,8 +241,8 @@ trap:
 `watchNotes` orders by `pinned DESC` and then by `_termsFor(order,
 direction)`, which for the title order is four terms. The direction reaches
 exactly one of them — `updated_at`, `created_at` or `title_folded`,
-whichever the order is named after. The others look every bit as flippable
-and are not:
+whichever the order is named after — and none at all under `manual`. The
+others look every bit as flippable and are not:
 
 - **`pinned DESC`** is not part of an ordering at all. Pinning exists to
   override one.
@@ -259,6 +266,118 @@ The same reasoning is why an omitted `direction` is `null` rather than a
 constant: there is no one direction natural to all three orders, so a
 `descending` default would have turned every existing unqualified title
 query into Z to A.
+
+## Dragging a note into a new position
+
+Only on the main list, only under the manual order, and only within the
+section the dragged card is already in. **Nothing on screen says so**: where
+a drag is not offered the two callbacks are simply null, and the long press
+still selects. Keep behaves the same way — a label view, the archive and the
+trash have no order control at all, so there is nothing there to reorder
+against.
+
+The pieces, and what each one owns:
+
+```yaml
+note_card.dart:        reports the gesture and its own rect, decides nothing
+masonry_layout.dart:   insertionIndexAt(point) -- which slot a point is in
+note_reorder_drag.dart: the drag as a value -- anchor, preview, neighbours
+settling_card.dart:    translates a card from where it was and tweens home
+notes_list_screen.dart: _NotesMasonry runs the session and writes the drop
+```
+
+**The preview is the packing itself.** When the target index changes the
+section re-packs `previewOrder(items)` into a fresh `MasonryLayout` and
+every card is given its new tile; `SettlingCard` draws each one at its old
+place and slides it home, so a re-flow reads as the cards moving aside. In a
+masonry that is the only honest preview there is: a drop indicator can imply
+a position the packing then does not produce.
+
+**A drop writes one rank, for one note.** `neighboursIn(preview)` gives the
+two ranks the card came to rest between, `rankBetween` gives one string, and
+it goes through `NotesListCubit.moveNote` to `NoteService.setRank` like
+every other note write. A drag that never passed the slop, or that ends
+where it started, writes nothing — `NoteReorderDrag.moves` is what says so,
+and it counts an insertion index either side of the note's own slot as no
+movement. The preview order is held until the query comes back with it, or
+the cards would snap home and move again a frame later.
+
+Auto-scroll at the edges is `EdgeDraggingAutoScroller` over
+`Scrollable.of(context)`, which is exported from `package:flutter/widgets.dart`
+and cost no dependency. Its `onScrollViewScrolled` re-aims the target from
+the last known pointer, because the list moving under a stationary finger
+changes the answer exactly as moving the finger does.
+
+### The dragged card stays in the tree, unpainted
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/notes_list/notes_list_screen.dart
+```
+
+The card under the finger is drawn twice: once on an `OverlayEntry` that
+follows the pointer, and once in its own tile in the section, at
+`Opacity(opacity: 0)`.
+
+The obvious build — leave the tile empty, since the gap *is* the preview —
+compiles, previews correctly, and never reports the drop. Taking the card
+out of the tree takes its `GestureDetector` with it, which disposes the
+`LongPressGestureRecognizer` the drag is running on, and a disposed
+recognizer reports no `onLongPressEnd`. The symptom is a drag that previews
+perfectly and writes nothing, with the floating card left on the overlay.
+
+So the tile keeps the card and paints nothing. `Opacity` still hit-tests,
+which does not matter — the pointer is already this recognizer's — and an
+opacity of exactly 1 costs nothing on every other card, which is why it is
+one widget with a value rather than a branch between two.
+
+### A drop between two notes that share a rank lands beside them
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/core/util/rank_between.dart
+    - frontend/lib/notes/presentation/notes_list/layout/note_reorder_drag.dart
+```
+
+Two notes can hold the same rank. Minting is deterministic — every locally
+created note takes `rankBetween(null, lowest)` — so two devices that were
+offline when they made their first note produce the same string, and the
+query breaks that tie by `id`
+([`records.md`](../../../doc/architecture/records.md)).
+
+Nothing sorts strictly between a string and itself, so a drop aimed at the
+gap between such a pair cannot be expressed: `rankBetween('n', 'n')` answers
+`'nn'`, which is above both, and the card lands beside the pair rather than
+inside it. It is repeatable and it looks like an off-by-one.
+
+**This is accepted, not a bug to work around.** A suffix on minted ranks
+would make the collision unlikely rather than impossible — two concurrent
+drags into one slot tie whatever minting does — so the `id` tie-break is
+needed either way, and the suffix would buy a lower probability for a
+permanent wrinkle in every rank string.
+
+### The drag's anchor is captured once, not derived per frame
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/notes_list/layout/note_reorder_drag.dart
+```
+
+`NoteReorderDrag.origin` is the packed area's top-left in global
+coordinates, and it is read exactly once — on the update that starts the
+drag, from the card's own render box: `cardGlobalTopLeft -
+rectOf(from).topLeft`. Afterwards the only thing that moves it is the
+scroll, and `pointerInLayout` adds that as a number.
+
+Re-deriving it per frame is the tempting version and it is wrong twice
+over. The section re-packs as the drag moves, so by the second frame the
+render object at that index belongs to a different note; and the walk to a
+sliver's origin is viewport arithmetic that this file has no other reason to
+know. One subtraction at drag start replaces all of it, which is also what
+makes the mapping a pure function a test can drive.
 
 ## Multi-select, and the gesture it leaves behind
 
@@ -289,7 +408,7 @@ Three rules keep it honest, all in the cubit:
   nothing drives this today; it is what keeps a selection from surviving a
   view change if one ever can.
 
-### One recognizer per card, and only half of it is used
+### One recognizer per card, and the drag hangs off it
 
 ```yaml
 trap:
@@ -297,19 +416,22 @@ trap:
     - frontend/lib/notes/presentation/notes_list/widgets/note_card.dart
 ```
 
-The long press belongs to `F026` as much as to selection: the interaction is
-one gesture — press to select, keep holding and move to drag — and it cannot
-be built from a `LongPressDraggable` beside a long-press callback, because
-both want the pointer at the same instant and the arena grants it to one of
-them.
+Selecting and dragging are one gesture — press to select, keep holding and
+move to drag — and it cannot be built from a `LongPressDraggable` beside a
+long-press callback, because both want the pointer at the same instant and
+the arena grants it to one of them.
 
 So the card wraps its `Card` in a plain `GestureDetector` and gives it
-`onLongPressStart`. Flutter builds **one** `LongPressGestureRecognizer` for
-the whole `onLongPress*` family, so the drag's `onLongPressMoveUpdate` is a
-second callback on that same recognizer rather than a competitor to it. It
-is deliberately unwired: a half-built drag is worse than none and would be
-rewritten there. `InkWell.onLongPress` would have been the wrong recognizer
-— it reports the press and nothing after it.
+`onLongPressStart`, `onLongPressMoveUpdate` and `onLongPressEnd`. Flutter
+builds **one** `LongPressGestureRecognizer` for the whole `onLongPress*`
+family, so all three are callbacks on the recognizer that selects rather
+than competitors to it. `InkWell.onLongPress` would have been the wrong
+recognizer — it reports the press and nothing after it.
+
+The card reports and decides nothing: it measures its own render box,
+because it is the only widget that has one, and hands the rect over with the
+update. Whether the movement is past the slop, which slot the pointer is
+over, and whether a drag has begun at all are all `_NotesMasonry`'s.
 
 ### The selection border is paint, not layout
 
@@ -354,11 +476,12 @@ means "on unless they all have it already".
 
 ## What this leaves for later
 
-- **Reordering.** The model already knows every card's rect, so "which index
-  is under this point" is a method on `MasonryLayout` rather than a reach
-  into the render tree. That is the reason the geometry is a value — and the
-  recognizer the drag escalates out of is already on the card, with its
-  movement callback free.
+- **Rebalancing the ranks.** They grow about a character every fourth
+  insertion, and nothing shortens them again
+  ([ADR-0015](../../../doc/adr/0015-ordering-via-rank-strings.md)). No task
+  exists for it.
+- **Reordering without a drag.** There is no keyboard or screen-reader way
+  to move a note, and no task for one. The drag is the only way in.
 - **A width-derived column count.** The count is an input, so deriving it
   from the available width is one line here rather than a rewrite.
 - **The trash's layout.** Its cards read the same `NoteListItem` this list

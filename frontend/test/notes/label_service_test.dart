@@ -333,6 +333,7 @@ void main() {
     await notes.applyRemote(
       trashedNote,
       NoteSnapshot(
+        rank: 'n',
         title: 'old',
         pinned: false,
         archived: false,
@@ -365,6 +366,7 @@ void main() {
         .into(database.notes)
         .insert(
           NotesCompanion.insert(
+            rank: 'n',
             id: malformedNote,
             titleFolded: '',
             createdAt: DateTime.now(),

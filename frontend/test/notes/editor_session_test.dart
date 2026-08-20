@@ -18,6 +18,7 @@ String arrivingVersion(String title, String text) {
   final now = DateTime.now();
   final document = Document.blank()..insert([0], [paragraphNode(text: text)]);
   return NoteSnapshot(
+    rank: 'n',
     title: title,
     pinned: false,
     archived: false,

@@ -144,6 +144,7 @@ NotesListState _stateOver(
 NoteListItem _item(String id, {required bool pinned, String? colour}) =>
     NoteListItem(
       note: Note(
+        rank: 'n',
         id: id,
         title: id,
         pinned: pinned,

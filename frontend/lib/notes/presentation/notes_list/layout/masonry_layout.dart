@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show Rect;
+import 'dart:ui' show Offset, Rect;
 
 /// Where every card of a masonry sits, worked out from their heights before
 /// any of them is built.
@@ -8,8 +8,8 @@ import 'dart:ui' show Rect;
 /// count and the two spacings, it answers where each card is, how tall the
 /// whole list is, and which indices a scroll offset can see — which is the
 /// entirety of the notes list's geometry. The sliver that renders it is an
-/// adapter over this value (`masonry_grid_delegate.dart`), and the drag in
-/// `F026` will ask this same object which index a point lands on.
+/// adapter over this value (`masonry_grid_delegate.dart`), and the drag asks
+/// this same object which index a point lands on ([insertionIndexAt]).
 ///
 /// **A card goes into the column that is currently shortest**, ties to the
 /// leftmost, so the packing is one deterministic answer rather than a set of
@@ -130,6 +130,51 @@ class MasonryLayout {
   /// render sliver learns it has scrolled off the end.
   int minIndexAt(double scrollOffset) =>
       _firstAbove(_deepestBottomUpTo, scrollOffset);
+
+  /// Where a card would be inserted if it were dropped at [point], as an
+  /// index in `0..cardCount`.
+  ///
+  /// [point] is in the packed area's own coordinates -- the same space
+  /// [rectOf] answers in. `cardCount` means "after everything", which is how
+  /// a drop below the last card reads.
+  ///
+  /// The rule, in two steps:
+  ///
+  /// ```text
+  /// the card whose rect contains the point, else the card whose centre is
+  /// nearest it; then that index, plus one if the point is past the card's
+  /// centre on the main axis.
+  /// ```
+  ///
+  /// The nearest-centre fallback is not a nicety: a masonry has real gaps in
+  /// it -- the ragged bottom of a short column, the space beside a tall card
+  /// -- and a pointer in one of them has to resolve to something rather than
+  /// to nothing. Distance is measured between centres so a point level with
+  /// two cards picks the one it is actually over.
+  ///
+  /// An empty layout answers 0, which is the only insertion there is.
+  int insertionIndexAt(Offset point) {
+    if (_rects.isEmpty) return 0;
+    final index = _indexNearest(point);
+    final rect = _rects[index];
+    return point.dy > rect.center.dy ? index + 1 : index;
+  }
+
+  /// The card [point] is in, or the one whose centre is closest to it.
+  int _indexNearest(Offset point) {
+    var nearest = 0;
+    var shortest = double.infinity;
+    for (var index = 0; index < _rects.length; index++) {
+      final rect = _rects[index];
+      if (rect.contains(point)) return index;
+      final distance = (rect.center - point).distanceSquared;
+      if (distance < shortest) {
+        shortest = distance;
+        nearest = index;
+      }
+    }
+    return nearest;
+  }
 
   /// The largest index whose leading edge is at or before [scrollOffset].
   ///

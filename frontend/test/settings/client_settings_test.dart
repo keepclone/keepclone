@@ -177,6 +177,7 @@ void main() {
     await notes.applyRemote(
       trashedNote,
       NoteSnapshot(
+        rank: 'n',
         title: 'old',
         pinned: false,
         archived: false,
@@ -201,6 +202,7 @@ void main() {
       await notes.applyRemote(
         trashedNote,
         NoteSnapshot(
+          rank: 'n',
           title: 'old',
           pinned: false,
           archived: false,

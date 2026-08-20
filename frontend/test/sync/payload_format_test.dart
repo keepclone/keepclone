@@ -131,6 +131,10 @@ String noteFromGeneration({
     'label_ids': <String>[],
     'created_at': now,
     'updated_at': now,
+    // A newer writer still carries one: the field is required of every note
+    // payload, and a generation that dropped it would be malformed rather
+    // than new (`notes/domain/note_snapshot.dart`).
+    'rank': 'n',
     ...unknownFields,
   });
 }
@@ -263,6 +267,7 @@ void main() {
     NoteSnapshot noteWith({String? colour}) {
       final now = DateTime.utc(2026, 8, 19);
       return NoteSnapshot(
+        rank: 'n',
         title: 'Groceries',
         pinned: false,
         archived: false,
@@ -307,6 +312,28 @@ void main() {
       final json = noteWith().toJson()..['colour'] = 42;
 
       check(NoteSnapshot.fromJson(json).colour).isNull();
+    });
+
+    test('a rank, unlike a colour, is refused when it is missing', () {
+      // The other half of the same reading. Decoration degrades; a field
+      // every reader orders by does not, because the fallback would be a
+      // position nobody chose -- here, and on every device this note is
+      // pushed back to. The record is held instead (ADR-0024).
+      final json = noteWith().toJson()..remove('rank');
+
+      check(() => NoteSnapshot.fromJson(json)).throws<FormatException>();
+    });
+
+    test('and so is one that is not a string', () {
+      final json = noteWith().toJson()..['rank'] = 42;
+
+      check(() => NoteSnapshot.fromJson(json)).throws<FormatException>();
+    });
+
+    test('a note this build writes always carries one', () {
+      // Never omitted the way an absent colour is: there is no such thing
+      // as a note without a place in the order.
+      check(noteWith().toJson()['rank']).equals('n');
     });
   });
 
@@ -654,6 +681,7 @@ void main() {
     test('a note this build wrote reads back as native', () async {
       final payload = RecordPayload.decode(
         NoteSnapshot(
+          rank: 'n',
           title: 'here',
           pinned: false,
           archived: false,

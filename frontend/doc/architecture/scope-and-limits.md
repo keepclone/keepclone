@@ -15,9 +15,11 @@ Deletion is built end to end
 editor's delete, trashing, retention, the purge, the rejoin filtering
 ([`rejoining-an-account.md`](rejoining-an-account.md)), and the trash screen
 to restore from, delete forever from or empty.
-Ordering and attachments
-are designed and unbuilt (ADRs
-[0015](../../../doc/adr/0015-ordering-via-rank-strings.md),
-[0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)); note
-that `rank_between.dart` is in place ahead of the UI that will use it. See
-[`doc/prototype.md`](../../../doc/prototype.md) for the fuller picture.
+Manual ordering is built
+([ADR-0015](../../../doc/adr/0015-ordering-via-rank-strings.md)): every note
+is minted with a rank, the notes list starts on that order, and a held press
+drags a card into a new one ([`notes-list.md`](notes-list.md)). What is left
+of that decision is the rebalance, which shortens the rank strings again and
+which nothing calls. Attachments are designed and unbuilt
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)).
+See [`doc/prototype.md`](../../../doc/prototype.md) for the fuller picture.

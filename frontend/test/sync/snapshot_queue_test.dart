@@ -51,6 +51,7 @@ void main() {
         .into(database.notes)
         .insertOnConflictUpdate(
           NotesCompanion.insert(
+            rank: 'n',
             id: noteId,
             title: Value(title),
             titleFolded: foldName(title),

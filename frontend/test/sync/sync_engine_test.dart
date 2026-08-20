@@ -227,6 +227,7 @@ class _FakeServer implements SyncTransport {
 NoteSnapshot snapshotOf(String title, {DateTime? trashedAt}) {
   final now = DateTime.now();
   return NoteSnapshot(
+    rank: 'n',
     title: title,
     pinned: false,
     archived: false,
@@ -409,6 +410,7 @@ void main() {
           .into(database.notes)
           .insert(
             NotesCompanion.insert(
+              rank: 'n',
               id: 'note-1',
               title: const Value('mine'),
               titleFolded: 'mine',
@@ -463,6 +465,7 @@ void main() {
         .into(database.notes)
         .insert(
           NotesCompanion.insert(
+            rank: 'n',
             id: 'note-1',
             titleFolded: '',
             trashedAt: Value(longAgo),
@@ -482,6 +485,7 @@ void main() {
         .into(database.notes)
         .insert(
           NotesCompanion.insert(
+            rank: 'n',
             id: 'note-1',
             titleFolded: '',
             trashedAt: Value(DateTime.now()),
@@ -506,6 +510,7 @@ void main() {
         .into(database.notes)
         .insert(
           NotesCompanion.insert(
+            rank: 'n',
             id: 'note-1',
             titleFolded: '',
             trashedAt: Value(longAgo),
@@ -528,6 +533,7 @@ void main() {
         .into(database.notes)
         .insert(
           NotesCompanion.insert(
+            rank: 'n',
             id: 'note-1',
             titleFolded: '',
             trashedAt: Value(DateTime.now()),
@@ -551,6 +557,7 @@ void main() {
         .into(database.notes)
         .insert(
           NotesCompanion.insert(
+            rank: 'n',
             id: 'note-1',
             titleFolded: '',
             createdAt: longAgo,
@@ -572,6 +579,7 @@ void main() {
           .into(database.notes)
           .insert(
             NotesCompanion.insert(
+              rank: 'n',
               id: 'note-1',
               titleFolded: '',
               trashedAt: Value(longAgo),

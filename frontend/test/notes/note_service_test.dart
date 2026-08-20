@@ -8,6 +8,7 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/core/transactor.dart';
+import 'package:keepclone/core/util/rank_between.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
@@ -72,6 +73,7 @@ void main() {
   /// second the column is stored to.
   Future<void> seedNote(String id, DateTime at) {
     final row = NotesCompanion.insert(
+      rank: 'n',
       id: id,
       titleFolded: '',
       createdAt: at,
@@ -257,6 +259,7 @@ void main() {
     await service.applyRemote(
       'expired-note',
       NoteSnapshot(
+        rank: 'n',
         title: 'old',
         pinned: false,
         archived: false,
@@ -531,6 +534,7 @@ void main() {
     /// the other one.
     Future<void> seedEditedNote(String id, DateTime created, DateTime edited) {
       final row = NotesCompanion.insert(
+        rank: 'n',
         id: id,
         titleFolded: '',
         createdAt: created,
@@ -645,6 +649,117 @@ void main() {
     });
   });
 
+  group('the manual order', () {
+    Future<List<String>> manualOrder() async {
+      final items = await service
+          .watchNotes(archived: false, order: NoteSortOrder.manual)
+          .first;
+      return [for (final item in items) item.note.id];
+    }
+
+    Future<String> rankOf(String noteId) async {
+      final row = await (database.select(
+        database.notes,
+      )..where((t) => t.id.equals(noteId))).getSingle();
+      return row.rank;
+    }
+
+    test('every note this device makes is minted at the top', () async {
+      final first = await service.createNote();
+      final second = await service.createNote();
+      final third = await service.createNote();
+
+      check(await manualOrder()).deepEquals([third.id, second.id, first.id]);
+    });
+
+    test('a minted rank is below every note there is, not every visible '
+        'one', () async {
+      // Over the whole account, archived and trashed included: a note comes
+      // back out of either without being reordered, and a "top" that only
+      // cleared the active list would land underneath it when it did.
+      final archived = await service.createNote();
+      await service.toggleArchived(archived.id);
+      final fresh = await service.createNote();
+
+      check(await rankOf(fresh.id)).isLessThan(await rankOf(archived.id));
+    });
+
+    test('a conflict copy is minted at the top as well', () async {
+      // A copy is a note this device made without being asked, so it goes
+      // where everything this device makes goes. There is no original to
+      // sit beside in `resolveDeleted`, and one rule has to cover both.
+      final note = await service.createNote();
+      final now = DateTime.now();
+
+      await service.keepBoth(
+        note.id,
+        NoteSnapshot(
+          rank: 'n',
+          title: 'Groceries',
+          pinned: false,
+          archived: false,
+          labelIds: const [],
+          createdAt: now,
+          updatedAt: now,
+          document: null,
+        ),
+        basedOn: 'change-1',
+      );
+
+      final order = await manualOrder();
+      check(order).length.equals(2);
+      check(order.last).equals(note.id);
+      // The forked payload's own rank is overwritten rather than inherited:
+      // two notes claiming one position is what the id tie-break is for, not
+      // what minting should produce.
+      check(await rankOf(order.first)).not((r) => r.equals('n'));
+    });
+
+    test('a drop writes one rank, for the note that moved', () async {
+      final bottom = await service.createNote();
+      final middle = await service.createNote();
+      final top = await service.createNote();
+      final above = await rankOf(middle.id);
+      final below = await rankOf(bottom.id);
+
+      await service.setRank(top.id, rankBetween(above, below));
+
+      check(await manualOrder()).deepEquals([middle.id, top.id, bottom.id]);
+      // The two it landed between are untouched. Renumbering a neighbour is
+      // the rebalance, and the rebalance is not what a drop does
+      // (`doc/adr/0015-ordering-via-rank-strings.md`).
+      check(await rankOf(middle.id)).equals(above);
+      check(await rankOf(bottom.id)).equals(below);
+    });
+
+    test('and queues that one note, and no other', () async {
+      final bottom = await service.createNote();
+      final top = await service.createNote();
+      await pumpEventQueue();
+      await database.delete(database.recordSnapshots).go();
+
+      await service.setRank(top.id, rankBetween(await rankOf(bottom.id), null));
+      await pumpEventQueue();
+
+      final queued = await database.select(database.recordSnapshots).get();
+      check(queued).single.has((s) => s.recordId, 'recordId').equals(top.id);
+    });
+
+    test('two notes sharing a rank are ordered by id', () async {
+      // Not a contrivance: minting is deterministic, so two devices that
+      // were offline when they made their first note hold this pair, and
+      // without the tie-break SQLite is free to answer differently on each
+      // of them.
+      const lower = '11111111-1111-4111-8111-111111111111';
+      const higher = '22222222-2222-4222-8222-222222222222';
+      final now = DateTime.now();
+      await seedNote(higher, now);
+      await seedNote(lower, now.subtract(const Duration(days: 1)));
+
+      check(await manualOrder()).deepEquals([lower, higher]);
+    });
+  });
+
   group('the stored fold', () {
     Future<String?> foldOf(String noteId) async {
       final row = await (database.select(
@@ -662,6 +777,7 @@ void main() {
       final now = DateTime.now();
       await NoteRepository(database).insert(
         Note(
+          rank: 'n',
           id: id,
           title: 'Ärzte',
           pinned: false,
@@ -702,6 +818,7 @@ void main() {
       await service.applyRemote(
         id,
         NoteSnapshot(
+          rank: 'n',
           title: 'Öl',
           pinned: false,
           archived: false,
@@ -788,6 +905,7 @@ void main() {
         await service.applyRemote(
           note.id,
           NoteSnapshot(
+            rank: 'n',
             title: 'Groceries',
             pinned: false,
             archived: false,
@@ -814,6 +932,7 @@ void main() {
       await service.keepBoth(
         note.id,
         NoteSnapshot(
+          rank: 'n',
           title: 'Groceries',
           pinned: false,
           archived: false,
@@ -1250,6 +1369,7 @@ NoteSnapshot remoteSnapshot({
 }) {
   final now = DateTime.now();
   return NoteSnapshot(
+    rank: 'n',
     title: 'Groceries',
     pinned: false,
     archived: false,

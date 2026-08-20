@@ -1,5 +1,6 @@
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
+import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -294,8 +295,8 @@ void main() {
       tester,
       harness,
     ) async {
-      // The list starts on last edited, which runs descending, and a
-      // direction carried across would hand back Z to A here.
+      // The list starts on manual, and a direction carried across from any
+      // other row would hand back Z to A here.
       await twoNotes(tester, harness);
 
       await pickOrder(tester, 'Title');
@@ -338,11 +339,276 @@ void main() {
       // One on any other row would state a direction the list is not
       // running in.
       await twoNotes(tester, harness);
+      await pickOrder(tester, 'Last edited');
 
       await openTheSheet(tester);
 
       check(find.byIcon(Icons.arrow_downward).evaluate()).length.equals(1);
       check(find.byIcon(Icons.arrow_upward).evaluate()).isEmpty();
+    });
+
+    testWithHarness('the manual row carries none, in force or not', (
+      tester,
+      harness,
+    ) async {
+      // It is the order the user dragged the notes into, so an arrow would
+      // offer a reversal with nothing to mean.
+      await twoNotes(tester, harness);
+
+      await openTheSheet(tester);
+
+      check(find.byIcon(Icons.arrow_downward).evaluate()).isEmpty();
+      check(find.byIcon(Icons.arrow_upward).evaluate()).isEmpty();
+    });
+
+    testWithHarness('and a tap on it while it is in force changes nothing', (
+      tester,
+      harness,
+    ) async {
+      await twoNotes(tester, harness);
+      final before = titlesOnScreen(tester);
+
+      await pickOrder(tester, 'Manual');
+
+      check(titlesOnScreen(tester)).deepEquals(before);
+    });
+  });
+
+  group('dragging a card into a new position', () {
+    /// Three notes, newest first -- which is the manual order the list
+    /// starts on, since everything this device makes is minted at the top.
+    Future<Map<String, Note>> threeNotes(
+      WidgetTester tester,
+      TestHarness harness,
+    ) async {
+      final notes = {
+        for (final title in const ['Bottom', 'Middle', 'Top'])
+          title: await _noteTitled(harness, title),
+      };
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      return notes;
+    }
+
+    /// Presses [title] long enough to select it, then keeps holding and
+    /// moves to [onto]'s place before letting go -- the one gesture the
+    /// whole feature is.
+    ///
+    /// Returns the gesture so a caller can assert mid-drag before dropping.
+    Future<TestGesture> dragCard(
+      WidgetTester tester,
+      String title, {
+      required Offset by,
+    }) async {
+      final gesture = await tester.startGesture(
+        tester.getCenter(_cardTitled(title)),
+      );
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 20));
+      // In two steps, because the first is what turns the press into a drag
+      // and the second is what aims it.
+      await gesture.moveBy(const Offset(0, kTouchSlop + 1));
+      await tester.pump();
+      await gesture.moveBy(by - const Offset(0, kTouchSlop + 1));
+      await tester.pump();
+      return gesture;
+    }
+
+    /// How far a card has to travel to be dropped clear of the last one.
+    ///
+    /// Past its centre and not onto it: the bottom half of a card inserts
+    /// after it and the top half before, so a drop aimed at a centre is the
+    /// one gesture whose outcome reads either way
+    /// (`layout/masonry_layout.dart`).
+    double travelPastBottom(WidgetTester tester) =>
+        tester.getCenter(_cardTitled('Bottom')).dy -
+        tester.getCenter(_cardTitled('Top')).dy +
+        tester.getSize(_cardTitled('Bottom')).height / 2;
+
+    /// The titles in the order the list built its cards, which is the order
+    /// the query -- or the preview -- handed over.
+    List<String> titlesOnScreen(WidgetTester tester) => [
+      for (final card in tester.widgetList<NoteCard>(find.byType(NoteCard)))
+        card.item.note.title,
+    ];
+
+    testWithHarness('a card dropped lower down stays there', (
+      tester,
+      harness,
+    ) async {
+      await threeNotes(tester, harness);
+
+      final gesture = await dragCard(
+        tester,
+        'Top',
+        by: Offset(0, travelPastBottom(tester)),
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      // Asserted after the query has come back, so this is the order the
+      // rank produced and not the preview the drop was holding.
+      check(titlesOnScreen(tester)).deepEquals(['Middle', 'Bottom', 'Top']);
+    });
+
+    testWithHarness('and the drag writes one rank, for the note that moved', (
+      tester,
+      harness,
+    ) async {
+      // The whole reason ranks are strings: a drop is one row and one
+      // record, never a renumbering pass over the neighbours
+      // (`doc/adr/0015-ordering-via-rank-strings.md`).
+      final notes = await threeNotes(tester, harness);
+      final before = await _ranksOf(harness, notes);
+
+      final gesture = await dragCard(
+        tester,
+        'Top',
+        by: Offset(0, travelPastBottom(tester)),
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      final after = await _ranksOf(harness, notes);
+      check(after['Middle']).equals(before['Middle']);
+      check(after['Bottom']).equals(before['Bottom']);
+      check(after['Top']).not((rank) => rank.equals(before['Top']));
+    });
+
+    testWithHarness('the others move aside while the finger is still down', (
+      tester,
+      harness,
+    ) async {
+      // The preview is the packing itself: the section re-packs with the
+      // dragged card at the target, and the gap that opens is what says
+      // where it would land.
+      await threeNotes(tester, harness);
+
+      final gesture = await dragCard(
+        tester,
+        'Top',
+        by: Offset(0, travelPastBottom(tester)),
+      );
+
+      // Four cards for three notes: the section in its preview order, the
+      // dragged one unpainted in the slot it would land in, and the card
+      // under the finger on the overlay after it.
+      check(
+        titlesOnScreen(tester),
+      ).deepEquals(['Middle', 'Bottom', 'Top', 'Top']);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWithHarness('and multi-select ends as the drag takes over', (
+      tester,
+      harness,
+    ) async {
+      // One gesture, two outcomes: the press selected the card, and moving
+      // it says the user meant the other one.
+      await threeNotes(tester, harness);
+
+      final gesture = await dragCard(
+        tester,
+        'Top',
+        by: const Offset(0, kTouchSlop + 40),
+      );
+
+      check(find.byType(SelectionAppBar).evaluate()).isEmpty();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWithHarness('a drag that ends where it began writes nothing', (
+      tester,
+      harness,
+    ) async {
+      final notes = await threeNotes(tester, harness);
+      final before = await _ranksOf(harness, notes);
+
+      final gesture = await dragCard(
+        tester,
+        'Top',
+        by: const Offset(0, kTouchSlop + 2),
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(await _ranksOf(harness, notes)).deepEquals(before);
+    });
+
+    testWithHarness('a long press without one still selects', (
+      tester,
+      harness,
+    ) async {
+      // The drag escalates out of the press; it does not replace it.
+      await threeNotes(tester, harness);
+
+      await tester.longPress(_cardTitled('Top'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(SelectionAppBar).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('no card offers a drag under another order', (
+      tester,
+      harness,
+    ) async {
+      // Nothing on screen explains it, which is deliberate: the drag simply
+      // is not there, and the long press still selects.
+      await threeNotes(tester, harness);
+      await tester.tap(find.byTooltip('Sort order'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Title'));
+      await tester.pumpAndSettle();
+
+      check(_cardFor(tester, 'Top').onPressMove).isNull();
+      check(_cardFor(tester, 'Top').onPressEnd).isNull();
+    });
+
+    testWithHarness('nor in the archive', (tester, harness) async {
+      final top = await _noteTitled(harness, 'Top');
+      await harness.noteService.setArchived([top.id], archived: true);
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Drawer),
+          matching: find.text('Archive'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      check(_cardFor(tester, 'Top').onPressMove).isNull();
+    });
+
+    testWithHarness('nor in a label view', (tester, harness) async {
+      final top = await _noteTitled(harness, 'Top');
+      final labelId = (await harness.labelService.create('work'))!;
+      await harness.noteService.addLabel(noteId: top.id, labelId: labelId);
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byType(Drawer), matching: find.text('work')),
+      );
+      await tester.pumpAndSettle();
+
+      check(_cardFor(tester, 'Top').onPressMove).isNull();
+    });
+
+    testWithHarness('and the main list under manual order does', (
+      tester,
+      harness,
+    ) async {
+      // The other side of the same assertion: three views say no, and this
+      // is the one that has to say yes.
+      await threeNotes(tester, harness);
+
+      check(_cardFor(tester, 'Top').onPressMove).isNotNull();
+      check(_cardFor(tester, 'Top').onPressEnd).isNotNull();
     });
   });
 
@@ -1102,8 +1368,28 @@ Finder _cardTitled(String title) =>
     find.ancestor(of: find.text(title), matching: find.byType(NoteCard));
 
 /// The card widget itself, for the state it was built with.
+///
+/// The list's own card, never the one floating under a finger: a drag draws
+/// the same note twice, and `find.first` is the one in the grid.
 NoteCard _cardFor(WidgetTester tester, String title) =>
-    tester.widget<NoteCard>(_cardTitled(title));
+    tester.widget<NoteCard>(_cardTitled(title).first);
+
+/// The stored rank of each note, keyed the way it was handed in.
+///
+/// A future read rather than the list stream: awaiting a drift stream inside
+/// a widget test deadlocks against the fake clock
+/// (`frontend/doc/architecture/testing.md`).
+Future<Map<String, String>> _ranksOf(
+  TestHarness harness,
+  Map<String, Note> notes,
+) async {
+  final ranks = <String, String>{};
+  for (final entry in notes.entries) {
+    final note = await harness.noteService.getNote(entry.value.id);
+    ranks[entry.key] = note!.rank;
+  }
+  return ranks;
+}
 
 /// The height of the card showing [title], as the grid laid it out.
 double _cardHeightOf(WidgetTester tester, String title) =>

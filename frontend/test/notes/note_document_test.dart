@@ -55,6 +55,7 @@ void main() {
         .into(database.notes)
         .insert(
           NotesCompanion.insert(
+            rank: 'n',
             id: noteId,
             titleFolded: '',
             createdAt: now,

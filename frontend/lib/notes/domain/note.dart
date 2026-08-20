@@ -29,6 +29,16 @@ abstract class Note with _$Note {
     required DateTime createdAt,
     required DateTime updatedAt,
 
+    /// The note's place in the user's own order, minted when it was created
+    /// and rewritten only by a drag (`core/util/rank_between.dart`).
+    ///
+    /// Here rather than only on the row, because a drop computes the new
+    /// rank from the ranks of the notes it lands between -- and the list
+    /// already holds those notes. Reading them back out of the database in
+    /// the middle of a gesture would be a second answer to a question the
+    /// screen has in its hand.
+    required String rank,
+
     /// The note's colour as `#RRGGBB`, or null for Default.
     ///
     /// The raw string the record carries, not a parsed colour: the palette

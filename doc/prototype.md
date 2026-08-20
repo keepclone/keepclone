@@ -45,8 +45,11 @@ how it's built.
       per-device tokens, per-account isolation, `docker compose up`
 - [x] Authentication (enrol once per device with an API key; token in the OS
       keychain), plus a devices screen that names and revokes them
-- [x] Sort the list by last edited, date created or title; pinned notes
-      still come first
+- [x] Sort the list by last edited, date created or title, either way round;
+      pinned notes still come first
+- [x] Put the notes in your own order: hold a card, move it, drop it. It is
+      the order the app starts on, and it is offered on the main list alone
+      ([ADR-0015](adr/0015-ordering-via-rank-strings.md))
 - [x] Settings: theme (light, dark or system), how long the trash keeps a
       note, and how much quiet earns a version snapshot
 - [x] Android + Linux desktop verified; web scaffolded
@@ -59,7 +62,7 @@ how it's built.
 - [ ] Live delivery (WebSocket/SSE + push wake-up); clients poll every 5s
 - [ ] FTS search — the screen opens, and nothing searches yet. It has to be
       client-side, because the server never sees plaintext.
-- [ ] Drag-to-reorder (notes and checkbox items)
+- [ ] Drag-to-reorder checkbox items inside a note
 - [ ] Background images
 - [ ] Version history: older versions are kept, at a cadence you choose in
       settings, and nothing shows them yet

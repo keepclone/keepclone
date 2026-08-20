@@ -100,3 +100,26 @@ rather than the tail — which matters because every reorder rewrites a whole
 snapshot ([ADR-0015](../adr/0015-ordering-via-rank-strings.md)). Bootstrap
 pulls the latest snapshot per note by `seq` as a best-effort order and sorts
 locally once decrypted.
+
+**`rank` is required, and generation 1 means a note payload that carries
+one.** Every note has a rank from the moment it is created, so a payload
+without one is not an older note — it is a malformed record, and it is held
+like any other record this build cannot read
+([ADR-0024](../adr/0024-unapplicable-records-are-quarantined.md)). Nothing
+substitutes a value for it: a note handed a rank nobody chose lands
+somewhere nobody put it, on this device and on every device it is pushed
+back to. That is the opposite reading to `colour`, which degrades, and the
+difference is what the two fields are for — decoration can be missing, a
+position cannot.
+
+Requiring it bumped no payload generation, and [ADR-0026](../adr/0026-payload-format-versioning.md)
+is why: there is no production data, so there is no absent-field generation
+to grandfather, and a generation-1 decoder that filled the field in would be
+the compatibility rung this deliberately does not have.
+
+**Two notes may share a rank**, and readers order by `(rank, id)` because of
+it. Minting is deterministic — every locally created note, conflict copies
+included, takes `rankBetween(null, lowest)` — so two devices that were
+offline when they made their first note compute the same string. The id is
+what makes the resulting order identical everywhere rather than left to the
+local database.

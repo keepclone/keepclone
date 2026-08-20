@@ -19,6 +19,7 @@ void main() {
         .into(database.notes)
         .insert(
           NotesCompanion.insert(
+            rank: 'n',
             id: 'note-1',
             titleFolded: '',
             createdAt: now,
@@ -51,6 +52,7 @@ void main() {
         .into(database.notes)
         .insert(
           NotesCompanion.insert(
+            rank: 'n',
             id: 'note-1',
             titleFolded: '',
             createdAt: now,

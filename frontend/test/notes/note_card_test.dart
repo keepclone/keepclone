@@ -377,6 +377,7 @@ NoteCard _card({
   return NoteCard(
     item: NoteListItem(
       note: Note(
+        rank: 'n',
         id: 'note-1',
         title: title,
         pinned: false,
