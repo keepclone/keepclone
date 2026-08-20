@@ -33,11 +33,15 @@ may_depend_on:
   - slice: settings
     via:
       - frontend/lib/settings/settings_module.dart
+      - frontend/lib/settings/domain/**
       - frontend/lib/settings/data/device_preferences.dart
     why: >-
       The module is constructed first, because the other three read the
       account's pointers through it; and the theme mode is a device
-      preference the root reads before any screen exists.
+      preference the root reads before any screen exists — through
+      `DevicePreferencesService`, over the key-value store it builds
+      beneath it. The root wires layers, which is why it reaches a `data/`
+      here as it does in auth and sync.
   - slice: notes
     via:
       - frontend/lib/notes/notes_module.dart

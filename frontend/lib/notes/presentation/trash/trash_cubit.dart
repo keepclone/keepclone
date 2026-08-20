@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../../settings/data/device_preferences.dart';
 import '../../../settings/domain/client_settings.dart';
+import '../../../settings/domain/device_preferences_service.dart';
 import '../../../settings/domain/settings_service.dart';
 import '../../domain/note_list_item.dart';
 import '../../domain/note_service.dart';
@@ -21,9 +21,9 @@ class TrashCubit extends Cubit<TrashState> {
   TrashCubit({
     required NoteService noteService,
     required SettingsService settingsService,
-    required DevicePreferences devicePreferences,
+    required DevicePreferencesService devicePreferencesService,
   }) : _notes = noteService,
-       _preferences = devicePreferences,
+       _preferences = devicePreferencesService,
        super(
          TrashState(
            notes: const [],
@@ -43,7 +43,7 @@ class TrashCubit extends Cubit<TrashState> {
   }
 
   final NoteService _notes;
-  final DevicePreferences _preferences;
+  final DevicePreferencesService _preferences;
 
   late final StreamSubscription<List<NoteListItem>> _notesSubscription;
   late final StreamSubscription<ClientSettings> _settingsSubscription;

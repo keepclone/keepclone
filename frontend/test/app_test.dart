@@ -16,6 +16,7 @@ import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/data/device_preferences.dart';
+import 'package:keepclone/settings/domain/device_preferences_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/app.dart';
@@ -158,7 +159,9 @@ void main() {
         snapshotQueue: snapshotQueue,
         authService: authService,
         recordIds: testRecordIds,
-        devicePreferences: DevicePreferences(database),
+        devicePreferencesService: DevicePreferencesService(
+          DevicePreferences(database),
+        ),
         // The whole app's network, in one place. The hook is forwarded
         // rather than replaced, so a refused token still reaches
         // `AuthService` exactly as it would in production.
@@ -232,7 +235,9 @@ void main() {
       tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
     ).equals(ThemeMode.system);
 
-    await DevicePreferences(database).setThemeMode(ThemeMode.dark);
+    await DevicePreferencesService(
+      DevicePreferences(database),
+    ).setThemeMode(ThemeMode.dark);
     await tester.pumpAndSettle();
 
     check(

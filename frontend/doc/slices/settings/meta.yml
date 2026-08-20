@@ -24,7 +24,10 @@ may_depend_on:
     why: >-
       Choosing a retention window shows how many notes would fall out of it,
       and counting them is `NoteService.notesDueUnder` — the note domain
-      answers about notes, and this screen only asks.
+      answers about notes, and this screen only asks. The list's view
+      controls are the same shape read the other way: what an order, a
+      direction and a column count may be is the note domain's
+      (`NotesListPreferences`), and this slice only stores them.
   - slice: sync
     via:
       - frontend/lib/sync/domain/**

@@ -33,8 +33,9 @@ abstract class NotesListState with _$NotesListState {
     required int columnCount,
     required NoteSortOrder sortOrder,
 
-    /// Which way [sortOrder] runs. Held for the session only, as the order
-    /// itself is: nothing writes either to the account yet.
+    /// Which way [sortOrder] runs. Remembered on this device with the order
+    /// and the column count, and never on the account
+    /// (`notes/domain/notes_list_preferences.dart`).
     required NoteSortDirection sortDirection,
 
     /// The notes a batch action would act on, by id.

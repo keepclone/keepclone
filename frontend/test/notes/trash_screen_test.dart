@@ -163,7 +163,7 @@ void main() {
       check(find.byType(TrashBanner).evaluate()).isEmpty();
 
       // And device-local: nothing about the account changed, so nothing is
-      // owed to it (`settings/data/device_preferences.dart`).
+      // owed to it (`settings/domain/device_preferences_service.dart`).
       check(
         await harness.database.select(harness.database.recordSnapshots).get(),
       ).isEmpty();

@@ -40,11 +40,12 @@ formatter and changes on a screen nobody is watching. The number comes from
 `SettingsService.current.trashWindow`, never a hard-coded seven days, so a
 device that has pulled a longer window says the longer one — and the cubit
 watches the settings stream, so a window changed on another device corrects
-the sentence under an open screen. Dismissing it writes a `DevicePreferences`
-key: it describes this installation, so it must not touch the settings record,
-whose every write marks that record dirty. Unlike the theme it does **not**
-survive signing out — what it states is the account's window, and the next
-account has its own and has never been told it.
+the sentence under an open screen. Dismissing it writes a device preference
+through `DevicePreferencesService`: it describes this installation, so it
+must not touch the settings record, whose every write marks that record
+dirty. Unlike the theme it does **not** survive signing out — what it states
+is the account's window, and the next account has its own and has never been
+told it.
 
 **The window is stated in two places, and neither of them knows a seven.**
 The banner is one; the other is the question the editor asks before it

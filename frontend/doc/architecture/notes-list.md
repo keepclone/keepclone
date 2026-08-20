@@ -204,9 +204,37 @@ notes too**. Keep unarchives on pin instead; changing that is a question for
 ## The order the list runs in, and which way
 
 Four orders — manual, last edited, date created, title — and, on the one in
-force, a direction. Both sit on `NotesListState` for the session and neither is
-written anywhere; `F055` is where the order, and the direction with it,
-starts being remembered.
+force, a direction. Both sit on `NotesListState`, and both are remembered on
+this device: they are written to `key_value` rows through
+`DevicePreferencesService`, along with the column count, so the list opens
+in what it was last left in
+([`settings-and-bootstrap.md`](settings-and-bootstrap.md)). Nothing about
+them reaches the account — which way one screen sorts is not a fact about
+the account's notes, and none of the three appears in a payload.
+
+**The cubit reads them before it asks for a note.** `_restoreView` runs from
+the constructor and `_subscribeToNotes` does nothing until it has landed,
+because the query carries its own `ORDER BY`: subscribing first and
+correcting afterwards would show a frame of the manual order on the way to
+whatever the user actually chose. Nothing is lost by waiting — the notes
+stream's first emission was never synchronous either — and
+`notes_list_screen_test.dart` asserts it by reading the titles on the first
+frame that has a card on it at all, rather than after a settle, which is the
+only way that frame can be caught.
+
+**Read once, not watched.** This cubit is the only writer of the three, so a
+stream would be a second source of truth for the list's own state, racing
+the emits it already makes. The theme is watched for the opposite reason:
+another screen writes it while the app runs.
+
+**What may be stored is the note domain's, not the store's.**
+`NotesListPreferences.fromStored` takes three nullable strings and resolves
+them against the defaults in one place, so no caller decides what an absent
+preference means — the shape `ClientSettings` has over the settings row. A
+value this build cannot read degrades to the default rather than throwing,
+and a direction stored against an order that is not `reversible` resolves to
+that order's `naturalDirection`: `manual` has one direction, and a row left
+behind by another order must not reach the query.
 
 Both are **query** state and not list state. A drift stream carries its own
 `ORDER BY`, so changing either re-subscribes (`notes_list_cubit.dart`) and

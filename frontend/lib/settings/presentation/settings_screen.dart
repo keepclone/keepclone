@@ -21,7 +21,7 @@ class SettingsScreen extends StatelessWidget {
     return BlocProvider<SettingsCubit>(
       create: (context) => SettingsCubit(
         settingsService: context.read(),
-        devicePreferences: context.read(),
+        devicePreferencesService: context.read(),
         noteService: context.read(),
       ),
       child: const _SettingsView(),

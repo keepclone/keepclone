@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../settings/domain/device_preferences_service.dart';
 import '../../../sync/sync_module.dart';
 import '../../domain/label_index.dart';
 import '../../domain/label_service.dart';
@@ -11,6 +12,7 @@ import '../../domain/note_list_item.dart';
 import '../../domain/note_service.dart';
 import '../../domain/note_sort_direction.dart';
 import '../../domain/note_sort_order.dart';
+import '../../domain/notes_list_preferences.dart';
 import 'notes_list_state.dart';
 
 /// The notes list, joined with the label set.
@@ -24,28 +26,31 @@ class NotesListCubit extends Cubit<NotesListState> {
     required NoteService noteService,
     required LabelService labelService,
     required SyncModule syncModule,
+    required DevicePreferencesService devicePreferencesService,
   }) : _noteService = noteService,
        _labelService = labelService,
        _syncModule = syncModule,
+       _preferences = devicePreferencesService,
        super(
          NotesListState(
            notes: const [],
            view: NotesView.active,
            labelFilterId: null,
            labelIndex: LabelIndex.empty,
-           columnCount: 2,
-           sortOrder: NoteSortOrder.manual,
-           sortDirection: NoteSortOrder.manual.naturalDirection,
+           columnCount: NotesListPreferences.defaults.columnCount,
+           sortOrder: NotesListPreferences.defaults.sortOrder,
+           sortDirection: NotesListPreferences.defaults.sortDirection,
            selectedNoteIds: const {},
          ),
        ) {
-    _subscribeToNotes();
+    unawaited(_restoreView());
     _labelsSubscription = _labelService.watchIndex().listen(_onLabels);
   }
 
   final NoteService _noteService;
   final LabelService _labelService;
   final SyncModule _syncModule;
+  final DevicePreferencesService _preferences;
   StreamSubscription<List<NoteListItem>>? _notesSubscription;
   StreamSubscription<LabelIndex>? _labelsSubscription;
 
@@ -54,7 +59,40 @@ class NotesListCubit extends Cubit<NotesListState> {
   List<NoteListItem> _notes = const [];
   LabelIndex _labelIndex = LabelIndex.empty;
 
+  /// Whether the stored view controls have been read yet. Until they have,
+  /// [_subscribeToNotes] does nothing -- see [_restoreView].
+  bool _restored = false;
+
+  /// Puts the list back in the order, direction and column count this device
+  /// was last left in, before it asks for a note.
+  ///
+  /// The query carries its `ORDER BY`, so subscribing first and correcting
+  /// afterwards would show one frame of an order nobody chose. Nothing is
+  /// lost by waiting: the notes stream's own first emission was never
+  /// synchronous either, so this adds a key-value read to a path that already
+  /// had a gap in it.
+  ///
+  /// Read once and not watched. This cubit is the only writer of the three,
+  /// so a stream here would be a second source of truth racing the emits it
+  /// already makes.
+  Future<void> _restoreView() async {
+    final preferences = await _preferences.notesListPreferences();
+    // A widget test that pumps and pops inside a frame lands here on a
+    // disposed cubit, and emitting then throws.
+    if (isClosed) return;
+    _restored = true;
+    emit(
+      state.copyWith(
+        sortOrder: preferences.sortOrder,
+        sortDirection: preferences.sortDirection,
+        columnCount: preferences.columnCount,
+      ),
+    );
+    _subscribeToNotes();
+  }
+
   void _subscribeToNotes() {
+    if (!_restored) return;
     unawaited(_notesSubscription?.cancel());
     _notesSubscription = _noteService
         .watchNotes(
@@ -200,9 +238,16 @@ class NotesListCubit extends Cubit<NotesListState> {
     await refreshStatus();
   }
 
-  void setColumnCount(int columns) {
+  /// Draws the list in [columns], and remembers it on this device.
+  ///
+  /// Unlike the order this is not query state: the count is an argument to
+  /// the layout (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`),
+  /// so the emit is the whole of the change and the write only has to
+  /// outlive the launch.
+  Future<void> setColumnCount(int columns) async {
     if (state.columnCount == columns) return;
     emit(state.copyWith(columnCount: columns));
+    await _preferences.setNotesListColumnCount(columns);
   }
 
   /// Puts the list in [order], running [direction].
@@ -212,10 +257,17 @@ class NotesListCubit extends Cubit<NotesListState> {
   /// order is. Which is also why the guard needs both -- re-subscribing on a
   /// re-pick of what is already showing would drop the stream and rebuild
   /// the list for nothing.
-  void setSortOrder(NoteSortOrder order, NoteSortDirection direction) {
+  /// Both are remembered on this device, so the next launch opens on them.
+  /// The write is last: the list has already changed by the time it lands,
+  /// and nothing on screen waits for it.
+  Future<void> setSortOrder(
+    NoteSortOrder order,
+    NoteSortDirection direction,
+  ) async {
     if (state.sortOrder == order && state.sortDirection == direction) return;
     emit(state.copyWith(sortOrder: order, sortDirection: direction));
     _subscribeToNotes();
+    await _preferences.setNotesListOrder(order, direction);
   }
 
   /// Puts the note at [rank], which is where a drop left it.

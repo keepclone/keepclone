@@ -151,7 +151,9 @@ void main() {
 
     await choose(tester, 'Theme', 'Dark');
 
-    check(await harness.devicePreferences.themeMode()).equals(ThemeMode.dark);
+    check(
+      await harness.devicePreferencesService.themeMode(),
+    ).equals(ThemeMode.dark);
     // Nothing about the theme belongs in a payload, so choosing one must
     // leave the account with no settings record at all.
     check(await harness.settingsService.snapshot()).isNull();

@@ -47,16 +47,53 @@ deliberately absent until something changes it
 missing row and answers with the default, and choosing the value already in
 force writes nothing at all.
 
-**A device preference is not an account setting.** The theme —
-light, dark or follow-the-system — is this installation's: Keep's is
-per-device, and a phone forced into a desktop's theme is the wrong
-behaviour. It lives in `key_value` behind `DevicePreferences`, appears in no
-payload, and is exempted from `clearAccountData` alongside the device id, so
-signing out does not undo it. Putting it in `SettingsService` would also
-break that service's one invariant — every write there marks the settings
-record dirty, and a device preference must tell the account nothing.
-`ADR-0018` already scopes the settings record to *the account's* settings, so
-this is the boundary being named rather than a new decision.
+## A device preference is not an account setting
+
+The theme — light, dark or follow-the-system — is this installation's:
+Keep's is per-device, and a phone forced into a desktop's theme is the wrong
+behaviour. So are whether the trash's retention banner has been read, and how
+the notes list is arranged: its order, the direction that order runs in, and
+its column count. All of them live in `key_value` rows, appear in no payload,
+and are read and written through `DevicePreferencesService`. Putting any of
+them in `SettingsService` would break that service's one invariant — every
+write there marks the settings record dirty, and a device preference must
+tell the account nothing. `ADR-0018` already scopes the settings record to
+*the account's* settings, so this is the boundary being named rather than a
+new decision.
+
+**It is a second service, and never a method on that one.**
+`DevicePreferencesService` holds no `RecordGateway`, which is what makes the
+invariant structural rather than a rule someone has to remember; the rows
+underneath it are `settings/data/device_preferences.dart`, which knows keys
+and strings and no vocabulary at all. It is also the door every other slice
+goes through — the notes list and the trash both read a preference and
+neither imports the store ([`../slices/README.md`](../slices/README.md)).
+
+**Which of them survive signing out is a claim made once**, in
+`core/database/key_value_table.dart`: `deviceScopedKeys` is the set
+`AppDatabase.clearAccountData` keeps, and adding a key to it is a claim that
+the key describes the *installation*.
+
+```yaml
+survives sign-out:  device_id, theme_mode
+cleared with it:    trash_banner_dismissed, notes_sort_order,
+                    notes_sort_direction, notes_column_count
+```
+
+The theme survives because the account leaving the device does not change
+which screen the user is looking at. The other four do not, and for one
+reason: each states something about *the account's* data — the window its
+trash runs on, the arrangement of its notes — that the next account on this
+device has never been told and has not chosen.
+
+**A stored value this build cannot read degrades to the default.** The only
+way to get one is a row written by a later release, and every reader here
+answers with the shipped default rather than throwing: an unrecognised theme
+is "follow the system", an unrecognised order is manual, a column count
+nothing offers is two. `NotesListPreferences.fromStored` resolves the list's
+three together for a reason the theme does not have — a direction only means
+something on the order beside it, so a direction stored against an order that
+is not reversible resolves to that order's natural one.
 
 ## Bootstrap
 

@@ -18,6 +18,7 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/data/device_preferences.dart';
+import 'package:keepclone/settings/domain/device_preferences_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
@@ -286,9 +287,10 @@ class TestHarness {
   final SyncModule syncModule;
 
   /// This installation's own preferences, over the same database. The app
-  /// builds one in `main.dart`; a screen that reads the theme reaches it
-  /// through the context either way.
-  late final DevicePreferences devicePreferences = DevicePreferences(database);
+  /// builds one in `main.dart`; a screen that reads the theme or the list's
+  /// view controls reaches it through the context either way.
+  late final DevicePreferencesService devicePreferencesService =
+      DevicePreferencesService(DevicePreferences(database));
 
   RecordGateway get recordGateway => services.gateway;
   SettingsService get settingsService => services.settings;
@@ -332,7 +334,9 @@ class TestHarness {
         Provider<AuthService>.value(value: authService),
         Provider<PassphraseService>.value(value: passphraseService),
         Provider<SettingsService>.value(value: settingsService),
-        Provider<DevicePreferences>.value(value: devicePreferences),
+        Provider<DevicePreferencesService>.value(
+          value: devicePreferencesService,
+        ),
         Provider<NoteService>.value(value: noteService),
         Provider<LabelService>.value(value: labelService),
         Provider<DeviceNameService>.value(value: deviceNameService),
@@ -343,6 +347,7 @@ class TestHarness {
             noteService: noteService,
             labelService: labelService,
             syncModule: syncModule,
+            devicePreferencesService: devicePreferencesService,
           ),
         ),
       ],

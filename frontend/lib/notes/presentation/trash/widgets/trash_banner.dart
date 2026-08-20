@@ -16,7 +16,7 @@ class TrashBanner extends StatelessWidget {
 
   /// Records that this installation has read it. A device preference and not
   /// the account's: the other devices have not been told anything
-  /// (`settings/data/device_preferences.dart`).
+  /// (`settings/domain/device_preferences_service.dart`).
   final VoidCallback onDismiss;
 
   @override

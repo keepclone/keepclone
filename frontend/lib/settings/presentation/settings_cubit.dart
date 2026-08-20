@@ -4,8 +4,8 @@ import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../notes/domain/note_service.dart';
-import '../data/device_preferences.dart';
 import '../domain/client_settings.dart';
+import '../domain/device_preferences_service.dart';
 import '../domain/settings_service.dart';
 import 'settings_state.dart';
 
@@ -18,10 +18,10 @@ import 'settings_state.dart';
 class SettingsCubit extends Cubit<SettingsState> {
   SettingsCubit({
     required SettingsService settingsService,
-    required DevicePreferences devicePreferences,
+    required DevicePreferencesService devicePreferencesService,
     required NoteService noteService,
   }) : _settings = settingsService,
-       _preferences = devicePreferences,
+       _preferences = devicePreferencesService,
        _notes = noteService,
        super(
          SettingsState(
@@ -39,7 +39,7 @@ class SettingsCubit extends Cubit<SettingsState> {
   }
 
   final SettingsService _settings;
-  final DevicePreferences _preferences;
+  final DevicePreferencesService _preferences;
   final NoteService _notes;
 
   late final StreamSubscription<ClientSettings> _settingsSubscription;
@@ -72,7 +72,8 @@ class SettingsCubit extends Cubit<SettingsState> {
 
   /// Device-local, and deliberately not on [SettingsService]: every write
   /// there marks the account's settings record dirty, and the theme is this
-  /// installation's business (`settings/data/device_preferences.dart`).
+  /// installation's business
+  /// (`settings/domain/device_preferences_service.dart`).
   Future<void> setThemeMode(ThemeMode mode) => _preferences.setThemeMode(mode);
 
   @override

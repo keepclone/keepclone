@@ -377,7 +377,7 @@ class _ListAppBar extends StatelessWidget implements PreferredSizeWidget {
             direction: state.sortDirection,
           );
           if (choice != null) {
-            cubit.setSortOrder(choice.order, choice.direction);
+            await cubit.setSortOrder(choice.order, choice.direction);
           }
         },
       ),

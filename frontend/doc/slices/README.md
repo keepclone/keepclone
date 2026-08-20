@@ -70,23 +70,31 @@ artifact with one migration history.
 service takes, so business logic cannot reach `AppDatabase` and a test can
 prove a rollback without owning a database.
 
-## The two exceptions
+## The one exception
 
-Both reach into another slice's `data/`, and each says what would end it:
+It reaches into another slice's `data/`, and it says what would end it:
 
 | Where | What | Why it is tolerated |
 |---|---|---|
-| `notes/presentation/trash/trash_cubit.dart` | `settings/data/device_preferences.dart` | a device preference has no service over it on purpose — every write through `SettingsService` marks the settings record dirty |
 | `sync/sync_module.dart` | `auth/data/session_store.dart` | `Session` is a value declared beside the store that persists it; moving it to `auth/domain/` ends this |
 
 That is the whole list, and it is a number that only shrinks — the only
 baseline there is. `cairn arch check` reads the imports under `lib/`
 against `may_depend_on` and refuses a commit that adds a crossing neither a
 `via` nor an entry above permits; it was turned on over a client that had
-none beyond these two, so no other baseline was needed and none is wanted.
-Repairing either is separate work with a design decision of its own: moving
-`Session` into `auth/domain/`, and publishing a device-preference read that
-does not mark the settings record dirty.
+two, so no other baseline was needed and none is wanted. Repairing this one
+is separate work with a design decision of its own: moving `Session` into
+`auth/domain/`.
+
+**The second one is gone**, and how it went is what the next repair looks
+like. `notes/presentation/trash/trash_cubit.dart` reached
+`settings/data/device_preferences.dart` because a device preference had no
+service over it on purpose — every write through `SettingsService` marks the
+account's settings record dirty, and a device preference must not. The
+repair was to publish one that cannot: `DevicePreferencesService` in
+`settings/domain/` is a **second** service over the key-value rows, holds no
+`RecordGateway`, and is now the door the trash and the notes list both go
+through ([`settings/settings.md`](settings/settings.md)).
 
 ## What this registry does not govern
 

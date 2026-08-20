@@ -35,10 +35,27 @@ const themeModeKey = 'theme_mode';
 /// dismissing a banner is not a change the account's other devices should
 /// hear about.
 ///
-/// **Not device-scoped**, unlike the two keys below it. What the banner
+/// **Not device-scoped**, unlike the device id and the theme. What the banner
 /// states is the account's window, and the next account on this device has
 /// its own and has never been told it.
 const trashBannerDismissedKey = 'trash_banner_dismissed';
+
+/// How the notes list is ordered, which way that order runs, and how many
+/// columns it draws.
+///
+/// Three rows rather than one, because they are three independent choices and
+/// a combined value would have to be parsed before any of them could be read.
+/// Each holds the Dart `name` of its enum, or a decimal count -- a form only
+/// this device ever reads, so a renamed identifier costs one preference
+/// falling back to its default rather than a record nobody can decode
+/// (`frontend/lib/notes/domain/notes_list_preferences.dart`).
+///
+/// **Not device-scoped**, like the trash banner and unlike the theme: how the
+/// account's notes are arranged is a choice about that account's notes, and
+/// the next account on this device has never made it.
+const notesSortOrderKey = 'notes_sort_order';
+const notesSortDirectionKey = 'notes_sort_direction';
+const notesColumnCountKey = 'notes_column_count';
 
 /// The keys `AppDatabase.clearAccountData` keeps.
 ///

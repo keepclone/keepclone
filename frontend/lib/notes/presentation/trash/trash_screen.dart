@@ -27,7 +27,7 @@ class TrashScreen extends StatelessWidget {
       create: (context) => TrashCubit(
         noteService: context.read(),
         settingsService: context.read(),
-        devicePreferences: context.read(),
+        devicePreferencesService: context.read(),
       ),
       child: const _TrashView(),
     );

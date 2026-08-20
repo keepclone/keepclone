@@ -12,7 +12,7 @@ import 'core/lifecycle/on_leaving_foreground.dart';
 import 'core/transactor.dart';
 import 'database/app_database.dart';
 import 'notes/notes_module.dart';
-import 'settings/data/device_preferences.dart';
+import 'settings/domain/device_preferences_service.dart';
 import 'settings/settings_module.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/data/quarantine_repository.dart';
@@ -45,7 +45,7 @@ class App extends StatefulWidget {
     required this.snapshotQueue,
     required this.authService,
     required this.recordIds,
-    required this.devicePreferences,
+    required this.devicePreferencesService,
     this.initialThemeMode = ThemeMode.system,
     this.createApiClient,
   });
@@ -65,13 +65,13 @@ class App extends StatefulWidget {
   /// keys arrive at sign-in.
   final RecordIds Function() recordIds;
 
-  /// This installation's own preferences, which outlive the account: built
-  /// beside the queue in `main.dart` because the theme is read before the
-  /// first frame.
-  final DevicePreferences devicePreferences;
+  /// This installation's own preferences: built beside the queue in
+  /// `main.dart` because the theme is read before the first frame.
+  final DevicePreferencesService devicePreferencesService;
 
   /// The theme that read produced, so the first frame is already the right
-  /// one. Later changes arrive on [DevicePreferences.watchThemeMode].
+  /// one. Later changes arrive on
+  /// [DevicePreferencesService.watchThemeMode].
   final ThemeMode initialThemeMode;
 
   /// How every authenticated `ApiClient` in the app is built, or null for the
@@ -127,7 +127,7 @@ class _AppState extends State<App> {
       recordGateway: recordGateway,
       transactor: transactor,
       recordIds: widget.recordIds,
-      devicePreferences: widget.devicePreferences,
+      devicePreferencesService: widget.devicePreferencesService,
     );
     // The queue is older than every module -- it is built in `main.dart` --
     // so the cadence is installed here rather than taken in its constructor,
@@ -136,7 +136,7 @@ class _AppState extends State<App> {
     widget.snapshotQueue.debounceWith(
       () => _settingsModule.settingsService.current.snapshotCadence,
     );
-    _themeMode = widget.devicePreferences.watchThemeMode();
+    _themeMode = widget.devicePreferencesService.watchThemeMode();
     _notesModule = NotesModule(
       database: widget.database,
       recordGateway: recordGateway,
@@ -274,6 +274,7 @@ class _SignedInApp extends StatelessWidget {
         noteService: context.read(),
         labelService: context.read(),
         syncModule: context.read(),
+        devicePreferencesService: context.read(),
       ),
       child: const NotesListScreen(),
     );

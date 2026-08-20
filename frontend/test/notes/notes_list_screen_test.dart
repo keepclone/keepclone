@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
 import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/domain/note.dart';
+import 'package:keepclone/notes/domain/note_sort_direction.dart';
+import 'package:keepclone/notes/domain/note_sort_order.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
@@ -371,6 +373,140 @@ void main() {
       await pickOrder(tester, 'Manual');
 
       check(titlesOnScreen(tester)).deepEquals(before);
+    });
+  });
+
+  group('the list opens in what this device was left in', () {
+    /// The two notes the alphabet and the clock disagree about, and the
+    /// screen pumped only as far as the caller asks. Nothing settles here:
+    /// what these tests are about is which frames exist, not the last one.
+    Future<void> twoNotes(WidgetTester tester, TestHarness harness) async {
+      await _noteTitled(harness, 'Apple');
+      await _noteTitled(harness, 'Zebra');
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    }
+
+    List<String> titlesOnScreen(WidgetTester tester) => [
+      for (final card in tester.widgetList<NoteCard>(find.byType(NoteCard)))
+        card.item.note.title,
+    ];
+
+    /// The titles on the first frame that shows a card at all.
+    ///
+    /// The assertion the restore exists for: the stored order has to be in
+    /// force before the query runs, so a list that flashed the manual order
+    /// on its way to the title one fails here rather than settling into the
+    /// right answer and hiding it.
+    Future<List<String>> titlesOnTheFirstFrameWithCards(
+      WidgetTester tester,
+    ) async {
+      for (var frame = 0; frame < 20; frame++) {
+        final titles = titlesOnScreen(tester);
+        if (titles.isNotEmpty) return titles;
+        await tester.pump();
+      }
+      return const [];
+    }
+
+    testWithHarness('the first cards are already in the stored order', (
+      tester,
+      harness,
+    ) async {
+      // Manual puts the newer note first -- every note is minted above the
+      // one before it -- so this is the opposite of what an unrestored list
+      // would have shown.
+      await harness.devicePreferencesService.setNotesListOrder(
+        NoteSortOrder.title,
+        NoteSortDirection.ascending,
+      );
+
+      await twoNotes(tester, harness);
+
+      check(
+        await titlesOnTheFirstFrameWithCards(tester),
+      ).deepEquals(['Apple', 'Zebra']);
+      await tester.pumpAndSettle();
+    });
+
+    testWithHarness('the stored direction is the one the sheet reports', (
+      tester,
+      harness,
+    ) async {
+      await harness.devicePreferencesService.setNotesListOrder(
+        NoteSortOrder.title,
+        NoteSortDirection.descending,
+      );
+      await twoNotes(tester, harness);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Sort order'));
+      await tester.pumpAndSettle();
+
+      // Only the row in force carries an arrow, and it states the direction
+      // the list is running in.
+      check(find.byIcon(Icons.arrow_downward).evaluate()).length.equals(1);
+      check(find.byTooltip('Sort A to Z').evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('the stored column count is the one it draws', (
+      tester,
+      harness,
+    ) async {
+      await harness.devicePreferencesService.setNotesListColumnCount(1);
+
+      await twoNotes(tester, harness);
+      await tester.pumpAndSettle();
+
+      check(
+        tester.widget<NotesSearchBar>(find.byType(NotesSearchBar)).columnCount,
+      ).equals(1);
+    });
+
+    testWithHarness('a device nobody has told opens on manual and two', (
+      tester,
+      harness,
+    ) async {
+      await twoNotes(tester, harness);
+      await tester.pumpAndSettle();
+
+      check(titlesOnScreen(tester)).deepEquals(['Zebra', 'Apple']);
+      check(
+        tester.widget<NotesSearchBar>(find.byType(NotesSearchBar)).columnCount,
+      ).equals(2);
+    });
+
+    testWithHarness('choosing an order writes it to this device', (
+      tester,
+      harness,
+    ) async {
+      await twoNotes(tester, harness);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Sort order'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Title'));
+      await tester.pumpAndSettle();
+
+      final stored = await harness.devicePreferencesService
+          .notesListPreferences();
+      check(stored.sortOrder).equals(NoteSortOrder.title);
+      check(stored.sortDirection).equals(NoteSortDirection.ascending);
+    });
+
+    testWithHarness('going to one column writes that to this device', (
+      tester,
+      harness,
+    ) async {
+      await twoNotes(tester, harness);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Single column'));
+      await tester.pumpAndSettle();
+
+      check(
+        (await harness.devicePreferencesService.notesListPreferences())
+            .columnCount,
+      ).equals(1);
     });
   });
 

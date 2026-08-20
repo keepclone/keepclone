@@ -33,8 +33,11 @@ may_depend_on:
       - frontend/lib/settings/presentation/**
     why: >-
       The account's settings — the retention window the trash reads, the
-      view the list opens in — come through `SettingsService`, and the
-      drawer opens the settings screen.
+      view the list opens in — come through `SettingsService`; the list's
+      own order, direction and column count and the trash banner's
+      dismissal come through `DevicePreferencesService`, which is where a
+      preference that describes this device rather than the account lives;
+      and the drawer opens the settings screen.
   - slice: sync
     via:
       - frontend/lib/sync/domain/**
@@ -45,18 +48,7 @@ may_depend_on:
       and speaks sync's vocabulary — kinds, payloads, holds, forks — and the
       list shows sync's banners and status icon.
 
-approved_exceptions:
-  - import: frontend/lib/settings/data/device_preferences.dart
-    from: frontend/lib/notes/presentation/trash/trash_cubit.dart
-    why: >-
-      Whether the trash's retention banner has been dismissed is a device
-      preference, and it deliberately has no service over it: every write
-      through `SettingsService` marks the settings record dirty, and a device
-      preference must not
-      (`frontend/doc/architecture/settings-and-bootstrap.md`). Ending it
-      means publishing a device-preference read from the settings slice, or
-      moving the preference — a repair with a design decision of its own,
-      which is why it is recorded here rather than done in passing.
+approved_exceptions: []
 
 doc:
   - frontend/doc/slices/notes/notes.md
