@@ -352,11 +352,14 @@ class _ListAppBar extends StatelessWidget implements PreferredSizeWidget {
         onToggleColumns: () =>
             cubit.setColumnCount(state.columnCount == 1 ? 2 : 1),
         onSelectOrder: () async {
-          final order = await showSortOrderSheet(
+          final choice = await showSortOrderSheet(
             context,
             selected: state.sortOrder,
+            direction: state.sortDirection,
           );
-          if (order != null) cubit.setSortOrder(order);
+          if (choice != null) {
+            cubit.setSortOrder(choice.order, choice.direction);
+          }
         },
       ),
       actions: [

@@ -18,6 +18,7 @@ import 'note_content.dart';
 import 'note_copy_notice.dart';
 import 'note_list_item.dart';
 import 'note_snapshot.dart';
+import 'note_sort_direction.dart';
 import 'note_sort_order.dart';
 
 /// What a device runs the trash on before anything tells it otherwise.
@@ -127,7 +128,9 @@ class NoteService {
   Stream<List<NoteListItem>> watchNotes({
     required bool archived,
     NoteSortOrder order = NoteSortOrder.lastEdited,
-  }) => _notes.watchNotes(archived: archived, order: order);
+    NoteSortDirection? direction,
+  }) =>
+      _notes.watchNotes(archived: archived, order: order, direction: direction);
 
   Stream<List<NoteListItem>> watchTrash() => _notes.watchTrash();
 

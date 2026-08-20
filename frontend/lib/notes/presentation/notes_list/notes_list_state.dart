@@ -2,6 +2,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../domain/label_index.dart';
 import '../../domain/note_list_item.dart';
+import '../../domain/note_sort_direction.dart';
 import '../../domain/note_sort_order.dart';
 
 part '../../../_gen/notes/presentation/notes_list/notes_list_state.freezed.dart';
@@ -31,6 +32,10 @@ abstract class NotesListState with _$NotesListState {
     required LabelIndex labelIndex,
     required int columnCount,
     required NoteSortOrder sortOrder,
+
+    /// Which way [sortOrder] runs. Held for the session only, as the order
+    /// itself is: nothing writes either to the account yet.
+    required NoteSortDirection sortDirection,
 
     /// The notes a batch action would act on, by id.
     ///

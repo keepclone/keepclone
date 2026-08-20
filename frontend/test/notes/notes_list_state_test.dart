@@ -135,6 +135,7 @@ NotesListState _stateOver(
   labelIndex: LabelIndex.empty,
   columnCount: 2,
   sortOrder: NoteSortOrder.lastEdited,
+  sortDirection: NoteSortOrder.lastEdited.naturalDirection,
   selectedNoteIds: selected,
 );
 

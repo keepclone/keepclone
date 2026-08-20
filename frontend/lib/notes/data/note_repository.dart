@@ -6,6 +6,7 @@ import '../domain/fork_origin.dart';
 import '../domain/note.dart';
 import '../domain/note_list_item.dart';
 import '../domain/note_snapshot.dart';
+import '../domain/note_sort_direction.dart';
 import '../domain/note_sort_order.dart';
 
 /// The `notes` table and the note-to-label relation.
@@ -26,6 +27,12 @@ class NoteRepository {
   /// a card that builds from one value is a card whose height is known
   /// before it is built (`frontend/doc/architecture/editor.md`).
   ///
+  /// An omitted [direction] is [NoteSortOrder.naturalDirection] -- the way
+  /// that order ran before there was a choice. Null rather than a constant
+  /// default, because there is no one direction that is natural for all
+  /// three: `descending` would quietly turn an unqualified title order into
+  /// Z to A.
+  ///
   /// Label filtering is deliberately **not** here: a note references raw
   /// label ids, and deciding whether one of them means the label being
   /// filtered on needs the label set to resolve aliases against. That join
@@ -33,14 +40,16 @@ class NoteRepository {
   Stream<List<NoteListItem>> watchNotes({
     required bool archived,
     NoteSortOrder order = NoteSortOrder.lastEdited,
+    NoteSortDirection? direction,
   }) {
     return _withLabelsAndPreview(
       _db.select(_db.notes)
         ..where((t) => t.archived.equals(archived) & t.trashedAt.isNull())
         ..orderBy([
-          // Pinned first always: pinning exists to override the ordering.
+          // Pinned first always, in every direction: pinning exists to
+          // override the ordering, not to participate in it.
           (t) => OrderingTerm.desc(t.pinned),
-          ..._termsFor(order),
+          ..._termsFor(order, direction ?? order.naturalDirection),
         ]),
     ).watch().map(_groupByListItem);
   }
@@ -434,13 +443,33 @@ class NoteRepository {
   /// first within the bucket. `id` breaks what is left, because `updatedAt`
   /// is stored to the second and two notes sharing one would otherwise be
   /// free to swap between emissions.
-  List<OrderClauseGenerator<$NotesTable>> _termsFor(NoteSortOrder order) {
+  ///
+  /// **[direction] reaches exactly one term per order**: the axis the order
+  /// is named after -- `updatedAt`, `createdAt`, `titleFolded`. The other
+  /// three look every bit as flippable and are not. `title_folded = ''` is
+  /// a bucketing rule and not a place in the alphabet, so reversing it
+  /// answers "reverse the titles" with a screen of notes that have none;
+  /// the tail's `updatedAt` and the closing `id` are the residual order of
+  /// a bucket the user is not sorting, and a tie-break that only has to be
+  /// stable.
+  List<OrderClauseGenerator<$NotesTable>> _termsFor(
+    NoteSortOrder order,
+    NoteSortDirection direction,
+  ) {
+    final axis = switch (direction) {
+      NoteSortDirection.ascending => OrderingMode.asc,
+      NoteSortDirection.descending => OrderingMode.desc,
+    };
     return switch (order) {
-      NoteSortOrder.lastEdited => [(t) => OrderingTerm.desc(t.updatedAt)],
-      NoteSortOrder.dateCreated => [(t) => OrderingTerm.desc(t.createdAt)],
+      NoteSortOrder.lastEdited => [
+        (t) => OrderingTerm(expression: t.updatedAt, mode: axis),
+      ],
+      NoteSortOrder.dateCreated => [
+        (t) => OrderingTerm(expression: t.createdAt, mode: axis),
+      ],
       NoteSortOrder.title => [
         (t) => OrderingTerm.asc(t.titleFolded.equals('')),
-        (t) => OrderingTerm.asc(t.titleFolded),
+        (t) => OrderingTerm(expression: t.titleFolded, mode: axis),
         (t) => OrderingTerm.desc(t.updatedAt),
         (t) => OrderingTerm.asc(t.id),
       ],

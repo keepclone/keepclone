@@ -9,6 +9,7 @@ import '../../domain/note.dart';
 import '../../domain/note_copy_notice.dart';
 import '../../domain/note_list_item.dart';
 import '../../domain/note_service.dart';
+import '../../domain/note_sort_direction.dart';
 import '../../domain/note_sort_order.dart';
 import 'notes_list_state.dart';
 
@@ -34,6 +35,7 @@ class NotesListCubit extends Cubit<NotesListState> {
            labelIndex: LabelIndex.empty,
            columnCount: 2,
            sortOrder: NoteSortOrder.lastEdited,
+           sortDirection: NoteSortOrder.lastEdited.naturalDirection,
            selectedNoteIds: const {},
          ),
        ) {
@@ -58,6 +60,7 @@ class NotesListCubit extends Cubit<NotesListState> {
         .watchNotes(
           archived: state.view == NotesView.archived,
           order: state.sortOrder,
+          direction: state.sortDirection,
         )
         .listen((notes) {
           _notes = notes;
@@ -202,9 +205,16 @@ class NotesListCubit extends Cubit<NotesListState> {
     emit(state.copyWith(columnCount: columns));
   }
 
-  void setSortOrder(NoteSortOrder order) {
-    if (state.sortOrder == order) return;
-    emit(state.copyWith(sortOrder: order));
+  /// Puts the list in [order], running [direction].
+  ///
+  /// Both, because a drift stream carries its `ORDER BY`: a direction is a
+  /// different query and not a list to be reversed in memory, exactly as an
+  /// order is. Which is also why the guard needs both -- re-subscribing on a
+  /// re-pick of what is already showing would drop the stream and rebuild
+  /// the list for nothing.
+  void setSortOrder(NoteSortOrder order, NoteSortDirection direction) {
+    if (state.sortOrder == order && state.sortDirection == direction) return;
+    emit(state.copyWith(sortOrder: order, sortDirection: direction));
     _subscribeToNotes();
   }
 

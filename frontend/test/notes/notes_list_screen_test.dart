@@ -255,6 +255,97 @@ void main() {
     check(find.byIcon(Icons.push_pin_outlined).evaluate()).isEmpty();
   });
 
+  group('choosing the order the list runs in', () {
+    /// Two notes the alphabet disagrees with the clock about: 'Apple' is
+    /// written first and so is the older of the two.
+    ///
+    /// The title axis is what these tests flip, and deliberately: it is the
+    /// only one of the three that breaks its ties, so two notes created in
+    /// the same second have one order here rather than whichever one SQLite
+    /// felt like. Seeding stamps a second apart is `note_service_test.dart`'s
+    /// job, where a query can be awaited.
+    Future<void> twoNotes(WidgetTester tester, TestHarness harness) async {
+      await _noteTitled(harness, 'Apple');
+      await _noteTitled(harness, 'Zebra');
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+    }
+
+    /// Opens the sort sheet from the search bar, as a user reaches it.
+    Future<void> openTheSheet(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Sort order'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> pickOrder(WidgetTester tester, String label) async {
+      await openTheSheet(tester);
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    /// The cards in the order the list built them, which is the order the
+    /// query handed over.
+    List<String> titlesOnScreen(WidgetTester tester) => [
+      for (final card in tester.widgetList<NoteCard>(find.byType(NoteCard)))
+        card.item.note.title,
+    ];
+
+    testWithHarness('another row picks that order at its own direction', (
+      tester,
+      harness,
+    ) async {
+      // The list starts on last edited, which runs descending, and a
+      // direction carried across would hand back Z to A here.
+      await twoNotes(tester, harness);
+
+      await pickOrder(tester, 'Title');
+
+      check(titlesOnScreen(tester)).deepEquals(['Apple', 'Zebra']);
+    });
+
+    testWithHarness('the row already in force turns the list around', (
+      tester,
+      harness,
+    ) async {
+      await twoNotes(tester, harness);
+      await pickOrder(tester, 'Title');
+
+      await pickOrder(tester, 'Title');
+
+      check(titlesOnScreen(tester)).deepEquals(['Zebra', 'Apple']);
+    });
+
+    testWithHarness('and so does the arrow that row carries', (
+      tester,
+      harness,
+    ) async {
+      await twoNotes(tester, harness);
+      await pickOrder(tester, 'Title');
+
+      await openTheSheet(tester);
+      // Named by what pressing it would do, which is also how a user reads
+      // it: the arrow shows A to Z is in force and offers the other one.
+      await tester.tap(find.byTooltip('Sort Z to A'));
+      await tester.pumpAndSettle();
+
+      check(titlesOnScreen(tester)).deepEquals(['Zebra', 'Apple']);
+    });
+
+    testWithHarness('only the row in force carries an arrow', (
+      tester,
+      harness,
+    ) async {
+      // One on any other row would state a direction the list is not
+      // running in.
+      await twoNotes(tester, harness);
+
+      await openTheSheet(tester);
+
+      check(find.byIcon(Icons.arrow_downward).evaluate()).length.equals(1);
+      check(find.byIcon(Icons.arrow_upward).evaluate()).isEmpty();
+    });
+  });
+
   group('the list puts its pinned notes in a section of their own', () {
     testWithHarness('pinning a note puts it under the pinned header', (
       tester,

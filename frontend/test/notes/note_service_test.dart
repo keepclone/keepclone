@@ -14,6 +14,7 @@ import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/notes/domain/note_sort_direction.dart';
 import 'package:keepclone/notes/domain/note_sort_order.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
@@ -520,6 +521,127 @@ void main() {
       check(
         (await byTitle()).map((i) => i.note.title),
       ).deepEquals(['Zoo', 'Apfel']);
+    });
+  });
+
+  group('the direction an order runs in', () {
+    /// A note written at [created] and last edited at [edited], which the
+    /// two date orders have to disagree about: a note created first and
+    /// edited last is what proves each order flips its own column and not
+    /// the other one.
+    Future<void> seedEditedNote(String id, DateTime created, DateTime edited) {
+      final row = NotesCompanion.insert(
+        id: id,
+        titleFolded: '',
+        createdAt: created,
+        updatedAt: edited,
+      );
+      return database.into(database.notes).insert(row);
+    }
+
+    Future<List<String>> idsIn(
+      NoteSortOrder order, [
+      NoteSortDirection? direction,
+    ]) async {
+      final items = await service
+          .watchNotes(archived: false, order: order, direction: direction)
+          .first;
+      return [for (final item in items) item.note.id];
+    }
+
+    const first = '11111111-1111-4111-8111-111111111111';
+    const second = '22222222-2222-4222-8222-222222222222';
+
+    /// Two notes whose creation order is the reverse of their edit order.
+    Future<void> seedCrossedPair() async {
+      final now = DateTime.now();
+      await seedEditedNote(
+        first,
+        now.subtract(const Duration(days: 4)),
+        now.subtract(const Duration(days: 1)),
+      );
+      await seedEditedNote(
+        second,
+        now.subtract(const Duration(days: 3)),
+        now.subtract(const Duration(days: 2)),
+      );
+    }
+
+    test('last edited reversed reads oldest edit first', () async {
+      await seedCrossedPair();
+
+      check(await idsIn(NoteSortOrder.lastEdited)).deepEquals([first, second]);
+      check(
+        await idsIn(NoteSortOrder.lastEdited, NoteSortDirection.ascending),
+      ).deepEquals([second, first]);
+    });
+
+    test('date created reversed reads oldest creation first', () async {
+      // The same two notes, so a direction that reached `updatedAt` from
+      // here would hand back the last-edited order instead of this one.
+      await seedCrossedPair();
+
+      check(await idsIn(NoteSortOrder.dateCreated)).deepEquals([second, first]);
+      check(
+        await idsIn(NoteSortOrder.dateCreated, NoteSortDirection.ascending),
+      ).deepEquals([first, second]);
+    });
+
+    test('an order left unqualified runs the way it always did', () async {
+      // What the nullable parameter is for: `descending` as a flat default
+      // would turn an unqualified title order into Z to A, and every caller
+      // that names an order and no direction into a caller of something
+      // else.
+      await seedCrossedPair();
+
+      for (final order in NoteSortOrder.values) {
+        check(
+          await idsIn(order),
+          because: '${order.label} left unqualified',
+        ).deepEquals(await idsIn(order, order.naturalDirection));
+      }
+    });
+
+    group('under the title order', () {
+      /// The same five notes both directions are read over: two names, a
+      /// pinned name that sorts between them, and an untitled pair edited a
+      /// day apart.
+      Future<({String pinned, String apfel, String zoo})>
+      seedNamedNotes() async {
+        final now = DateTime.now();
+        await seedNote(first, now.subtract(const Duration(days: 2)));
+        await seedNote(second, now.subtract(const Duration(days: 1)));
+        final apfel = await service.createNote();
+        await service.updateTitle(apfel.id, 'Apfel');
+        final zoo = await service.createNote();
+        await service.updateTitle(zoo.id, 'Zoo');
+        final pinned = await service.createNote();
+        await service.updateTitle(pinned.id, 'Milch');
+        await service.togglePinned(pinned.id);
+        return (pinned: pinned.id, apfel: apfel.id, zoo: zoo.id);
+      }
+
+      test('A to Z is what the order does with no direction', () async {
+        final notes = await seedNamedNotes();
+
+        check(
+          await idsIn(NoteSortOrder.title),
+        ).deepEquals([notes.pinned, notes.apfel, notes.zoo, second, first]);
+      });
+
+      test('Z to A turns the titled run around and nothing else', () async {
+        final notes = await seedNamedNotes();
+
+        // Every assertion here is a position rather than a membership: the
+        // way this goes wrong is a direction reaching a term that is not
+        // the alphabet, and that reorders the list without dropping
+        // anything out of it. The pinned note is still first though its
+        // name now sorts last of the three, and the untitled pair is still
+        // the tail, still newest edited first.
+        check(
+          await idsIn(NoteSortOrder.title, NoteSortDirection.descending),
+        ).deepEquals([notes.pinned, notes.zoo, notes.apfel, second, first]);
+      });
     });
   });
 

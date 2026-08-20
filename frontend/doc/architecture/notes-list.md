@@ -201,6 +201,65 @@ A note keeps its pin when it is archived, so **the archive sections its
 notes too**. Keep unarchives on pin instead; changing that is a question for
 `NoteService`, not for this screen.
 
+## The order the list runs in, and which way
+
+Three orders — last edited, date created, title — and, on the one in force,
+a direction. Both sit on `NotesListState` for the session and neither is
+written anywhere; `F055` is where the order, and the direction with it,
+starts being remembered.
+
+Both are **query** state and not list state. A drift stream carries its own
+`ORDER BY`, so changing either re-subscribes (`notes_list_cubit.dart`) and
+nothing is ever reversed in memory — which is also why the cubit's guard has
+to compare both before it drops a subscription and builds a new one.
+
+`widgets/sort_order_sheet.dart` stays a radio list and stays one tap.
+Tapping a row that is not in force picks that order at its
+`naturalDirection` — title A to Z, both dates newest first — so a reversal
+never carries across and "Date created" cannot quietly come to mean oldest
+first. Tapping the row that *is* in force, or the arrow it carries, turns it
+around; a radio that is already on reports that tap only because the row is
+`toggleable`. Only that row carries an arrow, because one on any other would
+state a direction the list is not running in.
+
+### A direction reverses one ordering term, and the four beside it are not it
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/data/note_repository.dart
+    - frontend/lib/notes/domain/note_sort_direction.dart
+```
+
+`watchNotes` orders by `pinned DESC` and then by `_termsFor(order,
+direction)`, which for the title order is four terms. The direction reaches
+exactly one of them — `updated_at`, `created_at` or `title_folded`,
+whichever the order is named after. The others look every bit as flippable
+and are not:
+
+- **`pinned DESC`** is not part of an ordering at all. Pinning exists to
+  override one.
+- **`title_folded = '' ASC`** buckets the untitled notes last. It is a
+  bucketing rule and not a place in the alphabet — an untitled note has no
+  title to show in reverse — so flipping it answers "reverse the titles"
+  with a screen of notes that have none.
+- **the tail's `updated_at DESC`** is the residual order of a bucket the
+  user is not sorting.
+- **`id ASC`** is a tie-break and only has to be stable, since `updated_at`
+  is stored to the second.
+
+Nothing throws when this is got wrong. The list comes back in an order
+nobody asked for, and a plausible-looking one. What catches it is that
+`note_service_test.dart` asserts both directions of the title order by
+**position** rather than by membership: the pinned note stays first though
+its name now sorts last, and the untitled pair stays the tail, still newest
+edited first.
+
+The same reasoning is why an omitted `direction` is `null` rather than a
+constant: there is no one direction natural to all three orders, so a
+`descending` default would have turned every existing unqualified title
+query into Z to A.
+
 ## Multi-select, and the gesture it leaves behind
 
 A long press on a card enters multi-select and selects it; a tap while one
