@@ -5,7 +5,9 @@ same way the Flutter client drives it.
 Exercises the whole loop against a running server: register an account -> log
 in two devices -> adopt the account by storing its wrapped key material,
 confirm a second adoption is refused and read the first back unchanged from
-the other device -> push a whole-note snapshot from one -> pull it from the
+the other device -> push a whole-note snapshot from one -> confirm an account
+that has written can no longer be adopted, and that putting keys back cannot
+overwrite keys it still has -> pull it from the
 other -> confirm the push ack reports a contiguous sequence range, which is
 what lets a client skip its own writes -> confirm a cursor only returns what
 is new and never runs past what it handed over -> confirm a replayed push is
@@ -299,6 +301,41 @@ def run(api: Api) -> Checks:
         and [r["client_change_id"] for r in rejected] == [oversized_change]
         and rejected[0]["field"] == "contentJson",
         f"status={status} rejected={json.dumps(rejected)}",
+    )
+
+    # Now that the account has written, adoption is closed for good: fresh
+    # keys would open none of what is already stored, and B009 makes a first
+    # adoption permanent. The repair route is refused here for the other
+    # reason -- this account still has its keys. A repair that succeeds needs
+    # an account whose row is gone, which only an operator's restore produces
+    # and no endpoint may (KeyMaterialApiTest covers it).
+    status, body = api.post(
+        "/account/key-material", {"material_json": "keys from a stranger"}, token_b
+    )
+    check(
+        "an account that has written cannot be adopted",
+        status == 409 and body["error"] == "account_has_records",
+        f"status={status} body={json.dumps(body)}",
+    )
+    _, material = api.get("/account/key-material", token_a)
+    check(
+        "the refused adoption left the keyring alone",
+        material["material_json"] == wrapped_keyring,
+        json.dumps(material),
+    )
+    status, body = api.post(
+        "/account/key-material:restore", {"material_json": "put back"}, token_b
+    )
+    check(
+        "and putting keys back is refused while the account still has some",
+        status == 409 and body["error"] == "key_material_exists",
+        f"status={status} body={json.dumps(body)}",
+    )
+    _, material = api.get("/account/key-material", token_a)
+    check(
+        "the refused repair left the keyring alone too",
+        material["material_json"] == wrapped_keyring,
+        json.dumps(material),
     )
 
     print("4. echo suppression and cursors")

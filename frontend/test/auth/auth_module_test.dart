@@ -83,6 +83,12 @@ class _FakeLocalAccountData implements LocalAccountData {
 
 /// A server that answers everything the same way, and remembers what it was
 /// asked and whether its client was closed.
+///
+/// With one exception: the module reads the account's key material itself on
+/// every session it assembles, and that call is not what these tests are
+/// about. It answers `no_key_material`, which is a real answer and leaves
+/// the session alone — a blanket 401 here would sign the device out through
+/// the very hook the token tests exist to pin.
 class _FakeServer extends http.BaseClient {
   _FakeServer({this.statusCode = 200, this.body = '[]'});
 
@@ -95,6 +101,13 @@ class _FakeServer extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     authorizations.add(request.headers['Authorization']);
+    if (request.url.path == '/account/key-material') {
+      return http.StreamedResponse(
+        Stream.value(utf8.encode('{"error":"no_key_material"}')),
+        404,
+        request: request,
+      );
+    }
     return http.StreamedResponse(
       Stream.value(utf8.encode(body)),
       statusCode,

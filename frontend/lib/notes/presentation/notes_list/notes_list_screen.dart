@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../auth/presentation/account_screen.dart';
+import '../../../auth/presentation/keys_missing_banner.dart';
 import '../../../auth/presentation/recovery_kit_banner.dart';
 import '../../../sync/domain/sync_status.dart';
 import '../../../sync/presentation/record_attention_text.dart';
@@ -281,6 +282,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
                 // First, because it is the one that explains why nothing is
                 // reaching the server; the kit reminder can wait behind it.
                 const UpdateRequiredBanner(),
+                // Next, because it is the only one about something no other
+                // device can put right: sync itself is fine here, and what is
+                // at stake is every device that has not joined yet.
+                const KeysMissingBanner(),
                 // Between the two on purpose: it explains less than "this
                 // app is too old to sync at all" and more than a reminder to
                 // save the recovery kit. It shows nothing while that first

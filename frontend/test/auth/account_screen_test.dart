@@ -1,6 +1,11 @@
+import 'dart:convert';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:keepclone/auth/domain/key_material.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
 import 'package:keepclone/auth/presentation/passphrase_screen.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
@@ -116,5 +121,108 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.text('Passphrase').evaluate()).isEmpty();
+  });
+
+  group('putting back keys the server lost', () {
+    final uploaded = <String>[];
+
+    setUp(uploaded.clear);
+
+    /// A server missing its `account_key_material` row, which accepts the
+    /// repair unless [restoreStatus] says otherwise.
+    http.Client keylessServer({int restoreStatus = 204}) => MockClient((
+      request,
+    ) async {
+      return switch ((request.method, request.url.path)) {
+        ('GET', '/account/key-material') => http.Response(
+          '{"error":"no_key_material"}',
+          404,
+        ),
+        ('POST', '/account/key-material:restore') => () {
+          uploaded.add(
+            (jsonDecode(request.body) as Map<String, Object?>)['material_json']!
+                as String,
+          );
+          return http.Response(
+            restoreStatus == 204 ? '{}' : '{"error":"key_material_exists"}',
+            restoreStatus,
+          );
+        }(),
+        _ => http.Response('{"error":"unexpected_call"}', 400),
+      };
+    });
+
+    testWithHarness(
+      'the offer names what the repair costs before it runs',
+      (tester, harness) async {
+        // The passphrase wrap cannot be rebuilt from the keyring, so the
+        // account comes back without one -- said before it happens rather
+        // than after (`doc/recovery.md`).
+        await tester.pumpWidget(accountScreen(harness));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text("Put this account's keys back"));
+        await tester.pumpAndSettle();
+
+        check(
+          find
+              .textContaining('The passphrase cannot be rebuilt from the keys')
+              .evaluate(),
+        ).isNotEmpty();
+
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        check(uploaded).isEmpty();
+      },
+      authService: signedInAuthService,
+      accountServer: keylessServer(),
+    );
+
+    testWithHarness(
+      'confirming uploads this device keyring, and the offer goes',
+      (tester, harness) async {
+        await tester.pumpWidget(accountScreen(harness));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text("Put this account's keys back"));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Put them back'));
+        await tester.pumpAndSettle();
+
+        // The recovery wrap alone, and it opens with this device's own code.
+        check(uploaded).length.equals(1);
+        check(KeyMaterial.decode(uploaded.single).hasPassphrase).isFalse();
+        check(harness.authModule.keysMissing.value).isFalse();
+        check(find.text("Put this account's keys back").evaluate()).isEmpty();
+      },
+      authService: signedInAuthService,
+      accountServer: keylessServer(),
+    );
+
+    testWithHarness(
+      'a repair another device already made is reported as that',
+      (tester, harness) async {
+        await tester.pumpWidget(accountScreen(harness));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text("Put this account's keys back"));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Put them back'));
+        await tester.pumpAndSettle();
+
+        check(
+          find
+              .text(
+                'Another device had already put the keys back, so nothing '
+                'changed.',
+              )
+              .evaluate(),
+        ).isNotEmpty();
+        // Still keys back, so the offer goes either way.
+        check(harness.authModule.keysMissing.value).isFalse();
+      },
+      authService: signedInAuthService,
+      accountServer: keylessServer(restoreStatus: 409),
+    );
   });
 }

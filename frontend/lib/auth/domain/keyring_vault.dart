@@ -33,11 +33,21 @@ class KeyringVault {
   /// app and write a note" (`doc/adr/0005-end-to-end-encryption-is-always-on.md`).
   Future<({Keyring keyring, KeyMaterial material})> create() async {
     final keyring = await Keyring.generate(_suite);
-    return (
-      keyring: keyring,
-      material: KeyMaterial([await _wrapUnderRecoveryCode(keyring)]),
-    );
+    return (keyring: keyring, material: await materialFor(keyring));
   }
+
+  /// The key material an account holding [keyring] should have: the recovery
+  /// wrap, and nothing else.
+  ///
+  /// Rebuildable with no secret from the user, because the recovery code
+  /// lives *inside* the keyring — which is what lets a device that still
+  /// holds one put back key material the server lost (`doc/recovery.md`).
+  ///
+  /// A passphrase wrap cannot be rebuilt this way and is deliberately not
+  /// invented: it is sealed under a secret only the user has, so an account
+  /// rebuilt from here comes back with the recovery wrap alone.
+  Future<KeyMaterial> materialFor(Keyring keyring) async =>
+      KeyMaterial([await _wrapUnderRecoveryCode(keyring)]);
 
   /// Opens the keyring with whichever secret the user has.
   ///

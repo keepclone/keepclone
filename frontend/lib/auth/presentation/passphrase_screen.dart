@@ -181,8 +181,13 @@ class _PassphraseScreenState extends State<PassphraseScreen> {
   /// the ordinary case here and not a fault to apologise for.
   String _messageFor(ApiException exception) {
     if (exception.error == 'no_key_material') {
-      return 'This account has no keys on the server, so there is nothing a '
-          'passphrase could open. Sign in again with your recovery kit.';
+      // Never "sign in again with your recovery kit". Signing out clears the
+      // keyring, and on an account whose key material the server has lost
+      // this device is holding the only copy of it — the advice destroyed
+      // exactly what the repair needs (`doc/recovery.md`).
+      return 'Your server has lost this account\'s keys, so there is nothing '
+          'a passphrase could open yet. Put them back from the account '
+          'screen first — this device still has them.';
     }
     if (exception.statusCode == null) {
       return 'Your passphrase belongs to the account rather than to this '

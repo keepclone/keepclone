@@ -272,11 +272,24 @@ the legitimate case while achieving nothing in the hostile one.
 - Your Postgres holds ciphertext. A dump is not a set of readable notes, and
   nothing you can run turns it into one.
 - **Back up `account_key_material` with the log, and restore them together.**
-  It is one row per account and cannot be regenerated — a recovery code
-  unwraps the keyring, it does not recreate it. An account restored without
-  its key material looks keyless to the next device that enrols, which adopts
-  it with fresh keys; every record written before the restore then stops
-  opening.
+  It is one row per account and cannot be regenerated from anything the
+  server holds — a recovery code unwraps the keyring, it does not recreate
+  it. An account restored without its key material has records nobody new can
+  read.
+
+  **The app can put it back, from a device that was enrolled before the
+  loss.** That device still holds the keyring and rebuilds the row from it,
+  needing no secret from the user; it is offered on the notes list and on the
+  account screen ([`doc/recovery.md`](recovery.md)). The account comes back
+  with its recovery wrap alone, so any passphrase has to be set again.
+
+  **Adoption is refused on such an account**, so a device that holds no keys
+  cannot quietly replace them with fresh ones: `POST /account/key-material`
+  answers `409 account_has_records` once an account has written, decided from
+  `accounts.last_seq` and never by reading a record. That closes the way this
+  used to end — the next device to enrol adopting the account and stranding
+  everything written before the restore — but it is a repair and not a
+  backup: if no enrolled device survives, the records stay sealed for good.
 - Tell anyone you host for that you *cannot* read their notes, and that this
   cuts both ways: there is no escrow and no support path that recovers an
   account ([ADR-0020](adr/0020-key-management.md)). Their recovery kit is the

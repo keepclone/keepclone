@@ -2,8 +2,10 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:meta/meta.dart';
+import 'package:keepclone/auth/auth_module.dart';
 import 'package:keepclone/auth/data/auth_api_client.dart';
 import 'package:keepclone/auth/data/session_store.dart';
 import 'package:keepclone/auth/domain/device_name_service.dart';
@@ -20,6 +22,7 @@ import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/sync_module.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
@@ -43,6 +46,11 @@ import 'package:provider/provider.dart';
 /// [authService] defaults to a signed-out device. Pass `signedInAuthService`
 /// for a screen that only exists once there is a session.
 ///
+/// [accountServer] is what the auth module's authenticated calls reach.
+/// There is none by default, because a presentation test talking to a real
+/// address is a wiring mistake — pass a `MockClient` for a test about what
+/// the shell says once the server has answered.
+///
 /// [variant] is forwarded to `testWidgets`, which is the only place a
 /// `debugDefaultTargetPlatformOverride` may be set from: the binding checks
 /// that foundation's debug variables are unset the moment the body returns,
@@ -54,11 +62,15 @@ void testWithHarness(
   String description,
   Future<void> Function(WidgetTester tester, TestHarness harness) body, {
   Future<AuthService> Function()? authService,
+  http.Client? accountServer,
   TestVariant<Object?> variant = const DefaultTestVariant(),
 }) {
   testWidgets(description, variant: variant, (tester) async {
     final auth = await authService?.call();
-    final harness = TestHarness(authService: auth);
+    final harness = TestHarness(
+      authService: auth,
+      accountServer: accountServer,
+    );
     var bodySucceeded = false;
     try {
       await body(tester, harness);
@@ -139,7 +151,9 @@ Future<void> _tearDownHarness(WidgetTester tester, TestHarness harness) async {
   // holds a reference to the database this is about to close. Dropping the
   // buffer loses nothing: `scheduled_snapshots` still owes what was in it.
   harness.snapshotQueue.dispose();
+  harness.authQueue.dispose();
   await tester.pump(Duration.zero);
+  harness.authModule.dispose();
   harness.syncModule.dispose();
   await harness.syncModule.teardown;
   await harness.database.close();
@@ -159,7 +173,10 @@ class TestHarness {
   /// [authService] defaults to a signed-out device. Pass
   /// `await signedInAuthService()` for a screen that only exists once there
   /// is a session.
-  factory TestHarness({AuthService? authService}) {
+  ///
+  /// [accountServer] is what the auth module's authenticated calls reach,
+  /// and there is none by default.
+  factory TestHarness({AuthService? authService, http.Client? accountServer}) {
     final database = AppDatabase(NativeDatabase.memory());
     final snapshotQueue = SnapshotQueue(
       database,
@@ -188,29 +205,77 @@ class TestHarness {
       createApiClient: (baseUrl, token) =>
           throw StateError('the test harness signs nobody in'),
     );
+    final auth = authService ?? signedOutAuthService();
+    final authQueue = SnapshotQueue(
+      database,
+      debounce: const Duration(hours: 1),
+    );
     return TestHarness._(
+      authQueue: authQueue,
       database: database,
       snapshotQueue: snapshotQueue,
       services: services,
       syncRepository: syncRepository,
       quarantine: quarantine,
       syncModule: syncModule,
-      authService: authService ?? signedOutAuthService(),
+      authService: auth,
+      authModule: AuthModule(
+        authService: auth,
+        database: database,
+        // Its own gateway over its own queue, and both are wiring rather
+        // than a path under test. `TestServices` has already claimed the
+        // devices handler on the shared gateway and a gateway owns exactly
+        // one handler per kind, so this module needs a second one -- and a
+        // gateway claims the queue it is handed as that queue's only
+        // assembler, so handing it the shared queue would leave the real
+        // gateway unreachable and the first flush would fail. Nothing here
+        // enqueues through it.
+        recordGateway: RecordGateway(
+          authQueue,
+          transactor: DatabaseTransactor(database),
+        ),
+        transactor: services.transactor,
+        settingsService: services.settings,
+        keyringVault: KeyringVault(Aead1CryptoSuite()),
+        // The same stance the sync module takes: a presentation test talking
+        // to a real address is a wiring mistake, so without an
+        // [accountServer] the account state this module publishes is the one
+        // an unreachable server leaves — which is a state the shell has to
+        // render anyway.
+        createApiClient: (baseUrl, token, onSessionRejected) =>
+            ApiClient.authenticated(
+              baseUrl: baseUrl,
+              token: token,
+              httpClient:
+                  accountServer ??
+                  MockClient(
+                    (_) async =>
+                        throw StateError('the test harness reaches no server'),
+                  ),
+              onSessionRejected: onSessionRejected,
+            ),
+      ),
     );
   }
 
   TestHarness._({
     required this.database,
     required this.snapshotQueue,
+    required this.authQueue,
     required this.services,
     required this.syncRepository,
     required this.quarantine,
     required this.syncModule,
     required this.authService,
+    required this.authModule,
   });
 
   final AppDatabase database;
   final SnapshotQueue snapshotQueue;
+
+  /// The queue behind [authModule]'s own gateway. Nothing enqueues through
+  /// it; it exists so that claiming a gateway does not cost the real one.
+  final SnapshotQueue authQueue;
   final TestServices services;
   final SyncRepository syncRepository;
 
@@ -236,6 +301,11 @@ class TestHarness {
   /// in each test because `app.dart` provides it, and a screen that could not
   /// reach it here could not reach it there either.
   final AuthService authService;
+
+  /// The auth feature as one thing, because what the shell says about the
+  /// account's keys is published here rather than fetched by the screens
+  /// that show it (`auth/auth_module.dart`).
+  final AuthModule authModule;
 
   /// The passphrase flow, over a transport that reaches no server.
   ///
@@ -266,6 +336,7 @@ class TestHarness {
         Provider<NoteService>.value(value: noteService),
         Provider<LabelService>.value(value: labelService),
         Provider<DeviceNameService>.value(value: deviceNameService),
+        Provider<AuthModule>.value(value: authModule),
         ...syncModule.providers,
         BlocProvider<NotesListCubit>(
           create: (_) => NotesListCubit(

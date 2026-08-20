@@ -106,6 +106,12 @@ class _FakeServer {
   /// Whether an adoption never reaches the server at all.
   bool adoptionNeverLands = false;
 
+  /// Whether this account has written to its log, which the server answers
+  /// adoption with rather than storing anything: its records are there and
+  /// its key material is not, so no keyring this device could generate would
+  /// open them (`doc/recovery.md`).
+  bool accountHasWritten = false;
+
   int adoptions = 0;
 
   http.Client get client => MockClient((request) async {
@@ -150,6 +156,9 @@ class _FakeServer {
   http.Response _adoptKeyMaterial(String body) {
     if (adoptionNeverLands) {
       throw http.ClientException('the connection went away');
+    }
+    if (accountHasWritten) {
+      return _json(const {'error': 'account_has_records'}, 409);
     }
     if (keyMaterialJson != null) {
       return _json(const {'error': 'key_material_exists'}, 409);
@@ -408,6 +417,37 @@ void main() {
     check(server.keyMaterialJson).isNull();
     check(store.session).isNull();
     check(keyringStore.keyring).isNull();
+  });
+
+  test('an account whose keys the server lost is not adopted', () async {
+    // The destructive path this closes: fresh keys here would seal
+    // everything from now on under a keyring that opens none of the records
+    // already stored, and `B009` makes that first adoption permanent.
+    server.accountHasWritten = true;
+
+    await check(
+      authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key'),
+    ).throws<ApiException>((it) {
+      it.has((failure) => failure.error, 'error').equals('account_has_records');
+    });
+
+    check(server.keyMaterialJson).isNull();
+    check(store.session).isNull();
+    check(keyringStore.keyring).isNull();
+  });
+
+  test('and the refusal is not re-read as a lost race', () async {
+    // There is nothing to re-read: the account holds no material, so a
+    // second GET would only turn a stop into an offline-looking failure.
+    server.accountHasWritten = true;
+
+    await check(
+      authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key'),
+    ).throws<ApiException>();
+
+    check(
+      server.paths.where((path) => path == '/account/key-material'),
+    ).length.equals(2);
   });
 
   test('a failed account creation does not attempt an enrolment', () async {

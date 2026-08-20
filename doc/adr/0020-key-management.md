@@ -81,6 +81,7 @@ binds:
   - frontend/lib/core/crypto/**
   - frontend/lib/auth/domain/keyring.dart
   - frontend/lib/auth/domain/keyring_vault.dart
+  - frontend/lib/auth/domain/account_keys_service.dart
   - doc/encryption.md
   - doc/recovery.md
 detail:
@@ -379,3 +380,41 @@ unopenable.
   That costs an *empty* account, because adoption only ever runs where nothing
   is sealed yet. Nothing about the wrapping, the recovery kit or the escrow
   position changes.
+
+- **2026-08-20** — An account whose key material the server has lost is now
+  **repairable**, and adoption of it is refused. This record described
+  recovery as "another enrolled device rewraps the keyring" and "the recovery
+  code"; both assume the server still holds a document to rewrap or unwrap.
+  It holds none when an operator restores a backup without
+  `account_key_material`, and until now nothing could put one back — the
+  device holding the keyring had no path that wrote material it had not first
+  read.
+
+  There is one now, and it needs no secret from the user: the recovery code
+  lives inside the keyring, so an unlocked device rebuilds the whole document
+  by wrapping the keyring it holds under that code again. **The account comes
+  back with the recovery wrap alone**, since a passphrase wrap is sealed
+  under something only the user knows; the UI says so before the repair runs.
+
+  **Adoption is refused once an account has written** — `POST
+  /account/key-material` answers `409 account_has_records` — because fresh
+  keys there open none of what is already stored, and the 2026-08-19 create
+  semantics make that first adoption permanent. The server decides it from
+  `accounts.last_seq`, a counter on the account's own row, so ADR-0001 holds:
+  no record is read, counted or parsed. Every legitimate adoption happens on
+  an untouched log, an account being unable to push before it has keys, so
+  the rule costs nothing a real client does.
+
+  **The repair therefore needs a route of its own**, `POST
+  /account/key-material:restore`, create-only and without that guard. The two
+  calls are otherwise identical on the wire — both fill an empty slot on an
+  account with records — and only the client knows whether it holds the
+  account's keyring or one it invented, which the server cannot check without
+  reading a record. So the claim rides the route, as intent already rides the
+  verb here, rather than a flag a client could forget to set. `apiVersion`
+  stayed 1 on the same reasoning as the entry above: adding a route breaks no
+  client, and none is deployed.
+
+  What is still true: no escrow, no operator recovery, and an account with no
+  surviving enrolled device is unrecoverable. This makes a *server's* loss
+  survivable, not a user's.

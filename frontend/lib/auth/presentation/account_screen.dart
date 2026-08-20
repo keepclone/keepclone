@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/network/api_client.dart';
 import '../../sync/sync_module.dart';
+import '../auth_module.dart';
+import '../domain/account_keys_service.dart';
 import '../domain/auth_service.dart';
 import 'devices_screen.dart';
 import 'passphrase_screen.dart';
@@ -20,6 +23,71 @@ import 'passphrase_screen.dart';
 /// a report: the count decides whether the user is about to lose work.
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key});
+
+  /// Puts the account's keys back from the keyring this device holds.
+  ///
+  /// The confirmation names the one thing that does not survive: the
+  /// passphrase wrap is sealed under a secret only the user has, so it cannot
+  /// be rebuilt from the keyring and the account comes back opening with its
+  /// recovery code alone (`doc/recovery.md`). Saying so afterwards would be
+  /// telling someone about a change they can no longer decline.
+  Future<void> _restoreKeys(BuildContext context) async {
+    final auth = context.read<AuthModule>();
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text("Put this account's keys back?"),
+        content: const Text(
+          'The keys on this device become the account\'s keys again, and '
+          'every note already stored opens for a device that joins with the '
+          'recovery code.\n\n'
+          'The passphrase cannot be rebuilt from the keys, so the account '
+          'comes back without one. Set it again afterwards if you want it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Put them back'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      final outcome = await auth.restoreAccountKeys();
+      messenger.showSnackBar(SnackBar(content: Text(_sentenceFor(outcome))));
+    } on SessionRejected {
+      // The session is already ending (`auth/auth_module.dart`); a snackbar
+      // would land on a tree the sign-in gate is replacing.
+    } on ApiException catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            error.statusCode == null
+                ? 'The keys stayed here: putting them back needs the server. '
+                      'Nothing was changed.'
+                : 'The keys stayed here: ${error.message}',
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Losing the race is not a failure — the account holds keys either way,
+  /// and saying which happened is what keeps the user from trying again.
+  static String _sentenceFor(KeyRestoration outcome) => switch (outcome) {
+    KeyRestoration.restored =>
+      "This account's keys are back on your server. Set a passphrase again "
+          'if you had one.',
+    KeyRestoration.alreadyRestored =>
+      'Another device had already put the keys back, so nothing changed.',
+  };
 
   /// Signing out deliberately deletes the local copy.
   ///
@@ -114,6 +182,27 @@ class AccountScreen extends StatelessWidget {
             // "Recovery code" and not "recovery kit": a passphrase stands in
             // for the code alone, while the kit's API key is still needed to
             // connect a device at all (`doc/encryption.md`).
+            // Only while the keys are actually gone. It is a repair and not
+            // a setting, so an account that is fine is not offered one — and
+            // the same listenable the notes list banner reads, so the two
+            // cannot disagree.
+            ValueListenableBuilder<bool>(
+              valueListenable: context.read<AuthModule>().keysMissing,
+              builder: (context, keysMissing, _) => keysMissing
+                  ? ListTile(
+                      leading: Icon(
+                        Icons.key_off_outlined,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      title: const Text("Put this account's keys back"),
+                      subtitle: const Text(
+                        'Your server has lost them; this device still has '
+                        'them',
+                      ),
+                      onTap: () => _restoreKeys(context),
+                    )
+                  : const SizedBox.shrink(),
+            ),
             ListTile(
               leading: const Icon(Icons.password_outlined),
               title: const Text('Passphrase'),

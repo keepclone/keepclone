@@ -90,8 +90,32 @@ class AccountApiClient {
   /// read what is there and open it, never to write again. The server refuses
   /// this even when both uploads arrive at once, so the winner's document is
   /// what every device ends up holding (`doc/encryption.md`).
+  ///
+  /// Throws [ApiException] carrying `account_has_records` when the account
+  /// has written to its log. That is not a race but a stop: fresh keys would
+  /// strand everything already stored, so the account is one whose key
+  /// material the server lost and only [restoreKeyMaterial], from a device
+  /// that still holds the keyring, gets it back.
   Future<void> createKeyMaterial(String materialJson) => _api.postJson(
     '/account/key-material',
+    KeyMaterialDto(materialJson: materialJson).toJson(),
+  );
+
+  /// Puts back key material the server lost, from a device that still holds
+  /// the account's keyring.
+  ///
+  /// Its own route rather than [createKeyMaterial], because the server cannot
+  /// tell the two apart: both fill an empty slot, and only this client knows
+  /// whether it is uploading the account's own keyring or one it has just
+  /// generated. Adoption is refused once an account has written and this is
+  /// not, so which route is called is what says which claim is being made
+  /// (`doc/recovery.md`).
+  ///
+  /// Throws [ApiException] carrying `key_material_exists` when another device
+  /// put the keys back first, which leaves the account holding keys either
+  /// way. It creates and never replaces.
+  Future<void> restoreKeyMaterial(String materialJson) => _api.postJson(
+    '/account/key-material:restore',
     KeyMaterialDto(materialJson: materialJson).toJson(),
   );
 

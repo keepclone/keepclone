@@ -165,6 +165,14 @@ class _LoginScreenState extends State<LoginScreen> {
             'device that is already signed in.',
       'registration_closed' =>
         'This server does not create accounts. Ask whoever runs it for a key.',
+      // Not a bad key and not a lost race: the account's notes are on the
+      // server and its keys are not, so nothing this device could generate
+      // would open them (`doc/recovery.md`).
+      accountHasRecords =>
+        "This account's keys are missing from the server, so this device "
+            'cannot join it yet. Open KeepClone on a device that is already '
+            "signed in to this account and put the account's keys back, then "
+            'try again.',
       _ => exception.message,
     };
   }

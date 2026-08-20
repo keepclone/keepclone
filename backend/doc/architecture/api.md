@@ -15,6 +15,7 @@ bridges them via one property in `application.yml`).
 | `DELETE /auth/keys/{id}` | revoke a key |
 | `GET /account/key-material` | the account's wrapped keyring, for a device that is unlocking |
 | `POST /account/key-material` | store an account's first keyring, adopting an account that has none |
+| `POST /account/key-material:restore` | put back a keyring the server lost, from a device that still holds it |
 | `PUT /account/key-material` | replace it, after a passphrase change |
 | `POST /sync/push` | store snapshots, get back the `seq` range they occupied and what was refused |
 | `POST /sync/pull` | get snapshots after a cursor |
@@ -27,13 +28,31 @@ interface is the specification this was built to satisfy.
 
 **Key material is created once and replaced by a holder.** `POST` answers
 **409** `key_material_exists` when the account already has some and `PUT`
-answers **404** `no_key_material` when it has none, so which verb a client
+answers **404** `no_key_material` when it has none, so which call a client
 sends is what says whether it means to adopt an account or to rewrap one.
 Both are single conditional statements — `insert ... on conflict do nothing`
 and a filtered `update` — whose affected-row count is the answer, which is
 what makes two devices adopting one keyless account at the same moment
 resolve to exactly one winner without the server reading either document
 ([`doc/encryption.md`](../../../doc/encryption.md)).
+
+**Adoption is refused once an account has written**, with **409**
+`account_has_records`. Fresh keys on such an account open none of what is
+already stored, and a first adoption is one nothing may replace, so the
+destructive path is closed at its source rather than raced. The check reads
+`accounts.last_seq` and runs *before* the insert, so an account that has
+written is refused whether or not the slot is free. Every legitimate adoption
+happens at `last_seq == 0` — an account cannot push before it has keys — so
+the rule refuses nothing a real client does.
+
+**`POST /account/key-material:restore` is the way back from that state**, for
+a device that still holds the account's keyring after the server lost the
+row. It is the same create-only write without the records guard. It needs its
+own route because the two calls are indistinguishable here: both fill an
+empty slot on an account with records, and only the client knows whether it
+holds the account's own keyring or one it generated a moment ago — which the
+server cannot check without reading a record. So the claim rides the route,
+and the route without it keeps the guard.
 
 **`/auth` is a mixed-authentication prefix.** `POST /auth/enrol` is anonymous
 because a device that has not enrolled has nothing to authenticate with,

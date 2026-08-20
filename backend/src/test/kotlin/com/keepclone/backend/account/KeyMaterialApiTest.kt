@@ -23,6 +23,11 @@ import java.util.concurrent.Executors
  * parse the document, does not judge it, does not invent one when an account
  * has none, and does not let one device's adoption overwrite another's
  * (`doc/encryption.md`).
+ *
+ * The one thing it does decide is whether an account may be adopted at all,
+ * and it decides that from `accounts.last_seq` -- never by reading, counting
+ * or parsing a record
+ * (`doc/adr/0001-server-never-reads-note-content.md`).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -31,9 +36,22 @@ class KeyMaterialApiTest @Autowired constructor(
     mockMvc: MockMvc,
     objectMapper: ObjectMapper,
     private val keyMaterial: KeyMaterialService,
+    /**
+     * The only way to reach the damaged state: an operator's restore is what
+     * loses the row in the wild, and no endpoint deletes key material -- so
+     * the test that has to arrive there deletes its own account's row
+     * directly.
+     */
+    private val keyMaterialRows: KeyMaterialRepository,
 ) {
 
     private val api = ApiTestClient(mockMvc, objectMapper)
+
+    /** One push, so the account's `last_seq` leaves 0. */
+    private fun aSnapshot(): String = """
+        {"snapshots":[{"client_change_id":"${UUID.randomUUID()}",
+           "record_id":"${UUID.randomUUID()}","content_json":"{}"}]}
+    """.trimIndent()
 
     /** Shaped like the real thing, so a round trip proves something. */
     private val wrappedKeyring = """
@@ -141,6 +159,102 @@ class KeyMaterialApiTest @Autowired constructor(
 
         assertThat(stored).hasSize(1)
         assertThat(keyMaterial.read(accountId)).isEqualTo(stored.single())
+    }
+
+    @Test
+    fun `an account that has written cannot be adopted`() {
+        val token = api.enrolNewAccount()
+        api.push(token, aSnapshot())
+
+        val result = api.createKeyMaterial(token, wrappedKeyring)
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.CONFLICT.value())
+        assertThat(api.readJson(result)["error"].asString())
+            .isEqualTo("account_has_records")
+    }
+
+    @Test
+    fun `and the refusal leaves it as keyless as it was`() {
+        val token = api.enrolNewAccount()
+        api.push(token, aSnapshot())
+
+        api.createKeyMaterial(token, wrappedKeyring)
+
+        assertThat(api.readKeyMaterial(token).response.status)
+            .isEqualTo(HttpStatus.NOT_FOUND.value())
+    }
+
+    /**
+     * The rule has to cost nothing a real client does, and creating an
+     * account and enrolling devices into it is the whole of what happens
+     * before adoption -- none of it allocates a sequence.
+     */
+    @Test
+    fun `enrolling devices does not make an account unadoptable`() {
+        val apiKey = api.readJson(api.createAccount())["api_key"].asString()
+        api.enrol(apiKey, "device-a")
+
+        val result = api.createKeyMaterial(api.enrol(apiKey, "device-b"), wrappedKeyring)
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.NO_CONTENT.value())
+    }
+
+    /** An abandoned first attempt writes nothing, so the retry still adopts. */
+    @Test
+    fun `a retried adoption still adopts`() {
+        val token = api.enrolNewAccount()
+
+        val abandoned = api.createKeyMaterial(token, "")
+        val retried = api.createKeyMaterial(token, wrappedKeyring)
+
+        assertThat(abandoned.response.status).isEqualTo(HttpStatus.BAD_REQUEST.value())
+        assertThat(retried.response.status).isEqualTo(HttpStatus.NO_CONTENT.value())
+    }
+
+    /**
+     * The damaged state and the way out of it: an operator restored a backup
+     * that did not carry `account_key_material`, and the device that still
+     * holds the keyring puts it back (`doc/security.md`).
+     */
+    @Test
+    fun `a device puts back keys the server lost, on an account with records`() {
+        val created = api.readJson(api.createAccount())
+        val accountId = UUID.fromString(created["account_id"].asString())
+        val token = api.enrol(created["api_key"].asString(), "device-a")
+        api.createKeyMaterial(token, wrappedKeyring)
+        api.push(token, aSnapshot())
+        keyMaterialRows.deleteById(accountId)
+
+        val result = api.restoreKeyMaterial(token, wrappedKeyring)
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.NO_CONTENT.value())
+        assertThat(api.readJson(api.readKeyMaterial(token))["material_json"].asString())
+            .isEqualTo(wrappedKeyring)
+    }
+
+    @Test
+    fun `a repair racing one that already landed is told so, and changes nothing`() {
+        val token = api.enrolNewAccount()
+        api.push(token, aSnapshot())
+        api.restoreKeyMaterial(token, wrappedKeyring)
+
+        val result = api.restoreKeyMaterial(token, "a keyring nobody else can open")
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.CONFLICT.value())
+        assertThat(api.readJson(result)["error"].asString())
+            .isEqualTo("key_material_exists")
+        assertThat(api.readJson(api.readKeyMaterial(token))["material_json"].asString())
+            .isEqualTo(wrappedKeyring)
+    }
+
+    @Test
+    fun `putting keys back requires a token`() {
+        val result = api.postJson(
+            "/account/key-material:restore",
+            mapOf("material_json" to "x"),
+        )
+
+        assertThat(result.response.status).isEqualTo(HttpStatus.UNAUTHORIZED.value())
     }
 
     @Test

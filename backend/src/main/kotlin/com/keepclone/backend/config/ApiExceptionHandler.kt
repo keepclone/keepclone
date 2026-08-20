@@ -1,5 +1,6 @@
 package com.keepclone.backend.config
 
+import com.keepclone.backend.account.AccountHasRecordsException
 import com.keepclone.backend.account.KeyMaterialExistsException
 import com.keepclone.backend.account.KeyMaterialMissingException
 import com.keepclone.backend.auth.InvalidApiKeyException
@@ -44,6 +45,16 @@ class ApiExceptionHandler {
     @ExceptionHandler(KeyMaterialExistsException::class)
     fun handleKeyMaterialExists(exception: KeyMaterialExistsException) =
         error(HttpStatus.CONFLICT, "key_material_exists")
+
+    /**
+     * A 409 that means "this account has written, so it cannot be adopted".
+     * The caller has to tell it apart from a lost adoption race: there is no
+     * material to read and open, and the only way on is for a device that
+     * still holds this account's keyring to put it back.
+     */
+    @ExceptionHandler(AccountHasRecordsException::class)
+    fun handleAccountHasRecords(exception: AccountHasRecordsException) =
+        error(HttpStatus.CONFLICT, "account_has_records")
 
     /**
      * The one failure whose body carries more than a code: a client below the

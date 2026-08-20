@@ -73,6 +73,14 @@ class ApiTestClient(
     fun createKeyMaterial(token: String, materialJson: String): MvcResult =
         postJson("/account/key-material", mapOf("material_json" to materialJson), token)
 
+    /** The repair: key material a device still holds, put back. */
+    fun restoreKeyMaterial(token: String, materialJson: String): MvcResult =
+        postJson(
+            "/account/key-material:restore",
+            mapOf("material_json" to materialJson),
+            token,
+        )
+
     /** A rewrap: replaces material the account already has. */
     fun replaceKeyMaterial(token: String, materialJson: String): MvcResult =
         putJson("/account/key-material", mapOf("material_json" to materialJson), token)

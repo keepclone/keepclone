@@ -104,17 +104,33 @@ Fetching it requires a device token, so an attacker needs a valid API key
 before they can even see the wrapped blob.
 
 A `GET` that answers `404 {"error": "no_key_material"}` is a real answer, not
-a fault: the account has never had keys. The enrolling device then **adopts
-the account** — it generates a keyring and uploads it, which is the same path
-account creation takes. Records already in such an account carry `enc: "none"`
-and stay readable, and everything written afterwards is sealed.
+a fault: either the account has never had keys, or a server has lost them.
+The two are told apart by whether the account has ever written, and they have
+opposite remedies.
+
+**An account that has never written is adopted.** The enrolling device
+generates a keyring and uploads it, which is the same path account creation
+takes. Everything written afterwards is sealed.
+
+**An account that has written is not**, and `POST` answers `409
+{"error": "account_has_records"}` to say so. Fresh keys there would open none
+of the records already stored, and since a first adoption is one the server
+refuses to let anyone replace, the split would be permanent — the destructive
+act is closed at its source rather than raced. Every legitimate adoption
+happens on an untouched log, because an account cannot push before it has
+keys, so the rule costs nothing a real client does. What such an account
+needs instead is [the repair](#putting-back-keys-the-server-lost).
+
+The server decides that from `accounts.last_seq`, the counter on the
+account's own row. It does not read, count or parse a record to do it
+([ADR-0001](adr/0001-server-never-reads-note-content.md)).
 
 **Adoption is a create, and the server refuses a second one.** `POST` stores
 an account's first key material and answers `409
 {"error": "key_material_exists"}` to any later one, leaving what is stored
 byte for byte as the winner wrote it; `PUT` only ever replaces, and answers
 the same `404` as `GET` on an account that has none. The intent rides the
-verb rather than a flag a client could forget. The guard is a conditional
+route rather than a flag a client could forget. The guard is a conditional
 statement whose affected-row count is the answer, so two adoptions arriving
 together cannot both succeed — the server still never looks inside the
 document.
@@ -133,6 +149,37 @@ What stays unhandled is a device that cannot complete even the re-read —
 offline throughout, or killed mid-upload. It loses the keyring it generated,
 which costs an *empty* account: adoption only ever runs where nothing is
 sealed yet, so the user starts again.
+
+## Putting back keys the server lost
+
+`account_key_material` is one row per account and cannot be regenerated from
+anything the server holds. An operator who restores a backup without it
+leaves an account whose records are intact and sealed, and whose keys are
+gone — the state `doc/security.md` warns operators about.
+
+**A device enrolled before the loss can repair it, with no secret from the
+user.** The recovery code lives *inside* the keyring, so a device holding one
+can rebuild the whole material document by wrapping that keyring under its
+own recovery code again. It uploads the result to
+`POST /account/key-material:restore`, and every device that afterwards
+unlocks with the account's recovery code arrives at the same keys, so the
+existing records open.
+
+**Why a second route and not the adoption one.** The two calls are
+indistinguishable on the wire: both fill an empty slot on an account that has
+records, and only the client knows whether it holds the account's own keyring
+or one it invented a moment ago. The server cannot check that without reading
+a record, which it will not do — so the claim rides the route, and the route
+without the claim keeps the `account_has_records` guard. `:restore` creates
+and never replaces: a device arriving after another has already put the keys
+back gets `409 key_material_exists`, which leaves the account holding keys
+either way.
+
+**A repaired account carries the recovery wrap alone.** A passphrase wrap is
+sealed under a secret only the user has, so it cannot be rebuilt from the
+keyring and is deliberately not invented. The passphrase has to be set again,
+and the app says so before the repair runs
+([`doc/recovery.md`](recovery.md)).
 
 ## The record envelope
 
@@ -237,6 +284,12 @@ saved state in the settings record so one device satisfies it for all of them.
 4. The user supplies the passphrase or the recovery code → unwrap the keyring.
 5. Keyring and token into the keychain.
 6. Derive the settings id, fetch it, follow its pointers, bootstrap.
+
+A `404` at step 3 means the account has no keys, which is either an account
+nobody has adopted yet or one whose keys a server lost. The adoption is tried
+and the server decides which: a `409 account_has_records` says the second,
+and the device is told that no session is left behind and that a device
+holding the keyring has to put it back.
 
 Day to day, step 4 never happens again: the keyring is read from the keychain,
 optionally behind a biometric gate. **The token and the keyring are stored

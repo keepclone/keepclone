@@ -10,6 +10,13 @@ import 'keyring.dart';
 import 'keyring_vault.dart';
 import 'local_account_data.dart';
 
+/// The server's refusal to let an account that has written be adopted.
+///
+/// Named because two layers branch on it and neither should carry the string:
+/// enrolment stops on it, and the sign-in gate turns it into the one sentence
+/// that says what is wrong (`doc/recovery.md`).
+const String accountHasRecords = 'account_has_records';
+
 /// Enrolling this device, signing it out, and remembering which it is.
 ///
 /// Holds the current [Session] as a [ValueListenable] so the widget tree can
@@ -257,9 +264,9 @@ class AuthService {
   /// Claims a keyless account by generating its keys.
   ///
   /// Absent key material means nobody has ever enrolled this account with
-  /// encryption. Records already in the log stay readable — they predate
-  /// encryption and carry `enc: "none"` — and everything written from now on
-  /// is sealed.
+  /// encryption, which the server confirms by letting the upload through: it
+  /// refuses adoption of an account that has written to its log, because
+  /// fresh keys would open none of what is already stored.
   ///
   /// **The upload is a create, and any failure of it is settled by reading.**
   /// The server stores an account's first key material once and refuses a
@@ -273,12 +280,19 @@ class AuthService {
   /// offline throughout, or killed mid-upload. It costs an empty account,
   /// since adoption only ever runs where nothing is sealed yet, and the user
   /// starts again.
+  /// **`account_has_records` is the one refusal that is not settled by
+  /// reading.** It says the account's key material is gone from a server that
+  /// still holds its records, so there is nothing to re-read and nothing this
+  /// device can offer: only a device that still holds the account's keyring
+  /// can put it back (`doc/recovery.md`). Enrolment fails whole, leaving no
+  /// session and no stored keyring, and the message says what has to happen.
   Future<Keyring> _adopt(AccountApiClient account, String? secret) async {
     final created = await _keyringVault.create();
     try {
       await account.createKeyMaterial(created.material.encode());
       return created.keyring;
-    } on ApiException {
+    } on ApiException catch (refused) {
+      if (refused.error == accountHasRecords) rethrow;
       final stored = await account.keyMaterial();
       // Nothing to open, so the upload never landed: the failure worth
       // reporting is the one the upload itself gave, which is what tells an

@@ -146,6 +146,40 @@ A backup you own, as a file, exported from the app, is the answer to this and
 it is not built yet (task `F045`). Until it is, the server's database is the
 only copy that can be restored, and losing it loses the account.
 
+## My server has lost my account's keys
+
+**The app tells you, and one of your devices can put them back.** You will
+see a banner on your notes list saying your server has lost this account's
+keys, and the same offer on the account screen. Nothing is broken on the
+device showing it: your notes are all there, you can read and write them, and
+they keep syncing.
+
+This happens when whoever runs the server restores a backup that did not
+carry the keys along with the notes. The notes are still there and still
+encrypted; what is missing is the sealed copy of the key that opens them.
+
+**Any device already signed in can repair it**, and it needs nothing from
+you — no recovery code, no passphrase. Your recovery code lives inside the
+keys that device is holding, so it can rebuild what the server lost from what
+it already has. Open the account screen, choose *Put this account's keys
+back*, and confirm.
+
+Two things to know:
+
+- **Your passphrase does not come back with them.** It was built from
+  something only you know, and a device cannot rebuild that. The account
+  returns opening with its recovery code, and you can set a passphrase again
+  afterwards. Your recovery code is unchanged.
+- **Connect no new device until you have.** A device joining before the
+  repair is told the account's keys are missing and is not signed in, which
+  is deliberate: letting it in would give the account brand new keys that
+  open none of your existing notes, permanently.
+
+**If no signed-in device is left, the notes cannot be recovered.** There is
+no copy of the keys anywhere else — not with whoever runs the server, and not
+with us. That is the same "no escrow" this whole design rests on, seen from
+its worst day.
+
 ## What happens when I sign out?
 
 **Signing out deletes the local copy on that device**, including its keys. The

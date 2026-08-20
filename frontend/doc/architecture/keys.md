@@ -10,6 +10,8 @@ crypto/crypto_suite.dart   every primitive, behind one narrow interface
 auth/domain/keyring.dart   the account's keys, and the recovery code
 auth/domain/keyring_vault  create / unlock / rewrap
 auth/domain/passphrase_service  set / change / remove, against the server
+auth/domain/account_keys_service  whether the server still has the keys,
+                                  and putting them back when it does not
 auth/data/keyring_store    the keyring in the platform keychain
 sync/domain/sync_codec     the aead-1 envelope, at the transport boundary
 sync/domain/record_ids     HKDF(id_key, "settings") -> a v4-shaped id
@@ -25,11 +27,15 @@ asking. Afterwards the keyring is read from the keychain and nothing asks
 again during ordinary use.
 
 **Adopting a keyless account is a create, and any failure of it is settled by
-reading.** `AuthService._adopt` generates a keyring and `POST`s it; the server
-stores an account's first material once and refuses a second one, so two
-devices adopting inside a round trip cannot both win. Whatever the `POST`
-fails with, the device re-reads what the account holds and opens *that*
-rather than writing again — with the recovery code of the keyring it just
+reading — with one exception.** `AuthService._adopt` generates a keyring and
+`POST`s it; the server stores an account's first material once and refuses a
+second one, so two devices adopting inside a round trip cannot both win. The
+exception is `account_has_records`, which is a stop rather than a race: the
+account's key material is gone from a server that still holds its records, so
+there is nothing to re-read and nothing this device can offer. Enrolment
+fails whole and the login screen says a device holding the keyring has to put
+it back. Otherwise, whatever the `POST` fails with, the device re-reads what
+the account holds and opens *that* rather than writing again — with the recovery code of the keyring it just
 generated first, so an upload whose answer was lost lands on the keys it
 uploaded, and with the secret the user typed otherwise. Material that comes
 back missing means the upload never landed, and the failure the upload gave
@@ -37,6 +43,25 @@ is what the user sees, so an offline device is told it could not reach the
 server rather than that the account has no keys. `_open` is the one place
 that turns material plus a secret into a keyring, and the unlocking path
 calls it too.
+
+**Putting back keys the server lost is the third writer**, and the only one
+that uploads material without reading any first. `AccountKeysService` asks
+whether the account still has key material and, when it does not, rebuilds
+the document from the keyring this device holds —
+`KeyringVault.materialFor`, the recovery wrap alone — and `POST`s it to
+`/account/key-material:restore`. It never passes a keyring in: it reads the
+one behind the live session, which is what stops a device enrolled into a
+different account from sealing this one's future under keys that open none of
+its past. A `key_material_exists` back is `KeyRestoration.alreadyRestored`
+rather than a failure, because the account holds keys either way.
+
+`AuthModule` owns the service and a `ValueNotifier<bool>` beside it, the
+shape `SyncModule.updateRequired` has. It asks once when a session arrives
+and clears the flag after a repair, so the two surfaces that show the state —
+`KeysMissingBanner` on the notes list and the offer on the account screen —
+read one value and neither polls. Any failure of that check leaves the flag
+down: guessing "missing" from a timeout would put a repair in front of
+someone whose account is fine.
 
 **The one other place is the passphrase screen**, which is a rewrap and never
 a rotation: `PassphraseService` reads the account's key material, opens it
