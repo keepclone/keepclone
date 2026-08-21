@@ -24,7 +24,10 @@ class HttpSyncTransport implements SyncTransport {
   final Logger _logger;
 
   @override
-  Future<PushAck> push(List<QueuedSnapshot> snapshots) async {
+  Future<PushAck> push(
+    List<QueuedSnapshot> snapshots, {
+    required Map<String, int> expectedSeqByRecordId,
+  }) async {
     final outgoing = <SnapshotDto>[];
     for (final snapshot in snapshots) {
       outgoing.add(
@@ -39,7 +42,12 @@ class HttpSyncTransport implements SyncTransport {
       );
     }
 
-    final response = await _apiClient.push(PushRequestDto(snapshots: outgoing));
+    final response = await _apiClient.push(
+      PushRequestDto(
+        snapshots: outgoing,
+        expectedSeqByRecordId: expectedSeqByRecordId,
+      ),
+    );
 
     _logger.info('pushed ${snapshots.length} snapshot(s)');
     if (response.rejected.isNotEmpty) {

@@ -17,7 +17,12 @@ class MockSyncTransport implements SyncTransport {
   int _nextSeq = 0;
 
   @override
-  Future<PushAck> push(List<QueuedSnapshot> snapshots) async {
+  Future<PushAck> push(
+    List<QueuedSnapshot> snapshots, {
+    required Map<String, int> expectedSeqByRecordId,
+  }) async {
+    // Ignored on purpose: nothing else writes to this store, so no record
+    // can have moved between a caller's read and its push.
     await Future<void>.delayed(const Duration(milliseconds: 200));
 
     final seqByClientChangeId = <String, int>{};

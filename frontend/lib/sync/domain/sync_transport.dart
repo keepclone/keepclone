@@ -170,7 +170,18 @@ class PullResult {
 /// side's job, using the sequences [push] handed back
 /// (`doc/adr/0012-blind-append-only-log.md`).
 abstract class SyncTransport {
-  Future<PushAck> push(List<QueuedSnapshot> snapshots);
+  /// Sends a batch, saying per record which version it supersedes.
+  ///
+  /// [expectedSeqByRecordId] carries one key per record in [snapshots]: the
+  /// `seq` this device believes is that record's newest, and `0` for a
+  /// record it believes the account has no version of yet. The server
+  /// refuses a record another writer has moved past the named version, which
+  /// is what closes the gap between the pull that read the head and this
+  /// push (`doc/adr/0027-fork-detection-and-resolution.md`).
+  Future<PushAck> push(
+    List<QueuedSnapshot> snapshots, {
+    required Map<String, int> expectedSeqByRecordId,
+  });
 
   Future<PullResult> pull(SyncCursor cursor);
 

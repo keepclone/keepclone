@@ -28,12 +28,24 @@ class SnapshotDto {
 
 @JsonSerializable(fieldRename: FieldRename.snake)
 class PushRequestDto {
-  const PushRequestDto({required this.snapshots});
+  const PushRequestDto({
+    required this.snapshots,
+    this.expectedSeqByRecordId = const {},
+  });
 
   factory PushRequestDto.fromJson(Map<String, dynamic> json) =>
       _$PushRequestDtoFromJson(json);
 
   final List<SnapshotDto> snapshots;
+
+  /// Per record in [snapshots], the `seq` this device believes it is
+  /// superseding, with `0` for "the account has no version of it yet".
+  ///
+  /// The server refuses a record another writer has moved past the named
+  /// version, which closes the gap between this device's pull and its push
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`). A record left out is
+  /// unchecked, which is what makes the field additive.
+  final Map<String, int> expectedSeqByRecordId;
 
   Map<String, dynamic> toJson() => _$PushRequestDtoToJson(this);
 }

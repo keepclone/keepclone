@@ -40,10 +40,20 @@ class _FakeServer implements SyncTransport {
   _FakeServer();
 
   final List<QueuedSnapshot> pushed = [];
+
+  /// What each push claimed it was superseding, one entry per call.
+  final List<Map<String, int>> pushedExpectations = [];
   final List<RemoteSnapshot> log = [];
   final List<String> purged = [];
   final List<int> purgedSeqs = [];
   final List<String> calls = [];
+
+  /// What another device lands the instant this device pushes, by record id.
+  ///
+  /// The race the expectation exists to catch, and the only way to stage it:
+  /// the pusher pulled, its parent was the head, its gate released the row,
+  /// and the account moved between that read and the request arriving.
+  final Map<String, String> landsDuringNextPush = {};
 
   /// Makes the next push fail *after* storing, which is what losing an ack
   /// looks like from the client: the server kept the write, the client never
@@ -66,12 +76,18 @@ class _FakeServer implements SyncTransport {
     String noteId,
     NoteSnapshot snapshot, {
     String? parentChangeId,
-  }) {
+  }) => writeRecordFromSibling(
+    noteId,
+    siblingPayload(snapshot, parentChangeId: parentChangeId),
+  );
+
+  /// The payload a sibling's edit carries, naming what it followed.
+  String siblingPayload(NoteSnapshot snapshot, {String? parentChangeId}) {
     final json = Map<String, Object?>.from(
       jsonDecode(snapshot.encode()) as Map<String, Object?>,
     );
     if (parentChangeId != null) json[parentChangeIdKey] = parentChangeId;
-    return writeRecordFromSibling(noteId, jsonEncode(json));
+    return jsonEncode(json);
   }
 
   /// Simulates a record of any kind already being on the server.
@@ -101,14 +117,34 @@ class _FakeServer implements SyncTransport {
   }
 
   @override
-  Future<PushAck> push(List<QueuedSnapshot> snapshots) async {
+  Future<PushAck> push(
+    List<QueuedSnapshot> snapshots, {
+    required Map<String, int> expectedSeqByRecordId,
+  }) async {
     calls.add('push');
     pushed.addAll(snapshots);
+    pushedExpectations.add(expectedSeqByRecordId);
 
+    for (final entry in landsDuringNextPush.entries) {
+      writeRecordFromSibling(entry.key, entry.value);
+    }
+    landsDuringNextPush.clear();
+
+    final raced = _racedRecords(snapshots, expectedSeqByRecordId);
+    final rejected = <RejectedSnapshot>[];
     final seqByClientChangeId = <String, int>{};
     int? firstSeq;
     int? lastSeq;
     for (final snapshot in snapshots) {
+      if (raced.contains(snapshot.recordId)) {
+        rejected.add(
+          RejectedSnapshot(
+            clientChangeId: snapshot.clientChangeId,
+            reason: recordVersionMoved,
+          ),
+        );
+        continue;
+      }
       final stored = _storedSeqByClientChangeId[snapshot.clientChangeId];
       if (stored != null) {
         // A replay: the server answers with where it already put it and
@@ -142,7 +178,37 @@ class _FakeServer implements SyncTransport {
       seqByClientChangeId: seqByClientChangeId,
       firstSeq: firstSeq,
       lastSeq: lastSeq,
+      rejected: rejected,
     );
+  }
+
+  /// The records another writer moved past what this push named, decided the
+  /// way the backend decides it: over `seq`, tombstones ignored, and the
+  /// batch's own versions excluded so a replay still stores.
+  Set<String> _racedRecords(
+    List<QueuedSnapshot> snapshots,
+    Map<String, int> expectedSeqByRecordId,
+  ) {
+    final ownChangeIds = <String, Set<String>>{};
+    for (final snapshot in snapshots) {
+      ownChangeIds
+          .putIfAbsent(snapshot.recordId, () => {})
+          .add(snapshot.clientChangeId);
+    }
+    final raced = <String>{};
+    for (final entry in ownChangeIds.entries) {
+      final expected = expectedSeqByRecordId[entry.key];
+      if (expected == null) continue;
+      final moved = log.any(
+        (stored) =>
+            stored.recordId == entry.key &&
+            !stored.deleted &&
+            stored.seq > expected &&
+            !entry.value.contains(stored.clientChangeId),
+      );
+      if (moved) raced.add(entry.key);
+    }
+    return raced;
   }
 
   @override
@@ -340,6 +406,22 @@ void main() {
     await syncEngine.flush();
 
     check(server.pushed).length.equals(1);
+  });
+
+  test('a push names the version it supersedes, per record', () async {
+    // The claim the server checks. A record this device has seen a version
+    // of is claimed at that version; one it has never seen is claimed at
+    // zero, the position before the first sequence.
+    server.writeFromSibling('note-1', snapshotOf('from the laptop'));
+    await syncEngine.flush();
+    await queueLocalSnapshot('note-1', 'edited here');
+    await queueLocalSnapshot('note-2', 'brand new');
+
+    await syncEngine.flush();
+
+    check(
+      server.pushedExpectations.last,
+    ).deepEquals({'note-1': 1, 'note-2': 0});
   });
 
   test('a push whose ack was lost is replayed, not duplicated', () async {
@@ -755,6 +837,37 @@ void main() {
         check(newestPayloadFor(sharedNoteId)['title']).equals('typed there');
       },
     );
+
+    test('a version that lands mid-push still keeps both sides', () async {
+      // Everything this device could check said the edit was linear: it had
+      // pulled, its parent was the head, and the gate released the row. The
+      // account moved between that read and the push arriving, which is the
+      // gap only the server can close.
+      final base = await aSharedNote('shared');
+      await noteService.updateTitle(sharedNoteId, 'typed here');
+      await pumpEventQueue();
+      server.landsDuringNextPush[sharedNoteId] = server.siblingPayload(
+        snapshotOf('typed there'),
+        parentChangeId: base,
+      );
+
+      await syncEngine.flush();
+      await pumpEventQueue();
+      await syncEngine.flush();
+      await pumpEventQueue();
+      await syncEngine.flush();
+
+      // The version the account moved on to stands as the note...
+      check(
+        await localNote(sharedNoteId),
+      ).isNotNull().has((n) => n.title, 'title').equals('typed there');
+      // ...this device's own text is a note of its own...
+      final copies = await copiesTitled('typed here');
+      check(copies).length.equals(1);
+      check(copies.single.copyCause).equals('edited_in_two_places');
+      // ...and the refused branch never reached the shared record.
+      check(newestPayloadFor(sharedNoteId)['title']).equals('typed there');
+    });
 
     test('the copy is a root that names what it forked from', () async {
       final base = await aSharedNote('shared');

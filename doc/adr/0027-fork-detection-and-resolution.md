@@ -65,6 +65,8 @@ depends_on: [ADR-0016, ADR-0013, ADR-0023]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0027
 binds:
+  - backend/src/main/kotlin/com/keepclone/backend/sync/SyncService.kt
+  - doc/architecture/wire-contract.md
   - frontend/lib/sync/domain/fork_outcome.dart
   - frontend/lib/sync/data/record_heads_table.dart
   - frontend/lib/notes/domain/fork_origin.dart
@@ -131,8 +133,10 @@ is resolved before it exits the device**.
 The symmetric check on pull is defence in depth: an inbound version whose
 parent is not the head it supersedes was pushed by a client without the
 gate. It is applied (the wire contract stays linear; seq order still
-decides) and the anomaly is surfaced; the overwritten side is recoverable
-from retained history, which is F013's job.
+decides) and the anomaly is surfaced. It is **reported and never
+repaired** — and since the 2026-08-21 revision below, a compliant client
+cannot produce one, because the account enforces the gate rather than
+trusting the writer to.
 
 **3. Resolution is per kind, owned by the domain** through the routing
 registry ([ADR-0023](0023-records-route-to-their-domain.md)):
@@ -383,3 +387,47 @@ trash as the undo that makes cleanup reversible, and on
   `doc/design-notes/2026-08-20-one-conflict-algorithm.md`, which also retires
   §2's promise that this task recovers the overwritten side of an inbound
   fork — that is `B022`'s to close rather than this one's to build.
+
+- **2026-08-21** — The gate is enforced by the account, not extended by the
+  writer, and §2's promise about the side an inbound fork overwrote is
+  retired (task `B022`).
+
+  §2's rule reads the record's head, and the push that follows it is a
+  second round trip. Between them another device can land a version: the
+  gate passes a row whose parent is genuinely stale, the server appends it,
+  and it becomes the record's newest version everywhere. Nothing is broken
+  and nothing is malicious — two pushes interleaved with a pull, and one
+  network round trip is all it takes.
+
+  **A push now names, per record, the `seq` it believes it is superseding,
+  and the server refuses that record's group when another writer has moved
+  the record since.** `0` names a record the device believes the account
+  has no version of, so a root and an existing record go through one
+  formula. A refusal routes into the resolution §3 already specifies: the
+  next pass pulls, re-gates and keeps both. The claim is over `seq` and
+  never over the parent, because `seq` is the server's own plaintext column
+  and checking it teaches a blind server nothing it did not already store
+  ([ADR-0001](0001-server-never-reads-note-content.md)) — which is why the
+  backend push path is now among what this record binds, and the wire
+  contract with it.
+
+  It is a **coordination mechanism, not a security control**: a client may
+  name any sequence it likes, exactly as it may write a payload claiming a
+  parent it never read. What it closes is the race between honest devices.
+
+  So §2's inbound check is no longer a promise about repair. Its sentence
+  said the overwritten side was recoverable from retained history and that
+  recovering it was `F013`'s job; `F013` built the review surface and does
+  not do that, and with the gate enforced no compliant client produces the
+  anomaly at all. What remains is what it always did: it reports, and the
+  version stays applied because `seq` order is the wire contract.
+
+  Two things deliberately left as they are. **Tombstones stay out of the
+  comparison**: a tombstone is not a version of the record's content, and
+  counting one would refuse an edit from a device that has not pulled the
+  deletion yet — which would then be dropped outright when the tombstone
+  arrived, the silent loss r5 forbids
+  ([ADR-0013](0013-deletion-via-tombstone-and-purge.md)). And **a client
+  that names nothing is checked against nothing**, so the field is additive
+  and the API floor did not move
+  ([ADR-0029](0029-api-version-negotiation.md)).

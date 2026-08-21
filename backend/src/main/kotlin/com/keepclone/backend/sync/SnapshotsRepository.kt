@@ -113,6 +113,62 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         .orElse(null)
 
     /**
+     * Whether a content version of [recordId] above [seq] exists that this
+     * push did not itself write.
+     *
+     * The compare-and-swap under `push`: a device names the version it
+     * believes it is superseding, and this answers whether the account moved
+     * past it in the gap between that device's pull and its push
+     * (`doc/adr/0027-fork-detection-and-resolution.md`). Both exclusions are
+     * load-bearing:
+     *
+     * - **`deleted = false`** keeps a tombstone out of the comparison. A
+     *   tombstone is not a version of the record's content, and counting one
+     *   would refuse an edit from a device that has not pulled the deletion
+     *   yet -- an edit that then goes for good when the tombstone arrives
+     *   and takes the record's rows with it
+     *   (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+     * - **[exceptClientChangeIds]** are this batch's own changes for this
+     *   record. A client whose ack was lost replays verbatim; its rows are
+     *   already stored, so the record's newest version sits *above* the
+     *   expectation it names, and without this the retry would be refused
+     *   and the guarantee that a replayed push stores nothing new would be
+     *   gone. By change id rather than "is the newest one ours", so a batch
+     *   that was only partly stored replays too.
+     *
+     * [exceptClientChangeIds] is never empty: a record reaches this question
+     * only because the batch carries snapshots for it.
+     */
+    fun hasVersionAbove(
+        accountId: UUID,
+        recordId: String,
+        seq: Long,
+        exceptClientChangeIds: Collection<UUID>,
+    ): Boolean {
+        require(exceptClientChangeIds.isNotEmpty()) {
+            "a record is only checked when the batch carries snapshots for it"
+        }
+        return jdbc.sql(
+            """
+            select exists(
+                select 1 from sync_snapshots
+                where account_id = :accountId
+                  and record_id = :recordId
+                  and deleted = false
+                  and seq > :seq
+                  and client_change_id not in (:exceptClientChangeIds)
+            )
+            """.trimIndent(),
+        )
+            .param("accountId", accountId)
+            .param("recordId", recordId)
+            .param("seq", seq)
+            .param("exceptClientChangeIds", exceptClientChangeIds)
+            .query(Boolean::class.java)
+            .single()
+    }
+
+    /**
      * Snapshots an account has accumulated past [afterSeq].
      *
      * Notably this does *not* filter out the caller's own writes. Echo

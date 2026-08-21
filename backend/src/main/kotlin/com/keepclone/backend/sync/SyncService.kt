@@ -12,6 +12,7 @@ import com.keepclone.backend.sync.dto.PushResponse
 import com.keepclone.backend.sync.dto.RECORD_GROUP_REFUSED
 import com.keepclone.backend.sync.dto.RECORD_ID_MALFORMED
 import com.keepclone.backend.sync.dto.RECORD_ID_PATTERN
+import com.keepclone.backend.sync.dto.RECORD_VERSION_MOVED
 import com.keepclone.backend.sync.dto.RejectedSnapshotDto
 import com.keepclone.backend.sync.dto.RemoteSnapshotDto
 import com.keepclone.backend.sync.dto.SNAPSHOT_CONTENT_BLANK
@@ -61,12 +62,19 @@ class SyncService(
      * existing row's sequence is looked up and returned unchanged, so a
      * client that lost an ack can retry verbatim. That lookup happens before
      * allocation precisely so a retry does not leave a hole.
+     *
+     * A record is also refused when the account has moved past the version
+     * the push named for it
+     * (`PushRequest.expectedSeqByRecordId`), which is what closes the gap
+     * between a device's pull and its push. The comparison runs under the
+     * advisory lock taken above and before anything is stored, so two pushes
+     * racing each other cannot both find the record where they left it.
      */
     @Transactional
     fun push(caller: AuthenticatedDevice, request: PushRequest): PushResponse {
         snapshots.lockAccount(caller.accountId)
 
-        val refused = refusedRecords(request.snapshots)
+        val refused = refusedRecords(caller.accountId, request)
         val seqByClientChangeId = mutableMapOf<UUID, Long>()
         val allocated = mutableListOf<Long>()
 
@@ -95,20 +103,54 @@ class SyncService(
      * which fork detection reads as an anomaly
      * (`doc/adr/0027-fork-detection-and-resolution.md`). Every snapshot of a
      * refused record is named so the client can hold exactly those rows.
+     *
+     * **Shape first, expectation second.** A malformed or oversized snapshot
+     * is one the server will never accept, and a client has to hear that
+     * rather than "try again with a fresher expectation", which it would
+     * obey forever.
      */
     private fun refusedRecords(
-        batch: List<SnapshotDto>,
+        accountId: UUID,
+        request: PushRequest,
     ): Map<String, List<RejectedSnapshotDto>> {
         val refused = linkedMapOf<String, List<RejectedSnapshotDto>>()
-        for ((recordId, group) in batch.groupBy(SnapshotDto::recordId)) {
+        val groups = request.snapshots.groupBy(SnapshotDto::recordId)
+        for ((recordId, group) in groups) {
             val faults = group.map { it to it.fault() }
-            if (faults.none { (_, fault) -> fault != null }) continue
-            refused[recordId] = faults.map { (snapshot, fault) ->
-                fault ?: snapshot.refusal(RECORD_GROUP_REFUSED, field = null)
+            if (faults.any { (_, fault) -> fault != null }) {
+                refused[recordId] = faults.map { (row, fault) ->
+                    fault ?: row.refusal(RECORD_GROUP_REFUSED, field = null)
+                }
+                continue
+            }
+            val expected = request.expectedSeqByRecordId[recordId] ?: continue
+            if (!movedPast(accountId, recordId, group, expected)) continue
+            refused[recordId] = group.map {
+                it.refusal(RECORD_VERSION_MOVED, field = null)
             }
         }
         return refused
     }
+
+    /**
+     * Whether another writer has moved [recordId] past [expected] since the
+     * pusher last looked.
+     *
+     * The batch's own changes for the record are excluded, which is what
+     * keeps a replay storable: a retry names the same expectation as the
+     * push whose ack was lost, and the versions above it are its own.
+     */
+    private fun movedPast(
+        accountId: UUID,
+        recordId: String,
+        group: List<SnapshotDto>,
+        expected: Long,
+    ): Boolean = snapshots.hasVersionAbove(
+        accountId = accountId,
+        recordId = recordId,
+        seq = expected,
+        exceptClientChangeIds = group.map(SnapshotDto::clientChangeId),
+    )
 
     /**
      * Stores one snapshot, or finds where a replay of it already sits.

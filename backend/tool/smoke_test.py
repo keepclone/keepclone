@@ -13,8 +13,10 @@ what lets a client skip its own writes -> confirm a cursor only returns what
 is new and never runs past what it handed over -> confirm a replayed push is
 idempotent and consumes no sequence -> purge a record and confirm the
 tombstone reaches the sibling -> fetch a record by id -> purge an old
-version and confirm the newest is refused -> confirm a second account sees
-none of it and that unauthenticated calls are rejected.
+version and confirm the newest is refused -> confirm a push naming a version
+another device has replaced is refused by name and lands once it names the
+one that won -> confirm a second account sees none of it and that
+unauthenticated calls are rejected.
 
 Deliberately uses nothing but the standard library, so it runs in CI or on a
 fresh self-hosted box without installing anything.
@@ -483,6 +485,51 @@ def run(api: Api) -> Checks:
         "a sibling sees the stored record and not the refused one",
         [s["record_id"] for s in after_partial["snapshots"]] == [stored_record],
         json.dumps(after_partial),
+    )
+
+    print("9b. a push that raced another device")
+    # The gap the client's own gate cannot see into: it pulled, its parent
+    # was the head, and another device wrote before its push arrived. The
+    # server closes it over `seq`, which is its own plaintext column.
+    raced_record = str(uuid.uuid4())
+    _, first = api.post(
+        "/sync/push",
+        push_payload(raced_record, str(uuid.uuid4()), json.dumps({"v": "eins"})),
+        token_a,
+    )
+    seen_by_a = list(first["seq_by_client_change_id"].values())[0]
+    # B moves the record on while A still believes it is at `seen_by_a`.
+    api.post(
+        "/sync/push",
+        push_payload(raced_record, str(uuid.uuid4()), json.dumps({"v": "zwei"})),
+        token_b,
+    )
+    stale_change = str(uuid.uuid4())
+    stale = push_payload(raced_record, stale_change, json.dumps({"v": "drei"}))
+    stale["expected_seq_by_record_id"] = {raced_record: seen_by_a}
+    status, refusal = api.post("/sync/push", stale, token_a)
+    refusal = refusal or {}
+    check(
+        "a push naming a version another device replaced is refused by name",
+        status == 200
+        and [r["reason"] for r in refusal.get("rejected", [])]
+        == ["record_version_moved"]
+        and stale_change not in refusal.get("seq_by_client_change_id", {}),
+        f"status={status} rejected={json.dumps(refusal.get('rejected', []))}",
+    )
+    # The same body again, now naming where the record actually is: the
+    # client learns the number by pulling, which it was about to do anyway.
+    fresh = push_payload(raced_record, stale_change, json.dumps({"v": "drei"}))
+    _, current = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
+    newest = max(
+        s["seq"] for s in current["snapshots"] if s["record_id"] == raced_record
+    )
+    fresh["expected_seq_by_record_id"] = {raced_record: newest}
+    status, accepted = api.post("/sync/push", fresh, token_a)
+    check(
+        "and lands once it names the version that won",
+        status == 200 and stale_change in accepted.get("seq_by_client_change_id", {}),
+        f"status={status} ack={json.dumps(accepted)}",
     )
 
     print("10. keys, isolation and authentication")

@@ -61,13 +61,22 @@ record with one of five reasons or with nothing
 - `needs-a-newer-writer`, from `applied_record_formats`: the record's newest
   version asked for a writer this build is not
   ([ADR-0026](../../../doc/adr/0026-payload-format-versioning.md)).
-- `conflict`, from the fork rule above. Written down *before* the domain is
-  asked to resolve it, so a resolution that fails leaves a row saying why it
-  stayed rather than one that looks queued and is silently re-examined every
-  five seconds.
+- `conflict`, which has **two sources and one meaning**. This device's own
+  comparison, from the fork rule above; and the server's, when a push named
+  the version it was superseding and another writer had moved the record
+  since — `record_version_moved` on the wire
+  ([`wire-contract.md`](../../../doc/architecture/wire-contract.md)).
+  The second is the first arriving from the other direction — the gate read
+  the head, and the push after it is a second round trip — so it is the same
+  hold and the same resolution, not a sixth reason. Written down *before*
+  the domain is asked to resolve it, so a resolution that fails leaves a row
+  saying why it stayed rather than one that looks queued and is silently
+  re-examined every five seconds.
 - `rejected-permanently`, from the server: the rows a push's `rejected` list
   named, or — from a server that refuses the whole request rather than
-  answering per record — the batch that provoked it.
+  answering per record — the batch that provoked it. Every server reason but
+  `record_version_moved` lands here; that one names where the record is
+  rather than anything about the bytes, and the next pass clears it.
 
 The first four are recomputed on every pass, so nothing has to remember
 that a hold cleared. The fifth is not, and its two ways out are the

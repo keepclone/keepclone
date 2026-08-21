@@ -545,11 +545,18 @@ class SyncEngine {
   /// Says so when an arriving version supersedes one it does not name as its
   /// parent.
   ///
-  /// Defence in depth against a client without the outbox gate: the version
-  /// is applied regardless, because `seq` order is the wire contract and the
-  /// overwritten side is recoverable from retained history, which is F013's
-  /// job. What this owes is not being silent about it
-  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  /// **A compliant client can no longer produce one.** A push names the
+  /// version it supersedes and the server refuses a record another writer
+  /// has moved past it, so the gate is enforced by the account rather than
+  /// extended by the writer
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`). An occurrence
+  /// therefore means a client that pushed without the check — a build older
+  /// than it, or one that named a version it had not read.
+  ///
+  /// **Reported, never repaired.** The version is applied regardless,
+  /// because `seq` order is the wire contract, and the side it overwrote is
+  /// left in whatever history the account still holds. What this owes is not
+  /// being silent about it.
   ///
   /// Only for a version that actually moves the head forward. A record
   /// fetched by id and then met again in the cursor scan is the same
@@ -565,8 +572,9 @@ class SyncEngine {
     if (parent == null || parent == head.clientChangeId) return;
     _logger.warning(
       'record ${remote.recordId} version ${remote.seq} follows $parent but '
-      'supersedes ${head.clientChangeId}: it was pushed by a client without '
-      'the outbox gate, and the version it replaced is only in history',
+      'supersedes ${head.clientChangeId}: it was pushed by a client that did '
+      'not name the version it superseded, and what it replaced is only in '
+      'history',
     );
   }
 
@@ -575,7 +583,7 @@ class SyncEngine {
     if (queued.isEmpty) return;
 
     _onActivity(SyncActivity.uploading);
-    final ack = await _deliver(queued);
+    final ack = await _deliver(queued, await _expectationsFor(queued));
     final delivered = queued
         .where((s) => ack.seqByClientChangeId.containsKey(s.clientChangeId))
         .toList(growable: false);
@@ -626,6 +634,23 @@ class SyncEngine {
     _ownSequences.addAll(ack.seqByClientChangeId.values);
   }
 
+  /// What each released record is superseding, as this device last saw it.
+  ///
+  /// Read **after** the gate has run, from the same heads the gate compared
+  /// against: a fork the gate resolved takes its rows out of the branch and
+  /// leaves the record's head where it is, so an expectation computed
+  /// earlier could name a version this push is no longer following.
+  ///
+  /// A record with no head names `0`, the position before the first
+  /// sequence. That is a claim rather than a shrug -- this device believes
+  /// the account has no version of the record -- and if the account does
+  /// have one, the push is refused, which is what it should be.
+  Future<Map<String, int>> _expectationsFor(List<QueuedSnapshot> queued) async {
+    final recordIds = queued.map((row) => row.recordId).toSet();
+    final heads = await _syncRepository.headSeqsOf(recordIds);
+    return {for (final recordId in recordIds) recordId: heads[recordId] ?? 0};
+  }
+
   /// Sends a batch, holding it if the server refuses the request whole.
   ///
   /// A permanent refusal that names no row is what an old server answers,
@@ -637,9 +662,15 @@ class SyncEngine {
   ///
   /// A temporary failure is left alone: the rows stay queued and the next
   /// tick sends them again, which is what being offline should cost.
-  Future<PushAck> _deliver(List<QueuedSnapshot> queued) async {
+  Future<PushAck> _deliver(
+    List<QueuedSnapshot> queued,
+    Map<String, int> expectedSeqByRecordId,
+  ) async {
     try {
-      return await _transport.push(queued);
+      return await _transport.push(
+        queued,
+        expectedSeqByRecordId: expectedSeqByRecordId,
+      );
     } on Object catch (error) {
       if (classifySyncFailure(error) != SyncFailure.permanent) rethrow;
       await _syncRepository.holdRows(
@@ -659,6 +690,14 @@ class SyncEngine {
   /// The refusal is kept as the server's own reason code — a constant, never
   /// its prose and never anything derived from the payload
   /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §9).
+  ///
+  /// **Which hold it becomes is the reason's to decide.** All but one name
+  /// something about the bytes that no later pass will change, so their rows
+  /// are held permanently. [recordVersionMoved] names where the record now
+  /// is instead: it is the fork this device's own gate would have found had
+  /// it read the head a moment later, so it is held as [OutboxHold.conflict]
+  /// and the next pass resolves it against the version that won
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
   Future<void> _holdRejected(
     List<QueuedSnapshot> pushed,
     List<RejectedSnapshot> rejected,
@@ -668,11 +707,21 @@ class SyncEngine {
     for (final refusal in rejected) {
       final row = byChangeId[refusal.clientChangeId];
       if (row == null) continue;
+      final raced = refusal.reason == recordVersionMoved;
       await _syncRepository.holdRows(
         [row.localId],
-        OutboxHold.rejectedPermanently,
+        raced ? OutboxHold.conflict : OutboxHold.rejectedPermanently,
         errorType: refusal.reason,
       );
+      if (raced) {
+        // Not a fault: another device wrote while this push was in flight,
+        // and the next pass keeps both sides.
+        _logger.info(
+          'record ${row.recordId} (${row.kind.wireName}) moved on the server '
+          'while this push was in flight; held as a conflict',
+        );
+        continue;
+      }
       _logger.warning(
         'record ${row.recordId} (${row.kind.wireName}) was refused: '
         '${refusal.reason}',

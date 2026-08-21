@@ -72,8 +72,40 @@ data class SnapshotDto(
     val contentJson: String,
 )
 
+/**
+ * A batch, and per record the version this device believes it is
+ * superseding.
+ *
+ * [expectedSeqByRecordId] is a claim, checked under the same account lock
+ * the batch is stored under: the `seq` of the version the pusher thinks is
+ * that record's newest, with `0` for "the account has no version of this
+ * record yet". Zero is the position before the first sequence -- what
+ * `accounts.last_seq` starts at and what an unset pull cursor means -- so a
+ * record's first version and its hundredth go through one comparison with no
+ * null branch. It closes the gap between a device's pull and its push, in
+ * which another device can land a version the pusher would then overwrite
+ * without ever having seen it
+ * (`doc/adr/0027-fork-detection-and-resolution.md`).
+ *
+ * The claim is over `seq`, never over the parent named inside the payload:
+ * `seq` is the server's own plaintext column, so checking it teaches this
+ * side nothing it did not already store
+ * (`doc/adr/0001-server-never-reads-note-content.md`).
+ *
+ * **A key nobody sent is a claim nobody made.** A record absent from the map
+ * is unchecked, and a client that sends no map at all pushes exactly as it
+ * did before this field existed -- which is what makes it additive and why
+ * the API version did not move (`doc/adr/0029-api-version-negotiation.md`).
+ *
+ * **A coordination mechanism, not a security control.** A client may name
+ * any sequence it likes and a large one passes everything, exactly as it may
+ * write a payload claiming a parent it never read. A blind server cannot
+ * tell the two apart; what this closes is the race between honest devices,
+ * not a device that lies (`doc/security.md`).
+ */
 data class PushRequest(
     val snapshots: List<SnapshotDto> = emptyList(),
+    val expectedSeqByRecordId: Map<String, Long> = emptyMap(),
 )
 
 /**
@@ -95,14 +127,28 @@ const val SNAPSHOT_CONTENT_TOO_LARGE = "content_too_large"
 const val RECORD_GROUP_REFUSED = "record_group_refused"
 
 /**
+ * The reason carried by every snapshot of a record the account moved past
+ * the version this push named in [PushRequest.expectedSeqByRecordId].
+ *
+ * Another device wrote between this one's pull and its push, so the branch
+ * is based on a version the account has already left behind. **The one
+ * refusal that is not permanent**: the client pulls the winning version,
+ * finds the same fork its own gate would have found, and resolves it
+ * (`doc/adr/0027-fork-detection-and-resolution.md`).
+ */
+const val RECORD_VERSION_MOVED = "record_version_moved"
+
+/**
  * One snapshot the server refused, named so the client can hold its row.
  *
- * [field] is the DTO field that failed, or null for a snapshot that is fine
- * on its own and went down with its record's group -- a push is atomic per
- * record, so a version chain is never half stored
- * (`doc/adr/0028-outbox-gate.md`). [reason] is a stable code rather than
- * prose: the client stores it on the held row and shows it in a report, and
- * a message that varied would be an error type nothing could match on.
+ * [field] is the DTO field that failed, and is null whenever no field is at
+ * fault: a snapshot that is fine on its own and went down with its record's
+ * group -- a push is atomic per record, so a version chain is never half
+ * stored (`doc/adr/0028-outbox-gate.md`) -- and a record the account moved
+ * on, where what was refused is the whole group's position in the log rather
+ * than anything in the bytes. [reason] is a stable code rather than prose:
+ * the client stores it on the held row and shows it in a report, and a
+ * message that varied would be an error type nothing could match on.
  */
 data class RejectedSnapshotDto(
     val clientChangeId: UUID,

@@ -107,6 +107,38 @@ succeeded and the client holds precisely the rows named
 ([ADR-0028](../../../doc/adr/0028-outbox-gate.md)). `seq_by_client_change_id`,
 `first_seq` and `last_seq` describe the stored snapshots only.
 
+**A push also names, per record, the version it believes it is
+superseding.** `expected_seq_by_record_id` sits beside `snapshots`: one key
+per record, whose value is the `seq` that device thinks is the record's
+newest, and `0` when it thinks the account has none yet. Under the advisory
+lock `push` already takes, and before anything is stored, a record is
+refused when a **non-deleted** version of it above the named `seq` exists
+that this batch did not write — under `reason: "record_version_moved"` and
+no `field`, through the same per-record channel. That closes the gap between
+a client's pull and its push, which its own outbox gate cannot see into
+([ADR-0027](../../../doc/adr/0027-fork-detection-and-resolution.md)).
+
+Three parts of that formula each carry their weight. **Shape faults are
+decided first**, because a malformed or oversized snapshot is one the server
+will never accept and the client must not be told to retry with a fresher
+number. **Tombstones are excluded**, so what a purge and a resurrecting push
+do to each other is exactly what it was
+([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)). And
+**the batch's own `client_change_id`s are excluded**, which is what keeps a
+replay storable: a client whose ack was lost retries verbatim, its rows are
+already stored, and without the exclusion the record's newest version would
+sit above the expectation the retry names — see the trap on
+[the wire contract](../../../doc/architecture/wire-contract.md). A record
+absent from the map is checked against nothing, so the field is additive and
+the API floor did not move
+([ADR-0029](../../../doc/adr/0029-api-version-negotiation.md)).
+
+The check reads `seq` and `client_change_id`, both plaintext columns the
+server already stores, and never the parent inside the payload
+([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md)). It is
+a coordination mechanism and not a security control: a client may name any
+sequence it likes, exactly as `RECORD_ID_PATTERN` already says of itself.
+
 **Push is therefore the one endpoint that does not validate at the binding
 edge.** `@Valid` can refuse a request or nothing, which is the opposite of
 what per-record atomicity needs, so the two snapshot rules — the record-id

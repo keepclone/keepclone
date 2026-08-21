@@ -526,7 +526,10 @@ class _FakeServer implements SyncTransport {
   }
 
   @override
-  Future<PushAck> push(List<QueuedSnapshot> snapshots) async {
+  Future<PushAck> push(
+    List<QueuedSnapshot> snapshots, {
+    required Map<String, int> expectedSeqByRecordId,
+  }) async {
     pushed.addAll(snapshots);
     final seqByClientChangeId = <String, int>{};
     int? firstSeq;

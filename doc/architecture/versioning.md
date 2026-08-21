@@ -47,3 +47,10 @@ and raising it is how a self-hosted operator retires a broken build without
 touching devices. The client checks it once before enrolment and stops its
 sync loop if one arrives mid-session — below-floor is a stop, never a retry,
 and it blames no queued row.
+
+**A field the server checks only when a client sends it does not move the
+floor.** A push's `expected_seq_by_record_id` is the standing example: a
+record nobody claimed is checked against nothing, so a build predating the
+field pushes exactly as it did before ([`wire-contract.md`](wire-contract.md)).
+Making the claim mandatory would refuse every such build, which is what the
+additive rule exists to prevent.

@@ -84,7 +84,9 @@ void main() {
         },
       });
 
-      final ack = await _transportFor(server).push([_snapshot]);
+      final ack = await _transportFor(
+        server,
+      ).push([_snapshot], expectedSeqByRecordId: const {});
 
       final sent = server.sentSnapshot();
       check(sent['client_change_id']).equals(_snapshot.clientChangeId);
@@ -99,13 +101,33 @@ void main() {
         '/sync/push': {'seq_by_client_change_id': <String, Object?>{}},
       });
 
-      await _transportFor(server).push([_snapshot]);
+      await _transportFor(
+        server,
+      ).push([_snapshot], expectedSeqByRecordId: const {});
 
       // The server records neither, and sending them anyway would quietly
       // re-establish the metadata the log was stripped of.
       check(
         server.sentSnapshot().keys.toSet(),
       ).deepEquals({'client_change_id', 'record_id', 'content_json'});
+    });
+
+    test('names the version each record supersedes', () async {
+      // The claim the server checks under its account lock. Sent as a map
+      // beside the snapshots rather than per snapshot: it is a fact about
+      // the record, and a chain would otherwise repeat it.
+      final server = _FakeServer({
+        '/sync/push': {'seq_by_client_change_id': <String, Object?>{}},
+      });
+
+      await _transportFor(
+        server,
+      ).push([_snapshot], expectedSeqByRecordId: const {'note-1': 12});
+
+      final claimed =
+          server.bodyOf('/sync/push')['expected_seq_by_record_id']
+              as Map<String, Object?>;
+      check(claimed).deepEquals({'note-1': 12});
     });
 
     test('an absent sequence range means nothing new was stored', () async {
@@ -117,7 +139,9 @@ void main() {
         },
       });
 
-      final ack = await _transportFor(server).push([_snapshot]);
+      final ack = await _transportFor(
+        server,
+      ).push([_snapshot], expectedSeqByRecordId: const {});
 
       check(ack.firstSeq).isNull();
       check(ack.lastSeq).isNull();
@@ -129,7 +153,9 @@ void main() {
         '/sync/push': {'seq_by_client_change_id': <String, Object?>{}},
       });
 
-      await _transportFor(server).push([_snapshot]);
+      await _transportFor(
+        server,
+      ).push([_snapshot], expectedSeqByRecordId: const {});
 
       final envelope =
           jsonDecode(server.sentSnapshot()['content_json']! as String)
@@ -143,7 +169,10 @@ void main() {
         '/sync/push': {'seq_by_client_change_id': <String, Object?>{}},
       });
 
-      await _transportFor(server, token: 'secret-token').push([_snapshot]);
+      await _transportFor(
+        server,
+        token: 'secret-token',
+      ).push([_snapshot], expectedSeqByRecordId: const {});
 
       check(
         server.requestFor('/sync/push').headers['Authorization'],
@@ -160,11 +189,11 @@ void main() {
         '/sync/push': {'error': 'invalid_credentials'},
       })..status = 401;
 
-      await check(_transportFor(server).push(const [])).throws<SessionRejected>(
-        (failure) {
-          failure.has((e) => e.error, 'error').equals('invalid_credentials');
-        },
-      );
+      await check(
+        _transportFor(server).push(const [], expectedSeqByRecordId: const {}),
+      ).throws<SessionRejected>((failure) {
+        failure.has((e) => e.error, 'error').equals('invalid_credentials');
+      });
     });
   });
 

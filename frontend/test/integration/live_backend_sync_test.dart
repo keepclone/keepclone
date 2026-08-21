@@ -16,6 +16,9 @@
 /// green on a machine that has not started one.
 library;
 
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +30,7 @@ import 'package:keepclone/auth/domain/keyring_vault.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/core/network/api_client.dart';
+import 'package:keepclone/core/network/api_version.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_copy_cause.dart';
@@ -39,6 +43,7 @@ import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/auth/data/database_local_account_data.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/sync/domain/http_sync_transport.dart';
+import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_ids.dart';
 import 'package:keepclone/sync/domain/sync_codec.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
@@ -75,6 +80,50 @@ class _InMemoryKeyringStore implements KeyringStore {
 
   @override
   Future<void> clear() async => _keyring = null;
+}
+
+/// The real transport, with a hook that lets another device land a version
+/// in the gap between this one's pull and its push.
+///
+/// One network round trip is all the race needs, and nothing about it is
+/// exotic -- but it happens only sometimes, and a check that fires only
+/// sometimes is not one. Staging it here makes it fire every run, while
+/// leaving both requests real ones against the real server.
+class _RacedTransport implements SyncTransport {
+  _RacedTransport(this.inner);
+
+  final SyncTransport inner;
+
+  /// Runs once, immediately before the next push leaves.
+  Future<void> Function()? racesNextPush;
+
+  @override
+  Future<PushAck> push(
+    List<QueuedSnapshot> snapshots, {
+    required Map<String, int> expectedSeqByRecordId,
+  }) async {
+    final race = racesNextPush;
+    racesNextPush = null;
+    await race?.call();
+    return inner.push(snapshots, expectedSeqByRecordId: expectedSeqByRecordId);
+  }
+
+  @override
+  Future<PullResult> pull(SyncCursor cursor) => inner.pull(cursor);
+
+  @override
+  Future<RemoteContent> reopen(String envelope, {required String recordId}) =>
+      inner.reopen(envelope, recordId: recordId);
+
+  @override
+  Future<List<RemoteSnapshot>> fetchRecords(List<String> recordIds) =>
+      inner.fetchRecords(recordIds);
+
+  @override
+  Future<void> purgeRecord(String recordId) => inner.purgeRecord(recordId);
+
+  @override
+  Future<void> purgeSnapshots(List<int> seqs) => inner.purgeSnapshots(seqs);
 }
 
 /// One simulated device: its own database, repositories, and sync engine.
@@ -126,7 +175,12 @@ class _Device {
 
   ApiClient? _apiClient;
   SyncEngine? _engine;
-  HttpSyncTransport? _transport;
+  _RacedTransport? _transport;
+
+  /// Lets another device land a version between this device's pull and its
+  /// push, which is the one gap its own gate cannot see into.
+  set racesNextPush(Future<void> Function() race) =>
+      _transport!.racesNextPush = race;
 
   /// Creates a fresh account and enrols this device, returning its API key so
   /// a second device can join the same account.
@@ -159,12 +213,17 @@ class _Device {
       baseUrl: serverUrl,
       token: auth.token!,
     );
-    _transport = HttpSyncTransport(
-      apiClient: SyncApiClient(_apiClient!),
-      // The codec the app ships, so what crosses the wire here is real
-      // ciphertext and the server is being handed exactly what it will get in
-      // production.
-      codec: Aead1SyncCodec(suite: Aead1CryptoSuite(), keyring: auth.keyring!),
+    _transport = _RacedTransport(
+      HttpSyncTransport(
+        apiClient: SyncApiClient(_apiClient!),
+        // The codec the app ships, so what crosses the wire here is real
+        // ciphertext and the server is being handed exactly what it will get
+        // in production.
+        codec: Aead1SyncCodec(
+          suite: Aead1CryptoSuite(),
+          keyring: auth.keyring!,
+        ),
+      ),
     );
     _engine = SyncEngine(
       syncRepository: sync,
@@ -187,6 +246,60 @@ class _Device {
     _apiClient?.close();
     await database.close();
   }
+}
+
+/// Whether the backend at [serverUrl] enforces a push's `expected_seq`
+/// claim, asked by pushing a record twice and claiming the second time that
+/// the account has no version of it.
+///
+/// **Server-side only, on purpose.** It speaks raw HTTP rather than going
+/// through this device's transport, so a client that stopped sending the
+/// claim cannot make the check that tests it quietly stand down. What it is
+/// for is the other direction: this file runs in the default suite, and the
+/// stack a developer has up may well predate the branch under test.
+Future<bool> _backendEnforcesTheClaim(Uri serverUrl, String token) async {
+  final recordId = _uuid();
+  Future<http.Response> push(Object body) => http.post(
+    serverUrl.resolve('/sync/push'),
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+      apiVersionHeader: '$apiVersion',
+    },
+    body: jsonEncode(body),
+  );
+
+  await push({
+    'snapshots': [
+      {
+        'client_change_id': _uuid(),
+        'record_id': recordId,
+        'content_json': 'probe-one',
+      },
+    ],
+  });
+  final second = await push({
+    'snapshots': [
+      {
+        'client_change_id': _uuid(),
+        'record_id': recordId,
+        'content_json': 'probe-two',
+      },
+    ],
+    'expected_seq_by_record_id': {recordId: 0},
+  });
+  final rejected =
+      (jsonDecode(second.body) as Map<String, Object?>)['rejected'] as List?;
+  return rejected != null && rejected.isNotEmpty;
+}
+
+/// A v4 UUID, which is the only record id shape a push accepts.
+String _uuid() {
+  final random = Random();
+  String block(int length) =>
+      List.generate(length, (_) => random.nextInt(16).toRadixString(16)).join();
+  return '${block(8)}-${block(4)}-4${block(3)}-'
+      '${'89ab'[random.nextInt(4)]}${block(3)}-${block(12)}';
 }
 
 Future<bool> _backendIsUp(Uri serverUrl) async {
@@ -681,6 +794,73 @@ void main() {
         (i) => i.note.id,
       ),
     ).contains(restored.single.note.id);
+  });
+
+  test('a note raced between two devices keeps both sides', () async {
+    if (!await _backendIsUp(serverUrl)) {
+      markTestSkipped('no backend at $serverUrl');
+      return;
+    }
+
+    await _connectBoth(serverUrl, deviceA, deviceB);
+    if (!await _backendEnforcesTheClaim(serverUrl, deviceA.auth.token!)) {
+      // A reachable backend older than this branch. Every other case in this
+      // file runs against one, so it stays a skip with a reason rather than
+      // a red suite for whoever has a stack up from last week.
+      markTestSkipped('the backend at $serverUrl predates the push claim');
+      return;
+    }
+
+    final note = await deviceA.notes.createNote();
+    await deviceA.notes.updateTitle(note.id, 'Groceries');
+    await deviceA.snapshots.flush(note.id);
+    await deviceA.flush();
+    await deviceB.flush();
+    check(await deviceB.notes.getNote(note.id)).isNotNull();
+
+    // Everything A can check says its edit is linear: it has pulled, its
+    // parent is the head, and its gate releases the row. B writes in the gap
+    // between that read and A's request arriving.
+    await deviceA.notes.updateTitle(note.id, 'Groceries, from the phone');
+    await deviceA.snapshots.flush(note.id);
+    deviceA.racesNextPush = () async {
+      await deviceB.notes.updateTitle(note.id, 'Groceries, from the laptop');
+      await deviceB.snapshots.flush(note.id);
+      await deviceB.flush();
+    };
+
+    await deviceA.flush();
+
+    // The server refused the record, so A holds the change as a conflict
+    // rather than having overwritten a version it never saw.
+    final held = (await deviceA.sync.heldRowDetails()).where(
+      (detail) => detail.recordId == note.id,
+    );
+    check(held).length.equals(1);
+    check(held.single.hold).equals(OutboxHold.conflict);
+    check(held.single.errorType).equals(recordVersionMoved);
+
+    // The next pass pulls the version that won, finds the fork against it,
+    // and keeps both sides.
+    await deviceA.flush();
+    await deviceA.snapshots.flushAll();
+    await deviceA.flush();
+    await deviceB.flush();
+
+    check(await deviceA.notes.getNote(note.id))
+        .isNotNull()
+        .has((n) => n.title, 'title')
+        .equals('Groceries, from the laptop');
+    final copies = (await deviceA.notes.watchNotes(archived: false).first)
+        .where((i) => i.note.copyCause == NoteCopyCause.editedInTwoPlaces);
+    check(copies).length.equals(1);
+    check(copies.single.note.title).equals('Groceries, from the phone');
+    // ...and the copy reaches B, so neither side was lost anywhere.
+    check(
+      (await deviceB.notes.watchNotes(archived: false).first).map(
+        (item) => item.note.id,
+      ),
+    ).contains(copies.single.note.id);
   });
 
   test('a second push of the same queue is harmless', () async {

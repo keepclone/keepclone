@@ -61,6 +61,64 @@ order becomes `seq` order exactly, interleaved records included. The client
 deletes only the rows the ack named: on this contract "the push succeeded"
 is no longer a single fact.
 
+## A push names what it supersedes
+
+**A push claims, per record, the version it believes it is superseding, and
+the server refuses a record another writer has moved past it.** The claim is
+`expected_seq_by_record_id`, a map beside `snapshots`: one key per record in
+the batch, whose value is the `seq` that device thinks is the record's newest
+and `0` when it thinks the account has no version of it yet. Zero is the
+position before the first sequence — what `accounts.last_seq` starts at and
+what an unset pull cursor means — so a record's first version and its
+hundredth go through one comparison.
+
+A record is refused when the log holds a version of it above the named `seq`
+that this batch did not write, ignoring tombstones. The refusal comes back
+through the same per-record channel as any other, under
+`reason: "record_version_moved"` and no `field`, since nothing in the bytes
+is at fault; every other record in the batch is stored and the answer stays a
+200.
+
+**A record nobody claimed is checked against nothing.** A client that sends
+no map pushes exactly as it did before the field existed, which is why it is
+additive and why the API floor did not move
+([ADR-0029](../adr/0029-api-version-negotiation.md)).
+
+This closes the gap the client's own outbox gate cannot see into: the gate
+reads the record's head, and the push that follows is a second round trip, in
+which another device can land a version
+([ADR-0027](../adr/0027-fork-detection-and-resolution.md)). The claim is over
+`seq` and never over the parent inside the payload — `seq` is the server's
+own plaintext column, so checking it teaches a blind server nothing it did
+not already store ([ADR-0001](../adr/0001-server-never-reads-note-content.md)).
+
+**A coordination mechanism, not a security control**, the same shape the
+record id pattern already states about itself: a client may name any sequence
+it likes and a large one passes everything, exactly as it may write a payload
+claiming a parent it never read. What this closes is the race between honest
+devices (`doc/security.md`).
+
+## A stale expectation must not refuse the pusher's own replay
+
+```yaml
+trap:
+  binds:
+    - backend/src/main/kotlin/com/keepclone/backend/sync/**
+    - frontend/lib/sync/**
+```
+
+The obvious implementation compares the claimed `seq` against the record's
+newest one. That breaks idempotent retry the first time a client loses an
+ack: its rows are already stored, so the record's newest version is *above*
+the expectation the retry names — written by the retrying device itself — and
+the push is refused for racing nobody.
+
+The comparison must therefore exclude the batch's own `client_change_id`s for
+that record. By change id rather than by "is the newest one ours", so a batch
+that was only partly stored replays too. Without it, "a replayed push stores
+nothing new and consumes no sequence" is gone, and with it every client that
+ever loses a response is wedged.
+
 ## Attachments
 
 **Attachments** are encrypted blobs addressed by the hash of their

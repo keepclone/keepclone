@@ -21,6 +21,12 @@ enum OutboxHold {
   /// overwrite content this device has already seen
   /// (`doc/adr/0027-fork-detection-and-resolution.md`). Cleared by the
   /// domain resolving the fork, which takes the row's content elsewhere.
+  ///
+  /// **Two sources, one fact.** This device's own head comparison finds it
+  /// before a push, and the server finds it during one, when another writer
+  /// moved the record between this device's pull and its push
+  /// ([recordVersionMoved]). Both say the branch is based on a version the
+  /// account has left behind, so both land here.
   conflict,
 
   /// The server refused this row and will refuse it again: the content is
@@ -64,6 +70,18 @@ enum OutboxHold {
 /// provoked the refusal is what is held (`doc/adr/0028-outbox-gate.md`).
 const String refusedWholeRequest = 'refused-whole-request';
 
+/// The server's code for a record another writer moved on while this push
+/// was in flight (`doc/adr/0027-fork-detection-and-resolution.md`).
+///
+/// **The one server refusal that is not permanent.** Every other code the
+/// server sends names something about the bytes that will not change, so its
+/// row is held as [OutboxHold.rejectedPermanently]. This one names where the
+/// record now is, and the next flush pulls the winning version, finds the
+/// fork against it and resolves it — so the row is held as
+/// [OutboxHold.conflict] instead. Kept spelled as the server spells it: it
+/// is a wire constant, matched on rather than read.
+const String recordVersionMoved = 'record_version_moved';
+
 /// What a held row may be *said* about.
 ///
 /// A type of its own rather than the row itself, because the rule "a report
@@ -88,8 +106,10 @@ class OutboxHoldDetail {
   final RecordKind kind;
   final OutboxHold hold;
 
-  /// The server's code for a refusal, for [OutboxHold.rejectedPermanently].
-  /// Null for the holds this device decided on its own.
+  /// The server's code for a refusal, whichever hold it produced —
+  /// [OutboxHold.rejectedPermanently] for the refusals nothing can change,
+  /// and [OutboxHold.conflict] for [recordVersionMoved]. Null for the holds
+  /// this device decided on its own.
   final String? errorType;
 
   /// By value, because these ride on `SyncStatus` and every surface rebuilds

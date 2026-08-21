@@ -8,7 +8,8 @@ SyncEngine.flush()
   1. replay held        -> retry what earlier passes could not apply
   2. pull to drain      -> apply remote snapshots, or hold them, persist cursor
   3. gate the outbox    -> hold rows that must not push, with a reason
-  4. push queued        -> ack returns the seq range the push occupied
+  4. push queued        -> naming what each record supersedes; the ack
+                           returns the seq range the push occupied
   5. advance cursor     -> if firstSeq == cursor + 1
 ```
 
@@ -32,8 +33,9 @@ broken device.
 
 **The gate** ([ADR-0028](../adr/0028-outbox-gate.md)) releases a record's
 queued rows or holds them with a typed reason: `conflict` (its parent is no
-longer the record's head,
-[ADR-0027](../adr/0027-fork-detection-and-resolution.md)),
+longer the record's head — found by this device's own comparison, or
+reported by the server when another writer moved the record while the push
+was in flight, [ADR-0027](../adr/0027-fork-detection-and-resolution.md)),
 `rejected-permanently` (the server said never — one poison row must not
 wedge the rest), `frozen-by-quarantine` (the record has a version this
 device could not read,
@@ -92,10 +94,21 @@ the shared base and whose `copy_cause` says why it exists, with its pre-fork
 history referenced rather than duplicated. The title is the user's own, left
 as they wrote it. Merge-kinds re-assemble instead, and settings proceeds.
 
+**The account enforces the gate, it is not merely extended by the writer.**
+Reading the head and pushing are two round trips, and another device can
+land a version between them — so a push claims, per record, the `seq` it
+believes it is superseding, and the server refuses a record that has moved
+past it ([`wire-contract.md`](wire-contract.md)). A refusal is the same fact
+the local comparison finds, arriving from the other direction: the row is
+held as `conflict`, and the next pass pulls the version that won, recomputes
+the fork against it and keeps both.
+
 **Inbound, a version whose parent is not the head it supersedes is applied
-anyway** and the anomaly is reported: `seq` order is the wire contract, the
-pusher was a client without the gate, and the overwritten side is in
-retained history.
+anyway** and the anomaly is reported: `seq` order is the wire contract. With
+the claim enforced no compliant client produces one, so an occurrence means
+a client that pushed without it. It is **reported and never repaired** —
+whatever the overwritten side left is in retained history, and nothing goes
+looking for it.
 
 ## A live editor is a writer
 
@@ -134,8 +147,9 @@ rows in the same order, so replicas agree. Concurrent edits to one note
 fork, and the fork is caught at the outbox gate before the stale side can
 push — both sides are kept
 ([ADR-0027](../adr/0027-fork-detection-and-resolution.md)). The wire stays
-linear per record: a fork never reaches the server, which is what lets a
-blind server hand out "newest version" and stay right.
+linear per record because the account enforces it, not because writers
+cooperate: a push that raced is refused, so a fork never reaches the server,
+which is what lets a blind server hand out "newest version" and stay right.
 
 ## A device that rejoins starts the log over
 

@@ -42,6 +42,13 @@ class _FakeServer implements SyncTransport {
   final Set<String> locked = {};
   final Set<String> refuses = {};
 
+  /// What another device lands the instant this device pushes, by record id.
+  ///
+  /// The race the expectation exists to catch, and the only way to stage it:
+  /// the pusher pulled, its parent was the head, its gate released the row,
+  /// and the account moved between that read and the request arriving.
+  final Map<String, String> landsDuringNextPush = {};
+
   Object? refusesWholeRequest;
 
   int _nextSeq = 0;
@@ -73,7 +80,10 @@ class _FakeServer implements SyncTransport {
   }
 
   @override
-  Future<PushAck> push(List<QueuedSnapshot> snapshots) async {
+  Future<PushAck> push(
+    List<QueuedSnapshot> snapshots, {
+    required Map<String, int> expectedSeqByRecordId,
+  }) async {
     pushed.addAll(snapshots);
 
     final refusal = refusesWholeRequest;
@@ -82,6 +92,12 @@ class _FakeServer implements SyncTransport {
       throw refusal;
     }
 
+    for (final entry in landsDuringNextPush.entries) {
+      writeFromSibling(entry.key, entry.value);
+    }
+    landsDuringNextPush.clear();
+
+    final raced = _racedRecords(snapshots, expectedSeqByRecordId);
     final seqByClientChangeId = <String, int>{};
     final rejected = <RejectedSnapshot>[];
     int? firstSeq;
@@ -94,6 +110,15 @@ class _FakeServer implements SyncTransport {
             clientChangeId: snapshot.clientChangeId,
             reason: 'content_too_large',
             field: 'contentJson',
+          ),
+        );
+        continue;
+      }
+      if (raced.contains(snapshot.recordId)) {
+        rejected.add(
+          RejectedSnapshot(
+            clientChangeId: snapshot.clientChangeId,
+            reason: recordVersionMoved,
           ),
         );
         continue;
@@ -119,6 +144,35 @@ class _FakeServer implements SyncTransport {
       lastSeq: lastSeq,
       rejected: rejected,
     );
+  }
+
+  /// The records another writer moved past what this push named, decided the
+  /// way the backend decides it: over `seq`, tombstones ignored, and the
+  /// batch's own versions excluded so a replay still stores.
+  Set<String> _racedRecords(
+    List<QueuedSnapshot> snapshots,
+    Map<String, int> expectedSeqByRecordId,
+  ) {
+    final ownChangeIds = <String, Set<String>>{};
+    for (final snapshot in snapshots) {
+      ownChangeIds
+          .putIfAbsent(snapshot.recordId, () => {})
+          .add(snapshot.clientChangeId);
+    }
+    final raced = <String>{};
+    for (final entry in ownChangeIds.entries) {
+      final expected = expectedSeqByRecordId[entry.key];
+      if (expected == null) continue;
+      final moved = log.any(
+        (stored) =>
+            stored.recordId == entry.key &&
+            !stored.deleted &&
+            stored.seq > expected &&
+            !entry.value.contains(stored.clientChangeId),
+      );
+      if (moved) raced.add(entry.key);
+    }
+    return raced;
   }
 
   @override
@@ -403,6 +457,69 @@ void main() {
       check(detail.hold).equals(OutboxHold.rejectedPermanently);
       check(detail.errorType).equals('content_too_large');
       check(detail.toString()).not((it) => it.contains('diary'));
+    });
+  });
+
+  group('a push the account moved past', () {
+    /// A device that is up to date and edits: it pulled the record, its
+    /// edit names the version it saw, and the gate has nothing against it.
+    Future<void> anUpToDateEdit() async {
+      final base = server.writeFromSibling(noteRecord, notePayload('shared'));
+      await engine.flush();
+      await queueEdit(
+        noteRecord,
+        title: 'from the phone',
+        parentChangeId: 'sibling-change-$base',
+      );
+      server.landsDuringNextPush[noteRecord] = notePayload(
+        'from the laptop',
+        parentChangeId: 'sibling-change-$base',
+      );
+    }
+
+    test('is held as a conflict, not as a permanent refusal', () async {
+      // The server is reporting the fact this device's own gate detects, so
+      // the row waits for the next pass -- not for a new version of itself,
+      // which is what a permanent hold would make it wait for.
+      await anUpToDateEdit();
+
+      await engine.flush();
+
+      final held = (await rowsFor(noteRecord)).single;
+      check(held.hold).equals(OutboxHold.conflict);
+      check(held.errorType).equals(recordVersionMoved);
+    });
+
+    test('the next pass resolves it and the rows leave', () async {
+      // The pull moves the head, the gate recomputes the same conflict
+      // against it, and the domain takes the branch's content elsewhere.
+      await anUpToDateEdit();
+      await engine.flush();
+
+      await engine.flush();
+
+      check(await rowsFor(noteRecord)).isEmpty();
+    });
+
+    test('the branch is never stored under the record it forked', () async {
+      await anUpToDateEdit();
+
+      await engine.flush();
+
+      final stored = server.log.where((s) => s.recordId == noteRecord);
+      check(stored).length.equals(2);
+    });
+
+    test('every other record of the batch is delivered', () async {
+      await anUpToDateEdit();
+      await queueEdit(otherRecord);
+
+      await engine.flush();
+
+      check(await rowsFor(otherRecord)).isEmpty();
+      check(
+        server.log.map((snapshot) => snapshot.recordId),
+      ).contains(otherRecord);
     });
   });
 

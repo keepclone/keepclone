@@ -367,6 +367,21 @@ class SyncRepository {
     clientChangeId: row.clientChangeId,
   );
 
+  /// Where each of [recordIds] sits on the server, as far as this device
+  /// knows, with the records it has never seen a version of absent.
+  ///
+  /// What a push claims it is superseding. The caller reads the absence as
+  /// `0` -- "the account has no version of this record yet" -- which is the
+  /// same thing this device's own gate concludes from a missing head
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  Future<Map<String, int>> headSeqsOf(Iterable<String> recordIds) async {
+    if (recordIds.isEmpty) return const {};
+    final rows = await (_db.select(
+      _db.recordHeads,
+    )..where((t) => t.recordId.isIn(recordIds))).get();
+    return {for (final row in rows) row.recordId: row.seq};
+  }
+
   /// Remembers what the version just applied to [recordId] declared about
   /// its format, and what of it this build could not represent.
   ///

@@ -8,7 +8,8 @@ SyncEngine.flush()
   -> replay quarantined_records    retry what earlier passes could not apply
   -> SyncTransport.pull(cursor)    drain first, then
   -> gate the outbox               release a record's rows, or hold them
-  -> SyncTransport.push(snapshots) ack names what it stored and what it refused
+  -> SyncTransport.push(snapshots, naming what each record supersedes)
+                                   the ack says what it stored and refused
   -> advance and persist the cursor
 ```
 
