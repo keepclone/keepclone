@@ -101,6 +101,13 @@ change. The analyzer errors that follow such an edit are usually codegen
 that has not run yet rather than code that is wrong, so this is the first
 thing to try when a freshly edited model does not compile.
 
+It is also the first thing to run in a worktree that has just been
+switched. `lib/_gen/` is gitignored and therefore per-worktree: a
+long-lived worktree carries whatever the last session there generated,
+so a branch cut from a newer `main` opens with analyzer errors about
+columns nothing in it touched. Regenerating is not a change — the output
+is ignored, so it crosses no boundary and enters no diff.
+
 ```sh
 cd frontend && fvm dart run build_runner build
 ```
