@@ -60,6 +60,15 @@ class _FakeServer implements SyncTransport {
   /// heard so.
   bool failNextPush = false;
 
+  /// Makes the next push fail *before* storing, which is the other half of a
+  /// failed push: the request never arrived, so the row it carried is still
+  /// the only copy of the change there is.
+  bool loseNextRequest = false;
+
+  /// Makes the next pull fail, so what a flush did before reaching it can be
+  /// asserted on its own.
+  bool failNextPull = false;
+
   /// Records whose envelopes this device cannot open — a keyring that has
   /// not arrived, a scheme this build does not implement. Nothing here
   /// encrypts, so being locked is simply declared, and removing an id from
@@ -78,17 +87,8 @@ class _FakeServer implements SyncTransport {
     String? parentChangeId,
   }) => writeRecordFromSibling(
     noteId,
-    siblingPayload(snapshot, parentChangeId: parentChangeId),
+    payloadOf(snapshot, parentChangeId: parentChangeId),
   );
-
-  /// The payload a sibling's edit carries, naming what it followed.
-  String siblingPayload(NoteSnapshot snapshot, {String? parentChangeId}) {
-    final json = Map<String, Object?>.from(
-      jsonDecode(snapshot.encode()) as Map<String, Object?>,
-    );
-    if (parentChangeId != null) json[parentChangeIdKey] = parentChangeId;
-    return jsonEncode(json);
-  }
 
   /// Simulates a record of any kind already being on the server.
   String writeRecordFromSibling(String recordId, String contentJson) {
@@ -124,6 +124,11 @@ class _FakeServer implements SyncTransport {
     calls.add('push');
     pushed.addAll(snapshots);
     pushedExpectations.add(expectedSeqByRecordId);
+
+    if (loseNextRequest) {
+      loseNextRequest = false;
+      throw StateError('the push never reached the server');
+    }
 
     for (final entry in landsDuringNextPush.entries) {
       writeRecordFromSibling(entry.key, entry.value);
@@ -214,6 +219,10 @@ class _FakeServer implements SyncTransport {
   @override
   Future<PullResult> pull(SyncCursor cursor) async {
     calls.add('pull');
+    if (failNextPull) {
+      failNextPull = false;
+      throw StateError('the pull never made it out');
+    }
     final after = cursor.position;
     final due = log.where((s) => s.seq > after);
     return PullResult(
@@ -290,6 +299,16 @@ class _FakeServer implements SyncTransport {
   }
 }
 
+/// A note's payload as it travels, naming the version it was written on
+/// top of.
+String payloadOf(NoteSnapshot snapshot, {String? parentChangeId}) {
+  final json = Map<String, Object?>.from(
+    jsonDecode(snapshot.encode()) as Map<String, Object?>,
+  );
+  if (parentChangeId != null) json[parentChangeIdKey] = parentChangeId;
+  return jsonEncode(json);
+}
+
 NoteSnapshot snapshotOf(String title, {DateTime? trashedAt}) {
   final now = DateTime.now();
   return NoteSnapshot(
@@ -359,18 +378,33 @@ void main() {
 
   var changeCounter = 0;
 
-  Future<void> queueLocalSnapshot(String noteId, String title) async {
+  /// Queues an edit and says what the server will know it by.
+  ///
+  /// [parentChangeId] is what makes a row an *edit* rather than a root: a
+  /// note that already has a version on the server names the one it was
+  /// typed on top of, and only such a row can fork.
+  Future<String> queueLocalSnapshot(
+    String noteId,
+    String title, {
+    String? parentChangeId,
+  }) async {
+    final clientChangeId = 'change-$noteId-${changeCounter++}';
     await database
         .into(database.recordSnapshots)
         .insert(
           RecordSnapshotsCompanion.insert(
-            clientChangeId: 'change-$noteId-${changeCounter++}',
+            clientChangeId: clientChangeId,
             recordId: noteId,
             kind: RecordKind.note,
-            contentJson: snapshotOf(title).encode(),
+            contentJson: payloadOf(
+              snapshotOf(title),
+              parentChangeId: parentChangeId,
+            ),
             createdAt: DateTime.now(),
+            parentChangeId: Value(parentChangeId),
           ),
         );
+    return clientChangeId;
   }
 
   Future<NoteRow?> localNote(String noteId) => (database.select(
@@ -424,9 +458,11 @@ void main() {
     ).deepEquals({'note-1': 1, 'note-2': 0});
   });
 
-  test('a push whose ack was lost is replayed, not duplicated', () async {
-    // Deleting the row before the ack would lose the change outright; this is
-    // why the outbox deletes after it and leans on server-side idempotency.
+  test('a push whose ack was lost is settled by its own version', () async {
+    // Deleting the row before the ack would lose the change outright, so it
+    // waits for proof the account has it. The version coming back under this
+    // device's own change id is that proof, and it arrives before the next
+    // push -- so the row is retired rather than sent a second time.
     await queueLocalSnapshot('note-1', 'local');
     server.failNextPush = true;
 
@@ -436,10 +472,106 @@ void main() {
 
     await syncEngine.flush();
 
-    check(server.pushed).length.equals(2);
+    check(server.pushed).length.equals(1);
     check(server.log.where((s) => s.recordId == 'note-1')).length.equals(1);
     check(await syncRepository.queuedSnapshots()).isEmpty();
   });
+
+  test('a push that never arrived leaves its row queued', () async {
+    // The half this must not trade away: nothing is dropped until the
+    // account has named it back, so a push that stored nothing costs the
+    // change nothing either.
+    await queueLocalSnapshot('note-1', 'local');
+    server.loseNextRequest = true;
+
+    await check(syncEngine.flush()).throws<StateError>();
+
+    check(await syncRepository.queuedSnapshots()).length.equals(1);
+    check(server.log).isEmpty();
+  });
+
+  test('a version this device did not push retires nothing', () async {
+    // The proof is the change id, and it is minted here: another writer's
+    // version of the same record settles nothing this device still owes.
+    await queueLocalSnapshot('note-1', 'local');
+    server.writeFromSibling('note-1', snapshotOf('from the laptop'));
+    server.loseNextRequest = true;
+
+    await check(syncEngine.flush()).throws<StateError>();
+
+    check(await syncRepository.queuedSnapshots()).length.equals(1);
+  });
+
+  test(
+    'a lost ack does not fork a linear edit against its own write',
+    () async {
+      // The version that comes back is this device's own, and it arrives by
+      // the pull because there was no ack to skip it. Reading it as a second
+      // device's edit would mint a conflict copy of the user's own text.
+      final base = server.writeFromSibling('note-1', snapshotOf('shared'));
+      await syncEngine.flush();
+      await queueLocalSnapshot('note-1', 'typed here', parentChangeId: base);
+      server.failNextPush = true;
+      await check(syncEngine.flush()).throws<StateError>();
+
+      await syncEngine.flush();
+
+      check(await database.select(database.notes).get()).length.equals(1);
+      check(await syncRepository.outboxRows()).isEmpty();
+    },
+  );
+
+  test('a chain of edits whose ack was lost retires whole', () async {
+    // Written on the change id rather than on the record's head, so both
+    // rows go: only the newer of the two is the head, and the older would
+    // still name a version this device had itself superseded.
+    final base = server.writeFromSibling('note-1', snapshotOf('shared'));
+    await syncEngine.flush();
+    final first = await queueLocalSnapshot(
+      'note-1',
+      'typed here',
+      parentChangeId: base,
+    );
+    await queueLocalSnapshot('note-1', 'and again', parentChangeId: first);
+    server.failNextPush = true;
+    await check(syncEngine.flush()).throws<StateError>();
+
+    await syncEngine.flush();
+
+    check(await database.select(database.notes).get()).length.equals(1);
+    check(await syncRepository.outboxRows()).isEmpty();
+  });
+
+  test(
+    'a delivered row is retired when its version arrives by a fetch',
+    () async {
+      // A device that pushed and then restarted meets its own write in the
+      // prioritised fetch, before any cursor scan. The pull is cut off here so
+      // that nothing but the fetch can be what retired the row.
+      final base = server.writeFromSibling('note-1', snapshotOf('shared'));
+      await syncEngine.flush();
+      await queueLocalSnapshot('note-1', 'typed here', parentChangeId: base);
+      server.failNextPush = true;
+      await check(syncEngine.flush()).throws<StateError>();
+
+      final restarted = SyncEngine(
+        syncRepository: syncRepository,
+        quarantine: quarantine,
+        recordGateway: gateway,
+        beforeFirstPull: const _Fetches(['note-1']),
+        transport: server,
+        transactor: transactor,
+        appVersion: appVersion,
+      );
+      server.failNextPull = true;
+      await check(restarted.flush()).throws<StateError>();
+
+      check(await syncRepository.outboxRows()).isEmpty();
+      check(
+        await syncRepository.headOf('note-1'),
+      ).isNotNull().has((head) => head.seq, 'seq').equals(2);
+    },
+  );
 
   test('flush is a no-op when there is nothing to sync', () async {
     await syncEngine.flush();
@@ -846,7 +978,7 @@ void main() {
       final base = await aSharedNote('shared');
       await noteService.updateTitle(sharedNoteId, 'typed here');
       await pumpEventQueue();
-      server.landsDuringNextPush[sharedNoteId] = server.siblingPayload(
+      server.landsDuringNextPush[sharedNoteId] = payloadOf(
         snapshotOf('typed there'),
         parentChangeId: base,
       );
@@ -1078,6 +1210,21 @@ void main() {
       check(reported).deepEquals([SyncActivity.idle]);
     });
 
+    test('a lost ack coming back is not a download either', () async {
+      final base = server.writeFromSibling('note-1', snapshotOf('shared'));
+      await syncEngine.flush();
+      await queueLocalSnapshot('note-1', 'typed here', parentChangeId: base);
+      server.failNextPush = true;
+      await check(syncEngine.flush()).throws<StateError>();
+      reported.clear();
+
+      // The row is retired before the page is weighed, so a pull carrying
+      // nothing but this device's own write still says nothing.
+      await syncEngine.flush();
+
+      check(reported).deepEquals([SyncActivity.idle]);
+    });
+
     test('a flush that throws still settles', () async {
       await queueLocalSnapshot('note-1', 'one');
       server.failNextPush = true;
@@ -1087,6 +1234,20 @@ void main() {
       check(reported.last).equals(SyncActivity.idle);
     });
   });
+}
+
+/// A bootstrap that fetches exactly what it was built with.
+///
+/// `AccountBootstrap` reaches the settings record and the labels record it
+/// names; this reaches whatever a test needs to arrive by `records:fetch`
+/// rather than by the cursor scan.
+class _Fetches implements BeforeFirstPull {
+  const _Fetches(this.recordIds);
+
+  final List<String> recordIds;
+
+  @override
+  Future<void> run(FetchRecords fetch) => fetch(recordIds);
 }
 
 /// A label set as a sibling would have published it.

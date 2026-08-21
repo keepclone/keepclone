@@ -60,10 +60,17 @@ The history that matters lives on the server
 mirror that matters locally is the domain tables.
 
 Deleting *after* the ack rather than before is what makes that safe: a lost
-ack leaves the row queued, and the resend is deduplicated server-side on
-`client_change_id`. Only the rows the ack **named** are deleted: a push is
+ack leaves the row queued, and the change is not dropped until the account
+has named it back. Only the rows the ack **named** are deleted: a push is
 atomic per record, so part of one can come back refused
 ([ADR-0028](../../../doc/adr/0028-outbox-gate.md)).
+
+The ack is the ordinary proof and not the only one. A row's
+`client_change_id` is minted here and unique to the account, so that id
+arriving **from** the server is the same proof by another route: the device
+retires the row on the version's arrival, exactly as the ack would have.
+Both read paths do it — the cursor scan, and the fetch-by-id a restarted
+device reaches first.
 
 The table carries the row's status as `hold_reason`, null while the row may
 go out. It is one nullable column rather than a status beside a reason
@@ -81,6 +88,33 @@ Coalescing is simply "keep the newest snapshot", since that's what gets
 queued. The close-triggered flush is what makes a retained version
 meaningful rather than arbitrary
 ([ADR-0016](../../../doc/adr/0016-snapshot-cadence-and-retention.md)).
+
+### An ack you never heard still has to retire the row
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/sync/**
+```
+
+"The outbox deletes on ack" reads as though a lost one costs a single extra
+push, and it did until a gate was put in front of the resend. Two things
+have to stay true together, and the second is the one that gets forgotten:
+
+- **A row survives until the account is known to hold it.** A push that
+  stored nothing leaves its change nowhere else, so nothing may drop it on
+  a guess.
+- **A row must not survive its own delivery.** The device that never heard
+  the ack does not know which sequence its write took, so its own version
+  comes back on the next pull like anybody else's — and the queued row that
+  produced it still names the version *before* it as its parent. The gate
+  compares the two, finds them different, and mints a conflict copy of the
+  user's own text, on behalf of a second device that does not exist
+  ([ADR-0027](../../../doc/adr/0027-fork-detection-and-resolution.md)).
+
+Retiring on the change id rather than on the record's head is what makes it
+hold for a chain: a batch of two whose ack was lost has both versions on the
+server, and only the newer of them is the head.
 
 ## Leaving the foreground
 

@@ -49,6 +49,27 @@ class SyncRepository {
     return rows.map(_toQueuedSnapshot).toList(growable: false);
   }
 
+  /// The outbox rows the account has just named back, held or not.
+  ///
+  /// A `client_change_id` is minted on this device and is unique per
+  /// account, so one arriving from the server is proof this device pushed
+  /// that row and the server stored it — the same proof an ack carries,
+  /// reaching the device by another route.
+  ///
+  /// Held rows are included: why a row was set aside says nothing about
+  /// whether it was delivered.
+  Future<List<QueuedSnapshot>> outboxRowsWithChangeIds(
+    Iterable<String> clientChangeIds,
+  ) async {
+    if (clientChangeIds.isEmpty) return const [];
+    final rows =
+        await (_db.select(_db.recordSnapshots)
+              ..where((t) => t.clientChangeId.isIn(clientChangeIds))
+              ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+            .get();
+    return rows.map(_toQueuedSnapshot).toList(growable: false);
+  }
+
   /// Sets [localIds] aside under [hold], with the server's [errorType] when
   /// it named one.
   ///
@@ -172,11 +193,13 @@ class SyncRepository {
     errorType: row.errorType,
   );
 
-  /// Drops rows the server has acked.
+  /// Drops rows the server is known to hold.
   ///
-  /// Called only after the ack, never before: a push whose response was lost
-  /// leaves its row queued, and the resend is deduplicated server-side on
-  /// `client_change_id`. Losing the row first would lose the change.
+  /// Called only once that is known, never before: losing the row first
+  /// would lose the change. The ack is the ordinary proof; a version
+  /// arriving under one of this device's own change ids is the same proof
+  /// for the push whose ack never came back
+  /// ([outboxRowsWithChangeIds]).
   Future<void> forgetDelivered(Iterable<int> localIds) async {
     if (localIds.isEmpty) return;
     await (_db.delete(

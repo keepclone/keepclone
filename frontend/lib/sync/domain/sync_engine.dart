@@ -177,7 +177,11 @@ class SyncEngine {
   /// the first pull is allowed to do and all it is allowed to do.
   Future<void> _fetchAndApply(List<String> recordIds) async {
     if (recordIds.isEmpty) return;
-    final records = await _transport.fetchRecords(recordIds);
+    // A device that pushed and then restarted meets its own write here
+    // before the pull ever runs, so the retirement belongs on both paths.
+    final records = await _retireDelivered(
+      await _transport.fetchRecords(recordIds),
+    );
     // After the answer, not before the question: the step runs on every
     // first flush and a fresh account has none of these records, so asking
     // for them is not news arriving.
@@ -208,9 +212,11 @@ class SyncEngine {
     while (true) {
       final result = await _transport.pull(cursor);
 
-      final incoming = result.snapshots
-          .where((snapshot) => !_ownSequences.remove(snapshot.seq))
-          .toList(growable: false);
+      final incoming = await _retireDelivered(
+        result.snapshots
+            .where((snapshot) => !_ownSequences.remove(snapshot.seq))
+            .toList(growable: false),
+      );
       // This device's own writes coming back are not news arriving, so an
       // echo alone leaves the icon settled.
       if (incoming.isNotEmpty) _onActivity(SyncActivity.downloading);
@@ -255,6 +261,60 @@ class SyncEngine {
       if (snapshot.deleted) continue;
       delivered.add(snapshot.recordId);
     }
+  }
+
+  /// Retires the outbox rows the account has just named back, and takes
+  /// their versions out of what is about to be applied.
+  ///
+  /// **The ack's job, done late.** A `client_change_id` arriving from the
+  /// server is proof this device pushed that row and the server stored it,
+  /// so the row is delivered however the news reached the device. Without
+  /// this, a push whose ack was lost leaves a queued row naming a version
+  /// its own echo has just superseded, and the gate reads that as a fork
+  /// against a second device that does not exist
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// It is written on the change id rather than on the record's head so a
+  /// chain retires whole: a batch of two whose ack was lost has both change
+  /// ids in the log, and only the newer of them is the head.
+  ///
+  /// **The echo itself is not applied.** It is what the domain tables
+  /// already hold, and applying it would clobber whatever was typed since
+  /// the push -- the same reason [_ownSequences] drops rather than applies.
+  Future<List<RemoteSnapshot>> _retireDelivered(
+    List<RemoteSnapshot> arriving,
+  ) async {
+    final rows = await _syncRepository.outboxRowsWithChangeIds(
+      arriving.map((snapshot) => snapshot.clientChangeId),
+    );
+    if (rows.isEmpty) return arriving;
+
+    final delivered = {for (final row in rows) row.clientChangeId: row};
+    for (final snapshot in arriving) {
+      final row = delivered[snapshot.clientChangeId];
+      if (row == null) continue;
+      await _retire(row, seq: snapshot.seq);
+    }
+    _logger.info(
+      '${rows.length} outbox row(s) retired on their own version arriving; '
+      'the ack for them never came back',
+    );
+    return arriving
+        .where((snapshot) => !delivered.containsKey(snapshot.clientChangeId))
+        .toList(growable: false);
+  }
+
+  /// One delivered row, and the bookkeeping its delivery owes -- in the
+  /// order [_pushQueued] does it, because it is the same event.
+  Future<void> _retire(QueuedSnapshot row, {required int seq}) async {
+    await _syncRepository.forgetDelivered([row.localId]);
+    await _rememberVersion(
+      recordId: row.recordId,
+      kind: row.kind,
+      seq: seq,
+      clientChangeId: row.clientChangeId,
+    );
+    await _syncRepository.discardSuperseded(row.recordId, upTo: row.localId);
   }
 
   /// Applies records, holding any this build cannot apply.

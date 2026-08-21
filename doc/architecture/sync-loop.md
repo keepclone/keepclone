@@ -142,6 +142,18 @@ client falls back to pulling normally and drops the sequences the ack told
 it were its own. Contiguous allocation is what makes that test exact rather
 than merely probable.
 
+**And a second way, for the ack that never arrived.** Both branches above
+start from an ack, so a push that stored and then lost its response leaves
+the client with no sequence to skip and no sequence to drop: its own version
+comes back on the next read looking like anybody else's. What it does have
+is the name — a `client_change_id` is minted by the writer and unique to the
+account, so one arriving from the server proves that writer pushed it and
+the server stored it. The client retires the queued row on that, exactly as
+the ack would have, and does not apply the version. Without it the row
+survives its own delivery and still names the version before it as its
+parent, which the outbox gate reads as a fork against a device that does not
+exist.
+
 **Convergence** needs no server-side merge: every device applies the same
 rows in the same order, so replicas agree. Concurrent edits to one note
 fork, and the fork is caught at the outbox gate before the stale side can
