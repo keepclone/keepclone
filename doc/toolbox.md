@@ -102,7 +102,7 @@ that has not run yet rather than code that is wrong, so this is the first
 thing to try when a freshly edited model does not compile.
 
 ```sh
-cd frontend && fvm dart run build_runner build --delete-conflicting-outputs
+cd frontend && fvm dart run build_runner build
 ```
 
 ### `cd backend && ./gradlew test`

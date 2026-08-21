@@ -25,7 +25,7 @@ depends on it.
 ## What a change here obliges
 
 **Run the generator.** A table edit that is not followed by
-`fvm dart run build_runner build --delete-conflicting-outputs` produces
+`fvm dart run build_runner build` produces
 analyzer errors that look like broken code and are stale codegen.
 
 **A schema change is a migration**, with a bump to `schemaVersion` and a

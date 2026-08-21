@@ -27,7 +27,7 @@ cd frontend                          # only the frontend uses fvm!
 fvm flutter pub get
 fvm flutter analyze                  # static analysis; keep it at zero issues
 fvm flutter test                     # unit + widget + integration tests
-fvm dart run build_runner build --delete-conflicting-outputs
+fvm dart run build_runner build
 fvm dart format .
 ```
 

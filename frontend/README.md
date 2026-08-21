@@ -21,7 +21,7 @@ This project pins its Flutter version with [fvm](https://fvm.app/).
 ```bash
 fvm install                # installs Flutter 3.32.0 if you don't have it
 fvm flutter pub get
-fvm dart run build_runner build --delete-conflicting-outputs
+fvm dart run build_runner build
 ```
 
 Run it:
@@ -89,7 +89,7 @@ Anything using `@freezed` or Drift's `@DriftDatabase` needs codegen after
 you change it:
 
 ```bash
-fvm dart run build_runner build --delete-conflicting-outputs
+fvm dart run build_runner build
 ```
 
 Generated files live under `lib/_gen/`, mirroring the source tree (see

@@ -67,7 +67,7 @@ rest. From the repo root:
 ```bash
 cd backend  && ./gradlew test        # unit + integration; needs a Docker daemon
 cd frontend && fvm dart format .
-cd frontend && fvm dart run build_runner build --delete-conflicting-outputs
+cd frontend && fvm dart run build_runner build
 cd frontend && fvm flutter analyze   # must be clean before a change is done
 cd frontend && fvm flutter test      # unit + widget + integration tests
 ```
