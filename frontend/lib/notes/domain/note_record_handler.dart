@@ -39,6 +39,7 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
     'rank',
     'trashed_at',
     'forked_from',
+    'copy_cause',
     'document',
   };
 

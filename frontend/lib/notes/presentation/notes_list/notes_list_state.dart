@@ -1,6 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../domain/label_index.dart';
+import '../../domain/note_copy_mark.dart';
 import '../../domain/note_list_item.dart';
 import '../../domain/note_sort_direction.dart';
 import '../../domain/note_sort_order.dart';
@@ -49,6 +50,15 @@ abstract class NotesListState with _$NotesListState {
     /// `freezed` compares collections deeply, so a set here is a value like
     /// every other field.
     required Set<String> selectedNoteIds,
+
+    /// Every unreviewed copy in the account, keyed by each note it marks —
+    /// the copy and the note it forked off both.
+    ///
+    /// Over the account rather than over [notes], because the two sides of a
+    /// conflict need not be in the same view: a copy is minted at the top of
+    /// the main list while the note it forked off may be archived or carry a
+    /// label the list is filtered to.
+    required Map<String, NoteCopyMark> copyMarks,
   }) = _NotesListState;
 
   const NotesListState._();

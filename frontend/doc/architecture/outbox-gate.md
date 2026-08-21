@@ -21,18 +21,26 @@ one before it, so only the chain's first row is a fork by the rule above —
 and pushing the rest would put the local branch on the account's note
 regardless. The gate therefore holds the whole branch together and hands the
 domain its newest payload. For notes that payload becomes a conflict copy: a
-new record, a root, carrying `forkedFrom` and a `Conflicted copy:` title,
-queued in the branch's place. The merged kinds re-assemble instead — their
-apply already merged the account's entries in, so a fresh payload *is* the
-resolution — and settings pushes as it stands.
+new record, a root, carrying `forkedFrom` and a `copy_cause` of
+`edited_in_two_places`, queued in the branch's place. The merged kinds
+re-assemble instead — their apply already merged the account's entries in, so
+a fresh payload *is* the resolution — and settings pushes as it stands.
+
+**The copy keeps the title the user wrote.** It used to be rewritten to
+`Conflicted copy: …`, which was the only marking there was; the marking is a
+field on the record now, so the app never edits words the user typed and the
+rejoin case can say what it actually is — `deleted_elsewhere`, where the
+record the edit came from is purged and nothing conflicts with the copy at
+all. What the two notes look like from there, and the three ways out, are
+[`conflict-review.md`](conflict-review.md).
 
 **One notice covers every copy this device makes without asking.**
 `NoteService.copyNotices` carries a `NoteCopyNotice`: which cause — a note
 edited in two places, or notes restored after the account deleted them while
 this device was signed out — and the copies it produced. The notes list shows
-it as a `SnackBar`, offering "Open copy" only when there is a single one to
-open, and it counts rather than repeating itself, because a rejoining device
-settles every note it owes in one pass.
+it as a `SnackBar`, offering "Review" only when there is a single copy to
+review, and it counts rather than repeating itself, because a rejoining
+device settles every note it owes in one pass.
 
 **Every one of those checks is the same seam now**: `SyncEngine._gate`, run
 between the pull and the push, which reads the whole outbox and answers per

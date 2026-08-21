@@ -19,6 +19,7 @@ covers only what is local to the client.
 | [The editor's two domains, and one session](architecture/editor.md) | Note versus document, why AppFlowy, what `EditorSession` owns, what closing one settles, and why a live session makes sync wait |
 | [The note editor screen](architecture/editor-screen.md) | One scrolling column from header to footer, the `#` label picker, the bottom bar and the markup row |
 | [The trash](architecture/trash.md) | Why it is a screen rather than a fourth view, what its cards render, the window banner, delete forever, and the read-only editor behind a trashed note |
+| [Reviewing a copy nobody asked for](architecture/conflict-review.md) | What says a note is a copy, why the marking is derived from two notes rather than stored, the three outcomes, and the case with nothing to compare |
 
 ## Storage
 

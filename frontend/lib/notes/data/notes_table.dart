@@ -73,6 +73,20 @@ class Notes extends Table {
   TextColumn get forkedFromRecordId => text().nullable()();
   TextColumn get forkedFromChangeId => text().nullable()();
 
+  /// Why this note is a copy nobody asked for, as the payload spells it, and
+  /// null for every note that is not one
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// Separate from the two columns above because the two facts have
+  /// different lifetimes: the origin is where the copy came from and is
+  /// permanent, while this says the copy is still waiting to be reviewed and
+  /// is cleared by "keep both". Nothing derives one from the other.
+  ///
+  /// The wire's own spelling rather than a Dart index, so that renaming a
+  /// value in `NoteCopyCause` cannot silently re-read every stored row as a
+  /// different cause.
+  TextColumn get copyCause => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {id};
 }

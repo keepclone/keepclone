@@ -68,6 +68,9 @@ binds:
   - frontend/lib/sync/domain/fork_outcome.dart
   - frontend/lib/sync/data/record_heads_table.dart
   - frontend/lib/notes/domain/fork_origin.dart
+  - frontend/lib/notes/domain/note_copy_cause.dart
+  - frontend/lib/notes/domain/note_copy_mark.dart
+  - frontend/lib/notes/presentation/conflict_review/**
   - doc/architecture/sync-loop.md
 detail:
   - doc/architecture.md
@@ -334,3 +337,49 @@ trash as the undo that makes cleanup reversible, and on
   if settings ever grows a field whose loss costs something the user cannot
   simply re-enter — content, a key, or anything another record's meaning
   depends on.
+
+- **2026-08-21** — §5's cleanup is built, and building it settled two things
+  §4 and §5 had left to whoever built it (task `F013`).
+
+  **A copy says what it is on the record, not in its title.** The copy path
+  rewrote the title to `Conflicted copy: …`, which was the only marking there
+  was and which edited words the user wrote and never asked to have edited.
+  It is retired. A nullable `copy_cause` travels in the payload beside
+  `forked_from` — `edited_in_two_places` or `deleted_elsewhere` — so the two
+  kinds of copy can be named truthfully: the second is the rejoin case from
+  the 2026-08-12 revision, where the record the edit came from is purged and
+  **nothing conflicts with the copy at all**. Calling that one a conflict was
+  wrong, and it was wrong on every device.
+
+  Two fields rather than one, because their lifetimes differ. `forked_from`
+  is provenance and is permanent; the cause says the copy is still waiting to
+  be looked at, and resolving clears it. Collapsing them would have made
+  settling a conflict destroy the lineage §4 keeps.
+
+  **Everything else about the marking is derived**, from those two notes and
+  nothing else: a copy is marked while its cause is set, and the note it
+  forked off is marked while that copy is live and out of the trash. So
+  keep-one clears both marks by trashing the copy, and the trash's undo
+  brings the marking back with the note — the undo undoes the *decision*,
+  which a stored flag would have needed a second write to achieve. Only
+  keep-both needs a write, because under it nothing else about the two notes
+  changes.
+
+  **Keep-one resolves onto the original record.** "Keep theirs" trashes the
+  copy; "keep mine" writes the chosen text as a new version of the original
+  and then trashes the copy. Both land on the record that owns the shared
+  past, so the survivor keeps its whole history, the copy is always the thing
+  that goes, and no `forked_from` is left dangling by a user's choice. The
+  new version is an ordinary edit and is honest: the user has just made it.
+
+  What the review does *not* do is merge. No diff, no three-way merge, no
+  apply-this-change — a diff would have to run over the editor's document
+  structure, and a merge nobody can use confidently is worse than three clear
+  buttons. And a dangling `forked_from` is no longer only a history view's
+  problem: the review meets it too, and shows the copy alone with an
+  explanation rather than a comparison against a note that is not there.
+
+  The reasoning is in
+  `doc/design-notes/2026-08-20-one-conflict-algorithm.md`, which also retires
+  §2's promise that this task recovers the overwritten side of an inbound
+  fork — that is `B022`'s to close rather than this one's to build.

@@ -6,6 +6,7 @@ import 'package:keepclone/core/app_version.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/labels_snapshot.dart';
+import 'package:keepclone/notes/domain/note_copy_cause.dart';
 import 'package:keepclone/notes/domain/note_copy_notice.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
@@ -97,9 +98,17 @@ void main() {
     if (forAccount != accountId) await localAccount.bindTo(forAccount);
   }
 
-  Future<List<NoteRow>> notesTitled(String title) => (database.select(
-    database.notes,
-  )..where((t) => t.title.equals(title))).get();
+  /// The copies this device kept without asking, by the title they carry.
+  ///
+  /// The cause on the record is the handle, not the title: a copy's title is
+  /// the user's own text, unchanged, so it no longer tells a copy from the
+  /// note it forked off
+  /// (`doc/design-notes/2026-08-20-one-conflict-algorithm.md`).
+  Future<List<NoteRow>> copiesTitled(String title) =>
+      (database.select(database.notes)
+            ..where((t) => t.title.equals(title))
+            ..where((t) => t.copyCause.isNotNull()))
+          .get();
 
   Future<NoteRow?> localNote(String recordId) => (database.select(
     database.notes,
@@ -124,9 +133,7 @@ void main() {
       await engine.flush();
 
       // The text survives...
-      check(
-        await notesTitled('Conflicted copy: shopping, edited offline'),
-      ).length.equals(1);
+      check(await copiesTitled('shopping, edited offline')).length.equals(1);
       // ...under a new id, with nothing left of the one the account deleted.
       check(await localNote(noteId)).isNull();
       check(
@@ -158,15 +165,17 @@ void main() {
       await rejoined();
       await engine.flush();
 
-      final copyId = (await notesTitled(
-        'Conflicted copy: shopping, edited offline',
-      )).single.id;
+      final copyId = (await copiesTitled('shopping, edited offline')).single.id;
       await queue.flush(copyId);
       await engine.flush();
 
       final payload = newestPayloadFor(copyId);
       // A root: it forked off a record, not off a version of itself.
       check(payload[parentChangeIdKey]).isNull();
+      // And it says what kind of copy it is, so every device can tell this
+      // apart from a note edited in two places -- nothing conflicts with
+      // this one, because the record it came from is purged.
+      check(payload['copy_cause']).equals('deleted_elsewhere');
       // The pointer dangles by construction — the record it names has been
       // purged — and ADR-0027 accepts that rather than dropping it.
       check(payload['forked_from']).isA<Map<String, Object?>>().deepEquals({
@@ -247,9 +256,7 @@ void main() {
 
       await engine.flush();
 
-      check(
-        await notesTitled('Conflicted copy: typed and not yet queued'),
-      ).length.equals(1);
+      check(await copiesTitled('typed and not yet queued')).length.equals(1);
     });
   });
 
@@ -262,9 +269,7 @@ void main() {
 
       await engine.flush();
 
-      check(
-        await notesTitled('Conflicted copy: shopping, edited offline'),
-      ).isEmpty();
+      check(await copiesTitled('shopping, edited offline')).isEmpty();
       check(
         newestPayloadFor(noteId)['title'],
       ).equals('shopping, edited offline');
@@ -284,9 +289,7 @@ void main() {
         newestPayloadFor(note.id)['title'],
       ).equals('written while signed out');
       check(await localNote(note.id)).isNotNull();
-      check(
-        await notesTitled('Conflicted copy: written while signed out'),
-      ).isEmpty();
+      check(await copiesTitled('written while signed out')).isEmpty();
     });
 
     test('the device shows the version it is about to push', () async {
@@ -429,9 +432,7 @@ void main() {
       await engine.flush();
 
       check(await localNote(noteId)).isNotNull();
-      check(
-        await notesTitled('Conflicted copy: edited offline'),
-      ).length.equals(1);
+      check(await copiesTitled('edited offline')).length.equals(1);
     });
 
     test('a mark left for another account is not acted on', () async {
@@ -449,9 +450,7 @@ void main() {
       await engine.flush();
 
       check(await localNote(noteId)).isNotNull();
-      check(
-        await notesTitled('Conflicted copy: shopping, edited offline'),
-      ).isEmpty();
+      check(await copiesTitled('shopping, edited offline')).isEmpty();
     });
   });
 }

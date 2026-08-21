@@ -2,10 +2,11 @@
 
 Reminders, background images, FTS search. A note's *colour* is built
 ([ADR-0033](../../../doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md));
-the image behind one is not, and is out of scope. Concurrent edits now fork
-and keep both sides; what is missing is the surface for *reviewing* a
-conflict copy — comparing the two, merging by hand, collapsing back to one
-(F013).
+the image behind one is not, and is out of scope. Concurrent edits fork
+and keep both sides, and reviewing a copy is built too — compare the two,
+keep both, keep one ([`conflict-review.md`](conflict-review.md)). Merging by
+hand is not missing but declined: three clear buttons beat a merge nobody can
+use confidently.
 Background sync is not missing but declined
 ([ADR-0021](../../../doc/adr/0021-foreground-sync-and-best-effort-delivery.md));
 what is genuinely unbuilt is the exit push that decision relies on, and the

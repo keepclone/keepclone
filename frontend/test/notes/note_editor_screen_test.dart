@@ -14,10 +14,12 @@ import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/document_text_preview.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
+import 'package:keepclone/notes/presentation/conflict_review/conflict_review_screen.dart';
 import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
@@ -1285,6 +1287,95 @@ void main() {
 
       check(await trashedAtOf(harness, note.id)).isNull();
       check(find.byType(NoteEditorScreen).evaluate()).isNotEmpty();
+    });
+  });
+
+  group('a note that is one side of a conflict', () {
+    /// A note the account already has, and the copy that forked off it.
+    ///
+    /// Read rather than watched: a widget test never awaits a drift stream
+    /// (`frontend/doc/architecture/testing.md`).
+    Future<({String originalId, String copyId})> aConflict(
+      TestHarness harness,
+    ) async {
+      final now = DateTime.now();
+      final original = await harness.noteService.createNote();
+      await harness.noteService.updateTitle(original.id, 'as they have it');
+      await harness.noteService.keepBoth(
+        original.id,
+        NoteSnapshot(
+          rank: 'n',
+          title: 'as I have it',
+          pinned: false,
+          archived: false,
+          labelIds: const [],
+          createdAt: now,
+          updatedAt: now,
+          document: null,
+        ),
+        basedOn: 'change-1',
+      );
+      final copies = await (harness.database.select(
+        harness.database.notes,
+      )..where((t) => t.copyCause.isNotNull())).get();
+      return (originalId: original.id, copyId: copies.single.id);
+    }
+
+    testWithHarness('says so above the note, and leads to the review', (
+      tester,
+      harness,
+    ) async {
+      final conflict = await aConflict(harness);
+
+      await openEditor(tester, harness, conflict.copyId);
+
+      check(
+        find.textContaining('edited in two places').evaluate(),
+      ).isNotEmpty();
+
+      await tester.tap(find.text('Two versions'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(ConflictReviewScreen).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('says it from the other side of the conflict too', (
+      tester,
+      harness,
+    ) async {
+      // The mark is one fact about two notes, so the note the copy forked
+      // off reaches the same review.
+      final conflict = await aConflict(harness);
+
+      await openEditor(tester, harness, conflict.originalId);
+
+      check(
+        find.textContaining('edited in two places').evaluate(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('stops saying it once the conflict is settled', (
+      tester,
+      harness,
+    ) async {
+      final conflict = await aConflict(harness);
+      await openEditor(tester, harness, conflict.copyId);
+
+      await harness.noteService.keepBothOf(conflict.copyId);
+      await tester.pumpAndSettle();
+
+      check(find.textContaining('edited in two places').evaluate()).isEmpty();
+    });
+
+    testWithHarness('says nothing on a note that is not a copy', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+
+      check(find.text('Two versions').evaluate()).isEmpty();
     });
   });
 

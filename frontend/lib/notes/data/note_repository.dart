@@ -4,6 +4,8 @@ import '../../core/util/name_order.dart';
 import '../../database/app_database.dart';
 import '../domain/fork_origin.dart';
 import '../domain/note.dart';
+import '../domain/note_copy_cause.dart';
+import '../domain/note_copy_mark.dart';
 import '../domain/note_list_item.dart';
 import '../domain/note_snapshot.dart';
 import '../domain/note_sort_direction.dart';
@@ -90,6 +92,22 @@ class NoteRepository {
     return _onlyNote(rows);
   }
 
+  /// One note as a card renders it, or null when the row is gone.
+  ///
+  /// The same read model the two lists are built from, for the one surface
+  /// that shows two notes and no list: the conflict review
+  /// (`presentation/conflict_review/`). It reads the preview rather than the
+  /// document, which is the whole of the comparison — there is no diff and no
+  /// rich-text side by side (`doc/adr/0027-fork-detection-and-resolution.md`).
+  ///
+  /// A read rather than a watch: what changes under this screen is whether
+  /// the conflict is still open, and that is `watchCopyMarks`.
+  Future<NoteListItem?> listItem(String id) async {
+    final notes = _db.select(_db.notes)..where((t) => t.id.equals(id));
+    final items = _groupByListItem(await _withLabelsAndPreview(notes).get());
+    return items.isEmpty ? null : items.single;
+  }
+
   /// The note as it stands, and again every time it changes -- including
   /// when a label comes or goes, since the join reads that table too.
   ///
@@ -138,6 +156,7 @@ class NoteRepository {
       rank: note.rank,
       trashedAt: note.trashedAt,
       forkedFrom: _forkOriginOf(note),
+      copyCause: NoteCopyCause.fromWire(note.copyCause),
       document: document,
     );
   }
@@ -150,6 +169,120 @@ class NoteRepository {
     final changeId = note.forkedFromChangeId;
     if (recordId == null || changeId == null) return null;
     return ForkOrigin(recordId: recordId, changeId: changeId);
+  }
+
+  /// Every unreviewed copy in the account, and the two notes each one marks.
+  ///
+  /// Keyed by note id, so a card asks one map rather than the database: both
+  /// the copy and the note it forked off map to the *same* mark, which is
+  /// what makes the review reachable from either side and identical from
+  /// both.
+  ///
+  /// **A left self-join, because the mark is a fact about two rows.** A copy
+  /// is marked while its cause is set; the note it forked off is marked while
+  /// that copy is live, and only for a conflict — a
+  /// [NoteCopyCause.deletedElsewhere] copy forked off a record that was
+  /// purged, so there is no second side and the join finds nothing. Reading
+  /// the two halves as separate queries would let a card show a marker for a
+  /// counterpart another query had already seen trashed.
+  ///
+  /// Trashed copies are left out entirely: keep-one *is* trashing the copy,
+  /// so a mark that survived it would outlive the decision it stands for, and
+  /// the restore is what brings both marks back.
+  ///
+  /// Ordered by the copy's id so that an original with more than one copy
+  /// against it — three devices, one note, one gap — resolves them in a
+  /// stable order rather than whichever the query happened to return first.
+  Stream<Map<String, NoteCopyMark>> watchCopyMarks() {
+    final original = _db.alias(_db.notes, 'original');
+    final query =
+        _db.select(_db.notes).join([
+            leftOuterJoin(
+              original,
+              original.id.equalsExp(_db.notes.forkedFromRecordId),
+            ),
+          ])
+          ..where(
+            _db.notes.copyCause.isNotNull() & _db.notes.trashedAt.isNull(),
+          )
+          ..orderBy([OrderingTerm.asc(_db.notes.id)]);
+    return query
+        .watch()
+        .map((rows) => _copyMarksFrom(rows, original))
+        .distinct(_sameMarks);
+  }
+
+  /// Whether two readings of the marks say the same thing.
+  ///
+  /// Deduplicated for the reason [watchNote] is: drift re-runs a watched
+  /// query on any write to the tables it reads, and this one reads `notes`
+  /// twice — so every title edit in the account would otherwise wake the
+  /// editor and the list over a set of marks that did not move.
+  static bool _sameMarks(
+    Map<String, NoteCopyMark> a,
+    Map<String, NoteCopyMark> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
+
+  /// The joined rows as the map [watchCopyMarks] hands out.
+  ///
+  /// The first copy naming an original wins that original's entry, so the
+  /// order the query imposed is the order the marks are worked through.
+  Map<String, NoteCopyMark> _copyMarksFrom(
+    List<TypedResult> rows,
+    $NotesTable original,
+  ) {
+    final marks = <String, NoteCopyMark>{};
+    for (final row in rows) {
+      final copy = row.readTable(_db.notes);
+      final cause = NoteCopyCause.fromWire(copy.copyCause);
+      // A cause this build cannot name marks nothing: there is no sentence
+      // to put on the marker and no review that would know what to offer.
+      if (cause == null) continue;
+      final counterpart = row.readTableOrNull(original);
+      final live = counterpart != null && counterpart.trashedAt == null
+          ? counterpart.id
+          : null;
+      final mark = NoteCopyMark(
+        copyId: copy.id,
+        originalId: cause == NoteCopyCause.editedInTwoPlaces ? live : null,
+        cause: cause,
+      );
+      marks[copy.id] = mark;
+      final originalId = mark.originalId;
+      if (originalId != null) marks.putIfAbsent(originalId, () => mark);
+    }
+    return marks;
+  }
+
+  /// Takes the copy marking off a note, stamps `updatedAt`, and says whether
+  /// there was one to take off.
+  ///
+  /// What "keep both" writes, and the whole of it: the two notes stay, and
+  /// the only thing that changes is that neither is waiting to be reviewed
+  /// any more. `forked_from` is deliberately untouched — it is the copy's
+  /// provenance and a history view still follows it
+  /// (`doc/adr/0027-fork-detection-and-resolution.md` §4).
+  ///
+  /// Its own method rather than a parameter on [update], for the reason
+  /// [setColour] is one: a nullable parameter cannot say both "leave it
+  /// alone" and "clear it", and cleared is a state somebody chooses here.
+  Future<bool> clearCopyCause(String noteId) async {
+    final cleared =
+        await (_db.update(
+          _db.notes,
+        )..where((t) => t.id.equals(noteId) & t.copyCause.isNotNull())).write(
+          NotesCompanion(
+            copyCause: const Value(null),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+    return cleared > 0;
   }
 
   /// Notes trashed longer ago than [cutoff], which the account may now drop.
@@ -421,6 +554,7 @@ class NoteRepository {
             updatedAt: snapshot.updatedAt,
             forkedFromRecordId: Value(snapshot.forkedFrom?.recordId),
             forkedFromChangeId: Value(snapshot.forkedFrom?.changeId),
+            copyCause: Value(snapshot.copyCause?.wireName),
           ),
         );
     await _replaceLabels(noteId, snapshot.labelIds);
@@ -638,6 +772,8 @@ class NoteRepository {
       rank: row.rank,
       colour: row.colour,
       trashedAt: row.trashedAt,
+      copyCause: NoteCopyCause.fromWire(row.copyCause),
+      forkedFrom: _forkOriginOf(row),
     );
   }
 }

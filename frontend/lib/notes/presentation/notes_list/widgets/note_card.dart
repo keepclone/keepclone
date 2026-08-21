@@ -152,6 +152,8 @@ class NoteCard extends StatelessWidget {
     this.onPressEnd,
     this.selected = false,
     this.attentionMessage,
+    this.copyMessage,
+    this.onReviewCopy,
   });
 
   final NoteListItem item;
@@ -163,6 +165,24 @@ class NoteCard extends StatelessWidget {
   /// presentation starts importing that. Whoever builds the card resolves
   /// it (`sync/presentation/record_attention_text.dart`).
   final String? attentionMessage;
+
+  /// What this note is waiting to have reviewed, or null when it is not a
+  /// side of an unresolved conflict.
+  ///
+  /// A plain sentence for [attentionMessage]'s reason: which of the two kinds
+  /// of copy this is, and whether there is still a counterpart, is the notes
+  /// domain's question and is answered before a card is built
+  /// (`notes/presentation/conflict_review/note_copy_text.dart`).
+  ///
+  /// **The sync marker wins where a note has both.** A record the account
+  /// cannot take is the more urgent thing, and a card has one marker slot:
+  /// two would break `layout/note_card_metrics.dart`'s height prediction, and
+  /// cards would overlap.
+  final String? copyMessage;
+
+  /// Opening the review from the marker. The rest of the card still opens the
+  /// editor, which is what a card is for.
+  final VoidCallback? onReviewCopy;
 
   /// Resolves the note's raw label ids to names, already in display order. A
   /// card shows nothing for an id that no longer names anything, which is how
@@ -206,7 +226,7 @@ class NoteCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final note = item.note;
     final labels = labelIndex.activeOf(note.labelIds);
-    final message = attentionMessage;
+    final marker = _marker;
     final theme = Theme.of(context);
     return Semantics(
       // A border is a state only a sighted user can read, and a state only
@@ -267,8 +287,8 @@ class NoteCard extends StatelessWidget {
                     // nothing useful.
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (message != null) ...[
-                        _AttentionMarker(message: message),
+                      if (marker != null) ...[
+                        marker,
                         const SizedBox(width: NoteCardGeometry.markerGap),
                       ],
                       // The card's one flexible child, and it divides the
@@ -301,6 +321,18 @@ class NoteCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// The one marker this card may wear, or nothing.
+  ///
+  /// Sync first, deliberately: a record the account will not take is worse
+  /// news than a copy waiting to be looked at, and there is room for one.
+  Widget? get _marker {
+    final message = attentionMessage;
+    if (message != null) return _AttentionMarker(message: message);
+    final copy = copyMessage;
+    if (copy == null) return null;
+    return _CopyMarker(message: copy, onTap: onReviewCopy);
   }
 
   /// Says where the finger is and where this card is, in one call.
@@ -401,6 +433,43 @@ class _LabelChip extends StatelessWidget {
 /// the same sentence is the tooltip and the semantics label
 /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`, "What the user
 /// sees").
+/// Says this note is one side of a conflict nobody has settled, and opens the
+/// review.
+///
+/// **The marker is the tap target and the card is not.** A card opens its
+/// note, which is what a card does everywhere else in this app; the review is
+/// a different destination and gets a control of its own rather than
+/// overloading the one that is already there.
+///
+/// It occupies [_AttentionMarker]'s slot, at the same size and gap, so the
+/// list's height prediction needs to know only *that* a card is marked and
+/// never which of the two it is (`layout/note_card_metrics.dart`).
+class _CopyMarker extends StatelessWidget {
+  const _CopyMarker({required this.message, required this.onTap});
+
+  final String message;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: message,
+      child: InkResponse(
+        onTap: onTap,
+        // Left at the icon's own size: a tap target grown to Material's 48
+        // pixels would be taller than the row the prediction measured.
+        radius: NoteCardGeometry.markerSize,
+        child: Icon(
+          Icons.difference_outlined,
+          size: NoteCardGeometry.markerSize,
+          color: Theme.of(context).colorScheme.primary,
+          semanticLabel: message,
+        ),
+      ),
+    );
+  }
+}
+
 class _AttentionMarker extends StatelessWidget {
   const _AttentionMarker({required this.message});
 

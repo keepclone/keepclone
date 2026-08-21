@@ -18,9 +18,13 @@ import '../../../settings/domain/settings_service.dart';
 import '../../../sync/sync_module.dart';
 import '../../domain/label_index.dart';
 import '../../../core/util/rank_between.dart';
+import '../../domain/note_copy_cause.dart';
+import '../../domain/note_copy_mark.dart';
 import '../../domain/note_copy_notice.dart';
 import '../../domain/note_list_item.dart';
 import '../../domain/note_sort_order.dart';
+import '../conflict_review/conflict_review_screen.dart';
+import '../conflict_review/note_copy_text.dart';
 import '../labels/labels_screen.dart';
 import '../note_editor/note_editor_screen.dart';
 import '../note_editor/widgets/note_colour_sheet.dart';
@@ -102,6 +106,14 @@ class _NotesListScreenState extends State<NotesListScreen> {
     ).showSnackBar(const SnackBar(content: Text('Empty note discarded')));
   }
 
+  /// Says copies were kept, and offers the review when there is one to
+  /// review.
+  ///
+  /// "Review" rather than "Open copy": what the user wants at that moment is
+  /// to see what happened, and the review is where both sides are — including
+  /// for the deletion case, where it is the copy alone and an explanation.
+  /// Only when there is a single copy, for the reason the notice counts: a
+  /// rejoining device settles every note it owes in one pass.
   void _announceCopies(NoteCopyNotice notice) {
     if (!mounted) return;
     final copyId = notice.openableCopyId;
@@ -111,10 +123,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
         action: copyId == null
             ? null
             : SnackBarAction(
-                label: 'Open copy',
+                label: 'Review',
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => NoteEditorScreen(noteId: copyId),
+                    builder: (_) => ConflictReviewScreen(copyId: copyId),
                   ),
                 ),
               ),
@@ -430,6 +442,16 @@ class _NotesBody extends StatelessWidget {
     await cubit.refreshStatus();
   }
 
+  /// The review of one conflict, from the marker on either of its two notes.
+  ///
+  /// The status is re-read on the way back for the reason opening a note
+  /// re-reads it: every outcome writes at least one record, and the badge is
+  /// a function of the queue.
+  Future<void> _openReview(BuildContext context, NoteCopyMark mark) async {
+    await openConflictReview(context, mark);
+    await cubit.refreshStatus();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (state.notes.isEmpty) {
@@ -462,6 +484,8 @@ class _NotesBody extends StatelessWidget {
                   // note whose only hold is its own editor's, which is not
                   // a fault.
                   attentionMessages: messages,
+                  copyMarks: state.copyMarks,
+                  onReviewCopy: (mark) => _openReview(context, mark),
                   width: constraints.maxWidth,
                   selectedNoteIds: state.selectedNoteIds,
                   reorderable: _reorderable,
@@ -575,6 +599,8 @@ class _NotesMasonry extends StatefulWidget {
     required this.labelIndex,
     required this.columnCount,
     required this.attentionMessages,
+    required this.copyMarks,
+    required this.onReviewCopy,
     required this.width,
     required this.selectedNoteIds,
     required this.reorderable,
@@ -594,6 +620,15 @@ class _NotesMasonry extends StatefulWidget {
   final LabelIndex labelIndex;
   final int columnCount;
   final Map<String, String> attentionMessages;
+
+  /// Every unreviewed copy in the account, keyed by each note it marks. A
+  /// card's marker comes from this, and so does the height its title row
+  /// takes.
+  final Map<String, NoteCopyMark> copyMarks;
+
+  /// Opening the review of one conflict, from the marker on either side of
+  /// it.
+  final void Function(NoteCopyMark mark) onReviewCopy;
 
   /// What the body was given across, padding included.
   final double width;
@@ -693,7 +728,8 @@ class _NotesMasonryState extends State<_NotesMasonry> {
       old.padding == widget.padding &&
       identical(old.labelIndex, widget.labelIndex) &&
       listEquals(old.items, widget.items) &&
-      mapEquals(old.attentionMessages, widget.attentionMessages);
+      mapEquals(old.attentionMessages, widget.attentionMessages) &&
+      mapEquals(old.copyMarks, widget.copyMarks);
 
   void _recompute() {
     final drag = _drag;
@@ -735,7 +771,11 @@ class _NotesMasonryState extends State<_NotesMasonry> {
   double _heightOf(NoteListItem item, NoteCardMetrics metrics) {
     final note = item.note;
     final labels = widget.labelIndex.activeOf(note.labelIds);
-    final marked = widget.attentionMessages.containsKey(note.id);
+    // Either marker takes the same slot at the same size, so the prediction
+    // only has to know that there is one (`widgets/note_card.dart`).
+    final marked =
+        widget.attentionMessages.containsKey(note.id) ||
+        widget.copyMarks.containsKey(note.id);
     return metrics.heightOf(item, labels: labels, marked: marked);
   }
 
@@ -785,10 +825,17 @@ class _NotesMasonryState extends State<_NotesMasonry> {
   }
 
   NoteCard _cardFor(NoteListItem item, {bool floating = false}) {
+    final mark = widget.copyMarks[item.note.id];
     return NoteCard(
       item: item,
       labelIndex: widget.labelIndex,
       attentionMessage: widget.attentionMessages[item.note.id],
+      copyMessage: mark == null ? null : copyMarkSentenceFor(mark),
+      // Nothing to tap on the card under the finger: it is a painting of a
+      // card on the overlay, and the list is mid-drag.
+      onReviewCopy: mark == null || floating
+          ? null
+          : () => widget.onReviewCopy(mark),
       selected: floating || widget.selectedNoteIds.contains(item.note.id),
       onTap: floating ? () {} : () => widget.onTapNote(item.note.id),
       onLongPress: floating ? null : () => widget.onLongPressNote(item.note.id),

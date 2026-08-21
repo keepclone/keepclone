@@ -1,6 +1,7 @@
 import '../../sync/domain/record_kind.dart';
 import '../../sync/domain/record_payload.dart';
 import 'fork_origin.dart';
+import 'note_copy_cause.dart';
 
 /// A whole note as it crosses the network: metadata and document content in
 /// one payload.
@@ -27,6 +28,7 @@ class NoteSnapshot {
     this.colour,
     this.trashedAt,
     this.forkedFrom,
+    this.copyCause,
   });
 
   final String title;
@@ -98,6 +100,20 @@ class NoteSnapshot {
   /// (`doc/adr/0027-fork-detection-and-resolution.md`).
   final ForkOrigin? forkedFrom;
 
+  /// Why this note was kept as a copy, and null for every note that is not
+  /// one — which is nearly all of them.
+  ///
+  /// **Provenance and marking are two fields, not one.** [forkedFrom] says
+  /// where the copy came from and is permanent; this says the copy is still
+  /// waiting to be reviewed, and "keep both" clears it while leaving the
+  /// origin exactly where it is. Collapsing them would make resolving a
+  /// conflict destroy the lineage a history view walks.
+  ///
+  /// It travels in the payload because the review works on any device: the
+  /// device that made the copy is often not the one the user is holding
+  /// (`doc/adr/0027-fork-detection-and-resolution.md`).
+  final NoteCopyCause? copyCause;
+
   Map<String, Object?> toJson() {
     final trashedStamp = trashedAt?.toUtc().toIso8601String();
     return {
@@ -112,6 +128,7 @@ class NoteSnapshot {
       'rank': rank,
       if (trashedStamp != null) 'trashed_at': trashedStamp,
       if (forkedFrom != null) 'forked_from': forkedFrom?.toJson(),
+      if (copyCause != null) 'copy_cause': copyCause?.wireName,
       if (document != null) 'document': document,
     };
   }
@@ -139,6 +156,7 @@ class NoteSnapshot {
       rank: _requiredRank(json['rank']),
       trashedAt: parseOptionalRecordTime(json['trashed_at']),
       forkedFrom: ForkOrigin.fromJson(json['forked_from']),
+      copyCause: NoteCopyCause.fromWire(json['copy_cause']),
       document: (json['document'] as Map?)?.cast<String, Object?>(),
     );
   }

@@ -10,6 +10,7 @@ import 'label_hashtag.dart';
 import 'label_index.dart';
 import 'label_service.dart';
 import 'note.dart';
+import 'note_copy_mark.dart';
 import 'note_service.dart';
 
 /// Owns one opened note's [EditorState] for the lifetime of the editing
@@ -45,6 +46,7 @@ class EditorSession extends ChangeNotifier {
     _noteService.beginSession(_note.id);
     _noteChanges = _noteService.watchNote(_note.id).listen(_showNote);
     _labelChanges = _labelService.watchIndex().listen(_showLabels);
+    _copyMarks = _noteService.watchCopyMarks().listen(_showCopyMark);
     _remoteApplies = _noteService.remoteApplies
         .where((noteId) => noteId == _note.id)
         .listen((_) => unawaited(_showWhatArrived()));
@@ -90,6 +92,7 @@ class EditorSession extends ChangeNotifier {
 
   Note _note;
   LabelIndex _labelIndex;
+  NoteCopyMark? _copyMark;
   EditorState _editorState;
   final NoteService _noteService;
   final LabelService _labelService;
@@ -106,6 +109,7 @@ class EditorSession extends ChangeNotifier {
   late StreamSubscription<EditorTransactionValue> _subscription;
   late final StreamSubscription<Note?> _noteChanges;
   late final StreamSubscription<LabelIndex> _labelChanges;
+  late final StreamSubscription<Map<String, NoteCopyMark>> _copyMarks;
   late final StreamSubscription<String> _remoteApplies;
 
   /// The state the editor widget is built from.
@@ -117,6 +121,15 @@ class EditorSession extends ChangeNotifier {
   EditorState get editorState => _editorState;
 
   Note get note => _note;
+
+  /// The conflict this note is one side of, or null when it is not one.
+  ///
+  /// Watched rather than read from [note], because the mark is a fact about
+  /// *two* notes: whether there is still a counterpart to compare against is
+  /// not on this row (`notes/data/note_repository.dart`). Watching it is also
+  /// what makes the strip go away by itself when the conflict is settled from
+  /// another device or from the list.
+  NoteCopyMark? get copyMark => _copyMark;
 
   /// The account's whole label set, which is what a picker offers from.
   LabelIndex get labelIndex => _labelIndex;
@@ -210,6 +223,13 @@ class EditorSession extends ChangeNotifier {
   void _showNote(Note? latest) {
     if (latest == null) return;
     _note = latest;
+    notifyListeners();
+  }
+
+  void _showCopyMark(Map<String, NoteCopyMark> marks) {
+    final latest = marks[_note.id];
+    if (latest == _copyMark) return;
+    _copyMark = latest;
     notifyListeners();
   }
 
@@ -310,6 +330,7 @@ class EditorSession extends ChangeNotifier {
     unawaited(_subscription.cancel());
     unawaited(_noteChanges.cancel());
     unawaited(_labelChanges.cancel());
+    unawaited(_copyMarks.cancel());
     unawaited(_remoteApplies.cancel());
     unawaited(_settle());
     super.dispose();

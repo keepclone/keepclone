@@ -137,6 +137,7 @@ NotesListState _stateOver(
   sortOrder: NoteSortOrder.lastEdited,
   sortDirection: NoteSortOrder.lastEdited.naturalDirection,
   selectedNoteIds: selected,
+  copyMarks: const {},
 );
 
 /// A note identified by what it is called, so a failure names the note that

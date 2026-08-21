@@ -1,7 +1,9 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'fork_origin.dart';
+import 'note_copy_cause.dart';
+
 part '../../_gen/notes/domain/note.freezed.dart';
-part '../../_gen/notes/domain/note.g.dart';
 
 /// Note-domain application state: everything about a note except its
 /// editable document content.
@@ -54,7 +56,22 @@ abstract class Note with _$Note {
     /// editor already watches this row, and a flag handed in beside it would
     /// be a claim the database could disagree with.
     DateTime? trashedAt,
-  }) = _Note;
 
-  factory Note.fromJson(Map<String, dynamic> json) => _$NoteFromJson(json);
+    /// Why this note was kept as a copy nobody asked for, or null for a note
+    /// that is not one — which is nearly every note.
+    ///
+    /// Here rather than only on `NoteSnapshot`, because a card and an editor
+    /// are what say a note is a copy, and neither of them reads payloads
+    /// (`notes/presentation/conflict_review/`).
+    NoteCopyCause? copyCause,
+
+    /// The note this one forked off, and the version their edits last agreed
+    /// on. Null for a note that never forked, and it may name a record this
+    /// device no longer holds (`notes/domain/fork_origin.dart`).
+    ///
+    /// Carried for [copyCause]'s reason and kept apart from it for the reason
+    /// the columns are: resolving a conflict clears the cause and never the
+    /// origin (`doc/adr/0027-fork-detection-and-resolution.md`).
+    ForkOrigin? forkedFrom,
+  }) = _Note;
 }

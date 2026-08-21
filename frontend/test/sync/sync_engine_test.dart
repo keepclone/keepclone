@@ -705,9 +705,17 @@ void main() {
       return base;
     }
 
-    Future<List<NoteRow>> notesTitled(String title) => (database.select(
-      database.notes,
-    )..where((t) => t.title.equals(title))).get();
+    /// The copies this device kept without asking, by the title they carry.
+    ///
+    /// The cause on the record is the handle, not the title: a copy's title
+    /// is the user's own text, unchanged, so it no longer tells a copy from
+    /// the note it forked off
+    /// (`doc/design-notes/2026-08-20-one-conflict-algorithm.md`).
+    Future<List<NoteRow>> copiesTitled(String title) =>
+        (database.select(database.notes)
+              ..where((t) => t.title.equals(title))
+              ..where((t) => t.copyCause.isNotNull()))
+            .get();
 
     Map<String, Object?> newestPayloadFor(String recordId) {
       final newest = server.log
@@ -738,10 +746,11 @@ void main() {
         check(
           await localNote(sharedNoteId),
         ).isNotNull().has((n) => n.title, 'title').equals('typed there');
-        // ...this device's own text is a note of its own...
-        check(
-          await notesTitled('Conflicted copy: typed here'),
-        ).length.equals(1);
+        // ...this device's own text is a note of its own, keeping the title
+        // its user wrote and saying what it is on the record...
+        final copies = await copiesTitled('typed here');
+        check(copies).length.equals(1);
+        check(copies.single.copyCause).equals('edited_in_two_places');
         // ...and nothing this device pushed claims to be a newer note-1.
         check(newestPayloadFor(sharedNoteId)['title']).equals('typed there');
       },
@@ -761,9 +770,7 @@ void main() {
       await pumpEventQueue();
       await syncEngine.flush();
 
-      final copyId = (await notesTitled(
-        'Conflicted copy: typed here',
-      )).single.id;
+      final copyId = (await copiesTitled('typed here')).single.id;
       final payload = newestPayloadFor(copyId);
       // A root: it forked off a record, not off a version of itself, so
       // there is nothing for the gate to hold it against.
@@ -786,8 +793,8 @@ void main() {
       await syncEngine.flush();
       await pumpEventQueue();
 
-      check(await notesTitled('Conflicted copy: first')).isEmpty();
-      check(await notesTitled('Conflicted copy: second')).isEmpty();
+      check(await copiesTitled('first')).isEmpty();
+      check(await copiesTitled('second')).isEmpty();
       check(newestPayloadFor(sharedNoteId)['title']).equals('second');
     });
 

@@ -14,12 +14,14 @@ import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/note.dart';
+import 'package:keepclone/notes/domain/note_copy_cause.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/notes/domain/note_sort_direction.dart';
 import 'package:keepclone/notes/domain/note_sort_order.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
+import 'package:keepclone/sync/domain/deleted_record.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 
 import '../support/test_services.dart';
@@ -1031,9 +1033,9 @@ void main() {
       );
 
       final notes = await service.watchNotes(archived: false).first;
-      final copy = notes.where(
-        (item) => item.note.title.startsWith('Conflicted copy'),
-      );
+      // The cause is the handle: the copy keeps the title the user wrote, so
+      // nothing about the title tells it from the note it forked off.
+      final copy = notes.where((item) => item.note.copyCause != null);
       check(copy).single.has((i) => i.note.colour, 'colour').equals(coral);
     });
   });
@@ -1407,6 +1409,255 @@ void main() {
       await pumpEventQueue();
 
       check((await latestQueued()).trashedAt).isNotNull();
+    });
+  });
+
+  group('a copy, and the three ways out of it', () {
+    /// The forked edit a copy is written from: a whole note, as the payload
+    /// frozen in the outbox would have carried it.
+    NoteSnapshot forkedEdit({
+      String title = 'Groceries, my version',
+      Map<String, Object?>? document,
+    }) {
+      final now = DateTime.now();
+      return NoteSnapshot(
+        rank: 'n',
+        title: title,
+        pinned: false,
+        archived: false,
+        labelIds: const [],
+        createdAt: now,
+        updatedAt: now,
+        document: document,
+      );
+    }
+
+    /// A note the account already has, and the copy that forked off it.
+    Future<({String originalId, String copyId})> aConflict({
+      String originalTitle = 'Groceries',
+      String copyTitle = 'Groceries, my version',
+      Map<String, Object?>? copyDocument,
+    }) async {
+      final original = await service.createNote();
+      await service.updateTitle(original.id, originalTitle);
+      await service.keepBoth(
+        original.id,
+        forkedEdit(title: copyTitle, document: copyDocument),
+        basedOn: 'change-1',
+      );
+      final marks = await service.watchCopyMarks().first;
+      final mark = marks[original.id]!;
+      return (originalId: original.id, copyId: mark.copyId);
+    }
+
+    Future<Note> noteOf(String id) async => (await service.getNote(id))!;
+
+    test('the outbox gate says the note was edited in two places', () async {
+      final note = await service.createNote();
+
+      await service.keepBoth(note.id, forkedEdit(), basedOn: 'change-1');
+
+      final copies = (await service.watchNotes(archived: false).first)
+          .where((item) => item.note.copyCause != null)
+          .toList();
+      check(copies).single
+          .has((i) => i.note.copyCause, 'cause')
+          .equals(NoteCopyCause.editedInTwoPlaces);
+      // The title the user wrote, unchanged: the marking is on the record.
+      check(copies.single.note.title).equals('Groceries, my version');
+    });
+
+    test('a rejoining device says the note was deleted elsewhere', () async {
+      final gone = await service.createNote();
+
+      await services.transactor.run(
+        () => service.resolveDeleted([
+          DeletedRecord(
+            recordId: gone.id,
+            branch: forkedEdit(title: 'written while away').toJson(),
+            basedOn: 'change-1',
+          ),
+        ]),
+      );
+
+      final copies = (await service.watchNotes(archived: false).first)
+          .where((item) => item.note.copyCause != null)
+          .toList();
+      check(copies).single
+          .has((i) => i.note.copyCause, 'cause')
+          .equals(NoteCopyCause.deletedElsewhere);
+    });
+
+    test('the cause survives a round trip through the payload', () async {
+      final note = await service.createNote();
+      await service.keepBoth(note.id, forkedEdit(), basedOn: 'change-1');
+      await pumpEventQueue();
+
+      final queued = await database.select(database.recordSnapshots).get();
+      final copyRow = queued.firstWhere((row) => row.recordId != note.id);
+      final json = RecordPayload.decode(copyRow.contentJson).json;
+
+      check(json['copy_cause']).equals('edited_in_two_places');
+      check(
+        NoteSnapshot.fromJson(json).copyCause,
+      ).equals(NoteCopyCause.editedInTwoPlaces);
+    });
+
+    test('both notes wear the mark while the conflict is open', () async {
+      final conflict = await aConflict();
+
+      final marks = await service.watchCopyMarks().first;
+
+      // One conflict, reachable from either side and the same pair from
+      // both -- which is what makes the review identical whichever card the
+      // user tapped.
+      check(marks.keys).unorderedEquals([conflict.copyId, conflict.originalId]);
+      check(marks[conflict.copyId]).equals(marks[conflict.originalId]);
+      check(marks[conflict.copyId])
+          .isNotNull()
+          .has((m) => m.originalId, 'originalId')
+          .equals(conflict.originalId);
+    });
+
+    test('keep both leaves two ordinary notes and no marks', () async {
+      final conflict = await aConflict();
+
+      await service.keepBothOf(conflict.copyId);
+
+      check(await service.watchCopyMarks().first).isEmpty();
+      check(
+        await noteOf(conflict.copyId),
+      ).has((n) => n.trashedAt, 'trashedAt').isNull();
+      check(
+        await noteOf(conflict.originalId),
+      ).has((n) => n.trashedAt, 'trashedAt').isNull();
+      // The provenance stays: resolving a conflict clears the cause and
+      // never the origin (`doc/adr/0027-fork-detection-and-resolution.md`).
+      check(await noteOf(conflict.copyId))
+          .has((n) => n.forkedFrom?.recordId, 'forkedFrom')
+          .equals(conflict.originalId);
+    });
+
+    test('keep theirs trashes the copy and leaves the note', () async {
+      final conflict = await aConflict();
+
+      await service.keepTheirsOf(conflict.copyId);
+
+      check(
+        await noteOf(conflict.copyId),
+      ).has((n) => n.trashedAt, 'trashedAt').isNotNull();
+      check(
+        await noteOf(conflict.originalId),
+      ).has((n) => n.title, 'title').equals('Groceries');
+      check(await service.watchCopyMarks().first).isEmpty();
+    });
+
+    test('keep mine writes the copy onto the note it forked off', () async {
+      final document =
+          (Document.blank()..insert([0], [paragraphNode(text: 'my body')]))
+              .toJson();
+      final conflict = await aConflict(copyDocument: document);
+      final before = await noteOf(conflict.originalId);
+
+      await service.keepMineOf(
+        conflict.copyId,
+        originalId: conflict.originalId,
+      );
+
+      // The original is the note that survives, wearing the copy's content:
+      // it owns the shared history, so nothing of the past is left behind.
+      final survivor = await noteOf(conflict.originalId);
+      check(survivor.title).equals('Groceries, my version');
+      check(survivor.trashedAt).isNull();
+      check(
+        await service.loadDocumentJson(conflict.originalId),
+      ).isNotNull().contains('my body');
+      // Its own place in the order and its own creation time, because those
+      // identify the note rather than say what it holds.
+      check(survivor.rank).equals(before.rank);
+      check(survivor.createdAt).equals(before.createdAt);
+      check(
+        await noteOf(conflict.copyId),
+      ).has((n) => n.trashedAt, 'trashedAt').isNotNull();
+    });
+
+    test('keep mine queues a version of each note, and no more', () async {
+      final conflict = await aConflict();
+      await pumpEventQueue();
+      await database.delete(database.recordSnapshots).go();
+
+      await service.keepMineOf(
+        conflict.copyId,
+        originalId: conflict.originalId,
+      );
+      await pumpEventQueue();
+
+      final queued = await database.select(database.recordSnapshots).get();
+      check(
+        queued.map((row) => row.recordId),
+      ).unorderedEquals([conflict.originalId, conflict.copyId]);
+    });
+
+    test('undoing a keep-one brings the marking back with the note', () async {
+      final conflict = await aConflict();
+      await service.keepTheirsOf(conflict.copyId);
+      check(await service.watchCopyMarks().first).isEmpty();
+
+      await service.restore(conflict.copyId);
+
+      // The undo undoes the decision, not only the trashing: the mark is
+      // derived from the copy being live rather than stored beside it.
+      check(
+        await service.watchCopyMarks().first,
+      ).keys.unorderedEquals([conflict.copyId, conflict.originalId]);
+    });
+
+    test('a copy whose note is gone has nothing to compare', () async {
+      final conflict = await aConflict();
+
+      await service.forget(conflict.originalId);
+
+      final marks = await service.watchCopyMarks().first;
+      check(marks.keys).unorderedEquals([conflict.copyId]);
+      check(
+        marks[conflict.copyId],
+      ).isNotNull().has((m) => m.isDangling, 'isDangling').isTrue();
+    });
+
+    test('a copy of a deleted note never had a counterpart', () async {
+      final gone = await service.createNote();
+      await services.transactor.run(
+        () => service.resolveDeleted([
+          DeletedRecord(
+            recordId: gone.id,
+            branch: forkedEdit(title: 'written while away').toJson(),
+            basedOn: 'change-1',
+          ),
+        ]),
+      );
+
+      final marks = await service.watchCopyMarks().first;
+
+      // The record it forked off was purged, so the mark is the copy's own
+      // and the review degrades to the copy alone.
+      check(
+        marks.values,
+      ).single.has((m) => m.isDangling, 'isDangling').isTrue();
+      check(marks.keys).length.equals(1);
+    });
+
+    test('a trashed note is not a counterpart to compare against', () async {
+      // Trashing the original by hand leaves the copy the only side there
+      // is, so offering "keep mine" would resurrect a note on its way out.
+      final conflict = await aConflict();
+
+      await service.trash(conflict.originalId);
+
+      final marks = await service.watchCopyMarks().first;
+      check(marks.keys).unorderedEquals([conflict.copyId]);
+      check(
+        marks[conflict.copyId],
+      ).isNotNull().has((m) => m.isDangling, 'isDangling').isTrue();
     });
   });
 

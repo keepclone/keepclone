@@ -112,7 +112,7 @@ which settles it:
 | The note | What closing does |
 |---|---|
 | created for this session, still holds nothing | **discarded**: trashed, and `discardedNotes` says so |
-| a version waited out the session | that version becomes the note, the local text becomes a conflict copy |
+| a version waited out the session | that version becomes the note, the local text becomes a conflict copy ([`conflict-review.md`](conflict-review.md)) |
 | every note | its pending snapshot is taken now rather than on the timer |
 
 **Discarding is trashing**, which is what Keep does: an empty new note is

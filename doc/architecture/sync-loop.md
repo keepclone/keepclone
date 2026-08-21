@@ -88,8 +88,9 @@ account's record all the same. So the whole branch leaves the outbox
 together and the domain is handed its newest payload. A forked note keeps
 both sides: the pulled version stays the note, and that newest payload
 becomes a conflict copy — a new record, a root, whose `forkedFrom` points at
-the shared base, with its pre-fork history referenced rather than
-duplicated. Merge-kinds re-assemble instead, and settings proceeds.
+the shared base and whose `copy_cause` says why it exists, with its pre-fork
+history referenced rather than duplicated. The title is the user's own, left
+as they wrote it. Merge-kinds re-assemble instead, and settings proceeds.
 
 **Inbound, a version whose parent is not the head it supersedes is applied
 anyway** and the anomaly is reported: `seq` order is the wire contract, the

@@ -16,6 +16,8 @@ import 'fork_origin.dart';
 import 'held_note_version.dart';
 import 'note.dart';
 import 'note_content.dart';
+import 'note_copy_cause.dart';
+import 'note_copy_mark.dart';
 import 'note_copy_notice.dart';
 import 'note_list_item.dart';
 import 'note_snapshot.dart';
@@ -136,6 +138,13 @@ class NoteService {
   Stream<List<NoteListItem>> watchTrash() => _notes.watchTrash();
 
   Future<Note?> getNote(String id) => _notes.getNote(id);
+
+  /// One note as a card renders it, or null when it is gone.
+  ///
+  /// What the conflict review compares the two sides with: the same read
+  /// model the lists are built from, so the review shows what a card shows
+  /// and there is no second description of a note to keep in step.
+  Future<NoteListItem?> listItem(String id) => _notes.listItem(id);
 
   /// One note, and every later state of it. Null once the row is gone.
   ///
@@ -559,6 +568,7 @@ class NoteService {
           noteId,
           local,
           basedOn: held.supersedes,
+          cause: NoteCopyCause.editedInTwoPlaces,
         );
       }
       await _writeWholeNote(noteId, NoteSnapshot.fromJson(held.payload));
@@ -583,15 +593,21 @@ class NoteService {
   ///
   /// The copy is an ordinary note from here on: it syncs, it can be edited,
   /// and its own first version is a root -- it forked off a record, not off
-  /// a version of itself. Only its title says what it is, until F013 gives
-  /// the two sides a surface to be compared on.
+  /// a version of itself. What says it is a copy is the cause on its record,
+  /// which is also what leads to the review of the two sides
+  /// (`presentation/conflict_review/`).
   Future<void> keepBoth(
     String noteId,
     NoteSnapshot forked, {
     required String? basedOn,
   }) async {
     final copyId = await _transactor.run(
-      () => _writeConflictCopy(noteId, forked, basedOn: basedOn),
+      () => _writeConflictCopy(
+        noteId,
+        forked,
+        basedOn: basedOn,
+        cause: NoteCopyCause.editedInTwoPlaces,
+      ),
     );
     _announce(_copyNotices, NoteCopyNotice.editedInTwoPlaces(copyId));
   }
@@ -626,6 +642,7 @@ class NoteService {
         record.recordId,
         edit,
         basedOn: record.basedOn,
+        cause: NoteCopyCause.deletedElsewhere,
       );
       copies.add(copyId);
     }
@@ -646,10 +663,15 @@ class NoteService {
     String noteId,
     NoteSnapshot forked, {
     required String? basedOn,
+    required NoteCopyCause cause,
   }) async {
     final copyId = _uuid.v4();
     final copy = NoteSnapshot(
-      title: _conflictedTitle(forked.title),
+      // The title the user wrote, unchanged. What kind of copy this is rides
+      // on the record instead, so the two kinds can be named truthfully and
+      // the user's own words are never rewritten
+      // (`doc/design-notes/2026-08-20-one-conflict-algorithm.md`).
+      title: forked.title,
       pinned: forked.pinned,
       archived: forked.archived,
       labelIds: forked.labelIds,
@@ -671,11 +693,106 @@ class NoteService {
       forkedFrom: basedOn == null
           ? null
           : ForkOrigin(recordId: noteId, changeId: basedOn),
+      copyCause: cause,
       document: forked.document,
     );
     await _writeWholeNote(copyId, copy);
     await _gateway.markDirty(RecordKind.note, subject: copyId);
     return copyId;
+  }
+
+  /// Every unreviewed copy in the account, keyed by each note it marks.
+  ///
+  /// Both the copy and the note it forked off map to the same mark, so the
+  /// review is reachable from either card and opens the same pair either way
+  /// (`data/note_repository.dart`).
+  Stream<Map<String, NoteCopyMark>> watchCopyMarks() => _notes.watchCopyMarks();
+
+  /// Keeps both notes and stops calling either one a copy.
+  ///
+  /// The whole of the resolution: nothing about the two notes changes except
+  /// that neither is waiting to be reviewed. `forkedFrom` stays exactly where
+  /// it is — the copy still came from that record, and a history view still
+  /// walks it (`doc/adr/0027-fork-detection-and-resolution.md` §4).
+  ///
+  /// It is also the one outcome that needs a write of its own. Keep-one
+  /// clears the marking by trashing the copy, which is a write that already
+  /// happens; here the two notes stay as they are, so there is nothing else
+  /// for the mark to be derived from.
+  Future<void> keepBothOf(String copyId) =>
+      _writeThenQueue(copyId, () => _notes.clearCopyCause(copyId));
+
+  /// Keeps the note the copy forked off, and trashes the copy.
+  ///
+  /// Through the ordinary trash, so it is undoable for the retention window
+  /// and every device converges on it by ordinary sync
+  /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`). Restoring the copy
+  /// restores the marking with it, because the mark is derived from the copy
+  /// being live rather than stored beside it.
+  Future<void> keepTheirsOf(String copyId) => trash(copyId);
+
+  /// Puts the copy's content on the note it forked off, then trashes the
+  /// copy.
+  ///
+  /// **The original is the note that survives, in both keep-one outcomes.**
+  /// It is the record that owns the shared past — pre-fork versions live
+  /// once, under its id — so resolving onto it keeps the survivor's whole
+  /// history and leaves no `forkedFrom` dangling because of a user's choice
+  /// (`doc/design-notes/2026-08-20-one-conflict-algorithm.md`).
+  ///
+  /// What moves across is what the user wrote: the title, the document, the
+  /// labels, the colour and the two flags. What does not is what identifies
+  /// the note — its creation time, its place in the user's order, and its own
+  /// provenance. The copy's rank was minted at the top of the account by this
+  /// device rather than chosen, and carrying it over would move a note the
+  /// user only edited.
+  ///
+  /// The new version is an ordinary edit and is stamped now, which is what it
+  /// is: the user has just decided. It leaves the outbox linearly — this
+  /// device holds the original's head — and the trashed copy pushes a version
+  /// of itself rather than a competing one of the original.
+  ///
+  /// **A copy nobody ever opened carries no document**, and [_writeWholeNote]
+  /// leaves the original's body alone rather than emptying it — its reading
+  /// of an absent document is "a note nobody has opened", not "a note whose
+  /// content was cleared". So the rare fork whose local side never had a body
+  /// on this device keeps the original's. That is the conservative direction:
+  /// the alternative discards text over a field that was never written.
+  ///
+  /// Does nothing when either note is gone, which is the same reading the
+  /// review's degraded case makes: there is nothing to keep it onto.
+  Future<void> keepMineOf(String copyId, {required String originalId}) async {
+    await _transactor.run(() async {
+      final copy = await snapshot(copyId);
+      final original = await snapshot(originalId);
+      if (copy == null || original == null) return;
+      await _writeWholeNote(originalId, _chosen(copy, over: original));
+      await _gateway.markDirty(RecordKind.note, subject: originalId);
+      await trash(copyId);
+    });
+  }
+
+  /// The original wearing the copy's content: the user's text on the record
+  /// that owns the history.
+  NoteSnapshot _chosen(NoteSnapshot copy, {required NoteSnapshot over}) {
+    return NoteSnapshot(
+      title: copy.title,
+      pinned: copy.pinned,
+      archived: copy.archived,
+      labelIds: copy.labelIds,
+      document: copy.document,
+      createdAt: over.createdAt,
+      updatedAt: DateTime.now(),
+      colour: copy.colour,
+      rank: over.rank,
+      // The original is live -- the review offers this only while it is --
+      // and keeping the copy's stamp would put the survivor in the trash.
+      trashedAt: null,
+      // Its own, never the copy's. The original may itself have forked off
+      // something, and it is not a copy of the note being resolved into it.
+      forkedFrom: over.forkedFrom,
+      copyCause: over.copyCause,
+    );
   }
 
   /// Says copies now exist that nobody asked for, so the shell can tell the
@@ -686,13 +803,6 @@ class NoteService {
   /// see is a missed notice rather than a lost edit. The copies themselves
   /// are the durable surface (`doc/adr/0027-fork-detection-and-resolution.md`).
   Stream<NoteCopyNotice> get copyNotices => _copyNotices.stream;
-
-  /// Marks a copy as one, without hiding what it holds.
-  ///
-  /// The prefix rather than a suffix, so the two sides do not read as the
-  /// same note in a list that truncates titles.
-  String _conflictedTitle(String title) =>
-      title.isEmpty ? 'Conflicted copy' : 'Conflicted copy: $title';
 
   /// Writes both halves of a note from one snapshot.
   ///

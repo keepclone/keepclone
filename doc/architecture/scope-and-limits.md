@@ -19,10 +19,12 @@ it closes quietly.
 
 ## What is not built yet
 
-- **Reviewing a conflict copy.** The copy is created, titled and synced, and
-  the user is told it exists. Comparing the two sides, merging by hand, or
-  collapsing back to one note is F013 — as is recovering the overwritten
-  side of an *inbound* fork, which is reported today and nothing more.
+- **Recovering the overwritten side of an inbound fork.** It is reported
+  today and nothing more, and it stays that way: the gap that lets a
+  compliant client produce one is closed at the server rather than repaired
+  at the client (`B022`). Reviewing a *conflict copy* is built — compare the
+  two sides, keep both or keep one — and merging by hand is declined rather
+  than missing.
 - **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
   client must do when it re-logs-in holding stale edits; that half is not
   built.

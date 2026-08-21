@@ -7,6 +7,7 @@ import '../../../sync/sync_module.dart';
 import '../../domain/label_index.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note.dart';
+import '../../domain/note_copy_mark.dart';
 import '../../domain/note_copy_notice.dart';
 import '../../domain/note_list_item.dart';
 import '../../domain/note_service.dart';
@@ -41,10 +42,12 @@ class NotesListCubit extends Cubit<NotesListState> {
            sortOrder: NotesListPreferences.defaults.sortOrder,
            sortDirection: NotesListPreferences.defaults.sortDirection,
            selectedNoteIds: const {},
+           copyMarks: const {},
          ),
        ) {
     unawaited(_restoreView());
     _labelsSubscription = _labelService.watchIndex().listen(_onLabels);
+    _copyMarksSubscription = _noteService.watchCopyMarks().listen(_onCopyMarks);
   }
 
   final NoteService _noteService;
@@ -53,6 +56,7 @@ class NotesListCubit extends Cubit<NotesListState> {
   final DevicePreferencesService _preferences;
   StreamSubscription<List<NoteListItem>>? _notesSubscription;
   StreamSubscription<LabelIndex>? _labelsSubscription;
+  StreamSubscription<Map<String, NoteCopyMark>>? _copyMarksSubscription;
 
   /// The most recent of each source, kept because either can emit alone and
   /// the visible list is a function of both.
@@ -120,6 +124,14 @@ class NotesListCubit extends Cubit<NotesListState> {
     }
     _emitVisibleNotes();
   }
+
+  /// The conflicts still open in the account.
+  ///
+  /// Watched beside the notes rather than derived from them: both sides of a
+  /// conflict have to be markable, and the note a copy forked off may sit in
+  /// a view this list is not showing.
+  void _onCopyMarks(Map<String, NoteCopyMark> marks) =>
+      emit(state.copyWith(copyMarks: marks));
 
   void _emitVisibleNotes() {
     final labelId = state.view == NotesView.label ? state.labelFilterId : null;
@@ -317,6 +329,7 @@ class NotesListCubit extends Cubit<NotesListState> {
   Future<void> close() {
     unawaited(_notesSubscription?.cancel());
     unawaited(_labelsSubscription?.cancel());
+    unawaited(_copyMarksSubscription?.cancel());
     return super.close();
   }
 }

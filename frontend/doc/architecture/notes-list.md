@@ -147,9 +147,10 @@ The layout is rebuilt when any of these move, and reused otherwise:
   `didUpdateWidget`
 - the width, which arrives from a `LayoutBuilder`
 - the text scale or the theme — through `didChangeDependencies`
-- **the attention markers.** A marker takes 22 pixels off the title's width,
-  which is enough to wrap it onto another line. It is an input for that
-  reason and not for its own sake.
+- **the markers.** A marker takes 22 pixels off the title's width, which is
+  enough to wrap it onto another line. They are an input for that reason and
+  not for their own sake — and it is *whether* a card is marked that the
+  prediction needs, never which of the two markers it is.
 
 `NoteCardMetrics` memoizes per card, so an edit to one note re-measures that
 note rather than the account. A recompute keeps the existing instance when a
@@ -165,6 +166,34 @@ that height, and the note overflowed its tile by every line the user had
 since added. The key is now the `NoteListItem` itself — a value, so it
 compares by content and costs a reference rather than a copy of the text —
 with the strip's entries and the marker beside it.
+
+## One marker slot, and two things that want it
+
+A card's title row has room for exactly one marker, and two facts compete for
+it: sync's, that this note's record has something outstanding
+([`sync-status.md`](sync-status.md)), and the notes domain's, that this note
+is one side of a copy nobody has reviewed
+([`conflict-review.md`](conflict-review.md)). **Sync wins**, because a record
+the account will not take is the more urgent thing to say.
+
+Both draw at `NoteCardGeometry.markerSize` in the same slot, so
+`note_card_metrics.dart` takes one boolean and never learns which marker it
+measured. A second marker beside the first would make the prediction wrong by
+22 pixels on every card wearing both, and the symptom is cards overlapping.
+
+The two arrive by different routes and that is deliberate: sync's is a
+sentence resolved from `SyncStatus` in the widget tree, while the copy's
+comes down the cubit's state from a query in the notes domain — because
+whether a copy still has a counterpart is a fact about *two* notes, and the
+second of them may be in the archive or under a label the list is filtered
+away from. Neither vocabulary is derived from the other
+([ADR-0024](../../../doc/adr/0024-unapplicable-records-are-quarantined.md)
+§9).
+
+**The copy marker is a tap target; the sync marker is not.** A card opens its
+note, so the review gets a control of its own rather than overloading that
+one, and the target is left at the icon's own size — Material's 48-pixel
+minimum would be taller than the row the prediction measured.
 
 ## Sections, and the two index spaces they create
 

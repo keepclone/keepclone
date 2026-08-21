@@ -29,6 +29,7 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
+import 'package:keepclone/notes/domain/note_copy_cause.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
@@ -659,11 +660,14 @@ void main() {
     );
     await deviceB.flush();
 
-    // B's text is a note of its own...
-    const restoredTitle = 'Conflicted copy: Weekend plans, edited offline';
+    // B's text is a note of its own, under the title B wrote and marked as
+    // a copy on the record rather than in that title.
     final visible = await deviceB.notes.watchNotes(archived: false).first;
-    final restored = visible.where((i) => i.note.title == restoredTitle);
+    final restored = visible.where(
+      (i) => i.note.copyCause == NoteCopyCause.deletedElsewhere,
+    );
     check(restored).length.equals(1);
+    check(restored.single.note.title).equals('Weekend plans, edited offline');
     // ...the note the account deleted stays deleted here...
     check(await deviceB.notes.getNote(note.id)).isNull();
     // ...and the account never sees that id again, while the copy reaches

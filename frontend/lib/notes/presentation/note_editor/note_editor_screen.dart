@@ -17,7 +17,10 @@ import '../../../sync/presentation/record_attention_text.dart';
 import '../../../sync/sync_module.dart';
 import '../../domain/editor_session.dart';
 import '../../domain/label_service.dart';
+import '../../domain/note_copy_mark.dart';
 import '../../domain/note_service.dart';
+import '../conflict_review/conflict_review_screen.dart';
+import '../conflict_review/note_copy_text.dart';
 import '../labels/labels_screen.dart';
 import '../trash/widgets/trash_confirmations.dart';
 import 'note_editor_style.dart';
@@ -270,6 +273,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                       autoFocus: widget.justCreated && !readOnly,
                       header: _Header(
                         attention: attention,
+                        copyMark: session.copyMark,
                         titleController: _titleController,
                         onTitleChanged: session.updateTitle,
                         onMoveToBody: readOnly
@@ -740,6 +744,7 @@ Future<void> _handOffToTheBody(EditorState editorState) async {
 class _Header extends StatelessWidget {
   const _Header({
     required this.attention,
+    required this.copyMark,
     required this.titleController,
     required this.onTitleChanged,
     required this.onMoveToBody,
@@ -747,6 +752,9 @@ class _Header extends StatelessWidget {
   });
 
   final RecordAttention? attention;
+
+  /// The conflict this note is one side of, or null when it is not one.
+  final NoteCopyMark? copyMark;
   final TextEditingController titleController;
   final ValueChanged<String> onTitleChanged;
 
@@ -771,6 +779,10 @@ class _Header extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (record != null) _AttentionStrip(record: record, readOnly: readOnly),
+        // Under sync's strip where a note has both, in the order the card's
+        // one marker is chosen in: a record the account will not take is the
+        // more urgent thing to read first.
+        if (copyMark case final mark?) _CopyStrip(mark: mark),
         TextField(
           controller: titleController,
           readOnly: readOnly,
@@ -829,6 +841,57 @@ class _AboveTheKeyboard extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(bottom: keyboard),
       child: child,
+    );
+  }
+}
+
+/// Says this note is one side of a conflict, and leads to the review.
+///
+/// The same sentence the card's marker carries, in the slot the editor
+/// already has for what is outstanding about a note. Deliberately not part of
+/// [_AttentionStrip]: that vocabulary is sync's and is documented as unable
+/// to name note content, while a copy's cause is the notes domain's own
+/// (`notes/presentation/conflict_review/note_copy_text.dart`).
+///
+/// Quiet rather than coloured as a fault: nothing is wrong, and both sides of
+/// the note are safe. It is offered even on a note that refuses edits —
+/// reading the two versions is not writing either of them.
+class _CopyStrip extends StatelessWidget {
+  const _CopyStrip({required this.mark});
+
+  final NoteCopyMark mark;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colours = theme.colorScheme;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colours.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            copyMarkSentenceFor(mark),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colours.onSurfaceVariant,
+            ),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: () => unawaited(openConflictReview(context, mark)),
+              child: Text(copyReviewTitleFor(mark)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

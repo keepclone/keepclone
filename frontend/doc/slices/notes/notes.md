@@ -6,6 +6,8 @@ documents, labels, the editor, the list, the search and the trash.
 ```text
 data/                  six repositories, and the six tables they own
 domain/                NoteService, LabelService, and two record handlers
+presentation/conflict_review/  the two sides of a copy, and the three
+                       ways out of it
 presentation/labels/   the label screen and the inline picker
 presentation/note_editor/   the editor screen, its bottom bar and markup row
 presentation/notes_list/    the list, its masonry, its cards and the drawer
@@ -38,7 +40,9 @@ compared through `LabelIndex`
 ([`labels.md`](../../architecture/labels.md)), order is a rank string
 ([ADR-0015](../../../../doc/adr/0015-ordering-via-rank-strings.md)), and
 trashing is a state with a retention window rather than a delete
-([`trash.md`](../../architecture/trash.md)).
+([`trash.md`](../../architecture/trash.md)), and a copy nobody asked for
+carries a cause on the record from which its marking is derived
+([`conflict-review.md`](../../architecture/conflict-review.md)).
 
 ## What a change here obliges
 

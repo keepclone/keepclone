@@ -352,9 +352,17 @@ void main() {
     String documentOf(EditorSession session) =>
         session.editorState.document.toJson().toString();
 
-    Future<List<NoteRow>> notesTitled(String title) => (database.select(
-      database.notes,
-    )..where((t) => t.title.equals(title))).get();
+    /// The copies this device kept without asking, by the title they carry.
+    ///
+    /// The cause on the record is the handle, not the title: a copy's title
+    /// is the user's own text, unchanged, so it no longer tells a copy from
+    /// the note it forked off
+    /// (`doc/design-notes/2026-08-20-one-conflict-algorithm.md`).
+    Future<List<NoteRow>> copiesTitled(String title) =>
+        (database.select(database.notes)
+              ..where((t) => t.title.equals(title))
+              ..where((t) => t.copyCause.isNotNull()))
+            .get();
 
     test('is shown when the editor has nothing outstanding', () async {
       // A note you are reading stays live, as it does in Keep. Nothing of
@@ -446,9 +454,11 @@ void main() {
       check(
         settled,
       ).isNotNull().has((n) => n.title, 'title').equals('from the laptop');
-      // ...and what was on screen is a note of its own.
-      final copies = await notesTitled('Conflicted copy: shared');
+      // ...and what was on screen is a note of its own, under the title the
+      // user wrote and marked as a conflict on the record.
+      final copies = await copiesTitled('shared');
       check(copies).length.equals(1);
+      check(copies.single.copyCause).equals('edited_in_two_places');
       final copyDocument = await noteService.loadDocumentJson(copies.single.id);
       check(copyDocument).isNotNull().contains('my text');
       check(await noteService.isHolding(noteId)).isFalse();
@@ -503,7 +513,7 @@ void main() {
         check(
           settled,
         ).isNotNull().has((n) => n.title, 'title').equals('from the laptop');
-        check(await notesTitled('Conflicted copy: shared')).length.equals(1);
+        check(await copiesTitled('shared')).length.equals(1);
       },
     );
   });

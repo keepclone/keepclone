@@ -7,8 +7,9 @@ one — that is [`wire-contract.md`](wire-contract.md).
 ## One note, one snapshot
 
 A note syncs as a single snapshot carrying both its metadata (title,
-pinned, archived, labels, `colour`, rank, `trashed_at`) and its document
-content ([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
+pinned, archived, labels, `colour`, rank, `trashed_at`, and — for a note the
+client kept as a copy of another — `forked_from` and `copy_cause`) and its
+document content ([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
 
 The client still separates Note from Document as a UI and state boundary —
 the notes list reads note state without touching document blobs, and

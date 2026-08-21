@@ -1,3 +1,5 @@
+import 'note_copy_cause.dart';
+
 /// Notes this device copied without asking, and what made it.
 ///
 /// Two causes, one surface. The same note edited in two places keeps both
@@ -9,7 +11,8 @@
 /// **Always a notice and never a modal.** Both are automatic and already
 /// durable by the time this exists, so there is nothing to decide and nothing
 /// worth interrupting; the copies themselves are the durable surface. Missing
-/// one costs nothing — the copies are in the list, titled as copies.
+/// one costs nothing — the copies are in the list, marked as copies, and the
+/// mark is what leads back to the review (`presentation/conflict_review/`).
 class NoteCopyNotice {
   /// One note that was edited here and elsewhere at the same time.
   NoteCopyNotice.editedInTwoPlaces(String copyId)
@@ -34,14 +37,4 @@ class NoteCopyNotice {
 
   /// The copy to offer to open, when there is exactly one worth offering.
   String? get openableCopyId => copyIds.length == 1 ? copyIds.first : null;
-}
-
-/// Why a copy exists.
-enum NoteCopyCause {
-  /// Two devices edited one note without seeing each other's version.
-  editedInTwoPlaces,
-
-  /// The account deleted the note while this device was signed out, and this
-  /// device came back with an edit for it.
-  deletedElsewhere,
 }
