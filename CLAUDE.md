@@ -73,8 +73,10 @@ cd frontend && fvm flutter test      # unit + widget + integration tests
 ```
 
 `doc/toolbox.md` is the full list — every command run here, the question
-it answers and who reaches for it. A command without a row there is not
-shipped.
+it answers and who reaches for it. A toolchain command without a row
+there is not shipped. The page covers this repository's own toolchain
+and by-hand checks: `cairn` and `roady` carry their own toolbox pages,
+and a shell tool like `grep` needs no row.
 
 A `PreToolUse` hook refuses a Bash call that runs the toolchain any other
 way; cairn's own `doc/reference/guard.md` says what it refuses and what
