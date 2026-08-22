@@ -1,15 +1,13 @@
-# Where this repository's work records are, and who roady writes as.
+# Where this repository's work records are.
+#
+# One key, and that is the whole of it: everything about the board —
+# who commits to it, where its overview lands — is in the store's own
+# .cairn/roady.yml. One fact, one home.
 #
 # roady finds this file by walking up from the working directory, the
 # way git finds .git. The store is a sibling directory: single and
 # shared, so every working tree of this repository is a sibling of it
-# and ../keepclone-roadmap resolves identically from each one.
+# and ../roadmap resolves identically from each one.
 
 store: ../roadmap
 
-identity:
-  name:  roady
-  email: roady@localhost
-
-# Left to roady: <store>/gen/tasks.csv.
-overview:
