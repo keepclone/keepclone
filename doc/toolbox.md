@@ -76,6 +76,14 @@ and server disagreeing about the wire format — and it skips itself when
 no backend is up. So a green suite on its own does not mean the wire was
 checked; bring the stack up first if the change touches it.
 
+A stack that is up but *older than the branch* is the third state, and
+the one that costs: the suite goes red with failures that have nothing
+to do with the change under test. The stack is machine-wide — the
+compose file fixes `name: keepclone`, so every worktree shares one, and
+rebuilding it to fix your run replaces everybody else's. Establish the
+baseline before the first edit rather than reading the failures as
+yours.
+
 ```sh
 cd frontend && fvm flutter test
 ```
