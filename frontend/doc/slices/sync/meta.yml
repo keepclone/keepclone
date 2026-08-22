@@ -5,7 +5,7 @@ owns:
   - frontend/lib/sync/**
   - frontend/lib/_gen/sync/**
   - frontend/test/sync/**
-  - frontend/test/integration/live_backend_sync_test.dart
+  - frontend/test_live/**
 
 may_depend_on:
   - slice: core

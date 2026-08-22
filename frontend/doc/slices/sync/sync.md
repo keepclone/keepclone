@@ -41,6 +41,8 @@ and none of them fails loudly.
 client has to keep reading what it can and quarantine what it cannot
 ([ADR-0024](../../../../doc/adr/0024-unapplicable-records-are-quarantined.md)).
 
-**The live backend test is this slice's**, and it skips itself when no
-backend is up. A green suite therefore does not mean the wire was checked;
-bring the stack up when the change touches it.
+**The live backend check is this slice's**, and it is not in the default
+suite: `test_live/` is a test root of its own, outside the directory
+`flutter test` collects. A change that touches the wire is the reason to
+run it — `cd frontend && fvm flutter test test_live/`, against a stack
+built from the branch — because nothing else here will.

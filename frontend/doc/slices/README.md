@@ -20,7 +20,7 @@ cut.
 | [`notes`](notes/notes.md) | `lib/notes/` | notes, documents, labels, the editor, the list and the trash |
 | [`settings`](settings/settings.md) | `lib/settings/` | what the account has settled, and what stays on this device |
 | [`sync`](sync/sync.md) | `lib/sync/` | the gateway, the engine, the outbox — and one banner |
-| [`test-support`](test-support/test-support.md) | `test/support/` | the widget-test harness and the suite's two configs |
+| [`test-support`](test-support/test-support.md) | `test/support/` | the widget-test harness and the suite's config |
 
 Feature-first, matching the backend's package-by-feature layout. Every slice
 with source under `lib/` also owns its generated files: `lib/_gen/` mirrors

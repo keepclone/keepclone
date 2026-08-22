@@ -69,20 +69,14 @@ cd frontend && fvm flutter analyze
 **Who** both · **Reference**
 [`frontend/README.md`](../frontend/README.md#testing)
 
-Unit, widget and integration tests. One of them,
-`test/integration/live_backend_sync_test.dart`, drives the real sync
-stack against a running backend and is the only test that catches client
-and server disagreeing about the wire format — and it skips itself when
-no backend is up. So a green suite on its own does not mean the wire was
-checked; bring the stack up first if the change touches it.
+Unit and widget tests, and the only gate on this page whose answer
+depends on nothing but the tree. It reaches no network and no container:
+the one check that talks to a real server lives outside `test/` and is
+[run on purpose](#cd-frontend--fvm-flutter-test-test_live), so which
+containers a developer happens to have running cannot move this result.
 
-A stack that is up but *older than the branch* is the third state, and
-the one that costs: the suite goes red with failures that have nothing
-to do with the change under test. The stack is machine-wide — the
-compose file fixes `name: keepclone`, so every worktree shares one, and
-rebuilding it to fix your run replaces everybody else's. Establish the
-baseline before the first edit rather than reading the failures as
-yours.
+A green suite therefore does not mean the wire was checked. It never
+did; the difference is that it no longer means the opposite either.
 
 ```sh
 cd frontend && fvm flutter test
@@ -160,13 +154,68 @@ python3 -m unittest discover -s bin/tests
 **Who** both · **Reference** [`backend/README.md`](../backend/README.md#run-it)
 
 Postgres plus the backend on `:8080`, schema migrated on startup. That is
-the whole deployment, and it is also the precondition for the two checks
-below and for the frontend's live sync test. Once per clone in the sense
-that matters: everything that talks to a server needs this first.
+the whole deployment, and it is also the precondition for the three checks
+below. Once per clone in the sense that matters: everything that talks to a
+server needs this first.
+
+**It is machine-wide.** The compose file fixes `name: keepclone`, so every
+worktree on this machine shares one stack and whichever session started it
+last decides which revision it is. Rebuilding it to fix your own run
+replaces everybody else's; where that matters, bring up
+[a stack of your own](#cd-backend--backend_portport-docker-compose--p-project-up---build--d)
+instead.
 
 ```sh
 cd backend && docker compose up --build -d
 curl localhost:8080/actuator/health
+```
+
+### `cd frontend && fvm flutter test test_live/`
+
+**Who** both · **Reference**
+[`frontend/README.md`](../frontend/README.md#testing)
+
+The only check that catches the client and the server disagreeing about
+the wire format: the real client sync stack, two simulated devices, push
+and cross-device pull against a running backend. Everything else in the
+client stubs the network out.
+
+**Run it whenever a change touches the wire contract** — an endpoint, a
+payload shape, the version header, what a push claims. Nothing else will:
+it is not in `fvm flutter test`, which collects `frontend/test` and only
+that, and `test_live/` is deliberately outside it.
+
+It fails rather than skips on every state that is not "the wire agrees",
+including a stack that answers but predates the branch. Where the stack on
+`:8080` is not built from your branch, give it one of its own rather than
+rebuilding the shared one.
+
+```sh
+cd frontend && fvm flutter test test_live/
+cd frontend && fvm flutter test test_live/ \
+    --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8091
+```
+
+### `cd backend && BACKEND_PORT=<port> docker compose -p <project> up --build -d`
+
+**Who** both · **Reference**
+[`backend/README.md`](../backend/README.md#a-stack-of-your-own)
+
+A stack that is nobody else's. The compose file fixes `name: keepclone`, so
+the stack above is machine-wide: every worktree shares it, and rebuilding it
+to suit one branch replaces the one everybody else is running against. `-p`
+overrides that name — containers, network and database volume all separate —
+and the published port is already `${BACKEND_PORT:-8080}`.
+
+Reach for it when a check has to run against *this* branch's server, which
+is most often the live sync check above. Every check that talks to a server
+takes an address: `--base-url`, `--server-url`, `--dart-define`. Take it
+down with the same project name, and `-v` so its database goes too.
+
+```sh
+cd backend && BACKEND_PORT=8091 \
+    docker compose -p keepclone-mine up --build -d
+cd backend && docker compose -p keepclone-mine down -v
 ```
 
 ### `cd backend && python3 tool/smoke_test.py`

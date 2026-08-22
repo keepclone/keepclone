@@ -1,19 +1,38 @@
 /// Drives the real client sync stack against a real backend.
 ///
-/// Everything else in `test/` stubs the network out, so this is the only
-/// check that the client and server actually agree on the wire format -- the
-/// thing most likely to break silently when either side changes.
+/// Everything in `test/` stubs the network out, so this is the only check
+/// that the client and server actually agree on the wire format -- the thing
+/// most likely to break silently when either side changes.
 ///
-/// Requires a backend on [_defaultServerUrl]:
+/// **Run it on purpose, and run it when the wire changes:**
 ///
 /// ```shell
-/// cd backend && docker compose up --build -d
-/// cd frontend && fvm flutter test test/integration/live_backend_sync_test.dart \
-///     --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8080
+/// cd backend  && docker compose up --build -d
+/// cd frontend && fvm flutter test test_live/
 /// ```
 ///
-/// Skips itself when no backend is reachable, so `fvm flutter test` stays
-/// green on a machine that has not started one.
+/// `--dart-define=KEEPCLONE_SERVER_URL=<url>` points it somewhere other than
+/// [_defaultServerUrl] -- at a stack of your own, which is what to bring up
+/// when the shared one is not built from this branch (`backend/README.md`).
+///
+/// **This directory is not `test/`, and that is the whole mechanism.**
+/// `flutter test` with no path scans `test/` and only `test/`, so nothing
+/// here can join the default suite by being named the ordinary way. Two
+/// things follow, and both are the point:
+///
+/// * `fvm flutter test` answers the same on every machine, whatever
+///   containers happen to be running on it.
+/// * Every state that is not "the wire agrees" is red here. A missing stack
+///   fails in [setUpAll]; a stack older than this branch fails in the case
+///   that needs it. Nothing skips, because a skip and a pass are told apart
+///   by nobody.
+///
+/// There is deliberately no `flutter_test_config.dart` beside this file.
+/// The suite-wide one initialises the widget binding, whose `HttpOverrides`
+/// answers 400 to every request; out here the tool's search for a config
+/// walks up and stops at `pubspec.yaml` without finding one, so real HTTP
+/// works because of where this file lives rather than because something
+/// switched the shield off (`frontend/doc/architecture/testing.md`).
 library;
 
 import 'dart:convert';
@@ -49,7 +68,7 @@ import 'package:keepclone/sync/domain/sync_codec.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 
-import '../support/test_services.dart';
+import '../test/support/test_services.dart';
 
 const _defaultServerUrl = String.fromEnvironment(
   'KEEPCLONE_SERVER_URL',
@@ -254,9 +273,12 @@ class _Device {
 ///
 /// **Server-side only, on purpose.** It speaks raw HTTP rather than going
 /// through this device's transport, so a client that stopped sending the
-/// claim cannot make the check that tests it quietly stand down. What it is
-/// for is the other direction: this file runs in the default suite, and the
-/// stack a developer has up may well predate the branch under test.
+/// claim cannot make the check that tests it quietly stand down.
+///
+/// What it buys is a diagnosis rather than a verdict. The case below fails
+/// either way against a server that does not enforce the claim; asking
+/// first is what turns "the client kept both sides and should not have"
+/// into "the stack you pointed this at is older than the branch".
 Future<bool> _backendEnforcesTheClaim(Uri serverUrl, String token) async {
   final recordId = _uuid();
   Future<http.Response> push(Object body) => http.post(
@@ -302,15 +324,30 @@ String _uuid() {
       '${'89ab'[random.nextInt(4)]}${block(3)}-${block(12)}';
 }
 
-Future<bool> _backendIsUp(Uri serverUrl) async {
+/// Fails the whole file when nothing is serving at [serverUrl].
+///
+/// The failure is the feature. A check that stands down when its
+/// precondition is missing reports the same thing whether the wire agrees
+/// or was never asked, and nobody can tell those apart afterwards.
+Future<void> _requireBackend(Uri serverUrl) async {
+  Object? reason;
   try {
     final response = await http
         .get(serverUrl.resolve('/actuator/health'))
         .timeout(const Duration(seconds: 3));
-    return response.statusCode == 200;
-  } on Object {
-    return false;
+    if (response.statusCode == 200) return;
+    reason = 'it answered ${response.statusCode}';
+  } on Object catch (error) {
+    reason = error;
   }
+  throw StateError(
+    'no keepclone backend at $serverUrl ($reason).\n'
+    'Start one:      cd backend && docker compose up --build -d\n'
+    'Or your own:    cd backend && BACKEND_PORT=8091 '
+    'docker compose -p keepclone-mine up --build -d\n'
+    'and point this check at it with '
+    '--dart-define=KEEPCLONE_SERVER_URL=http://localhost:8091',
+  );
 }
 
 /// Puts both devices on one fresh account: A creates it, B joins with A's
@@ -329,12 +366,11 @@ Future<void> _connectBoth(Uri serverUrl, _Device a, _Device b) async {
 }
 
 void main() {
-  // Real HTTP works here because this directory's own
-  // `flutter_test_config.dart` overrides the suite-wide one and initialises
-  // no widget-test binding — see the why there before adding one.
   final serverUrl = Uri.parse(_defaultServerUrl);
   late _Device deviceA;
   late _Device deviceB;
+
+  setUpAll(() => _requireBackend(serverUrl));
 
   setUp(() {
     deviceA = _Device('integration-device-a');
@@ -349,11 +385,6 @@ void main() {
   test(
     'a note edited on one device reaches another through the backend',
     () async {
-      if (!await _backendIsUp(serverUrl)) {
-        markTestSkipped('no backend at $serverUrl');
-        return;
-      }
-
       await _connectBoth(serverUrl, deviceA, deviceB);
 
       // Device A writes a note the way the UI does.
@@ -406,11 +437,6 @@ void main() {
   );
 
   test('a note trashed on one device disappears on the other', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     await _connectBoth(serverUrl, deviceA, deviceB);
 
     final note = await deviceA.notes.createNote();
@@ -440,11 +466,6 @@ void main() {
   });
 
   test('a trashed note is purged once its window has run out', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     // The whole deletion path in one test, which is what `F007` wiring the
     // editor's delete made reachable: the trashed snapshot, the retention
     // window, `DELETE /sync/records/{id}`, and the tombstone that tells the
@@ -496,11 +517,6 @@ void main() {
   });
 
   test('a note deleted forever is dropped by the other device', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     // The same path the test above walks, reached by the other trigger a
     // purge now has: the trash screen's "delete forever" rather than the
     // window elapsing (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
@@ -540,11 +556,6 @@ void main() {
   });
 
   test('a label created on one device reaches another with no note', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     await _connectBoth(serverUrl, deviceA, deviceB);
 
     // The assertion this whole record model exists for: a label with no
@@ -567,11 +578,6 @@ void main() {
   });
 
   test('a label renamed on one device is renamed on the other', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     await _connectBoth(serverUrl, deviceA, deviceB);
 
     final labelId = (await deviceA.labels.create('erands'))!;
@@ -596,11 +602,6 @@ void main() {
   });
 
   test('the labels record settles at one version on the server', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     await deviceA.createAccount(serverUrl);
 
     final labelsRecordId = await deviceA.settings.labelsRecordId();
@@ -619,11 +620,6 @@ void main() {
   });
 
   test('a device the server signed out re-reads the log on return', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     final apiKey = await deviceA.createAccount(serverUrl);
     final recoveryCode = deviceA.auth.keyring!.recoveryCode;
     await deviceB.enrol(
@@ -665,11 +661,6 @@ void main() {
   });
 
   test('a returning device with undelivered work re-reads too', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     final apiKey = await deviceA.createAccount(serverUrl);
     final recoveryCode = deviceA.auth.keyring!.recoveryCode;
     await deviceB.enrol(
@@ -721,11 +712,6 @@ void main() {
   });
 
   test('an edit for a note the account deleted comes back new', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     // The device that deletes keeps nothing in its trash, so the purge is due
     // as soon as the note is trashed rather than in a week. Negative rather
     // than zero: `trashed_at` is stored to the second, so a note trashed in
@@ -797,18 +783,14 @@ void main() {
   });
 
   test('a note raced between two devices keeps both sides', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     await _connectBoth(serverUrl, deviceA, deviceB);
     if (!await _backendEnforcesTheClaim(serverUrl, deviceA.auth.token!)) {
-      // A reachable backend older than this branch. Every other case in this
-      // file runs against one, so it stays a skip with a reason rather than
-      // a red suite for whoever has a stack up from last week.
-      markTestSkipped('the backend at $serverUrl predates the push claim');
-      return;
+      throw StateError(
+        'the backend at $serverUrl predates the push claim, so this case '
+        'cannot be checked against it.\n'
+        'Give it a stack built from this branch: cd backend && '
+        'BACKEND_PORT=8091 docker compose -p keepclone-mine up --build -d',
+      );
     }
 
     final note = await deviceA.notes.createNote();
@@ -864,11 +846,6 @@ void main() {
   });
 
   test('a second push of the same queue is harmless', () async {
-    if (!await _backendIsUp(serverUrl)) {
-      markTestSkipped('no backend at $serverUrl');
-      return;
-    }
-
     await deviceA.createAccount(serverUrl);
     final note = await deviceA.notes.createNote();
     await deviceA.notes.togglePinned(note.id);

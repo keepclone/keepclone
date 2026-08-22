@@ -19,6 +19,32 @@ migrated on startup. The client then points at `http://<this-host>:8080`.
 (see `docker-compose.yml`), put TLS in front of it, and consider disabling
 open registration — the defaults assume a private LAN or WireGuard subnet.
 
+### A stack of your own
+
+The compose file fixes `name: keepclone`, so the stack above is
+machine-wide: every checkout on this machine shares it, and rebuilding it
+to suit one branch replaces the one everybody else is using. Where that
+matters — a check that has to run against *this* branch's server — give
+the stack its own project name and its own port instead of rebuilding the
+shared one:
+
+```shell
+BACKEND_PORT=8091 docker compose -p keepclone-mine up --build -d
+curl localhost:8091/actuator/health
+```
+
+`-p` overrides the name in the file, so the containers, the network and the
+database volume are all separate; `BACKEND_PORT` is already what the file
+publishes on. Everything that talks to a server takes an address, so point
+the check at it — `smoke_test.py --base-url`,
+`golden_path_check.py --server-url`, and the client's live sync check
+through its `--dart-define`. Take it down with the same project name, and
+`-v` so its database goes with it:
+
+```shell
+docker compose -p keepclone-mine down -v
+```
+
 ## Develop
 
 Requires any JDK 17+ to launch Gradle and a running Docker daemon (for

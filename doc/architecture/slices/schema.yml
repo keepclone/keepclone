@@ -44,10 +44,17 @@ registries:
     nothing about the architecture. Ownership still covers the test tree,
     because "which slice is this file in?" is a question about every file.
 
+    A component may have more than one test root, and the client has two.
+    `flutter test` collects `frontend/test` and nothing else, so a check
+    that must not run in the default suite lives in `frontend/test_live`:
+    out of the runner's reach, and owned all the same. Which root a file
+    is under says nothing about which slice owns it — `test_live` is the
+    sync slice's, like the rest of what the wire owes.
+
   frontend:
     directory: frontend/doc/slices/
     source_roots: [frontend/lib]
-    test_roots: [frontend/test]
+    test_roots: [frontend/test, frontend/test_live]
 
   backend:
     directory: backend/doc/slices/

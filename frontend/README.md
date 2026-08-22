@@ -66,11 +66,27 @@ fvm flutter test           # unit + widget tests
 fvm flutter analyze        # static analysis
 ```
 
-`test/integration/live_backend_sync_test.dart` additionally drives the real
-sync stack against a running backend, and is the only test that catches the
-client and server disagreeing about the wire format. Start the backend
-(`cd ../backend && docker compose up -d`) and it runs as part of the suite
-above; without one, it skips itself.
+`test_live/live_backend_sync_test.dart` drives the real sync stack against
+a running backend, and is the only check that catches the client and server
+disagreeing about the wire format. It is not in the suite above — that is
+what `test_live/` means, since `fvm flutter test` collects `test/` and
+nothing else — so run it yourself when a change touches the wire:
+
+```bash
+cd ../backend && docker compose up --build -d
+fvm flutter test test_live/
+```
+
+It fails, rather than skipping, when no stack answers or the one that does
+predates the branch. Where the machine-wide stack on `:8080` is not built
+from your branch, give this one a stack of its own instead of rebuilding
+that one — [`backend/README.md`](../backend/README.md#a-stack-of-your-own)
+— and point the check at it:
+
+```bash
+fvm flutter test test_live/ \
+    --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8091
+```
 
 For a real on-device check, see `tool/golden_path_check.py`. It drives the
 whole golden path on a connected device or emulator — enrol on a real

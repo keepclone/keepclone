@@ -26,7 +26,8 @@ cd frontend                          # only the frontend uses fvm!
 
 fvm flutter pub get
 fvm flutter analyze                  # static analysis; keep it at zero issues
-fvm flutter test                     # unit + widget + integration tests
+fvm flutter test                     # unit + widget tests
+fvm flutter test test_live/          # the wire, against a real backend
 fvm dart run build_runner build
 fvm dart format .
 ```
@@ -144,11 +145,17 @@ the root `CLAUDE.md`. Dart specifics:
   implementing the real interface. No `mockito`/`mocktail`.
 * **Network:** inject an `http.Client` and use `package:http/testing.dart`'s
   `MockClient`. Never let a unit test reach the network.
-* **Cross-boundary tests** live in `test/integration/` as ordinary VM tests
-  and skip themselves when the backend is unreachable. They deliberately do
-  *not* use `package:integration_test`, which is for device-driven UI runs
-  and would force the whole suite to need a device. `tool/golden_path_check.py`
-  covers the on-device path instead.
+* **Cross-boundary tests** live in `test_live/` as ordinary VM tests, and
+  that directory is not `test/` on purpose: `fvm flutter test` collects
+  `test/` and only `test/`, so they run when somebody asks for them
+  (`fvm flutter test test_live/`) and never because a container happened
+  to be up. They fail rather than skip when the stack they need is missing
+  or older than the branch. They deliberately do *not* use
+  `package:integration_test`, which is for device-driven UI runs and would
+  force the whole suite to need a device — and for the same reason the
+  directory must never be called `integration_test/`, which flutter reads
+  as exactly that. `tool/golden_path_check.py` covers the on-device path
+  instead.
 * **`tool/golden_path_check.py` drives the whole golden path on a device**
   through `adb` — enrol on a real server, create, edit, format, label,
   delete to the trash, sync — and checks each step twice over: once against
