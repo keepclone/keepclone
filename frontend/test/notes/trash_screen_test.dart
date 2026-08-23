@@ -3,9 +3,11 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/note_palette.dart';
+import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 import 'package:keepclone/notes/presentation/trash/trash_screen.dart';
+import 'package:keepclone/notes/presentation/trash/widgets/trash_confirmations.dart';
 import 'package:keepclone/notes/presentation/trash/widgets/trash_banner.dart';
 import 'package:keepclone/notes/presentation/trash/widgets/trashed_note_card.dart';
 
@@ -18,6 +20,55 @@ void main() {
     await harness.noteService.updateTitle(note.id, title);
     await harness.noteService.trash(note.id);
     return note.id;
+  }
+
+  /// A stale-based edit, as the outbox gate hands one over.
+  NoteSnapshot forkedEdit(String title) {
+    final now = DateTime.now();
+    return NoteSnapshot(
+      rank: 'n',
+      title: title,
+      pinned: false,
+      archived: false,
+      labelIds: const [],
+      createdAt: now,
+      updatedAt: now,
+      document: null,
+    );
+  }
+
+  /// The copy "keep both" mints off [noteId], found by the row that was not
+  /// there before.
+  ///
+  /// Read out of the table rather than off a stream: a widget test that
+  /// awaits a drift stream deadlocks against the fake clock
+  /// (`frontend/doc/architecture/testing.md`).
+  Future<String> copyOf(
+    TestHarness harness,
+    String noteId,
+    String title,
+  ) async {
+    final before = await harness.database.select(harness.database.notes).get();
+    await harness.noteService.keepBoth(
+      noteId,
+      forkedEdit(title),
+      basedOn: 'change-1',
+    );
+    final after = await harness.database.select(harness.database.notes).get();
+    final known = {for (final row in before) row.id};
+    return after.firstWhere((row) => !known.contains(row.id)).id;
+  }
+
+  /// A note in the trash whose past a live copy of it still depends on.
+  Future<({String originalId, String copyId})> trashedWithACopy(
+    TestHarness harness, {
+    String title = 'Shopping list',
+  }) async {
+    final original = await harness.noteService.createNote();
+    await harness.noteService.updateTitle(original.id, title);
+    final copyId = await copyOf(harness, original.id, '$title, my version');
+    await harness.noteService.trash(original.id);
+    return (originalId: original.id, copyId: copyId);
   }
 
   testWithHarness('the drawer opens the trash', (tester, harness) async {
@@ -293,6 +344,186 @@ void main() {
       // reports the shape of the screen without acting on it.
       check(find.textContaining('will be deleted').evaluate()).isEmpty();
     });
+  });
+
+  group('the history a delete would take with it', () {
+    testWithHarness('delete forever says how many notes lose their past', (
+      tester,
+      harness,
+    ) async {
+      await trashedWithACopy(harness);
+
+      await tester.pumpWidget(harness.wrap(const TrashScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete forever'));
+      await tester.pumpAndSettle();
+
+      // The sentence the note already had, and the cost after it.
+      check(
+        find
+            .textContaining('This note is deleted from every device')
+            .evaluate(),
+      ).isNotEmpty();
+      check(
+        find
+            .textContaining(
+              'This note holds the earlier versions of 1 other note that was '
+              'split off it.',
+            )
+            .evaluate(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('a note nothing forked off asks what it always asked', (
+      tester,
+      harness,
+    ) async {
+      await trashedNote(harness, 'Shopping list');
+
+      await tester.pumpWidget(harness.wrap(const TrashScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete forever'));
+      await tester.pumpAndSettle();
+
+      check(
+        find
+            .text(
+              'This note is deleted from every device, with its history. This '
+              'cannot be undone.',
+            )
+            .evaluate(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('cancelling a warned delete writes nothing', (
+      tester,
+      harness,
+    ) async {
+      final notes = await trashedWithACopy(harness);
+
+      await tester.pumpWidget(harness.wrap(const TrashScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete forever'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      check(await harness.noteService.trashedPastWindow()).isEmpty();
+      check(await harness.noteService.getNote(notes.originalId)).isNotNull();
+      check(await harness.noteService.getNote(notes.copyId)).isNotNull();
+    });
+
+    testWithHarness('empty trash counts the notes losing out, not the cards', (
+      tester,
+      harness,
+    ) async {
+      // O and its copy A are both in the trash, and A's own copy B is live.
+      // B loses the same past twice over, and the question is about B.
+      final original = await harness.noteService.createNote();
+      final middle = await copyOf(harness, original.id, 'my version');
+      await copyOf(harness, middle, 'my other version');
+      await harness.noteService.trash(original.id);
+      await harness.noteService.trash(middle);
+
+      await tester.pumpWidget(harness.wrap(const TrashScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Empty trash'));
+      await tester.pumpAndSettle();
+
+      check(
+        find
+            .textContaining(
+              'These notes hold the earlier versions of 1 other note that '
+              'was split off them.',
+            )
+            .evaluate(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('a card says what still depends on the note', (
+      tester,
+      harness,
+    ) async {
+      // The retention window running out asks nobody, so the card is where
+      // the dependency has to be said while there is still time to act.
+      await trashedWithACopy(harness);
+
+      await tester.pumpWidget(harness.wrap(const TrashScreen()));
+      await tester.pumpAndSettle();
+
+      check(
+        find.text("1 note shares this note's history").evaluate(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('a card nothing forked off says nothing', (
+      tester,
+      harness,
+    ) async {
+      await trashedNote(harness, 'Shopping list');
+
+      await tester.pumpWidget(harness.wrap(const TrashScreen()));
+      await tester.pumpAndSettle();
+
+      check(find.textContaining('shares this note').evaluate()).isEmpty();
+    });
+
+    testWithHarness('the line goes when the last dependent is trashed', (
+      tester,
+      harness,
+    ) async {
+      final notes = await trashedWithACopy(harness);
+
+      await tester.pumpWidget(harness.wrap(const TrashScreen()));
+      await tester.pumpAndSettle();
+      check(
+        find.text("1 note shares this note's history").evaluate(),
+      ).isNotEmpty();
+
+      // Trashed from somewhere else entirely; nothing tells this screen.
+      await harness.noteService.trash(notes.copyId);
+      await tester.pumpAndSettle();
+
+      check(find.textContaining('shares this note').evaluate()).isEmpty();
+    });
+  });
+
+  /// No harness: the question is the shared builder's own, and mounting it
+  /// directly is what lets the screen be small and the text large.
+  testWidgets('the longest question can be read to the end', (tester) async {
+    // An `AlertDialog` gives its content whatever height is left and clips
+    // the rest, reporting nothing. The half that would go is the half saying
+    // what the delete costs.
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  confirmEmptyTrash(context, count: 3, historyDependents: 3),
+              child: const Text('Empty'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Empty'));
+    await tester.pumpAndSettle();
+
+    final message = find.textContaining('These notes hold');
+    final box = tester.renderObject<RenderBox>(message);
+    check(
+      box.size.height,
+    ).isGreaterOrEqual(box.getMaxIntrinsicHeight(box.size.width));
+    // And the way out is still on the screen, not scrolled off with it.
+    check(tester.getRect(find.text('Cancel')).bottom).isLessThan(480);
   });
 
   testWithHarness('tapping a card opens the note read-only', (

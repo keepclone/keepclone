@@ -265,6 +265,29 @@ void main() {
       check(find.text('Undo').evaluate()).isNotEmpty();
     });
 
+    testWithHarness('trashes the copy without asking anything', (
+      tester,
+      harness,
+    ) async {
+      // Keep-one lands on the original, which is the record that owns the
+      // shared past, so nothing is destroyed by choosing here — and
+      // `doc/adr/0027-fork-detection-and-resolution.md` §5 requires this
+      // flow to stay free of modals. What the copy takes with it is said on
+      // its card in the trash instead.
+      final conflict = await _aConflict(harness);
+      await tester.pumpWidget(
+        harness.wrap(ConflictReviewScreen(copyId: conflict.copyId)),
+      );
+      await tester.pumpAndSettle();
+
+      await _press(tester, 'Keep theirs');
+
+      check(find.byType(AlertDialog).evaluate()).isEmpty();
+      check(
+        await _rowOf(harness, conflict.copyId),
+      ).has((r) => r.trashedAt, 'trashedAt').isNotNull();
+    });
+
     testWithHarness('undoing it brings the note and the marking back', (
       tester,
       harness,

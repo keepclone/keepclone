@@ -34,7 +34,10 @@ whose height the list *predicts* may not, and `NoteCard` says so
 ([ADR-0031](../../../doc/adr/0031-the-notes-list-computes-its-own-layout.md)).
 Whether the trash gets a masonry of its own is a question after `F054`.
 
-**The banner states the rule once, and no card counts down.** Keep does the
+**The banner states the rule once, and no card counts down.** The one line a
+card can grow says what *depends* on the note rather than how long it has —
+see below — and it is true until something changes it, so it still needs
+nothing that re-renders on a timer. Keep does the
 same, and the alternative was a per-note deadline that needs a "time left"
 formatter and changes on a screen nobody is watching. The number comes from
 `SettingsService.current.trashWindow`, never a hard-coded seven days, so a
@@ -77,6 +80,43 @@ Three consequences worth knowing:
 - **The request is never pushed.** The alternative is a snapshot of a note
   whose content says to destroy it, and it buys nothing: a device too offline
   to issue the `DELETE` is too offline to push anything.
+
+**Every delete a person confirms names what it takes from the copies that
+forked off it.** A conflict copy's history starts at the fork; everything
+before that belongs to both notes and is stored once, under the original's
+record id
+([ADR-0027](../../../doc/adr/0027-fork-detection-and-resolution.md) §4). So
+purging the original destroys versions the copy reaches no other way, and
+until the question said so the app destroyed them silently.
+
+All four questions in `trash_confirmations.dart` take a count and append one
+sentence built in one place, so the four cannot drift apart — and zero
+appends nothing, so a note nothing forked off asks exactly the question it
+always asked, word for word. The count comes from
+`NoteService.countHistoryDependentsOf`: a local walk over
+`forked_from_record_id` across the notes already on the device, transitive,
+through trashed links and counting only live notes. Nothing is stored,
+nothing is pushed, and a dependent going in the same act does not count —
+trashing a note together with the only copy of it raises nothing, because
+afterwards nothing live is left to have lost anything.
+
+**Two paths are exempt, for two different reasons.**
+
+- **The window expiring asks nobody**, which is the commonest purge of all.
+  Holding the note back instead would be storage the user can neither see nor
+  reclaim, so the dependency is stated on the trashed note's own card while
+  the clock is still running: *"1 note shares this note's history"*. The
+  count comes from `watchHistoryDependentCounts`, watched rather than read
+  with the card, because the note that ends the dependency is somewhere else
+  entirely — trashing the last copy has to take the line off a card on this
+  screen.
+- **Keep-one raises nothing.** It trashes the copy, ADR-0027 §5 requires that
+  flow to stay free of modals, and the copy is then here, where its card says
+  what depends on it ([`conflict-review.md`](conflict-review.md)).
+
+The screen's own two questions read the count rather than adding the cards
+up. One live copy can hold its past under two notes in the trash at once — a
+chain whose middle is also trashed — so a sum would count it twice.
 
 **A trashed note opens in the ordinary editor, read-only.** It learns that
 from `Note.trashedAt` — the row the editor already watches — rather than from

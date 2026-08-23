@@ -40,6 +40,50 @@ as a different cause. A cause this build does not know reads as absent: it is
 a marking rather than content, and holding a note back over one would cost
 the user their text to say nothing they could not already see.
 
+## What deleting the original costs the copy
+
+`forked_from` is not only provenance. A copy's own history starts at the
+fork, and everything before it lives once, under the record the copy came
+from ([ADR-0027](../../../doc/adr/0027-fork-detection-and-resolution.md) §4).
+Purging that record destroys those versions, and they exist nowhere else:
+moving them to the copy is structurally impossible, because the record id is
+authenticated data the ciphertext is bound to.
+
+So the delete says so first. Every deletion a person confirms — trashing one
+note, trashing a selection, delete-forever, emptying the trash — names how
+many live notes hold their past under what is going, and can be cancelled;
+the four questions and the two exemptions are in
+[`trash.md`](trash.md). The answer is
+`NoteService.countHistoryDependentsOf`, over `liveDependentsByAncestor` in
+[`fork_lineage.dart`](../../lib/notes/domain/fork_lineage.dart), and the same
+walk watched per note is what the trash's cards read.
+
+### A trashed copy still links the chain, and a cleared `copy_cause` still depends on the past
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/data/note_repository.dart
+    - frontend/lib/notes/domain/fork_lineage.dart
+    - frontend/lib/notes/presentation/trash/**
+```
+
+Two mistakes, and both look like the obvious thing to write.
+
+**Filtering `trashed_at IS NULL` inside the walk** collapses two rules into
+one. Traversing and counting are separate: in `B -> A -> O` a trashed `A` is
+not a dependent — it is on its way out and has nothing left to lose — but it
+is still the link that makes `B` one, so dropping it from the input loses the
+chain. Traverse everything; count only the live.
+
+**Reaching for `watchCopyMarks`** because it is the query that already exists.
+It answers a different question at a different depth: it filters on
+`copy_cause IS NOT NULL`, which is the *unreviewed* marking, and it joins
+exactly one hop. "Keep both" clears the cause and deliberately leaves
+`forked_from` alone, so a copy the user has already reviewed still depends on
+the original's versions — and marks would silently stop warning about
+exactly those.
+
 ## The marking is derived from the two notes
 
 `NoteRepository.watchCopyMarks` is one left self-join over `notes`, and its

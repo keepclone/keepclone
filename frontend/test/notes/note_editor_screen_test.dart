@@ -1273,6 +1273,41 @@ void main() {
       ).isNotEmpty();
     });
 
+    testWithHarness('names what the copies of the note lose with it', (
+      tester,
+      harness,
+    ) async {
+      // The original owns the shared past, so trashing it starts a clock on
+      // versions the copy has no other way to reach
+      // (`doc/adr/0027-fork-detection-and-resolution.md` §4).
+      final original = await aNoteCalled(harness, 'Groceries');
+      await harness.noteService.keepBoth(
+        original.id,
+        NoteSnapshot(
+          rank: 'n',
+          title: 'Groceries, my version',
+          pinned: false,
+          archived: false,
+          labelIds: const [],
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+          document: null,
+        ),
+        basedOn: 'change-1',
+      );
+
+      await chooseDeleteFromTheList(tester, harness, title: 'Groceries');
+
+      check(
+        find
+            .textContaining(
+              'This note holds the earlier versions of 1 other note that '
+              'was split off it.',
+            )
+            .evaluate(),
+      ).isNotEmpty();
+    });
+
     testWithHarness('a note this device may not write cannot be deleted', (
       tester,
       harness,
@@ -1488,6 +1523,44 @@ void main() {
 
       check(find.byType(NoteEditorScreen).evaluate()).isEmpty();
       check(await harness.noteService.trashedPastWindow()).deepEquals([noteId]);
+    });
+
+    testWithHarness('deleting forever names what goes with the note', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.updateTitle(note.id, 'Groceries');
+      await harness.noteService.keepBoth(
+        note.id,
+        NoteSnapshot(
+          rank: 'n',
+          title: 'Groceries, my version',
+          pinned: false,
+          archived: false,
+          labelIds: const [],
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+          document: null,
+        ),
+        basedOn: 'change-1',
+      );
+      await harness.noteService.trash(note.id);
+      await openEditor(tester, harness, note.id);
+
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete forever'));
+      await tester.pumpAndSettle();
+
+      check(
+        find
+            .textContaining(
+              'This note holds the earlier versions of 1 other note that '
+              'was split off it.',
+            )
+            .evaluate(),
+      ).isNotEmpty();
     });
 
     testWithHarness('says why a tap does nothing, and offers the way out', (

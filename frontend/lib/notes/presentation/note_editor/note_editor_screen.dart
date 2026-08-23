@@ -366,17 +366,30 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`), and the note leaves
   /// the list on its own, since the list watches for trashed notes leaving it.
   ///
-  /// The window, the navigator and the messenger are all read before the
-  /// first `await`, because they are found through a context whose route is
-  /// about to be gone. The messenger is the app's rather than this screen's,
-  /// so the notice outlives the pop and lands over the list — where the user
-  /// is by the time they decide they did not mean it.
+  /// **The question also says what the delete costs the copies that forked
+  /// off this note**, when any live note's past is stored under it
+  /// (`doc/adr/0027-fork-detection-and-resolution.md` §4). That count is a
+  /// read, so it is the one thing here that has to be awaited before the
+  /// dialog — hence the `mounted` check, which the reads below it do not
+  /// need.
+  ///
+  /// The window, the navigator and the messenger are all read before that
+  /// `await`, because they are found through a context whose route is about
+  /// to be gone. The messenger is the app's rather than this screen's, so the
+  /// notice outlives the pop and lands over the list — where the user is by
+  /// the time they decide they did not mean it.
   Future<void> _trashNote() async {
     final notes = context.read<NoteService>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final window = context.read<SettingsService>().current.trashWindow;
-    final confirmed = await confirmTrashNote(context, window: window);
+    final dependents = await notes.countHistoryDependentsOf([widget.noteId]);
+    if (!mounted) return;
+    final confirmed = await confirmTrashNote(
+      context,
+      window: window,
+      historyDependents: dependents,
+    );
     if (!confirmed) return;
     await notes.trash(widget.noteId);
     navigator.pop();
@@ -413,10 +426,19 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// before its own purge. Nothing waits for the server: the delete goes out
   /// on the next flush and is owed until it does
   /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
+  ///
+  /// The question names what goes with the note, which for a note copies
+  /// forked off is more than the note
+  /// (`doc/adr/0027-fork-detection-and-resolution.md` §4).
   Future<void> _deleteForever() async {
     final notes = context.read<NoteService>();
     final navigator = Navigator.of(context);
-    final confirmed = await confirmDeleteForever(context);
+    final dependents = await notes.countHistoryDependentsOf([widget.noteId]);
+    if (!mounted) return;
+    final confirmed = await confirmDeleteForever(
+      context,
+      historyDependents: dependents,
+    );
     if (!confirmed) return;
     await notes.deleteForever(widget.noteId);
     navigator.pop();

@@ -12,6 +12,7 @@ import '../../sync/domain/record_kind.dart';
 import '../data/document_repository.dart';
 import '../data/held_note_version_repository.dart';
 import '../data/note_repository.dart';
+import 'fork_lineage.dart';
 import 'fork_origin.dart';
 import 'held_note_version.dart';
 import 'note.dart';
@@ -707,6 +708,46 @@ class NoteService {
   /// review is reachable from either card and opens the same pair either way
   /// (`data/note_repository.dart`).
   Stream<Map<String, NoteCopyMark>> watchCopyMarks() => _notes.watchCopyMarks();
+
+  /// How many live notes would lose their past if every note in [noteIds]
+  /// went for good.
+  ///
+  /// The question every confirmed delete asks first. Pre-fork versions live
+  /// once, under the record a copy forked off, and the copy reaches them by
+  /// following `forked_from` -- so purging that record destroys versions
+  /// nothing else holds, and the app has to say so before it happens
+  /// (`doc/adr/0027-fork-detection-and-resolution.md` §4).
+  ///
+  /// **A dependent going in the same act does not count.** Trashing a note
+  /// together with the only copy of it raises nothing: afterwards there is
+  /// nothing live left to have lost anything.
+  ///
+  /// A local read over the notes already on the device. Nothing is pushed and
+  /// nothing new is stored -- the original carries no back-pointer, because a
+  /// version whose only content is bookkeeping is an edit nobody made (§4
+  /// again).
+  Future<int> countHistoryDependentsOf(Iterable<String> noteIds) async {
+    final deleted = noteIds.toSet();
+    if (deleted.isEmpty) return 0;
+    final byAncestor = liveDependentsByAncestor(await _notes.forkEdges());
+    final losing = <String>{for (final id in deleted) ...?byAncestor[id]};
+    return losing.difference(deleted).length;
+  }
+
+  /// How many live notes depend on each note's history, and again whenever
+  /// that changes.
+  ///
+  /// What the trash's cards read. The retention window running out is the one
+  /// purge nobody is present to be asked about, so the dependency is on the
+  /// card while the clock is still running
+  /// (`frontend/doc/architecture/trash.md`).
+  Stream<Map<String, int>> watchHistoryDependentCounts() =>
+      _notes.watchForkEdges().map(
+        (edges) => {
+          for (final entry in liveDependentsByAncestor(edges).entries)
+            entry.key: entry.value.length,
+        },
+      );
 
   /// Keeps both notes and stops calling either one a copy.
   ///

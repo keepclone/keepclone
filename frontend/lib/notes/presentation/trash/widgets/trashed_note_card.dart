@@ -25,12 +25,22 @@ class TrashedNoteCard extends StatelessWidget {
   const TrashedNoteCard({
     super.key,
     required this.item,
+    required this.historyDependents,
     required this.onTap,
     required this.onRestore,
     required this.onDeleteForever,
   });
 
   final NoteListItem item;
+
+  /// How many live notes hold their past under this one, and zero for a note
+  /// nothing forked off — which is nearly all of them.
+  ///
+  /// The line it draws is the answer to the purge nobody can be asked about:
+  /// the retention window running out is unattended, so the dependency is
+  /// stated here while the clock is still running
+  /// (`frontend/doc/architecture/trash.md`).
+  final int historyDependents;
 
   /// Opens the note read-only. Tapping a trashed note in Keep opens it; it
   /// simply refuses the edit.
@@ -72,6 +82,7 @@ class TrashedNoteCard extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ),
+              if (historyDependents > 0) _SharedHistoryLine(historyDependents),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -90,6 +101,47 @@ class TrashedNoteCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// What the account loses along with this note, said where there is still
+/// time to act on it.
+///
+/// A statement, not a countdown. It is true until something changes it —
+/// restoring the note, or the last copy going — and the trash deliberately
+/// has nothing that re-renders on a timer
+/// (`frontend/doc/architecture/trash.md`).
+class _SharedHistoryLine extends StatelessWidget {
+  const _SharedHistoryLine(this.count);
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final notes = count == 1 ? 'note shares' : 'notes share';
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          Icon(
+            Icons.account_tree_outlined,
+            size: 14,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              "$count $notes this note's history",
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

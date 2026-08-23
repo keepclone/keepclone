@@ -231,6 +231,15 @@ class NotesListCubit extends Cubit<NotesListState> {
   Future<void> setColour(List<String> noteIds, String? colour) =>
       _act(() => _noteService.setColourOfAll(noteIds, colour));
 
+  /// How many live notes outside [noteIds] hold their past under one of
+  /// them, which is what the question before a batch trash has to say
+  /// (`doc/adr/0027-fork-detection-and-resolution.md` §4).
+  ///
+  /// A read, so it does not go through [_act]: nothing was written and the
+  /// sync count cannot have moved.
+  Future<int> countHistoryDependentsOf(List<String> noteIds) =>
+      _noteService.countHistoryDependentsOf(noteIds);
+
   /// Moves every note named to the trash.
   Future<void> trashNotes(List<String> noteIds) =>
       _act(() => _noteService.trashAll(noteIds));

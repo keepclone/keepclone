@@ -11,12 +11,15 @@ import 'trash_state.dart';
 
 /// The trash, the window it runs on, and whether the banner has been read.
 ///
-/// All three are watched rather than read once. The notes have to be: a
+/// All four are watched rather than read once. The notes have to be: a
 /// restore or a delete-forever is meant to empty the card out from under the
 /// user, and both are ordinary writes to rows this stream already follows.
 /// The window has to be because it is the account's and another device can
 /// change it. The dismissal has to be so that tapping "Got it" removes the
-/// banner without this screen keeping a second copy of the answer.
+/// banner without this screen keeping a second copy of the answer. And the
+/// history dependencies have to be because the note that ends one of them is
+/// somewhere else entirely — trashing the last copy has to take the line off
+/// a card on this screen.
 class TrashCubit extends Cubit<TrashState> {
   TrashCubit({
     required NoteService noteService,
@@ -33,12 +36,16 @@ class TrashCubit extends Cubit<TrashState> {
            // the banner away on an installation that had read it; starting
            // undismissed shows it for one frame on one that had.
            bannerDismissed: true,
+           historyDependents: const {},
          ),
        ) {
     _notesSubscription = _notes.watchTrash().listen(_onNotes);
     _settingsSubscription = settingsService.watch().listen(_onSettings);
     _bannerSubscription = _preferences.watchTrashBannerDismissed().listen(
       _onBannerDismissed,
+    );
+    _dependentsSubscription = _notes.watchHistoryDependentCounts().listen(
+      _onHistoryDependents,
     );
   }
 
@@ -48,6 +55,7 @@ class TrashCubit extends Cubit<TrashState> {
   late final StreamSubscription<List<NoteListItem>> _notesSubscription;
   late final StreamSubscription<ClientSettings> _settingsSubscription;
   late final StreamSubscription<bool> _bannerSubscription;
+  late final StreamSubscription<Map<String, int>> _dependentsSubscription;
 
   void _onNotes(List<NoteListItem> notes) => emit(state.copyWith(notes: notes));
 
@@ -56,6 +64,19 @@ class TrashCubit extends Cubit<TrashState> {
 
   void _onBannerDismissed(bool dismissed) =>
       emit(state.copyWith(bannerDismissed: dismissed));
+
+  void _onHistoryDependents(Map<String, int> counts) =>
+      emit(state.copyWith(historyDependents: counts));
+
+  /// How many live notes would lose their past if every note named went for
+  /// good, which is what the two questions on this screen have to say
+  /// (`doc/adr/0027-fork-detection-and-resolution.md` §4).
+  ///
+  /// Read rather than taken from [state], because emptying the trash asks
+  /// about several notes at once and one live copy can hold its past under
+  /// two of them — a sum of the per-note counts would count it twice.
+  Future<int> countHistoryDependentsOf(Iterable<String> noteIds) =>
+      _notes.countHistoryDependentsOf(noteIds);
 
   Future<void> dismissBanner() => _preferences.dismissTrashBanner();
 
@@ -75,6 +96,7 @@ class TrashCubit extends Cubit<TrashState> {
     unawaited(_notesSubscription.cancel());
     unawaited(_settingsSubscription.cancel());
     unawaited(_bannerSubscription.cancel());
+    unawaited(_dependentsSubscription.cancel());
     return super.close();
   }
 }

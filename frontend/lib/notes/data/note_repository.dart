@@ -6,6 +6,7 @@ import '../domain/fork_origin.dart';
 import '../domain/note.dart';
 import '../domain/note_copy_cause.dart';
 import '../domain/note_copy_mark.dart';
+import '../domain/note_fork_edge.dart';
 import '../domain/note_list_item.dart';
 import '../domain/note_snapshot.dart';
 import '../domain/note_sort_direction.dart';
@@ -283,6 +284,62 @@ class NoteRepository {
           ),
         );
     return cleared > 0;
+  }
+
+  /// Every note's link to the note it forked off, read once.
+  ///
+  /// What the questions asked before a delete are answered from. A one-shot
+  /// read on purpose: a dialog that corrected itself while it was up would be
+  /// answering a question other than the one the user is reading, the same
+  /// stance the retention window is quoted under.
+  ///
+  /// Over every note, trashed included. Which of them count is
+  /// `domain/fork_lineage.dart`'s rule and not this query's -- a chain runs
+  /// through the trash, and a `WHERE` here would break it.
+  Future<List<NoteForkEdge>> forkEdges() async =>
+      _forkEdgesFrom(await _selectForkEdges().get());
+
+  /// The same projection, watched, for the one purge nobody is asked about.
+  ///
+  /// Deduplicated for the reason [watchCopyMarks] is, and narrowed for the
+  /// same reason it is: this query re-runs on every write to `notes`, and a
+  /// title typed anywhere in the account must not rebuild the trash over a
+  /// lineage that did not move.
+  Stream<List<NoteForkEdge>> watchForkEdges() =>
+      _selectForkEdges().watch().map(_forkEdgesFrom).distinct(_sameEdges);
+
+  /// `id`, `forked_from_record_id` and `trashed_at`, in a stable order.
+  ///
+  /// Ordered because [watchForkEdges] compares two readings position by
+  /// position: without an `ORDER BY` the same rows may come back in a
+  /// different order, and the deduplication would pass them on as a change.
+  JoinedSelectStatement<HasResultSet, dynamic> _selectForkEdges() =>
+      _db.selectOnly(_db.notes)
+        ..addColumns([
+          _db.notes.id,
+          _db.notes.forkedFromRecordId,
+          _db.notes.trashedAt,
+        ])
+        ..orderBy([OrderingTerm.asc(_db.notes.id)]);
+
+  /// The projected rows as the walk reads them.
+  List<NoteForkEdge> _forkEdgesFrom(List<TypedResult> rows) => [
+    for (final row in rows)
+      NoteForkEdge(
+        // The primary key, so a row that came back has one.
+        id: row.read(_db.notes.id)!,
+        forkedFromRecordId: row.read(_db.notes.forkedFromRecordId),
+        trashed: row.read(_db.notes.trashedAt) != null,
+      ),
+  ];
+
+  /// Whether two readings of the lineage say the same thing.
+  static bool _sameEdges(List<NoteForkEdge> a, List<NoteForkEdge> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// Notes trashed longer ago than [cutoff], which the account may now drop.

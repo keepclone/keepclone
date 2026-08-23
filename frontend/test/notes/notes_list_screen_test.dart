@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
 import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/domain/note.dart';
+import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/notes/domain/note_sort_direction.dart';
 import 'package:keepclone/notes/domain/note_sort_order.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
@@ -1114,6 +1115,51 @@ void main() {
       }
     });
 
+    testWithHarness('deleting names what the copies of the selection lose', (
+      tester,
+      harness,
+    ) async {
+      final milk = await _noteTitled(harness, 'Milk');
+      await _noteTitled(harness, 'Bread');
+      await _aCopyOf(harness, milk.id);
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await longPress(tester, 'Milk');
+      await tapCard(tester, 'Bread');
+
+      await chooseFromMore(tester, 'Delete');
+
+      check(
+        find
+            .textContaining(
+              'These notes hold the earlier versions of 1 other note that '
+              'was split off them.',
+            )
+            .evaluate(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('a copy going with the note it came from does not count', (
+      tester,
+      harness,
+    ) async {
+      // Afterwards nothing live is left to have lost anything, so there is
+      // nothing to warn about.
+      final milk = await _noteTitled(harness, 'Milk');
+      await _aCopyOf(harness, milk.id);
+      await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+      await tester.pumpAndSettle();
+      await longPress(tester, 'Milk');
+      await tapCard(tester, 'Milk, my version');
+
+      await chooseFromMore(tester, 'Delete');
+
+      check(find.text('Delete 2 notes?').evaluate()).isNotEmpty();
+      check(
+        find.textContaining('the earlier versions of').evaluate(),
+      ).isEmpty();
+    });
+
     testWithHarness('and then trashes both, with an undo', (
       tester,
       harness,
@@ -1497,6 +1543,26 @@ Future<Note> _noteTitled(TestHarness harness, String title) async {
   final note = await harness.noteService.createNote();
   await harness.noteService.updateTitle(note.id, title);
   return note;
+}
+
+/// The copy "keep both" mints off [noteId], which is a note of its own from
+/// there on (`doc/adr/0027-fork-detection-and-resolution.md` §4).
+Future<void> _aCopyOf(TestHarness harness, String noteId) async {
+  final now = DateTime.now();
+  await harness.noteService.keepBoth(
+    noteId,
+    NoteSnapshot(
+      rank: 'n',
+      title: 'Milk, my version',
+      pinned: false,
+      archived: false,
+      labelIds: const [],
+      createdAt: now,
+      updatedAt: now,
+      document: null,
+    ),
+    basedOn: 'change-1',
+  );
 }
 
 /// The card showing [title], whichever section it ended up in.

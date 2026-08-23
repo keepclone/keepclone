@@ -1661,6 +1661,165 @@ void main() {
     });
   });
 
+  group('the past a delete would take with it', () {
+    /// A stale-based edit, as the outbox gate hands one over.
+    NoteSnapshot forkedEdit(String title) {
+      final now = DateTime.now();
+      return NoteSnapshot(
+        rank: 'n',
+        title: title,
+        pinned: false,
+        archived: false,
+        labelIds: const [],
+        createdAt: now,
+        updatedAt: now,
+        document: null,
+      );
+    }
+
+    /// The copy [keepBoth] just minted off [noteId].
+    Future<String> copyOf(String noteId, String title) async {
+      final before = await database.select(database.notes).get();
+      await service.keepBoth(noteId, forkedEdit(title), basedOn: 'change-1');
+      final after = await database.select(database.notes).get();
+      final known = {for (final row in before) row.id};
+      return after.firstWhere((row) => !known.contains(row.id)).id;
+    }
+
+    test('a note nothing forked off costs nothing', () async {
+      final note = await service.createNote();
+
+      check(await service.countHistoryDependentsOf([note.id])).equals(0);
+    });
+
+    test('the note a copy forked off holds that copy\'s past', () async {
+      final original = await service.createNote();
+      final copyId = await copyOf(original.id, 'Groceries, my version');
+
+      check(await service.countHistoryDependentsOf([original.id])).equals(1);
+      // The copy's own history starts at the fork, so nothing hangs off it.
+      check(await service.countHistoryDependentsOf([copyId])).equals(0);
+    });
+
+    test('a copy the user has already reviewed still counts', () async {
+      // "Keep both" clears the cause and deliberately leaves `forked_from`
+      // alone, so the dependency outlives the review that settled it
+      // (`doc/adr/0027-fork-detection-and-resolution.md` §4).
+      final original = await service.createNote();
+      final copyId = await copyOf(original.id, 'Groceries, my version');
+
+      await service.keepBothOf(copyId);
+
+      check(await service.watchCopyMarks().first).isEmpty();
+      check(await service.countHistoryDependentsOf([original.id])).equals(1);
+    });
+
+    test('a copy going in the same act does not count', () async {
+      final original = await service.createNote();
+      final copyId = await copyOf(original.id, 'Groceries, my version');
+
+      check(
+        await service.countHistoryDependentsOf([original.id, copyId]),
+      ).equals(0);
+    });
+
+    test('a copy already in the trash is nothing left to lose', () async {
+      final original = await service.createNote();
+      final copyId = await copyOf(original.id, 'Groceries, my version');
+
+      await service.trash(copyId);
+
+      check(await service.countHistoryDependentsOf([original.id])).equals(0);
+    });
+
+    test(
+      'a chain through the trash still reaches the note at the top',
+      () async {
+        // B -> A -> O with A trashed. A is not a dependent, and it is still
+        // the link that makes B one.
+        final original = await service.createNote();
+        final middle = await copyOf(original.id, 'Groceries, my version');
+        final leaf = await copyOf(middle, 'Groceries, my other version');
+        await service.trash(middle);
+
+        check(await service.countHistoryDependentsOf([original.id])).equals(1);
+        check(await service.countHistoryDependentsOf([middle])).equals(1);
+        check(await service.countHistoryDependentsOf([leaf])).equals(0);
+      },
+    );
+
+    test(
+      'a copy of a record this device no longer has costs nothing',
+      () async {
+        // The `deleted_elsewhere` case: the record it names was purged, so no
+        // note here holds its past.
+        final gone = await service.createNote();
+        final finished = await services.transactor.run(
+          () => service.resolveDeleted([
+            DeletedRecord(
+              recordId: gone.id,
+              branch: forkedEdit('written while away').toJson(),
+              basedOn: 'change-1',
+            ),
+          ]),
+        );
+        // What sync does next: the record the account deleted leaves the
+        // device, and only the edit it never delivered stays behind.
+        for (final noteId in finished) {
+          await service.forget(noteId);
+        }
+        final notes = await service.watchNotes(archived: false).first;
+
+        check(notes).single;
+        check(
+          await service.countHistoryDependentsOf([notes.single.note.id]),
+        ).equals(0);
+      },
+    );
+
+    test('nothing named is nothing to warn about', () async {
+      check(await service.countHistoryDependentsOf(const [])).equals(0);
+    });
+
+    test('the window still expires a note other notes depend on', () async {
+      // The one purge nobody is present to be asked about, and holding the
+      // note back would be storage the user can neither see nor reclaim
+      // (`doc/design-notes/2026-08-20-one-conflict-algorithm.md`). What
+      // answers this path is the line on the card, not a refusal here.
+      final expired = DateTime.now().subtract(const Duration(days: 10));
+      final original = await service.createNote();
+      await copyOf(original.id, 'Groceries, my version');
+      await service.applyRemote(
+        original.id,
+        NoteSnapshot(
+          rank: 'n',
+          title: 'Groceries',
+          pinned: false,
+          archived: false,
+          labelIds: const [],
+          createdAt: expired,
+          updatedAt: expired,
+          trashedAt: expired,
+          document: null,
+        ),
+      );
+
+      check(await service.countHistoryDependentsOf([original.id])).equals(1);
+      check(await service.trashedPastWindow()).deepEquals([original.id]);
+    });
+
+    test('the trash reads the same dependency per note', () async {
+      final original = await service.createNote();
+      final copyId = await copyOf(original.id, 'Groceries, my version');
+      await service.trash(original.id);
+
+      final counts = await service.watchHistoryDependentCounts().first;
+
+      check(counts).deepEquals({original.id: 1});
+      check(counts[copyId]).isNull();
+    });
+  });
+
   group('a note that is kept', () {
     test('holds a title and survives its editor closing', () async {
       final note = await service.createNote();

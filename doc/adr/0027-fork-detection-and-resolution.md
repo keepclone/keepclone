@@ -69,10 +69,13 @@ binds:
   - doc/architecture/wire-contract.md
   - frontend/lib/sync/domain/fork_outcome.dart
   - frontend/lib/sync/data/record_heads_table.dart
+  - frontend/lib/notes/domain/fork_lineage.dart
   - frontend/lib/notes/domain/fork_origin.dart
   - frontend/lib/notes/domain/note_copy_cause.dart
   - frontend/lib/notes/domain/note_copy_mark.dart
+  - frontend/lib/notes/domain/note_fork_edge.dart
   - frontend/lib/notes/presentation/conflict_review/**
+  - frontend/lib/notes/presentation/trash/widgets/trash_confirmations.dart
   - doc/architecture/sync-loop.md
 detail:
   - doc/architecture.md
@@ -170,11 +173,14 @@ note ([ADR-0002](0002-notes-sync-as-whole-snapshots.md)), so the copy
 functions fully without its ancestry — the pointer serves the history
 view, nothing load-bearing.
 
-Two consequences, accepted: if the original is purged, `forkedFrom`
-dangles, benignly — the history view ends at the fork root and says so.
-And the original carries no back-pointer, because pushing a version whose
-only content is bookkeeping injects an edit nobody made into retained
-history; "forks of this note" is a local index over copies' `forkedFrom`.
+Two consequences, accepted. If the original is purged, `forkedFrom`
+dangles — the history view ends at the fork root and says so. The pointer
+survives that; the versions it named do not, and they exist nowhere else,
+so it is a cost the user is told about before the delete rather than a
+benign one (the 2026-08-23 revision below). And the original carries no
+back-pointer, because pushing a version whose only content is bookkeeping
+injects an edit nobody made into retained history; "forks of this note"
+is a local index over copies' `forkedFrom`.
 
 **5. One gate, two arrival times.** A fork among committed work is
 detected and resolved immediately, in the background. A fork against a
@@ -431,3 +437,39 @@ trash as the undo that makes cleanup reversible, and on
   that names nothing is checked against nothing**, so the field is additive
   and the API floor did not move
   ([ADR-0029](0029-api-version-negotiation.md)).
+
+- **2026-08-23** — §4's dangling pointer is a cost the user is told about,
+  not a benign one (task `F061`).
+
+  "Benign" was true of the pointer and false of the person holding it.
+  Somebody who copies a note assumes the copy is whole and the original is
+  now disposable; it is not, because purging it destroys pre-fork versions
+  that live once and exist nowhere else, and the app said nothing. §4's
+  mechanics are unchanged — history stays referenced rather than copied, and
+  nothing new is stored, pushed or held back.
+
+  **What changes is that the delete says so first.** Every deletion a user
+  confirms — trashing one note, trashing a selection, delete-forever,
+  emptying the trash — names how many live notes hold their past under what
+  is going, in their terms rather than as a pointer, and can be cancelled. A
+  note nothing forked off asks exactly the question it asked before, word for
+  word. The dependency is a local walk over `forked_from_record_id` across
+  the notes already on the device, transitive, through trashed links and
+  counting only live notes; a dependent going in the same act does not count,
+  because afterwards nothing live is left to have lost anything.
+
+  **Two paths are deliberately exempt.** The retention window expiring is
+  unattended and there is nobody to ask, so the dependency is stated on the
+  trashed note's own card while the clock is still running. And keep-one
+  raises nothing: it trashes the copy, which §5 requires to stay free of
+  modals, and it lands on the record that owns the shared past anyway.
+
+  This was argued and settled in
+  `doc/design-notes/2026-08-20-one-conflict-algorithm.md`, which weighed
+  preserving the versions instead and rejected it: moving them is structurally
+  impossible, since the record id is authenticated data the ciphertext is
+  bound to, and retaining them under a deleted record needs a server concept
+  and storage the user can neither see nor reclaim. That note names this task
+  as the one that owes the correction, and its last open question — whether
+  the trash's own expiry and "empty the trash" raise the warning — is what the
+  two exemptions above close.

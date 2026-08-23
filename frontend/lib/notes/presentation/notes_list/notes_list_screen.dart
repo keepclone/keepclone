@@ -211,6 +211,11 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// because the two catch different mistakes — the dialog a press that was
   /// not meant, the notice a decision that changes once the notes are gone
   /// from the list.
+  ///
+  /// **It also names what the selection takes from the copies that forked
+  /// off it** (`doc/adr/0027-fork-detection-and-resolution.md` §4). A copy
+  /// selected along with the note it came from does not count towards that:
+  /// once both are gone there is nothing live left to have lost anything.
   Future<void> _deleteSelection(
     NotesListCubit cubit,
     NotesListState state,
@@ -218,10 +223,13 @@ class _NotesListScreenState extends State<NotesListScreen> {
     final noteIds = state.selectedNoteIds.toList(growable: false);
     final messenger = ScaffoldMessenger.of(context);
     final window = context.read<SettingsService>().current.trashWindow;
+    final dependents = await cubit.countHistoryDependentsOf(noteIds);
+    if (!mounted) return;
     final confirmed = await confirmTrashNotes(
       context,
       count: noteIds.length,
       window: window,
+      historyDependents: dependents,
     );
     if (!confirmed) return;
     await cubit.trashNotes(noteIds);
