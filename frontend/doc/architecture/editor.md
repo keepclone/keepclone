@@ -69,7 +69,7 @@ on it. Since what crosses the network is a snapshot the server never parses,
 swapping editors later is a client-local migration, not a protocol change.
 
 The thing most likely to force a re-evaluation was the checklist experience,
-and half of it has now been built without touching the editor
+and most of it has now been built without touching the editor
 ([`editor-screen.md`](editor-screen.md), "Checkboxes are a mode over the
 note"). It is *not* a second kind of note: in Keep, checkboxes are a view
 toggle over the same content, and inline formatting survives toggling them
@@ -80,10 +80,21 @@ stay a heading under the toggle. The box is additive instead — an attribute
 on the document root, an attribute on a line, and the packaged slot in front
 of every text block — which is app-layer work and nothing more.
 
-What is left is the ordering: drag-to-reorder items, and checked items
-sinking to the bottom. If *that* fights us, `super_editor` (finer per-line
-control) and `flutter_quill` (a Delta model close to Keep's line-based one)
-are the alternatives worth spiking.
+Reordering is answered too, and answered the same way. Dragging a line moves
+a node among its siblings *inside the document* — `Transaction.moveNode`, a
+delete and an insert of the same node — so there is no rank string, no schema
+change and nothing the editor had to be persuaded to do; the order round-trips
+through `content_json` like any other edit. What it cost was app-layer work of
+a different shape: the handle rides in the same packaged slot the box does,
+the preview is a transform per line, and the line under the finger is the
+block's own element re-parented into an overlay
+([`editor-screen.md`](editor-screen.md), "A checklist line is dragged by its
+handle").
+
+What is left is checked items sinking to the bottom, and the indentation that
+goes under them. If *that* fights us, `super_editor` (finer per-line control)
+and `flutter_quill` (a Delta model close to Keep's line-based one) are still
+the alternatives worth spiking.
 
 ## EditorSession: the editor's lifetime, in one object
 

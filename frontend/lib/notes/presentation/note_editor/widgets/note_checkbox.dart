@@ -9,10 +9,11 @@ import '../../../domain/checklist_view.dart';
 
 /// The box in front of one line while the note shows its checkboxes.
 ///
-/// It rides in the block's `actionTrailingBuilder` slot, which is the only
-/// always-visible one: the slot beside it is gated behind a `MouseRegion` and
-/// would leave every box invisible on a phone
-/// (`frontend/doc/architecture/editor.md`).
+/// It rides in the gutter, behind the handle the line is dragged by
+/// (`widgets/note_line_gutter.dart`) — and that gutter rides in the block's
+/// `actionTrailingBuilder` slot, which is the only always-visible one: the
+/// slot beside it is gated behind a `MouseRegion` and would leave every box
+/// invisible on a phone (`frontend/doc/architecture/editor-screen.md`).
 ///
 /// **One box per line, however many visual lines that line wraps to**, and
 /// aligned to the first of them: the wrapper's row already starts its

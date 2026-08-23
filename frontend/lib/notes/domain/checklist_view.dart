@@ -1,6 +1,6 @@
 import 'package:appflowy_editor/appflowy_editor.dart';
 
-/// Checkboxes as a rendering mode over one note, and the four commands that
+/// Checkboxes as a rendering mode over one note, and the commands that
 /// change it (`doc/adr/0007-checklists-are-a-view-over-one-content-model.md`).
 ///
 /// It introduces no node type. A line keeps whatever block it already is —
@@ -15,10 +15,12 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 /// the way `TextMarkup` is, which is what makes it correct when a version
 /// arriving from the account replaces that state entirely.
 ///
-/// **Unlike `TextMarkup`, none of this reads the selection.** The mode is a
-/// property of the whole document and the four commands act on all of it, so
-/// there is no caret for a command to need and none of them is silent for the
-/// want of one.
+/// **Unlike `TextMarkup`, no command here reads the selection to decide
+/// what to do.** The mode is a property of the whole document and its
+/// commands act on all of it, so there is no caret for one to need and none
+/// of them is silent for the want of one. [moveLine] reads it all the same,
+/// and for the opposite reason: it carries the caret over a move that
+/// renumbers the paths under it.
 class ChecklistView {
   const ChecklistView(this.editorState);
 
@@ -119,6 +121,35 @@ class ChecklistView {
     await editorState.apply(transaction, withUpdateSelection: false);
   }
 
+  /// Moves [line] to [toIndex] among its own siblings, taking whatever is
+  /// nested under it along.
+  ///
+  /// **[toIndex] counts the siblings the line is not in.** `moveNode` is a
+  /// delete followed by an insert, and the transaction transforms the
+  /// insertion path against the deletion — so an index taken in the list the
+  /// line is still in is one too high on one side of it, and the classic
+  /// symptom is a line dragged down by exactly one slot not moving at all.
+  /// Counting in the space the line has already left has no such side:
+  /// the line ends up at [toIndex], and [toIndex] where it started is
+  /// exactly the drop that writes nothing.
+  ///
+  /// Nothing but the position changes — not the parent, not the depth, not
+  /// the block type. Order is node order inside the document, so it
+  /// round-trips through `content_json` like any other edit and nothing new
+  /// crosses the wire.
+  Future<void> moveLine(Node line, int toIndex) async {
+    final siblings = line.parent?.children;
+    if (siblings == null) return;
+    final from = siblings.indexOf(line);
+    if (from < 0 || toIndex < 0 || toIndex >= siblings.length) return;
+    if (toIndex == from) return;
+    final caret = _CaretOnItsLine.of(editorState);
+    final path = line.path.parent.child(toIndex > from ? toIndex + 1 : toIndex);
+    final transaction = editorState.transaction..moveNode(path, line);
+    await editorState.apply(transaction, withUpdateSelection: false);
+    caret?.restore(editorState);
+  }
+
   void _untick(Transaction transaction, List<Node> checked) {
     for (final line in checked) {
       transaction.updateNode(line, {checkedKey: null});
@@ -143,5 +174,39 @@ class ChecklistView {
       if (child.delta != null) yield child;
       yield* _linesUnder(child);
     }
+  }
+}
+
+/// Where the caret is, held by the lines it is in rather than by their paths.
+///
+/// A move renumbers every sibling it passes, the moved line included, so a
+/// selection kept as a pair of paths comes back pointing at whichever line
+/// has since taken that index. The node objects survive it — `moveNode`
+/// re-inserts the very node it deleted — so each end is asked for its path
+/// again once the move is done.
+class _CaretOnItsLine {
+  const _CaretOnItsLine(this._selection, this._start, this._end);
+
+  final Selection _selection;
+  final Node _start;
+  final Node _end;
+
+  /// The caret [editorState] currently has, or null when it has none or when
+  /// either end of it is not on a node this document still holds.
+  static _CaretOnItsLine? of(EditorState editorState) {
+    final selection = editorState.selection;
+    if (selection == null) return null;
+    final start = editorState.getNodeAtPath(selection.start.path);
+    final end = editorState.getNodeAtPath(selection.end.path);
+    if (start == null || end == null) return null;
+    return _CaretOnItsLine(selection, start, end);
+  }
+
+  /// Puts the caret back on the same lines, at the same offsets.
+  void restore(EditorState editorState) {
+    editorState.selection = Selection(
+      start: Position(path: _start.path, offset: _selection.start.offset),
+      end: Position(path: _end.path, offset: _selection.end.offset),
+    );
   }
 }

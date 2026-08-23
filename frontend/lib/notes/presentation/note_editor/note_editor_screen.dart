@@ -24,6 +24,7 @@ import '../conflict_review/conflict_review_screen.dart';
 import '../conflict_review/note_copy_text.dart';
 import '../labels/labels_screen.dart';
 import '../trash/widgets/trash_confirmations.dart';
+import 'line_reorder_controller.dart';
 import 'note_editor_style.dart';
 import 'widgets/add_to_note_sheet.dart';
 import 'widgets/checklist_menu.dart';
@@ -115,6 +116,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   // asynchronous and the screen can be popped before it finishes, and a
   // controller that always exists is one dispose() cannot get wrong.
   final TextEditingController _titleController = TextEditingController();
+
+  /// The drag of one checklist line, for as long as this screen is open.
+  ///
+  /// Here rather than inside the editor because the block builders are built
+  /// per frame and a drag has to outlive that: what the lines listen to has
+  /// to be the same object from the grab to the drop
+  /// (`line_reorder_controller.dart`).
+  final LineReorderController _reorder = LineReorderController();
+
   bool _formatting = false;
 
   /// Whether any of the note is still below the bottom strip.
@@ -156,6 +166,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 
   void _onSessionChanged() {
     if (!mounted) return;
+    // A version the account moved on to replaces the whole `EditorState`, and
+    // a drag in flight is holding nodes out of the document that went with it
+    // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+    final editorState = _session?.editorState;
+    if (editorState != null) _reorder.endUnlessOn(editorState);
     final title = _session?.note.title ?? '';
     if (_titleController.text != title) {
       _titleController.text = title;
@@ -168,6 +183,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _session?.removeListener(_onSessionChanged);
     _session?.dispose();
     _titleController.dispose();
+    _reorder.dispose();
     super.dispose();
   }
 
@@ -249,65 +265,82 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           ),
           body: _NoteScroll(
             onMetrics: _readScrollExtent,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: _TapNotice(
-                enabled: trashedAt != null,
-                onTap: _sayItCannotBeEdited,
-                child: HashtagLabelPicker(
-                  editorState: session.editorState,
-                  labels: session.labelIndex,
-                  enabled: !readOnly,
-                  onChosen: session.completeHashtag,
-                  child: RaiseKeyboardOnTap(
-                    enabled: !readOnly,
-                    onTouchWhileClosed: () => _dropKeyboardConnection(session),
-                    child: AppFlowyEditor(
-                      editorState: session.editorState,
-                      editorStyle: noteEditorStyle(Theme.of(context)),
-                      blockComponentBuilders: noteBlockComponentBuilders(
-                        Theme.of(context),
-                      ),
-                      // Keep's set rather than AppFlowy's: no `[] ` turning
-                      // into a checkbox, and no `- ` turning into a bullet
-                      // while the boxes are showing.
-                      characterShortcutEvents: noteCharacterShortcutEvents,
-                      blockWrapper: dimCheckedLines,
-                      // Still selectable and copyable, which is what a note
-                      // the user may read and not write should be.
-                      editable: !readOnly,
-                      // `editable: false` does not keep the keyboard down:
-                      // the editor's keyboard service attaches the IME on
-                      // any selection, and selection is what keeps the note
-                      // copyable. Dropping the service is the only lever,
-                      // and it costs the hardware copy shortcuts — so it is
-                      // spent only where there is a keyboard to keep down.
-                      disableKeyboardService: readOnly && _hasASoftKeyboard,
-                      // A note created for this screen is one the user asked
-                      // to write, so the caret starts in its body and the
-                      // keyboard comes with it; an existing note is something
-                      // to read until it is tapped. A note that refuses edits
-                      // has nothing to type into either way.
-                      autoFocus: widget.justCreated && !readOnly,
-                      header: _Header(
-                        attention: attention,
-                        copyMark: session.copyMark,
-                        titleController: _titleController,
-                        onTitleChanged: session.updateTitle,
-                        onMoveToBody: readOnly
-                            ? null
-                            : () => unawaited(
-                                _handOffToTheBody(session.editorState),
-                              ),
-                        readOnly: readOnly,
-                      ),
-                      footer: NoteLabelChips(
-                        labels: session.labels,
-                        onOpenLabels: () => openLabelSelection(
-                          context,
-                          noteIds: [widget.noteId],
+            // The picker is outside the overlay below it on purpose, and the
+            // overlay is outside the note's inset for a reason of its own:
+            // a line lifted for a drag is carried on a surface that runs the
+            // full width of the note, and an overlay inside the inset could
+            // not reach either edge.
+            child: HashtagLabelPicker(
+              editorState: session.editorState,
+              labels: session.labelIndex,
+              enabled: !readOnly,
+              onChosen: session.completeHashtag,
+              child: _UnderTheBars(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _TapNotice(
+                    enabled: trashedAt != null,
+                    onTap: _sayItCannotBeEdited,
+                    child: RaiseKeyboardOnTap(
+                      enabled: !readOnly,
+                      onTouchWhileClosed: () =>
+                          _dropKeyboardConnection(session),
+                      child: AppFlowyEditor(
+                        editorState: session.editorState,
+                        editorStyle: noteEditorStyle(Theme.of(context)),
+                        blockComponentBuilders: noteBlockComponentBuilders(
+                          Theme.of(context),
+                          reorder: _reorder,
+                          // What a lifted line is painted on, so it covers the
+                          // lines it is dragged over rather than showing them
+                          // through itself. Null is Default, and what the note
+                          // is actually painted in then is what the `Scaffold`
+                          // above falls back to.
+                          noteColour:
+                              noteColour ??
+                              Theme.of(context).scaffoldBackgroundColor,
                         ),
-                        enabled: !readOnly,
+                        // Keep's set rather than AppFlowy's: no `[] ` turning
+                        // into a checkbox, and no `- ` turning into a bullet
+                        // while the boxes are showing.
+                        characterShortcutEvents: noteCharacterShortcutEvents,
+                        blockWrapper: dimCheckedLines,
+                        // Still selectable and copyable, which is what a note
+                        // the user may read and not write should be.
+                        editable: !readOnly,
+                        // `editable: false` does not keep the keyboard down:
+                        // the editor's keyboard service attaches the IME on
+                        // any selection, and selection is what keeps the note
+                        // copyable. Dropping the service is the only lever,
+                        // and it costs the hardware copy shortcuts — so it is
+                        // spent only where there is a keyboard to keep down.
+                        disableKeyboardService: readOnly && _hasASoftKeyboard,
+                        // A note created for this screen is one the user asked
+                        // to write, so the caret starts in its body and the
+                        // keyboard comes with it; an existing note is something
+                        // to read until it is tapped. A note that refuses edits
+                        // has nothing to type into either way.
+                        autoFocus: widget.justCreated && !readOnly,
+                        header: _Header(
+                          attention: attention,
+                          copyMark: session.copyMark,
+                          titleController: _titleController,
+                          onTitleChanged: session.updateTitle,
+                          onMoveToBody: readOnly
+                              ? null
+                              : () => unawaited(
+                                  _handOffToTheBody(session.editorState),
+                                ),
+                          readOnly: readOnly,
+                        ),
+                        footer: NoteLabelChips(
+                          labels: session.labels,
+                          onOpenLabels: () => openLabelSelection(
+                            context,
+                            noteIds: [widget.noteId],
+                          ),
+                          enabled: !readOnly,
+                        ),
                       ),
                     ),
                   ),
@@ -571,6 +604,30 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 /// changes length while it is typed into and changes viewport when the
 /// keyboard opens, and both move where the note ends without a scroll ever
 /// happening.
+/// The overlay a dragged line is lifted into: the note's own, not the route's.
+///
+/// `OverlayPortal` targets the nearest overlay above it, and without one here
+/// that is the `Navigator`'s, which covers the whole `Scaffold` — so a lifted
+/// line is drawn *over* the app bar and over the bottom strip, and a row
+/// sliding across the chrome reads as one that has got loose. A `Scaffold`
+/// paints its body before either bar, so an overlay inside the body puts the
+/// lifted line above every other line of the note and under both surfaces,
+/// and clips it at the note's own edges on the way there.
+///
+/// Scoped as tightly as it can be. [HashtagLabelPicker] stays outside it and
+/// keeps the route's overlay, because its card is placed in screen
+/// coordinates and belongs over the chrome rather than under it; everything
+/// `appflowy_editor` puts up — its toolbars, its menus — asks for the root
+/// overlay by name and is unaffected either way.
+class _UnderTheBars extends StatelessWidget {
+  const _UnderTheBars({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Overlay.wrap(child: child);
+}
+
 class _NoteScroll extends StatelessWidget {
   const _NoteScroll({required this.onMetrics, required this.child});
 

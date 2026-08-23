@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../domain/checklist_view.dart';
-import 'widgets/note_checkbox.dart';
+import 'line_reorder_controller.dart';
+import 'widgets/note_line_gutter.dart';
+import 'widgets/reordering_line.dart';
 
 /// What an empty body offers, the way `Title` is what an empty title
 /// offers. Keep's body is one field with one hint, and this is it.
@@ -59,13 +61,17 @@ EditorStyle noteEditorStyle(ThemeData theme) {
 /// The blocks a note is built from: AppFlowy's own map, with the five that
 /// carry text reconfigured and every other entry passed through untouched.
 ///
-/// **The five text blocks each gain a checkbox slot and a struck style.**
-/// Which lines actually show a box is the document's own business, not this
-/// map's — see [_boxed] — so the map is built once per theme and never
-/// rebuilt when the mode is switched. They are fresh builder instances
-/// rather than the packaged ones with their fields set: `showActions`,
+/// **The five text blocks each gain a gutter and a struck style.** Which
+/// lines actually show one is the document's own business, not this map's —
+/// see [_boxed] — so the map is built once per theme and never rebuilt when
+/// the mode is switched. They are fresh builder instances rather than the
+/// packaged ones with their fields set: `showActions`,
 /// `actionTrailingBuilder` and `configuration` are mutable, and the packaged
 /// map is a single global shared by every editor in the process.
+///
+/// **[reorder] and [noteColour] are required**, because a note built without
+/// them is a note whose lines cannot be dragged and which says nothing about
+/// it — the failure a call site would ship silently.
 ///
 /// **The paragraph carries no padding of its own.** Every block sits in a
 /// `Container` whose packaged padding is `vertical: 4`, so two lines a
@@ -90,7 +96,11 @@ EditorStyle noteEditorStyle(ThemeData theme) {
 ///
 /// Takes [ThemeData] for the reason [noteEditorStyle] does: so what it
 /// decides can be checked without pumping a widget tree.
-Map<String, BlockComponentBuilder> noteBlockComponentBuilders(ThemeData theme) {
+Map<String, BlockComponentBuilder> noteBlockComponentBuilders(
+  ThemeData theme, {
+  required LineReorderController reorder,
+  required Color noteColour,
+}) {
   final line = noteBodyLineHeight(theme);
   TextStyle struckWhenChecked(Node node, {TextSpan? textSpan}) =>
       _checkedLineStyle(node, theme);
@@ -101,7 +111,7 @@ Map<String, BlockComponentBuilder> noteBlockComponentBuilders(ThemeData theme) {
   return {
     ...standardBlockComponentBuilderMap,
     ParagraphBlockKeys.type: _boxed(
-      ParagraphBlockComponentBuilder(
+      _ReorderableParagraph(
         configuration: standardBlockComponentConfiguration.copyWith(
           padding: (_) => EdgeInsets.zero,
           placeholderText: (_) => noteBodyPlaceholder,
@@ -115,52 +125,121 @@ Map<String, BlockComponentBuilder> noteBlockComponentBuilders(ThemeData theme) {
         ),
         showPlaceholder: _bodyIsEmpty,
       ),
-      line,
+      lineHeight: line,
+      reorder: reorder,
+      noteColour: noteColour,
     ),
     HeadingBlockKeys.type: _boxed(
-      HeadingBlockComponentBuilder(
+      _ReorderableHeading(
         configuration: configurationFor(HeadingBlockKeys.type),
         textStyleBuilder: noteHeadingTextStyle,
       ),
-      line,
+      lineHeight: line,
+      reorder: reorder,
+      noteColour: noteColour,
     ),
     QuoteBlockKeys.type: _boxed(
-      QuoteBlockComponentBuilder(
-        configuration: configurationFor(QuoteBlockKeys.type),
-      ),
-      line,
+      _ReorderableQuote(configuration: configurationFor(QuoteBlockKeys.type)),
+      lineHeight: line,
+      reorder: reorder,
+      noteColour: noteColour,
     ),
     BulletedListBlockKeys.type: _boxed(
-      BulletedListBlockComponentBuilder(
+      _ReorderableBulletedList(
         configuration: configurationFor(BulletedListBlockKeys.type),
       ),
-      line,
+      lineHeight: line,
+      reorder: reorder,
+      noteColour: noteColour,
     ),
     NumberedListBlockKeys.type: _boxed(
-      NumberedListBlockComponentBuilder(
+      _ReorderableNumberedList(
         configuration: configurationFor(NumberedListBlockKeys.type),
       ),
-      line,
+      lineHeight: line,
+      reorder: reorder,
+      noteColour: noteColour,
     ),
   };
 }
 
-/// Gives [builder]'s blocks a checkbox, on the lines that take one.
+/// Gives [builder]'s blocks a gutter, on the lines that take one, and puts
+/// every one of them under the drag [reorder] runs.
 ///
-/// **The box goes in `actionTrailingBuilder`, not in `actionBuilder`.** Both
-/// are slots in the same row in front of a block, and only this one is drawn
-/// unconditionally; the other is behind a `MouseRegion` and is `F009`'s, for
-/// the drag handle. Left empty here on purpose.
+/// **The gutter goes in `actionTrailingBuilder`, not in `actionBuilder`.**
+/// Both are slots in the same row in front of a block, and only this one is
+/// drawn unconditionally; the other is behind a `MouseRegion` and would be
+/// invisible on a phone. The handle joins the box here rather than taking
+/// it, which is also what makes the two one gutter
+/// (`widgets/note_line_gutter.dart`). The hover-gated slot stays empty.
 ///
 /// `showActions` is read off the node's own document, so nothing here has to
 /// be rebuilt when the mode is switched: flipping the flag on the root
 /// rebuilds the page under it, and every block re-asks.
-T _boxed<T extends BlockComponentBuilder>(T builder, double lineHeight) {
+T _boxed<T extends _Reorderable>(
+  T builder, {
+  required double lineHeight,
+  required LineReorderController reorder,
+  required Color noteColour,
+}) {
   builder
+    ..reorder = reorder
+    ..noteColour = noteColour
     ..showActions = _lineTakesABox
-    ..actionTrailingBuilder = (blockComponentContext, _) =>
-        NoteCheckbox(node: blockComponentContext.node, lineHeight: lineHeight);
+    // Last in the cascade on purpose: a `..` after a lambda would continue
+    // on what the lambda returns rather than on the builder.
+    ..actionTrailingBuilder = (blockComponentContext, _) => NoteLineGutter(
+      node: blockComponentContext.node,
+      lineHeight: lineHeight,
+      controller: reorder,
+    );
   return builder;
+}
+
+/// Wraps whatever a packaged builder produces in a [ReorderingLine], so that
+/// a drag of one line can move the rest of them aside.
+///
+/// A mixin over the five text builders rather than a wrapper around them: the
+/// map's values stay the builders they always were, so `configuration`,
+/// `showActions` and `validate` are still read straight off them and only
+/// what they *build* changes. It has to hang off the builders and not off
+/// `AppFlowyEditor`'s `blockWrapper`, which reaches top-level blocks only
+/// (`frontend/doc/architecture/editor-screen.md`).
+mixin _Reorderable on BlockComponentBuilder {
+  late final LineReorderController reorder;
+  late final Color noteColour;
+
+  @override
+  BlockComponentWidget build(BlockComponentContext blockComponentContext) =>
+      ReorderingLine(
+        block: super.build(blockComponentContext),
+        controller: reorder,
+        noteColour: noteColour,
+      );
+}
+
+class _ReorderableParagraph extends ParagraphBlockComponentBuilder
+    with _Reorderable {
+  _ReorderableParagraph({super.configuration, super.showPlaceholder});
+}
+
+class _ReorderableHeading extends HeadingBlockComponentBuilder
+    with _Reorderable {
+  _ReorderableHeading({super.configuration, super.textStyleBuilder});
+}
+
+class _ReorderableQuote extends QuoteBlockComponentBuilder with _Reorderable {
+  _ReorderableQuote({super.configuration});
+}
+
+class _ReorderableBulletedList extends BulletedListBlockComponentBuilder
+    with _Reorderable {
+  _ReorderableBulletedList({super.configuration});
+}
+
+class _ReorderableNumberedList extends NumberedListBlockComponentBuilder
+    with _Reorderable {
+  _ReorderableNumberedList({super.configuration});
 }
 
 /// Whether [node] is a line of a note that is showing its checkboxes.

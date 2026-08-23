@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
+import 'package:keepclone/notes/presentation/note_editor/line_reorder_controller.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
 
@@ -18,6 +19,11 @@ import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.d
 /// a bare `AppTheme.light()` would lay its text out at Flutter's fallback
 /// size instead of the body's.
 void main() {
+  // The two arguments a note's own screen supplies to the builders. Neither
+  // bears on anything measured here.
+  final reorder = LineReorderController();
+  tearDownAll(reorder.dispose);
+
   // Narrow enough that the sentence below has to wrap.
   const bodyWidth = 220.0;
   const aSentenceThatWraps = 'one two three four five six seven eight nine';
@@ -48,6 +54,8 @@ void main() {
                   editorStyle: noteEditorStyle(Theme.of(context)),
                   blockComponentBuilders: noteBlockComponentBuilders(
                     Theme.of(context),
+                    reorder: reorder,
+                    noteColour: Theme.of(context).colorScheme.surface,
                   ),
                   characterShortcutEvents: noteCharacterShortcutEvents,
                   blockWrapper: dimCheckedLines,

@@ -337,4 +337,166 @@ void main() {
       check(transactions).isEmpty();
     });
   });
+
+  group('what moving a line does', () {
+    /// The note as it reads, top to bottom, at the depth [under] sits at.
+    List<String> orderUnder(Node under) => [
+      for (final child in under.children) child.delta?.toPlainText() ?? '',
+    ];
+
+    List<String> orderOf(EditorState editorState) =>
+        orderUnder(editorState.document.root);
+
+    test('a line lands where it was aimed, among its own siblings', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+        paragraphNode(text: 'jam'),
+      ]);
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 0), 2);
+
+      check(orderOf(editorState)).deepEquals(['bread', 'jam', 'milk']);
+    });
+
+    test('one slot down actually moves it', () async {
+      // The index is counted in the list the line has already left, so the
+      // delete and the insert cannot cancel each other out.
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+        paragraphNode(text: 'jam'),
+      ]);
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 0), 1);
+
+      check(orderOf(editorState)).deepEquals(['bread', 'milk', 'jam']);
+    });
+
+    test('and one slot up does too', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+        paragraphNode(text: 'jam'),
+      ]);
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 2), 1);
+
+      check(orderOf(editorState)).deepEquals(['milk', 'jam', 'bread']);
+    });
+
+    test('a line takes whatever is nested under it along', () async {
+      final editorState = editorSaying([
+        paragraphNode(
+          text: 'milk',
+          children: [paragraphNode(text: 'semi-skimmed')],
+        ),
+        paragraphNode(text: 'bread'),
+      ]);
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 0), 1);
+
+      check(orderOf(editorState)).deepEquals(['bread', 'milk']);
+      check(orderUnder(lineAt(editorState, 1))).deepEquals(['semi-skimmed']);
+    });
+
+    test('a nested line moves among its siblings and stays nested', () async {
+      final editorState = editorSaying([
+        paragraphNode(
+          text: 'milk',
+          children: [
+            paragraphNode(text: 'semi-skimmed'),
+            paragraphNode(text: 'oat'),
+          ],
+        ),
+      ]);
+      final nested = lineAt(editorState, 0).children.first;
+
+      await ChecklistView(editorState).moveLine(nested, 1);
+
+      check(orderUnder(lineAt(editorState, 0))) //
+          .deepEquals(['oat', 'semi-skimmed']);
+      check(orderOf(editorState)).deepEquals(['milk']);
+    });
+
+    test('a whole move is one transaction, so one undo puts it back', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      // Nothing to seal: the setup applied no transaction of its own, so
+      // the move is the only history item there is to take back.
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 0), 1);
+      await Future<void>.delayed(Duration.zero);
+      check(transactions).length.equals(1);
+
+      editorState.undoManager.undo();
+
+      check(orderOf(editorState)).deepEquals(['milk', 'bread']);
+    });
+
+    test('an index that would not move the line writes nothing', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 1), 1);
+      await Future<void>.delayed(Duration.zero);
+
+      check(transactions).isEmpty();
+      check(orderOf(editorState)).deepEquals(['milk', 'bread']);
+    });
+
+    test('and neither does an index off the end of the siblings', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 0), 2);
+      await Future<void>.delayed(Duration.zero);
+
+      check(transactions).isEmpty();
+    });
+
+    test('the caret rides along on the line that moved', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+        paragraphNode(text: 'jam'),
+      ]);
+      editorState.selection = Selection.collapsed(
+        Position(path: [0], offset: 2),
+      );
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 0), 2);
+
+      check(
+        editorState.selection,
+      ).equals(Selection.collapsed(Position(path: [2], offset: 2)));
+    });
+
+    test('and it keeps its line when the move shifts that line past', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+        paragraphNode(text: 'jam'),
+      ]);
+      editorState.selection = Selection.collapsed(
+        Position(path: [1], offset: 3),
+      );
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 0), 2);
+
+      // `bread` was at 1 and reads first now, and the caret is still in it.
+      check(
+        editorState.selection,
+      ).equals(Selection.collapsed(Position(path: [0], offset: 3)));
+    });
+  });
 }

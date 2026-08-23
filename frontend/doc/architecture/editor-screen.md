@@ -817,8 +817,8 @@ Settled in
 [ADR-0007](../../../doc/adr/0007-checklists-are-a-view.md): one note kind,
 one document, a rendering mode on top. `ChecklistView`
 (`notes/domain/checklist_view.dart`) is that mode's rules — what it is, what
-a line is, and the four commands — built per frame from the session's
-`EditorState` the way `TextMarkup` is, holding no state of its own.
+a line is, and the commands that change it — built per frame from the
+session's `EditorState` the way `TextMarkup` is, holding no state of its own.
 
 **The box is additive.** A line keeps its own block type and its own
 rendering and gains a box in front of it: an H1 line stays H1-sized with a
@@ -915,8 +915,9 @@ The two slots are not equivalent: the **first is hover-gated** by a
 until a pointer enters the line — which on a phone is never. The trailing
 builder is rendered unconditionally. A checkbox in the obvious-looking slot
 would pass every desktop check and ship a note with no boxes on it. The
-hover-gated slot is left empty here on purpose: it is where `F009`'s drag
-handle goes.
+hover-gated slot is empty and stays empty: the drag handle joined the box in
+the trailing slot rather than taking the one beside it, which is what makes
+the two a single gutter ("A checklist line is dragged by its handle").
 
 ### A `blockWrapper` is applied outside the block's own `Consumer`
 
@@ -972,3 +973,213 @@ reads a size off a theme therefore needs a fallback, and any *widget* test
 that measures rendered text has to take its theme from a `BuildContext` or it
 will lay the note out at Flutter's fallback size while the code around it
 computes with the body's.
+
+## A checklist line is dragged by its handle
+
+Every line that carries a box carries a grip in front of it, and the two are
+one gutter: `NoteLineGutter` puts `NoteDragHandle` and then `NoteCheckbox`
+into the block's `actionTrailingBuilder` slot, which is the only one drawn
+without a pointer over the line. Google Keep splits the gesture the same way
+— **the handle drags and the row does not**, so a press anywhere else in a
+line is still a caret, a selection, or a scroll of the note. The recognizer
+is an `ImmediateMultiDragGestureRecognizer` through a `RawGestureDetector`,
+which is what Flutter's own `ReorderableDragStartListener` uses and for the
+reason it uses it: it claims the pointer ahead of the scroll view's slop and
+ahead of the editor's own long press, so a drag that starts on the handle
+cannot come out as something else.
+
+**A note this device may not write shows no handles and keeps their width.**
+A grip on a line that cannot move is a control that lies; but a box that
+moved sideways when the note went into the trash would shift the whole text
+under the reader, so the column is reserved and left empty.
+
+**A drag moves a line among its own siblings, and takes whatever is nested
+under it along.** No drag changes a line's parent, its depth or its block
+type — indentation is a separate feature and is not built. What is written is
+`ChecklistView.moveLine`: one `Transaction.moveNode`, so one undo puts the
+order back, and nothing at all when the line would land where it already is.
+Order is node order inside the document, so a reorder round-trips through
+`content_json` like any other edit: no rank string, no schema change, nothing
+a blind server could read
+([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md)).
+
+**The caret keeps its line, not its path.** A move renumbers every sibling it
+passes, so the selection is captured as the *nodes* it is in and each end is
+asked for its path again once the move is done.
+
+**A drag runs vertically only, and the line keeps its column.** However far
+sideways the finger goes, the lifted line is drawn at the horizontal position
+it started in — because sideways does not mean anything yet, and a row sliding
+off its own left edge would promise a gesture that has no answer. `F010` is
+what gives the other axis a meaning: the same handle will indent, and the
+first movement is what decides which of the two a drag is and locks it there
+for the rest of the gesture. Only `LineReorderDrag.topLeftAt` needs to change
+when it does; nothing that resolves a target reads the horizontal at all.
+
+### The preview is a transform per line, and an empty slot
+
+While a drag runs, every sibling of the dragged line is drawn — not laid out
+— one dragged-line height aside, in the direction that opens the gap the drop
+would land in, over 180ms with `Curves.easeOut` (the notes list's own figures
+for the same question, `notes-list.md`). The dragged line's own slot stays
+where it is at its measured height and renders nothing, and the siblings pass
+*through* it. Two things fall out of that: the note's total extent — and so
+its scroll — is unchanged for the whole drag, and the one gap on screen is
+the slot the line would land in.
+
+`ReorderingLine` is what each line is wrapped in, and it wraps the **block
+builders' output** rather than riding `AppFlowyEditor`'s `blockWrapper`: the
+wrapper reaches top-level blocks only, because `PageBlockComponent` maps it
+over the page's own children and a nested line is built by
+`renderer.buildList` without it. A builder produces every node at every
+depth.
+
+The lifted line itself is hoisted into an `OverlayPortal`, which paints it
+above every line it is dragged over. **The overlay it targets is the note's
+own, not the route's**: an `Overlay.wrap` sits around the editor, because the
+route's overlay covers the whole `Scaffold` and a line lifted into it slides
+across the app bar and the bottom strip. A `Scaffold` paints its body before
+either bar, so the note's own overlay puts the line above every other line and
+under both surfaces, and clips it at the note's edges on the way. Everything
+`appflowy_editor` puts up asks for the root overlay by name and is unaffected;
+the hashtag card is deliberately left outside the wrap, because it is placed
+in screen coordinates and belongs over the chrome rather than under it.
+
+**What is carried is a row of the note, not the column its words are set in.**
+The surface under the lifted line runs the note's full width — which is why
+the wrap sits *outside* the note's 16px inset rather than inside it, and why
+the picker had to be hoisted above both — while the line itself keeps the
+place on that surface it had before it was picked up, and the width it was
+measured at. Stretching it to the surface instead would re-wrap a long row to
+a different number of visual lines the moment it was grabbed, which is not the
+row the user took hold of.
+
+The surface carries the note's own colour and a shadow that says the row is
+being *held* rather than pasted over it: nearly all of the shadow below, a
+hairline above, and in dark a faint lift instead, because black over a dark
+note casts nothing (`AppTheme.liftedLine`, which spends what
+`scrolledUnderEdge` already established for the same statement).
+
+**A drag ends rather than hanging when what it was carrying goes.** Three
+things take a drag away and none of them writes anything: the finger lifting
+where the line already was, a version arriving from the account and replacing
+the whole `EditorState` under it
+([ADR-0030](../../../doc/adr/0030-versions-arriving-under-a-live-editor.md)),
+and the note unbuilding the lifted line's own slot. That last one is not
+hypothetical: the note is a `ScrollablePositionedList` and builds only what is
+near the viewport, while the empty slot stays at the position it started in —
+so a drag held at an edge long enough auto-scrolls away from its own slot and
+eventually past the point where the list still keeps it. Only one line is
+carried at a time, too: a second finger on a second handle is declined,
+because the geometry the first drag was measured with describes a note that
+is already showing a preview.
+
+### `Node.key` is a `GlobalKey`, so a block cannot be built twice
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/widgets/reordering_line.dart
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+Every packaged block builder passes `node.key` as its widget's key, and that
+key is a `GlobalKey` on the node itself. So the shape the notes list uses for
+a dragged card — a second copy of it, painted on an `OverlayEntry` — is not
+available here: two widgets carrying one `GlobalKey` is an error, and a
+plain-text stand-in would lose the line's inline formatting, its box and its
+strike, so it would not be the line the user grabbed.
+
+The lifted line has to be the *same element, moved*. `OverlayPortal` does
+exactly that: the overlay child stays a child of the portal in the **element**
+tree — providers, `Scrollable.of` and the theme all still resolve from where
+the line lives — while its **render object** is re-parented into the overlay.
+The block moves between the portal's two slots in one build, and the
+`GlobalKey` is what carries its element and its state across.
+
+### A `Transform` above a line poisons every rect read through it
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/line_reorder_controller.dart
+    - frontend/lib/notes/presentation/note_editor/line_reorder_drag.dart
+```
+
+`localToGlobal` walks the ancestor transforms, so the moment the preview
+starts translating lines, a position measured off `node.key.currentContext`
+is the position the preview put there — and feeding that back into the target
+is a loop: the gap flickers between two slots under a finger that is not
+moving. A **size** is not affected by a transform; a **position** is.
+
+So the geometry is measured once, at the grab, before any transform exists,
+and is re-anchored afterwards only by `scrollable.position.pixels -
+startScrollOffset`, which is a number anybody can read. A line the note lays
+out later — auto-scroll bringing it into view — is placed by measuring its
+height and stacking that onto the neighbour whose place is already known,
+never by reading its position.
+
+### An `Opacity` in the note does not reach the overlay
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/widgets/reordering_line.dart
+```
+
+A ticked line is dimmed by an `Opacity` applied *around the block in the
+note*, through `blockWrapper`. The lifted line's render object is not under
+that `Opacity` any more — it hangs off the overlay — so a ticked line would
+come back to full strength the moment it left the ground. It carries its own
+dim while it is in the air, and its own background for the same class of
+reason: the lines underneath it would otherwise read through it.
+
+The order of those two is load-bearing, and the wrong way round is a bug that
+looks like a style. The dim goes *inside* the background, never around it —
+which is also where it is in the note, over the words and the box and not over
+the surface they sit on. Around it, a ticked line being carried would be 65%
+transparent surface and all, and the lines it is passing would show straight
+through the thing in the user's hand.
+
+### `moveNode` takes the path in the list the node is still in
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/domain/checklist_view.dart
+```
+
+`Transaction.moveNode` is a `deleteNode` followed by an `insertNode`, and
+`Transaction.add` transforms the insertion path against the deletion that is
+already in the transaction — so an insertion index at or after the node's own
+comes out one lower than it was written. The symptom is the classic one:
+dragging a line down by exactly one slot does nothing at all.
+
+`ChecklistView.moveLine` therefore takes its index in the space the line has
+**already left** — counted among the siblings it is not in — and converts.
+That space is also what makes the no-op rule one comparison: the index the
+line started at is the drop that writes nothing, from either direction.
+
+### An overlay child is positioned in the overlay's coordinates, not the screen's
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/widgets/reordering_line.dart
+```
+
+A `Positioned` inside an `overlayChildBuilder` is measured from the overlay's
+own top-left, and the route's overlay starts at the screen's — so a global
+offset handed to it straight works perfectly, right up until the overlay is
+scoped to something smaller. Moving the lifted line into the note's own
+overlay put an app bar above it and the note's inset beside it, and the row
+jumped out from under the finger holding it by exactly the distance between
+the two origins.
+
+The drag is measured globally on purpose: that is the one frame the note, the
+pointer and the scroll offset all agree in. So the conversion belongs at the
+last moment, where the line is placed —
+`Overlay.of(context).context.findRenderObject()` is the box to convert
+through. A test harness that puts the editor at the screen's origin cannot
+see any of this; the one in `note_line_reorder_test.dart` gives the note a bar
+above it and an inset beside it for that reason alone.

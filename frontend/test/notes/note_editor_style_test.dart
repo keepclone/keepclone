@@ -4,19 +4,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
+import 'package:keepclone/notes/presentation/note_editor/line_reorder_controller.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 
 /// None of this needs a widget tree, which is the property
 /// `noteEditorStyle` and `noteBlockComponentBuilders` are written to keep:
 /// both take a [ThemeData] rather than a `BuildContext`.
 void main() {
-  BlockComponentConfiguration configurationFor(String type) =>
-      noteBlockComponentBuilders(AppTheme.light())[type]!.configuration;
+  final reorder = LineReorderController();
+  tearDownAll(reorder.dispose);
 
-  ParagraphBlockComponentBuilder paragraphBuilder([ThemeData? theme]) {
-    final builders = noteBlockComponentBuilders(theme ?? AppTheme.light());
-    return builders[ParagraphBlockKeys.type]! as ParagraphBlockComponentBuilder;
-  }
+  /// The map, with the two arguments a note's own screen supplies. Neither
+  /// bears on anything measured here, and both are required so that a call
+  /// site cannot ship a note whose lines quietly refuse to be dragged.
+  Map<String, BlockComponentBuilder> buildersFor([ThemeData? theme]) =>
+      noteBlockComponentBuilders(
+        theme ?? AppTheme.light(),
+        reorder: reorder,
+        noteColour: const Color(0xFFFFFBFE),
+      );
+
+  BlockComponentConfiguration configurationFor(String type) =>
+      buildersFor()[type]!.configuration;
+
+  ParagraphBlockComponentBuilder paragraphBuilder([ThemeData? theme]) =>
+      buildersFor(theme)[ParagraphBlockKeys.type]!
+          as ParagraphBlockComponentBuilder;
 
   EditorState editorSaying(List<Node> blocks) {
     final document = Document.blank();
@@ -113,7 +126,7 @@ void main() {
 
   test('the placeholder reads as a hint, not as content', () {
     for (final theme in [AppTheme.light(), AppTheme.dark()]) {
-      final builders = noteBlockComponentBuilders(theme);
+      final builders = buildersFor(theme);
       final configuration = builders[ParagraphBlockKeys.type]!.configuration;
 
       // The packaged default is a hardcoded Colors.grey, which is the same
@@ -197,7 +210,7 @@ void main() {
     };
 
     test('every line of a note that is showing them does', () {
-      final builders = noteBlockComponentBuilders(AppTheme.light());
+      final builders = buildersFor();
       showingBoxes(textBlocks.values.toList());
 
       for (final entry in textBlocks.entries) {
@@ -209,7 +222,7 @@ void main() {
     });
 
     test('a divider does not: there is nothing on it to tick off', () {
-      final builders = noteBlockComponentBuilders(AppTheme.light());
+      final builders = buildersFor();
       final divider = dividerNode();
       showingBoxes([paragraphNode(text: 'milk'), divider]);
 
@@ -217,7 +230,7 @@ void main() {
     });
 
     test('and no line does while the mode is off', () {
-      final builders = noteBlockComponentBuilders(AppTheme.light());
+      final builders = buildersFor();
       final document = Document.blank();
       document.insert([0], textBlocks.values.toList());
 
@@ -234,7 +247,7 @@ void main() {
     final theme = AppTheme.light();
 
     TextStyle styleOf(String type, Node node) =>
-        noteBlockComponentBuilders(theme)[type]!.configuration.textStyle(node);
+        buildersFor(theme)[type]!.configuration.textStyle(node);
 
     Node tickedParagraph() => paragraphNode(
       text: 'milk',

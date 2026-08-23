@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
+import 'package:keepclone/notes/presentation/note_editor/line_reorder_controller.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 
 /// The acceptance criterion measured rather than inferred: two lines a
@@ -22,6 +23,11 @@ import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart'
 /// layout rather than assumed. A literal would only record which font the
 /// suite happened to run under.
 void main() {
+  // The two arguments a note's own screen supplies to the builders. Neither
+  // bears on anything measured here.
+  final reorder = LineReorderController();
+  tearDownAll(reorder.dispose);
+
   // Narrow enough that the sentence below has to wrap, whatever the test
   // font turns out to measure.
   const bodyWidth = 200.0;
@@ -51,6 +57,8 @@ void main() {
                   editorStyle: noteEditorStyle(Theme.of(context)),
                   blockComponentBuilders: noteBlockComponentBuilders(
                     Theme.of(context),
+                    reorder: reorder,
+                    noteColour: Theme.of(context).colorScheme.surface,
                   ),
                 ),
               ),

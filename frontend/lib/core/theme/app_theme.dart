@@ -162,6 +162,50 @@ abstract final class AppTheme {
   /// already over the whole row.
   static Color noteCheckbox(ColorScheme colours) => colours.onSurfaceVariant;
 
+  /// The grip a boxed line is dragged by, beside its box.
+  ///
+  /// The same step below the text [noteCheckbox] takes, and for the same
+  /// reason: the two are one gutter of controls in front of a line that is
+  /// what the reader is there for. Drawing the handle any quieter than the
+  /// box would make the pair read as one control and one decoration.
+  static Color noteDragHandle(ColorScheme colours) => colours.onSurfaceVariant;
+
+  /// What a line being dragged casts, so it reads as held above the note
+  /// rather than pasted onto it.
+  ///
+  /// **Two shadows, and the asymmetry is the statement.** A lifted thing is
+  /// lit from above, so nearly all of what it casts falls below it and what
+  /// shows over the line it has left is a hairline. One even shadow round all
+  /// four sides reads as a sticker, not as something held.
+  ///
+  /// **Faint, and about the same figure [scrolledUnderEdge] spends** — a few
+  /// device pixels and roughly a tenth of the surface's value, which is what
+  /// Google Keep pays for the same statement. Darker or wider and the row
+  /// stops reading as lifted and starts reading as one with a border drawn
+  /// round it.
+  ///
+  /// **Light casts a shadow and dark cannot** — the rule
+  /// [scrolledUnderEdge] already follows here too. Black over a dark note is
+  /// nothing at all, so in dark the line lifts instead, and fainter still:
+  /// a halo states elevation where a shadow cannot, and overstating it turns
+  /// the row into a glowing one.
+  static List<BoxShadow> liftedLine(ColorScheme colours) {
+    final light = colours.brightness == Brightness.light;
+    final cast = light ? colours.shadow : colours.onSurface;
+    return [
+      BoxShadow(
+        color: cast.withValues(alpha: light ? 0.10 : 0.06),
+        blurRadius: 6,
+        offset: const Offset(0, 3),
+      ),
+      BoxShadow(
+        color: cast.withValues(alpha: light ? 0.04 : 0.03),
+        blurRadius: 2,
+        offset: const Offset(0, -1),
+      ),
+    ];
+  }
+
   /// The chrome for a control that is filled the whole time it is on screen:
   /// the editor's action row, in circles.
   ///

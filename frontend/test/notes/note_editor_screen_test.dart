@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
@@ -24,8 +25,10 @@ import 'package:keepclone/notes/presentation/conflict_review/conflict_review_scr
 import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/hashtag_label_picker.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_drag_handle.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_label_chips.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/raise_keyboard_on_tap.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
@@ -1960,11 +1963,57 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    /// Whether [ancestor] is above [of] in the *render* tree, which is the
+    /// only tree an `OverlayPortal` moves anything in.
+    bool paintsInside(RenderObject ancestor, RenderObject of) {
+      for (RenderObject? node = of.parent; node != null; node = node.parent) {
+        if (identical(node, ancestor)) return true;
+      }
+      return false;
+    }
+
     Future<void> tickLine(WidgetTester tester, int index) async {
       await tester.tap(find.byType(NoteCheckbox).at(index));
       // Long enough for the history debounce the transaction arms.
       await tester.pump(const Duration(milliseconds: 100));
     }
+
+    testWithHarness('a line lifted for a drag stays under the two bars', (
+      tester,
+      harness,
+    ) async {
+      // A `Scaffold` paints its body before the app bar and before the bottom
+      // strip, so a line lifted into the note's own overlay goes under both.
+      // Lifted into the route's, which covers the whole screen, it would
+      // slide across the chrome instead.
+      final noteId = await aNoteSaying(harness, [
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      await openEditor(tester, harness, noteId);
+      await chooseFromTheAddSheet(tester, 'Checkboxes');
+      final milk = bodyOf(tester).document.root.children.first;
+      final line = tester.getRect(find.byKey(milk.key)).height;
+
+      final start = tester.getCenter(find.byType(NoteDragHandle).first);
+      final gesture = await tester.startGesture(start);
+      await gesture.moveBy(const Offset(0, kTouchSlop + 1));
+      await tester.pump();
+      await gesture.moveTo(start + Offset(0, line * 1.6));
+      await tester.pumpAndSettle();
+
+      check(
+        paintsInside(
+          tester.renderObject(find.byType(HashtagLabelPicker)),
+          tester.renderObject(find.byKey(milk.key)),
+        ),
+        because: 'the lifted line renders inside the note, not over it',
+      ).isTrue();
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      check(linesOf(tester)).deepEquals(['bread', 'milk']);
+    });
 
     testWithHarness('the add sheet turns them on, and every line gets one', (
       tester,
