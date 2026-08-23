@@ -407,20 +407,24 @@ choice as a block insertion rather than as an edit plus a label.
 
 `EditorBottomBar` is the frame the rest of the editor work hangs on: add,
 colour, markup, undo, redo and more, left to right, with three bottom sheets
-behind them. Some of what it offers does not exist yet — attachments and
-checkboxes behind the plus, search / copy / send behind the more button — and
-each of those opens one plain
+behind them. Some of what it offers does not exist yet — attachments behind
+the plus, search / copy / send behind the more button — and each of those
+opens one plain
 `showNotYetImplementedDialog` rather than being absent. **That is the
 deliverable, not a shortcut**: the shape of the editor is decided once, and
-each entry is wired by the task that builds its feature. Three entries lead
-somewhere today: the palette, labels, to the existing labels screen, and
-delete.
+each entry is wired by the task that builds its feature. Four entries lead
+somewhere today: the palette, labels, to the existing labels screen, delete,
+and checkboxes.
 
-**Each sheet returns the choice; the bar decides what a choice can do.**
-`showAddToNoteSheet` and `showNoteActionsSheet` pop with an enum value the
-way `showSortOrderSheet` pops with a sort order, so "which of these is built"
-is one exhaustive `switch` in `_MoreButton` instead of five `Navigator` calls
-spread through the sheet rows. When a feature lands, the compiler names the
+**Each sheet returns the choice; whoever holds what the choice needs decides
+what it can do.** `showAddToNoteSheet` and `showNoteActionsSheet` pop with an
+enum value the way `showSortOrderSheet` pops with a sort order, so "which of
+these is built" is one exhaustive `switch` instead of five `Navigator` calls
+spread through the sheet rows. The more button's switch is the bar's own,
+because both of its live entries need only a route. The add sheet's is the
+*screen's*: its one live entry turns the note's checkbox mode on, which is a
+transaction on the document, and the bar is built from facts precisely so a
+test can drive it without one. When a feature lands, the compiler names the
 place to wire it. The palette is the one sheet that does not pop with an
 answer, and for a reason of its own: it stays open and reports each tap, so
 what it hands back is a callback rather than a return value.
@@ -477,9 +481,11 @@ colour that is already right. Every tile carries its name as a tooltip and a
 semantics label: what it says, it says in colour, and a colour is not
 something every user can read.
 
-**The app bar keeps pin and archive, and nothing else.** Undo, redo and
-labels used to sit there and are now the bar's, because one screen offering
-two controls for one action is worse than either alone. Undo and redo appear
+**The app bar keeps pin and archive**, and — while the note is showing its
+checkboxes — the menu that manages them
+([below](#checkboxes-are-a-mode-over-the-note-not-a-kind-of-note)). Undo,
+redo and labels used to sit there and are now the bar's, because one screen
+offering two controls for one action is worse than either alone. Undo and redo appear
 as a pair once there is any history and are otherwise absent: `canRedo` is
 only ever true directly after an undo, so showing each with its own stack
 would shift the rest of the bar sideways on every undo and redo.
@@ -804,3 +810,165 @@ assignment rather than only on a change, and `EditorState.apply` ends by
 assigning the selection — so every transaction redraws the row. The second is
 for the caret case, where nothing about the document changed and the only
 news is what the next keystroke will carry.
+
+## Checkboxes are a mode over the note, not a kind of note
+
+Settled in
+[ADR-0007](../../../doc/adr/0007-checklists-are-a-view.md): one note kind,
+one document, a rendering mode on top. `ChecklistView`
+(`notes/domain/checklist_view.dart`) is that mode's rules — what it is, what
+a line is, and the four commands — built per frame from the session's
+`EditorState` the way `TextMarkup` is, holding no state of its own.
+
+**The box is additive.** A line keeps its own block type and its own
+rendering and gains a box in front of it: an H1 line stays H1-sized with a
+box, a bulleted line keeps its bullet, and inline bold survives the toggle in
+both directions. Nothing converts to AppFlowy's `todo_list` node — that node
+replaces the line's block type, which is exactly the behaviour Keep does not
+have — and it is not used anywhere in this client.
+
+**Two attributes carry the whole feature, both inside the document.**
+`checkboxes` on the document root says the mode is on; `checked` on a line
+says that line is ticked, and is *absent* rather than false when it is not.
+`Document.update` special-cases the empty path, so setting the root's
+attribute is an ordinary, undoable, persisted transaction, and `Node.toJson`
+emits `data` for any node with attributes — so both round-trip through
+`content_json` untouched. There is no wire change, no schema change and
+nothing a blind server could read
+([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md),
+[ADR-0011](../../../doc/adr/0011-one-snapshot-per-note.md)).
+
+**A line is a node that carries a delta**, at any depth. A divider and an
+image have none: there is nothing on them to tick off, and they get no box.
+
+**Where the mode is switched from is not where it is managed from.** The add
+sheet's `Checkboxes` entry turns it on and then disappears — there is nothing
+left for it to do — and a `ChecklistMenu` appears in the app bar, carrying
+`Hide checkboxes` always and `Uncheck all items` and `Delete checked items`
+while at least one line is ticked. Absent and greyed answer two different
+questions and are not interchangeable: the add sheet's entry is *absent*
+while the mode is on, and *greyed* on a note this device may not write. Google
+Keep splits the two controls the same way.
+
+**Hiding a list that has ticks in it asks first.** `Delete checked items?`,
+with `Delete` and `Keep`; dismissing it cancels the hide and changes nothing
+at all. The other two commands ask nothing — each is one undoable transaction
+and the bar at the other end of the note offers the undo. **Ticks never
+survive hiding either way**, so showing the boxes again gives every line an
+empty box, which is what Keep does.
+
+**Each command is one transaction, so one undo takes all of it back** —
+including the delete, which drops the ticked lines and clears the root flag
+together. Each is also a no-op when it would change nothing, the rule
+`TextMarkup` already follows: an idle press must not queue a snapshot of an
+unchanged note. A delete that would empty the note leaves one empty line
+behind, for the reason a note that was never written in is opened with one.
+
+**A ticked line is struck and dimmed, and those are two mechanisms because
+they answer two questions.** The stroke is a text decoration set through
+`configuration.textStyle`, so it follows the words: it ends where the text
+ends rather than at the note's right edge, and it repeats on every visual
+line of an item that wraps. It reaches a list marker for free, because
+AppFlowy draws the bullet and the number with that very style. The dim is an
+`Opacity` over the whole row, through `AppFlowyEditor`'s `blockWrapper`, so
+the box and the marker step back with the words — a ticked item with a
+full-strength checkbox beside faded words reads as half switched off. Setting
+a colour in the text style *as well* would dim the text twice, which is why
+that style carries the decoration and nothing else.
+
+**Every struck line is struck at the same weight.** `decorationThickness` is
+a multiplier over the thickness the font strikes at, and that is proportional
+to the font size — so an untouched H1 would be struck at 28/16 of a body
+line's weight, and Keep strikes a heading no harder than a sentence. Pinning
+the multiplier to the ratio of the two sizes makes the painted stroke
+constant. It is why `note_editor_style.dart` supplies the heading's
+`textStyleBuilder` at all: the sizes have to come from one table, and the one
+it passes carries exactly AppFlowy's own numbers. It is a move, not a
+restyle — nothing about how a heading looks may change.
+
+**A line typed with a dash keeps its dash while the boxes are on.** Keep does
+not turn `- `, `* ` or `1. ` into a list inside a checklist, so those three
+conversions are wrapped in an event that answers false while the mode is
+showing and delegates otherwise — wrapped rather than filtered out, so the
+answer follows the mode without the editor being rebuilt when it flips. With
+the boxes off they convert as they always did.
+
+**A new line starts unticked**, and needs nothing to make it so.
+`insertNewLine` builds a fresh paragraph node carrying the sliced delta and,
+at most, the line's text direction; the two list continuations rebuild *that*
+node rather than the source line, so the block type carries forward and no
+attribute of the line above does.
+
+### The always-visible slot in front of a block is `actionTrailingBuilder`
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+Every text-bearing block component ends by wrapping itself in a
+`BlockComponentActionWrapper` when `showActions` is true, and that wrapper
+lays out `Row[ actionBuilder slot, actionTrailingBuilder, Expanded(content) ]`.
+The two slots are not equivalent: the **first is hover-gated** by a
+`Visibility` driven by a `MouseRegion`, so anything put there is invisible
+until a pointer enters the line — which on a phone is never. The trailing
+builder is rendered unconditionally. A checkbox in the obvious-looking slot
+would pass every desktop check and ship a note with no boxes on it. The
+hover-gated slot is left empty here on purpose: it is where `F009`'s drag
+handle goes.
+
+### A `blockWrapper` is applied outside the block's own `Consumer`
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+`AppFlowyEditor`'s `blockWrapper` looks like a per-block wrapper and is not
+rebuilt like one. `PageBlockComponent` calls `renderer.build` and then wraps
+the result, so the wrapper's own widget is built by the *page*, while
+`BlockComponentContainer` puts the `ChangeNotifierProvider<Node>` and its
+`Consumer` *inside* what it wrapped. Updating an attribute on a line notifies
+that line and nothing else, so the block repaints and the wrapper keeps
+whatever it decided last time the page was built. The dim over a ticked line
+therefore listens to the node itself. Anything else put in this wrapper needs
+the same, or it will be right on first paint and wrong forever after.
+
+### AppFlowy's standard character shortcuts turn `[] ` into a checkbox
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+`standardCharacterShortcutEvents` contains four events that convert a line
+whose whole text is `[]`, `-[]`, `[x]` or `-[x]` into a `todo_list` node on
+the next space, and they applied in this app until checkboxes were built —
+`[ ] ` did nothing, because of the inner space, and `[] ` converted. Google
+Keep leaves those characters as text, and this app's checkboxes are a mode
+over the whole note rather than something a line opts into by being typed a
+certain way, so the four are dropped: what the editor is handed is
+`noteCharacterShortcutEvents`, not the standard list. Passing no
+`characterShortcutEvents` at all is what silently restores them.
+
+### `ThemeData.textTheme` has no font sizes until `Theme.of` localises it
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+A `ThemeData` built by calling `AppTheme.light()` directly carries only the
+typography's *colours*: `bodyLarge` comes back with a colour and a family and
+**no `fontSize` and no `height`**. The geometry is merged in by `Theme.of`,
+which localises the theme against the script — so the same call answers 16
+and 1.5 inside a `MaterialApp` and null in a bare unit test. Anything that
+reads a size off a theme therefore needs a fallback, and any *widget* test
+that measures rendered text has to take its theme from a `BuildContext` or it
+will lay the note out at Flutter's fallback size while the code around it
+computes with the body's.

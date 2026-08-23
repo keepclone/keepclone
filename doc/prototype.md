@@ -57,8 +57,10 @@ how it's built.
 ### Planned, not built yet
 - [ ] Checkboxes — one document with a rendering mode on top, so every line
       gains a checkbox when the toggle is on
-      ([ADR-0007](adr/0007-checklists-are-a-view.md)). The editor offers the
-      toggle today and reports it as unavailable.
+      ([ADR-0007](adr/0007-checklists-are-a-view.md)). Showing them, ticking
+      a line, unticking everything, deleting what is ticked and hiding them
+      again all work; what is left is the ordering below, which is what
+      finishes the feature.
 - [ ] Live delivery (WebSocket/SSE + push wake-up); clients poll every 5s
 - [ ] FTS search — the screen opens, and nothing searches yet. It has to be
       client-side, because the server never sees plaintext.

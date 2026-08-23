@@ -15,6 +15,7 @@ import '../../../sync/domain/record_attention.dart';
 import '../../../sync/domain/sync_status.dart';
 import '../../../sync/presentation/record_attention_text.dart';
 import '../../../sync/sync_module.dart';
+import '../../domain/checklist_view.dart';
 import '../../domain/editor_session.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note_copy_mark.dart';
@@ -24,9 +25,12 @@ import '../conflict_review/note_copy_text.dart';
 import '../labels/labels_screen.dart';
 import '../trash/widgets/trash_confirmations.dart';
 import 'note_editor_style.dart';
+import 'widgets/add_to_note_sheet.dart';
+import 'widgets/checklist_menu.dart';
 import 'widgets/editor_bottom_bar.dart';
 import 'widgets/hashtag_label_picker.dart';
 import 'widgets/markup_toolbar.dart';
+import 'widgets/not_yet_implemented_dialog.dart';
 import 'widgets/note_label_chips.dart';
 import 'widgets/raise_keyboard_on_tap.dart';
 import 'widgets/say_why_disabled.dart';
@@ -64,9 +68,10 @@ bool get _hasASoftKeyboard =>
 /// this editor's own, it clears when the screen closes, and this is the one
 /// surface that mentions it at all.
 ///
-/// The app bar carries what acts on the note as a record — pin and archive.
-/// Everything else is [EditorBottomBar]'s, including the entries whose
-/// features are not built yet.
+/// The app bar carries what acts on the note as a record — pin and archive —
+/// and, while the note is showing its checkboxes, the menu that manages them
+/// ([ChecklistMenu]). Everything else is [EditorBottomBar]'s, including the
+/// entries whose features are not built yet.
 ///
 /// **Deleting is this screen's, though the control is the bar's.** It is the
 /// one action that ends the screen, and the bar has neither the route to pop
@@ -232,6 +237,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 readOnly: readOnly,
                 onDisabledTap: trashedAt == null ? null : _sayItCannotBeEdited,
               ),
+              // Renders nothing until the note is showing its boxes, and
+              // watches the document itself so it appears in the same frame
+              // the boxes do.
+              ChecklistMenu(
+                editorState: session.editorState,
+                readOnly: readOnly,
+                onDisabledTap: trashedAt == null ? null : _sayItCannotBeEdited,
+              ),
             ],
           ),
           body: _NoteScroll(
@@ -255,6 +268,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                       blockComponentBuilders: noteBlockComponentBuilders(
                         Theme.of(context),
                       ),
+                      // Keep's set rather than AppFlowy's: no `[] ` turning
+                      // into a checkbox, and no `- ` turning into a bullet
+                      // while the boxes are showing.
+                      characterShortcutEvents: noteCharacterShortcutEvents,
+                      blockWrapper: dimCheckedLines,
                       // Still selectable and copyable, which is what a note
                       // the user may read and not write should be.
                       editable: !readOnly,
@@ -301,10 +319,17 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             child: _StripSurface(
               painted: _noteRunsUnderStrip,
               noteColour: noteColour,
-              child: _bottomStrip(
-                session,
-                readOnly: readOnly,
-                trashedAt: trashedAt,
+              // Rebuilt from the document's own root, because what the add
+              // sheet offers depends on it: the `Checkboxes` entry is gone
+              // while the mode is on, and back the moment it is hidden. The
+              // note's row says so too, but several awaits later.
+              child: ListenableBuilder(
+                listenable: session.editorState.document.root,
+                builder: (context, _) => _bottomStrip(
+                  session,
+                  readOnly: readOnly,
+                  trashedAt: trashedAt,
+                ),
               ),
             ),
           ),
@@ -470,6 +495,27 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       );
   }
 
+  /// Answers what the add sheet was asked for.
+  ///
+  /// Only one of the five is built, and it is the document's own: turning the
+  /// checkbox mode on is a transaction on the note, so it belongs to the
+  /// screen holding the session rather than to the bar that reported the tap.
+  ///
+  /// Exhaustive on purpose, the way the more button's switch is: the task
+  /// that builds one of the other four is told by the compiler where its
+  /// entry is wired.
+  Future<void> _addToNote(EditorSession session, NoteAddition chosen) async {
+    switch (chosen) {
+      case NoteAddition.checkboxes:
+        await ChecklistView(session.editorState).show();
+      case NoteAddition.takePhoto:
+      case NoteAddition.addImage:
+      case NoteAddition.drawing:
+      case NoteAddition.recording:
+        await showNotYetImplementedDialog(context, feature: chosen.label);
+    }
+  }
+
   Widget _bottomStrip(
     EditorSession session, {
     required bool readOnly,
@@ -486,6 +532,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       lastEditedAt: session.note.updatedAt,
       colour: session.note.colour,
       onColourChosen: session.setColour,
+      onAddition: (chosen) => unawaited(_addToNote(session, chosen)),
+      omittedAdditions: ChecklistView(session.editorState).isShowing
+          ? const {NoteAddition.checkboxes}
+          : const {},
       canUndo: session.canUndo,
       canRedo: session.canRedo,
       onUndo: session.undo,

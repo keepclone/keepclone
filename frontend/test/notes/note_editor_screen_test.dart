@@ -11,6 +11,7 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/notes/domain/checklist_view.dart';
 import 'package:keepclone/notes/domain/document_text_preview.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
@@ -24,6 +25,7 @@ import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_label_chips.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/raise_keyboard_on_tap.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
@@ -1922,5 +1924,360 @@ void main() {
     // is placed above `MaterialApp` to keep.
     check(tester.takeException()).isNull();
     check(find.widgetWithText(TextField, 'Title').evaluate()).isNotEmpty();
+  });
+
+  group('checkboxes over a note', () {
+    /// A note with [blocks] already in it, saved the way an edit saves one.
+    Future<String> aNoteSaying(TestHarness harness, List<Node> blocks) async {
+      final note = await harness.noteService.createNote();
+      final document = Document.blank()..insert([0], blocks);
+      await harness.noteService.recordTransaction(
+        noteId: note.id,
+        documentJson: document.toJson(),
+      );
+      return note.id;
+    }
+
+    EditorState bodyOf(WidgetTester tester) =>
+        tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor)).editorState;
+
+    List<String> linesOf(WidgetTester tester) => ChecklistView(
+      bodyOf(tester),
+    ).lines.map((line) => line.delta!.toPlainText()).toList();
+
+    Future<void> chooseFromTheAddSheet(
+      WidgetTester tester,
+      String entry,
+    ) async {
+      await tester.tap(find.byTooltip('Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(entry));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openTheMenu(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Checkbox options'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tickLine(WidgetTester tester, int index) async {
+      await tester.tap(find.byType(NoteCheckbox).at(index));
+      // Long enough for the history debounce the transaction arms.
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWithHarness('the add sheet turns them on, and every line gets one', (
+      tester,
+      harness,
+    ) async {
+      final noteId = await aNoteSaying(harness, [
+        headingNode(level: 1, text: 'Shopping'),
+        bulletedListNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      await openEditor(tester, harness, noteId);
+
+      await chooseFromTheAddSheet(tester, 'Checkboxes');
+
+      check(find.byType(NoteCheckbox).evaluate()).length.equals(3);
+      // Nothing about the three lines changed but the box in front of them.
+      check(
+        bodyOf(tester).document.root.children.map((n) => n.type),
+      ).deepEquals([
+        HeadingBlockKeys.type,
+        BulletedListBlockKeys.type,
+        ParagraphBlockKeys.type,
+      ]);
+    });
+
+    testWithHarness('and the entry goes away while they are on', (
+      tester,
+      harness,
+    ) async {
+      final noteId = await aNoteSaying(harness, [paragraphNode(text: 'milk')]);
+      await openEditor(tester, harness, noteId);
+      await chooseFromTheAddSheet(tester, 'Checkboxes');
+
+      await tester.tap(find.byTooltip('Add'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Checkboxes').evaluate()).isEmpty();
+      check(find.text('Drawing').evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('while the four that are not built still say so', (
+      tester,
+      harness,
+    ) async {
+      // The bar reports every choice now; only this screen knows which of
+      // them leads anywhere.
+      final noteId = await aNoteSaying(harness, [paragraphNode(text: 'milk')]);
+      await openEditor(tester, harness, noteId);
+
+      await chooseFromTheAddSheet(tester, 'Drawing');
+
+      check(
+        find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.text('Drawing'),
+            )
+            .evaluate(),
+      ).isNotEmpty();
+      check(find.text('This is not built yet.').evaluate()).isNotEmpty();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+    });
+
+    testWithHarness('the app bar carries no menu until they are on', (
+      tester,
+      harness,
+    ) async {
+      final noteId = await aNoteSaying(harness, [paragraphNode(text: 'milk')]);
+      await openEditor(tester, harness, noteId);
+
+      check(find.byTooltip('Checkbox options').evaluate()).isEmpty();
+
+      await chooseFromTheAddSheet(tester, 'Checkboxes');
+
+      check(find.byTooltip('Checkbox options').evaluate()).isNotEmpty();
+    });
+
+    testWithHarness(
+      'and the menu offers hide alone until something is ticked',
+      (tester, harness) async {
+        final noteId = await aNoteSaying(harness, [
+          paragraphNode(text: 'milk'),
+          paragraphNode(text: 'bread'),
+        ]);
+        await openEditor(tester, harness, noteId);
+        await chooseFromTheAddSheet(tester, 'Checkboxes');
+
+        await openTheMenu(tester);
+        check(find.text('Hide checkboxes').evaluate()).isNotEmpty();
+        check(find.text('Uncheck all items').evaluate()).isEmpty();
+        check(find.text('Delete checked items').evaluate()).isEmpty();
+        await tester.tapAt(Offset.zero);
+        await tester.pumpAndSettle();
+
+        await tickLine(tester, 0);
+        await openTheMenu(tester);
+
+        check(find.text('Uncheck all items').evaluate()).isNotEmpty();
+        check(find.text('Delete checked items').evaluate()).isNotEmpty();
+      },
+    );
+
+    testWithHarness('uncheck all clears the ticks and keeps the boxes', (
+      tester,
+      harness,
+    ) async {
+      final noteId = await aNoteSaying(harness, [
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      await openEditor(tester, harness, noteId);
+      await chooseFromTheAddSheet(tester, 'Checkboxes');
+      await tickLine(tester, 0);
+
+      await openTheMenu(tester);
+      await tester.tap(find.text('Uncheck all items'));
+      await tester.pumpAndSettle();
+
+      check(ChecklistView(bodyOf(tester)).hasCheckedItems).isFalse();
+      check(find.byType(NoteCheckbox).evaluate()).length.equals(2);
+    });
+
+    testWithHarness('delete checked removes those lines and keeps the boxes', (
+      tester,
+      harness,
+    ) async {
+      final noteId = await aNoteSaying(harness, [
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      await openEditor(tester, harness, noteId);
+      await chooseFromTheAddSheet(tester, 'Checkboxes');
+      await tickLine(tester, 0);
+
+      await openTheMenu(tester);
+      await tester.tap(find.text('Delete checked items'));
+      await tester.pumpAndSettle();
+
+      check(linesOf(tester)).deepEquals(['bread']);
+      check(ChecklistView(bodyOf(tester)).isShowing).isTrue();
+    });
+
+    group('hiding a list that has ticks in it', () {
+      Future<void> openATickedList(
+        WidgetTester tester,
+        TestHarness harness,
+      ) async {
+        final noteId = await aNoteSaying(harness, [
+          paragraphNode(text: 'milk'),
+          paragraphNode(text: 'bread'),
+        ]);
+        await openEditor(tester, harness, noteId);
+        await chooseFromTheAddSheet(tester, 'Checkboxes');
+        await tickLine(tester, 0);
+        await openTheMenu(tester);
+        await tester.tap(find.text('Hide checkboxes'));
+        await tester.pumpAndSettle();
+      }
+
+      testWithHarness('asks first', (tester, harness) async {
+        await openATickedList(tester, harness);
+
+        check(find.text('Delete checked items?').evaluate()).isNotEmpty();
+        check(find.text('Delete').evaluate()).isNotEmpty();
+        check(find.text('Keep').evaluate()).isNotEmpty();
+      });
+
+      testWithHarness('and dismissing it changes nothing at all', (
+        tester,
+        harness,
+      ) async {
+        await openATickedList(tester, harness);
+
+        await tester.tapAt(Offset.zero);
+        await tester.pumpAndSettle();
+
+        check(
+          find.text('Delete checked items?').evaluate(),
+          because: 'tapping outside the dialog has to dismiss it',
+        ).isEmpty();
+        check(ChecklistView(bodyOf(tester)).isShowing).isTrue();
+        check(ChecklistView(bodyOf(tester)).hasCheckedItems).isTrue();
+        check(linesOf(tester)).deepEquals(['milk', 'bread']);
+      });
+
+      testWithHarness('Keep leaves the text and takes the ticks', (
+        tester,
+        harness,
+      ) async {
+        await openATickedList(tester, harness);
+
+        await tester.tap(find.text('Keep'));
+        await tester.pumpAndSettle();
+
+        check(linesOf(tester)).deepEquals(['milk', 'bread']);
+        check(find.byType(NoteCheckbox).evaluate()).isEmpty();
+        check(ChecklistView(bodyOf(tester)).hasCheckedItems).isFalse();
+      });
+
+      testWithHarness('Delete takes the ticked lines with it', (
+        tester,
+        harness,
+      ) async {
+        await openATickedList(tester, harness);
+
+        await tester.tap(find.text('Delete'));
+        await tester.pumpAndSettle();
+
+        check(linesOf(tester)).deepEquals(['bread']);
+        check(find.byType(NoteCheckbox).evaluate()).isEmpty();
+      });
+
+      testWithHarness('and showing them again gives every line an empty box', (
+        tester,
+        harness,
+      ) async {
+        // Ticks do not survive hiding, which is what Keep does.
+        await openATickedList(tester, harness);
+        await tester.tap(find.text('Keep'));
+        await tester.pumpAndSettle();
+
+        await chooseFromTheAddSheet(tester, 'Checkboxes');
+
+        check(find.byType(NoteCheckbox).evaluate()).length.equals(2);
+        check(find.byIcon(Icons.check_box).evaluate()).isEmpty();
+      });
+    });
+
+    testWithHarness('the mode and the ticks survive closing the note', (
+      tester,
+      harness,
+    ) async {
+      final noteId = await aNoteSaying(harness, [
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      await tester.pumpWidget(harness.wrap(_EditorLauncher(noteId: noteId)));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await chooseFromTheAddSheet(tester, 'Checkboxes');
+      await tickLine(tester, 0);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      check(ChecklistView(bodyOf(tester)).isShowing).isTrue();
+      check(find.byIcon(Icons.check_box).evaluate()).length.equals(1);
+      // It is all inside `content_json`, so it reaches another device as
+      // part of the note's ordinary snapshot and nothing else changed.
+      final stored = await harness.noteService.loadDocumentJson(noteId);
+      check(stored).isNotNull()
+        ..contains('"checkboxes":true')
+        ..contains('"checked":true');
+    });
+
+    testWithHarness('a note in the trash shows its boxes and refuses them', (
+      tester,
+      harness,
+    ) async {
+      final noteId = await aNoteSaying(harness, [paragraphNode(text: 'milk')]);
+      await openEditor(tester, harness, noteId);
+      await chooseFromTheAddSheet(tester, 'Checkboxes');
+      await harness.noteService.trash(noteId);
+      await tester.pumpAndSettle();
+
+      check(find.byType(NoteCheckbox).evaluate()).isNotEmpty();
+      await tester.tap(find.byType(NoteCheckbox).first);
+      await tester.pump(const Duration(milliseconds: 100));
+      check(ChecklistView(bodyOf(tester)).hasCheckedItems).isFalse();
+
+      // The menu writes, all three of it, so it is greyed with the rest of
+      // the note's controls -- and says why, the way they do.
+      final menu = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Checkbox options'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      check(menu.onPressed).isNull();
+      await tester.tap(find.byTooltip('Checkbox options'));
+      await tester.pumpAndSettle();
+      check(
+        find.text('Notes in Trash cannot be edited.').evaluate(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('and a note frozen by sync does the same, silently', (
+      tester,
+      harness,
+    ) async {
+      final noteId = await aNoteSaying(harness, [paragraphNode(text: 'milk')]);
+      await openEditor(tester, harness, noteId);
+      await chooseFromTheAddSheet(tester, 'Checkboxes');
+      await quarantineTheNote(harness, noteId);
+      await harness.syncModule.refreshStatus();
+      await tester.pumpAndSettle();
+
+      check(find.byType(NoteCheckbox).evaluate()).isNotEmpty();
+      final menu = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Checkbox options'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      check(menu.onPressed).isNull();
+      // Nothing to offer and nothing to undo, so nothing is said: sync
+      // already says why in the strip above the note.
+      await tester.tap(find.byTooltip('Checkbox options'));
+      await tester.pumpAndSettle();
+      check(find.byType(SnackBar).evaluate()).isEmpty();
+    });
   });
 }

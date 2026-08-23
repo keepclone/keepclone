@@ -37,7 +37,7 @@ class TrashActions {
 
 /// The editor's bottom action bar: add, colour, markup, undo, redo and more.
 ///
-/// Most of what it offers is a placeholder, and that is the point — the bar
+/// Much of what it offers is a placeholder, and that is the point — the bar
 /// is the frame the rest of the editor work hangs on, so its shape is built
 /// once and each entry is wired as its own feature lands. An entry whose
 /// feature does not exist opens [showNotYetImplementedDialog] rather than
@@ -58,6 +58,8 @@ class EditorBottomBar extends StatelessWidget {
     required this.onMarkup,
     required this.onDelete,
     required this.onColourChosen,
+    required this.onAddition,
+    this.omittedAdditions = const {},
     this.colour,
     this.readOnly = false,
     this.trash,
@@ -98,6 +100,20 @@ class EditorBottomBar extends StatelessWidget {
   /// sheet is meant to serve `F023`'s selection over several notes too, and a
   /// control that reached for a note service could not.
   final ValueChanged<String?> onColourChosen;
+
+  /// Reports what the add sheet was asked for.
+  ///
+  /// Four of the five are still placeholders and the fifth turns the note's
+  /// checkbox mode on; which is which is the screen's to know, because it is
+  /// the only one holding the document.
+  final ValueChanged<NoteAddition> onAddition;
+
+  /// Entries to leave out of the add sheet altogether.
+  ///
+  /// Left out rather than greyed, which is a different statement: a note
+  /// already showing its checkboxes has nothing left for that entry to do,
+  /// while [readOnly] is about the note refusing writes at all.
+  final Set<NoteAddition> omittedAdditions;
 
   /// Whether this note is one this device may not write.
   ///
@@ -149,7 +165,12 @@ class EditorBottomBar extends StatelessWidget {
             children: [
               SayWhyDisabled(
                 onTap: sayWhy,
-                child: _AddToNoteButton(enabled: !trashed),
+                child: _AddToNoteButton(
+                  enabled: !trashed,
+                  readOnly: readOnly,
+                  omit: omittedAdditions,
+                  onChosen: onAddition,
+                ),
               ),
               SayWhyDisabled(
                 onTap: sayWhy,
@@ -185,17 +206,33 @@ class EditorBottomBar extends StatelessWidget {
   }
 }
 
-/// Opens the sheet of things that can be added to a note, none of which can
-/// be added yet.
+/// Opens the sheet of things that can be added to a note, and reports what
+/// was chosen.
+///
+/// It carries out none of them, the way [_MoreButton] carries out only what
+/// needs nothing but a route: one of these entries turns the note's checkbox
+/// mode on, which is the document's business and the screen's to reach.
 class _AddToNoteButton extends StatelessWidget {
-  const _AddToNoteButton({required this.enabled});
+  const _AddToNoteButton({
+    required this.enabled,
+    required this.readOnly,
+    required this.omit,
+    required this.onChosen,
+  });
 
   final bool enabled;
+  final bool readOnly;
+  final Set<NoteAddition> omit;
+  final ValueChanged<NoteAddition> onChosen;
 
   Future<void> _open(BuildContext context) async {
-    final chosen = await showAddToNoteSheet(context);
+    final chosen = await showAddToNoteSheet(
+      context,
+      readOnly: readOnly,
+      omit: omit,
+    );
     if (chosen == null || !context.mounted) return;
-    await showNotYetImplementedDialog(context, feature: chosen.label);
+    onChosen(chosen);
   }
 
   @override

@@ -3,6 +3,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/notes/domain/checklist_view.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 
 /// The acceptance criterion measured rather than inferred: two lines a
@@ -10,7 +11,11 @@ import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart'
 /// separated.
 ///
 /// No harness here on purpose -- the editor takes a document and a theme,
-/// and no note, database or sync module is involved.
+/// and no note, database or sync module is involved. The theme comes out of
+/// a `BuildContext`, the way the screen reads it: `ThemeData.textTheme`
+/// carries no font sizes until `Theme.of` has localised it, so a note built
+/// from a bare `AppTheme.light()` lays its text out at Flutter's fallback
+/// size instead of the body's.
 ///
 /// Every assertion is an equality between two measured heights, never a
 /// pixel count, and how many lines the sentence wraps into is read off the
@@ -22,9 +27,16 @@ void main() {
   const bodyWidth = 200.0;
   const aSentenceThatWraps = 'one two three four five six seven eight nine';
 
-  Future<EditorState> showBody(WidgetTester tester, List<Node> blocks) async {
+  Future<EditorState> showBody(
+    WidgetTester tester,
+    List<Node> blocks, {
+    bool checkboxes = false,
+  }) async {
     final document = Document.blank();
     document.insert([0], blocks);
+    if (checkboxes) {
+      document.root.updateAttributes({ChecklistView.checkboxesKey: true});
+    }
     final editorState = EditorState(document: document);
     await tester.pumpWidget(
       MaterialApp(
@@ -33,11 +45,13 @@ void main() {
           body: Center(
             child: SizedBox(
               width: bodyWidth,
-              child: AppFlowyEditor(
-                editorState: editorState,
-                editorStyle: noteEditorStyle(AppTheme.light()),
-                blockComponentBuilders: noteBlockComponentBuilders(
-                  AppTheme.light(),
+              child: Builder(
+                builder: (context) => AppFlowyEditor(
+                  editorState: editorState,
+                  editorStyle: noteEditorStyle(Theme.of(context)),
+                  blockComponentBuilders: noteBlockComponentBuilders(
+                    Theme.of(context),
+                  ),
                 ),
               ),
             ),
@@ -118,5 +132,36 @@ void main() {
     check(first.top).equals(tester.getTopLeft(find.byType(AppFlowyEditor)).dy);
     check(second.top).equals(first.bottom);
     check(third.top).equals(second.bottom);
+  });
+
+  testWidgets('and a note showing its checkboxes keeps that pitch', (
+    tester,
+  ) async {
+    // The boxes widen a line and must never heighten it, or the note stops
+    // being evenly spaced the moment the mode is switched on.
+    final single = await showBody(tester, [
+      paragraphNode(text: 'one'),
+    ], checkboxes: true);
+    final oneLine = heightOf(tester, single, [0]);
+
+    final wrapped = await showBody(tester, [
+      paragraphNode(text: aSentenceThatWraps),
+    ], checkboxes: true);
+    final wrappedHeight = heightOf(tester, wrapped, [0]);
+    final lines = (wrappedHeight / oneLine).round();
+    check(
+      lines,
+      because: 'the sentence has to wrap for the comparison to mean anything',
+    ).isGreaterThan(1);
+
+    final returned = await showBody(
+      tester,
+      List.generate(lines, (index) => paragraphNode(text: 'line $index')),
+      checkboxes: true,
+    );
+    final top = rectOf(tester, returned, [0]).top;
+    final bottom = rectOf(tester, returned, [lines - 1]).bottom;
+
+    check(bottom - top).equals(wrappedHeight);
   });
 }

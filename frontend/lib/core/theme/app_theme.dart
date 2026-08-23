@@ -140,6 +140,28 @@ abstract final class AppTheme {
   static Color controlGroupDivider(ColorScheme colours) =>
       colours.outlineVariant;
 
+  /// How much of a ticked line is left standing.
+  ///
+  /// The dim is applied to the whole row rather than to its text, because
+  /// what is done is the item and not the sentence: the checkbox and a
+  /// bulleted line's own bullet step back with it, and a checked line with a
+  /// full-strength box beside it would read as half switched off.
+  ///
+  /// 0.65 rather than the half Material spends on something disabled. A
+  /// ticked item is still content — it is read back, and it is what
+  /// `Uncheck all` puts in front of the user again — so it stays over 4.5:1
+  /// against the note in both brightnesses, which half of `onSurface` does
+  /// not.
+  static const checkedLineOpacity = 0.65;
+
+  /// The box in front of a line while the note shows its checkboxes.
+  ///
+  /// A step below the text it stands beside, the way Google Keep draws it:
+  /// the line is what is being read, and the box is the control on it. It is
+  /// not dimmed a second time for a ticked line — [checkedLineOpacity] is
+  /// already over the whole row.
+  static Color noteCheckbox(ColorScheme colours) => colours.onSurfaceVariant;
+
   /// The chrome for a control that is filled the whole time it is on screen:
   /// the editor's action row, in circles.
   ///

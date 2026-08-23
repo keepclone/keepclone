@@ -1,0 +1,343 @@
+import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:flutter/semantics.dart';
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/notes/domain/checklist_view.dart';
+import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
+
+/// What a note actually looks like with its boxes on, measured off the
+/// rendered tree.
+///
+/// No harness: the editor takes a document and a theme, and none of this
+/// involves a note, a database or a sync module. The theme comes out of a
+/// `BuildContext`, the way the screen reads it — `ThemeData.textTheme` has no
+/// font sizes in it until `Theme.of` has localised it, and a note built from
+/// a bare `AppTheme.light()` would lay its text out at Flutter's fallback
+/// size instead of the body's.
+void main() {
+  // Narrow enough that the sentence below has to wrap.
+  const bodyWidth = 220.0;
+  const aSentenceThatWraps = 'one two three four five six seven eight nine';
+
+  Future<EditorState> showNote(
+    WidgetTester tester,
+    List<Node> blocks, {
+    bool checkboxes = true,
+    bool editable = true,
+  }) async {
+    final document = Document.blank();
+    document.insert([0], blocks);
+    if (checkboxes) {
+      document.root.updateAttributes({ChecklistView.checkboxesKey: true});
+    }
+    final editorState = EditorState(document: document);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: bodyWidth,
+              child: Builder(
+                builder: (context) => AppFlowyEditor(
+                  editorState: editorState,
+                  editable: editable,
+                  editorStyle: noteEditorStyle(Theme.of(context)),
+                  blockComponentBuilders: noteBlockComponentBuilders(
+                    Theme.of(context),
+                  ),
+                  characterShortcutEvents: noteCharacterShortcutEvents,
+                  blockWrapper: dimCheckedLines,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return editorState;
+  }
+
+  Node lineAt(EditorState editorState, int index) =>
+      editorState.document.root.children.elementAt(index);
+
+  Finder blockAt(EditorState editorState, int index) =>
+      find.byKey(lineAt(editorState, index).key);
+
+  Finder boxOn(EditorState editorState, int index) => find.descendant(
+    of: blockAt(editorState, index),
+    matching: find.byType(NoteCheckbox),
+  );
+
+  /// The rich text a line's own words are painted into.
+  ///
+  /// Found by its words rather than by position: the block's first `RichText`
+  /// is the checkbox's own glyph, which is the thing this must never be
+  /// confused with.
+  Finder wordsOf(EditorState editorState, int index, String text) =>
+      find.descendant(
+        of: blockAt(editorState, index),
+        matching: find.text(text, findRichText: true),
+      );
+
+  /// What the reader actually sees through, which is every opacity above
+  /// [of] multiplied together.
+  double dimOver(WidgetTester tester, Finder of) => tester
+      .widgetList<Opacity>(
+        find.ancestor(of: of, matching: find.byType(Opacity)),
+      )
+      .fold<double>(1, (seen, layer) => seen * layer.opacity);
+
+  /// Every text style in the span [finder] renders, the root included.
+  List<TextStyle?> stylesIn(WidgetTester tester, Finder finder) {
+    final styles = <TextStyle?>[];
+    void walk(InlineSpan span) {
+      styles.add(span.style);
+      span.visitChildren((child) {
+        if (!identical(child, span)) walk(child);
+        return true;
+      });
+    }
+
+    walk(tester.widget<RichText>(finder).text);
+    return styles;
+  }
+
+  bool anythingIsStruck(WidgetTester tester, Finder finder) => stylesIn(
+    tester,
+    finder,
+  ).any((style) => style?.decoration == TextDecoration.lineThrough);
+
+  Node ticked(Node line) =>
+      line..updateAttributes({ChecklistView.checkedKey: true});
+
+  group('which lines carry a box', () {
+    testWidgets('every line of a note that is showing them', (tester) async {
+      final editorState = await showNote(tester, [
+        paragraphNode(text: 'milk'),
+        headingNode(level: 1, text: 'Shopping'),
+        bulletedListNode(text: 'bread'),
+      ]);
+
+      for (var index = 0; index < 3; index++) {
+        check(
+          boxOn(editorState, index).evaluate(),
+          because: 'line $index',
+        ).isNotEmpty();
+      }
+    });
+
+    testWidgets('and the boxes are there with no pointer over the note', (
+      tester,
+    ) async {
+      // The slot beside this one is gated behind a `MouseRegion`, so a box
+      // put there would be invisible on a phone. Nothing in this test hovers
+      // anything, which is the whole assertion.
+      final editorState = await showNote(tester, [paragraphNode(text: 'milk')]);
+
+      check(boxOn(editorState, 0).evaluate()).isNotEmpty();
+    });
+
+    testWidgets('a divider carries none', (tester) async {
+      final editorState = await showNote(tester, [
+        paragraphNode(text: 'milk'),
+        dividerNode(),
+      ]);
+
+      check(boxOn(editorState, 1).evaluate()).isEmpty();
+    });
+
+    testWidgets('and a note with the mode off carries none at all', (
+      tester,
+    ) async {
+      await showNote(tester, [paragraphNode(text: 'milk')], checkboxes: false);
+
+      check(find.byType(NoteCheckbox).evaluate()).isEmpty();
+    });
+  });
+
+  group('how a boxed line is laid out', () {
+    testWidgets('a boxed line is exactly as tall as an unboxed one', (
+      tester,
+    ) async {
+      // The pitch `B015` fixed has to survive the mode being switched on:
+      // the box widens the line and never heightens it.
+      final plain = await showNote(tester, [
+        paragraphNode(text: 'milk'),
+      ], checkboxes: false);
+      final unboxed = tester.getRect(blockAt(plain, 0)).height;
+
+      final boxed = await showNote(tester, [paragraphNode(text: 'milk')]);
+
+      check(tester.getRect(blockAt(boxed, 0)).height).equals(unboxed);
+    });
+
+    testWidgets('a line that wraps has one box, beside its first line', (
+      tester,
+    ) async {
+      final editorState = await showNote(tester, [
+        paragraphNode(text: aSentenceThatWraps),
+      ]);
+
+      final block = tester.getRect(blockAt(editorState, 0));
+      final box = tester.getRect(boxOn(editorState, 0));
+      check(
+        boxOn(editorState, 0).evaluate(),
+        because: 'one box for the line, not one per visual line',
+      ).length.equals(1);
+      check(
+        block.height,
+        because: 'the sentence has to wrap',
+      ).isGreaterThan(box.height * 1.5);
+      check(box.top).equals(block.top);
+    });
+  });
+
+  group('what a ticked line looks like', () {
+    testWidgets('its text is struck and the whole row is dimmed', (
+      tester,
+    ) async {
+      final editorState = await showNote(tester, [
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      ticked(lineAt(editorState, 0));
+      await tester.pumpAndSettle();
+
+      check(anythingIsStruck(tester, wordsOf(editorState, 0, 'milk'))).isTrue();
+      check(
+        anythingIsStruck(tester, wordsOf(editorState, 1, 'bread')),
+      ).isFalse();
+      // The dim reaches the box too, not only the words: a ticked item with
+      // a full-strength box beside it reads as half switched off.
+      check(
+        dimOver(tester, boxOn(editorState, 0)),
+      ).equals(AppTheme.checkedLineOpacity);
+      check(dimOver(tester, boxOn(editorState, 1))).equals(1);
+    });
+
+    testWidgets('the stroke is a decoration on the text, not a rule over it', (
+      tester,
+    ) async {
+      // Which is what makes it end where the words end, and repeat on every
+      // visual line of one that wraps.
+      final editorState = await showNote(tester, [
+        paragraphNode(text: aSentenceThatWraps),
+      ]);
+      ticked(lineAt(editorState, 0));
+      await tester.pumpAndSettle();
+
+      check(
+        anythingIsStruck(tester, wordsOf(editorState, 0, aSentenceThatWraps)),
+      ).isTrue();
+    });
+
+    testWidgets('a bulleted line has its bullet struck with its words', (
+      tester,
+    ) async {
+      final editorState = await showNote(tester, [
+        bulletedListNode(text: 'bread'),
+      ]);
+      ticked(lineAt(editorState, 0));
+      await tester.pumpAndSettle();
+
+      final bullet = tester.widget<Text>(find.text('●'));
+      check(bullet.style?.decoration).equals(TextDecoration.lineThrough);
+    });
+
+    testWidgets('and a numbered line has its number struck', (tester) async {
+      final editorState = await showNote(tester, [
+        numberedListNode(delta: Delta()..insert('bread')),
+      ]);
+      ticked(lineAt(editorState, 0));
+      await tester.pumpAndSettle();
+
+      final number = tester.widget<Text>(find.text('1.'));
+      check(number.textSpan?.style?.decoration) //
+          .equals(TextDecoration.lineThrough);
+    });
+
+    testWidgets('the box itself is not struck', (tester) async {
+      // It is ours and is not part of the line's text: a struck checkbox
+      // would read as a control that is switched off.
+      final editorState = await showNote(tester, [paragraphNode(text: 'milk')]);
+      ticked(lineAt(editorState, 0));
+      await tester.pumpAndSettle();
+
+      final glyph = find.descendant(
+        of: boxOn(editorState, 0),
+        matching: find.byType(RichText),
+      );
+      check(anythingIsStruck(tester, glyph.first)).isFalse();
+    });
+  });
+
+  group('what a tap on a box does', () {
+    testWidgets('it ticks the line and leaves the caret where it was', (
+      tester,
+    ) async {
+      final editorState = await showNote(tester, [paragraphNode(text: 'milk')]);
+      final caret = Selection.collapsed(Position(path: [0], offset: 2));
+      editorState.selection = caret;
+      await tester.pump();
+
+      await tester.tap(boxOn(editorState, 0));
+      // Long enough for the history debounce the transaction arms.
+      await tester.pump(const Duration(milliseconds: 100));
+
+      check(ChecklistView.isChecked(lineAt(editorState, 0))).isTrue();
+      check(editorState.selection).equals(caret);
+      check(find.byIcon(Icons.check_box).evaluate()).isNotEmpty();
+    });
+
+    testWidgets('a second tap unticks it', (tester) async {
+      final editorState = await showNote(tester, [paragraphNode(text: 'milk')]);
+
+      await tester.tap(boxOn(editorState, 0));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(boxOn(editorState, 0));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      check(ChecklistView.isChecked(lineAt(editorState, 0))).isFalse();
+    });
+
+    testWidgets('a note that refuses edits shows its box and will not tick', (
+      tester,
+    ) async {
+      final editorState = await showNote(tester, [
+        paragraphNode(text: 'milk'),
+      ], editable: false);
+
+      check(boxOn(editorState, 0).evaluate()).isNotEmpty();
+      await tester.tap(boxOn(editorState, 0));
+      await tester.pump();
+
+      check(ChecklistView.isChecked(lineAt(editorState, 0))).isFalse();
+    });
+
+    testWidgets('and the box says whether it is ticked', (tester) async {
+      // An icon-only control, so the state has to be readable without the
+      // glyph (`B012`).
+      final handle = tester.ensureSemantics();
+      final editorState = await showNote(tester, [paragraphNode(text: 'milk')]);
+
+      final unticked = tester.getSemantics(boxOn(editorState, 0));
+      check(unticked.label).equals('Checkbox');
+      check(unticked.hasFlag(SemanticsFlag.isChecked)).isFalse();
+
+      ticked(lineAt(editorState, 0));
+      await tester.pumpAndSettle();
+
+      check(
+        tester
+            .getSemantics(boxOn(editorState, 0))
+            .hasFlag(SemanticsFlag.isChecked),
+      ).isTrue();
+      handle.dispose();
+    });
+  });
+}

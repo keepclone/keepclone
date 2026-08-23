@@ -1,6 +1,10 @@
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/app_theme.dart';
+import '../../domain/checklist_view.dart';
+import 'widgets/note_checkbox.dart';
+
 /// What an empty body offers, the way `Title` is what an empty title
 /// offers. Keep's body is one field with one hint, and this is it.
 const noteBodyPlaceholder = 'Note';
@@ -52,8 +56,16 @@ EditorStyle noteEditorStyle(ThemeData theme) {
   );
 }
 
-/// The blocks a note is built from: AppFlowy's own map, with the ordinary
-/// paragraph reconfigured and every other entry passed through untouched.
+/// The blocks a note is built from: AppFlowy's own map, with the five that
+/// carry text reconfigured and every other entry passed through untouched.
+///
+/// **The five text blocks each gain a checkbox slot and a struck style.**
+/// Which lines actually show a box is the document's own business, not this
+/// map's — see [_boxed] — so the map is built once per theme and never
+/// rebuilt when the mode is switched. They are fresh builder instances
+/// rather than the packaged ones with their fields set: `showActions`,
+/// `actionTrailingBuilder` and `configuration` are mutable, and the packaged
+/// map is a single global shared by every editor in the process.
 ///
 /// **The paragraph carries no padding of its own.** Every block sits in a
 /// `Container` whose packaged padding is `vertical: 4`, so two lines a
@@ -79,22 +91,234 @@ EditorStyle noteEditorStyle(ThemeData theme) {
 /// Takes [ThemeData] for the reason [noteEditorStyle] does: so what it
 /// decides can be checked without pumping a widget tree.
 Map<String, BlockComponentBuilder> noteBlockComponentBuilders(ThemeData theme) {
+  final line = noteBodyLineHeight(theme);
+  TextStyle struckWhenChecked(Node node, {TextSpan? textSpan}) =>
+      _checkedLineStyle(node, theme);
+  BlockComponentConfiguration configurationFor(String type) =>
+      standardBlockComponentBuilderMap[type]!.configuration.copyWith(
+        textStyle: struckWhenChecked,
+      );
   return {
     ...standardBlockComponentBuilderMap,
-    ParagraphBlockKeys.type: ParagraphBlockComponentBuilder(
-      configuration: standardBlockComponentConfiguration.copyWith(
-        padding: (_) => EdgeInsets.zero,
-        placeholderText: (_) => noteBodyPlaceholder,
-        // A colour delta only, so the hint keeps the body's size and
-        // weight -- the relation the title's `hintText` has to its own
-        // style. The packaged default is a hardcoded grey, the same class
-        // of defect as the hardcoded black [noteEditorStyle] replaces.
-        placeholderTextStyle: (_, {textSpan}) =>
-            TextStyle(color: theme.colorScheme.onSurfaceVariant),
+    ParagraphBlockKeys.type: _boxed(
+      ParagraphBlockComponentBuilder(
+        configuration: standardBlockComponentConfiguration.copyWith(
+          padding: (_) => EdgeInsets.zero,
+          placeholderText: (_) => noteBodyPlaceholder,
+          // A colour delta only, so the hint keeps the body's size and
+          // weight -- the relation the title's `hintText` has to its own
+          // style. The packaged default is a hardcoded grey, the same class
+          // of defect as the hardcoded black [noteEditorStyle] replaces.
+          placeholderTextStyle: (_, {textSpan}) =>
+              TextStyle(color: theme.colorScheme.onSurfaceVariant),
+          textStyle: struckWhenChecked,
+        ),
+        showPlaceholder: _bodyIsEmpty,
       ),
-      showPlaceholder: _bodyIsEmpty,
+      line,
+    ),
+    HeadingBlockKeys.type: _boxed(
+      HeadingBlockComponentBuilder(
+        configuration: configurationFor(HeadingBlockKeys.type),
+        textStyleBuilder: noteHeadingTextStyle,
+      ),
+      line,
+    ),
+    QuoteBlockKeys.type: _boxed(
+      QuoteBlockComponentBuilder(
+        configuration: configurationFor(QuoteBlockKeys.type),
+      ),
+      line,
+    ),
+    BulletedListBlockKeys.type: _boxed(
+      BulletedListBlockComponentBuilder(
+        configuration: configurationFor(BulletedListBlockKeys.type),
+      ),
+      line,
+    ),
+    NumberedListBlockKeys.type: _boxed(
+      NumberedListBlockComponentBuilder(
+        configuration: configurationFor(NumberedListBlockKeys.type),
+      ),
+      line,
     ),
   };
+}
+
+/// Gives [builder]'s blocks a checkbox, on the lines that take one.
+///
+/// **The box goes in `actionTrailingBuilder`, not in `actionBuilder`.** Both
+/// are slots in the same row in front of a block, and only this one is drawn
+/// unconditionally; the other is behind a `MouseRegion` and is `F009`'s, for
+/// the drag handle. Left empty here on purpose.
+///
+/// `showActions` is read off the node's own document, so nothing here has to
+/// be rebuilt when the mode is switched: flipping the flag on the root
+/// rebuilds the page under it, and every block re-asks.
+T _boxed<T extends BlockComponentBuilder>(T builder, double lineHeight) {
+  builder
+    ..showActions = _lineTakesABox
+    ..actionTrailingBuilder = (blockComponentContext, _) =>
+        NoteCheckbox(node: blockComponentContext.node, lineHeight: lineHeight);
+  return builder;
+}
+
+/// Whether [node] is a line of a note that is showing its checkboxes.
+///
+/// A divider and an image carry no delta: there is no text on them to tick
+/// off, and they get no box.
+bool _lineTakesABox(Node node) =>
+    ChecklistView.showsCheckboxes(node) && node.delta != null;
+
+/// The stroke through a ticked line, and nothing else.
+///
+/// **The decoration, and no colour.** What a ticked line is dimmed by is
+/// [dimCheckedLines], over the whole row; setting a colour here as well would
+/// dim the text twice and leave the box beside it at full strength.
+///
+/// **Every struck line is struck at the same weight.** `decorationThickness`
+/// is a multiplier over the thickness the *font* draws a strike at, which is
+/// itself proportional to the font size — so an untouched H1 would be struck
+/// at 28/16 of a body line's weight, and Google Keep strikes a heading no
+/// harder than a sentence. Pinning the multiplier to the ratio of the two
+/// sizes makes the painted stroke constant.
+///
+/// It reaches a list marker for free: `_BulletedListIcon` and
+/// `_NumberedListIcon` are `Text` widgets drawn with this very style, so a
+/// ticked bulleted line has its bullet struck with its words. The checkbox is
+/// ours and takes none of it.
+TextStyle _checkedLineStyle(Node node, ThemeData theme) {
+  if (!ChecklistView.isChecked(node)) return const TextStyle();
+  return TextStyle(
+    decoration: TextDecoration.lineThrough,
+    decorationThickness: noteBodyFontSize(theme) / _fontSizeOf(node, theme),
+  );
+}
+
+/// What a heading is sized and weighted at.
+///
+/// Exactly what AppFlowy's own `defaultTextStyle` produces — this is a move,
+/// not a restyle. It is taken over so that [_checkedLineStyle] can read a
+/// heading's size from the same table rather than from a copy of it, which is
+/// what keeps the stroke on an H1 the same weight as the stroke on a
+/// sentence.
+TextStyle noteHeadingTextStyle(int level) =>
+    TextStyle(fontSize: _headingFontSize(level), fontWeight: FontWeight.bold);
+
+/// AppFlowy's own heading sizes, indexed by level.
+const _headingFontSizes = [32.0, 28.0, 24.0, 18.0, 18.0, 18.0];
+
+double _headingFontSize(int level) =>
+    level >= 0 && level < _headingFontSizes.length
+    ? _headingFontSizes[level]
+    : 18.0;
+
+/// How big one character of the note's body is.
+///
+/// **Read through a `BuildContext`, or it is a guess.** `ThemeData.textTheme`
+/// carries only colours until `Theme.of` has localised it against the script
+/// — the sizes and the line heights are the typography's geometry and are
+/// merged in there — so a `ThemeData` built by calling `AppTheme.light()`
+/// directly answers null here and takes the fallback. The fallback is
+/// Material's own body size, so it agrees with what the app resolves; a test
+/// that measures the rendered text has to take its theme from a context all
+/// the same.
+double noteBodyFontSize(ThemeData theme) =>
+    theme.textTheme.bodyLarge?.fontSize ?? 16;
+
+double _fontSizeOf(Node node, ThemeData theme) {
+  if (node.type != HeadingBlockKeys.type) return noteBodyFontSize(theme);
+  final level = node.attributes[HeadingBlockKeys.level];
+  return _headingFontSize(level is int ? level : 1);
+}
+
+/// How tall one line of the note's body is, leading included.
+///
+/// The line *box* rather than the font size: [noteEditorStyle] applies the
+/// text style's height to the first ascent and the last descent, so this is
+/// what every body line measures, wrapped or not.
+double noteBodyLineHeight(ThemeData theme) =>
+    noteBodyFontSize(theme) * (theme.textTheme.bodyLarge?.height ?? 1.5);
+
+/// Dims a ticked line — its box, its list marker and its text together.
+///
+/// The `blockWrapper` `AppFlowyEditor` applies around each top-level block,
+/// which is the one hook that reaches the whole row: a colour set through the
+/// text style would leave a ticked item with a full-strength checkbox and a
+/// full-strength bullet beside faded words.
+///
+/// **It listens to the node itself.** The wrapper is applied outside the
+/// `ChangeNotifierProvider<Node>` every block is built inside, so a tick that
+/// notifies only its own line would repaint the box and leave the dim behind
+/// (`frontend/doc/architecture/editor.md`).
+///
+/// The `Opacity` is always there and is 1 while the line is not ticked,
+/// rather than being wrapped around the block only when it is: a widget that
+/// comes and goes takes the subtree's element with it, and `RenderOpacity`
+/// paints its child directly at full opacity anyway.
+Widget dimCheckedLines(
+  BuildContext context, {
+  required Node node,
+  required Widget child,
+}) {
+  return ListenableBuilder(
+    listenable: node,
+    builder: (context, child) => Opacity(
+      opacity: ChecklistView.isChecked(node)
+          ? AppTheme.checkedLineOpacity
+          : 1.0,
+      child: child,
+    ),
+    child: child,
+  );
+}
+
+/// What a note's editor answers a typed character with.
+///
+/// AppFlowy's own set, minus the four that turn brackets into a checkbox and
+/// with the three list conversions held back while the boxes are showing.
+///
+/// **`[] ` used to become a checkbox and no longer does.** Google Keep leaves
+/// those characters as text, and this app's checkboxes are a mode over the
+/// whole note rather than something a line opts into by being typed a certain
+/// way (`doc/adr/0007-checklists-are-a-view-over-one-content-model.md`), so
+/// the shortcut had nothing left to mean.
+///
+/// **`- `, `* ` and `1. ` still convert, but not while the boxes are on** —
+/// which is what Keep does: a line in a checklist that is typed with a dash
+/// keeps the dash. They are wrapped rather than filtered out, so the answer
+/// follows the mode without the editor being rebuilt when it flips.
+final List<CharacterShortcutEvent> noteCharacterShortcutEvents = [
+  for (final event in standardCharacterShortcutEvents)
+    if (!_bracketsToCheckbox.contains(event))
+      if (_listConversions.contains(event))
+        _heldWhileBoxesShow(event)
+      else
+        event,
+];
+
+final _bracketsToCheckbox = [
+  formatEmptyBracketsToUncheckedBox,
+  formatHyphenEmptyBracketsToUncheckedBox,
+  formatFilledBracketsToCheckedBox,
+  formatHyphenFilledBracketsToCheckedBox,
+];
+
+final _listConversions = [
+  formatMinusToBulletedList,
+  formatAsteriskToBulletedList,
+  formatNumberToNumberedList,
+];
+
+CharacterShortcutEvent _heldWhileBoxesShow(CharacterShortcutEvent event) {
+  return CharacterShortcutEvent(
+    key: event.key,
+    character: event.character,
+    handler: (editorState) async {
+      if (ChecklistView(editorState).isShowing) return false;
+      return event.handler(editorState);
+    },
+  );
 }
 
 /// Whether [node] is the single empty paragraph a wholly empty body

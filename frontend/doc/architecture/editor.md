@@ -68,14 +68,22 @@ has plus room to grow, and — importantly — the sync layer no longer depends
 on it. Since what crosses the network is a snapshot the server never parses,
 swapping editors later is a client-local migration, not a protocol change.
 
-The thing most likely to force a re-evaluation is the checklist experience
-(drag-to-reorder items, checked items graying out and sinking to the bottom).
-Note that this is *not* a second kind of note: in Keep, checkboxes are a view
-toggle over the same content, and inline formatting survives toggling them.
-AppFlowy already ships todo-list nodes and is used this way by AppFlowy's own
-app, so this is expected to be app-layer work — but if it fights us,
-`super_editor` (finer per-line control) and `flutter_quill` (a Delta model
-close to Keep's line-based one) are the alternatives worth spiking.
+The thing most likely to force a re-evaluation was the checklist experience,
+and half of it has now been built without touching the editor
+([`editor-screen.md`](editor-screen.md), "Checkboxes are a mode over the
+note"). It is *not* a second kind of note: in Keep, checkboxes are a view
+toggle over the same content, and inline formatting survives toggling them
+([ADR-0007](../../../doc/adr/0007-checklists-are-a-view.md)). AppFlowy ships
+a `todo_list` node and its own app is built on it, and this one deliberately
+is not: that node replaces the line's own block type, so a heading could not
+stay a heading under the toggle. The box is additive instead — an attribute
+on the document root, an attribute on a line, and the packaged slot in front
+of every text block — which is app-layer work and nothing more.
+
+What is left is the ordering: drag-to-reorder items, and checked items
+sinking to the bottom. If *that* fights us, `super_editor` (finer per-line
+control) and `flutter_quill` (a Delta model close to Keep's line-based one)
+are the alternatives worth spiking.
 
 ## EditorSession: the editor's lifetime, in one object
 

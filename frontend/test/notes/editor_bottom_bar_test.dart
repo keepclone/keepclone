@@ -25,6 +25,8 @@ void main() {
     VoidCallback? onDelete,
     String? colour,
     ValueChanged<String?>? onColourChosen,
+    ValueChanged<NoteAddition>? onAddition,
+    Set<NoteAddition> omittedAdditions = const {},
     double gestureInset = 0,
   }) async {
     final bar = EditorBottomBar(
@@ -38,6 +40,8 @@ void main() {
       onDelete: onDelete ?? () {},
       colour: colour,
       onColourChosen: onColourChosen ?? (_) {},
+      onAddition: onAddition ?? (_) {},
+      omittedAdditions: omittedAdditions,
       readOnly: readOnly,
     );
     await tester.pumpWidget(
@@ -308,32 +312,66 @@ void main() {
     ]);
   });
 
-  testWithHarness('and every one of them says it is not built yet', (
+  testWithHarness('and reports whichever one of them was chosen', (
     tester,
     harness,
   ) async {
-    await showBar(tester, harness);
+    // The bar carries out none of them. Four are still placeholders and the
+    // fifth turns the note's checkbox mode on, and only the screen holding
+    // the document can tell those apart.
+    final chosen = <NoteAddition>[];
 
+    await showBar(tester, harness, onAddition: chosen.add);
     for (final addition in NoteAddition.values) {
       await tester.tap(find.byTooltip('Add'));
       await tester.pumpAndSettle();
       await tester.tap(find.text(addition.label));
       await tester.pumpAndSettle();
-
-      check(
-        find
-            .descendant(
-              of: find.byType(AlertDialog),
-              matching: find.text(addition.label),
-            )
-            .evaluate(),
-        because: 'the dialog has to name what was tapped',
-      ).isNotEmpty();
-      check(find.text('This is not built yet.').evaluate()).isNotEmpty();
-
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
     }
+
+    check(chosen).deepEquals(NoteAddition.values);
+    check(find.text('This is not built yet.').evaluate()).isEmpty();
+  });
+
+  testWithHarness('an entry with nothing left to do is left out of the sheet', (
+    tester,
+    harness,
+  ) async {
+    // Absent, not greyed: a note that already shows its checkboxes has
+    // nothing for that entry to turn on, which is a different statement from
+    // a note refusing to be written.
+    await showBar(
+      tester,
+      harness,
+      omittedAdditions: const {NoteAddition.checkboxes},
+    );
+    await tester.tap(find.byTooltip('Add'));
+    await tester.pumpAndSettle();
+
+    check(
+      entriesOf(tester),
+    ).deepEquals(['Take photo', 'Add image', 'Drawing', 'Recording']);
+  });
+
+  testWithHarness('and the one that writes is greyed on a read-only note', (
+    tester,
+    harness,
+  ) async {
+    // Turning checkboxes on is a transaction on the note, so offering it on
+    // a note this device may not write would make read-only a lie. The four
+    // placeholders write nothing, so they stay offered.
+    final chosen = <NoteAddition>[];
+
+    await showBar(tester, harness, readOnly: true, onAddition: chosen.add);
+    await tester.tap(find.byTooltip('Add'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Checkboxes'));
+    await tester.pumpAndSettle();
+
+    check(chosen).isEmpty();
+    await tester.tap(find.text('Drawing'));
+    await tester.pumpAndSettle();
+    check(chosen).deepEquals([NoteAddition.drawing]);
   });
 
   testWithHarness('the colour button opens the palette', (
