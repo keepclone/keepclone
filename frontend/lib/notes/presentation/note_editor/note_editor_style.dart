@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../domain/checklist_order.dart';
 import '../../domain/checklist_view.dart';
+import '../note_text_styles.dart';
 import 'checked_section.dart';
 import 'line_reorder_controller.dart';
 import 'marker_typing.dart';
@@ -315,16 +316,14 @@ TextStyle _checkedLineStyle(Node node, ThemeData theme) {
 /// heading's size from the same table rather than from a copy of it, which is
 /// what keeps the stroke on an H1 the same weight as the stroke on a
 /// sentence.
+///
+/// The numbers are `noteHeadingSizes` (`../note_text_styles.dart`), which a
+/// card reads the same table for and renders at its own body size, so the
+/// two cannot drift into styling one note two ways. The editor asks for them
+/// at [noteBodyReferenceSize], which is the size it draws body text at, so
+/// nothing here moves by a pixel.
 TextStyle noteHeadingTextStyle(int level) =>
-    TextStyle(fontSize: _headingFontSize(level), fontWeight: FontWeight.bold);
-
-/// AppFlowy's own heading sizes, indexed by level.
-const _headingFontSizes = [32.0, 28.0, 24.0, 18.0, 18.0, 18.0];
-
-double _headingFontSize(int level) =>
-    level >= 0 && level < _headingFontSizes.length
-    ? _headingFontSizes[level]
-    : 18.0;
+    noteHeadingStyleFor(level, bodyFontSize: noteBodyReferenceSize);
 
 /// How big one character of the note's body is.
 ///
@@ -342,7 +341,7 @@ double noteBodyFontSize(ThemeData theme) =>
 double _fontSizeOf(Node node, ThemeData theme) {
   if (node.type != HeadingBlockKeys.type) return noteBodyFontSize(theme);
   final level = node.attributes[HeadingBlockKeys.level];
-  return _headingFontSize(level is int ? level : 1);
+  return noteHeadingSize(level is int ? level : 1);
 }
 
 /// How tall one line of the note's body is, leading included.

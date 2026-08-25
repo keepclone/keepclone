@@ -673,7 +673,11 @@ class _NotesMasonry extends StatefulWidget {
 }
 
 class _NotesMasonryState extends State<_NotesMasonry> {
-  NoteCardMetrics? _metrics;
+  /// Up to two instances, so switching one column to two and back does not
+  /// measure the account twice (`layout/note_card_metrics.dart`).
+  final NoteCardMetricsCache _metricsCache = NoteCardMetricsCache();
+
+  late NoteCardMetrics _metrics;
   late MasonryLayout _layout;
 
   /// The order this section is currently drawn in, which is not always the
@@ -769,12 +773,8 @@ class _NotesMasonryState extends State<_NotesMasonry> {
   /// The metrics to measure with, keeping the ones already in hand when they
   /// would answer the same, so an edit to one note re-measures that note
   /// rather than the account.
-  NoteCardMetrics _metricsFor(double columnWidth) {
-    final fresh = NoteCardMetrics.of(context, columnWidth: columnWidth);
-    final kept = _metrics;
-    if (kept == null) return fresh;
-    return fresh.measuresLike(kept) ? kept : fresh;
-  }
+  NoteCardMetrics _metricsFor(double columnWidth) =>
+      _metricsCache.take(NoteCardMetrics.of(context, columnWidth: columnWidth));
 
   List<double> _heights(NoteCardMetrics metrics) => [
     for (final item in _items) _heightOf(item, metrics),
@@ -840,6 +840,9 @@ class _NotesMasonryState extends State<_NotesMasonry> {
     final mark = widget.copyMarks[item.note.id];
     return NoteCard(
       item: item,
+      // The plan the height was taken from, so the card draws exactly the
+      // rows the packing made room for.
+      preview: _metrics.planFor(item),
       labelIndex: widget.labelIndex,
       attentionMessage: widget.attentionMessages[item.note.id],
       copyMessage: mark == null ? null : copyMarkSentenceFor(mark),

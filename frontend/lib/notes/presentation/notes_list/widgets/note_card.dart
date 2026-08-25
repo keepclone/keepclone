@@ -7,6 +7,9 @@ import '../../../../core/theme/note_palette.dart';
 import '../../../domain/label_entry.dart';
 import '../../../domain/label_index.dart';
 import '../../../domain/note_list_item.dart';
+import '../../../domain/note_preview.dart';
+import '../../preview/note_preview_plan.dart';
+import '../../preview/note_preview_view.dart';
 
 /// Every number a card's height is made of, and the two rules that bound the
 /// parts of it that are text.
@@ -17,6 +20,12 @@ import '../../../domain/note_list_item.dart';
 /// descriptions disagree, and the symptom is cards overlapping on screen. A
 /// constant that exists once cannot disagree with itself, so every number
 /// either side needs lives here and neither side writes its own.
+///
+/// **The preview is the exception, and is described once.** It is a
+/// `NotePreviewPlan`, worked out by the metric and handed to the card, so the
+/// rows the list packed and the rows the card drew are the same rows
+/// (`../../preview/note_preview_plan.dart`). What is left here for it is
+/// [previewBounds] — how much of one this card has room for.
 abstract final class NoteCardGeometry {
   /// The [Card]'s own margin, set on the widget rather than left to
   /// `CardTheme`, so that theming the app cannot move the list underneath
@@ -38,12 +47,22 @@ abstract final class NoteCardGeometry {
   static const markerSize = 18.0;
   static const markerGap = 4.0;
 
-  /// How many wrapped lines of the preview a card shows before it ellipses.
+  /// How much of a note's preview this card has room for: ten wrapped lines
+  /// of a text note, or ten items of a checklist, each wrapping to three.
+  ///
+  /// The numbers are the domain's, because the write applies them too — a
+  /// line past them is stored nowhere and can never be reached
+  /// (`notes/domain/note_preview.dart`). What is decided here is that this
+  /// card spends the whole of them and draws the two rows past the items.
   ///
   /// The title has no such bound. It wraps for as many lines as it takes and
   /// never fades out, which is what Keep does and what makes a long-titled
   /// note a tall card.
-  static const previewMaxLines = 10;
+  static const previewBounds = NotePreviewBounds(
+    maxLines: previewMaxLines,
+    maxItemLines: previewItemMaxLines,
+    showsExtras: true,
+  );
 
   /// Three entries, each at worst on a row of its own. This is what bounds
   /// the strip's height, and with it the card's.
@@ -103,6 +122,9 @@ abstract final class NoteCardGeometry {
   /// there is no room on a card, so the last entry stops being a label and
   /// becomes the count of those that are not shown.
   static List<String> labelStripEntries(List<ActiveLabel> labels) {
+    // A note with no labels is most notes, and this runs per card on every
+    // recompute: the constant costs no allocation at all.
+    if (labels.isEmpty) return const [];
     if (labels.length <= maxLabelEntries) {
       return [for (final label in labels) label.name];
     }
@@ -112,8 +134,8 @@ abstract final class NoteCardGeometry {
   }
 }
 
-/// A note's card in the list: a title, a plain-text preview of its document
-/// content, and up to three of its labels.
+/// A note's card in the list: a title, the note's own text as the editor
+/// renders it, and up to three of its labels.
 ///
 /// **That is everything it shows.** It offers no way to pin or archive the
 /// note, and says nothing about either state: both are the editor's, one tap
@@ -121,11 +143,17 @@ abstract final class NoteCardGeometry {
 /// carried them was mostly buttons. Keep's cards carry neither control
 /// either. What says a note is pinned is the section it sits in.
 ///
-/// Everything it draws comes from the one [NoteListItem] it is handed, and it
-/// reads nothing else: the preview was computed when the document was written
-/// and travels with the note out of the list query
-/// (`frontend/doc/architecture/editor.md`). That is what makes a card's
-/// height knowable before it is built, which is what the list's layout needs.
+/// Everything it draws comes from the one [NoteListItem] it is handed and the
+/// [preview] plan measured for it, and it reads nothing else: the preview was
+/// derived when the document was written and travels with the note out of the
+/// list query (`frontend/doc/architecture/editor.md`). That is what makes a
+/// card's height knowable before it is built, which is what the list's layout
+/// needs.
+///
+/// **It is handed its plan rather than working one out.** Measuring in
+/// `build()` would be a second description of the preview and a second set of
+/// `TextPainter`s per card; the metric that said how tall this card would be
+/// already has the answer (`layout/note_card_metrics.dart`).
 ///
 /// **Its height is a function of what it shows, never of the box it is
 /// given.** The column is a fixed set of rows — marker and title, preview,
@@ -145,6 +173,7 @@ class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
     required this.item,
+    required this.preview,
     required this.labelIndex,
     required this.onTap,
     this.onLongPress,
@@ -157,6 +186,10 @@ class NoteCard extends StatelessWidget {
   });
 
   final NoteListItem item;
+
+  /// What this card draws for the note's text, already measured at this
+  /// card's own width, scale and theme.
+  final NotePreviewPlan preview;
 
   /// What is outstanding about this note's record, or null when nothing is.
   ///
@@ -304,12 +337,7 @@ class NoteCard extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: NoteCardGeometry.titleGap),
-                  Text(
-                    item.preview,
-                    maxLines: NoteCardGeometry.previewMaxLines,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium,
-                  ),
+                  NotePreviewView(plan: preview),
                   if (labels.isNotEmpty) ...[
                     const SizedBox(height: NoteCardGeometry.labelStripGap),
                     _LabelStrip(labels: labels),

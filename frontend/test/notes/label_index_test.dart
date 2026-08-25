@@ -261,6 +261,37 @@ void main() {
     });
   });
 
+  group("a card's chips", () {
+    final index = indexOf([
+      ActiveLabel(id: 'l-work', updatedAt: time, name: 'work'),
+      ActiveLabel(id: 'l-home', updatedAt: time, name: 'home'),
+    ]);
+
+    test('cost nothing at all for a note that carries no labels', () {
+      // Most notes carry none, and `activeOf` runs once per card on every
+      // recompute of the notes list: the empty answer is a constant rather
+      // than a set, a list and a sort of nothing.
+      check(index.activeOf(const [])).identicalTo(const <ActiveLabel>[]);
+    });
+
+    test('are resolved once for the ids that ask for them', () {
+      const ids = ['l-home', 'l-work'];
+
+      check(index.activeOf(ids)).identicalTo(index.activeOf(ids));
+      check(index.activeOf(ids).map((label) => label.name).toList()) //
+          .deepEquals(['home', 'work']);
+    });
+
+    test('and two notes carrying different ids get different answers', () {
+      // The memo is keyed on the ids, and an id may hold any character a
+      // record carries: two notes must not share an answer by accident.
+      check(index.activeOf(['l-work']).map((label) => label.name).toList()) //
+          .deepEquals(['work']);
+      check(index.activeOf(['l-home']).map((label) => label.name).toList()) //
+          .deepEquals(['home']);
+    });
+  });
+
   test('taking a label off a note finds every id that means it', () {
     final index = indexOf([
       ActiveLabel(id: 'winner', updatedAt: time, name: 'work'),

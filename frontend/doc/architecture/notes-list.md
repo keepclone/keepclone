@@ -15,6 +15,8 @@ Everything here lives under
 | Piece | What it is | Where it is tested |
 |---|---|---|
 | `widgets/note_card.dart` — `NoteCardGeometry` | every number a card's height is made of, and the two rules that bound its text | `note_card_test.dart` |
+| `../preview/note_preview_plan.dart` | which rows a preview draws as, how many lines each may take, and how tall they come to | `note_preview_view_test.dart`, `note_card_metrics_test.dart` |
+| `../preview/note_preview_view.dart` | those rows, drawn — and nothing measured | `note_preview_view_test.dart` |
 | `layout/note_card_metrics.dart` | how tall one card will be, at a column width and a text scale | `note_card_metrics_test.dart` |
 | `layout/masonry_layout.dart` | given heights, a column count and spacings: rects, the exact extent, and the index range an offset can see | `masonry_layout_test.dart` |
 | `layout/masonry_grid_delegate.dart` | four methods forwarded, so `SliverGrid` can render the above | `notes_list_screen_test.dart` |
@@ -64,24 +66,96 @@ marker and title, the gap, the preview, the label strip — measuring each run
 of text with a `TextPainter` configured the way the `Text` above it is.
 
 The hazard is structural: **a card is described twice**, and if the two
-descriptions drift the list draws its cards on top of each other. Two things
-hold them together.
+descriptions drift the list draws its cards on top of each other. Three
+things hold them together.
 
 - **Every fixed number lives once**, in `NoteCardGeometry`, and both the
   widget and the metric read it from there. Where Material's own defaults
   could not be predicted they stopped being defaults: the card's margin and
   the chip's padding, label padding, outline and density are set on the
   widgets explicitly.
+- **The preview is not described twice at all.** It is a `NotePreviewPlan`
+  — the rows, their spans, their line budgets and their heights — worked out
+  by the metric and *handed to the card*, which draws it and measures
+  nothing. `NoteCard` takes one as a constructor argument, and
+  `_NotesMasonryState._cardFor` passes the plan the height was taken from.
+  The rest of the card — title, chips, gaps — is still described twice.
 - **The prediction is asserted against the laid-out card**, exactly, across
-  a matrix of twelve arrangements at two column widths and three text
-  scales. That test is the approach, not a nicety. If a case ever cannot be
-  made exact, the thing to do is say so — a tolerance hides the next drift
-  as well as the current one.
+  a matrix of arrangements at two column widths and three text scales, with
+  styled runs, headings, blank lines and checklists among them. That test is
+  the approach, not a nicety. If a case ever cannot be made exact, the thing
+  to do is say so — a tolerance hides the next drift as well as the current
+  one.
 
 **One Flutter constant is mirrored and cannot be shared:** `_kChipHeight`
 (32) is private, and a chip's height is `max(32 - padding, label) + density
 + padding + outline`. The matrix test is what will notice if a release moves
 it.
+
+## What a card draws for the note's text
+
+A card renders the note's own formatting, at the card's size rather than the
+editor's: headings, bold, italic and underline stand in the same *relation*
+to body text as they do in the editor, and a paragraph break is a line break
+rather than a space. The numbers both sides read are in
+`../note_text_styles.dart` — stated at the editor's body size of 16 and
+rescaled to the card's `bodyMedium` — so parity is one shared value rather
+than two sets of numbers that drift.
+
+**The two budgets are different, because Keep's are.**
+
+| | what is counted | how much | past it |
+|---|---|---|---|
+| a text note | wrapped lines | ten on the list, three in the trash | the last line ellipses |
+| a checklist | items | ten on the list, three in the trash | a row of `…`, then a row counting the ticked items |
+
+A text note draws as **one row**: the whole preview as a single span with a
+line break between its lines, so one `TextPainter` measures it and `maxLines`
+spends the budget and draws the ellipsis for free. A checklist draws **one
+row per unticked item** — an empty box, an optional indent, and the item's
+text wrapping to at most three lines. An item that wraps still spends one of
+the ten, which is the rule Keep runs on and the reason the two budgets cannot
+be one budget.
+
+A ticked item is not drawn, and its words never reach the stored preview at
+all; what is left of it is the count on the last row. The eleventh and
+twelfth rows appear only when there is something to say, and the trash draws
+neither ([`trash.md`](trash.md)).
+
+**Nothing here is a control.** The box is a glyph: it answers no tap, and a
+tap anywhere on the card still opens the note (`F050`). It carries the same
+`Semantics(checked: false, label: 'Checkbox')` the editor's box does, because
+a checklist that read out as a run of sentences would be a different card for
+a screen reader than for an eye.
+
+## What the measuring costs, and what it does not pay twice
+
+Measuring is synchronous and happens before any card is built, so it lands on
+the frame that first shows a list. Four things keep it off that frame more
+than once.
+
+- **The preview is bounded at the write.** Ten lines are stored, each cut to
+  what its own budget can wrap, because an eleventh can never be reached
+  ([`persistence.md`](persistence.md)). The column, the memo key, the
+  equality check and the shaping all shrink with it.
+- **A section keeps two metrics instances, not one.** One instance answers
+  for one column width, so switching one column to two and back measured the
+  whole account again at a width it had already measured. The width the user
+  came from is the width they go back to, and `NoteCardMetricsCache` holds
+  both. A text-scale, theme or direction change is not a round trip and drops
+  everything.
+- **A chip's label is measured per name, not per card.** An account has a
+  handful of label names and hundreds of notes.
+- **The memo-hit path allocates almost nothing.** Most notes carry no
+  labels, and `LabelIndex.activeOf`, `NoteCardGeometry.labelStripEntries` and
+  the memo key each answer a constant for none; a note that does carry some
+  resolves them once per set of ids.
+
+Two costs are left deliberately: the packing is rebuilt whole on any change,
+which is negligible beside the measuring, and all of it is synchronous, which
+is what buys the exactness
+[ADR-0031](../../../doc/adr/0031-the-notes-list-computes-its-own-layout.md)
+decided on.
 
 ## A colour is a surface, and deliberately not an input
 

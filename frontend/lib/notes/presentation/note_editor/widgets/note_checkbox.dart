@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../domain/checklist_view.dart';
+import '../../note_text_styles.dart';
 
 /// The box in front of one line while the note shows its checkboxes.
 ///
@@ -39,14 +40,19 @@ class NoteCheckbox extends StatelessWidget {
   ///
   /// It is also one level of nesting: a line nested under another is inset
   /// by exactly this column plus [gap] (`widgets/note_line_gutter.dart`).
-  static const width = 26.0;
+  ///
+  /// The three numbers here come from `../../note_text_styles.dart`, which a
+  /// card scales to its own body size so a checklist reads the same on both
+  /// screens. They stay `static const`, because [NoteLineGutter.indentStep]
+  /// is built from two of them.
+  static const width = noteCheckboxColumn;
 
   /// What separates the box from the words beside it.
-  static const gap = 4.0;
+  static const gap = noteCheckboxGap;
 
   /// Sized to the body text it stands beside rather than to [lineHeight],
   /// which is the line *box* and carries the leading above and below it.
-  static const _glyph = 20.0;
+  static const _glyph = noteCheckboxGlyph;
 
   @override
   Widget build(BuildContext context) {

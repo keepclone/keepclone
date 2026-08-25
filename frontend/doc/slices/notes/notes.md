@@ -11,6 +11,8 @@ presentation/conflict_review/  the two sides of a copy, and the three
 presentation/labels/   the label screen and the inline picker
 presentation/note_editor/   the editor screen, its bottom bar and markup row
 presentation/notes_list/    the list, its masonry, its cards and the drawer
+presentation/preview/  what a card draws for a note's text, and how tall
+                       it comes to
 presentation/search/   the search field over the list
 presentation/trash/    the trash screen and its window banner
 ```

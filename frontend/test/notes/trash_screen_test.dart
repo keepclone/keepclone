@@ -147,6 +147,71 @@ void main() {
     check(preview.evaluate()).isNotEmpty();
   });
 
+  testWithHarness('a trashed checklist shows its unticked items with boxes', (
+    tester,
+    harness,
+  ) async {
+    // The same read model as the notes list, so the trash renders Keep's
+    // checklist card too -- and its own smaller bound
+    // (`TrashedNoteCard.previewBounds`).
+    final note = await harness.noteService.createNote();
+    await harness.noteService.recordTransaction(
+      noteId: note.id,
+      documentJson: _checklistDocument(),
+    );
+    await harness.noteService.trash(note.id);
+
+    await tester.pumpWidget(harness.wrap(const TrashScreen()));
+    await tester.pumpAndSettle();
+
+    check(
+      find
+          .descendant(
+            of: find.byType(TrashedNoteCard),
+            matching: find.byIcon(Icons.check_box_outline_blank),
+          )
+          .evaluate(),
+    ).length.equals(2);
+    check(find.text('bread').evaluate()).isEmpty();
+    // No room for either extra row on a 220-pixel tile, so neither is drawn.
+    check(find.textContaining('checked item').evaluate()).isEmpty();
+  });
+
+  testWithHarness('a trashed card holds its tile at a raised font scale', (
+    tester,
+    harness,
+  ) async {
+    // The tile is a fixed 220 pixels, so a preview that wants more than is
+    // left of it has to be cut rather than overflow the column it is in.
+    final note = await harness.noteService.createNote();
+    final document = Document.blank()
+      ..insert(
+        [0],
+        [
+          for (var index = 0; index < 6; index++)
+            paragraphNode(text: 'a line of a note that is long enough to wrap'),
+        ],
+      );
+    await harness.noteService.recordTransaction(
+      noteId: note.id,
+      documentJson: document.toJson(),
+    );
+    await harness.noteService.trash(note.id);
+
+    await tester.pumpWidget(
+      harness.wrap(
+        const MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: TrashScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    check(find.byType(TrashedNoteCard).evaluate()).isNotEmpty();
+    check(tester.takeException()).isNull();
+  });
+
   testWithHarness('a note trashed while it is open appears in the list', (
     tester,
     harness,
@@ -541,4 +606,21 @@ void main() {
     final title = tester.widget<TextField>(find.byType(TextField).first);
     check(title.readOnly).isTrue();
   });
+}
+
+/// A checklist of two unticked items and one ticked, as the editor stores
+/// one: attributes on the document, and no node type of its own
+/// (`doc/adr/0007-checklists-are-a-view.md`).
+Map<String, Object?> _checklistDocument() {
+  final document = Document.blank(withInitialText: false)
+    ..insert(
+      [0],
+      [
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'coffee'),
+        paragraphNode(text: 'bread', attributes: {'checked': true}),
+      ],
+    );
+  document.root.updateAttributes({'checkboxes': true});
+  return document.toJson();
 }

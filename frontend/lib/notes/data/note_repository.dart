@@ -8,6 +8,7 @@ import '../domain/note_copy_cause.dart';
 import '../domain/note_copy_mark.dart';
 import '../domain/note_fork_edge.dart';
 import '../domain/note_list_item.dart';
+import '../domain/note_preview.dart';
 import '../domain/note_snapshot.dart';
 import '../domain/note_sort_direction.dart';
 import '../domain/note_sort_order.dart';
@@ -775,12 +776,17 @@ class NoteRepository {
   /// document join, where the query has one, adds nothing to that: it
   /// contributes the same preview to every row of a note, and none at all to
   /// a note nobody has opened, which reads as the empty preview it renders.
-  List<({NoteRow row, List<String> labelIds, String preview})> _groupRows(
+  ///
+  /// The column is wrapped and never parsed here: this runs once per note on
+  /// every emission of a watched query, and `documents` is written on every
+  /// editor transaction, so a preview that decoded on the way through would
+  /// decode the whole account per keystroke (`domain/note_preview.dart`).
+  List<({NoteRow row, List<String> labelIds, NotePreview preview})> _groupRows(
     List<TypedResult> rows,
   ) {
     final notes = <String, NoteRow>{};
     final labelIds = <String, List<String>>{};
-    final previews = <String, String>{};
+    final previews = <String, NotePreview>{};
     for (final row in rows) {
       final note = row.readTable(_db.notes);
       notes[note.id] = note;
@@ -790,7 +796,7 @@ class NoteRepository {
       }
       final document = row.readTableOrNull(_db.documents);
       if (document != null) {
-        previews[note.id] = document.preview;
+        previews[note.id] = NotePreview.stored(document.preview);
       }
     }
     return [
@@ -798,7 +804,7 @@ class NoteRepository {
         (
           row: note,
           labelIds: labelIds[note.id] ?? const [],
-          preview: previews[note.id] ?? '',
+          preview: previews[note.id] ?? NotePreview.empty,
         ),
     ];
   }

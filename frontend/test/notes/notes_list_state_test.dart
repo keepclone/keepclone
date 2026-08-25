@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/notes/domain/label_index.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
+import 'package:keepclone/notes/domain/note_preview.dart';
 import 'package:keepclone/notes/domain/note_sort_order.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_state.dart';
 
@@ -155,7 +156,7 @@ NoteListItem _item(String id, {required bool pinned, String? colour}) =>
         updatedAt: DateTime.utc(2026, 8, 17),
         colour: colour,
       ),
-      preview: '',
+      preview: NotePreview.empty,
     );
 
 List<String> _idsOf(List<NoteListItem> items) => [

@@ -5,7 +5,8 @@ import 'package:drift/drift.dart';
 import 'package:logging/logging.dart';
 
 import '../../database/app_database.dart';
-import '../domain/document_text_preview.dart';
+import '../domain/document_preview.dart';
+import '../domain/note_preview.dart';
 
 /// The `documents` table: one row of rich content per note.
 ///
@@ -69,14 +70,14 @@ class DocumentRepository {
           DocumentsCompanion.insert(
             noteId: noteId,
             contentJson: jsonEncode(documentJson),
-            preview: Value(preview),
+            preview: Value(preview.stored),
             updatedAt: updatedAt,
           ),
         );
   }
 
-  /// The document's leading plain text, or nothing when it cannot be read as
-  /// a document at all.
+  /// What a card draws for the document, or nothing when it cannot be read
+  /// as a document at all.
   ///
   /// **Content is stored either way.** The blob is the note; the preview is a
   /// convenience derived from it. Refusing the write would turn the one
@@ -88,18 +89,18 @@ class DocumentRepository {
   ///
   /// Reported rather than swallowed: a document that will not parse here will
   /// not open in the editor either, and the log is where that first shows up.
-  String _previewOf(String noteId, Map<String, Object?> documentJson) {
+  NotePreview _previewOf(String noteId, Map<String, Object?> documentJson) {
     try {
       final json = Map<String, Object>.from(documentJson);
       final document = Document.fromJson(json);
-      return documentPlainTextPreview(document);
+      return notePreviewOf(document);
     } on Object catch (error, stackTrace) {
       _logger.warning(
         'Note $noteId stored a document no preview could be read from',
         error,
         stackTrace,
       );
-      return '';
+      return NotePreview.empty;
     }
   }
 }

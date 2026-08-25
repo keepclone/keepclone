@@ -7,6 +7,7 @@ import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_index.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
+import 'package:keepclone/notes/domain/note_preview.dart';
 import 'package:keepclone/notes/presentation/notes_list/layout/note_card_metrics.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 
@@ -28,6 +29,37 @@ const _lorem =
     'anything a person would write in the first paragraph of a note, which '
     'is the point: the card has to stop somewhere and say so.';
 
+/// The one-line preview most of the matrix's cards show.
+final _milk = _text(['milk']);
+
+/// A preview of plain paragraphs, which is what a text note derives to.
+NotePreview _text(List<String> lines) => NotePreview.of(
+  lines: [
+    for (final line in lines)
+      PreviewLine(runs: [if (line.isNotEmpty) PreviewRun(line)]),
+  ],
+);
+
+/// A checklist's preview: the unticked items, which are the only ones a card
+/// draws, plus what it says about the rest.
+NotePreview _checklist(
+  List<String> items, {
+  Set<int> nested = const {},
+  int ticked = 0,
+  bool truncated = false,
+}) => NotePreview.of(
+  lines: [
+    for (var index = 0; index < items.length; index++)
+      PreviewLine(
+        runs: [PreviewRun(items[index])],
+        indented: nested.contains(index),
+      ),
+  ],
+  showsCheckboxes: true,
+  tickedCount: ticked,
+  truncated: truncated,
+);
+
 /// Every arrangement of a card that changes its height.
 ///
 /// **This matrix is the approach.** The list packs cards from predicted
@@ -35,13 +67,101 @@ const _lorem =
 /// a case where the real list overlaps or gaps — a defect that review cannot
 /// see and only this test can.
 final _cases = <_CardCase>[
-  _CardCase('an untouched note', preview: ''),
-  _CardCase('a one-line preview', preview: 'milk, bread and coffee'),
+  _CardCase('an untouched note', preview: NotePreview.empty),
+  _CardCase('a one-line preview', preview: _text(['milk, bread and coffee'])),
   _CardCase(
     'a preview of a few lines',
-    preview: 'milk, bread, coffee, and something for the weekend too',
+    preview: _text(['milk, bread, coffee, and something for the weekend too']),
   ),
-  _CardCase('a preview past ten lines', preview: _lorem),
+  _CardCase('a preview past ten lines', preview: _text([_lorem])),
+  _CardCase(
+    'three paragraphs, which are three line breaks and not three spaces',
+    preview: _text([
+      'milk, bread and coffee',
+      'and something for the weekend too',
+      'and a card that says so on three lines',
+    ]),
+  ),
+  _CardCase(
+    'an interior blank line, which spends one of the ten',
+    preview: _text(['milk, bread and coffee', '', 'and the weekend']),
+  ),
+  _CardCase(
+    'a heading over a styled paragraph',
+    preview: NotePreview.of(
+      lines: const [
+        PreviewLine(runs: [PreviewRun('Shopping')], headingLevel: 1),
+        PreviewLine(runs: [PreviewRun('For the weekend')], headingLevel: 2),
+        PreviewLine(
+          runs: [
+            PreviewRun('milk', bold: true),
+            PreviewRun(', bread', italic: true),
+            PreviewRun(' and coffee', underline: true),
+          ],
+        ),
+      ],
+    ),
+  ),
+  _CardCase(
+    'a heading long enough to wrap, past ten lines of body under it',
+    preview: NotePreview.of(
+      lines: const [
+        PreviewLine(
+          runs: [PreviewRun('A heading that will not fit on one line here')],
+          headingLevel: 1,
+        ),
+        PreviewLine(runs: [PreviewRun(_lorem)]),
+      ],
+    ),
+  ),
+  _CardCase('a checklist of one item', preview: _checklist(['milk'])),
+  _CardCase(
+    'a checklist item long enough to wrap past its three lines',
+    preview: _checklist([_lorem]),
+  ),
+  _CardCase(
+    'a checklist with a nested item',
+    preview: _checklist(['Shopping', 'milk', 'bread'], nested: {1, 2}),
+  ),
+  _CardCase(
+    'a checklist of more than ten, so a row says so',
+    preview: _checklist([
+      for (var index = 0; index < 10; index++) 'item number $index',
+    ], truncated: true),
+  ),
+  _CardCase(
+    'a checklist with ticked items, which are a count and not rows',
+    preview: _checklist(['milk', 'bread'], ticked: 3),
+  ),
+  _CardCase(
+    'a checklist whose items are all ticked',
+    preview: _checklist(const [], ticked: 4),
+  ),
+  _CardCase(
+    'a checklist that is both cut and has ticked items, with three labels',
+    preview: _checklist(
+      [for (var index = 0; index < 10; index++) 'item number $index'],
+      nested: {3},
+      ticked: 2,
+      truncated: true,
+    ),
+    labels: ['Groceries', 'Household', 'Weekends'],
+    marked: true,
+  ),
+  _CardCase(
+    'a checklist of a heading and a styled item',
+    preview: NotePreview.of(
+      lines: const [
+        PreviewLine(runs: [PreviewRun('Shopping')], headingLevel: 1),
+        PreviewLine(
+          runs: [PreviewRun('milk', bold: true), PreviewRun(' and bread')],
+          indented: true,
+        ),
+      ],
+      showsCheckboxes: true,
+      tickedCount: 1,
+    ),
+  ),
   _CardCase(
     'a title of forty words',
     title:
@@ -49,41 +169,37 @@ final _cases = <_CardCase>[
         'lets one, and this card has to grow to hold every last one of them '
         'rather than fading the rest of the sentence out somewhere in the '
         'middle where nobody can read it',
-    preview: 'milk, bread and coffee',
+    preview: _text(['milk, bread and coffee']),
   ),
   _CardCase(
     'a title of one unbreakable word',
     title: 'Supercalifragilisticexpialidociousandthensome',
-    preview: 'milk',
+    preview: _milk,
   ),
-  _CardCase('one label', preview: 'milk', labels: ['Groceries']),
+  _CardCase('one label', preview: _milk, labels: ['Groceries']),
   _CardCase(
     'three labels, each long enough for a row',
-    preview: 'milk',
+    preview: _milk,
     labels: ['Groceries', 'Household', 'Weekends'],
   ),
-  _CardCase('three short labels', preview: 'milk', labels: ['A', 'B', 'C']),
+  _CardCase('three short labels', preview: _milk, labels: ['A', 'B', 'C']),
   _CardCase(
     'five labels, so the last entry counts the rest',
-    preview: 'milk',
+    preview: _milk,
     labels: ['Books', 'Errands', 'Home', 'Ideas', 'Work'],
   ),
-  _CardCase(
-    'the marker beside a one-line title',
-    preview: 'milk',
-    marked: true,
-  ),
-  _CardCase('a coloured note', preview: 'milk', coloured: true),
+  _CardCase('the marker beside a one-line title', preview: _milk, marked: true),
+  _CardCase('a coloured note', preview: _milk, coloured: true),
   _CardCase(
     'a coloured note with three labels',
-    preview: 'milk',
+    preview: _milk,
     labels: ['Groceries', 'Household', 'Weekends'],
     coloured: true,
   ),
   _CardCase(
     'the marker beside a title that wraps, with three labels',
     title: 'A title far longer than one line of this card can hold, and more',
-    preview: _lorem,
+    preview: _text([_lorem]),
     labels: ['Groceries', 'Household', 'Weekends'],
     marked: true,
   ),
@@ -124,10 +240,10 @@ void main() {
     // from wrong numbers and draws cards on top of each other
     // (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`).
     final metrics = await _metricsOf(tester, columnWidth: _narrowColumnWidth);
-    final plain = _item(title: 'Shopping', preview: _lorem);
+    final plain = _item(title: 'Shopping', preview: _text([_lorem]));
     final coloured = _item(
       title: 'Shopping',
-      preview: _lorem,
+      preview: _text([_lorem]),
       colour: NotePalette.swatches.first.value,
     );
 
@@ -146,8 +262,8 @@ void main() {
     // timestamp for "the content changed" hands back the height from before
     // the body was typed, and the card overflows by the difference.
     final metrics = await _metricsOf(tester, columnWidth: _narrowColumnWidth);
-    final before = _item(title: 'Shopping', preview: 'milk');
-    final after = _item(title: 'Shopping', preview: _lorem);
+    final before = _item(title: 'Shopping', preview: _milk);
+    final after = _item(title: 'Shopping', preview: _text([_lorem]));
 
     final short = metrics.heightOf(before, labels: const [], marked: false);
     final long = metrics.heightOf(after, labels: const [], marked: false);
@@ -159,8 +275,8 @@ void main() {
     tester,
   ) async {
     final metrics = await _metricsOf(tester, columnWidth: _narrowColumnWidth);
-    final before = _item(title: 'Shopping', preview: 'milk');
-    final after = _item(title: _longTitle, preview: 'milk', edited: true);
+    final before = _item(title: 'Shopping', preview: _milk);
+    final after = _item(title: _longTitle, preview: _milk, edited: true);
 
     final short = metrics.heightOf(before, labels: const [], marked: false);
     final long = metrics.heightOf(after, labels: const [], marked: false);
@@ -174,7 +290,7 @@ void main() {
     // The marker takes 22 pixels off the title's width, which is enough to
     // wrap it onto another line.
     final metrics = await _metricsOf(tester, columnWidth: _narrowColumnWidth);
-    final item = _item(title: _longTitle, preview: 'milk');
+    final item = _item(title: _longTitle, preview: _milk);
 
     final plain = metrics.heightOf(item, labels: const [], marked: false);
     final marked = metrics.heightOf(item, labels: const [], marked: true);
@@ -182,13 +298,15 @@ void main() {
     check(marked).isGreaterThan(plain);
   });
 
+  _levers();
+
   testWidgets('a renamed label is measured again, not remembered', (
     tester,
   ) async {
     // A rename changes a card's height without touching the note at all, so
     // the note's own timestamp cannot be the whole of the key.
     final metrics = await _metricsOf(tester, columnWidth: _narrowColumnWidth);
-    final item = _item(title: 'Shopping', preview: 'milk');
+    final item = _item(title: 'Shopping', preview: _milk);
     final brief = [_activeLabel('A'), _activeLabel('B')];
     final wordy = [
       _activeLabel('A name long enough to need a row of its own'),
@@ -201,6 +319,115 @@ void main() {
     check(onTwo).isGreaterThan(onOneRow);
   });
 }
+
+/// The four measured cost levers, as claims rather than as timings.
+void _levers() {
+  group('the metrics a section keeps', () {
+    test('survive a column count moved one to two and back', () {
+      // The width the user came from is the width they go back to, and
+      // dropping the memo on the way out measures the account again on the
+      // way in.
+      final cache = NoteCardMetricsCache();
+      final wide = _metrics(columnWidth: _wideColumnWidth);
+      final narrow = _metrics(columnWidth: _narrowColumnWidth);
+
+      check(cache.take(wide)).identicalTo(wide);
+      check(cache.take(narrow)).identicalTo(narrow);
+      check(
+        cache.take(_metrics(columnWidth: _wideColumnWidth)),
+      ).identicalTo(wide);
+      check(cache.length).equals(NoteCardMetricsCache.capacity);
+    });
+
+    test('are dropped whole when the text scale moves', () {
+      // Nothing measured at one scale is valid at another, at any width.
+      final cache = NoteCardMetricsCache();
+      cache
+        ..take(_metrics(columnWidth: _wideColumnWidth))
+        ..take(_metrics(columnWidth: _narrowColumnWidth));
+
+      final raised = _metrics(columnWidth: _wideColumnWidth, textScale: 2);
+      check(cache.take(raised)).identicalTo(raised);
+      check(cache.length).equals(1);
+    });
+
+    test('are dropped whole when the theme moves', () {
+      final cache = NoteCardMetricsCache();
+      final light = _metrics(columnWidth: _wideColumnWidth);
+      cache.take(light);
+
+      final bold = _metrics(columnWidth: _wideColumnWidth, boldText: true);
+      check(cache.take(bold)).identicalTo(bold);
+      check(cache.length).equals(1);
+    });
+
+    test('hold no more than the two a toggle needs', () {
+      final cache = NoteCardMetricsCache();
+      for (final width in [300.0, 200.0, 150.0]) {
+        cache.take(_metrics(columnWidth: width));
+      }
+
+      check(cache.length).equals(NoteCardMetricsCache.capacity);
+    });
+  });
+
+  testWidgets('a label name on a hundred cards is shaped once', (tester) async {
+    final metrics = await _metricsOf(tester, columnWidth: _narrowColumnWidth);
+    final labels = [_activeLabel('Groceries'), _activeLabel('Household')];
+
+    for (var index = 0; index < 100; index++) {
+      metrics.heightOf(
+        _item(title: 'Note $index', preview: _milk),
+        labels: labels,
+        marked: false,
+      );
+    }
+
+    check(metrics.chipsMeasured).equals(labels.length);
+  });
+
+  test('a note with no labels resolves none and builds no strip', () {
+    // Most notes carry none, and this runs once per card on every recompute
+    // of the list: the empty answer costs no allocation at all.
+    final index = LabelIndex({'label-a': _activeLabel('A')});
+
+    check(index.activeOf(const [])).identicalTo(const <ActiveLabel>[]);
+    check(
+      NoteCardGeometry.labelStripEntries(const []),
+    ).identicalTo(const <String>[]);
+  });
+
+  test('and a note that carries some resolves them once', () {
+    final index = LabelIndex({
+      'label-a': _activeLabel('A'),
+      'label-b': _activeLabel('B'),
+    });
+    const ids = ['label-b', 'label-a'];
+
+    check(index.activeOf(ids)).identicalTo(index.activeOf(ids));
+    check(
+      index.activeOf(ids).map((label) => label.name),
+    ).deepEquals(['A', 'B']);
+  });
+}
+
+/// A metrics instance built without a widget tree, for the rules that are
+/// about which instance is kept rather than about what it measures.
+NoteCardMetrics _metrics({
+  required double columnWidth,
+  double textScale = 1,
+  bool boldText = false,
+}) => NoteCardMetrics(
+  columnWidth: columnWidth,
+  textScaler: TextScaler.linear(textScale),
+  textDirection: TextDirection.ltr,
+  titleStyle: const TextStyle(fontSize: 16),
+  previewStyle: TextStyle(
+    fontSize: 14,
+    fontWeight: boldText ? FontWeight.bold : null,
+  ),
+  labelStyle: const TextStyle(fontSize: 12),
+);
 
 /// The metrics a card of [columnWidth] would be predicted with, taken from a
 /// real context so the styles are the app's own.
@@ -250,6 +477,7 @@ Widget _underTest({
             width: columnWidth,
             child: NoteCard(
               item: item,
+              preview: metrics.planFor(item),
               labelIndex: _labelIndex(testCase.labels),
               attentionMessage: marked ? 'This device cannot read it' : null,
               onTap: () {},
@@ -272,7 +500,7 @@ Widget _harness({required WidgetBuilder builder, double textScale = 1.0}) =>
 
 NoteListItem _item({
   required String title,
-  required String preview,
+  required NotePreview preview,
   List<String> labelNames = const [],
   bool edited = false,
   String? colour,
@@ -316,7 +544,7 @@ class _CardCase {
 
   final String name;
   final String title;
-  final String preview;
+  final NotePreview preview;
   final List<String> labels;
   final bool marked;
 

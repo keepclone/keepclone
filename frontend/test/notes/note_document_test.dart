@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/domain/note_preview.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 
@@ -82,11 +83,13 @@ void main() {
     ).isNotNull().contains('second');
   });
 
+  /// What the column holds, read back the way a card reads it: the words,
+  /// with the markup the encoded form also carries left out.
   Future<String> storedPreview(String noteId) async {
     final row = await (database.select(
       database.documents,
     )..where((t) => t.noteId.equals(noteId))).getSingle();
-    return row.preview;
+    return NotePreview.stored(row.preview).plainText;
   }
 
   test('storing a document stores its preview', () async {

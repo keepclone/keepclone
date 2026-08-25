@@ -277,7 +277,7 @@ class _VersionCard extends StatelessWidget {
               style: theme.textTheme.titleMedium,
             ),
             const SizedBox(height: 4),
-            Text(item.preview, style: theme.textTheme.bodyMedium),
+            Text(item.preview.plainText, style: theme.textTheme.bodyMedium),
           ],
         ),
       ),

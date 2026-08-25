@@ -33,6 +33,14 @@ class LabelIndex {
   /// value despite it.
   final Map<String, LabelEntry?> _resolved = {};
 
+  /// The chips already worked out, against the raw ids that produced them.
+  ///
+  /// [activeOf] runs once per card on every recompute of the notes list, and
+  /// resolving, de-duplicating and sorting a handful of ids allocates a set,
+  /// a list and a sorted copy each time. The answer is a pure function of
+  /// this index, so it is remembered, for the same reason [_resolved] is.
+  final Map<String, List<ActiveLabel>> _active = {};
+
   Iterable<LabelEntry> get entries => _entries.values;
 
   /// The entry an id ultimately refers to, following `merged` aliases.
@@ -72,14 +80,22 @@ class LabelIndex {
   /// A note's labels are a set -- nothing stores an order for them -- so
   /// name order is the only order there is. Aliases collapse, so a note
   /// holding two ids that resolve to the same entry shows one chip.
+  /// Most notes carry none, and a card that asks for none should allocate
+  /// nothing at all: the empty answer is a constant.
   List<ActiveLabel> activeOf(Iterable<String> labelIds) {
+    if (labelIds.isEmpty) return const [];
+    final key = _keyFor(labelIds);
+    final remembered = _active[key];
+    if (remembered != null) return remembered;
     final seen = <String>{};
     final result = <ActiveLabel>[];
     for (final id in labelIds) {
       final entry = resolve(id);
       if (entry is ActiveLabel && seen.add(entry.id)) result.add(entry);
     }
-    return _inDisplayOrder(result);
+    final chips = _inDisplayOrder(result);
+    _active[key] = chips;
+    return chips;
   }
 
   /// Whether a note carrying [labelIds] references [labelId].
@@ -168,6 +184,22 @@ class LabelIndex {
   ///
   /// Entries with no name to show, merged and purged ones, answer to
   /// nothing: not even to the empty string.
+  /// The ids as one string no other list of ids can produce.
+  ///
+  /// Length-prefixed rather than joined on a separator, because an id is
+  /// whatever a record carries and a separator inside one would make two
+  /// different notes share an answer.
+  static String _keyFor(Iterable<String> labelIds) {
+    final buffer = StringBuffer();
+    for (final id in labelIds) {
+      buffer
+        ..write(id.length)
+        ..write(':')
+        ..write(id);
+    }
+    return buffer.toString();
+  }
+
   LabelEntry? findByName(String name) {
     final wanted = name.trim();
     for (final entry in _entries.values) {

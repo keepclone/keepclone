@@ -13,7 +13,7 @@ import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
-import 'package:keepclone/notes/domain/document_text_preview.dart';
+import 'package:keepclone/notes/domain/document_preview.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
@@ -303,7 +303,7 @@ void main() {
 
       await openEditor(tester, harness, note.id, justCreated: true);
 
-      check(documentPlainTextPreview(bodyOf(tester).document)).isEmpty();
+      check(notePreviewOf(bodyOf(tester).document).plainText).isEmpty();
       final storedJson = await harness.noteService.loadDocumentJson(note.id);
       if (storedJson != null) {
         check(storedJson).not((it) => it.contains('Note'));

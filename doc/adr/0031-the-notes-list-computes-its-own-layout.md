@@ -6,6 +6,7 @@ area: client
 status: accepted
 built: full
 decided: 2026-08-16
+revised: [2026-08-25]
 rationale:
   - id: r1
     kind: empirical
@@ -147,7 +148,7 @@ than in the render tree, which is what this decision bought.
 
 **A card is described twice** — once by the widget, once by the metric — and
 the two can drift. That is a real hazard and it is why point 3 is a decision
-rather than a nicety.
+rather than a nicety. *It no longer holds for the preview: see* Revisions.
 
 **One Flutter constant is mirrored.** `_kChipHeight` (32) is private, and a
 chip's height cannot be computed without it. The matrix test is what notices
@@ -179,3 +180,19 @@ the reason a Flutter internal may be mirrored at all.
 It refines [ADR-0015](0015-ordering-via-rank-strings.md) by constraining it:
 the manual reordering that decision defers needs to know where each card is,
 and the geometry model decided here is what will answer that.
+
+## Revisions
+
+- **2026-08-25** — `F057` gave a card the note's own formatting, and took the
+  preview out of *What it costs*. It is no longer described twice: the metric
+  works out a `NotePreviewPlan` — which rows are drawn, how many lines each
+  may take, and how tall they come to — and hands it to the card, which draws
+  it and measures nothing. The rest of the card, title and chips and gaps, is
+  described twice as before.
+
+  Nothing decided here is overturned. Point 3 gained styled runs, headings,
+  blank lines and checklists as matrix cases and is still asserted exactly;
+  points 1, 2, 4 and 5 are untouched, and `MasonryLayout`, the delegate and
+  the packing were not opened. The *Relations* line saying a card's preview
+  is "a stored string rather than a parse" is now a stored **value** rather
+  than a parse — the same property, a wider type.

@@ -20,6 +20,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../checked_items_label.dart';
+import '../../note_text_styles.dart';
 import 'note_checkbox.dart';
 import 'note_drag_handle.dart';
 
@@ -46,10 +48,6 @@ class CheckedSectionHeader extends StatelessWidget {
   /// Folds them away, or brings them back.
   final VoidCallback onToggle;
 
-  /// What the row reads. Singular for one, which is what Keep says too.
-  static String labelFor(int count) =>
-      count == 1 ? '1 checked item' : '$count checked items';
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -65,7 +63,7 @@ class CheckedSectionHeader extends StatelessWidget {
               container: true,
               button: true,
               expanded: !collapsed,
-              label: labelFor(count),
+              label: checkedItemsLabel(count),
               child: Row(
                 children: [
                   SizedBox(
@@ -78,7 +76,7 @@ class CheckedSectionHeader extends StatelessWidget {
                   ),
                   Expanded(
                     child: Text(
-                      labelFor(count),
+                      checkedItemsLabel(count),
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelLarge?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
@@ -140,7 +138,7 @@ class DuplicatedParentLine extends StatelessWidget {
                   height: lineHeight,
                   child: Icon(
                     Icons.check_box_outline_blank,
-                    size: 20,
+                    size: noteCheckboxGlyph,
                     color: AppTheme.noteCheckbox(theme.colorScheme),
                   ),
                 ),

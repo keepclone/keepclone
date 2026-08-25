@@ -7,6 +7,7 @@ import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_index.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
+import 'package:keepclone/notes/domain/note_preview.dart';
 import 'package:keepclone/notes/presentation/notes_list/layout/note_card_metrics.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 
@@ -26,7 +27,7 @@ const _longPreview =
 
 /// The busiest card there is: every row at its worst, and three labels long
 /// enough that each one takes a row of the strip to itself.
-NoteCard _busiestCard({bool selected = false}) => _card(
+_Card _busiestCard({bool selected = false}) => _card(
   labelNames: ['Groceries', 'Household', 'Weekends'],
   title: 'A title far longer than one line of this card can hold',
   preview: _longPreview,
@@ -140,8 +141,8 @@ void main() {
     tester,
     harness,
   ) async {
-    // Ten wrapped lines, not a character count: `documentPlainTextPreview`
-    // bounds what is stored, and this bounds what is shown.
+    // Ten wrapped lines, not a character count: `notePreviewOf` bounds what
+    // is stored, and this bounds what is shown.
     await tester.pumpWidget(
       harness.wrap(
         _measured(_card(labelNames: const [], preview: _longPreview)),
@@ -363,38 +364,82 @@ Color? _cardSurfaceOf(WidgetTester tester) {
   );
 }
 
-NoteCard _card({
+_Card _card({
   required List<String> labelNames,
   String title = 'Shopping',
   String preview = 'milk, bread and coffee',
+  NotePreview? richPreview,
   String? attentionMessage,
   String? colour,
   bool selected = false,
   VoidCallback? onTap,
   VoidCallback? onLongPress,
-}) {
-  final labelIds = labelNames.map(_idOf).toList(growable: false);
-  return NoteCard(
-    item: NoteListItem(
-      note: Note(
-        rank: 'n',
-        id: 'note-1',
-        title: title,
-        pinned: false,
-        archived: false,
-        labelIds: labelIds,
-        createdAt: DateTime.utc(2026, 8, 15),
-        updatedAt: DateTime.utc(2026, 8, 15),
-        colour: colour,
-      ),
-      preview: preview,
+}) => _Card(
+  item: NoteListItem(
+    note: Note(
+      rank: 'n',
+      id: 'note-1',
+      title: title,
+      pinned: false,
+      archived: false,
+      labelIds: labelNames.map(_idOf).toList(growable: false),
+      createdAt: DateTime.utc(2026, 8, 15),
+      updatedAt: DateTime.utc(2026, 8, 15),
+      colour: colour,
     ),
-    labelIndex: _labelIndex(labelNames),
-    attentionMessage: attentionMessage,
-    selected: selected,
-    onTap: onTap ?? () {},
-    onLongPress: onLongPress,
-  );
+    preview: richPreview ?? _plainPreview(preview),
+  ),
+  labelIndex: _labelIndex(labelNames),
+  attentionMessage: attentionMessage,
+  selected: selected,
+  onTap: onTap ?? () {},
+  onLongPress: onLongPress,
+);
+
+/// A preview of one unstyled line, which is what most of these cards show.
+NotePreview _plainPreview(String text) => text.isEmpty
+    ? NotePreview.empty
+    : NotePreview.of(
+        lines: [
+          PreviewLine(runs: [PreviewRun(text)]),
+        ],
+      );
+
+/// A card built from the metrics of the context it is pumped in, which is
+/// how the list builds one: the plan the card draws is the plan the height
+/// was taken from (`layout/note_card_metrics.dart`).
+class _Card extends StatelessWidget {
+  const _Card({
+    required this.item,
+    required this.labelIndex,
+    required this.onTap,
+    this.attentionMessage,
+    this.selected = false,
+    this.onLongPress,
+  });
+
+  final NoteListItem item;
+  final LabelIndex labelIndex;
+  final VoidCallback onTap;
+  final String? attentionMessage;
+  final bool selected;
+  final VoidCallback? onLongPress;
+
+  bool get marked => attentionMessage != null;
+
+  @override
+  Widget build(BuildContext context) {
+    final metrics = NoteCardMetrics.of(context, columnWidth: _narrowCardWidth);
+    return NoteCard(
+      item: item,
+      preview: metrics.planFor(item),
+      labelIndex: labelIndex,
+      attentionMessage: attentionMessage,
+      selected: selected,
+      onTap: onTap,
+      onLongPress: onLongPress,
+    );
+  }
 }
 
 /// A column's width with the height left entirely to the card, so what gets
@@ -410,12 +455,15 @@ Widget _measured(Widget card) => SingleChildScrollView(
 /// The box the grid hands a card: the width of a column, and the height the
 /// metric said the card would want. Fixed on both axes, so anything the card
 /// draws past it overflows rather than scrolling.
-Widget _inItsPredictedBox(NoteCard card) => Builder(
+Widget _inItsPredictedBox(_Card card) => Builder(
   builder: (context) {
     final metrics = NoteCardMetrics.of(context, columnWidth: _narrowCardWidth);
     final labels = card.labelIndex.activeOf(card.item.note.labelIds);
-    final marked = card.attentionMessage != null;
-    final height = metrics.heightOf(card.item, labels: labels, marked: marked);
+    final height = metrics.heightOf(
+      card.item,
+      labels: labels,
+      marked: card.marked,
+    );
     // Inside a scroll view, because the busiest card is taller than a test
     // window and a screen-sized box would clip it before the card could
     // overflow it.

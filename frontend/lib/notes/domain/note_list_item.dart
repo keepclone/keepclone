@@ -1,6 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import 'note.dart';
+import 'note_preview.dart';
 
 part '../../_gen/notes/domain/note_list_item.freezed.dart';
 
@@ -24,16 +25,16 @@ abstract class NoteListItem with _$NoteListItem {
   const factory NoteListItem({
     required Note note,
 
-    /// The document's leading plain text, read from the row the document
-    /// write produced (`documents_table.dart`). Empty for a note nobody has
-    /// opened, which has no document row at all.
+    /// What a card draws for this note, read from the row the document write
+    /// produced (`documents_table.dart`). [NotePreview.empty] for a note
+    /// nobody has opened, which has no document row at all.
     ///
-    /// **Plain text is a deferral, not the answer.** A card is meant to draw
-    /// the note's own formatting — the editor's relative styling and the line
-    /// breaks a return makes, at the card's size rather than the editor's.
-    /// What is stored is plain because deriving it once on write was the
-    /// decision (`F053`); what a card *shows* was never decided here. When it
-    /// is, this field changes type and both cards follow.
-    required String preview,
+    /// **The note's own formatting, not its plain text.** A card renders the
+    /// editor's relative styling at the card's own size, and a checklist
+    /// note gets Keep's checklist card; the value carries the lines, their
+    /// headings and their runs, and decodes the first time something asks
+    /// (`note_preview.dart`). It stays derived at the one write path, which
+    /// is what lets a card be measured before it is built.
+    required NotePreview preview,
   }) = _NoteListItem;
 }

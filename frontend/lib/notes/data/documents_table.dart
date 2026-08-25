@@ -12,8 +12,10 @@ class Documents extends Table {
   TextColumn get noteId => text()();
   TextColumn get contentJson => text()();
 
-  /// The document's leading plain text, derived from [contentJson] by the
-  /// same write that stores it.
+  /// What a card draws for the note, derived from [contentJson] by the same
+  /// write that stores it and encoded as `NotePreview` holds it —
+  /// the lines, their headings and their runs, bounded to what a card can
+  /// show (`notes/domain/note_preview.dart`).
   ///
   /// Local and derived: it is never sent, never received, and adding it
   /// changed no payload format (`doc/adr/0026-payload-format-versioning.md`).

@@ -11,7 +11,10 @@ to carry a "which view am I" branch through every one of those.
 `watchTrash()` joins `documents` and emits `NoteListItem`, so `TrashedNoteCard`
 gets its title and its preview from the one value it is handed and reads
 nothing else — the preview comes from `documents.preview`, written when the
-content was ([`persistence.md`](persistence.md)), never computed for display.
+content was ([`persistence.md`](persistence.md)), never derived for display.
+That includes the note's own formatting and its checkboxes: a trashed
+checklist shows its unticked items with a box in front of each, because the
+read model carries them and the trash renders the same value the list does.
 A trashed note nobody ever opened has no document row and reads as the empty
 preview it renders, which the left outer join is what preserves: an inner join
 would drop the card altogether, and the trash is exactly where notes nobody
@@ -33,6 +36,17 @@ What the trash does not share is the list's layout. Its grid is a fixed
 whose height the list *predicts* may not, and `NoteCard` says so
 ([ADR-0031](../../../doc/adr/0031-the-notes-list-computes-its-own-layout.md)).
 Whether the trash gets a masonry of its own is a question after `F054`.
+
+**So the trash measures its own preview, and bounds it smaller.** The list
+hands its cards a `NotePreviewPlan` because it needed the height before the
+card existed; nothing here does, so `TrashedNoteCard` reads the width off
+the box it was given and measures in a `LayoutBuilder`
+([`notes-list.md`](notes-list.md)). Its bound is three rows of one line, and
+**neither row past the items is drawn** — no "there is more" row and no
+ticked count. A fixed tile has no room to be wrong in: a column that wants
+more than it is given throws where a `Text` merely truncates. Three rows
+still overflow at a raised font scale, so the preview is clipped to the
+space there is, which is exactly what the `Text` it replaced did silently.
 
 **The banner states the rule once, and no card counts down.** The one line a
 card can grow says what *depends* on the note rather than how long it has —

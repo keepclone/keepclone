@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../../domain/label_entry.dart';
 import '../../../domain/note_list_item.dart';
+import '../../../domain/note_preview.dart';
+import '../../preview/note_preview_plan.dart';
 import '../widgets/note_card.dart';
 
 /// How tall a [NoteCard] will be, worked out before the card is built.
@@ -16,6 +18,10 @@ import '../widgets/note_card.dart';
 /// [Text] above it is, and taking every fixed number from
 /// [NoteCardGeometry] so that neither description can move without the
 /// other.
+///
+/// **The preview is not predicted twice: it is planned once here and drawn
+/// from that plan.** [planFor] is what the card is handed, and its height is
+/// what this adds up (`../../preview/note_preview_plan.dart`).
 ///
 /// **The prediction is a tested contract**, not an estimate:
 /// `test/notes/note_card_metrics_test.dart` builds the real card over a
@@ -70,6 +76,28 @@ class NoteCardMetrics {
   /// moves, which is what replaces the instance.
   final Map<_MeasuredCard, double> _measured = {};
 
+  /// The plans already worked out, against the preview that produced them.
+  ///
+  /// Keyed on the preview rather than the whole item, because that is all a
+  /// plan depends on: retitling a note re-measures its title row and reuses
+  /// its preview.
+  final Map<NotePreview, NotePreviewPlan> _plans = {};
+
+  /// A chip's box, against the words on it.
+  ///
+  /// An account has a handful of label names and hundreds of notes, so the
+  /// same few strings were being shaped once per card on a cold measure. The
+  /// names are the account's rather than any one card's, which is why the
+  /// memo sits beside [_measured] rather than inside a measurement.
+  final Map<String, Size> _chips = {};
+
+  /// How many distinct chip labels this instance has shaped.
+  ///
+  /// Read by `note_card_metrics_test.dart`, because the memo above has no
+  /// effect other than the one it exists for: an account of hundreds of
+  /// notes and eight labels must come to eight, and a timing is not a test.
+  int get chipsMeasured => _chips.length;
+
   /// Whether [other] would answer everything this instance already has.
   ///
   /// What lets a recompute keep the memo. A fresh instance costs nothing to
@@ -77,7 +105,15 @@ class NoteCardMetrics {
   /// caller builds one, asks this, and keeps whichever of the two already
   /// remembers the account.
   bool measuresLike(NoteCardMetrics other) =>
-      columnWidth == other.columnWidth &&
+      columnWidth == other.columnWidth && stylesMatch(other);
+
+  /// Whether [other] shapes text the way this instance does, whatever width
+  /// it shapes it in.
+  ///
+  /// What separates a column-count toggle from a theme or a text-scale
+  /// change: the first leaves every remembered height valid at the width it
+  /// was taken at, and the second leaves none of them valid at any width.
+  bool stylesMatch(NoteCardMetrics other) =>
       textScaler == other.textScaler &&
       textDirection == other.textDirection &&
       titleStyle == other.titleStyle &&
@@ -126,7 +162,7 @@ class NoteCardMetrics {
         ? 0.0
         : NoteCardGeometry.labelStripGap + _stripHeight(entries);
     final title = _titleRowHeight(item, marked: marked);
-    return fixed + title + _previewHeight(item) + strip;
+    return fixed + title + planFor(item).height + strip;
   }
 
   /// The marker and the title share a row, and the row is as tall as the
@@ -143,15 +179,23 @@ class NoteCardMetrics {
     return math.max(NoteCardGeometry.markerSize, text.height);
   }
 
-  double _previewHeight(NoteListItem item) {
-    final text = _measure(
+  /// What the card will draw for [item]'s preview, and how tall it comes to.
+  ///
+  /// The card is handed this rather than working one out, which is what
+  /// makes the preview one description instead of two.
+  NotePreviewPlan planFor(NoteListItem item) {
+    final remembered = _plans[item.preview];
+    if (remembered != null) return remembered;
+    final plan = NotePreviewPlan.measure(
       item.preview,
-      style: previewStyle,
+      bounds: NoteCardGeometry.previewBounds,
+      base: previewStyle,
       width: contentWidth,
-      maxLines: NoteCardGeometry.previewMaxLines,
-      ellipsis: '…',
+      textScaler: textScaler,
+      textDirection: textDirection,
     );
-    return text.height;
+    _plans[item.preview] = plan;
+    return plan;
   }
 
   /// The label strip is a [Wrap], so its height is a count of runs.
@@ -184,6 +228,8 @@ class NoteCardMetrics {
   /// One chip, never wider than the column: a chip whose name does not fit
   /// fades its label rather than pushing the strip out.
   Size _chipSize(String entry) {
+    final remembered = _chips[entry];
+    if (remembered != null) return remembered;
     final label = _measure(
       entry,
       style: labelStyle,
@@ -191,7 +237,9 @@ class NoteCardMetrics {
       maxLines: 1,
     );
     final natural = NoteCardGeometry.labelChipSize(label);
-    return Size(math.min(natural.width, contentWidth), natural.height);
+    final size = Size(math.min(natural.width, contentWidth), natural.height);
+    _chips[entry] = size;
+    return size;
   }
 
   Size _measure(
@@ -234,6 +282,7 @@ typedef _MeasuredCard = ({NoteListItem item, String labels, bool marked});
 /// may hold any character a user can type and a separator one of them
 /// contains would make two different strips share a cached height.
 String _lengthPrefixed(List<String> entries) {
+  if (entries.isEmpty) return '';
   final buffer = StringBuffer();
   for (final entry in entries) {
     buffer.write(entry.length);
@@ -246,4 +295,46 @@ String _lengthPrefixed(List<String> entries) {
 TextStyle? _applyBold(TextStyle? style, bool bold) {
   if (!bold) return style;
   return style?.merge(const TextStyle(fontWeight: FontWeight.bold));
+}
+
+/// The metrics instances a list section keeps between recomputes.
+///
+/// **Two, because a column-count toggle is a round trip.** One instance is
+/// good for one width, and it is replaced when the width moves — so
+/// switching one column to two and back measured the whole account twice,
+/// at two widths it had already measured. The width the user came from is
+/// the width they go back to.
+///
+/// A change to the text scale, the theme or the direction is not a round
+/// trip: nothing remembered under the old one is valid at any width, so both
+/// are dropped.
+///
+/// A value with no widget under it, so what it keeps can be checked without
+/// a list on screen.
+class NoteCardMetricsCache {
+  /// One for each column count the user is toggling between.
+  static const capacity = 2;
+
+  final List<NoteCardMetrics> _kept = [];
+
+  /// How many instances are held, so a test can read the rule rather than
+  /// infer it from a timing.
+  int get length => _kept.length;
+
+  /// The instance to measure with: one already holding the answers, or
+  /// [fresh] itself.
+  ///
+  /// [fresh] costs nothing to build — nothing is measured until it is asked
+  /// something — so the caller builds one and hands it here.
+  NoteCardMetrics take(NoteCardMetrics fresh) {
+    for (final metrics in _kept) {
+      if (metrics.measuresLike(fresh)) return metrics;
+    }
+    // Every kept instance shapes text the same way, or it would have been
+    // cleared here already, so one of them answers for all.
+    if (_kept.isNotEmpty && !_kept.first.stylesMatch(fresh)) _kept.clear();
+    _kept.add(fresh);
+    if (_kept.length > capacity) _kept.removeAt(0);
+    return fresh;
+  }
 }

@@ -20,18 +20,37 @@ change to the other — pinning a note doesn't touch the document, and typing
 doesn't touch the note row. That separation is what keeps the notes list off
 the document blobs and gives `EditorSession` a single thing to own.
 
-**The cards read one string that crossed the line, and it crossed it on the
+**The cards read one value that crossed the line, and it crossed it on the
 write.** A card shows the start of its note's content, so something has to
 carry it. What it does *not* do is read a blob: `DocumentRepository.store`
-derives the plain-text preview when it stores the content, `documents.preview`
-holds it, and `watchNotes` — along with `watchTrash`
-([`trash.md`](trash.md)) — joins that one column and emits a `NoteListItem`:
-the note, and what its card additionally shows. So no card ever parses a
-document, and the derivation happens once per write instead of once per card
-per rebuild. It also has to be that way round: a card whose text
-arrives a frame later cannot say how tall it is, and the list's layout is
-computed from card heights before any card is built
+runs `notePreviewOf` over the document when it stores it,
+`documents.preview` holds the result, and `watchNotes` — along with
+`watchTrash` ([`trash.md`](trash.md)) — joins that one column and emits a
+`NoteListItem`: the note, and what its card additionally shows. So no card
+ever parses a document, and the derivation happens once per write instead of
+once per card per rebuild. It also has to be that way round: a card whose
+text arrives a frame later cannot say how tall it is, and the list's layout
+is computed from card heights before any card is built
 ([`notes-list.md`](notes-list.md)).
+
+**What crosses is the note's own formatting, not its plain text.**
+`notePreviewOf` (`domain/document_preview.dart`) walks the tree once and
+answers a `NotePreview`: the lines, each with its heading level, its indent
+and its runs of bold, italic and underline. One rule covers every block —
+a node carrying a delta is a line, whatever its type — because a note has
+only paragraphs and headings left, and a list marker is text on the line
+rather than a block. A note showing its checkboxes derives differently: the
+unticked items only, in the document order `ChecklistView` keeps, plus the
+count of the ticked ones, whose words never reach the column at all.
+
+**The bound is applied at the write, because no card can show more.** Ten
+lines are stored in either mode, and each is cut to the characters its own
+line budget can wrap (`domain/note_preview.dart`). That is one bound for
+the column, the query, the equality check, the metric's memo key and the
+shaping. The value is stored as JSON and **decodes on demand**: a watched
+query rebuilds every `NoteListItem` on every emission, and `documents` is
+written on every editor transaction, so a preview that parsed on the way
+through would parse the whole account per keystroke.
 
 > **This split does not exist on the wire.** A note syncs as *one* snapshot
 > carrying both halves ([ADR-0011](../../../doc/adr/0011-one-snapshot-per-note.md)).

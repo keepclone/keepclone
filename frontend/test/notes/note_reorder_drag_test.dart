@@ -2,12 +2,13 @@ import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
+import 'package:keepclone/notes/domain/note_preview.dart';
 import 'package:keepclone/notes/presentation/notes_list/layout/note_reorder_drag.dart';
 
 /// A section of four notes, ranked in the order the list shows them.
 List<NoteListItem> _section() => [
   for (final rank in const ['b', 'd', 'f', 'h'])
-    NoteListItem(note: _note('note-$rank', rank), preview: ''),
+    NoteListItem(note: _note('note-$rank', rank), preview: NotePreview.empty),
 ];
 
 Note _note(String id, String rank) {

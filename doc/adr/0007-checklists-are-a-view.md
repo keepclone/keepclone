@@ -113,7 +113,10 @@ binds:
   - frontend/lib/notes/domain/note_content.dart
   - frontend/lib/notes/domain/checklist_view.dart
   - frontend/lib/notes/domain/checklist_order.dart
+  - frontend/lib/notes/domain/document_preview.dart
+  - frontend/lib/notes/domain/note_preview.dart
   - frontend/lib/notes/presentation/note_editor/**
+  - frontend/lib/notes/presentation/preview/**
 detail:
   - frontend/doc/architecture/editor-screen.md
 ---
@@ -278,3 +281,21 @@ function, and an edge would need reasoning this record does not make.
   hiding costs*. Its "turning the mode off leaves every line exactly as it
   was" holds for text and formatting and stops holding for indentation and
   order.
+
+- **2026-08-25** — `F057` gave the view a **second renderer**. A card now
+  draws Keep's checklist card: a box in front of every unticked item, nested
+  where the line is nested, a row saying items were dropped and a row
+  counting the ticked ones. `binds` gains the projection that derives it
+  (`domain/document_preview.dart`), the value it produces
+  (`domain/note_preview.dart`) and the widgets that draw it
+  (`presentation/preview/**`).
+
+  Nothing decided here is overturned, and the renderer is deliberately not
+  the editor's. The four attributes are unchanged, no node type was added,
+  and the card reads the document order this record keeps rather than
+  sorting anything. What does *not* cross over is everything a card has no
+  business offering: the collapse toggle, the section header and the drawn
+  parent are controls, and a card has none — the box on a card is a glyph.
+  The parity that matters is the numbers, and those moved to one place
+  (`frontend/lib/notes/presentation/note_text_styles.dart`) so the editor's
+  box and the card's are the same box at two sizes.

@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/theme/note_palette.dart';
 import '../../../domain/note_list_item.dart';
+import '../../../domain/note_preview.dart';
+import '../../preview/note_preview_plan.dart';
+import '../../preview/note_preview_view.dart';
 
 /// A trashed note's card: what it says, and the only two things left to do
 /// with it.
@@ -21,6 +24,11 @@ import '../../../domain/note_list_item.dart';
 /// on top of each other
 /// (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`). This card gives
 /// the [Expanded] back on the day the trash gets a masonry of its own.
+///
+/// **It measures its own preview**, for the same reason. The notes list has
+/// the plan already, because it needed the height before the card existed;
+/// nothing here needs one in advance, so the width is read off the box this
+/// card was given.
 class TrashedNoteCard extends StatelessWidget {
   const TrashedNoteCard({
     super.key,
@@ -48,6 +56,19 @@ class TrashedNoteCard extends StatelessWidget {
 
   final VoidCallback onRestore;
   final VoidCallback onDeleteForever;
+
+  /// Three items of one line each, and neither row past them.
+  ///
+  /// Smaller than the list's bound because the tile is: 220 pixels hold a
+  /// title, two buttons and about three lines. **The extra rows are off**
+  /// because a fixed tile has no room to be wrong in -- a column that wants
+  /// more than the space it is given overflows where a `Text` merely
+  /// truncates.
+  static const previewBounds = NotePreviewBounds(
+    maxLines: 3,
+    maxItemLines: 1,
+    showsExtras: false,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -77,14 +98,7 @@ class TrashedNoteCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
               const SizedBox(height: 4),
-              Expanded(
-                child: Text(
-                  item.preview,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
+              Expanded(child: _Preview(preview: item.preview)),
               if (historyDependents > 0) _SharedHistoryLine(historyDependents),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
@@ -108,6 +122,41 @@ class TrashedNoteCard extends StatelessWidget {
                 ],
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The note's own text, measured against the room this tile has left.
+///
+/// **Clipped rather than fitted.** Three rows still ask for more than the
+/// tile has at a raised font scale, and a `Column` handed less than it wants
+/// throws where the `Text` this replaced simply painted what fitted. The
+/// clip keeps that behaviour, and [TrashedNoteCard.previewBounds] is what
+/// keeps what is asked for close to what there is.
+class _Preview extends StatelessWidget {
+  const _Preview({required this.preview});
+
+  final NotePreview preview;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          maxHeight: double.infinity,
+          child: NotePreviewView(
+            plan: NotePreviewPlan.measure(
+              preview,
+              bounds: TrashedNoteCard.previewBounds,
+              base: Theme.of(context).textTheme.bodyMedium,
+              width: constraints.maxWidth,
+              textScaler: MediaQuery.textScalerOf(context),
+              textDirection: Directionality.of(context),
+            ),
           ),
         ),
       ),

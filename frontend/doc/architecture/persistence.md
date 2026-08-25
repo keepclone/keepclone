@@ -24,20 +24,31 @@ are sync's bookkeeping. The domain tables are what a snapshot is built *from*
 [`outbox.md`](outbox.md), and the label set has rules of its own
 ([`labels.md`](labels.md)).
 
-**`documents.preview` is derived data, and it is local.** It holds the
-document's leading plain text, written by the same call that writes
-`content_json` — `DocumentRepository.store`, the only path content takes,
-whether the edit was made here or arrived from another device. That is what
-keeps the two from ever disagreeing: there is no write that can change one
-and not the other. Nothing sends it: it is not on `NoteSnapshot`, not on the
-wire, and adding it changed no payload format
+**`documents.preview` is derived data, and it is local.** It holds what a
+card draws for the note, written by the same call that writes `content_json`
+— `DocumentRepository.store`, the only path content takes, whether the edit
+was made here or arrived from another device. That is what keeps the two from
+ever disagreeing: there is no write that can change one and not the other.
+Nothing sends it: it is not on `NoteSnapshot`, not on the wire, and adding it
+changed no payload format
 ([ADR-0026](../../../doc/adr/0026-payload-format-versioning.md)). It exists so
 a card — on the notes list or in the trash ([`trash.md`](trash.md)) — can be
 rendered out of one query row instead of parsing a document per card, which is
 also what lets the list know how tall a card is before it builds it
-([`editor.md`](editor.md)). Its length cap is a *storage*
-bound; how much of it is shown is the card's decision. A note nobody has
-opened has no row here at all, and reads as the empty preview it renders.
+([`editor.md`](editor.md)). A note nobody has opened has no row here at all,
+and reads as the empty preview it renders.
+
+**Its form is a `NotePreview`, encoded as JSON.** Lines, each with its
+heading level, its indent and its runs of bold, italic and underline, plus
+whether the note shows its checkboxes and how many items are ticked
+(`notes/domain/note_preview.dart`). Ten lines are stored and each is cut to
+what its own line budget can wrap, because a card can never show more — a
+*storage* bound applied at the write, where it shrinks the column, the
+query, the equality check and the shaping at once. The empty string is the
+one value that is not this format and is still read: it is what the column
+defaults to. Anything else that will not parse throws rather than draws a
+wrong card, which is the standing answer here to a stored value this build
+cannot read (`database/app_database.dart`).
 
 **`notes.title_folded` is the same species, with a weaker guarantee.** It
 holds the title as `core/util/name_order.dart` folds it — case and accents

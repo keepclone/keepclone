@@ -379,9 +379,9 @@ void main() {
 
     // Everything a card renders comes out of the one query, so the card
     // never has to go and read the document itself.
-    check(
-      items,
-    ).single.has((i) => i.preview, 'preview').equals('milk, bread and coffee');
+    check(items).single
+        .has((i) => i.preview.plainText, 'preview')
+        .equals('milk, bread and coffee');
   });
 
   test('a note nobody has opened has an empty preview', () async {
@@ -391,7 +391,7 @@ void main() {
 
     // No document row at all, which the left outer join reads as the empty
     // preview the card has always shown for one.
-    check(items).single.has((i) => i.preview, 'preview').isEmpty();
+    check(items).single.has((i) => i.preview.plainText, 'preview').isEmpty();
   });
 
   test('a note from another device arrives with its preview', () async {
@@ -404,9 +404,9 @@ void main() {
 
     final items = await service.watchNotes(archived: false).first;
 
-    check(
-      items,
-    ).single.has((i) => i.preview, 'preview').equals('written elsewhere');
+    check(items).single
+        .has((i) => i.preview.plainText, 'preview')
+        .equals('written elsewhere');
   });
 
   test("the trash carries each note's preview", () async {
@@ -421,9 +421,9 @@ void main() {
 
     // The trash asks the same query for the same thing the list does, so its
     // card builds without going near the document either.
-    check(
-      items,
-    ).single.has((i) => i.preview, 'preview').equals('milk, bread and coffee');
+    check(items).single
+        .has((i) => i.preview.plainText, 'preview')
+        .equals('milk, bread and coffee');
   });
 
   test('a trashed note nobody opened has an empty preview', () async {
@@ -435,7 +435,7 @@ void main() {
     // The left-outer half, and the trash is where it matters most: an inner
     // join would drop the card entirely rather than show it empty, and old
     // notes nobody ever opened are exactly what ends up here.
-    check(items).single.has((i) => i.preview, 'preview').isEmpty();
+    check(items).single.has((i) => i.preview.plainText, 'preview').isEmpty();
   });
 
   test('pinned notes are ordered before unpinned notes', () async {
