@@ -89,14 +89,22 @@ a link and opens it, so the `href` `pasteCommand` gives one is untouched and
 so are the two commands that follow a link. Only making a link from a
 selection with a keyboard shortcut is gone, which Keep has no equivalent for.
 
-**A rich paste can still make a block nothing else can.** `pasteCommand`
-tries the clipboard's HTML first and `htmlToDocument` produces list, quote,
-`todo_list`, divider and table nodes. Narrowing it was weighed and left out
-— it would cost a rich paste its bold and italic — so a note can still
-*receive* a block type it cannot be typed into. That is what the error
-builder is for: a node with no builder renders as an ordinary line rather
-than AppFlowy's blank 30px placeholder, which would leave the text in the
-document and nowhere on screen.
+**A rich paste cannot make one either — but only because AppFlowy's
+clipboard never delivers HTML.** `pasteCommand` tries the clipboard's HTML
+first, and `htmlToDocument` would turn it into list, quote, `todo_list`,
+divider and table nodes; at 6.2.0 that branch is unreachable and every paste
+falls through to `pastePlainText`, which emits one paragraph per line
+([below](#appflowys-clipboard-never-hands-the-decoder-any-html)). Narrowing
+the decoder was weighed during `F062` and left out — it would cost a rich
+paste its bold and italic — so this half of the range rests on a
+dependency's implementation detail rather than on anything decided here.
+`F064` is what would make it a decision.
+
+**A note can still *hold* a block type it cannot be typed into**, and that is
+what the error builder is for: one written before `F062`, or arriving by sync
+from a client that predates it, renders as an ordinary line rather than
+AppFlowy's blank 30px placeholder, which would leave the text in the document
+and nowhere on screen.
 
 **The list marker is Keep's, and it is text.** `* ` transforms into `• ` on
 the space; `- ` and `1. ` stay exactly as typed; all three are markers, and
@@ -108,6 +116,36 @@ undoable by the next backspace — and it lives in
 marker is text on the line"). Being text is what makes the stroke through a
 ticked item continuous, what makes two marked lines copy as plain text with
 their markers, and what puts `• ` into a card's preview.
+
+### AppFlowy's clipboard never hands the decoder any HTML
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+`AppFlowyClipboard.getData` reads `Clipboard.kTextPlain` and returns
+`html: null` unconditionally; the field is non-null only after a test has
+called `mockSetData`. Every paste in the package goes through it —
+`pasteCommand`, `pasteTextWithoutFormattingCommand` and the context menu's
+`handlePaste` alike — so `pasteHtml`, `pasteHTML` and the whole of
+`html_document_decoder.dart` are dead outside tests. The second route is
+deader still: `_showContextMenu` returns immediately when
+`contextMenuBuilder` is null, and this app passes neither that nor a
+`MobileFloatingToolbar`, so there is no right-click menu and no mobile
+paste button to reach it from.
+
+Two ways to get this wrong. The cheap one is to read the decoder and
+conclude a note is full of block types it never receives. The expensive one
+is to write a test that pastes HTML, watch it drive `pasteHtml`, and believe
+it says something about what a user can do — it says what `mockSetData` can
+do. A claim that has to hold for a real paste is proven on `pastePlainText`,
+or on the IME, which is where a paste on a phone actually arrives.
+
+This is a version fact rather than a decision, so it expires: the branch is
+shipped, AppFlowy's own tests cover it, and their app pastes rich content.
+Re-read `clipboard.dart` after any `appflowy_editor` upgrade.
 
 ### Why AppFlowy, and when to revisit it
 

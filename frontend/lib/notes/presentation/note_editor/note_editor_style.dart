@@ -110,7 +110,9 @@ EditorStyle noteEditorStyle(ThemeData theme) {
 /// builder renders as a blank 30px box with its text still in the document
 /// and nowhere on screen, and a lost line is the one outcome worse than a
 /// gesture this app does not offer. Nothing a user can type here makes such
-/// a node; a rich paste still can (`editor.md`).
+/// a node and no paste delivers one either, but a document written before
+/// the sweep -- or arriving by sync from a client that predates it -- still
+/// carries them (`editor.md`).
 ///
 /// Takes [ThemeData] for the reason [noteEditorStyle] does: so what it
 /// decides can be checked without pumping a widget tree.

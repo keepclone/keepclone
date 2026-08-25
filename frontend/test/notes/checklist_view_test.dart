@@ -171,7 +171,7 @@ void main() {
     test('a divider carries no delta, so it is not a line', () {
       // A node a note can no longer make, and the reason the rule is about
       // the delta rather than the type: a document that predates the sweep,
-      // or a rich paste, can still put one here.
+      // or one arriving by sync from a client that does, still carries one.
       final editorState = editorSaying([
         paragraphNode(text: 'milk'),
         dividerNode(),
