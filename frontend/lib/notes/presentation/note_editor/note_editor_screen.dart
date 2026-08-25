@@ -26,6 +26,7 @@ import '../labels/labels_screen.dart';
 import '../trash/widgets/trash_confirmations.dart';
 import 'checked_section.dart';
 import 'line_reorder_controller.dart';
+import 'marker_typing.dart';
 import 'note_editor_style.dart';
 import 'widgets/add_to_note_sheet.dart';
 import 'widgets/checklist_menu.dart';
@@ -131,6 +132,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// (`checked_section.dart`).
   final CheckedSection _checkedSection = CheckedSection();
 
+  /// The list marker's automatic edits, and the one pending edit a backspace
+  /// takes back.
+  ///
+  /// Here rather than inside the editor for the reason [_reorder] is: the
+  /// shortcut events are built per frame and what they arm has to outlive
+  /// that (`marker_typing.dart`).
+  final MarkerTyping _markerTyping = MarkerTyping();
+
   bool _formatting = false;
 
   /// Whether any of the note is still below the bottom strip.
@@ -167,6 +176,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _titleController.text = session.note.title;
     _session = session;
     _checkedSection.follow(session.editorState);
+    _markerTyping.follow(session.editorState);
     session.addListener(_onSessionChanged);
     return session;
   }
@@ -180,6 +190,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     if (editorState != null) {
       _reorder.endUnlessOn(editorState);
       _checkedSection.follow(editorState);
+      _markerTyping.follow(editorState);
     }
     final title = _session?.note.title ?? '';
     if (_titleController.text != title) {
@@ -195,6 +206,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _titleController.dispose();
     _reorder.dispose();
     _checkedSection.dispose();
+    _markerTyping.dispose();
     super.dispose();
   }
 
@@ -311,10 +323,19 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                               noteColour ??
                               Theme.of(context).scaffoldBackgroundColor,
                         ),
-                        // Keep's set rather than AppFlowy's: no `[] ` turning
-                        // into a checkbox, and no `- ` turning into a bullet
-                        // while the boxes are showing.
-                        characterShortcutEvents: noteCharacterShortcutEvents,
+                        // Keep's set rather than AppFlowy's, and named one
+                        // by one: return, and the marker's own two automatic
+                        // edits.
+                        characterShortcutEvents: noteCharacterShortcutEvents(
+                          _markerTyping,
+                        ),
+                        // Without this the editor falls back to AppFlowy's
+                        // whole standard list, which is where the todo
+                        // toggle, the link menu, the table commands and
+                        // indent used to reach a note.
+                        commandShortcutEvents: noteCommandShortcutEvents(
+                          _markerTyping,
+                        ),
                         // The section's header, the copy of a parent whose
                         // child has sunk away from it, the inset a nested
                         // line reads at, and the dim over a ticked one: what

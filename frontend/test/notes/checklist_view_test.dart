@@ -139,14 +139,17 @@ void main() {
       },
     );
 
-    test('a bulleted line keeps its type across show and hide', () async {
-      final editorState = editorSaying([bulletedListNode(text: 'milk')]);
+    test('a marked line keeps its marker across show and hide', () async {
+      // The marker is characters in the line's own delta, so a note that
+      // already reads `• milk` keeps reading it with a box in front of it
+      // (`domain/list_marker.dart`).
+      final editorState = editorSaying([paragraphNode(text: '• milk')]);
       final before = storedShapeOf(editorState);
 
       await ChecklistView(editorState).show();
       await ChecklistView(editorState).hide();
 
-      check(lineAt(editorState, 0).type).equals(BulletedListBlockKeys.type);
+      check(lineAt(editorState, 0).delta!.toPlainText()).equals('• milk');
       check(storedShapeOf(editorState)).deepEquals(before);
     });
 
@@ -166,6 +169,9 @@ void main() {
 
   group('what a line is', () {
     test('a divider carries no delta, so it is not a line', () {
+      // A node a note can no longer make, and the reason the rule is about
+      // the delta rather than the type: a document that predates the sweep,
+      // or a rich paste, can still put one here.
       final editorState = editorSaying([
         paragraphNode(text: 'milk'),
         dividerNode(),
@@ -181,9 +187,9 @@ void main() {
 
     test('a nested line is one too, and reads in document order', () {
       final editorState = editorSaying([
-        bulletedListNode(
+        paragraphNode(
           text: 'fruit',
-          children: [bulletedListNode(text: 'apples')],
+          children: [paragraphNode(text: 'apples')],
         ),
         paragraphNode(text: 'bread'),
       ]);

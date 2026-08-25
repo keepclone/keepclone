@@ -6,6 +6,7 @@ import '../../domain/checklist_order.dart';
 import '../../domain/checklist_view.dart';
 import 'checked_section.dart';
 import 'line_reorder_controller.dart';
+import 'marker_typing.dart';
 import 'widgets/drawn_rows.dart';
 import 'widgets/note_line_gutter.dart';
 import 'widgets/reordering_line.dart';
@@ -61,10 +62,18 @@ EditorStyle noteEditorStyle(ThemeData theme) {
   );
 }
 
-/// The blocks a note is built from: AppFlowy's own map, with the five that
-/// carry text reconfigured and every other entry passed through untouched.
+/// The blocks a note is built from: a page, a paragraph and a heading, and a
+/// net under anything else.
 ///
-/// **The five text blocks each gain a gutter and a struck style.** Which
+/// **This is not AppFlowy's map.** What a note could hold used to be
+/// `standardBlockComponentBuilderMap` inherited by a spread — a quote, a
+/// divider, an image, a table, a `todo_list` and two kinds of list block,
+/// none of which anybody chose and none of which Google Keep has. A note
+/// carries what the toolbar can make, and its list markers are characters in
+/// the line's own delta rather than a block type
+/// (`doc/adr/0006-appflowy-editor-stays.md`, `marker_typing.dart`).
+///
+/// **The two text blocks each gain a gutter and a struck style.** Which
 /// lines actually show one is the document's own business, not this map's —
 /// see [_boxed] — so the map is built once per theme and never rebuilt when
 /// the mode is switched. They are fresh builder instances rather than the
@@ -80,22 +89,28 @@ EditorStyle noteEditorStyle(ThemeData theme) {
 /// `Container` whose packaged padding is `vertical: 4`, so two lines a
 /// return separated stood 8px further apart than two lines that wrapped,
 /// and a note read as double-spaced wherever the user pressed return. Only
-/// the paragraph loses it: a heading, a quote, a list item or a divider
-/// keeps the spacing its block type needs. Together with the height
-/// behaviour on [noteEditorStyle], that makes the two pitches equal by
-/// construction rather than by a measurement that one font change undoes.
+/// the paragraph loses it: a heading keeps the spacing its block type needs.
+/// Together with the height behaviour on [noteEditorStyle], that makes the
+/// two pitches equal by construction rather than by a measurement that one
+/// font change undoes.
 ///
 /// **The paragraph also carries the body's placeholder.** AppFlowy hints on
 /// whichever empty paragraph holds the caret -- `Type '/' for commands` on
 /// desktop and web -- which would put `Note` in the middle of a note being
 /// written and read as content. [_bodyIsEmpty] replaces that rule with
 /// Keep's: the hint belongs to the body, so it shows while the whole body
-/// is empty, focused or not, and on nothing else. Slash commands still
-/// work; they are simply no longer advertised.
+/// is empty, focused or not, and on nothing else. There are no slash
+/// commands left to advertise either way.
 ///
 /// The placeholder is drawn behind the document as a sibling `RichText` and
 /// is never written into a [Node], so it cannot reach the stored document,
 /// a snapshot, or the preview on a card.
+///
+/// **The error builder is a net, not a feature.** A node whose type has no
+/// builder renders as a blank 30px box with its text still in the document
+/// and nowhere on screen, and a lost line is the one outcome worse than a
+/// gesture this app does not offer. Nothing a user can type here makes such
+/// a node; a rich paste still can (`editor.md`).
 ///
 /// Takes [ThemeData] for the reason [noteEditorStyle] does: so what it
 /// decides can be checked without pumping a widget tree.
@@ -107,12 +122,8 @@ Map<String, BlockComponentBuilder> noteBlockComponentBuilders(
   final line = noteBodyLineHeight(theme);
   TextStyle struckWhenChecked(Node node, {TextSpan? textSpan}) =>
       _checkedLineStyle(node, theme);
-  BlockComponentConfiguration configurationFor(String type) =>
-      standardBlockComponentBuilderMap[type]!.configuration.copyWith(
-        textStyle: struckWhenChecked,
-      );
   return {
-    ...standardBlockComponentBuilderMap,
+    PageBlockKeys.type: PageBlockComponentBuilder(),
     ParagraphBlockKeys.type: _boxed(
       _ReorderableParagraph(
         configuration: standardBlockComponentConfiguration.copyWith(
@@ -134,30 +145,21 @@ Map<String, BlockComponentBuilder> noteBlockComponentBuilders(
     ),
     HeadingBlockKeys.type: _boxed(
       _ReorderableHeading(
-        configuration: configurationFor(HeadingBlockKeys.type),
+        configuration: standardBlockComponentBuilderMap[HeadingBlockKeys.type]!
+            .configuration
+            .copyWith(textStyle: struckWhenChecked),
         textStyleBuilder: noteHeadingTextStyle,
       ),
       lineHeight: line,
       reorder: reorder,
       noteColour: noteColour,
     ),
-    QuoteBlockKeys.type: _boxed(
-      _ReorderableQuote(configuration: configurationFor(QuoteBlockKeys.type)),
-      lineHeight: line,
-      reorder: reorder,
-      noteColour: noteColour,
-    ),
-    BulletedListBlockKeys.type: _boxed(
-      _ReorderableBulletedList(
-        configuration: configurationFor(BulletedListBlockKeys.type),
-      ),
-      lineHeight: line,
-      reorder: reorder,
-      noteColour: noteColour,
-    ),
-    NumberedListBlockKeys.type: _boxed(
-      _ReorderableNumberedList(
-        configuration: configurationFor(NumberedListBlockKeys.type),
+    errorBlockComponentBuilderKey: _boxed(
+      _UnknownLine(
+        configuration: standardBlockComponentConfiguration.copyWith(
+          padding: (_) => EdgeInsets.zero,
+          textStyle: struckWhenChecked,
+        ),
       ),
       lineHeight: line,
       reorder: reorder,
@@ -202,7 +204,7 @@ T _boxed<T extends _Reorderable>(
 /// Wraps whatever a packaged builder produces in a [ReorderingLine], so that
 /// a drag of one line can move the rest of them aside.
 ///
-/// A mixin over the five text builders rather than a wrapper around them: the
+/// A mixin over the text builders rather than a wrapper around them: the
 /// map's values stay the builders they always were, so `configuration`,
 /// `showActions` and `validate` are still read straight off them and only
 /// what they *build* changes. It has to hang off the builders and not off
@@ -231,18 +233,42 @@ class _ReorderableHeading extends HeadingBlockComponentBuilder
   _ReorderableHeading({super.configuration, super.textStyleBuilder});
 }
 
-class _ReorderableQuote extends QuoteBlockComponentBuilder with _Reorderable {
-  _ReorderableQuote({super.configuration});
+/// A node of a type this note has no builder for, drawn as an ordinary line.
+///
+/// The paragraph's own widget, so the text is on screen, selectable and
+/// struck by a tick like any other line -- and nothing at all where there is
+/// no delta to draw, because a divider left over from before the sweep would
+/// otherwise throw inside the very builder that exists to rescue it.
+class _UnknownLine extends ParagraphBlockComponentBuilder with _Reorderable {
+  _UnknownLine({super.configuration});
+
+  @override
+  BlockComponentWidget build(BlockComponentContext blockComponentContext) {
+    final node = blockComponentContext.node;
+    if (node.delta == null) {
+      return _NothingToDraw(
+        // The node's own key, so its rect is the empty slot it actually
+        // occupies: the caret's hit-test binary-searches those rects, and a
+        // keyless block reports `Rect.zero` at the origin
+        // (`frontend/doc/architecture/editor-screen.md`).
+        key: node.key,
+        node: node,
+        configuration: configuration,
+      );
+    }
+    return super.build(blockComponentContext);
+  }
 }
 
-class _ReorderableBulletedList extends BulletedListBlockComponentBuilder
-    with _Reorderable {
-  _ReorderableBulletedList({super.configuration});
-}
+class _NothingToDraw extends BlockComponentStatelessWidget {
+  const _NothingToDraw({
+    super.key,
+    required super.node,
+    required super.configuration,
+  });
 
-class _ReorderableNumberedList extends NumberedListBlockComponentBuilder
-    with _Reorderable {
-  _ReorderableNumberedList({super.configuration});
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
 /// Whether [node] is a line of a note that is showing its checkboxes.
@@ -265,10 +291,13 @@ bool _lineTakesABox(Node node) =>
 /// harder than a sentence. Pinning the multiplier to the ratio of the two
 /// sizes makes the painted stroke constant.
 ///
-/// It reaches a list marker for free: `_BulletedListIcon` and
-/// `_NumberedListIcon` are `Text` widgets drawn with this very style, so a
-/// ticked bulleted line has its bullet struck with its words. The checkbox is
-/// ours and takes none of it.
+/// **It reaches a list marker because the marker is text.** `• `, `- ` and
+/// `1. ` are characters in the line's own delta, so the stroke runs from the
+/// marker to the last letter in one unbroken run. A marker drawn as a widget
+/// beside the text -- which is what a `bulleted_list` block does -- left a
+/// gap of roughly the marker column's width in the middle of the stroke, and
+/// closing that gap is half of why the marker is text at all
+/// (`marker_typing.dart`). The checkbox is ours and takes none of it.
 TextStyle _checkedLineStyle(Node node, ThemeData theme) {
   if (!ChecklistView.isChecked(node)) return const TextStyle();
   return TextStyle(
@@ -426,51 +455,89 @@ class _NoteLine extends StatelessWidget {
 
 /// What a note's editor answers a typed character with.
 ///
-/// AppFlowy's own set, minus the four that turn brackets into a checkbox and
-/// with the three list conversions held back while the boxes are showing.
+/// **An allow-list, and deliberately not a deny-list.** What a note could
+/// hold used to be AppFlowy's own set minus the four events that turn
+/// brackets into a checkbox, so every event the package adds at the next
+/// upgrade would arrive in a note without anybody choosing it — which is the
+/// failure this list exists to correct once. Google Keep renders no inline
+/// markdown at all: `> `, `---`, `` ` ``, `**`, `*italic*`, `~~`, `# `,
+/// `[text](url)`, `--`, `=>` and the slash menu all leave their characters
+/// exactly as they were typed, because none of them is named here.
 ///
-/// **`[] ` used to become a checkbox and no longer does.** Google Keep leaves
-/// those characters as text, and this app's checkboxes are a mode over the
-/// whole note rather than something a line opts into by being typed a certain
-/// way (`doc/adr/0007-checklists-are-a-view.md`), so
-/// the shortcut had nothing left to mean.
+/// **`#` is the one exception, and it is Keep's own**: it opens the label
+/// picker (`domain/label_hashtag.dart`), which reads the caret rather than a
+/// shortcut — so dropping `formatSignToHeading` is all it needed, and it
+/// settles a real conflict, since the very next space used to convert the
+/// line to a heading underneath the open picker.
 ///
-/// **`- `, `* ` and `1. ` still convert, but not while the boxes are on** —
-/// which is what Keep does: a line in a checklist that is typed with a dash
-/// keeps the dash. They are wrapped rather than filtered out, so the answer
-/// follows the mode without the editor being rebuilt when it flips.
-final List<CharacterShortcutEvent> noteCharacterShortcutEvents = [
-  for (final event in standardCharacterShortcutEvents)
-    if (!_bracketsToCheckbox.contains(event))
-      if (_listConversions.contains(event))
-        _heldWhileBoxesShow(event)
-      else
-        event,
-];
+/// What is left is return, and the list marker's own two automatic edits
+/// (`marker_typing.dart`). [marker] holds the pending edit the backspace
+/// after one takes back, so the events are built from it rather than being
+/// constants.
+List<CharacterShortcutEvent> noteCharacterShortcutEvents(MarkerTyping marker) {
+  return [
+    // '\n' — first match wins, and a marked line is continued rather than
+    // merely split.
+    marker.continuation,
+    insertNewLineAfterHeading,
+    insertNewLine,
 
-final _bracketsToCheckbox = [
-  formatEmptyBracketsToUncheckedBox,
-  formatHyphenEmptyBracketsToUncheckedBox,
-  formatFilledBracketsToCheckedBox,
-  formatHyphenFilledBracketsToCheckedBox,
-];
-
-final _listConversions = [
-  formatMinusToBulletedList,
-  formatAsteriskToBulletedList,
-  formatNumberToNumberedList,
-];
-
-CharacterShortcutEvent _heldWhileBoxesShow(CharacterShortcutEvent event) {
-  return CharacterShortcutEvent(
-    key: event.key,
-    character: event.character,
-    handler: (editorState) async {
-      if (ChecklistView(editorState).isShowing) return false;
-      return event.handler(editorState);
-    },
-  );
+    // ' '
+    marker.transform,
+  ];
 }
+
+/// What a note's editor answers a keyboard command with.
+///
+/// **A deny-list over AppFlowy's own, and this one stays one**: forty
+/// navigation, deletion and clipboard commands named one by one would drift
+/// the other way. What it removes is short — a shortcut may exist only for
+/// something the toolbar also offers.
+///
+/// Gone: the todo toggle, highlight, strikethrough, code, the link *menu*,
+/// the table commands, and H3. Gone too are indent and outdent, which make
+/// node depth: nesting here is the drag handle moved sideways and it is an
+/// attribute, not a level in the tree
+/// (`doc/adr/0007-checklists-are-a-view.md`).
+///
+/// **Links survive.** Keep renders a pasted URL as a link and opens it, so
+/// `openInlineLinkCommand` and `openLinksCommand` stay, and so does the
+/// `href` `pasteCommand` gives a pasted URL. Only making a link from a
+/// selection with a keyboard shortcut goes, which Keep has no equivalent
+/// for.
+///
+/// [marker]'s own backspace goes in front of the packaged one, so a marker
+/// an automatic edit just wrote is taken back whole rather than a character
+/// at a time.
+List<CommandShortcutEvent> noteCommandShortcutEvents(MarkerTyping marker) {
+  return [
+    marker.undoCommand,
+    for (final event in standardCommandShortcutEvents)
+      if (!_makesMarkupNoButtonOffers.contains(event) &&
+          event.key != _headingThreeKey)
+        event,
+  ];
+}
+
+final _makesMarkupNoButtonOffers = [
+  toggleTodoListCommand,
+  toggleHighlightCommand,
+  toggleStrikethroughCommand,
+  toggleCodeCommand,
+  showLinkMenuCommand,
+  ...tableCommands,
+  indentCommand,
+  outdentCommand,
+];
+
+/// `toggleH3` by its key, because the package does not export it.
+///
+/// The four heading toggles reach `standardCommandShortcutEvents` through a
+/// `toggleHeadingCommands` list that is not public API either, so there is no
+/// instance to compare against. H1, H2 and body each have a toolbar button
+/// and stay; H3 has none. `note_editor_style_test.dart` reads the difference
+/// between the two lists, which is what catches this key going stale.
+const _headingThreeKey = 'toggle into Heading 3';
 
 /// Whether [node] is the single empty paragraph a wholly empty body
 /// consists of.

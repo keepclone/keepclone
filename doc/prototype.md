@@ -17,8 +17,12 @@ how it's built.
 ## Feature checklist
 
 ### Working today
-- [x] Basic note: title + rich text (bold, italic, underline and two
-      heading levels, via AppFlowy Editor)
+- [x] Basic note: title + rich text — bold, italic, underline and two
+      heading levels, and nothing else. What a note may carry is what the
+      toolbar can make, plus a bulleted or numbered marker that is text on
+      the line the way Keep's is; typing markdown leaves the characters as
+      typed
+      ([ADR-0006](adr/0006-appflowy-editor-stays.md))
 - [x] Pin notes
 - [x] Archive notes
 - [x] Labels: an inline picker in the editor, and a screen to manage them

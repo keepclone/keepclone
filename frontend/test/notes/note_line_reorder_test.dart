@@ -9,6 +9,7 @@ import 'package:keepclone/notes/domain/checklist_order.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
 import 'package:keepclone/notes/presentation/note_editor/checked_section.dart';
 import 'package:keepclone/notes/presentation/note_editor/line_reorder_controller.dart';
+import 'package:keepclone/notes/presentation/note_editor/marker_typing.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_drag_handle.dart';
@@ -29,14 +30,17 @@ void main() {
 
   late LineReorderController reorder;
   late CheckedSection section;
+  late MarkerTyping marker;
 
   setUp(() {
     reorder = LineReorderController();
     section = CheckedSection();
+    marker = MarkerTyping();
   });
   tearDown(() {
     reorder.dispose();
     section.dispose();
+    marker.dispose();
   });
 
   Future<EditorState> showNote(
@@ -77,7 +81,10 @@ void main() {
                       reorder: reorder,
                       noteColour: Theme.of(context).colorScheme.surface,
                     ),
-                    characterShortcutEvents: noteCharacterShortcutEvents,
+                    characterShortcutEvents: noteCharacterShortcutEvents(
+                      marker,
+                    ),
+                    commandShortcutEvents: noteCommandShortcutEvents(marker),
                     blockWrapper: noteLineWrapper(
                       section: section,
                       lineHeight: noteBodyLineHeight(Theme.of(context)),
@@ -245,6 +252,8 @@ void main() {
     });
 
     testWidgets('a node with no text on it carries neither', (tester) async {
+      // A divider is a node this note has no builder for at all now, so this
+      // is the net drawing nothing rather than a divider drawing a rule.
       final editorState = await showNote(tester, [
         paragraphNode(text: 'milk'),
         dividerNode(),

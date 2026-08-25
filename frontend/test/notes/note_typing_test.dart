@@ -2,22 +2,36 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
+import 'package:keepclone/notes/presentation/note_editor/marker_typing.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 
 /// What a note's editor answers a typed character with — Keep's set rather
 /// than AppFlowy's (`noteCharacterShortcutEvents`).
 ///
+/// The list is an allow-list, so this is where the *absences* are stated: a
+/// note carries what the toolbar can make, plus a list marker that is text on
+/// the line, and nothing a user can type produces a block type other than
+/// paragraph and heading. What the marker itself does is
+/// `marker_typing_test.dart`.
+///
 /// No widget tree: a character shortcut takes an [EditorState] and nothing
 /// else, and this is about which shortcuts a note is configured with rather
 /// than about how a keystroke reaches them.
 void main() {
+  late MarkerTyping marker;
+
+  setUp(() => marker = MarkerTyping());
+  tearDown(() => marker.dispose());
+
   EditorState editorSaying(List<Node> blocks, {bool checkboxes = false}) {
     final document = Document.blank();
     document.insert([0], blocks);
     if (checkboxes) {
       document.root.updateAttributes({ChecklistView.checkboxesKey: true});
     }
-    return EditorState(document: document);
+    final editorState = EditorState(document: document);
+    marker.follow(editorState);
+    return editorState;
   }
 
   Node lineAt(EditorState editorState, int index) =>
@@ -37,7 +51,7 @@ void main() {
   /// first one that claims it wins, and if none does the character is just
   /// text.
   Future<void> type(EditorState editorState, String character) async {
-    for (final event in noteCharacterShortcutEvents) {
+    for (final event in noteCharacterShortcutEvents(marker)) {
       if (event.character != character) continue;
       if (await event.execute(editorState)) return;
     }
@@ -56,64 +70,91 @@ void main() {
   String textOf(EditorState editorState, int index) =>
       lineAt(editorState, index).delta!.toPlainText();
 
+  /// Types [text] into an empty note and says what the first line became.
+  Future<Node> aNoteTyped(String text) async {
+    final editorState = editorSaying([paragraphNode()]);
+    putTheCaretAtTheEndOf(editorState, 0);
+    await typeAll(editorState, text);
+    return lineAt(editorState, 0);
+  }
+
+  group('nothing but the toolbar makes markup', () {
+    test('the inline markdown syntaxes stay as they were typed', () async {
+      // Google Keep renders none of it: it does not even show `*asd*` in
+      // italics. What it has is a toolbar.
+      for (final typed in [
+        '**bold**',
+        '*italic*',
+        '_italic_',
+        '~~strike~~',
+        '`code`',
+        '[text](url)',
+        '--',
+        '=>',
+      ]) {
+        final line = await aNoteTyped(typed);
+
+        check(line.delta!.toPlainText(), because: typed).equals(typed);
+        check(line.type, because: typed).equals(ParagraphBlockKeys.type);
+      }
+    });
+
+    test('and none of them carries an attribute either', () async {
+      // A conversion that ran and left the characters behind would still be
+      // a conversion.
+      final line = await aNoteTyped('**bold**');
+
+      check(line.delta!.sliceAttributes(4)).isNull();
+    });
+
+    test('a block conversion produces no block', () async {
+      // `" ` was a quote, `--- ` a divider, `# ` a heading and `/` the slash
+      // menu. A note holds paragraphs and headings, and headings come from
+      // the toolbar.
+      for (final typed in ['" ', '--- ', '___ ', '# ', '> ', '/']) {
+        final line = await aNoteTyped(typed);
+
+        check(line.type, because: typed).equals(ParagraphBlockKeys.type);
+        check(line.delta!.toPlainText(), because: typed).equals(typed);
+      }
+    });
+  });
+
   group('brackets are characters, not a checkbox', () {
     test('typing "[] " leaves the characters where they were typed', () async {
       // AppFlowy turns `[] ` into its own `todo_list` node. Google Keep does
       // not, and neither does this: the boxes are a mode over the whole note
       // (`doc/adr/0007-checklists-are-a-view.md`).
-      final editorState = editorSaying([paragraphNode()]);
-      putTheCaretAtTheEndOf(editorState, 0);
+      final line = await aNoteTyped('[] ');
 
-      await typeAll(editorState, '[] ');
-
-      check(lineAt(editorState, 0).type).equals(ParagraphBlockKeys.type);
-      check(textOf(editorState, 0)).equals('[] ');
+      check(line.type).equals(ParagraphBlockKeys.type);
+      check(line.delta!.toPlainText()).equals('[] ');
     });
 
     test('and so does "-[x] "', () async {
-      final editorState = editorSaying([paragraphNode()]);
-      putTheCaretAtTheEndOf(editorState, 0);
+      final line = await aNoteTyped('-[x] ');
 
-      await typeAll(editorState, '-[x] ');
-
-      check(lineAt(editorState, 0).type).equals(ParagraphBlockKeys.type);
-      check(textOf(editorState, 0)).equals('-[x] ');
+      check(line.type).equals(ParagraphBlockKeys.type);
+      check(line.delta!.toPlainText()).equals('-[x] ');
     });
   });
 
-  group('the list shortcuts follow the checkbox mode', () {
-    test('"- " makes a bulleted line while the boxes are off', () async {
-      final editorState = editorSaying([paragraphNode()]);
-      putTheCaretAtTheEndOf(editorState, 0);
+  group('a list marker is text on the line', () {
+    test('"- " and "1. " reach the line exactly as they were typed', () async {
+      // They used to become a `bulleted_list` and a `numbered_list` block.
+      for (final typed in ['- ', '1. ']) {
+        final line = await aNoteTyped(typed);
 
-      await typeAll(editorState, '- ');
-
-      check(lineAt(editorState, 0).type).equals(BulletedListBlockKeys.type);
+        check(line.type, because: typed).equals(ParagraphBlockKeys.type);
+        check(line.delta!.toPlainText(), because: typed).equals(typed);
+      }
     });
 
-    test('and leaves the characters alone while they are on', () async {
-      // Which is what Keep does: a line in a checklist typed with a dash
-      // keeps the dash.
-      final editorState = editorSaying([paragraphNode()], checkboxes: true);
-      putTheCaretAtTheEndOf(editorState, 0);
+    test('and "* " becomes the glyph, still on the line', () async {
+      final line = await aNoteTyped('* ');
 
-      await typeAll(editorState, '- ');
-
-      check(lineAt(editorState, 0).type).equals(ParagraphBlockKeys.type);
-      check(textOf(editorState, 0)).equals('- ');
-    });
-
-    test('"1. " behaves the same way', () async {
-      final off = editorSaying([paragraphNode()]);
-      putTheCaretAtTheEndOf(off, 0);
-      final on = editorSaying([paragraphNode()], checkboxes: true);
-      putTheCaretAtTheEndOf(on, 0);
-
-      await typeAll(off, '1. ');
-      await typeAll(on, '1. ');
-
-      check(lineAt(off, 0).type).equals(NumberedListBlockKeys.type);
-      check(lineAt(on, 0).type).equals(ParagraphBlockKeys.type);
+      check(line.type).equals(ParagraphBlockKeys.type);
+      check(line.delta!.toPlainText()).equals('• ');
     });
   });
 
@@ -133,12 +174,12 @@ void main() {
       check(ChecklistView.isChecked(lineAt(editorState, 1))).isFalse();
     });
 
-    test('and so does one under a ticked bulleted line', () async {
-      // The one place a tick could leak forward: continuing a list rebuilds
-      // the new node from the inserted paragraph rather than from the line
-      // above, so the block type carries and nothing else does.
+    test('and so does one under a ticked marked line', () async {
+      // The marker is text and the tick is an attribute, so the new line has
+      // to inherit neither: with the boxes on the marker machinery is held
+      // whole, and the tick belongs to the line that was ticked.
       final editorState = editorSaying([
-        bulletedListNode(text: 'milk'),
+        paragraphNode(text: '• milk'),
       ], checkboxes: true);
       await ChecklistView(
         editorState,
@@ -147,7 +188,7 @@ void main() {
 
       await type(editorState, '\n');
 
-      check(lineAt(editorState, 1).type).equals(BulletedListBlockKeys.type);
+      check(textOf(editorState, 1)).equals('');
       check(ChecklistView.isChecked(lineAt(editorState, 1))).isFalse();
     });
   });

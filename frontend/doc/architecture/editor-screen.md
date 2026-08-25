@@ -122,10 +122,11 @@ behaves the same everywhere.
 `note_editor_style.dart` holds both halves of that, because both are
 AppFlowy defaults that are wrong for a note rather than for a document.
 `noteEditorStyle` supplies the `EditorStyle`; `noteBlockComponentBuilders`
-supplies `standardBlockComponentBuilderMap` with the paragraph entry
-replaced and every other entry passed through untouched. Neither takes a
-`BuildContext` — a `ThemeData` is enough, which is what lets both be
-asserted on without pumping a tree.
+supplies the four builders a note has at all — a page, a paragraph, a
+heading and the net under anything else (["What a note may
+carry"](editor.md#what-a-note-may-carry-and-why-it-is-narrower-than-appflowys-default)).
+Neither takes a `BuildContext` — a `ThemeData` is enough, which is what lets
+both be asserted on without pumping a tree.
 
 **One pitch takes three settings, and none of them alone is enough.** A
 newline starts a new paragraph node, so what separates two typed lines is
@@ -143,11 +144,11 @@ behaviour would overshoot and make a newline *tighter* than a wrap; setting
 the height behaviour makes every line box exactly one line tall whatever
 the font measures, so the two pitches are equal by construction rather than
 by a coincidence one font change undoes. Only the paragraph loses its block
-padding — a heading, a quote, a list item and the divider keep the spacing
-their block type needs. `applyHeightTo*` has no per-block override in this
-version, so those blocks do get their full line box; that is accepted, and
-if a heading ever needs its own figure the answer is a `textStyleBuilder`
-with an explicit `height`, not a retreat from this.
+padding — a heading keeps the spacing its block type needs.
+`applyHeightTo*` has no per-block override in this version, so a heading
+does get its full line box; that is accepted, and if it ever needs its own
+figure the answer is a `textStyleBuilder` with an explicit `height`, not a
+retreat from this.
 
 **The placeholder belongs to the body, not to a line.** Keep's body is one
 field and `Note` is its hint: on screen whenever the body is empty, focused
@@ -158,8 +159,9 @@ paragraph a wholly empty document consists of. It is presentation and
 nothing else: the placeholder is a sibling `RichText` drawn behind the
 document, never written into a `Node`, so it cannot reach `content_json`, a
 snapshot, or the preview on a card. Replacing the packaged hint also
-removes `Type '/' for commands` from desktop and web; slash commands still
-work, they are simply no longer advertised.
+removes `Type '/' for commands` from desktop and web, which is now the only
+honest thing it could say: there is no slash menu in a note any more
+([`editor.md`](editor.md)).
 
 #### `EditorStyle.padding` is per block, not around the document
 
@@ -402,6 +404,120 @@ inside a longer word keeps the tail.
 AppFlowy's own `slashCommand` and `SelectionMenu` were not reusable: the
 former returns false on mobile outright, and `SelectionMenuItem` models a
 choice as a block insertion rather than as an edit plus a label.
+
+## A list marker is text on the line
+
+Google Keep, checked on 2026-08-21: typing `* ` at the start of a line makes
+it read `• ` and it stays that glyph; `- ` and `1. ` stay exactly as they
+were typed; return on any of the three writes the next marker on the next
+line; and the backspace immediately after that return empties the line
+without removing it. Selecting across two such lines and copying yields
+plain text with the markers in it, because they *are* text.
+
+**None of that is a block type**, and the whole of it is one idea: **an
+automatic edit, atomic and undoable by the backspace that immediately
+follows it.** Everything else falls out. `marker_typing.dart` holds the
+three edits; `notes/domain/list_marker.dart` holds the arithmetic under them
+— what a marker is, what follows one, and which run of lines a renumber
+walks — with no `EditorState` beneath it, the way `ChecklistOrder` sits
+under `ChecklistView`.
+
+```
+  "* " at line start, on the space
+        →  "• "            the one transformation there is. "- " and
+                           "1. " stay as they were typed
+
+  return on a marked line, wherever the caret sits
+        →  the tail becomes the next item, and for a numbered list
+           every following consecutive numbered line is incremented
+
+           2. two|three           2. two
+           3. four        ──▶     3. three
+                                  4. four
+
+  return on a line holding only its marker
+        →  the marker goes and no line is inserted: the list ends
+```
+
+**Each edit is one transaction**, so an ordinary undo takes the marker and
+its renumbering back together — the rule every `ChecklistView` command
+already follows.
+
+**The pending edit lives in the editor and never in the document.** It is
+armed by an automatic edit and disarmed by the next transaction that is not
+that edit's own, and "not its own" is an identity check on the transaction
+object off `transactionStream`. It has to be: type a character and delete it
+again and the document reads the same, so a pending edit validated by
+re-reading the document would re-arm itself. Once an edit is committed
+nothing tracks it — delete a line out of the middle of a numbered list and
+the numbers below keep their gap, which is what Keep does.
+
+**Where the caret sits is the other half of "immediately after".** Nothing
+moves it without a transaction, so a tap onto another line followed by a
+backspace is ordinary deletion even though no transaction disarmed anything.
+
+**The whole machinery is held while the note shows its checkboxes** — no
+transform, no continuation, no undo — so a checklist never grows a marker.
+That is `F008`'s rule, and it is one guard inside `MarkerTyping` rather than
+a wrapper around the character events, because two of the three routes into
+the rule are not character events at all.
+
+**Being text is what closed the stroke.** `F008` measured and accepted a
+break of roughly the marker column in the middle of a ticked bulleted line's
+strike-through: `_BulletedListIcon` is a `Text` widget drawn beside the
+words, so the line came out as two runs with the marker column clear between
+them. Inside the delta there is one run, and nothing is painted to bridge
+anything.
+
+### A backspace arrives by three routes, and only one reads the app's list
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/marker_typing.dart
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+| Route | Where it lands |
+|---|---|
+| hardware key | `KeyboardServiceWidget._onKeyEvent` → the app's `commandShortcutEvents` → `backspaceCommand` |
+| IME, composing or a range | `onDelete` → an inline `transaction.deleteText` |
+| IME, collapsed, no composing | `onDelete` → `convertToParagraphCommand.execute` / `backspaceCommand.execute`, **the package globals, not the app's list** |
+
+So a `CommandShortcutEvent` answers a desktop keyboard and nothing a phone
+does: a soft keyboard's delete never reaches the list the app configures at
+all. The seam that reaches the other two is
+`AppFlowyKeyboardServiceInterceptor`, registered through
+`editorState.service.keyboardService?.registerInterceptor` and consulted
+before `onDelete` runs. It is published API, so nothing is forked and no
+service is replaced ([ADR-0006](../../../doc/adr/0006-appflowy-editor-stays.md)).
+Anything that has to answer a delete needs both halves, or it works on a
+desktop and silently does nothing on the device the app ships to.
+
+### The keyboard service's `GlobalKey` belongs to the `EditorState`
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/marker_typing.dart
+```
+
+`EditorState` owns an `EditorService`, and the keyboard service is reached
+through a `GlobalKey` on it. Two things follow. The key resolves to nothing
+until the editor has been laid out, so a registration attempted when the
+screen opens finds no service at all. And a version arriving under a live
+editor replaces the whole state
+([ADR-0030](../../../doc/adr/0030-versions-arriving-under-a-live-editor.md)),
+which mints a fresh key, disposes the old keyboard service widget and builds
+a new one with an **empty** interceptor list — so a registration done once
+is silently gone from then on.
+
+`MarkerTyping` registers at the moment it arms a pending edit, which is the
+one moment both are answered: the user has just typed into this editor, so
+its service exists and is the current one. The failure this avoids is the
+nastiest shape available — the backspace rule passes on a fresh note, keeps
+passing in every widget test, and stops working on a phone after a remote
+version lands.
 
 ## The editor's bottom bar, and its deliberate placeholders
 
@@ -949,7 +1065,7 @@ their parent, are answers about the whole note, and a tick notifies one line.
 So the wrapper listens to the node **and** to `CheckedSection`, which
 re-notifies on every transaction and holds the fold.
 
-### AppFlowy's standard character shortcuts turn `[] ` into a checkbox
+### AppFlowy's standard shortcuts make markup a note has no button for
 
 ```yaml
 trap:
@@ -964,9 +1080,20 @@ the next space, and they applied in this app until checkboxes were built —
 `[ ] ` did nothing, because of the inner space, and `[] ` converted. Google
 Keep leaves those characters as text, and this app's checkboxes are a mode
 over the whole note rather than something a line opts into by being typed a
-certain way, so the four are dropped: what the editor is handed is
-`noteCharacterShortcutEvents`, not the standard list. Passing no
-`characterShortcutEvents` at all is what silently restores them.
+certain way.
+
+**That was the first instance of a wider trap, and the wider one is what to
+remember.** The whole packaged set makes markup this app offers no way to
+remove: `> `, `---`, `# `, `` `code` ``, `**bold**`, `*italic*`,
+`~~strike~~`, `[text](url)`, `--`, `=>` and the slash menu. And
+`commandShortcutEvents` is worse, because **the editor falls back to
+`standardCommandShortcutEvents` in full when it is passed none** — which is
+how the todo toggle, highlight, strikethrough, code, the link menu, the
+table commands, H3, indent and outdent reached a note for as long as nobody
+passed a list. Both parameters are silently generous: what the editor is
+handed is `noteCharacterShortcutEvents` and `noteCommandShortcutEvents`, and
+omitting either restores AppFlowy's own
+([`editor.md`](editor.md#what-a-note-may-carry-and-why-it-is-narrower-than-appflowys-default)).
 
 ### `ThemeData.textTheme` has no font sizes until `Theme.of` localises it
 
@@ -1077,7 +1204,7 @@ rectangle, is what hides it in the easy cases.
 seam to replace it through. The order the reader sees has to be the order the
 document holds, and that is why ticking a line moves nodes.
 
-### A heading and a quote do not render their children
+### A heading does not render its children
 
 ```yaml
 trap:
@@ -1086,12 +1213,17 @@ trap:
 ```
 
 `NestedBlockComponentStatefulWidgetMixin` is mixed into the paragraph, the
-bulleted list and the numbered list, and into nothing else. A heading and a
-quote build their own text and stop: nodes nested under them exist in the
-document, round-trip through `content_json` and are never drawn. Under a mode
-that gives *every* line a box — headings included — nesting expressed as node
+bulleted list and the numbered list, and into nothing else. A heading builds
+its own text and stops: nodes nested under it exist in the document,
+round-trip through `content_json` and are never drawn. Under a mode that
+gives *every* line a box — headings included — nesting expressed as node
 depth would silently swallow whatever was put under one, which is half the
 reason this feature's `indent` is an attribute instead.
+
+The quote was the other half of this trap and a note can no longer hold one
+([`editor.md`](editor.md#what-a-note-may-carry-and-why-it-is-narrower-than-appflowys-default)).
+The heading is the half still standing, and it is enough on its own: of the
+two block types a note may carry, one of them draws no children.
 
 ### The rank after a line is not the rank of the line after it
 

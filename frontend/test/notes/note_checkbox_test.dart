@@ -7,6 +7,7 @@ import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
 import 'package:keepclone/notes/presentation/note_editor/checked_section.dart';
 import 'package:keepclone/notes/presentation/note_editor/line_reorder_controller.dart';
+import 'package:keepclone/notes/presentation/note_editor/marker_typing.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
 
@@ -24,9 +25,11 @@ void main() {
   // Neither bears on anything measured here.
   final reorder = LineReorderController();
   final section = CheckedSection();
+  final marker = MarkerTyping();
   tearDownAll(() {
     reorder.dispose();
     section.dispose();
+    marker.dispose();
   });
 
   // Narrow enough that the sentence below has to wrap.
@@ -62,7 +65,8 @@ void main() {
                     reorder: reorder,
                     noteColour: Theme.of(context).colorScheme.surface,
                   ),
-                  characterShortcutEvents: noteCharacterShortcutEvents,
+                  characterShortcutEvents: noteCharacterShortcutEvents(marker),
+                  commandShortcutEvents: noteCommandShortcutEvents(marker),
                   blockWrapper: noteLineWrapper(
                     section: section,
                     lineHeight: noteBodyLineHeight(Theme.of(context)),
@@ -128,6 +132,33 @@ void main() {
     finder,
   ).any((style) => style?.decoration == TextDecoration.lineThrough);
 
+  /// Every run the rendered line is painted in, in order — read off the
+  /// widget rather than off the style it was built from, because whether the
+  /// stroke is unbroken is a question about what is on screen.
+  List<({String characters, bool struck})> runsOf(
+    WidgetTester tester,
+    Finder finder,
+  ) {
+    final runs = <({String characters, bool struck})>[];
+    void walk(InlineSpan span, TextStyle? inherited) {
+      final style = inherited?.merge(span.style) ?? span.style;
+      if (span is! TextSpan) return;
+      final characters = span.text;
+      if (characters != null) {
+        runs.add((
+          characters: characters,
+          struck: style?.decoration == TextDecoration.lineThrough,
+        ));
+      }
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        walk(child, style);
+      }
+    }
+
+    walk(tester.widget<RichText>(finder).text, null);
+    return runs;
+  }
+
   Node ticked(Node line) =>
       line..updateAttributes({ChecklistView.checkedKey: true});
 
@@ -136,7 +167,7 @@ void main() {
       final editorState = await showNote(tester, [
         paragraphNode(text: 'milk'),
         headingNode(level: 1, text: 'Shopping'),
-        bulletedListNode(text: 'bread'),
+        paragraphNode(text: '• bread'),
       ]);
 
       for (var index = 0; index < 3; index++) {
@@ -252,29 +283,30 @@ void main() {
       ).isTrue();
     });
 
-    testWidgets('a bulleted line has its bullet struck with its words', (
+    testWidgets('a marked line is struck from its marker to its last letter', (
       tester,
     ) async {
-      final editorState = await showNote(tester, [
-        bulletedListNode(text: 'bread'),
-      ]);
-      ticked(lineAt(editorState, 0));
-      await tester.pumpAndSettle();
+      // Keep's marker is a character in the line's own text, so the words and
+      // the marker are one run and the stroke crosses the space between them.
+      // Drawn as a widget beside the text -- which is what a `bulleted_list`
+      // block did -- it left roughly the marker column unpainted in the
+      // middle of the stroke, and closing that gap is half of why the marker
+      // is text at all (`marker_typing.dart`).
+      for (final line in ['• bread', '1. bread']) {
+        final editorState = await showNote(tester, [paragraphNode(text: line)]);
+        ticked(lineAt(editorState, 0));
+        await tester.pumpAndSettle();
 
-      final bullet = tester.widget<Text>(find.text('●'));
-      check(bullet.style?.decoration).equals(TextDecoration.lineThrough);
-    });
-
-    testWidgets('and a numbered line has its number struck', (tester) async {
-      final editorState = await showNote(tester, [
-        numberedListNode(delta: Delta()..insert('bread')),
-      ]);
-      ticked(lineAt(editorState, 0));
-      await tester.pumpAndSettle();
-
-      final number = tester.widget<Text>(find.text('1.'));
-      check(number.textSpan?.style?.decoration) //
-          .equals(TextDecoration.lineThrough);
+        final runs = runsOf(tester, wordsOf(editorState, 0, line));
+        check(
+          runs.map((run) => run.characters).join(),
+          because: line,
+        ).equals(line);
+        check(
+          runs.every((run) => run.struck),
+          because: 'every run of \'$line\' is struck',
+        ).isTrue();
+      }
     });
 
     testWidgets('the box itself is not struck', (tester) async {

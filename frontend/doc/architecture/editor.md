@@ -58,15 +58,72 @@ typed into it, overflowing by 179 pixels on a device while every test
 passed. Cache on the content, not on a stamp that looks like it stands for
 the content.
 
+### What a note may carry, and why it is narrower than AppFlowy's default
+
+**A note is styled lines, not a document of block types.** What it may hold
+is exactly what the toolbar can make — a paragraph, an H1, an H2, bold,
+italic, underline — plus a bulleted or numbered marker that is *text on the
+line*. Nothing a user can type produces anything else.
+
+That is a decision, and it was not the state of things. Until `F062` the
+block map spread `standardBlockComponentBuilderMap` whole and the editor was
+handed no `commandShortcutEvents` at all, so a note inherited every block
+type and every shortcut the package shipped: `> ` made a quote, `---` a
+divider, `# ` a heading, `` `code` ``, `**bold**`, `*italic*`, `~~strike~~`,
+the slash menu, a `todo_list`, tables, indent and outdent. **Google Keep has
+none of it** — it does not even render `*asd*` in italics — and two of the
+inherited features were actively wrong: `` `code` `` produced markup no
+toolbar button could remove, and `~~strike~~` made a struck line
+indistinguishable from a ticked one.
+
+So the three lists are narrow on purpose, and each is narrow in its own way:
+
+| List | Shape | Why that shape |
+|---|---|---|
+| `noteBlockComponentBuilders` | a page, a paragraph, a heading, and an error builder | Named, so nothing arrives by inheritance |
+| `noteCharacterShortcutEvents` | an **allow**-list: return, and the marker's two automatic edits | A deny-list regains whatever the next package upgrade adds, which is the failure this replaced |
+| `noteCommandShortcutEvents` | a **deny**-list over the package's | Forty navigation, deletion and clipboard commands named one by one would drift the other way; what is removed is short |
+
+**Links are the exception, and they survive.** Keep renders a pasted URL as
+a link and opens it, so the `href` `pasteCommand` gives one is untouched and
+so are the two commands that follow a link. Only making a link from a
+selection with a keyboard shortcut is gone, which Keep has no equivalent for.
+
+**A rich paste can still make a block nothing else can.** `pasteCommand`
+tries the clipboard's HTML first and `htmlToDocument` produces list, quote,
+`todo_list`, divider and table nodes. Narrowing it was weighed and left out
+— it would cost a rich paste its bold and italic — so a note can still
+*receive* a block type it cannot be typed into. That is what the error
+builder is for: a node with no builder renders as an ordinary line rather
+than AppFlowy's blank 30px placeholder, which would leave the text in the
+document and nowhere on screen.
+
+**The list marker is Keep's, and it is text.** `* ` transforms into `• ` on
+the space; `- ` and `1. ` stay exactly as typed; all three are markers, and
+return continues one while the backspace immediately after undoes what
+return wrote. The mechanism is one idea — an automatic edit, atomic and
+undoable by the next backspace — and it lives in
+`presentation/note_editor/marker_typing.dart` over the string arithmetic in
+`domain/list_marker.dart` ([`editor-screen.md`](editor-screen.md), "A list
+marker is text on the line"). Being text is what makes the stroke through a
+ticked item continuous, what makes two marked lines copy as plain text with
+their markers, and what puts `• ` into a card's preview.
+
 ### Why AppFlowy, and when to revisit it
 
 Decided in [ADR-0006](../../../doc/adr/0006-appflowy-editor-stays.md). AppFlowy
 Editor is heavier than Google Keep's actual formatting needs (Keep offers
 roughly h1/h2, bold, italic, underline, and clear-formatting). It was kept
 anyway: it is already integrated and working, it covers the formatting Keep
-has plus room to grow, and — importantly — the sync layer no longer depends
-on it. Since what crosses the network is a snapshot the server never parses,
-swapping editors later is a client-local migration, not a protocol change.
+has, and — importantly — the sync layer no longer depends on it. Since what
+crosses the network is a snapshot the server never parses, swapping editors
+later is a client-local migration, not a protocol change.
+
+**The "room to grow" half of that argument is spent, deliberately.** The
+range above is now decided rather than inherited, and the record was revised
+to say so. What the editor is still being paid for is a document model, a
+caret, an IME and a delta — not a set of block types this app has taken
+back.
 
 The thing most likely to force a re-evaluation was the checklist experience,
 and all of it has now been built without touching the editor

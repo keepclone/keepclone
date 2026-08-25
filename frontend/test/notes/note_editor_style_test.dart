@@ -5,14 +5,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
 import 'package:keepclone/notes/presentation/note_editor/line_reorder_controller.dart';
+import 'package:keepclone/notes/presentation/note_editor/marker_typing.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 
-/// None of this needs a widget tree, which is the property
+/// Almost none of this needs a widget tree, which is the property
 /// `noteEditorStyle` and `noteBlockComponentBuilders` are written to keep:
-/// both take a [ThemeData] rather than a `BuildContext`.
+/// both take a [ThemeData] rather than a `BuildContext`. The exception is the
+/// last group, where "on screen" is the whole claim.
 void main() {
   final reorder = LineReorderController();
-  tearDownAll(reorder.dispose);
+  final marker = MarkerTyping();
+  tearDownAll(() {
+    reorder.dispose();
+    marker.dispose();
+  });
 
   /// The map, with the two arguments a note's own screen supplies. Neither
   /// bears on anything measured here, and both are required so that a call
@@ -94,29 +100,106 @@ void main() {
     check(configuration.padding(paragraphNode())).equals(EdgeInsets.zero);
   });
 
-  test(
-    'headings, lists and quotes keep the spacing their block type needs',
-    () {
-      final nodes = <String, Node>{
-        HeadingBlockKeys.type: headingNode(level: 1),
-        QuoteBlockKeys.type: quoteNode(),
-        BulletedListBlockKeys.type: bulletedListNode(),
-        NumberedListBlockKeys.type: numberedListNode(),
-        TodoListBlockKeys.type: todoListNode(checked: false),
-        DividerBlockKeys.type: dividerNode(),
-      };
+  test('a heading keeps the spacing its block type needs', () {
+    // The whole blast radius of the paragraph override: the only other block
+    // a note holds is handed through with the padding the package shipped.
+    final heading = headingNode(level: 1);
+    final packaged = standardBlockComponentBuilderMap[HeadingBlockKeys.type]!;
 
-      // This is the whole blast radius of the paragraph override: every other
-      // block is handed through exactly as the package shipped it.
-      for (final entry in nodes.entries) {
-        final packaged = standardBlockComponentBuilderMap[entry.key]!;
-        check(
-          configurationFor(entry.key).padding(entry.value),
-          because: '${entry.key} keeps its own padding',
-        ).equals(packaged.configuration.padding(entry.value));
+    check(configurationFor(HeadingBlockKeys.type).padding(heading)) //
+        .equals(packaged.configuration.padding(heading));
+  });
+
+  group('what a note is allowed to hold', () {
+    test('a page, a paragraph, a heading, and a net under anything else', () {
+      check(buildersFor().keys).unorderedEquals([
+        PageBlockKeys.type,
+        ParagraphBlockKeys.type,
+        HeadingBlockKeys.type,
+        errorBlockComponentBuilderKey,
+      ]);
+    });
+
+    test('and not the six AppFlowy would have handed it', () {
+      // None of them was chosen: they arrived by spreading the packaged map,
+      // and Google Keep has none of them.
+      for (final type in [
+        QuoteBlockKeys.type,
+        BulletedListBlockKeys.type,
+        NumberedListBlockKeys.type,
+        TodoListBlockKeys.type,
+        DividerBlockKeys.type,
+        TableBlockKeys.type,
+        ImageBlockKeys.type,
+      ]) {
+        check(buildersFor()[type], because: type).isNull();
       }
-    },
-  );
+    });
+  });
+
+  group('what a note answers a keyboard command with', () {
+    test('only what the toolbar also offers', () {
+      final standard = standardCommandShortcutEvents.map((e) => e.key).toSet();
+      final note = noteCommandShortcutEvents(marker).map((e) => e.key).toSet();
+
+      // Named by the package's own keys, and read as a difference, so a key
+      // that goes stale in an upgrade fails here rather than quietly letting
+      // its command back into a note.
+      check(standard.difference(note)).unorderedEquals([
+        'toggle the todo list',
+        'toggle highlight',
+        'toggle strikethrough',
+        'toggle code',
+        'toggle into Heading 3',
+        'link menu',
+        'indent',
+        'outdent',
+        "Don't add new line in table cell",
+        'Move to left cell if its at start of current cell',
+        'Move to right cell if its at the end of current cell',
+        'Move to up cell at same offset',
+        'Move to down cell at same offset',
+        'Navigate around the cells at same offset',
+        'Navigate around the cells at same offset in reverse',
+        'Stop at the beginning of the cell',
+      ]);
+    });
+
+    test('and everything a note still needs to be typed in', () {
+      final note = noteCommandShortcutEvents(marker).map((e) => e.key).toSet();
+
+      for (final key in [
+        'toggle bold',
+        'toggle italic',
+        'toggle underline',
+        'toggle into Heading 1',
+        'toggle into Heading 2',
+        'toggle Body',
+        'undo',
+        'redo',
+        'backspace',
+        'Delete Key',
+        'copy the selected content',
+        'paste the content',
+        'cut the selected content',
+        'select all the selectable content',
+        // Keep renders a pasted URL as a link and opens it, so the two
+        // commands that follow one stay. Only making a link from a selection
+        // with a keyboard shortcut goes.
+        'open inline link',
+        'open links',
+      ]) {
+        check(note, because: key).contains(key);
+      }
+    });
+
+    test('the marker backspace goes in front of the packaged one', () {
+      final keys = noteCommandShortcutEvents(marker).map((e) => e.key).toList();
+
+      check(keys.indexOf('undo the automatic marker edit')) //
+          .isLessThan(keys.indexOf('backspace'));
+    });
+  });
 
   test('an empty body offers Note', () {
     final configuration = configurationFor(ParagraphBlockKeys.type);
@@ -200,13 +283,8 @@ void main() {
     }
 
     final textBlocks = <String, Node>{
-      ParagraphBlockKeys.type: paragraphNode(text: 'milk'),
+      ParagraphBlockKeys.type: paragraphNode(text: '• milk'),
       HeadingBlockKeys.type: headingNode(level: 1, text: 'Shopping'),
-      QuoteBlockKeys.type: quoteNode(),
-      BulletedListBlockKeys.type: bulletedListNode(text: 'bread'),
-      NumberedListBlockKeys.type: numberedListNode(
-        delta: Delta()..insert('jam'),
-      ),
     };
 
     test('every line of a note that is showing them does', () {
@@ -222,11 +300,15 @@ void main() {
     });
 
     test('a divider does not: there is nothing on it to tick off', () {
+      // And a divider is a node the map has no builder for at all now, so
+      // this is the net answering rather than the divider's own block.
       final builders = buildersFor();
       final divider = dividerNode();
       showingBoxes([paragraphNode(text: 'milk'), divider]);
 
-      check(builders[DividerBlockKeys.type]!.showActions(divider)).isFalse();
+      check(
+        builders[errorBlockComponentBuilderKey]!.showActions(divider),
+      ).isFalse();
     });
 
     test('and no line does while the mode is off', () {
@@ -306,6 +388,57 @@ void main() {
       check(noteHeadingTextStyle(2).fontSize).equals(24);
       check(noteHeadingTextStyle(3).fontSize).equals(18);
       check(noteHeadingTextStyle(1).fontWeight).equals(FontWeight.bold);
+    });
+  });
+
+  group('a node the map has no builder for', () {
+    Future<void> showNote(WidgetTester tester, List<Node> blocks) async {
+      final document = Document.blank();
+      document.insert([0], blocks);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => AppFlowyEditor(
+                editorState: EditorState(document: document),
+                editorStyle: noteEditorStyle(Theme.of(context)),
+                blockComponentBuilders: noteBlockComponentBuilders(
+                  Theme.of(context),
+                  reorder: reorder,
+                  noteColour: Theme.of(context).colorScheme.surface,
+                ),
+                characterShortcutEvents: noteCharacterShortcutEvents(marker),
+                commandShortcutEvents: noteCommandShortcutEvents(marker),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shows its text as an ordinary line', (tester) async {
+      // Without the net it is a blank 30px box with the words still in the
+      // document and nowhere on screen, and a lost line is the one outcome
+      // worse than a gesture this app does not offer.
+      await showNote(tester, [
+        paragraphNode(text: 'milk'),
+        quoteNode(delta: Delta()..insert('a quote')),
+      ]);
+
+      check(find.text('a quote', findRichText: true).evaluate()).isNotEmpty();
+    });
+
+    testWidgets('and one with no delta at all draws nothing, not a throw', (
+      tester,
+    ) async {
+      // Exactly the documents the net exists to rescue: a divider written
+      // before the sweep carries no text for it to draw.
+      await showNote(tester, [paragraphNode(text: 'milk'), dividerNode()]);
+
+      check(tester.takeException()).isNull();
+      check(find.text('milk', findRichText: true).evaluate()).isNotEmpty();
     });
   });
 }

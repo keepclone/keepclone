@@ -2023,7 +2023,7 @@ void main() {
     ) async {
       final noteId = await aNoteSaying(harness, [
         headingNode(level: 1, text: 'Shopping'),
-        bulletedListNode(text: 'milk'),
+        paragraphNode(text: '• milk'),
         paragraphNode(text: 'bread'),
       ]);
       await openEditor(tester, harness, noteId);
@@ -2031,14 +2031,21 @@ void main() {
       await chooseFromTheAddSheet(tester, 'Checkboxes');
 
       check(find.byType(NoteCheckbox).evaluate()).length.equals(3);
-      // Nothing about the three lines changed but the box in front of them.
+      // Nothing about the three lines changed but the box in front of them —
+      // the heading is still a heading, and the marked line still reads its
+      // marker as text.
       check(
         bodyOf(tester).document.root.children.map((n) => n.type),
       ).deepEquals([
         HeadingBlockKeys.type,
-        BulletedListBlockKeys.type,
+        ParagraphBlockKeys.type,
         ParagraphBlockKeys.type,
       ]);
+      check(
+        bodyOf(
+          tester,
+        ).document.root.children.map((n) => n.delta!.toPlainText()),
+      ).deepEquals(['Shopping', '• milk', 'bread']);
     });
 
     testWithHarness('and the entry goes away while they are on', (

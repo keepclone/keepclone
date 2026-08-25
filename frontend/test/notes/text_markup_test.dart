@@ -223,8 +223,8 @@ void main() {
 
   group('a block the toolbar has no button for', () {
     test('lights nothing up, Aa included', () async {
-      // "- " is AppFlowy's own shortcut for a bulleted list, so this is
-      // reachable today even though checklists are not built yet.
+      // Nothing a user can type here makes such a block any more; a rich
+      // paste still can, which is why the toolbar has to answer for one.
       final editorState = EditorState(
         document: Document.blank()
           ..insert([0], [bulletedListNode(text: 'hello')]),
