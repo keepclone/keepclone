@@ -134,3 +134,52 @@ Gradle 8.4, against Flutter 3.32.0 in `.fvmrc`. That the versions are pinned
 in the repository at all is
 [ADR-0010](../../../doc/adr/0010-toolchains-pinned-in-repo.md); which
 versions, and why not older, is this.
+
+## A tooltip is not an accessible name
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/auth/presentation/**
+    - frontend/lib/notes/presentation/**
+    - frontend/lib/settings/presentation/**
+    - frontend/lib/sync/presentation/**
+```
+
+Flutter hands `tooltip:` to Android as
+`AccessibilityNodeInfo.setTooltipText`, a field beside the node's content
+description and never it, so a control whose only words are its tooltip
+reaches a screen reader as "button" and nothing else. Thirty-six of them
+shipped that way before `B012`.
+
+The name goes on the icon — `semanticLabel:` on an `Icon`,
+`semanticsLabel:` on a `Text` used as one — **beside** the tooltip, never
+instead of it: the widget tests find controls with `find.byTooltip`, and
+hover on web and Linux desktop is the tooltip's own job.
+
+**Annotate inside the `icon:` slot, never around the button.** This is the
+half that looks right and is not:
+
+```dart
+Semantics(label: 'Sync status', child: IconButton(...))   // two nodes
+IconButton(icon: Semantics(label: 'Sync status', child: ...))  // one
+```
+
+`IconButton` wraps its result in `Semantics(container: true)`, which is a
+node of its own; an annotation *above* that becomes a second node and the
+button underneath keeps only what its own subtree contributes. The failure
+reads correctly in a widget test that searches the whole tree and is still
+anonymous to `uiautomator`. Inside the slot the annotation merges into the
+button's node, which is where `SyncStatusIcon` carries a label and a value
+together. `FloatingActionButton` is the same shape one layer out: it ends
+in a `MergeSemantics`, so the outer node carries no `isButton` of its own
+and only `SemanticsNode.getSemanticsData()` sees the merged view Android
+is handed.
+
+A control that appears once per row names the row's subject — the label,
+the note, the device — rather than repeating a bare verb down a list, and
+takes the fallback the row already draws for a subject with no text.
+
+`frontend/test/notes/button_names_test.dart` walks six screens and fails on
+any button whose name is empty; `tool/golden_path_check.py` then finds every
+control by that name rather than by counting along a bar.

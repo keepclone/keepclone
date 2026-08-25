@@ -1,5 +1,6 @@
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
@@ -17,6 +18,22 @@ void main() {
   Future<void> show(WidgetTester tester, TestHarness harness) async {
     await tester.pumpWidget(harness.wrap(const SyncStatusIcon()));
     await tester.pumpAndSettle();
+  }
+
+  /// Hands [read] the node the *button* publishes -- not whatever is under
+  /// it. A name and a sentence that land on two nodes are a button a screen
+  /// reader still finds nameless.
+  ///
+  /// The handle is closed here rather than in a teardown: `WidgetTester`
+  /// checks that none is left open, and that check runs first.
+  Future<void> announced(
+    WidgetTester tester,
+    void Function(SemanticsNode button) read,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await tester.pump();
+    read(tester.getSemantics(find.byType(IconButton)));
+    handle.dispose();
   }
 
   testWithHarness('a device with nothing outstanding shows the settled glyph', (
@@ -62,10 +79,9 @@ void main() {
 
     check(find.byIcon(Icons.cloud_download_outlined).evaluate()).isNotEmpty();
     check(find.byIcon(Icons.cloud_done_outlined).evaluate()).isEmpty();
-    final icon = tester.widget<Icon>(
-      find.byIcon(Icons.cloud_download_outlined),
-    );
-    check(icon.semanticLabel).equals('Downloading new data from the server');
+    await announced(tester, (button) {
+      check(button.value).equals('Downloading new data from the server');
+    });
   });
 
   testWithHarness('a running upload says so', (tester, harness) async {
@@ -74,8 +90,9 @@ void main() {
     harness.syncModule.reportActivity(SyncActivity.uploading);
     await tester.pump();
 
-    final icon = tester.widget<Icon>(find.byIcon(Icons.cloud_upload_outlined));
-    check(icon.semanticLabel).equals('Uploading your changes to the server');
+    await announced(tester, (button) {
+      check(button.value).equals('Uploading your changes to the server');
+    });
   });
 
   testWithHarness('an activity never speaks over a server that is gone', (
@@ -162,9 +179,32 @@ void main() {
 
     await show(tester, harness);
 
-    final icon = tester.widget<Icon>(find.byIcon(Icons.sync_problem));
-    check(icon.semanticLabel) //
-        .equals('Some records could not be read or were refused.');
+    await announced(tester, (button) {
+      check(button.value) //
+          .equals('Some records could not be read or were refused.');
+    });
+  });
+
+  testWithHarness('and beside a name that does not move under it', (
+    tester,
+    harness,
+  ) async {
+    // With a change queued, so the badge is up: the count it contributes
+    // joins the name rather than replacing either string.
+    await show(tester, harness);
+    await harness.noteService.createNote();
+    await harness.snapshotQueue.flushAll();
+    await harness.syncModule.refreshStatus();
+    await tester.pumpAndSettle();
+
+    await announced(tester, (button) {
+      check(button.label).contains('Sync status');
+      check(button.value).equals('1 change(s) waiting to be sent');
+      check(button.hasFlag(SemanticsFlag.isButton)).isTrue();
+      // One node, not two: a lookup by name has to land on the control it
+      // then presses.
+      check(button.childrenCount).equals(0);
+    });
   });
 
   testWithHarness('tapping it opens the screen that explains why', (

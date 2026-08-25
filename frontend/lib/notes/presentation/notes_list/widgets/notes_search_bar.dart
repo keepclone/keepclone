@@ -50,12 +50,15 @@ class NotesSearchBar extends StatelessWidget {
           ),
           IconButton(
             tooltip: singleColumn ? 'Two columns' : 'Single column',
-            icon: Icon(singleColumn ? Icons.grid_view : Icons.view_agenda),
+            icon: Icon(
+              singleColumn ? Icons.grid_view : Icons.view_agenda,
+              semanticLabel: singleColumn ? 'Two columns' : 'Single column',
+            ),
             onPressed: onToggleColumns,
           ),
           IconButton(
             tooltip: 'Sort order',
-            icon: const Icon(Icons.sort),
+            icon: const Icon(Icons.sort, semanticLabel: 'Sort order'),
             onPressed: onSelectOrder,
           ),
         ],

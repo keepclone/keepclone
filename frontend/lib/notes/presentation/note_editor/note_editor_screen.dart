@@ -785,6 +785,7 @@ class _PinAndArchive extends StatelessWidget {
               tooltip: note.pinned ? 'Unpin' : 'Pin',
               icon: Icon(
                 note.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                semanticLabel: note.pinned ? 'Unpin' : 'Pin',
               ),
               onPressed: readOnly ? null : session.togglePinned,
             ),
@@ -795,6 +796,7 @@ class _PinAndArchive extends StatelessWidget {
               tooltip: note.archived ? 'Unarchive' : 'Archive',
               icon: Icon(
                 note.archived ? Icons.unarchive : Icons.archive_outlined,
+                semanticLabel: note.archived ? 'Unarchive' : 'Archive',
               ),
               onPressed: readOnly ? null : session.toggleArchived,
             ),

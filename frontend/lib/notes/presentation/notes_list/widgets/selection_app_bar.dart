@@ -59,7 +59,7 @@ class SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
     return AppBar(
       leading: IconButton(
         tooltip: 'Cancel selection',
-        icon: const Icon(Icons.close),
+        icon: const Icon(Icons.close, semanticLabel: 'Cancel selection'),
         onPressed: onClose,
       ),
       // The number alone, as Keep has it, and the sentence for anyone who
@@ -68,17 +68,20 @@ class SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
       actions: [
         IconButton(
           tooltip: allPinned ? 'Unpin' : 'Pin',
-          icon: Icon(allPinned ? Icons.push_pin : Icons.push_pin_outlined),
+          icon: Icon(
+            allPinned ? Icons.push_pin : Icons.push_pin_outlined,
+            semanticLabel: allPinned ? 'Unpin' : 'Pin',
+          ),
           onPressed: onPin,
         ),
         IconButton(
           tooltip: 'Colour',
-          icon: const Icon(Icons.palette_outlined),
+          icon: const Icon(Icons.palette_outlined, semanticLabel: 'Colour'),
           onPressed: onColour,
         ),
         IconButton(
           tooltip: 'Label',
-          icon: const Icon(Icons.label_outline),
+          icon: const Icon(Icons.label_outline, semanticLabel: 'Label'),
           onPressed: onLabel,
         ),
         // A menu rather than the editor's bottom sheet: an app bar's
@@ -86,6 +89,9 @@ class SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
         // bottom-bar idiom.
         PopupMenuButton<_SelectionAction>(
           tooltip: 'More options',
+          // The glyph `PopupMenuButton` would have built for itself, stated
+          // here so that it can carry a name.
+          icon: Icon(Icons.adaptive.more, semanticLabel: 'More options'),
           onSelected: (action) => switch (action) {
             _SelectionAction.archive => onArchive(),
             _SelectionAction.delete => onDelete(),

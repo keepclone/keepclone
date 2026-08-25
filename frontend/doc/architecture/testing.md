@@ -38,6 +38,10 @@ no widget tree at all — which is the point of their having been extracted. Lab
 `label_merge_test.dart`) because its failures are silent — a filter that
 skips resolution returns fewer notes rather than an error — and HKDF is
 checked against RFC 5869's vectors rather than against itself.
+`button_names_test.dart` walks what each screen carrying icon-only
+controls publishes and fails on a button that reaches the semantics tree
+with an empty name — which is what keeps the on-device check below able to
+ask for one by name.
 
 `tool/golden_path_check.py` drives the real app on a connected
 device or emulator via `adb`, walking the golden path in the order a new
@@ -49,15 +53,12 @@ against the on-device SQLite file, which is where the heading node, the
 needs a running backend, because enrolment is against a real server, and it
 is run by hand rather than as part of `fvm flutter test`.
 
-Two things it had to work around are worth knowing before changing it.
-**Icon-only buttons publish no accessible name**: Flutter maps an
-`IconButton`'s tooltip to Android's `setTooltipText`, which
-`uiautomator dump` does not record, so pin, formatting, more and account
-come out of the tree anonymous and are found by their place in a bar
-instead. And **the editor's bottom bar sits behind the soft keyboard rather
-than above it**, while the dump still reports it at its unshifted position —
-so the check puts the keyboard away before reaching for that bar, exactly as
-a user has to.
+Every control it reaches for is found by the name that control publishes.
+One thing it has to work around is worth knowing before changing it: **the
+editor's bottom bar sits behind the soft keyboard rather than above it**,
+while the dump still reports it at its unshifted position — so the check
+puts the keyboard away before reaching for that bar, exactly as a user has
+to.
 
 `test_live/live_backend_sync_test.dart` runs the real sync stack against a
 real backend, driving two simulated devices through push and cross-device

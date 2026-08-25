@@ -52,6 +52,9 @@ class TrashedNoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = item.note.title;
+    // The heading the card draws, so each row's two buttons say which note
+    // they act on rather than repeating a bare verb down the list.
+    final shown = title.isEmpty ? 'Untitled note' : title;
     return Card(
       color: NotePalette.surfaceOf(
         item.note.colour,
@@ -68,7 +71,7 @@ class TrashedNoteCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                title.isEmpty ? 'Untitled note' : title,
+                shown,
                 style: Theme.of(context).textTheme.titleMedium,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -88,12 +91,18 @@ class TrashedNoteCard extends StatelessWidget {
                 children: [
                   IconButton(
                     tooltip: 'Restore',
-                    icon: const Icon(Icons.restore_from_trash_outlined),
+                    icon: Icon(
+                      Icons.restore_from_trash_outlined,
+                      semanticLabel: 'Restore $shown',
+                    ),
                     onPressed: onRestore,
                   ),
                   IconButton(
                     tooltip: 'Delete forever',
-                    icon: const Icon(Icons.delete_forever_outlined),
+                    icon: Icon(
+                      Icons.delete_forever_outlined,
+                      semanticLabel: 'Delete $shown forever',
+                    ),
                     onPressed: onDeleteForever,
                   ),
                 ],

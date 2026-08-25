@@ -100,6 +100,9 @@ class _TrashMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     return PopupMenuButton<void>(
       tooltip: 'More',
+      // The glyph `PopupMenuButton` would have built for itself, stated here
+      // so that it can carry a name.
+      icon: Icon(Icons.adaptive.more, semanticLabel: 'More'),
       // This button's context rather than the item's, deliberately: `onTap`
       // fires as the menu is being dismissed, and the confirmation is put up
       // from a route that outlives it.

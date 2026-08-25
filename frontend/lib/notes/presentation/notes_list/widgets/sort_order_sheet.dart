@@ -92,7 +92,7 @@ class _DirectionButton extends StatelessWidget {
       icon: Icon(switch (direction) {
         NoteSortDirection.ascending => Icons.arrow_upward,
         NoteSortDirection.descending => Icons.arrow_downward,
-      }),
+      }, semanticLabel: 'Sort ${order.directionLabel(other)}'),
       onPressed: () =>
           Navigator.of(context).pop((order: order, direction: other)),
     );

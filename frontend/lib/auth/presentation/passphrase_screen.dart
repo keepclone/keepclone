@@ -388,7 +388,13 @@ class _SecretFieldState extends State<_SecretField> {
         labelText: widget.label,
         helperText: widget.helper,
         suffixIcon: IconButton(
-          icon: Icon(_hidden ? Icons.visibility : Icons.visibility_off),
+          // Three of these fields can be on screen at once, so the label
+          // names the one it belongs to rather than saying "Show" three
+          // times over.
+          icon: Icon(
+            _hidden ? Icons.visibility : Icons.visibility_off,
+            semanticLabel: '${_hidden ? 'Show' : 'Hide'} ${widget.label}',
+          ),
           tooltip: _hidden ? 'Show' : 'Hide',
           onPressed: () => setState(() => _hidden = !_hidden),
         ),

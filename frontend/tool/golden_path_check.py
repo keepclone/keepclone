@@ -16,18 +16,10 @@ and the outbox draining. Neither stands in for the other -- a card can say
 "gplabel" while nothing was ever written, and a row can be right while the
 list never redraws.
 
-**Most controls are found by the name they publish, but icon-only buttons
-have none to publish.** Flutter maps an `IconButton`'s tooltip to Android's
-`setTooltipText`, which `uiautomator dump` does not record at all, so pin,
-formatting, more and close come out of the tree as anonymous buttons. The
-sync icon is the near miss: it publishes a semantics label, but the label is
-whatever sync is saying at that moment, so it cannot be looked up by a fixed
-name either. All of them are located by their place in a row instead -- and
-the row is anchored on a button that *is* named (the app bar's back or
-drawer button) or on the lowest button on screen, so none of this is a pixel
-coordinate and none of it breaks when the keyboard moves a bar. What it does
-depend on is the order of the actions in the bar, which is why each index
-below names the bar it counts along.
+**Every control is found by the name it publishes.** Nothing here counts
+along a bar: an icon-only button carries a `semanticLabel` beside its
+tooltip, which is what reaches Android as a content description, and
+`button_names_test.dart` fails when one ships without.
 
 **It needs a running backend**, because enrolment is against a real server:
 there is no mock transport in the app. Start it first, or this fails before
@@ -89,7 +81,9 @@ TEST_CONNECTION = "Test connection"
 CREATE_ACCOUNT = "Create a new account instead"
 KIT_SAVED = "I have saved this"
 KIT_BANNER_POSTPONE = "Not now"
-HEADING_1 = "H1"
+# What the markup strip's paragraph controls say to a screen reader: "H1"
+# is what is drawn, "Heading 1" is what is announced.
+HEADING_1 = "Heading 1"
 CREATE_LABEL = f'Create "{LABEL_TEXT}"'
 DELETE = "Delete"
 # The dialog that stands between the sheet's Delete and the trash. Its own
@@ -100,26 +94,17 @@ TRASH = "Trash"
 SYNC_NOW = "Sync now"
 BACK = "Back"
 OPEN_DRAWER = "Open navigation menu"
-
-# Controls that publish nothing, by their place in a row (see the module
-# docstring). Each index counts along the bar its comment names.
-#
-# App bar of the editor, after the back button: pin, archive
-# (`note_editor_screen.dart`).
-PIN_ACTION = 0
-# App bar of the notes list, after the drawer button: columns, sort order,
-# sync status, account (`notes_list_screen.dart`). The sync icon is the only
-# way in to what sync is doing -- the account screen says nothing about it
+NEW_NOTE = "New note"
+PIN = "Pin"
+FORMATTING = "Formatting"
+CLOSE_FORMATTING = "Close formatting"
+MORE = "More"
+# The sync icon is named "Sync status" and *valued* with whatever sync is
+# saying at that moment, so the two arrive merged into one description and
+# only the stable half can be asked for. It is the only way in to what sync
+# is doing -- the account screen says nothing about it
 # (`doc/adr/0032-what-the-app-says-about-sync.md` §6).
-SYNC_ACTION = -2
-# Bottom bar of the editor: add, colour, markup, [undo, redo], more
-# (`editor_bottom_bar.dart`). Undo and redo come and go with the history,
-# which is why markup is counted from the left and more from the right.
-MARKUP_BUTTON = 2
-MORE_BUTTON = -1
-# Markup strip: H1, H2, Aa, bold, italic, underline, clear, then the close
-# button pinned outside the scrolling row (`markup_toolbar.dart`).
-CLOSE_FORMATTING_BUTTON = -1
+SYNC_STATUS = "Sync status"
 
 # Sentences the app itself writes, asserted rather than tapped.
 EVERYTHING_SYNCED = "Everything is synced"
@@ -378,76 +363,6 @@ def find_exact_text(tree: ET.ElementTree, text: str):
     return None
 
 
-def all_buttons(tree: ET.ElementTree) -> list:
-    return [
-        node
-        for node in all_nodes(tree)
-        if node.get("class") == "android.widget.Button"
-    ]
-
-
-def _centre_y(node) -> int:
-    _, top, _, bottom = parse_bounds(node.get("bounds"))
-    return (top + bottom) // 2
-
-
-def buttons_beside(tree: ET.ElementTree, anchor) -> list:
-    """Every button on [anchor]'s row, left to right."""
-    _, top, _, bottom = parse_bounds(anchor.get("bounds"))
-    middle = (top + bottom) // 2
-    tolerance = max(1, (bottom - top) // 2)
-    row = [
-        button
-        for button in all_buttons(tree)
-        if abs(_centre_y(button) - middle) <= tolerance
-    ]
-    row.sort(key=lambda node: parse_bounds(node.get("bounds"))[0])
-    return row
-
-
-def app_bar_actions(tree: ET.ElementTree) -> list:
-    """The app bar's action buttons, left to right.
-
-    Anchored on the leading button -- back on a pushed route, the drawer on
-    the list -- because that is the one button up there Flutter names, and
-    the actions are simply the rest of its row.
-    """
-    # Tested against None rather than for truth: an ElementTree element with
-    # no children is falsy, so `a or b` here would throw away every node it
-    # was meant to find.
-    leading = find_labelled(tree, BACK)
-    if leading is None:
-        leading = find_labelled(tree, OPEN_DRAWER)
-    if leading is None:
-        return []
-    return buttons_beside(tree, leading)[1:]
-
-
-def bottom_bar_buttons(tree: ET.ElementTree) -> list:
-    """The bottom bar's buttons, left to right.
-
-    Anchored on the lowest button on screen so it follows the bar when the
-    keyboard pushes it up. Only meaningful on a screen whose bottom bar is
-    the lowest thing on it, which the editor's is and the notes list's --
-    with its floating action button -- is not.
-    """
-    buttons = all_buttons(tree)
-    if not buttons:
-        return []
-    return buttons_beside(tree, max(buttons, key=_centre_y))
-
-
-def find_fab(tree: ET.ElementTree):
-    buttons = [
-        button for button in all_buttons(tree) if button.get("clickable") == "true"
-    ]
-    if not buttons:
-        return None
-    # The FAB publishes no name either, so it is found by shape: it is the
-    # bottom-most button on the list screen.
-    return max(buttons, key=lambda node: parse_bounds(node.get("bounds"))[1])
-
-
 def find_text_fields(tree: ET.ElementTree) -> list:
     """Every editable field on screen, top to bottom.
 
@@ -589,40 +504,23 @@ def tap_if_present(device: Device, label: str, timeout: float = 5.0) -> bool:
     return True
 
 
-def tap_in_bar(device: Device, bar: list, index: int, what: str) -> None:
-    """Taps the button at [index] of [bar], an icon-only control."""
-    require(
-        -len(bar) <= index < len(bar),
-        f"no {what}: wanted button {index} of a bar holding {len(bar)}",
-        device,
-        f"no_{_slug(what)}",
-    )
-    device.tap(*center(bar[index].get("bounds")))
-
-
-def button_at(bar: list, index: int):
-    return bar[index] if -len(bar) <= index < len(bar) else None
-
-
-def tap_bar_until(
+def tap_control_until(
     device: Device,
-    bar_of,
-    index: int,
+    locate,
     predicate,
     what: str,
 ) -> ET.ElementTree:
-    """Taps the button at [index] of a bar until [predicate] holds.
+    """Taps whatever [locate] finds until [predicate] holds.
 
-    Icon-only buttons are located by geometry, and geometry moves: a bar
-    slides while the keyboard opens or closes, so a tap aimed from a dump
-    taken a moment earlier can land on the screen behind it. Re-locating the
-    bar in a fresh tree and pressing again is what makes that self-correct,
-    and every one of these presses is idempotent -- the button is the same
-    button until the screen it is on changes.
+    A bar slides while the keyboard opens or closes, so a tap aimed from a
+    dump taken a moment earlier can land on the screen behind it. Locating
+    the control again in a fresh tree and pressing again is what makes that
+    self-correct, and every one of these presses is idempotent -- the button
+    is the same button until the screen it is on changes.
     """
     tree = tap_until(
         device,
-        locate=lambda t: button_at(bar_of(t), index),
+        locate=locate,
         predicate=predicate,
         attempts=6,
         interval=2.0,
@@ -841,7 +739,11 @@ def _set_server_url(device: Device, tree: ET.ElementTree, server_url: str) -> No
 
 def step_create(device: Device) -> None:
     step("Tapping the FAB to create a note")
-    tree = tap_until(device, locate=find_fab, predicate=editor_is_open)
+    tree = tap_until(
+        device,
+        locate=lambda t: find_labelled(t, NEW_NOTE),
+        predicate=editor_is_open,
+    )
     require(
         editor_is_open(tree),
         "the note editor never opened after repeatedly tapping the FAB",
@@ -880,8 +782,7 @@ def step_edit(device: Device) -> tuple[int, int]:
     ok("title and body typed")
 
     step("Pinning the note")
-    tree = device.dump_ui()
-    tap_in_bar(device, app_bar_actions(tree), PIN_ACTION, "pin button")
+    tap_labelled(device, PIN)
     time.sleep(1)
     ok("pinned")
     return body_point
@@ -925,10 +826,9 @@ def step_format(device: Device) -> None:
     device.hide_keyboard()
 
     step("Opening the markup strip")
-    tap_bar_until(
+    tap_control_until(
         device,
-        bottom_bar_buttons,
-        MARKUP_BUTTON,
+        lambda t: find_labelled(t, FORMATTING),
         lambda t: find_labelled(t, HEADING_1) is not None,
         "markup button",
     )
@@ -956,10 +856,9 @@ def step_format(device: Device) -> None:
     )
 
     step("Closing the markup strip")
-    tap_bar_until(
+    tap_control_until(
         device,
-        bottom_bar_buttons,
-        CLOSE_FORMATTING_BUTTON,
+        lambda t: find_labelled(t, CLOSE_FORMATTING),
         lambda t: find_labelled(t, HEADING_1) is None,
         "close-formatting button",
     )
@@ -1051,10 +950,9 @@ def step_sync(device: Device) -> None:
     press can honestly have nothing to send yet.
     """
     step("Syncing from the sync screen")
-    tap_bar_until(
+    tap_control_until(
         device,
-        app_bar_actions,
-        SYNC_ACTION,
+        lambda t: find_containing(t, SYNC_STATUS),
         lambda t: find_labelled(t, SYNC_NOW) is not None,
         "sync icon",
     )
@@ -1107,10 +1005,9 @@ def step_delete(device: Device) -> None:
 
     step("Deleting it to the trash")
     device.hide_keyboard()
-    tap_bar_until(
+    tap_control_until(
         device,
-        bottom_bar_buttons,
-        MORE_BUTTON,
+        lambda t: find_labelled(t, MORE),
         lambda t: find_labelled(t, DELETE) is not None,
         "more button",
     )

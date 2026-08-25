@@ -394,7 +394,10 @@ class _LabelsScreenState extends State<LabelsScreen> {
                     title: Text(label.name),
                     trailing: IconButton(
                       tooltip: 'Rename',
-                      icon: const Icon(Icons.edit_outlined),
+                      icon: Icon(
+                        Icons.edit_outlined,
+                        semanticLabel: 'Rename ${label.name}',
+                      ),
                       onPressed: () => setState(() => _editingId = label.id),
                     ),
                     onTap: () => setState(() => _editingId = label.id),
@@ -477,7 +480,7 @@ class _CreateLabelRow extends StatelessWidget {
           leading: creating
               ? IconButton(
                   tooltip: 'Cancel',
-                  icon: const Icon(Icons.close),
+                  icon: const Icon(Icons.close, semanticLabel: 'Cancel'),
                   style: _flushIconButton,
                   onPressed: onCancel,
                 )
@@ -495,7 +498,7 @@ class _CreateLabelRow extends StatelessWidget {
           trailing: creating
               ? IconButton(
                   tooltip: 'Create',
-                  icon: const Icon(Icons.check),
+                  icon: const Icon(Icons.check, semanticLabel: 'Create'),
                   style: _flushIconButton,
                   onPressed: onSubmit,
                 )
@@ -599,7 +602,7 @@ class _EditLabelRowState extends State<_EditLabelRow> {
     return ListTile(
       leading: IconButton(
         tooltip: 'Delete',
-        icon: const Icon(Icons.delete_outline),
+        icon: const Icon(Icons.delete_outline, semanticLabel: 'Delete'),
         onPressed: widget.onDelete,
       ),
       title: TextField(
@@ -610,7 +613,7 @@ class _EditLabelRowState extends State<_EditLabelRow> {
       ),
       trailing: IconButton(
         tooltip: 'Done',
-        icon: const Icon(Icons.check),
+        icon: const Icon(Icons.check, semanticLabel: 'Done'),
         onPressed: () => widget.onDone(_controller.text),
       ),
     );
@@ -657,12 +660,18 @@ class _DeletedLabels extends StatelessWidget {
               children: [
                 IconButton(
                   tooltip: 'Restore',
-                  icon: const Icon(Icons.restore_from_trash_outlined),
+                  icon: Icon(
+                    Icons.restore_from_trash_outlined,
+                    semanticLabel: 'Restore ${label.name}',
+                  ),
                   onPressed: () => onRestore(label),
                 ),
                 IconButton(
                   tooltip: 'Delete forever',
-                  icon: const Icon(Icons.delete_forever_outlined),
+                  icon: Icon(
+                    Icons.delete_forever_outlined,
+                    semanticLabel: 'Delete ${label.name} forever',
+                  ),
                   onPressed: () => onDeleteForever(label),
                 ),
               ],

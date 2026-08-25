@@ -336,6 +336,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
             floatingActionButton: state.selecting
                 ? null
                 : FloatingActionButton(
+                    tooltip: 'New note',
                     onPressed: () async {
                       final note = await cubit.createNote();
                       if (!context.mounted) return;
@@ -352,7 +353,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
                       );
                       await cubit.refreshStatus();
                     },
-                    child: const Icon(Icons.add),
+                    child: const Icon(Icons.add, semanticLabel: 'New note'),
                   ),
           ),
         );
@@ -409,7 +410,10 @@ class _ListAppBar extends StatelessWidget implements PreferredSizeWidget {
         const SyncStatusIcon(),
         IconButton(
           tooltip: 'Account',
-          icon: const Icon(Icons.account_circle_outlined),
+          icon: const Icon(
+            Icons.account_circle_outlined,
+            semanticLabel: 'Account',
+          ),
           onPressed: onOpenAccount,
         ),
         const SizedBox(width: 4),

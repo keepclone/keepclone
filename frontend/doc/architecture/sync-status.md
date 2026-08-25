@@ -225,8 +225,11 @@ could say what it was, so it cannot be ruled out as the account's own state.
 `colorScheme.tertiary` and its neighbours are all in that family and a
 warning drawn from one would read as decoration; the warning is an explicit
 token per brightness, in the `StatusColors` theme extension. The same
-sentence the colour stands for is on the tooltip and on the icon's semantics
-label.
+sentence the colour stands for is on the tooltip and on the button's
+semantics **value** — beside the label `Sync status`, which is the half that
+does not move and so the half a lookup by name can ask for. Both are
+annotated inside the button's `icon` slot: a `Semantics` wrapped *around* an
+`IconButton` becomes a node of its own and leaves the button nameless.
 
 **Every broken state names exactly one remedy** — sync now, update the app,
 or report — derived from the typed hold and quarantine reasons, worst first.

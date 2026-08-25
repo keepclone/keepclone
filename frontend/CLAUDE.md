@@ -206,5 +206,9 @@ place they are.
   brightnesses.
 * The UI has to stay usable when the system font scale is raised; test it
   rather than assuming.
-* Where an icon alone carries the meaning of a control, give it a `Semantics`
-  label.
+* **A control whose meaning is its icon needs a name, not just a tooltip.**
+  `semanticLabel:` on the `Icon`, beside the tooltip and never instead of
+  it. A tooltip does not reach the accessibility tree, and the annotation
+  that looks right puts the name on the wrong node — `cairn context` on any
+  `presentation/` file has both, and
+  `test/notes/button_names_test.dart` is what fails.

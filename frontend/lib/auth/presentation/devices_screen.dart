@@ -276,9 +276,13 @@ class _DeviceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The name the tile draws, so the button says which device it acts on in
+    // the same words the row does.
+    final shown = name ?? (device.current ? 'This device' : 'Unnamed device');
+    final action = device.current ? 'Sign out' : 'Remove';
     return ListTile(
       leading: const Icon(Icons.devices_outlined),
-      title: Text(name ?? (device.current ? 'This device' : 'Unnamed device')),
+      title: Text(shown),
       subtitle: Text(
         device.current
             ? 'This device · last synced ${_relative(device.lastSeenAt)}'
@@ -286,8 +290,8 @@ class _DeviceTile extends StatelessWidget {
       ),
       onTap: onRename,
       trailing: IconButton(
-        icon: const Icon(Icons.link_off),
-        tooltip: device.current ? 'Sign out' : 'Remove',
+        icon: Icon(Icons.link_off, semanticLabel: '$action $shown'),
+        tooltip: action,
         onPressed: onRevoke,
       ),
     );
@@ -303,14 +307,18 @@ class _ApiKeyTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lastUsed = apiKey.lastUsedAt;
+    final created = _relative(apiKey.createdAt);
     return ListTile(
       leading: const Icon(Icons.key_outlined),
-      title: Text('Created ${_relative(apiKey.createdAt)}'),
+      title: Text('Created $created'),
       subtitle: Text(
         lastUsed == null ? 'Not used yet' : 'Last used ${_relative(lastUsed)}',
       ),
       trailing: IconButton(
-        icon: const Icon(Icons.delete_outline),
+        icon: Icon(
+          Icons.delete_outline,
+          semanticLabel: 'Revoke API key created $created',
+        ),
         tooltip: 'Revoke',
         onPressed: onRevoke,
       ),

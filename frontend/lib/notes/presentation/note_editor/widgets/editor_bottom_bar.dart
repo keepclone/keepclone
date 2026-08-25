@@ -239,7 +239,7 @@ class _AddToNoteButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: 'Add',
-      icon: const Icon(Icons.add_box_outlined),
+      icon: const Icon(Icons.add_box_outlined, semanticLabel: 'Add'),
       onPressed: enabled ? () => _open(context) : null,
     );
   }
@@ -265,7 +265,7 @@ class _ColourButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: 'Colour',
-      icon: const Icon(Icons.palette_outlined),
+      icon: const Icon(Icons.palette_outlined, semanticLabel: 'Colour'),
       onPressed: enabled
           ? () => showNoteColourSheet(
               context,
@@ -292,7 +292,7 @@ class _MarkupButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: 'Formatting',
-      icon: const Icon(Icons.text_format),
+      icon: const Icon(Icons.text_format, semanticLabel: 'Formatting'),
       onPressed: onMarkup,
     );
   }
@@ -308,7 +308,7 @@ class _UndoButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: 'Undo',
-      icon: const Icon(Icons.undo),
+      icon: const Icon(Icons.undo, semanticLabel: 'Undo'),
       onPressed: enabled ? onUndo : null,
     );
   }
@@ -324,7 +324,7 @@ class _RedoButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: 'Redo',
-      icon: const Icon(Icons.redo),
+      icon: const Icon(Icons.redo, semanticLabel: 'Redo'),
       onPressed: enabled ? onRedo : null,
     );
   }
@@ -397,7 +397,7 @@ class _MoreButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: 'More',
-      icon: const Icon(Icons.more_vert),
+      icon: const Icon(Icons.more_vert, semanticLabel: 'More'),
       onPressed: () => _open(context),
     );
   }

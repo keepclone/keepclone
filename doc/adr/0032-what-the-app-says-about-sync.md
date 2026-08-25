@@ -254,8 +254,9 @@ make every surface rebuild on somebody else's timer.
 | broken | any | sync-problem | update the app, report it, or try again |
 
 Colour is never the only carrier: every cell's sentence is on the tooltip
-and on the icon's semantics label, as `F001` established, and the loudness
-ladder above decides only the colour.
+and on the button's semantics value, beside the stable name `Sync status`
+that a lookup can ask for, as `F001` established and `B012` refined, and the
+loudness ladder above decides only the colour.
 
 ## Cost accepted
 

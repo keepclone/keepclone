@@ -23,8 +23,12 @@ import 'sync_status_text.dart';
 /// derived in the domain so the glyph, the tooltip and the sync screen
 /// cannot disagree. Amber is this app's seed colour, so the warning token is
 /// explicit ([StatusColors]) — and the same sentence the colour stands for
-/// is on the tooltip and on the icon's semantics label, because a state only
-/// a sighted user can read is not a state the app has reported.
+/// is on the tooltip and on the button's semantics *value*, because a state
+/// only a sighted user can read is not a state the app has reported.
+///
+/// **The name is stable and the sentence is not.** The button is named
+/// `Sync status`, which is what a lookup by name can ask for; what sync is
+/// saying at that moment rides beside it as the value, and changes under it.
 ///
 /// It pushes [SyncScreen] itself rather than taking an injected callback:
 /// that screen lives in this layer, so there is no boundary to keep. The
@@ -43,17 +47,25 @@ class SyncStatusIcon extends StatelessWidget {
           onPressed: () => Navigator.of(
             context,
           ).push(MaterialPageRoute<void>(builder: (_) => const SyncScreen())),
-          icon: Badge(
-            isLabelVisible: status.pendingChanges > 0,
-            label: Text('${status.pendingChanges}'),
-            child: _WhileWorking(
-              working:
-                  status.health == SyncHealth.healthy &&
-                  status.activity != SyncActivity.idle,
-              child: Icon(
-                _glyphFor(status),
-                color: _colourFor(context, status),
-                semanticLabel: sentence,
+          // Inside the `icon` slot, not around the button: an annotation
+          // wrapped around an `IconButton` becomes a node of its own and
+          // leaves the button itself nameless. A name and a value in one
+          // configuration here reach the button's own node, beside the
+          // count the badge contributes.
+          icon: Semantics(
+            label: 'Sync status',
+            value: sentence,
+            child: Badge(
+              isLabelVisible: status.pendingChanges > 0,
+              label: Text('${status.pendingChanges}'),
+              child: _WhileWorking(
+                working:
+                    status.health == SyncHealth.healthy &&
+                    status.activity != SyncActivity.idle,
+                child: Icon(
+                  _glyphFor(status),
+                  color: _colourFor(context, status),
+                ),
               ),
             ),
           ),

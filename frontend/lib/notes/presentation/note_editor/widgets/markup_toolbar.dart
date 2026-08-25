@@ -129,7 +129,10 @@ class _MarkupToolbarState extends State<MarkupToolbar> {
               // read as a style stuck on.
               _FlashOnPress(
                 tooltip: 'Close formatting',
-                icon: const Icon(Icons.close),
+                icon: const Icon(
+                  Icons.close,
+                  semanticLabel: 'Close formatting',
+                ),
                 onPressed: widget.onClose,
               ),
             ],
@@ -173,7 +176,10 @@ class _MarkupButtons extends StatelessWidget {
               _CharacterStyleButton(style: style, markup: markup),
             _FlashOnPress(
               tooltip: 'Clear formatting',
-              icon: const Icon(Icons.format_clear),
+              icon: const Icon(
+                Icons.format_clear,
+                semanticLabel: 'Clear formatting',
+              ),
               onPressed: markup.clearFormatting,
             ),
           ],
@@ -258,6 +264,9 @@ class _BlockStyleButton extends StatelessWidget {
       // another.
       icon: Text(
         style.label,
+        // "H1" is what the row says and what a sighted user reads; a screen
+        // reader gets the words behind it.
+        semanticsLabel: style.tooltip,
         style: TextStyle(
           color: active ? colours.onSecondaryContainer : colours.onSurface,
           fontWeight: FontWeight.w600,
@@ -278,7 +287,7 @@ class _CharacterStyleButton extends StatelessWidget {
     return IconButton(
       tooltip: style.tooltip,
       isSelected: markup.isCharacterStyleActive(style),
-      icon: Icon(style.icon),
+      icon: Icon(style.icon, semanticLabel: style.tooltip),
       onPressed: () => markup.toggleCharacterStyle(style),
     );
   }

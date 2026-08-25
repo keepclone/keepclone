@@ -66,7 +66,10 @@ class ChecklistMenu extends StatelessWidget {
               // wears: two identical glyphs at opposite ends of one screen
               // read as one control that moved. This one says what its menu
               // is about, which is the only reason it is on screen at all.
-              icon: const Icon(Icons.checklist),
+              icon: const Icon(
+                Icons.checklist,
+                semanticLabel: 'Checkbox options',
+              ),
               itemBuilder: _entries,
               onSelected: (command) => unawaited(_run(context, command)),
             ),
