@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/notes/domain/checklist_order.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
 
 /// The rules behind the checkbox mode, over an [EditorState] and nothing
@@ -32,6 +33,27 @@ void main() {
   Future<void> tick(EditorState editorState, int index) => ChecklistView(
     editorState,
   ).setChecked(lineAt(editorState, index), checked: true);
+
+  /// The line whose words are [text], wherever ticking has moved it to.
+  ///
+  /// A tick moves the line it ticked, so a note is read by what is on its
+  /// lines rather than by the index they were typed at.
+  Node lineSaying(EditorState editorState, String text) => editorState
+      .document
+      .root
+      .children
+      .firstWhere((line) => line.delta?.toPlainText() == text);
+
+  Future<void> tickTheOneSaying(EditorState editorState, String text) =>
+      ChecklistView(
+        editorState,
+      ).setChecked(lineSaying(editorState, text), checked: true);
+
+  /// The note as it reads, top to bottom.
+  List<String> orderOf(EditorState editorState) => [
+    for (final line in editorState.document.root.children)
+      line.delta?.toPlainText() ?? '',
+  ];
 
   /// Every transaction a command applies, in order.
   ///
@@ -198,8 +220,8 @@ void main() {
         paragraphNode(text: 'jam'),
       ]);
       await ChecklistView(editorState).show();
-      await tick(editorState, 0);
-      await tick(editorState, 2);
+      await tickTheOneSaying(editorState, 'milk');
+      await tickTheOneSaying(editorState, 'jam');
 
       await ChecklistView(editorState).hide(deleteCheckedItems: true);
 
@@ -216,8 +238,8 @@ void main() {
         paragraphNode(text: 'bread'),
       ]);
       await ChecklistView(editorState).show();
-      await tick(editorState, 0);
-      await tick(editorState, 1);
+      await tickTheOneSaying(editorState, 'milk');
+      await tickTheOneSaying(editorState, 'bread');
 
       await ChecklistView(editorState).hide(deleteCheckedItems: true);
 
@@ -497,6 +519,430 @@ void main() {
       check(
         editorState.selection,
       ).equals(Selection.collapsed(Position(path: [0], offset: 3)));
+    });
+  });
+
+  group('what ticking does to the note\'s order', () {
+    test('a ticked line sinks below every unticked one', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+        paragraphNode(text: 'jam'),
+      ]);
+      await ChecklistView(editorState).show();
+
+      await tickTheOneSaying(editorState, 'bread');
+
+      check(orderOf(editorState)).deepEquals(['milk', 'jam', 'bread']);
+    });
+
+    test(
+      'the ticked lines keep the note\'s own order among themselves',
+      () async {
+        final editorState = editorSaying([
+          paragraphNode(text: 'milk'),
+          paragraphNode(text: 'bread'),
+          paragraphNode(text: 'jam'),
+          paragraphNode(text: 'eggs'),
+        ]);
+        await ChecklistView(editorState).show();
+
+        await tickTheOneSaying(editorState, 'jam');
+        await tickTheOneSaying(editorState, 'milk');
+
+        // Ticked second and read first: the note's order, not the ticking's.
+        check(orderOf(editorState)) //
+            .deepEquals(['bread', 'eggs', 'milk', 'jam']);
+      },
+    );
+
+    test('un-ticking puts a line back exactly where it was', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+        paragraphNode(text: 'jam'),
+      ]);
+      await ChecklistView(editorState).show();
+      await tickTheOneSaying(editorState, 'bread');
+
+      await ChecklistView(
+        editorState,
+      ).setChecked(lineSaying(editorState, 'bread'), checked: false);
+
+      check(orderOf(editorState)).deepEquals(['milk', 'bread', 'jam']);
+    });
+
+    test('a line typed after a tick reads where it was typed', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      await ChecklistView(editorState).show();
+      await tickTheOneSaying(editorState, 'milk');
+      // Typed at the end of the unticked run, which in the document is
+      // above a ticked line whose rank is lower than its neighbour's.
+      final transaction = editorState.transaction
+        ..insertNode([1], paragraphNode(text: 'jam'));
+      await editorState.apply(transaction);
+
+      await tickTheOneSaying(editorState, 'jam');
+
+      check(orderOf(editorState)).deepEquals(['bread', 'milk', 'jam']);
+    });
+
+    test('the tick and the move it causes are one undo', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+        paragraphNode(text: 'jam'),
+      ]);
+      await ChecklistView(editorState).show();
+      endTheSetup(editorState);
+      final transactions = transactionsOf(editorState);
+
+      await tickTheOneSaying(editorState, 'milk');
+      await Future<void>.delayed(Duration.zero);
+      final applied = transactions.length;
+      editorState.undoManager.undo();
+
+      check(applied).equals(1);
+      check(orderOf(editorState)).deepEquals(['milk', 'bread', 'jam']);
+      check(ChecklistView(editorState).hasCheckedItems).isFalse();
+    });
+
+    test(
+      'showing a note nobody has ticked a line in writes no ranks',
+      () async {
+        final editorState = editorSaying([
+          paragraphNode(text: 'milk'),
+          paragraphNode(text: 'bread'),
+        ]);
+
+        await ChecklistView(editorState).show();
+
+        for (final line in editorState.document.root.children) {
+          check(
+            line.attributes,
+          ).not((it) => it.containsKey(ChecklistView.orderKey));
+        }
+      },
+    );
+
+    test('the caret keeps its line across a tick that moved it', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      await ChecklistView(editorState).show();
+      editorState.selection = Selection.collapsed(
+        Position(path: [1], offset: 3),
+      );
+
+      await tickTheOneSaying(editorState, 'milk');
+
+      // `bread` reads first now, and the caret is still in it.
+      check(
+        editorState.selection,
+      ).equals(Selection.collapsed(Position(path: [0], offset: 3)));
+    });
+
+    test('the order survives a round trip through the document', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'fruit'),
+        paragraphNode(text: 'apples'),
+        paragraphNode(text: 'bread'),
+      ]);
+      final view = ChecklistView(editorState);
+      await view.show();
+      await view.setIndent(lineSaying(editorState, 'apples'), indent: 1);
+      await tickTheOneSaying(editorState, 'bread');
+
+      final restored = Document.fromJson(storedShapeOf(editorState));
+
+      check([
+        for (final line in restored.root.children) line.delta!.toPlainText(),
+      ]).deepEquals(['fruit', 'apples', 'bread']);
+      check(ChecklistOrder.isIndented(restored.root.children[1])).isTrue();
+      check(ChecklistOrder(restored.root.children).ranksOwed).isEmpty();
+    });
+  });
+
+  group('what a tick carries with it', () {
+    /// A note whose second and third lines are nested under its first.
+    EditorState theFruitNote() => editorSaying([
+      paragraphNode(text: 'fruit'),
+      paragraphNode(text: 'apples', attributes: {ChecklistView.indentKey: 1}),
+      paragraphNode(text: 'pears', attributes: {ChecklistView.indentKey: 1}),
+      paragraphNode(text: 'bread'),
+    ]);
+
+    test('ticking a parent ticks every line nested under it', () async {
+      final editorState = theFruitNote();
+      await ChecklistView(editorState).show();
+
+      await tickTheOneSaying(editorState, 'fruit');
+
+      check(orderOf(editorState)) //
+          .deepEquals(['bread', 'fruit', 'apples', 'pears']);
+      for (final text in ['fruit', 'apples', 'pears']) {
+        check(ChecklistView.isChecked(lineSaying(editorState, text))).isTrue();
+      }
+    });
+
+    test('unticking one unticks them wherever they had got to', () async {
+      final editorState = theFruitNote();
+      final view = ChecklistView(editorState);
+      await view.show();
+      await tickTheOneSaying(editorState, 'fruit');
+      // One child comes back on its own, so the parent's group is split
+      // across the note when the parent is unticked.
+      await view.setChecked(lineSaying(editorState, 'pears'), checked: false);
+
+      await view.setChecked(lineSaying(editorState, 'fruit'), checked: false);
+
+      check(ChecklistView(editorState).hasCheckedItems).isFalse();
+      check(orderOf(editorState)) //
+          .deepEquals(['fruit', 'apples', 'pears', 'bread']);
+    });
+
+    test('ticking a child sinks it and leaves the parent standing', () async {
+      final editorState = theFruitNote();
+
+      await ChecklistView(editorState).show();
+      await tickTheOneSaying(editorState, 'apples');
+
+      check(orderOf(editorState)) //
+          .deepEquals(['fruit', 'pears', 'bread', 'apples']);
+      check(
+        ChecklistView.isChecked(lineSaying(editorState, 'fruit')),
+      ).isFalse();
+    });
+  });
+
+  group('nesting a line', () {
+    test('it writes one level, and one undo takes it back', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'fruit'),
+        paragraphNode(text: 'apples'),
+      ]);
+      await ChecklistView(editorState).show();
+      endTheSetup(editorState);
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(
+        editorState,
+      ).setIndent(lineAt(editorState, 1), indent: 1);
+      await Future<void>.delayed(Duration.zero);
+      final applied = transactions.length;
+      editorState.undoManager.undo();
+
+      check(applied).equals(1);
+      check(ChecklistOrder.isIndented(lineAt(editorState, 1))).isFalse();
+    });
+
+    test('a line with nothing above it writes nothing', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'fruit'),
+        paragraphNode(text: 'apples'),
+      ]);
+      await ChecklistView(editorState).show();
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(
+        editorState,
+      ).setIndent(lineAt(editorState, 0), indent: 1);
+      await Future<void>.delayed(Duration.zero);
+
+      check(transactions).isEmpty();
+    });
+
+    test('and neither does taking a level a line has not got', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'fruit'),
+        paragraphNode(text: 'apples'),
+      ]);
+      await ChecklistView(editorState).show();
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(
+        editorState,
+      ).setIndent(lineAt(editorState, 1), indent: 0);
+      await Future<void>.delayed(Duration.zero);
+
+      check(transactions).isEmpty();
+    });
+
+    test(
+      'deleting the ticked lines outdents what is left at the top',
+      () async {
+        final editorState = editorSaying([
+          paragraphNode(text: 'fruit'),
+          paragraphNode(
+            text: 'apples',
+            attributes: {ChecklistView.indentKey: 1},
+          ),
+        ]);
+        final view = ChecklistView(editorState);
+        await view.show();
+        await tickTheOneSaying(editorState, 'fruit');
+        // The parent is the only ticked line, so deleting it would leave its
+        // child at the top of the note with nothing to belong to.
+        await view.setChecked(
+          lineSaying(editorState, 'apples'),
+          checked: false,
+        );
+
+        await view.deleteCheckedItems();
+
+        check(orderOf(editorState)).deepEquals(['apples']);
+        check(ChecklistOrder.isIndented(lineAt(editorState, 0))).isFalse();
+      },
+    );
+  });
+
+  group('what moving a group does', () {
+    test('a parent carries its children to the new place', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'fruit'),
+        paragraphNode(text: 'apples', attributes: {ChecklistView.indentKey: 1}),
+        paragraphNode(text: 'bread'),
+      ]);
+      await ChecklistView(editorState).show();
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 0), 1);
+
+      check(orderOf(editorState)) //
+          .deepEquals(['bread', 'fruit', 'apples']);
+    });
+
+    test('a nested line moves between two under the same parent', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'fruit'),
+        paragraphNode(text: 'apples', attributes: {ChecklistView.indentKey: 1}),
+        paragraphNode(text: 'pears', attributes: {ChecklistView.indentKey: 1}),
+      ]);
+      await ChecklistView(editorState).show();
+
+      // The units are `fruit`, `apples` and `pears`, so the last slot is
+      // below both of the others.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 1), 2);
+
+      check(orderOf(editorState)) //
+          .deepEquals(['fruit', 'pears', 'apples']);
+      check(ChecklistOrder.isIndented(lineAt(editorState, 2))).isTrue();
+    });
+
+    test('a nested line dropped at the top is outdented', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'fruit'),
+        paragraphNode(text: 'apples', attributes: {ChecklistView.indentKey: 1}),
+      ]);
+      await ChecklistView(editorState).show();
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 1), 0);
+
+      check(orderOf(editorState)).deepEquals(['apples', 'fruit']);
+      check(ChecklistOrder.isIndented(lineAt(editorState, 0))).isFalse();
+    });
+
+    test('a drop cannot cross into the ticked lines', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+      ]);
+      await ChecklistView(editorState).show();
+      await tickTheOneSaying(editorState, 'bread');
+      final transactions = transactionsOf(editorState);
+
+      // One unticked line is one unit, and the ticked one is none: there is
+      // nowhere below it for a drop to resolve to.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 0), 1);
+      await Future<void>.delayed(Duration.zero);
+
+      check(transactions).isEmpty();
+      check(orderOf(editorState)).deepEquals(['milk', 'bread']);
+    });
+
+    test(
+      'a moved line keeps its place after it is ticked and untied',
+      () async {
+        final editorState = editorSaying([
+          paragraphNode(text: 'milk'),
+          paragraphNode(text: 'bread'),
+          paragraphNode(text: 'jam'),
+        ]);
+        final view = ChecklistView(editorState);
+        await view.show();
+        await view.moveLine(lineAt(editorState, 0), 2);
+
+        await tickTheOneSaying(editorState, 'milk');
+        await view.setChecked(lineSaying(editorState, 'milk'), checked: false);
+
+        check(orderOf(editorState)).deepEquals(['bread', 'jam', 'milk']);
+      },
+    );
+  });
+
+  group('what unchecking everything does', () {
+    test('every line goes back to the place the note gives it', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'milk'),
+        paragraphNode(text: 'bread'),
+        paragraphNode(text: 'jam'),
+        paragraphNode(text: 'eggs'),
+      ]);
+      await ChecklistView(editorState).show();
+      await tickTheOneSaying(editorState, 'milk');
+      await tickTheOneSaying(editorState, 'jam');
+
+      await ChecklistView(editorState).uncheckAll();
+
+      check(orderOf(editorState)) //
+          .deepEquals(['milk', 'bread', 'jam', 'eggs']);
+    });
+  });
+
+  group('what hiding does to the order and the nesting', () {
+    test('it drops both and moves no line', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'fruit'),
+        paragraphNode(text: 'apples'),
+        paragraphNode(text: 'bread'),
+      ]);
+      final view = ChecklistView(editorState);
+      await view.show();
+      await view.setIndent(lineSaying(editorState, 'apples'), indent: 1);
+      await tickTheOneSaying(editorState, 'fruit');
+
+      await view.hide();
+
+      // The sinking stands: the order the reader last saw is the one they
+      // keep.
+      check(orderOf(editorState)) //
+          .deepEquals(['bread', 'fruit', 'apples']);
+      for (final line in editorState.document.root.children) {
+        check(
+          line.attributes,
+        ).not((it) => it.containsKey(ChecklistView.orderKey));
+        check(
+          line.attributes,
+        ).not((it) => it.containsKey(ChecklistView.indentKey));
+      }
+    });
+
+    test('and showing again does not bring the nesting back', () async {
+      final editorState = editorSaying([
+        paragraphNode(text: 'fruit'),
+        paragraphNode(text: 'apples'),
+      ]);
+      final view = ChecklistView(editorState);
+      await view.show();
+      await view.setIndent(lineSaying(editorState, 'apples'), indent: 1);
+      await view.hide();
+
+      await view.show();
+
+      check(ChecklistOrder.isIndented(lineAt(editorState, 1))).isFalse();
     });
   });
 }

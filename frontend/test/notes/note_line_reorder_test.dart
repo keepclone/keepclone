@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/notes/domain/checklist_order.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
+import 'package:keepclone/notes/presentation/note_editor/checked_section.dart';
 import 'package:keepclone/notes/presentation/note_editor/line_reorder_controller.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_drag_handle.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_line_gutter.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/reordering_line.dart';
 
 /// Dragging a checklist line, driven over a real editor: the handle, the
@@ -25,9 +28,16 @@ void main() {
   const noteWidth = 260.0;
 
   late LineReorderController reorder;
+  late CheckedSection section;
 
-  setUp(() => reorder = LineReorderController());
-  tearDown(() => reorder.dispose());
+  setUp(() {
+    reorder = LineReorderController();
+    section = CheckedSection();
+  });
+  tearDown(() {
+    reorder.dispose();
+    section.dispose();
+  });
 
   Future<EditorState> showNote(
     WidgetTester tester,
@@ -68,7 +78,10 @@ void main() {
                       noteColour: Theme.of(context).colorScheme.surface,
                     ),
                     characterShortcutEvents: noteCharacterShortcutEvents,
-                    blockWrapper: dimCheckedLines,
+                    blockWrapper: noteLineWrapper(
+                      section: section,
+                      lineHeight: noteBodyLineHeight(Theme.of(context)),
+                    ),
                   ),
                 ),
               ),
@@ -132,6 +145,17 @@ void main() {
     for (final line in editorState.document.root.children) line.toJson(),
   ];
 
+  /// [line] as it is stored, without the note's own order on it.
+  ///
+  /// A rank is where the note reads the line, not something about the line,
+  /// and a test comparing one line against another has to say which of the
+  /// two it is asking about.
+  Map<String, Object?> withoutTheRank(Map<String, Object?> line) {
+    final data = Map<String, Object?>.from(line['data']! as Map)
+      ..remove(ChecklistView.orderKey);
+    return {...line, 'data': data};
+  }
+
   /// Every move a screen reader is offered on the handle at [index].
   List<String> moveActionsOn(WidgetTester tester, Finder handle) {
     final data = tester.getSemantics(handle).getSemanticsData();
@@ -161,6 +185,36 @@ void main() {
     await gesture.moveTo(start + Offset(0, line * by));
     await tester.pumpAndSettle();
     return gesture;
+  }
+
+  /// Takes hold of the line at [index] and drags it [by] pixels sideways.
+  Future<TestGesture> dragLineSideways(
+    WidgetTester tester,
+    EditorState editorState,
+    int index, {
+    required double by,
+  }) async {
+    final start = tester.getCenter(handleOn(editorState, index));
+    final gesture = await tester.startGesture(start);
+    await gesture.moveBy(const Offset(kTouchSlop + 1, 0));
+    await tester.pump();
+    await gesture.moveTo(start + Offset(by, 0));
+    await tester.pumpAndSettle();
+    return gesture;
+  }
+
+  /// A note whose second line is nested under its first.
+  Future<EditorState> aFamily(WidgetTester tester) async {
+    final editorState = await showNote(tester, [
+      paragraphNode(text: 'fruit'),
+      paragraphNode(text: 'apples'),
+      paragraphNode(text: 'bread'),
+    ]);
+    await ChecklistView(
+      editorState,
+    ).setIndent(lineAt(editorState, 1), indent: 1);
+    await tester.pumpAndSettle();
+    return editorState;
   }
 
   group('which lines carry a handle', () {
@@ -247,7 +301,10 @@ void main() {
       await tester.pumpAndSettle();
 
       check(orderOf(editorState)).deepEquals(['bread', 'jam', 'milk']);
-      check(storedLinesOf(editorState)) //
+      // Nothing about a line changes but where the note reads it: the rank
+      // the drop writes is the note's own order and nothing else
+      // (`notes/domain/checklist_order.dart`).
+      check(storedLinesOf(editorState).map(withoutTheRank)) //
           .deepEquals([before[1], before[2], before[0]]);
     });
 
@@ -323,7 +380,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('and it stays in its column, whatever the finger does', (
+    testWidgets('and it stays in its column once the drag runs down', (
       tester,
     ) async {
       final editorState = await aShoppingList(tester);
@@ -334,11 +391,15 @@ void main() {
       final gesture = await tester.startGesture(start);
       await gesture.moveBy(const Offset(0, kTouchSlop + 1));
       await tester.pump();
+      // The first movement the recognizer reports is what decides the axis,
+      // and it is downwards; everything sideways after it is held.
+      await gesture.moveTo(start + Offset(0, line * 1.6));
+      await tester.pump();
       await gesture.moveTo(start + Offset(120, line * 1.6));
       await tester.pumpAndSettle();
 
       final now = tester.getRect(blockAt(editorState, 0));
-      check(now.left, because: 'sideways has no meaning yet') //
+      check(now.left, because: 'the axis was decided downwards') //
           .equals(was.left);
       check(now.width).equals(was.width);
       check(now.top).isCloseTo(was.top + line * 1.6, 0.5);
@@ -418,34 +479,35 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('and a ticked line is faded on a surface that is not', (
-      tester,
-    ) async {
-      // The dim belongs to the words and the box, never to what they sit on:
-      // a translucent surface would read the lines underneath through the one
-      // being carried.
+    testWidgets('and a ticked line is never in the air at all', (tester) async {
+      // Its place is the note's own order to decide, so it carries no grip —
+      // and the box still sits in the column an unticked line's does, or a
+      // tick would shift the whole row under the reader.
       final editorState = await aShoppingList(tester);
-      lineAt(editorState, 0).updateAttributes({ChecklistView.checkedKey: true});
+      final where = tester.getRect(
+        find.descendant(
+          of: blockAt(editorState, 0),
+          matching: find.byType(NoteCheckbox),
+        ),
+      );
+
+      await ChecklistView(
+        editorState,
+      ).setChecked(lineAt(editorState, 0), checked: true);
       await tester.pumpAndSettle();
 
-      final gesture = await dragLine(tester, editorState, 0, by: 1.6);
-
-      check(
-        liftedSurfaceOf(tester, blockAt(editorState, 0)).color,
-      ).isNotNull().has((colour) => colour.a, 'opacity').equals(1);
+      // It sank, so it is the last line of the note now.
+      check(handleOn(editorState, 2).evaluate()).isEmpty();
       check(
         tester
-            .widgetList<Opacity>(
-              find.ancestor(
-                of: blockAt(editorState, 0),
-                matching: find.byType(Opacity),
+            .getRect(
+              find.descendant(
+                of: blockAt(editorState, 2),
+                matching: find.byType(NoteCheckbox),
               ),
             )
-            .map((layer) => layer.opacity),
-      ).contains(AppTheme.checkedLineOpacity);
-
-      await gesture.up();
-      await tester.pumpAndSettle();
+            .left,
+      ).equals(where.left);
     });
 
     testWidgets('its own slot keeps its place and its height', (tester) async {
@@ -494,9 +556,9 @@ void main() {
       check(moveActionsOn(tester, handleOn(editorState, 0))) //
           .deepEquals(['Move down']);
       check(moveActionsOn(tester, handleOn(editorState, 1))) //
-          .deepEquals(['Move up', 'Move down']);
+          .deepEquals(['Move up', 'Move down', 'Indent']);
       check(moveActionsOn(tester, handleOn(editorState, 2))) //
-          .deepEquals(['Move up']);
+          .deepEquals(['Move up', 'Indent']);
       handle.dispose();
     });
 
@@ -520,6 +582,168 @@ void main() {
 
       check(orderOf(editorState)).deepEquals(['bread', 'milk', 'jam']);
       handle.dispose();
+    });
+  });
+
+  group('what a sideways drag does', () {
+    testWidgets('it nests the line one level under the one above', (
+      tester,
+    ) async {
+      final editorState = await aShoppingList(tester);
+
+      final gesture = await dragLineSideways(
+        tester,
+        editorState,
+        1,
+        by: NoteLineGutter.indentStep,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(ChecklistOrder.isIndented(lineAt(editorState, 1))).isTrue();
+      check(orderOf(editorState)).deepEquals(['milk', 'bread', 'jam']);
+    });
+
+    testWidgets('and one undo takes the level back', (tester) async {
+      final editorState = await aShoppingList(tester);
+
+      final gesture = await dragLineSideways(
+        tester,
+        editorState,
+        1,
+        by: NoteLineGutter.indentStep,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      editorState.undoManager.undo();
+      await tester.pumpAndSettle();
+
+      check(ChecklistOrder.isIndented(lineAt(editorState, 1))).isFalse();
+    });
+
+    testWidgets('a row that did not travel half a step writes nothing', (
+      tester,
+    ) async {
+      final editorState = await aShoppingList(tester);
+      final transactions = <Transaction>[];
+      editorState.transactionStream.listen((value) {
+        final (time, transaction, _) = value;
+        if (time == TransactionTime.after) transactions.add(transaction);
+      });
+
+      final gesture = await dragLineSideways(
+        tester,
+        editorState,
+        1,
+        by: NoteLineGutter.indentStep / 2 - 2,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(transactions).isEmpty();
+    });
+
+    testWidgets('a nested row dragged back the other way gives it up', (
+      tester,
+    ) async {
+      final editorState = await aFamily(tester);
+
+      final gesture = await dragLineSideways(
+        tester,
+        editorState,
+        1,
+        by: -NoteLineGutter.indentStep,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(ChecklistOrder.isIndented(lineAt(editorState, 1))).isFalse();
+    });
+
+    testWidgets('and a drag that starts sideways never runs down', (
+      tester,
+    ) async {
+      // The converse of the axis lock the vertical drag keeps: the first
+      // movement decides, and the rest of the gesture is held to it.
+      final editorState = await aShoppingList(tester);
+      final line = tester.getRect(blockAt(editorState, 1)).height;
+      final was = tester.getRect(blockAt(editorState, 1));
+      final start = tester.getCenter(handleOn(editorState, 1));
+
+      final gesture = await tester.startGesture(start);
+      await gesture.moveBy(const Offset(kTouchSlop + 1, 0));
+      await tester.pump();
+      await gesture.moveTo(start + const Offset(40, 0));
+      await tester.pump();
+      await gesture.moveTo(start + Offset(40, line * 2));
+      await tester.pumpAndSettle();
+
+      check(tester.getRect(blockAt(editorState, 1)).top).equals(was.top);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      check(orderOf(editorState)).deepEquals(['milk', 'bread', 'jam']);
+    });
+  });
+
+  group('what a drag of a family does', () {
+    testWidgets('it carries the lines nested under it along', (tester) async {
+      final editorState = await aFamily(tester);
+
+      final gesture = await dragLine(tester, editorState, 0, by: 2.6);
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(orderOf(editorState)) //
+          .deepEquals(['bread', 'fruit', 'apples']);
+      check(ChecklistOrder.isIndented(lineAt(editorState, 2))).isTrue();
+    });
+
+    testWidgets('and draws only its own row while it is in the air', (
+      tester,
+    ) async {
+      // Keep carries the parent row alone under the finger. The rest of the
+      // family keeps its slot and draws nothing, so the gap left behind is
+      // the family's whole height and the note's extent does not change.
+      final editorState = await aFamily(tester);
+      final slot = tester.getRect(slotOf(editorState, 1));
+
+      final gesture = await dragLine(tester, editorState, 0, by: 2.6);
+
+      check(
+        tester
+            .widgetList<Visibility>(
+              find.ancestor(
+                of: blockAt(editorState, 1),
+                matching: find.byType(Visibility),
+              ),
+            )
+            .map((layer) => layer.visible),
+      ).contains(false);
+      check(tester.getRect(slotOf(editorState, 1))).equals(slot);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('where a drop may not go', () {
+    testWidgets('an unticked line cannot cross into the ticked ones', (
+      tester,
+    ) async {
+      final editorState = await aShoppingList(tester);
+      await ChecklistView(
+        editorState,
+      ).setChecked(lineAt(editorState, 2), checked: true);
+      await tester.pumpAndSettle();
+
+      // Dragged far past the ticked line at the bottom, and it stops at the
+      // last unticked one.
+      final gesture = await dragLine(tester, editorState, 0, by: 5);
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(orderOf(editorState)).deepEquals(['bread', 'milk', 'jam']);
     });
   });
 

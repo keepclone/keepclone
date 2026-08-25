@@ -24,12 +24,14 @@ import 'package:keepclone/sync/domain/unreadable_record.dart';
 import 'package:keepclone/notes/presentation/conflict_review/conflict_review_screen.dart';
 import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/drawn_rows.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/hashtag_label_picker.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_drag_handle.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_label_chips.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_line_gutter.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/raise_keyboard_on_tap.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
@@ -2197,7 +2199,9 @@ void main() {
         ).isEmpty();
         check(ChecklistView(bodyOf(tester)).isShowing).isTrue();
         check(ChecklistView(bodyOf(tester)).hasCheckedItems).isTrue();
-        check(linesOf(tester)).deepEquals(['milk', 'bread']);
+        // `milk` was ticked and sank below `bread`, and a dialog that
+        // changed nothing has not put it back.
+        check(linesOf(tester)).deepEquals(['bread', 'milk']);
       });
 
       testWithHarness('Keep leaves the text and takes the ticks', (
@@ -2209,7 +2213,9 @@ void main() {
         await tester.tap(find.text('Keep'));
         await tester.pumpAndSettle();
 
-        check(linesOf(tester)).deepEquals(['milk', 'bread']);
+        // Hiding leaves every line where the sinking put it: the order the
+        // reader last saw is the order they keep.
+        check(linesOf(tester)).deepEquals(['bread', 'milk']);
         check(find.byType(NoteCheckbox).evaluate()).isEmpty();
         check(ChecklistView(bodyOf(tester)).hasCheckedItems).isFalse();
       });
@@ -2240,6 +2246,252 @@ void main() {
 
         check(find.byType(NoteCheckbox).evaluate()).length.equals(2);
         check(find.byIcon(Icons.check_box).evaluate()).isEmpty();
+      });
+    });
+
+    group('the checked section', () {
+      /// A note whose three lines are on screen with their boxes showing.
+      Future<String> aShoppingList(
+        WidgetTester tester,
+        TestHarness harness,
+      ) async {
+        final noteId = await aNoteSaying(harness, [
+          paragraphNode(text: 'fruit'),
+          paragraphNode(text: 'apples'),
+          paragraphNode(text: 'bread'),
+        ]);
+        await openEditor(tester, harness, noteId);
+        await chooseFromTheAddSheet(tester, 'Checkboxes');
+        return noteId;
+      }
+
+      /// Ticks the line whose words are [text], wherever it has got to.
+      Future<void> tickTheOneSaying(WidgetTester tester, String text) async {
+        final view = ChecklistView(bodyOf(tester));
+        await view.setChecked(
+          view.lines.firstWhere((line) => line.delta!.toPlainText() == text),
+          checked: true,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      /// Nests the line whose words are [text] under the one above it.
+      Future<void> nestTheOneSaying(WidgetTester tester, String text) async {
+        final view = ChecklistView(bodyOf(tester));
+        await view.setIndent(
+          view.lines.firstWhere((line) => line.delta!.toPlainText() == text),
+          indent: 1,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Finder blockSaying(WidgetTester tester, String text) => find.byKey(
+        ChecklistView(
+          bodyOf(tester),
+        ).lines.firstWhere((line) => line.delta!.toPlainText() == text).key,
+      );
+
+      testWithHarness('no header stands over a list with nothing ticked', (
+        tester,
+        harness,
+      ) async {
+        await aShoppingList(tester, harness);
+
+        check(find.byType(CheckedSectionHeader).evaluate()).isEmpty();
+      });
+
+      testWithHarness('the first tick raises one, and it counts', (
+        tester,
+        harness,
+      ) async {
+        await aShoppingList(tester, harness);
+
+        await tickTheOneSaying(tester, 'apples');
+
+        check(find.text('1 checked item').evaluate()).isNotEmpty();
+
+        await tickTheOneSaying(tester, 'bread');
+
+        check(find.text('2 checked items').evaluate()).isNotEmpty();
+        check(find.text('1 checked item').evaluate()).isEmpty();
+      });
+
+      testWithHarness('collapsing it takes the ticked lines and leaves it', (
+        tester,
+        harness,
+      ) async {
+        await aShoppingList(tester, harness);
+        await tickTheOneSaying(tester, 'apples');
+
+        await tester.tap(find.byType(CheckedSectionHeader));
+        await tester.pumpAndSettle();
+
+        check(blockSaying(tester, 'apples').evaluate()).isEmpty();
+        check(blockSaying(tester, 'fruit').evaluate()).isNotEmpty();
+        check(find.text('1 checked item').evaluate()).isNotEmpty();
+      });
+
+      testWithHarness('and the fold is the screen\'s, never the note\'s', (
+        tester,
+        harness,
+      ) async {
+        // It does not sync, it is not undoable, and a reopened note is
+        // expanded: what the reader last folded away is not something they
+        // wrote.
+        final noteId = await aNoteSaying(harness, [
+          paragraphNode(text: 'fruit'),
+          paragraphNode(text: 'apples'),
+        ]);
+        await tester.pumpWidget(harness.wrap(_EditorLauncher(noteId: noteId)));
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+        await chooseFromTheAddSheet(tester, 'Checkboxes');
+        await tickTheOneSaying(tester, 'apples');
+        await tester.tap(find.byType(CheckedSectionHeader));
+        await tester.pumpAndSettle();
+        check(blockSaying(tester, 'apples').evaluate()).isEmpty();
+
+        final stored = await harness.noteService.loadDocumentJson(noteId);
+        check(stored).isNotNull().not((it) => it.contains('collapsed'));
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        check(blockSaying(tester, 'apples').evaluate()).isNotEmpty();
+      });
+
+      testWithHarness('a ticked child is drawn under a copy of its parent', (
+        tester,
+        harness,
+      ) async {
+        await aShoppingList(tester, harness);
+        await nestTheOneSaying(tester, 'apples');
+
+        await tickTheOneSaying(tester, 'apples');
+
+        final copy = find.byType(DuplicatedParentLine);
+        check(copy.evaluate()).length.equals(1);
+        check(
+          tester.widget<DuplicatedParentLine>(copy).parent.delta!.toPlainText(),
+        ).equals('fruit');
+        // One line shown in two places, never two lines: the real `fruit` is
+        // still up in the unticked list, unticked.
+        check(
+          ChecklistView(
+            bodyOf(tester),
+          ).lines.map((l) => l.delta!.toPlainText()),
+        ).deepEquals(['fruit', 'bread', 'apples']);
+        check(
+          tester.getRect(blockSaying(tester, 'fruit')).top,
+        ).isLessThan(tester.getRect(copy).top);
+      });
+
+      testWithHarness('two ticked children read under one copy', (
+        tester,
+        harness,
+      ) async {
+        final noteId = await aNoteSaying(harness, [
+          paragraphNode(text: 'fruit'),
+          paragraphNode(text: 'apples'),
+          paragraphNode(text: 'pears'),
+        ]);
+        await openEditor(tester, harness, noteId);
+        await chooseFromTheAddSheet(tester, 'Checkboxes');
+        await nestTheOneSaying(tester, 'apples');
+        await nestTheOneSaying(tester, 'pears');
+
+        await tickTheOneSaying(tester, 'apples');
+        await tickTheOneSaying(tester, 'pears');
+
+        check(find.byType(DuplicatedParentLine).evaluate()).length.equals(1);
+      });
+
+      testWithHarness('collapsing takes the copy with the lines it heads', (
+        tester,
+        harness,
+      ) async {
+        await aShoppingList(tester, harness);
+        await nestTheOneSaying(tester, 'apples');
+        await tickTheOneSaying(tester, 'apples');
+
+        await tester.tap(find.byType(CheckedSectionHeader));
+        await tester.pumpAndSettle();
+
+        check(find.byType(DuplicatedParentLine).evaluate()).isEmpty();
+        check(find.byType(CheckedSectionHeader).evaluate()).isNotEmpty();
+      });
+
+      testWithHarness('a tap on either drawn row misses the line below', (
+        tester,
+        harness,
+      ) async {
+        await aShoppingList(tester, harness);
+        await nestTheOneSaying(tester, 'apples');
+        await tickTheOneSaying(tester, 'apples');
+        final editorState = bodyOf(tester);
+        editorState.selection = Selection.collapsed(
+          Position(path: [0], offset: 1),
+        );
+        await tester.pumpAndSettle();
+        final caret = editorState.selection;
+
+        await tester.tapAt(tester.getCenter(find.byType(DuplicatedParentLine)));
+        await tester.pumpAndSettle();
+        // The caret is dropped, the way a tap on the note's own header drops
+        // it — and never handed to the ticked line the copy stands over,
+        // which is what a row the document does not hold would otherwise do.
+        check(editorState.selection, because: 'the copy answers no tap') //
+            .isNull();
+
+        // The header is a control of its own and takes the tap before the
+        // editor sees it: the section folds, and the caret stays put.
+        editorState.selection = caret;
+        await tester.pumpAndSettle();
+        await tester.tapAt(tester.getCenter(find.text('1 checked item')));
+        await tester.pumpAndSettle();
+
+        check(find.byType(DuplicatedParentLine).evaluate()).isEmpty();
+        check(editorState.selection).equals(caret);
+      });
+
+      testWithHarness('a tap still finds an unticked line over a fold', (
+        tester,
+        harness,
+      ) async {
+        // A folded ticked line renders nothing, so it covers nothing — and
+        // the editor resolves a tap against the rectangles its lines cover.
+        await aShoppingList(tester, harness);
+        await tickTheOneSaying(tester, 'apples');
+        await tester.tap(find.byType(CheckedSectionHeader));
+        await tester.pumpAndSettle();
+
+        await tester.tapAt(tester.getCenter(blockSaying(tester, 'bread')));
+        await tester.pumpAndSettle();
+
+        final editorState = bodyOf(tester);
+        check(editorState.getNodeAtPath(editorState.selection!.start.path))
+            .isNotNull()
+            .has((line) => line.delta!.toPlainText(), 'line') //
+            .equals('bread');
+      });
+
+      testWithHarness('a nested line is inset, gutter and words together', (
+        tester,
+        harness,
+      ) async {
+        await aShoppingList(tester, harness);
+        final was = tester.getRect(blockSaying(tester, 'apples'));
+
+        await nestTheOneSaying(tester, 'apples');
+
+        final now = tester.getRect(blockSaying(tester, 'apples'));
+        check(now.left).equals(was.left + NoteLineGutter.indentStep);
+        check(
+          tester.getRect(blockSaying(tester, 'fruit')).left,
+          because: 'only the nested line moves',
+        ).equals(was.left);
       });
     });
 

@@ -31,6 +31,11 @@ const _autoScrollVelocity = 50.0;
 /// arriving from the account replaces the whole state and the document with
 /// it, and everything held here is a `Node` out of the old one
 /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+///
+/// **Which axis a drag runs in is decided here and applied here.** The value
+/// says what a movement means (`line_reorder_drag.dart`); this is what feeds
+/// it the pointer, and what turns the answer into a move of a family or one
+/// level of nesting.
 class LineReorderController extends ChangeNotifier
     implements ValueListenable<LineReorderDrag?> {
   /// The drag in progress, or null while no line is held.
@@ -46,9 +51,9 @@ class LineReorderController extends ChangeNotifier
   ScrollableState? _scrollable;
   EdgeDraggingAutoScroller? _autoScroller;
 
-  /// The siblings the drag moves [_drag] among, and how tall each one is —
+  /// The units the drag moves [_drag] among, and how tall each one is —
   /// null for one the note has not built yet.
-  List<Node> _siblings = const [];
+  List<List<Node>> _units = const [];
   List<double?> _heights = const [];
 
   /// The last pointer position, kept because auto-scroll moves the note
@@ -76,17 +81,20 @@ class LineReorderController extends ChangeNotifier
     required Offset globalPosition,
   }) {
     if (_drag != null) return null;
-    final siblings = line.parent?.children;
+    final view = ChecklistView(editorState);
+    final units = view.dragUnitsFor(line);
     final box = _boxOf(line);
     final scrollable = Scrollable.maybeOf(context);
-    if (siblings == null || box == null || scrollable == null) return null;
-    final from = siblings.indexOf(line);
+    if (box == null || scrollable == null) return null;
+    final from = units.indexWhere((unit) => identical(unit.first, line));
     if (from < 0) return null;
+    final heights = [for (final unit in units) _heightOf(unit)];
+    if (heights[from] == null) return null;
     final origin = box.localToGlobal(Offset.zero);
     _editorState = editorState;
     _scrollable = scrollable;
-    _siblings = siblings;
-    _heights = [for (final sibling in siblings) _boxOf(sibling)?.size.height];
+    _units = units;
+    _heights = heights;
     _pointer = globalPosition;
     _autoScroller = EdgeDraggingAutoScroller(
       scrollable,
@@ -97,13 +105,17 @@ class LineReorderController extends ChangeNotifier
     _show(
       LineReorderDrag(
         line: line,
+        units: units,
         from: from,
         target: from,
-        centres: _centresFrom(_heights, from),
+        centres: _centresFrom(heights, from),
         size: box.size,
+        unitHeight: heights[from]!,
         grab: globalPosition - origin,
         origin: origin,
         startScrollOffset: scrollable.position.pixels,
+        mayIndent: view.canIndent(line),
+        mayOutdent: view.canOutdent(line),
       ),
     );
     return _LineDrag(this);
@@ -140,7 +152,7 @@ class LineReorderController extends ChangeNotifier
     _autoScroller = null;
     _scrollable = null;
     _editorState = null;
-    _siblings = const [];
+    _units = const [];
     _heights = const [];
     _pointer = null;
     _show(null);
@@ -154,13 +166,20 @@ class LineReorderController extends ChangeNotifier
     super.dispose();
   }
 
-  /// The finger has moved: the lifted line follows it, the note scrolls if
-  /// the finger is against an edge, and the drag re-aims.
+  /// The finger has moved: the first movement says which axis this drag runs
+  /// in, the lifted row follows the finger in that one, and a vertical drag
+  /// scrolls the note at an edge and re-aims.
+  ///
+  /// A horizontal drag scrolls nothing and aims at nothing: it changes one
+  /// line's level and leaves every other line of the note where it is.
   void _moveTo(Offset globalPosition) {
-    final drag = _drag;
-    if (drag == null) return;
+    final held = _drag;
+    if (held == null) return;
     _pointer = globalPosition;
+    _show(held.decidedAt(globalPosition));
+    final drag = _drag!;
     _liftedAt.value = drag.topLeftAt(globalPosition);
+    if (drag.axis != Axis.vertical) return;
     _autoScroller?.startAutoScrollIfNecessary(drag.boundsAt(globalPosition));
     _reaim();
   }
@@ -187,17 +206,28 @@ class LineReorderController extends ChangeNotifier
     if (aimed != drag.target) _show(drag.towards(aimed));
   }
 
-  /// The drop: one move for a line that would land somewhere else, and
-  /// nothing at all for a drag that ended where it began.
+  /// The drop: a move for a unit that would land somewhere else, a level for
+  /// a row that ended past half a step sideways, and nothing at all for a
+  /// drag that ended where it began.
   void _drop() {
     final drag = _drag;
     final editorState = _editorState;
+    final pointer = _pointer;
     cancel();
-    if (drag == null || editorState == null || !drag.moves) return;
+    if (drag == null || editorState == null || pointer == null) return;
+    if (drag.axis == Axis.horizontal) {
+      final indent = drag.indentAfter(pointer);
+      if (indent == null) return;
+      unawaited(
+        ChecklistView(editorState).setIndent(drag.line, indent: indent),
+      );
+      return;
+    }
+    if (!drag.moves) return;
     unawaited(ChecklistView(editorState).moveLine(drag.line, drag.target));
   }
 
-  /// Measures the siblings the note has built since the grab.
+  /// Measures the units the note has built since the grab.
   ///
   /// A line far outside the viewport is not laid out, so it has no height to
   /// aim at until auto-scroll brings it in. A *size* read mid-drag is honest
@@ -207,12 +237,27 @@ class LineReorderController extends ChangeNotifier
     var measured = false;
     for (var index = 0; index < _heights.length; index++) {
       if (_heights[index] != null) continue;
-      final height = _boxOf(_siblings[index])?.size.height;
+      final height = _heightOf(_units[index]);
       if (height == null) continue;
       _heights[index] = height;
       measured = true;
     }
     return measured;
+  }
+
+  /// How tall [unit] stands, or null while the note has not built all of it.
+  ///
+  /// A family's height is its rows added up: that is the slot a drag of it
+  /// leaves behind, and it is what keeps the note's extent unchanged while
+  /// one of them is in the air.
+  static double? _heightOf(List<Node> unit) {
+    var height = 0.0;
+    for (final line in unit) {
+      final box = _boxOf(line);
+      if (box == null) return null;
+      height += box.size.height;
+    }
+    return height;
   }
 
   void _show(LineReorderDrag? drag) {
@@ -224,12 +269,12 @@ class LineReorderController extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Each sibling's centre, measured down from the dragged line's own top.
+  /// Each unit's centre, measured down from the dragged unit's own top.
   ///
-  /// Stacked outwards from that line rather than read off the screen one by
+  /// Stacked outwards from that unit rather than read off the screen one by
   /// one: the preview translates the very lines this measures, so only the
   /// first reading is trustworthy and everything after it is arithmetic. A
-  /// sibling whose height is still unknown ends the run in its direction —
+  /// unit whose height is still unknown ends the run in its direction —
   /// there is nothing to stack the next one onto.
   static List<double?> _centresFrom(List<double?> heights, int from) {
     final centres = List<double?>.filled(heights.length, null);

@@ -17,6 +17,11 @@ import '../line_reorder_controller.dart';
 /// the note — which is the split Google Keep makes and the only one that
 /// leaves a checklist readable with a finger.
 ///
+/// **Down moves the line and sideways nests it**, and which of the two a
+/// gesture is is decided by its first movement and held for the rest of it
+/// (`../line_reorder_drag.dart`). Both are the same grip, because both are
+/// the same question about where a line belongs.
+///
 /// **An immediate multi-drag recognizer, through a [RawGestureDetector]**,
 /// which is what Flutter's own `ReorderableDragStartListener` uses and for
 /// the reason it uses it: it claims the pointer on the way down, ahead of the
@@ -49,8 +54,8 @@ class NoteDragHandle extends StatelessWidget {
   /// The column the handle stands in, a little narrower than the box's 26 so
   /// that the pair reads as a grip and a control rather than two controls.
   ///
-  /// A note that refuses edits reserves exactly this and draws nothing in it,
-  /// so its boxes sit in the column a writable note's do
+  /// A line that may not be moved reserves exactly this and draws nothing in
+  /// it, so its box sits in the column a movable line's does
   /// (`widgets/note_line_gutter.dart`).
   static const width = 24.0;
 
@@ -61,20 +66,28 @@ class NoteDragHandle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final editorState = context.read<EditorState>();
-    final siblings = node.parent?.children ?? const <Node>[];
-    final at = siblings.indexOf(node);
+    final view = ChecklistView(editorState);
+    final units = view.dragUnitsFor(node);
+    final at = units.indexWhere((unit) => identical(unit.first, node));
     return Semantics(
       container: true,
       label: 'Reorder line',
       customSemanticsActions: {
-        // Absent at the end it cannot move towards, rather than offered and
-        // silent: a screen reader reads out what it is given.
+        // Each one absent where it cannot be taken, rather than offered and
+        // silent: a screen reader reads out what it is given. A move is by a
+        // whole family, which is what a drag of the same handle does.
         if (at > 0)
           const CustomSemanticsAction(label: 'Move up'): () =>
               _moveTo(editorState, at - 1),
-        if (at >= 0 && at < siblings.length - 1)
+        if (at >= 0 && at < units.length - 1)
           const CustomSemanticsAction(label: 'Move down'): () =>
               _moveTo(editorState, at + 1),
+        if (view.canIndent(node))
+          const CustomSemanticsAction(label: 'Indent'): () =>
+              _indent(editorState, 1),
+        if (view.canOutdent(node))
+          const CustomSemanticsAction(label: 'Outdent'): () =>
+              _indent(editorState, 0),
       },
       child: MouseRegion(
         cursor: SystemMouseCursors.grab,
@@ -122,9 +135,12 @@ class NoteDragHandle extends StatelessWidget {
     );
   }
 
-  /// One slot, in the space the line has already left — which for a move of
+  /// One slot, in the space the unit has already left — which for a move of
   /// one is the neighbour's own index, in either direction
   /// (`notes/domain/checklist_view.dart`).
   void _moveTo(EditorState editorState, int index) =>
       unawaited(ChecklistView(editorState).moveLine(node, index));
+
+  void _indent(EditorState editorState, int indent) =>
+      unawaited(ChecklistView(editorState).setIndent(node, indent: indent));
 }

@@ -69,7 +69,7 @@ on it. Since what crosses the network is a snapshot the server never parses,
 swapping editors later is a client-local migration, not a protocol change.
 
 The thing most likely to force a re-evaluation was the checklist experience,
-and most of it has now been built without touching the editor
+and all of it has now been built without touching the editor
 ([`editor-screen.md`](editor-screen.md), "Checkboxes are a mode over the
 note"). It is *not* a second kind of note: in Keep, checkboxes are a view
 toggle over the same content, and inline formatting survives toggling them
@@ -80,21 +80,34 @@ stay a heading under the toggle. The box is additive instead — an attribute
 on the document root, an attribute on a line, and the packaged slot in front
 of every text block — which is app-layer work and nothing more.
 
-Reordering is answered too, and answered the same way. Dragging a line moves
-a node among its siblings *inside the document* — `Transaction.moveNode`, a
-delete and an insert of the same node — so there is no rank string, no schema
-change and nothing the editor had to be persuaded to do; the order round-trips
-through `content_json` like any other edit. What it cost was app-layer work of
-a different shape: the handle rides in the same packaged slot the box does,
-the preview is a transform per line, and the line under the finger is the
-block's own element re-parented into an overlay
-([`editor-screen.md`](editor-screen.md), "A checklist line is dragged by its
-handle").
+Reordering is answered too, and answered inside the document: a drag moves
+nodes among the root's children, so nothing the editor had to be persuaded to
+do was involved and the order round-trips through `content_json` like any
+other edit. What it cost was app-layer work of a different shape: the handle
+rides in the same packaged slot the box does, the preview is a transform per
+line, and the line under the finger is the block's own element re-parented
+into an overlay ([`editor-screen.md`](editor-screen.md), "A checklist line is
+dragged by its handle").
 
-What is left is checked items sinking to the bottom, and the indentation that
-goes under them. If *that* fights us, `super_editor` (finer per-line control)
-and `flutter_quill` (a Delta model close to Keep's line-based one) are still
-the alternatives worth spiking.
+Checked items sinking, and the one level of nesting under them, are answered
+too — and they are where the editor pushed back hardest. The caret's own
+hit-test binary-searches the root's children on the assumption that their
+rectangles rise with the index, and the selection service cannot be replaced
+from outside, so a rendering order over an unchanged document was not
+available: **sinking is a real move, and the note therefore needs a canonical
+order of its own**. A line carries a rank string for it — minted by the same
+`rankBetween` the notes list is ordered with, but inside `content_json` and
+about a line rather than a record, so [ADR-0015](../../../doc/adr/0015-ordering-via-rank-strings.md)
+is not in play — and nesting is a flat `indent` attribute rather than node
+depth, because a ticked child leaves its parent and a heading cannot render
+children at all ([`editor-screen.md`](editor-screen.md), "A ticked item sinks,
+and nests one level"). Still no schema change and still nothing a blind server
+could read.
+
+So the checklist experience is built, and it did not force the editor out.
+If something later does, `super_editor` (finer per-line control) and
+`flutter_quill` (a Delta model close to Keep's line-based one) are still the
+alternatives worth spiking.
 
 ## EditorSession: the editor's lifetime, in one object
 

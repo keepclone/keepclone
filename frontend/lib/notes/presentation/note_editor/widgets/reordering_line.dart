@@ -9,13 +9,17 @@ import '../line_reorder_drag.dart';
 /// What every line of a note is wrapped in, so that a drag of one of them
 /// can move the rest aside.
 ///
-/// Three states, and a line is in exactly one of them:
+/// Four states, and a line is in exactly one of them:
 ///
 /// - **nothing is being dragged**, and this is the block itself;
-/// - **a sibling is**, and the line is drawn aside by one dragged-line
+/// - **another unit is**, and the line is drawn aside by the dragged unit's
 ///   height, in the direction that opens the gap the drop would land in;
-/// - **this line is**, and it is lifted out of its own slot and drawn under
-///   the finger, with the slot left standing at its full height.
+/// - **this line is the row under the finger**, and it is lifted out of its
+///   own slot and drawn there, with the slot left standing at its height;
+/// - **this line is nested under that row**, and it draws nothing while
+///   keeping its slot. Google Keep carries the parent row alone too, and the
+///   family's whole height is what the drop is aimed with
+///   (`line_reorder_drag.dart`).
 ///
 /// **It wraps the *builder's* output, not a `blockWrapper`.** The wrapper
 /// `AppFlowyEditor` applies reaches top-level blocks only — `PageBlockComponent`
@@ -111,13 +115,11 @@ class _ReorderingLineState extends State<ReorderingLine> {
 
   bool get _lifted => _drag?.lifts(widget.node) ?? false;
 
-  /// Where this line is drawn from its own slot, which is nowhere unless a
-  /// sibling of it is being dragged past it.
-  double get _shift {
-    final drag = _drag;
-    if (drag == null || !drag.shifts(widget.node)) return 0;
-    return drag.shiftFor(widget.node.path.last);
-  }
+  bool get _carried => _drag?.hides(widget.node) ?? false;
+
+  /// Where this line is drawn from its own slot, which is nowhere unless
+  /// another unit is being dragged past it.
+  double get _shift => _drag?.shiftFor(widget.node) ?? 0;
 
   void _onDrag() {
     if (!mounted) return;
@@ -131,6 +133,18 @@ class _ReorderingLineState extends State<ReorderingLine> {
 
   @override
   Widget build(BuildContext context) {
+    // A line the dragged row carries with it draws nothing and keeps its
+    // slot, which is what makes the gap the family's full height and leaves
+    // the note's extent — and its scroll — where it was.
+    if (_carried) {
+      return Visibility(
+        visible: false,
+        maintainSize: true,
+        maintainState: true,
+        maintainAnimation: true,
+        child: widget.block,
+      );
+    }
     if (!_lifted) return _asideBy(_shift);
     final drag = _drag!;
     final surface = BoxDecoration(
@@ -142,8 +156,15 @@ class _ReorderingLineState extends State<ReorderingLine> {
       overlayChildBuilder: (context) => ValueListenableBuilder<Offset>(
         valueListenable: widget.controller.liftedAt,
         child: _underTheFinger(),
-        builder: (context, at, child) =>
-            _carriedAt(_inOverlay(context, at), drag, surface, child!),
+        builder: (context, at, child) => _carriedAt(
+          _inOverlay(context, at),
+          // Read in the frame both are measured in, so no conversion has to
+          // be trusted to keep the two axes independent.
+          at.dx - drag.origin.dx,
+          drag,
+          surface,
+          child!,
+        ),
       ),
       child: SizedBox(width: double.infinity, height: drag.size.height),
     );
@@ -160,8 +181,15 @@ class _ReorderingLineState extends State<ReorderingLine> {
   /// The line is held to the width it was measured at rather than stretched
   /// to the surface: a row re-wrapping to a different number of visual lines
   /// the moment it is grabbed is not the row the user took hold of.
+  ///
+  /// **[sideways] is paint and never layout**, the rule the shift the other
+  /// lines take already follows. A sideways drag nudges the row towards the
+  /// level it would take, and a row laid out that far in would be a row the
+  /// note is one indent step too narrow for — which is an overflow rather
+  /// than a nudge, and would re-wrap the very words it is carrying.
   Widget _carriedAt(
     Offset at,
+    double sideways,
     LineReorderDrag drag,
     BoxDecoration surface,
     Widget line,
@@ -174,8 +202,11 @@ class _ReorderingLineState extends State<ReorderingLine> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: at.dx),
-          SizedBox(width: drag.size.width, child: line),
+          SizedBox(width: at.dx - sideways),
+          Transform.translate(
+            offset: Offset(sideways, 0),
+            child: SizedBox(width: drag.size.width, child: line),
+          ),
         ],
       ),
     ),
@@ -221,7 +252,7 @@ class _ReorderingLineState extends State<ReorderingLine> {
   /// ticked line is faded by is applied around the block *in the note*, and
   /// the overlay does not hang under it, so a ticked line lifted out would
   /// come back to full strength in the user's hand
-  /// (`note_editor_style.dart`, [dimCheckedLines]). It goes inside the
+  /// (`note_editor_style.dart`, `noteLineWrapper`). It goes inside the
   /// surface [_carriedAt] draws rather than around it, which is also where it
   /// is in the note: what fades is the words and the box, never what they sit
   /// on.

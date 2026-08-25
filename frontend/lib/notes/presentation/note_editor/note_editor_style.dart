@@ -2,8 +2,11 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../domain/checklist_order.dart';
 import '../../domain/checklist_view.dart';
+import 'checked_section.dart';
 import 'line_reorder_controller.dart';
+import 'widgets/drawn_rows.dart';
 import 'widgets/note_line_gutter.dart';
 import 'widgets/reordering_line.dart';
 
@@ -252,7 +255,7 @@ bool _lineTakesABox(Node node) =>
 /// The stroke through a ticked line, and nothing else.
 ///
 /// **The decoration, and no colour.** What a ticked line is dimmed by is
-/// [dimCheckedLines], over the whole row; setting a colour here as well would
+/// [noteLineWrapper], over the whole row; setting a colour here as well would
 /// dim the text twice and leave the box beside it at full strength.
 ///
 /// **Every struck line is struck at the same weight.** `decorationThickness`
@@ -319,37 +322,106 @@ double _fontSizeOf(Node node, ThemeData theme) {
 double noteBodyLineHeight(ThemeData theme) =>
     noteBodyFontSize(theme) * (theme.textTheme.bodyLarge?.height ?? 1.5);
 
-/// Dims a ticked line — its box, its list marker and its text together.
+/// Every line of a note, with what the checklist puts around it.
 ///
 /// The `blockWrapper` `AppFlowyEditor` applies around each top-level block,
-/// which is the one hook that reaches the whole row: a colour set through the
-/// text style would leave a ticked item with a full-strength checkbox and a
+/// which is the one hook that reaches a whole row: the section's header, the
+/// copy of a parent whose child has sunk away from it, the inset a nested
+/// line reads at, and the dim over a ticked one. Each of those is about the
+/// row rather than about the words in it — a colour set through the text
+/// style would leave a ticked item with a full-strength checkbox and a
 /// full-strength bullet beside faded words.
 ///
-/// **It listens to the node itself.** The wrapper is applied outside the
-/// `ChangeNotifierProvider<Node>` every block is built inside, so a tick that
-/// notifies only its own line would repaint the box and leave the dim behind
-/// (`frontend/doc/architecture/editor.md`).
+/// **The drawn rows go inside the wrapper of the line they head**, not in
+/// among the page's own items: the editor maps the scroll list's item
+/// indices onto the document root's children one for one when it works out
+/// which lines are on screen, so a row inserted there degrades the caret
+/// (`widgets/drawn_rows.dart`).
 ///
-/// The `Opacity` is always there and is 1 while the line is not ticked,
-/// rather than being wrapped around the block only when it is: a widget that
-/// comes and goes takes the subtree's element with it, and `RenderOpacity`
-/// paints its child directly at full opacity anyway.
-Widget dimCheckedLines(
-  BuildContext context, {
-  required Node node,
-  required Widget child,
+/// **It listens to the node and to [section].** The wrapper is applied
+/// outside the `ChangeNotifierProvider<Node>` every block is built inside, so
+/// a tick that notified only its own line would repaint that line's box and
+/// leave every other line's header, copy and inset as they were
+/// (`frontend/doc/architecture/editor-screen.md`).
+BlockComponentWrapper noteLineWrapper({
+  required CheckedSection section,
+  required double lineHeight,
 }) {
-  return ListenableBuilder(
-    listenable: node,
-    builder: (context, child) => Opacity(
-      opacity: ChecklistView.isChecked(node)
-          ? AppTheme.checkedLineOpacity
-          : 1.0,
-      child: child,
-    ),
+  return (context, {required node, required child}) => _NoteLine(
+    node: node,
+    section: section,
+    lineHeight: lineHeight,
     child: child,
   );
+}
+
+class _NoteLine extends StatelessWidget {
+  const _NoteLine({
+    required this.node,
+    required this.section,
+    required this.lineHeight,
+    required this.child,
+  });
+
+  final Node node;
+  final CheckedSection section;
+  final double lineHeight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([node, section]),
+    // Built once and handed through: what is around a line changes far more
+    // often than the line does.
+    child: child,
+    builder: (context, child) => _rowsAround(child!),
+  );
+
+  /// The header, the drawn parent and the line itself, in that order.
+  ///
+  /// The three slots are always there, and empty rather than absent when
+  /// there is nothing to put in them: a widget that comes and goes takes the
+  /// subtree's element with it, and a zero-size box costs a layout and
+  /// nothing else.
+  Widget _rowsAround(Widget block) {
+    if (!ChecklistView.showsCheckboxes(node)) return block;
+    final order = ChecklistOrder(node.parent?.children ?? [node]);
+    final ticked = ChecklistView.isChecked(node);
+    final header = order.headsTheCheckedSection(node)
+        ? CheckedSectionHeader(
+            count: order.ticked.length,
+            collapsed: section.isCollapsed,
+            onToggle: section.toggle,
+          )
+        : null;
+    // A ticked line under a collapsed section renders nothing at all, and
+    // its header still does.
+    if (ticked && section.isCollapsed) {
+      return header ?? const SizedBox.shrink();
+    }
+    final drawnParent = order.drawnParentFor(node);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header ?? const SizedBox.shrink(),
+        drawnParent == null
+            ? const SizedBox.shrink()
+            : DuplicatedParentLine(parent: drawnParent, lineHeight: lineHeight),
+        Padding(
+          padding: EdgeInsets.only(
+            left: ChecklistOrder.isIndented(node)
+                ? NoteLineGutter.indentStep
+                : 0,
+          ),
+          child: Opacity(
+            opacity: ticked ? AppTheme.checkedLineOpacity : 1.0,
+            child: block,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// What a note's editor answers a typed character with.

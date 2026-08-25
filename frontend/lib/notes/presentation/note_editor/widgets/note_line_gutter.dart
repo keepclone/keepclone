@@ -2,6 +2,7 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../domain/checklist_view.dart';
 import '../line_reorder_controller.dart';
 import 'note_checkbox.dart';
 import 'note_drag_handle.dart';
@@ -14,13 +15,15 @@ import 'note_drag_handle.dart';
 /// `MouseRegion` — so the handle joins the box in the slot that is always
 /// there rather than taking the empty one beside it
 /// (`frontend/doc/architecture/editor-screen.md`). Keeping them together is
-/// also what makes them one thing for `F010` to indent sideways.
+/// also what makes them one thing to indent sideways: a level of nesting
+/// moves the whole gutter and the words after it, as one row.
 ///
-/// **A note this device may not write shows no handles and keeps their
-/// width.** A trashed note and one frozen by sync are read, and a grip on a
-/// line that cannot move is a control that lies; but the boxes still have to
-/// sit in the column an editable note's do, or opening a note in the trash
-/// would shift its whole text sideways.
+/// **A line that cannot be moved shows no handle and keeps its width.** A
+/// trashed note and one frozen by sync are read, and a ticked line's place
+/// is the note's own order to decide — a grip on either is a control that
+/// lies. But the boxes still have to sit in the column a movable line's do,
+/// or ticking a line, or opening a note in the trash, would shift its whole
+/// text sideways.
 class NoteLineGutter extends StatelessWidget {
   const NoteLineGutter({
     super.key,
@@ -38,9 +41,17 @@ class NoteLineGutter extends StatelessWidget {
   /// The drag a handle starts.
   final LineReorderController controller;
 
+  /// How far one level of nesting insets a row.
+  ///
+  /// Exactly the column the box stands in, so a nested line's box sits where
+  /// its parent's words begin — the step a bulleted line already indents its
+  /// text by, and the same one Google Keep nests a checklist item with.
+  static const indentStep = NoteCheckbox.width + NoteCheckbox.gap;
+
   @override
   Widget build(BuildContext context) {
     final editorState = context.read<EditorState>();
+    final movable = editorState.editable && !ChecklistView.isChecked(node);
     return Row(
       mainAxisSize: MainAxisSize.min,
       // The line's own row starts its children at the top, and a wrapped line
@@ -48,7 +59,7 @@ class NoteLineGutter extends StatelessWidget {
       // one beside its middle.
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (editorState.editable)
+        if (movable)
           NoteDragHandle(
             node: node,
             lineHeight: lineHeight,

@@ -827,14 +827,16 @@ both directions. Nothing converts to AppFlowy's `todo_list` node — that node
 replaces the line's block type, which is exactly the behaviour Keep does not
 have — and it is not used anywhere in this client.
 
-**Two attributes carry the whole feature, both inside the document.**
+**Four attributes carry the whole feature, all inside the document.**
 `checkboxes` on the document root says the mode is on; `checked` on a line
-says that line is ticked, and is *absent* rather than false when it is not.
-`Document.update` special-cases the empty path, so setting the root's
-attribute is an ordinary, undoable, persisted transaction, and `Node.toJson`
-emits `data` for any node with attributes — so both round-trip through
-`content_json` untouched. There is no wire change, no schema change and
-nothing a blind server could read
+says that line is ticked; `indent` says it is nested one level under the line
+above; and `order` is its place in the note's own order. Each is *absent*
+rather than false or zero when it has nothing to say, so an untouched note
+carries no mention of any of them. `Document.update` special-cases the empty
+path, so setting the root's attribute is an ordinary, undoable, persisted
+transaction, and `Node.toJson` emits `data` for any node with attributes — so
+all four round-trip through `content_json` untouched. There is no wire change,
+no schema change and nothing a blind server could read
 ([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md),
 [ADR-0011](../../../doc/adr/0011-one-snapshot-per-note.md)).
 
@@ -853,9 +855,12 @@ Keep splits the two controls the same way.
 **Hiding a list that has ticks in it asks first.** `Delete checked items?`,
 with `Delete` and `Keep`; dismissing it cancels the hide and changes nothing
 at all. The other two commands ask nothing — each is one undoable transaction
-and the bar at the other end of the note offers the undo. **Ticks never
-survive hiding either way**, so showing the boxes again gives every line an
-empty box, which is what Keep does.
+and the bar at the other end of the note offers the undo. **Nothing about the
+mode survives hiding**: not the ticks, not the nesting, not the order, so
+showing the boxes again gives every line an empty box at level zero, which is
+what Keep does. What hiding does *not* do is put the lines back — every line
+stays where the sinking left it, because the order the reader last saw is the
+order they keep.
 
 **Each command is one transaction, so one undo takes all of it back** —
 including the delete, which drops the ticked lines and clears the root flag
@@ -933,9 +938,16 @@ the result, so the wrapper's own widget is built by the *page*, while
 `BlockComponentContainer` puts the `ChangeNotifierProvider<Node>` and its
 `Consumer` *inside* what it wrapped. Updating an attribute on a line notifies
 that line and nothing else, so the block repaints and the wrapper keeps
-whatever it decided last time the page was built. The dim over a ticked line
-therefore listens to the node itself. Anything else put in this wrapper needs
-the same, or it will be right on first paint and wrong forever after.
+whatever it decided last time the page was built. Anything put in this wrapper
+needs a listenable of its own, or it will be right on first paint and wrong
+forever after.
+
+The dim over a ticked line listens to the node, which is enough for something
+about *that* line. The rest of what the wrapper draws is not: which line the
+checked section's header belongs above, and which lines are given a copy of
+their parent, are answers about the whole note, and a tick notifies one line.
+So the wrapper listens to the node **and** to `CheckedSection`, which
+re-notifies on every transaction and holds the fold.
 
 ### AppFlowy's standard character shortcuts turn `[] ` into a checkbox
 
@@ -974,6 +986,133 @@ that measures rendered text has to take its theme from a `BuildContext` or it
 will lay the note out at Flutter's fallback size while the code around it
 computes with the body's.
 
+## A ticked item sinks, and nests one level
+
+Google Keep, checked on 2026-08-21: a ticked item drops below the unticked
+ones into a collapsible `N checked items` section, and an item can be nested
+one level under the item above it — one level, and checkbox items only. This
+is that, and the shape it takes is decided by two things the editor will not
+let an embedder do.
+
+**The view order has to be the document order.** `getNodeInOffset` resolves a
+tap by binary-searching the root's children, and `SelectionServiceWidget` is
+constructed by `AppFlowyEditor` itself — there is no seam to replace it
+through, and [ADR-0006](../../../doc/adr/0006-appflowy-editor-stays.md) keeps
+the editor. So **sinking is a real move of nodes**, not a rendering order over
+an unchanged document.
+
+**Nesting cannot be node depth.** A ticked child leaves its parent and lands
+among the ticked lines, so it cannot be that parent's child in the tree — and
+a heading and a quote do not render children at all, which under a mode that
+boxes every line would swallow them silently. It is a flat `indent` attribute
+on a line that is always a child of the root, which is Keep's own model.
+
+**Which line a nested one belongs to is positional**, and nothing stores it:
+a line's parent is the nearest unindented line before it *in the note's own
+order*. No move has a parent link to maintain, no id has to be minted or kept
+unique across a fork, and a deleted parent leaves nothing to repair — except
+one case, which every command that could cause it does repair: a line left
+nested under nothing is outdented, in the transaction that left it there.
+
+**The note therefore carries a canonical order of its own.** "Its original
+place" has to survive the sink, so each line takes a rank string —
+`rankBetween`, the same function the notes list is ordered with — and the
+document is kept sorted by *unticked before ticked, then by rank*. It is a
+line attribute inside `content_json`, not a column a server orders by, so
+[ADR-0015](../../../doc/adr/0015-ordering-via-rank-strings.md) is about
+something else and the rebalance it records as unbuilt is not owed here: a
+note has tens of lines, not thousands.
+
+**Ranks are minted lazily and never eagerly.** Until the first line is ticked
+the document order *is* the note's order, so showing the boxes still writes
+one attribute and a note nobody has ticked a line in carries no ranks at all.
+The first command that has to sort gives every rankless line one, in the same
+transaction.
+
+**Checking a parent checks its children, and unchecking it unchecks them**,
+wherever they have got to — the family is read in the note's own order, so a
+child that sank earlier is still found. Each of ticking, unticking, nesting,
+outdenting and moving is **one transaction**, so one undo takes the change and
+the move it caused back together, and each writes nothing at all when it would
+change nothing.
+
+**The checked section is drawn, not stored.** A header reading `N checked
+items` stands above the first ticked line, and above a ticked line nested
+under something a copy of its parent is drawn — unchecked, handle-less, and
+answering no tap, because the line it copies is still up in the unticked list
+where it can be ticked. One copy per parent: a second ticked child reads under
+the one already standing above the first. Both rows ride **inside the wrapper
+of the line they head** rather than as items of the page, because the editor
+maps the scroll list's item indices onto the root's children one for one and
+an extra item there degrades the caret. Both register a
+`SelectionGestureInterceptor`, or a tap on either would land in the line
+underneath.
+
+**Collapsing is the screen's and never the note's.** It does not sync, it is
+not undoable, and reopening the note shows the section expanded. A ticked line
+under a collapsed section renders nothing — so it covers nothing, and the tap
+that would have found it finds the unticked line the reader can actually see.
+
+### The caret's hit-test binary-searches the root's children
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/domain/checklist_order.dart
+    - frontend/lib/notes/domain/checklist_view.dart
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+`EditorStateSelection.getNodeInOffset` walks `sortedNodes` with
+`compare: (index, rect) => rect.bottom <= offset.dy`, and `getVisibleNodes`
+above it indexes `document.root.children` by the scroll list's own item range.
+Both are correct only while a child's rectangle rises with its index. A
+rendering that sorted the ticked lines to the bottom of an unchanged document
+would therefore put the caret in the wrong line on taps that miss every
+rectangle — and the linear pass that runs first, matching a tap *inside* a
+rectangle, is what hides it in the easy cases.
+
+`SelectionServiceWidget` is built by `AppFlowyEditor` itself
+(`service/editor.dart`) and is not a constructor parameter, so there is no
+seam to replace it through. The order the reader sees has to be the order the
+document holds, and that is why ticking a line moves nodes.
+
+### A heading and a quote do not render their children
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+`NestedBlockComponentStatefulWidgetMixin` is mixed into the paragraph, the
+bulleted list and the numbered list, and into nothing else. A heading and a
+quote build their own text and stop: nodes nested under them exist in the
+document, round-trip through `content_json` and are never drawn. Under a mode
+that gives *every* line a box — headings included — nesting expressed as node
+depth would silently swallow whatever was put under one, which is half the
+reason this feature's `indent` is an attribute instead.
+
+### The rank after a line is not the rank of the line after it
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/domain/checklist_order.dart
+```
+
+`rankBetween` refuses a bound it cannot insert beneath — one ending in the
+alphabet's lowest character — but it does **not** check that its two bounds
+are the right way round. Handed a pair in the wrong order it answers a string
+that is not between them at all, and the note comes out reordered on every
+device it syncs to.
+
+Which is a live risk exactly because the document order stops being the note's
+order the moment something sinks: a line typed at the end of the unticked run
+has a ticked line after it in the document whose rank may be far lower. So the
+bound above a rankless line is *the smallest rank in the note that is above
+the bound below it*, found by looking, and never the next line's.
+
 ## A checklist line is dragged by its handle
 
 Every line that carries a box carries a grip in front of it, and the two are
@@ -988,44 +1127,60 @@ reason it uses it: it claims the pointer ahead of the scroll view's slop and
 ahead of the editor's own long press, so a drag that starts on the handle
 cannot come out as something else.
 
-**A note this device may not write shows no handles and keeps their width.**
-A grip on a line that cannot move is a control that lies; but a box that
-moved sideways when the note went into the trash would shift the whole text
-under the reader, so the column is reserved and left empty.
+**A line that cannot be moved shows no handle and keeps its width.** A note
+this device may not write is one; so is a ticked line, whose place is the
+note's own order to decide. A grip on either is a control that lies — but a
+box that moved sideways when a line was ticked, or when the note went into
+the trash, would shift the whole row under the reader, so the column is
+reserved and left empty.
 
-**A drag moves a line among its own siblings, and takes whatever is nested
-under it along.** No drag changes a line's parent, its depth or its block
-type — indentation is a separate feature and is not built. What is written is
-`ChecklistView.moveLine`: one `Transaction.moveNode`, so one undo puts the
-order back, and nothing at all when the line would land where it already is.
-Order is node order inside the document, so a reorder round-trips through
-`content_json` like any other edit: no rank string, no schema change, nothing
-a blind server could read
-([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md)).
+**A drag moves a family.** The unit is an unindented line plus the run of
+lines nested under it, and a nested line is a family of one — the lines
+around it becoming families of their own, which is what lets one nested line
+be dropped between two others under the same parent
+(`ChecklistOrder.unitsFor`). The slot the drag leaves behind is the whole
+family's height, while what is drawn under the finger is the head row alone,
+which is what Keep carries too. **Targets stop at the ticked lines**: they
+are in no unit at all, so a drop cannot cross into them.
+
+**What a drop writes is the note's own order, not a position.** The moved
+family takes fresh ranks between the families either side of it, and the
+document is re-sorted to match — one transaction, so one undo puts the order
+back, and nothing at all when the family would land where it already is. A
+nested line dropped where there is nothing above it to belong to is outdented
+in the same transaction, which is the one repair positional parentage needs.
 
 **The caret keeps its line, not its path.** A move renumbers every sibling it
 passes, so the selection is captured as the *nodes* it is in and each end is
 asked for its path again once the move is done.
 
-**A drag runs vertically only, and the line keeps its column.** However far
-sideways the finger goes, the lifted line is drawn at the horizontal position
-it started in — because sideways does not mean anything yet, and a row sliding
-off its own left edge would promise a gesture that has no answer. `F010` is
-what gives the other axis a meaning: the same handle will indent, and the
-first movement is what decides which of the two a drag is and locks it there
-for the rest of the gesture. Only `LineReorderDrag.topLeftAt` needs to change
-when it does; nothing that resolves a target reads the horizontal at all.
+**The first movement decides the axis, and it holds for the rest of the
+gesture.** Down means a new place in the note and sideways means one level of
+nesting, and whichever of the two the first movement past `kTouchSlop` is
+longer in is what the drag becomes — so a slow diagonal grab comes out as the
+gesture it leans into rather than as whichever axis was tested first. A
+vertical drag keeps the column it started in and a horizontal one keeps the
+row; before the first movement, the row has not moved at all. A horizontal
+drag scrolls nothing, aims at nothing and moves no other line: it clamps to
+one indent step, refuses to follow the finger in a direction the line cannot
+go, and snaps on release to whichever side of half a step it ended on.
+
+**The sideways nudge is paint, never layout** — the rule the shift the other
+lines take already follows. A lifted row laid out one indent step further in
+is a row the note is one indent step too narrow for, which comes out as an
+overflow rather than as a nudge and re-wraps the very words being carried.
 
 ### The preview is a transform per line, and an empty slot
 
-While a drag runs, every sibling of the dragged line is drawn — not laid out
-— one dragged-line height aside, in the direction that opens the gap the drop
+While a drag runs, every other unit of the note is drawn — not laid out — one
+dragged-family height aside, in the direction that opens the gap the drop
 would land in, over 180ms with `Curves.easeOut` (the notes list's own figures
-for the same question, `notes-list.md`). The dragged line's own slot stays
-where it is at its measured height and renders nothing, and the siblings pass
-*through* it. Two things fall out of that: the note's total extent — and so
-its scroll — is unchanged for the whole drag, and the one gap on screen is
-the slot the line would land in.
+for the same question, `notes-list.md`). The dragged family's own slot stays
+where it is at its measured height and renders nothing — the head row is
+lifted out of it and the lines nested under it keep their slots and draw
+nothing — and the other units pass *through* it. Two things fall out of that:
+the note's total extent — and so its scroll — is unchanged for the whole drag,
+and the one gap on screen is the slot the family would land in.
 
 `ReorderingLine` is what each line is wrapped in, and it wraps the **block
 builders' output** rather than riding `AppFlowyEditor`'s `blockWrapper`: the
@@ -1129,10 +1284,15 @@ trap:
 
 A ticked line is dimmed by an `Opacity` applied *around the block in the
 note*, through `blockWrapper`. The lifted line's render object is not under
-that `Opacity` any more — it hangs off the overlay — so a ticked line would
-come back to full strength the moment it left the ground. It carries its own
-dim while it is in the air, and its own background for the same class of
-reason: the lines underneath it would otherwise read through it.
+that `Opacity` any more — it hangs off the overlay — so a line dimmed in the
+note would come back to full strength the moment it left the ground. It
+carries its own dim while it is in the air, and its own background for the
+same class of reason: the lines underneath it would otherwise read through it.
+
+A ticked line no longer *has* a handle, so today only the background is
+load-bearing; the dim is kept because it is one read of the node the line
+already makes, and because the day a ticked line can be dragged again is not
+the day anybody will remember this.
 
 The order of those two is load-bearing, and the wrong way round is a bug that
 looks like a style. The dim goes *inside* the background, never around it —
@@ -1155,10 +1315,22 @@ already in the transaction — so an insertion index at or after the node's own
 comes out one lower than it was written. The symptom is the classic one:
 dragging a line down by exactly one slot does nothing at all.
 
-`ChecklistView.moveLine` therefore takes its index in the space the line has
-**already left** — counted among the siblings it is not in — and converts.
-That space is also what makes the no-op rule one comparison: the index the
-line started at is the drop that writes nothing, from either direction.
+`ChecklistView.moveLine` therefore takes its index in the space the family has
+**already left** — counted among the units it is not in — and converts. That
+space is also what makes the no-op rule one comparison: the index the family
+started at is the drop that writes nothing, from either direction.
+
+**A chain of moves cannot be written that way at all.** `Transaction.add`
+reads every incoming path in the document *as it stood before the
+transaction* and forwards it through each operation already in it, so a
+position that only exists after those operations has no expression in that
+space — re-sorting a whole note after a tick is not a sequence of `moveNode`
+calls. What re-sorting does instead is delete each line that has to move
+through the ordinary door (`deleteNode` takes the node's own path, which the
+transaction forwards correctly) and then add the insertions **untransformed**,
+with paths taken in the list it walks alongside them. Whatever already reads
+in the target order is left alone, which is what makes that list a common
+subsequence of the two orders and therefore correct.
 
 ### An overlay child is positioned in the overlay's coordinates, not the screen's
 

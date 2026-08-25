@@ -36,7 +36,13 @@ class NoteCheckbox extends StatelessWidget {
 
   /// As wide as the column a bulleted line gives its bullet, so a boxed line
   /// and a boxed bulleted line indent their text by the same step.
-  static const _width = 26.0;
+  ///
+  /// It is also one level of nesting: a line nested under another is inset
+  /// by exactly this column plus [gap] (`widgets/note_line_gutter.dart`).
+  static const width = 26.0;
+
+  /// What separates the box from the words beside it.
+  static const gap = 4.0;
 
   /// Sized to the body text it stands beside rather than to [lineHeight],
   /// which is the line *box* and carries the leading above and below it.
@@ -68,9 +74,9 @@ class NoteCheckbox extends StatelessWidget {
                 )
               : null,
           child: Padding(
-            padding: const EdgeInsets.only(right: 4),
+            padding: const EdgeInsets.only(right: gap),
             child: SizedBox(
-              width: _width,
+              width: width,
               height: lineHeight,
               child: Icon(
                 checked ? Icons.check_box : Icons.check_box_outline_blank,

@@ -52,19 +52,20 @@ how it's built.
       ([ADR-0015](adr/0015-ordering-via-rank-strings.md))
 - [x] Settings: theme (light, dark or system), how long the trash keeps a
       note, and how much quiet earns a version snapshot
-- [x] Android + Linux desktop verified; web scaffolded
-
-### Planned, not built yet
-- [ ] Checkboxes — one document with a rendering mode on top, so every line
+- [x] Checkboxes — one document with a rendering mode on top, so every line
       gains a checkbox when the toggle is on
       ([ADR-0007](adr/0007-checklists-are-a-view.md)). Showing them, ticking
       a line, unticking everything, deleting what is ticked and hiding them
-      again all work; what is left is the ordering below, which is what
-      finishes the feature.
+      again; a ticked item sinks into a collapsible checked section below the
+      unticked ones and comes back to where it was; an item nests one level
+      under another by dragging its handle sideways, and a family moves as
+      one when it is dragged up or down
+- [x] Android + Linux desktop verified; web scaffolded
+
+### Planned, not built yet
 - [ ] Live delivery (WebSocket/SSE + push wake-up); clients poll every 5s
 - [ ] FTS search — the screen opens, and nothing searches yet. It has to be
       client-side, because the server never sees plaintext.
-- [ ] Drag-to-reorder checkbox items inside a note
 - [ ] Background images
 - [ ] Version history: older versions are kept, at a cadence you choose in
       settings, and nothing shows them yet

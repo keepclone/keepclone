@@ -1,14 +1,29 @@
 import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:flutter/gestures.dart' show kTouchSlop;
+import 'package:flutter/painting.dart' show Axis;
+
+import 'widgets/note_line_gutter.dart';
 
 /// One drag of one line, as a value: the geometry it was taken hold of with,
-/// and the slot it is currently aimed at.
+/// which way it turned out to run, and what it is currently aimed at.
 ///
-/// No widget and no render object — it turns a pointer position into an
-/// index among the dragged line's siblings, and that index into how far each
-/// of them is drawn aside. `line_reorder_controller.dart` measures the note
-/// and applies the drop; this says what the drag means.
+/// No widget and no render object — it turns a pointer position into either
+/// a slot among the note's units or a level of nesting, and that answer into
+/// how far each line is drawn aside. `line_reorder_controller.dart` measures
+/// the note and applies the drop; this says what the drag means.
+///
+/// **A unit is a family, not a line.** An unindented line takes the run
+/// nested under it, so a drag moves a whole family and the slot it leaves is
+/// that family's full height — while what is drawn under the finger is the
+/// head row alone, which is what Google Keep carries too
+/// (`notes/domain/checklist_order.dart`).
+///
+/// **The first movement decides the axis, and it is held for the rest of the
+/// gesture.** Sideways means one level of nesting and downwards means a new
+/// place in the note; a drag that could change its mind halfway would answer
+/// a slow diagonal grab with whichever meaning the finger last leaned into.
 ///
 /// **The geometry is captured once, at the grab, and re-anchored only by the
 /// scroll.** Every position here is measured before the preview exists,
@@ -19,129 +34,227 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 /// the captured frame afterwards is the scroll, and that is a number anybody
 /// can read (`frontend/doc/architecture/editor-screen.md`).
 class LineReorderDrag {
-  const LineReorderDrag({
+  LineReorderDrag({
     required this.line,
+    required this.units,
     required this.from,
     required this.target,
     required this.centres,
     required this.size,
+    required this.unitHeight,
     required this.grab,
     required this.origin,
     required this.startScrollOffset,
-  });
+    required this.mayIndent,
+    required this.mayOutdent,
+    this.axis,
+  }) : _unitOf = _placesIn(units);
 
-  /// The line under the finger.
+  /// The line under the finger, which is the head of the unit it moves.
   final Node line;
 
-  /// Where that line sits among its siblings, as the note stood at the grab.
+  /// The units the drag moves among, in the order the note reads them
+  /// (`ChecklistOrder.unitsFor`).
+  final List<List<Node>> units;
+
+  /// Where the dragged unit sits among them, as the note stood at the grab.
   final int from;
 
-  /// Where it would land, counted among **the siblings it is not in** — so
+  /// Where it would land, counted among **the units it is not in** — so
   /// [from] is the drop that writes nothing, in either direction
   /// (`notes/domain/checklist_view.dart`).
   final int target;
 
-  /// Each sibling's centre, measured down from the dragged line's own top,
-  /// in the note as it stood at the grab.
+  /// Each unit's centre, measured down from the dragged unit's own top, in
+  /// the note as it stood at the grab.
   ///
-  /// Null for a sibling the note had not built: a line far outside the
-  /// viewport has no height to aim at until auto-scroll brings it in.
+  /// Null for a unit the note had not built: a line far outside the viewport
+  /// has no height to aim at until auto-scroll brings it in.
   final List<double?> centres;
 
-  /// How big the dragged line is, subtree and all.
+  /// How big the row under the finger is — the unit's head alone.
   final Size size;
 
-  /// Where inside that line the finger took hold, so the same point stays
+  /// How tall the whole unit is, which is the slot it leaves behind and how
+  /// far the lines it passes are drawn aside.
+  final double unitHeight;
+
+  /// Where inside that row the finger took hold, so the same point stays
   /// under the pointer for the whole drag.
   final Offset grab;
 
-  /// The dragged line's top-left in global coordinates, at the grab.
+  /// The dragged row's top-left in global coordinates, at the grab.
   final Offset origin;
 
   /// What the note was scrolled to at the same moment.
   final double startScrollOffset;
 
-  /// The same drag, aimed at [target] — and, when a sibling has been laid
-  /// out since the grab, re-placed against [centres] that now know about it.
-  LineReorderDrag towards(int target, {List<double?>? centres}) =>
-      LineReorderDrag(
-        line: line,
-        from: from,
-        target: target,
-        centres: centres ?? this.centres,
-        size: size,
-        grab: grab,
-        origin: origin,
-        startScrollOffset: startScrollOffset,
-      );
+  /// Whether dragging right, or left, means anything for this line
+  /// (`ChecklistOrder.canIndent`).
+  final bool mayIndent;
+  final bool mayOutdent;
 
-  /// Whether a drop now would move the line at all.
+  /// Which way this drag runs, or null until its first movement says.
+  final Axis? axis;
+
+  final Map<Node, int> _unitOf;
+
+  /// The same drag, aimed at [target] — and, when a unit has been laid out
+  /// since the grab, re-placed against [centres] that now know about it.
+  LineReorderDrag towards(int target, {List<double?>? centres}) =>
+      _sameBut(target: target, centres: centres);
+
+  /// The same drag, with its axis decided — if the finger has gone far
+  /// enough from where it took hold to say which axis that is.
+  ///
+  /// Whichever of the two the movement is longer in wins, so a diagonal grab
+  /// comes out as the gesture it leans into rather than as whichever axis
+  /// was tested first.
+  LineReorderDrag decidedAt(Offset globalPosition) {
+    if (axis != null) return this;
+    final moved = globalPosition - origin - grab;
+    if (moved.distance < kTouchSlop) return this;
+    return _sameBut(
+      axis: moved.dx.abs() > moved.dy.abs() ? Axis.horizontal : Axis.vertical,
+    );
+  }
+
+  /// Whether a drop now would move the unit at all.
   bool get moves => target != from;
 
-  /// Whether [node] is the line under the finger.
+  /// Whether [node] is the row under the finger.
   bool lifts(Node node) => identical(node, line);
 
-  /// Whether [node] is one of the lines this drag moves aside: a sibling of
-  /// the one under the finger, and not that line itself.
-  bool shifts(Node node) => !lifts(node) && identical(node.parent, line.parent);
+  /// Whether [node] rides along with the row under the finger and so draws
+  /// nothing: a line nested under it, which Keep does not carry visibly
+  /// either. Its slot stays, which is what keeps the note's extent unchanged.
+  bool hides(Node node) => !lifts(node) && _unitOf[node] == from;
 
-  /// Which slot the line is aimed at, with the pointer at [globalPosition]
+  /// Whether [node] is one of the lines this drag moves aside.
+  bool shifts(Node node) {
+    final unit = _unitOf[node];
+    return unit != null && unit != from;
+  }
+
+  /// Which slot the unit is aimed at, with the pointer at [globalPosition]
   /// and the note scrolled to [scrollOffset].
   ///
-  /// A sibling counts as passed once the dragged line's centre is below its
+  /// A unit counts as passed once the dragged one's centre is below its
   /// centre, both read in the layout the note had at the grab — which is why
   /// the answer is the same whether the finger moved down or the note
   /// scrolled up under it.
   int targetAt(Offset globalPosition, double scrollOffset) {
-    final centre = _topAt(globalPosition, scrollOffset) + size.height / 2;
+    final centre = _topAt(globalPosition, scrollOffset) + unitHeight / 2;
     var slot = 0;
-    for (var sibling = 0; sibling < centres.length; sibling++) {
-      if (sibling == from) continue;
-      final other = centres[sibling];
-      // A sibling the note never built has no centre to compare against. It
-      // is still on one side of this line or the other, and its index is
-      // what says which — an unmeasured sibling is always outside the run of
+    for (var unit = 0; unit < centres.length; unit++) {
+      if (unit == from) continue;
+      final other = centres[unit];
+      // A unit the note never built has no centre to compare against. It is
+      // still on one side of this one or the other, and its index is what
+      // says which — an unmeasured unit is always outside the run of
       // measured ones around [from].
-      if (other == null ? sibling < from : other < centre) slot++;
+      if (other == null ? unit < from : other < centre) slot++;
     }
     return slot;
   }
 
-  /// How far the sibling at [index] is drawn from where it sits, while this
-  /// drag runs.
+  /// How far the line [node] is drawn from where it sits, while this drag
+  /// runs.
   ///
-  /// The dragged line's own slot does not move: it renders nothing, and the
-  /// siblings between it and the target pass through it. Every line either
-  /// side stays put, so the note's total extent — and its scroll — is the
-  /// same for the whole drag, and the gap that opens is the slot the line
-  /// would land in.
-  double shiftFor(int index) {
-    if (index == from) return 0;
-    final without = index < from ? index : index - 1;
-    if (without >= from && without < target) return -size.height;
-    if (without >= target && without < from) return size.height;
+  /// The dragged unit's own slot does not move: it renders nothing, and the
+  /// units between it and the target pass through it. Everything either side
+  /// stays put, so the note's total extent — and its scroll — is the same for
+  /// the whole drag, and the gap that opens is the slot the unit would land
+  /// in.
+  double shiftFor(Node node) {
+    final unit = _unitOf[node];
+    if (unit == null || unit == from || axis == Axis.horizontal) return 0;
+    final without = unit < from ? unit : unit - 1;
+    if (without >= from && without < target) return -unitHeight;
+    if (without >= target && without < from) return unitHeight;
     return 0;
   }
 
-  /// Where the lifted line is drawn, with the pointer at [globalPosition].
+  /// How far sideways the row is drawn, with the pointer at [globalPosition].
   ///
-  /// **Vertically only.** The line keeps the column it started in however far
-  /// sideways the finger goes, because sideways does not mean anything yet: a
-  /// line moves among its siblings and nothing here changes its depth. A row
-  /// that slid off its own left edge would be promising a gesture that has no
-  /// answer. Indentation is what gives the other axis a meaning, and it is
-  /// what will decide from the first movement which of the two a drag is.
-  Offset topLeftAt(Offset globalPosition) =>
-      Offset(origin.dx, globalPosition.dy - grab.dy);
+  /// One level of nesting and no further, and nothing at all in a direction
+  /// this line cannot go: a row that followed the finger somewhere it cannot
+  /// be dropped would be promising a gesture with no answer.
+  double sidewaysAt(Offset globalPosition) {
+    if (axis != Axis.horizontal) return 0;
+    final moved = globalPosition.dx - origin.dx - grab.dx;
+    return moved.clamp(
+      mayOutdent ? -NoteLineGutter.indentStep : 0.0,
+      mayIndent ? NoteLineGutter.indentStep : 0.0,
+    );
+  }
 
-  /// What the lifted line covers there, which is what the auto-scroller is
+  /// The level the line takes when the finger lifts at [globalPosition], or
+  /// null when the row did not travel far enough to mean anything.
+  ///
+  /// Half a step is the line between the two: the row snaps to whichever
+  /// side of it the gesture ended on.
+  int? indentAfter(Offset globalPosition) {
+    final sideways = sidewaysAt(globalPosition);
+    if (sideways >= NoteLineGutter.indentStep / 2) return 1;
+    if (sideways <= -NoteLineGutter.indentStep / 2) return 0;
+    return null;
+  }
+
+  /// Where the lifted row is drawn, with the pointer at [globalPosition].
+  ///
+  /// A vertical drag keeps the column it started in, and a horizontal one
+  /// keeps the row: each axis moves the row in its own and holds it in the
+  /// other, which is what makes the locked axis visible rather than merely
+  /// true. Before the first movement has decided, the row has not moved at
+  /// all.
+  Offset topLeftAt(Offset globalPosition) => switch (axis) {
+    Axis.vertical => Offset(origin.dx, globalPosition.dy - grab.dy),
+    Axis.horizontal => Offset(
+      origin.dx + sidewaysAt(globalPosition),
+      origin.dy,
+    ),
+    null => origin,
+  };
+
+  /// What the lifted row covers there, which is what the auto-scroller is
   /// asked to keep inside the note.
   Rect boundsAt(Offset globalPosition) => topLeftAt(globalPosition) & size;
 
-  /// The dragged line's current top, measured in the frame [centres] are in.
+  /// The dragged unit's current top, measured in the frame [centres] are in.
   double _topAt(Offset globalPosition, double scrollOffset) =>
       globalPosition.dy -
       grab.dy -
       origin.dy +
       (scrollOffset - startScrollOffset);
+
+  LineReorderDrag _sameBut({int? target, List<double?>? centres, Axis? axis}) =>
+      LineReorderDrag(
+        line: line,
+        units: units,
+        from: from,
+        target: target ?? this.target,
+        centres: centres ?? this.centres,
+        size: size,
+        unitHeight: unitHeight,
+        grab: grab,
+        origin: origin,
+        startScrollOffset: startScrollOffset,
+        mayIndent: mayIndent,
+        mayOutdent: mayOutdent,
+        axis: axis ?? this.axis,
+      );
+
+  /// Which unit each line belongs to, by identity: a `Node` carries no
+  /// equality of its own, and every line of the note asks this on every
+  /// frame of a drag.
+  static Map<Node, int> _placesIn(List<List<Node>> units) {
+    final places = Map<Node, int>.identity();
+    for (var unit = 0; unit < units.length; unit++) {
+      for (final line in units[unit]) {
+        places[line] = unit;
+      }
+    }
+    return places;
+  }
 }

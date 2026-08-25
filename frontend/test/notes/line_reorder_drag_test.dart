@@ -2,37 +2,55 @@ import 'dart:ui';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
+import 'package:flutter/painting.dart' show Axis;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/notes/presentation/note_editor/line_reorder_drag.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_line_gutter.dart';
 
 /// The arithmetic behind a line drag, with no note and no widget under it:
-/// what a pointer position means, what a scroll does to that meaning, and how
-/// far each line is drawn aside once the drag has an answer.
+/// what a pointer position means, which axis it turns out to mean it in, what
+/// a scroll does to that meaning, and how far each line is drawn aside once
+/// the drag has an answer.
 void main() {
   // Lines of one height, so every threshold below is a round number.
   const lineHeight = 20.0;
   const noteWidth = 100.0;
+  const step = NoteLineGutter.indentStep;
 
-  /// A drag of the line at [from], among [count] equal siblings, with the
-  /// finger holding it five pixels below its own top.
+  /// A drag of the unit at [from], among [count] units of [linesPerUnit]
+  /// lines each, with the finger holding it five pixels below its own top.
   ///
   /// The note starts at y=100 on the screen and is scrolled to 0, so the
   /// pointer at y=105 is the grab itself. Anything named in [unbuilt] is a
-  /// sibling the note had not laid out when the drag began.
+  /// unit the note had not laid out when the drag began. [axis] is what the
+  /// first movement of the gesture decided, and null before it has.
   LineReorderDrag heldAt(
     int from, {
     int count = 3,
+    int linesPerUnit = 1,
     List<int> unbuilt = const [],
+    Axis? axis = Axis.vertical,
+    bool mayIndent = false,
+    bool mayOutdent = false,
   }) {
     final parent = Node(
       type: 'page',
       children: [
-        for (var index = 0; index < count; index++)
+        for (var index = 0; index < count * linesPerUnit; index++)
           paragraphNode(text: 'line $index'),
       ],
     );
+    final units = [
+      for (var index = 0; index < count; index++)
+        parent.children
+            .skip(index * linesPerUnit)
+            .take(linesPerUnit)
+            .toList(growable: false),
+    ];
+    final unitHeight = lineHeight * linesPerUnit;
     return LineReorderDrag(
-      line: parent.children[from],
+      line: units[from].first,
+      units: units,
       from: from,
       target: from,
       centres: [
@@ -40,25 +58,33 @@ void main() {
           if (unbuilt.contains(index))
             null
           else
-            (index - from) * lineHeight + lineHeight / 2,
+            (index - from) * unitHeight + unitHeight / 2,
       ],
       size: const Size(noteWidth, lineHeight),
+      unitHeight: unitHeight,
       grab: const Offset(5, 5),
       origin: const Offset(0, 100),
       startScrollOffset: 0,
+      mayIndent: mayIndent,
+      mayOutdent: mayOutdent,
+      axis: axis,
     );
   }
 
-  /// The pointer, [by] pixels from where it took hold.
+  /// The pointer, [by] pixels below where it took hold.
   Offset movedBy(double by) => Offset(5, 105 + by);
 
-  /// How far every line of a three-line note is drawn from its own slot.
+  /// The pointer, [by] pixels to the right of where it took hold.
+  Offset movedSideways(double by) => Offset(5 + by, 105);
+
+  /// How far every line of the note is drawn from its own slot.
   List<double> shiftsOf(LineReorderDrag drag) => [
-    for (var index = 0; index < 3; index++) drag.shiftFor(index),
+    for (final unit in drag.units)
+      for (final line in unit) drag.shiftFor(line),
   ];
 
   group('which slot the pointer is over', () {
-    test('the line it started in, while it has barely moved', () {
+    test('the unit it started in, while it has barely moved', () {
       final drag = heldAt(0);
 
       check(drag.targetAt(movedBy(0), 0)).equals(0);
@@ -66,7 +92,7 @@ void main() {
       check(drag.targetAt(movedBy(-19), 0)).equals(0);
     });
 
-    test('the next one, once it has passed that line’s centre', () {
+    test('the next one, once it has passed that unit’s centre', () {
       final drag = heldAt(0);
 
       check(drag.targetAt(movedBy(21), 0)).equals(1);
@@ -83,11 +109,20 @@ void main() {
       check(drag.targetAt(movedBy(-41), 0)).equals(0);
     });
 
-    test('and never past the ends of the siblings', () {
+    test('and never past the ends of the units', () {
+      // Which is also what confines a drop to the unticked run: the ticked
+      // lines are in no unit at all, so there is nothing below to aim at.
       final drag = heldAt(0);
 
       check(drag.targetAt(movedBy(500), 0)).equals(2);
       check(drag.targetAt(movedBy(-500), 0)).equals(0);
+    });
+
+    test('a family is passed at its own height, not at one line’s', () {
+      final drag = heldAt(0, linesPerUnit: 2);
+
+      check(drag.targetAt(movedBy(39), 0)).equals(0);
+      check(drag.targetAt(movedBy(41), 0)).equals(1);
     });
   });
 
@@ -111,8 +146,8 @@ void main() {
     });
   });
 
-  group('a sibling the note never built', () {
-    test('is counted by which side of the dragged line it is on', () {
+  group('a unit the note never built', () {
+    test('is counted by which side of the dragged one it is on', () {
       // It has no height to aim at until auto-scroll brings it in, so the
       // line cannot land past it — but it is still above or below, and the
       // slots either side of it have to go on counting it.
@@ -125,7 +160,7 @@ void main() {
   });
 
   group('whether a drop would write anything', () {
-    test('not where the line already is', () {
+    test('not where the unit already is', () {
       check(heldAt(1).moves).isFalse();
     });
 
@@ -140,14 +175,14 @@ void main() {
       check(shiftsOf(heldAt(1))).deepEquals([0.0, 0.0, 0.0]);
     });
 
-    test('the lines it was dragged past close up over its slot', () {
-      // The dragged line's own slot stays where it is and renders nothing,
+    test('the units it was dragged past close up over its slot', () {
+      // The dragged unit's own slot stays where it is and renders nothing,
       // so the two it passed move up through it and the gap opens at the end.
       check(shiftsOf(heldAt(0).towards(2))) //
           .deepEquals([0.0, -lineHeight, -lineHeight]);
     });
 
-    test('and the lines it was dragged over step down by one line', () {
+    test('and the units it was dragged over step down by one', () {
       check(shiftsOf(heldAt(2).towards(0))) //
           .deepEquals([lineHeight, lineHeight, 0.0]);
     });
@@ -158,9 +193,45 @@ void main() {
       check(shiftsOf(heldAt(1).towards(0))) //
           .deepEquals([lineHeight, 0.0, 0.0]);
     });
+
+    test('a family moves the lines it passes by its whole height', () {
+      // Two units of two lines: the second one steps up over both of the
+      // first one's rows, so the extent the note ends at is unchanged.
+      check(
+        shiftsOf(heldAt(0, count: 2, linesPerUnit: 2).towards(1)),
+      ).deepEquals([0.0, 0.0, -2 * lineHeight, -2 * lineHeight]);
+    });
+
+    test('and a horizontal drag moves nothing aside at all', () {
+      final drag = heldAt(0, axis: Axis.horizontal, mayIndent: true);
+
+      check(shiftsOf(drag.towards(2))).deepEquals([0.0, 0.0, 0.0]);
+    });
   });
 
-  group('where the lifted line is drawn', () {
+  group('which axis the drag turned out to be', () {
+    test('neither, until the finger has left the slop behind', () {
+      final drag = heldAt(1, axis: null);
+
+      check(drag.decidedAt(movedBy(2)).axis).isNull();
+      check(drag.decidedAt(movedSideways(2)).axis).isNull();
+    });
+
+    test('the one the first real movement was longer in', () {
+      final drag = heldAt(1, axis: null);
+
+      check(drag.decidedAt(movedBy(40)).axis).equals(Axis.vertical);
+      check(drag.decidedAt(movedSideways(40)).axis).equals(Axis.horizontal);
+    });
+
+    test('and it is never asked again', () {
+      final sideways = heldAt(1, axis: null).decidedAt(movedSideways(40));
+
+      check(sideways.decidedAt(movedBy(500)).axis).equals(Axis.horizontal);
+    });
+  });
+
+  group('where the lifted row is drawn', () {
     test('under the point of it the finger took hold of', () {
       final drag = heldAt(1);
 
@@ -171,27 +242,101 @@ void main() {
       ).equals(const Rect.fromLTWH(0, 295, noteWidth, lineHeight));
     });
 
-    test('and in the column it started in, however far sideways it goes', () {
-      // Sideways means nothing yet: a line moves among its siblings, and
-      // nothing here changes its depth.
+    test('in the column it started in, while the drag runs downwards', () {
       final drag = heldAt(1);
 
       check(drag.topLeftAt(const Offset(200, 300)).dx).equals(0);
       check(drag.topLeftAt(const Offset(-200, 300)).dx).equals(0);
       check(drag.topLeftAt(const Offset(200, 300)).dy).equals(295);
     });
+
+    test('and in the row it started in, while it runs sideways', () {
+      final drag = heldAt(1, axis: Axis.horizontal, mayIndent: true);
+
+      check(drag.topLeftAt(movedSideways(10))).equals(const Offset(10, 100));
+      check(drag.topLeftAt(const Offset(5, 500)).dy).equals(100);
+    });
+
+    test('nowhere at all before the first movement has decided', () {
+      final drag = heldAt(1, axis: null);
+
+      check(drag.topLeftAt(const Offset(200, 300))) //
+          .equals(const Offset(0, 100));
+    });
+  });
+
+  group('how far sideways a row follows the finger', () {
+    test('one level of nesting and no further', () {
+      final drag = heldAt(1, axis: Axis.horizontal, mayIndent: true);
+
+      check(drag.sidewaysAt(movedSideways(step / 2))).equals(step / 2);
+      check(drag.sidewaysAt(movedSideways(500))).equals(step);
+    });
+
+    test('and not at all in a direction the line cannot go', () {
+      final drag = heldAt(1, axis: Axis.horizontal, mayIndent: true);
+
+      check(drag.sidewaysAt(movedSideways(-500))).equals(0);
+    });
+
+    test('a nested line follows the finger back the other way', () {
+      final drag = heldAt(1, axis: Axis.horizontal, mayOutdent: true);
+
+      check(drag.sidewaysAt(movedSideways(-500))).equals(-step);
+      check(drag.sidewaysAt(movedSideways(500))).equals(0);
+    });
+
+    test('and a line that can go neither way does not move', () {
+      final drag = heldAt(1, axis: Axis.horizontal);
+
+      check(drag.sidewaysAt(movedSideways(500))).equals(0);
+      check(drag.sidewaysAt(movedSideways(-500))).equals(0);
+    });
+  });
+
+  group('what the row snaps to when the finger lifts', () {
+    test('a level, once it is past half a step', () {
+      final drag = heldAt(1, axis: Axis.horizontal, mayIndent: true);
+
+      check(drag.indentAfter(movedSideways(step / 2 + 1))).equals(1);
+      check(drag.indentAfter(movedSideways(step))).equals(1);
+    });
+
+    test('nothing, while it is not', () {
+      final drag = heldAt(1, axis: Axis.horizontal, mayIndent: true);
+
+      check(drag.indentAfter(movedSideways(step / 2 - 1))).isNull();
+      check(drag.indentAfter(movedSideways(0))).isNull();
+    });
+
+    test('and the level back off, half a step the other way', () {
+      final drag = heldAt(1, axis: Axis.horizontal, mayOutdent: true);
+
+      check(drag.indentAfter(movedSideways(-step / 2 - 1))).equals(0);
+      check(drag.indentAfter(movedSideways(-1))).isNull();
+    });
   });
 
   group('which lines a drag is about', () {
-    test('the one under the finger, and its siblings', () {
+    test('the row under the finger, and the units around it', () {
       final drag = heldAt(1);
-      final siblings = drag.line.parent!.children;
+      final lines = drag.line.parent!.children;
       final stranger = paragraphNode(text: 'another note');
 
-      check(drag.lifts(siblings[1])).isTrue();
-      check(drag.shifts(siblings[1])).isFalse();
-      check(drag.shifts(siblings[0])).isTrue();
+      check(drag.lifts(lines[1])).isTrue();
+      check(drag.shifts(lines[1])).isFalse();
+      check(drag.shifts(lines[0])).isTrue();
       check(drag.shifts(stranger)).isFalse();
+    });
+
+    test('and the lines the row carries, which draw nothing', () {
+      final drag = heldAt(0, count: 2, linesPerUnit: 2);
+      final lines = drag.line.parent!.children;
+
+      check(drag.lifts(lines[0])).isTrue();
+      check(drag.hides(lines[0])).isFalse();
+      check(drag.hides(lines[1])).isTrue();
+      check(drag.hides(lines[2])).isFalse();
     });
   });
 }

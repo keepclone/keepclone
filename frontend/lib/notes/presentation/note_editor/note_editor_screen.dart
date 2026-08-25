@@ -24,6 +24,7 @@ import '../conflict_review/conflict_review_screen.dart';
 import '../conflict_review/note_copy_text.dart';
 import '../labels/labels_screen.dart';
 import '../trash/widgets/trash_confirmations.dart';
+import 'checked_section.dart';
 import 'line_reorder_controller.dart';
 import 'note_editor_style.dart';
 import 'widgets/add_to_note_sheet.dart';
@@ -125,6 +126,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// (`line_reorder_controller.dart`).
   final LineReorderController _reorder = LineReorderController();
 
+  /// Whether the checked lines are folded away, for as long as this screen is
+  /// open — and the signal every line's wrapper redraws on
+  /// (`checked_section.dart`).
+  final CheckedSection _checkedSection = CheckedSection();
+
   bool _formatting = false;
 
   /// Whether any of the note is still below the bottom strip.
@@ -160,6 +166,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     }
     _titleController.text = session.note.title;
     _session = session;
+    _checkedSection.follow(session.editorState);
     session.addListener(_onSessionChanged);
     return session;
   }
@@ -170,7 +177,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     // a drag in flight is holding nodes out of the document that went with it
     // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
     final editorState = _session?.editorState;
-    if (editorState != null) _reorder.endUnlessOn(editorState);
+    if (editorState != null) {
+      _reorder.endUnlessOn(editorState);
+      _checkedSection.follow(editorState);
+    }
     final title = _session?.note.title ?? '';
     if (_titleController.text != title) {
       _titleController.text = title;
@@ -184,6 +194,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _session?.dispose();
     _titleController.dispose();
     _reorder.dispose();
+    _checkedSection.dispose();
     super.dispose();
   }
 
@@ -304,7 +315,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                         // into a checkbox, and no `- ` turning into a bullet
                         // while the boxes are showing.
                         characterShortcutEvents: noteCharacterShortcutEvents,
-                        blockWrapper: dimCheckedLines,
+                        // The section's header, the copy of a parent whose
+                        // child has sunk away from it, the inset a nested
+                        // line reads at, and the dim over a ticked one: what
+                        // is around a line rather than in it.
+                        blockWrapper: noteLineWrapper(
+                          section: _checkedSection,
+                          lineHeight: noteBodyLineHeight(Theme.of(context)),
+                        ),
                         // Still selectable and copyable, which is what a note
                         // the user may read and not write should be.
                         editable: !readOnly,
