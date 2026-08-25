@@ -1266,21 +1266,37 @@ box that moved sideways when a line was ticked, or when the note went into
 the trash, would shift the whole row under the reader, so the column is
 reserved and left empty.
 
-**A drag moves a family.** The unit is an unindented line plus the run of
-lines nested under it, and a nested line is a family of one — the lines
-around it becoming families of their own, which is what lets one nested line
-be dropped between two others under the same parent
-(`ChecklistOrder.unitsFor`). The slot the drag leaves behind is the whole
-family's height, while what is drawn under the finger is the head row alone,
-which is what Keep carries too. **Targets stop at the ticked lines**: they
-are in no unit at all, so a drop cannot cross into them.
+**A drag moves among units, and what a unit is depends on what is being
+dragged.** A line heading a family — an unindented line with a run of lines
+nested under it — carries that run and aims only at the gaps *between*
+families: landing inside one would leave its children two levels deep, and
+there is no room for that. A line heading none aims at every gap in the
+unticked run, the gaps inside a family included, so every line is a unit of
+one and any of them can be dropped into a family (`ChecklistOrder.unitsFor`).
+"Heads a family" is read in the unticked run, so a parent whose only child is
+ticked has no family left to carry. The slot the drag leaves behind is the
+whole unit's height, while what is drawn under the finger is the head row
+alone, which is what Keep carries too. **Targets stop at the ticked lines**:
+they are in no unit at all, so a drop cannot cross into them.
 
-**What a drop writes is the note's own order, not a position.** The moved
-family takes fresh ranks between the families either side of it, and the
-document is re-sorted to match — one transaction, so one undo puts the order
-back, and nothing at all when the family would land where it already is. A
-nested line dropped where there is nothing above it to belong to is outdented
-in the same transaction, which is the one repair positional parentage needs.
+**What a drop writes is the note's own order and the level the place
+implies.** The moved run takes fresh ranks between the units either side of
+it, and the document is re-sorted to match. The level comes from where the
+run landed and not from where it came: its head takes the level of the line
+immediately below the whole run, so a line dropped into a family joins it,
+and one dropped past the end of a family — the end of the note included —
+comes out flat (`ChecklistOrder.indentAfterDrop`). That is Keep's rule in
+both directions, and it is why no drop has to be aimed at a level to change
+one. A run carrying children takes no level at all, because its children
+would then be at two. All of it is one transaction, so one undo puts the
+order and the level back together.
+
+**A drop back into the slot the line came from writes nothing at all** —
+not the order, and not the level, so a level the sideways drag put on a line
+survives a drag that moves it nowhere. A nested line dropped where there is
+nothing above it to belong to is outdented in the same transaction; the
+repair runs after the rule and so has the last word, which is what a note
+that arrived holding an orphan needs.
 
 **The caret keeps its line, not its path.** A move renumbers every sibling it
 passes, so the selection is captured as the *nodes* it is in and each end is
@@ -1296,6 +1312,12 @@ row; before the first movement, the row has not moved at all. A horizontal
 drag scrolls nothing, aims at nothing and moves no other line: it clamps to
 one indent step, refuses to follow the finger in a direction the line cannot
 go, and snaps on release to whichever side of half a step it ended on.
+
+**A vertical drag shows nothing of the level it will land at.** The row keeps
+the column it was grabbed in and the gap that opens is a slot rather than a
+level; the level appears when the finger lifts. The axis lock stays literal —
+a row that slid sideways while the finger ran down would be drawing a gesture
+the reader is not making.
 
 **The sideways nudge is paint, never layout** — the rule the shift the other
 lines take already follows. A lifted row laid out one indent step further in

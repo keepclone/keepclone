@@ -14,10 +14,12 @@ import 'widgets/note_line_gutter.dart';
 /// how far each line is drawn aside. `line_reorder_controller.dart` measures
 /// the note and applies the drop; this says what the drag means.
 ///
-/// **A unit is a family, not a line.** An unindented line takes the run
-/// nested under it, so a drag moves a whole family and the slot it leaves is
-/// that family's full height — while what is drawn under the finger is the
-/// head row alone, which is what Google Keep carries too
+/// **A unit is not always one line.** A line heading a family takes the run
+/// nested under it, so that drag moves the whole family and the slot it
+/// leaves is the family's full height — while what is drawn under the finger
+/// is the head row alone, which is what Google Keep carries too. A line
+/// heading none moves among units of one, which is what lets it be dropped
+/// inside a family. Which of the two this drag got was decided at the grab
 /// (`notes/domain/checklist_order.dart`).
 ///
 /// **The first movement decides the axis, and it is held for the rest of the

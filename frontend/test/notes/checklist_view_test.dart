@@ -55,6 +55,27 @@ void main() {
       line.delta?.toPlainText() ?? '',
   ];
 
+  /// The note as it reads, with a nested line written the way the task's
+  /// own examples write one: two spaces in front of it.
+  List<String> readingOf(EditorState editorState) => [
+    for (final line in editorState.document.root.children)
+      (ChecklistOrder.isIndented(line) ? '  ' : '') +
+          (line.delta?.toPlainText() ?? ''),
+  ];
+
+  /// A note showing its boxes, whose lines are [reading] read the same way.
+  Future<EditorState> aNoteReading(List<String> reading) async {
+    final editorState = editorSaying([
+      for (final text in reading)
+        paragraphNode(
+          text: text.trimLeft(),
+          attributes: {if (text.startsWith('  ')) ChecklistView.indentKey: 1},
+        ),
+    ]);
+    await ChecklistView(editorState).show();
+    return editorState;
+  }
+
   /// Every transaction a command applies, in order.
   ///
   /// Counted rather than the undo steps: AppFlowy merges transactions that
@@ -822,20 +843,19 @@ void main() {
     });
 
     test('a nested line moves between two under the same parent', () async {
-      final editorState = editorSaying([
-        paragraphNode(text: 'fruit'),
-        paragraphNode(text: 'apples', attributes: {ChecklistView.indentKey: 1}),
-        paragraphNode(text: 'pears', attributes: {ChecklistView.indentKey: 1}),
+      final editorState = await aNoteReading([
+        'fruit',
+        '  apples',
+        '  pears',
+        '  plums',
       ]);
-      await ChecklistView(editorState).show();
 
-      // The units are `fruit`, `apples` and `pears`, so the last slot is
-      // below both of the others.
-      await ChecklistView(editorState).moveLine(lineAt(editorState, 1), 2);
+      // Every line is a unit of one, so the slot between `fruit` and
+      // `apples` is one the drag can aim at.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 3), 1);
 
-      check(orderOf(editorState)) //
-          .deepEquals(['fruit', 'pears', 'apples']);
-      check(ChecklistOrder.isIndented(lineAt(editorState, 2))).isTrue();
+      check(readingOf(editorState)) //
+          .deepEquals(['fruit', '  plums', '  apples', '  pears']);
     });
 
     test('a nested line dropped at the top is outdented', () async {
@@ -887,6 +907,121 @@ void main() {
         check(orderOf(editorState)).deepEquals(['bread', 'jam', 'milk']);
       },
     );
+  });
+
+  group('the level a drop lands at', () {
+    // The six cases the feature was reported against, letter for letter,
+    // each one move: the position decides the level, and nothing else does.
+
+    test('a line dropped into a family joins it', () async {
+      final editorState = await aNoteReading(['A', '  B', 'C']);
+
+      // `C` into the gap between `A` and `B`.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 2), 1);
+
+      check(readingOf(editorState)).deepEquals(['A', '  C', '  B']);
+    });
+
+    test('and one dropped past the end of a family leaves it', () async {
+      final editorState = await aNoteReading(['A', '  B', 'C']);
+
+      // `B` into the gap below `C`.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 1), 2);
+
+      check(readingOf(editorState)).deepEquals(['A', 'C', 'B']);
+    });
+
+    test('a nested line dropped above its parent is flattened', () async {
+      final editorState = await aNoteReading(['A', 'B', '  C', '  D']);
+
+      // `C` into the gap between `A` and `B`, which leaves `D` under `B`.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 2), 1);
+
+      check(readingOf(editorState)).deepEquals(['A', 'C', 'B', '  D']);
+    });
+
+    test('and a flat line dropped above a nested one is nested', () async {
+      final editorState = await aNoteReading(['A', 'C', 'B', '  D']);
+
+      // `C` into the gap between `B` and `D`.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 1), 2);
+
+      check(readingOf(editorState)).deepEquals(['A', 'B', '  C', '  D']);
+    });
+
+    test('the gap below a family\'s last child is level zero', () async {
+      final editorState = await aNoteReading(['A', 'C', 'B', '  D']);
+
+      // `C` into the gap below `D`: the run below it is not nested, and
+      // that is the whole rule.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 1), 3);
+
+      check(readingOf(editorState)).deepEquals(['A', 'B', '  D', 'C']);
+    });
+
+    test('and it is level zero for a line already nested too', () async {
+      final editorState = await aNoteReading(['A', 'B', '  C', '  D']);
+
+      // `C` into the gap below `D`.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 2), 3);
+
+      check(readingOf(editorState)).deepEquals(['A', 'B', '  D', 'C']);
+    });
+
+    test('a family lands flat and keeps its children\' levels', () async {
+      final editorState = await aNoteReading(['A', '  B', 'C', '  D']);
+
+      // `C` heads a family, so it aims between families rather than into
+      // one: the first slot is above `A`.
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 2), 0);
+
+      check(readingOf(editorState)).deepEquals(['C', '  D', 'A', '  B']);
+    });
+
+    test('and it lands flat above a nested line it cannot belong to', () async {
+      // `apples` is nested under `fruit`, which was ticked on its own and
+      // has sunk: the first unticked line of the note is a nested one. The
+      // line below `bread`'s run is that nested line, and reading a level
+      // off it would leave `bread` under nothing with `pears` at two.
+      final editorState = editorSaying([
+        paragraphNode(
+          text: 'apples',
+          attributes: {ChecklistView.indentKey: 1, ChecklistView.orderKey: 'c'},
+        ),
+        paragraphNode(text: 'bread', attributes: {ChecklistView.orderKey: 'd'}),
+        paragraphNode(
+          text: 'pears',
+          attributes: {ChecklistView.indentKey: 1, ChecklistView.orderKey: 'e'},
+        ),
+        paragraphNode(
+          text: 'fruit',
+          attributes: {
+            ChecklistView.checkedKey: true,
+            ChecklistView.orderKey: 'b',
+          },
+        ),
+      ]);
+      await ChecklistView(editorState).show();
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 1), 0);
+
+      check(readingOf(editorState)) //
+          .deepEquals(['bread', '  pears', '  apples', 'fruit']);
+    });
+
+    test('a drop back into its own slot writes nothing at all', () async {
+      // Not the order, and not the level: a level the sideways drag put on
+      // a line is not the drop rule's to correct.
+      final editorState = await aNoteReading(['fruit', '  apples', 'bread']);
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(editorState).moveLine(lineAt(editorState, 1), 1);
+      await Future<void>.delayed(Duration.zero);
+
+      check(transactions).isEmpty();
+      check(readingOf(editorState)) //
+          .deepEquals(['fruit', '  apples', 'bread']);
+    });
   });
 
   group('what unchecking everything does', () {

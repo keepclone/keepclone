@@ -240,9 +240,20 @@ class ChecklistView {
   /// unit ends up at [toIndex], and [toIndex] where it started is exactly
   /// the drop that writes nothing.
   ///
+  /// **The place the drop lands in decides the level it lands at.** The
+  /// moved run's head takes the level of the line immediately below the run
+  /// once it stands there, so a line dropped into a family joins it and one
+  /// dropped past the end of a family's scope comes out flat
+  /// ([ChecklistOrder.indentAfterDrop]). A drop back into the slot the line
+  /// came from writes nothing at all — not the order, and not the level,
+  /// which is why a level the sideways drag put on a line survives a drag
+  /// that changes nothing.
+  ///
   /// The moved lines take fresh ranks between the units either side of them,
   /// and a nested line dropped where there is nothing above it to belong to
-  /// is outdented — all in the one transaction the move is.
+  /// is outdented — all in the one transaction the move is. The repair comes
+  /// after the rule and so has the last word, which is what keeps a note
+  /// that arrived holding an orphan from being handed one back.
   Future<void> moveLine(Node line, int toIndex) async {
     if (!isShowing || !_isNoteLine(line)) {
       return _moveAmongSiblings(line, toIndex);
@@ -260,6 +271,7 @@ class ChecklistView {
     final transaction = editorState.transaction;
     _mintRanks(transaction, order);
     _rerank(transaction, unit, order: order, rest: rest, toIndex: toIndex);
+    _indent(transaction, line, ChecklistOrder.indentAfterDrop(placed, unit));
     _outdent(transaction, ChecklistOrder.orphansIn(placed));
     _sortInto(transaction, _noteLines, [...placed, ...order.ticked]);
     await _applyKeepingTheCaret(transaction);
@@ -329,6 +341,10 @@ class ChecklistView {
     for (final line in checked) {
       transaction.updateNode(line, {checkedKey: null});
     }
+  }
+
+  void _indent(Transaction transaction, Node line, int indent) {
+    _write(transaction, line, {indentKey: indent == 1 ? 1 : null});
   }
 
   void _outdent(Transaction transaction, List<Node> lines) {

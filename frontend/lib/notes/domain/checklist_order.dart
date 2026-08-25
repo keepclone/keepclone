@@ -161,6 +161,30 @@ class ChecklistOrder {
     return orphans;
   }
 
+  /// The level the head of [unit] takes once [unit] stands in [reading].
+  ///
+  /// **The position decides the level.** The head is nested when the line
+  /// immediately below the whole run is nested, and flat otherwise — the
+  /// end of the run included, so a line dropped at the bottom of the note
+  /// lands flat. Below the *run* and not below the head, because a family's
+  /// own children sit under it and a head reading its first child would
+  /// nest itself.
+  ///
+  /// A unit carrying children takes no level at all. One level is all there
+  /// is, so a family that nested would leave its children at two; the slots
+  /// a family is offered already keep it out of another family's middle
+  /// ([unitsFor]), and this is the same rule where a note arrived holding a
+  /// nested line with nothing above it.
+  ///
+  /// [reading] is the order the lines are meant to be read in once the drop
+  /// has landed, not the one the document still holds.
+  static int indentAfterDrop(List<Node> reading, List<Node> unit) {
+    if (unit.length > 1) return 0;
+    final below = _placeIn(reading, unit.last) + 1;
+    if (below <= 0 || below >= reading.length) return 0;
+    return isIndented(reading[below]) ? 1 : 0;
+  }
+
   /// Whether [line] may take one level of nesting.
   ///
   /// One level is all there is, so a line already nested may not, and a line
@@ -182,37 +206,49 @@ class ChecklistOrder {
 
   /// The units a drag of [line] moves among, in the order they read.
   ///
-  /// A drag moves a whole family: an unindented line takes the run of lines
-  /// nested under it, and the slot it leaves is that whole run's height. A
-  /// nested line is a unit of one, and the lines around it are units of
-  /// their own — which is what lets one nested line be dropped between two
-  /// others under the same parent.
+  /// Which units there are is a question about what is being dragged,
+  /// because a drop now decides a level and one level is all there is:
+  ///
+  /// - **a line heading no family aims at every gap**, the gaps inside a
+  ///   family included, so every line is a unit of its own. That is a
+  ///   nested line, and equally an unindented one with nothing under it:
+  ///   either can be dropped into a family and come out nested.
+  /// - **a line heading one aims at the gaps between families**, so the
+  ///   families group and the dragged one carries its children along.
+  ///   Landing inside another family would put its children at two levels,
+  ///   and there is no room for that.
+  ///
+  /// "Heads a family" is read in the [unticked] run and not in [canonical]:
+  /// that is where the drag lives, and a parent whose only child is ticked
+  /// has no family left in it to carry.
   ///
   /// Confined to the unticked run: a ticked line carries no handle, and a
   /// drop may not cross into the ticked ones, whose order is the note's own
   /// to decide. Empty when [line] is not one of them.
   List<List<Node>> unitsFor(Node line) {
-    if (_placeIn(unticked, line) < 0) return const [];
+    final at = _placeIn(unticked, line);
+    if (at < 0) return const [];
+    if (!_headsAFamily(at)) {
+      return [
+        for (final other in unticked) [other],
+      ];
+    }
     final units = <List<Node>>[];
-    var lastUnitIsClosed = false;
-    for (final at in unticked) {
-      final startsItsOwn =
-          identical(at, line) ||
-          !isIndented(at) ||
-          units.isEmpty ||
-          lastUnitIsClosed;
-      if (startsItsOwn) {
-        units.add([at]);
-        // The dragged line, when it is nested, is a unit of one: the line
-        // after it is nested under something this drag is carrying away, so
-        // it cannot ride along and cannot rejoin the unit before it either.
-        lastUnitIsClosed = identical(at, line) && isIndented(at);
+    for (final other in unticked) {
+      if (isIndented(other) && units.isNotEmpty) {
+        units.last.add(other);
       } else {
-        units.last.add(at);
+        units.add([other]);
       }
     }
     return units;
   }
+
+  /// Whether the unticked line at [at] has a run of lines nested under it.
+  bool _headsAFamily(int at) =>
+      !isIndented(unticked[at]) &&
+      at + 1 < unticked.length &&
+      isIndented(unticked[at + 1]);
 
   /// Whether the checked section's header stands above [line].
   bool headsTheCheckedSection(Node line) =>

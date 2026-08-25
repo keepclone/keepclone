@@ -708,6 +708,21 @@ void main() {
       check(ChecklistOrder.isIndented(lineAt(editorState, 2))).isTrue();
     });
 
+    testWidgets('a line dropped into one comes out nested', (tester) async {
+      // The whole point of the finer aim: `bread` carries nothing, so it
+      // can be aimed between `fruit` and `apples`, and the line below it
+      // once it lands there is what gives it its level.
+      final editorState = await aFamily(tester);
+
+      final gesture = await dragLine(tester, editorState, 2, by: -1.3);
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(orderOf(editorState)) //
+          .deepEquals(['fruit', 'bread', 'apples']);
+      check(ChecklistOrder.isIndented(lineAt(editorState, 1))).isTrue();
+    });
+
     testWidgets('and draws only its own row while it is in the air', (
       tester,
     ) async {

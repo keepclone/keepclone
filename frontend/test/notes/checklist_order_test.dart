@@ -313,7 +313,9 @@ void main() {
   });
 
   group('the units a drag moves among', () {
-    test('a family is one unit, whoever in it is dragged', () {
+    test('a family is one unit while the line heading it is dragged', () {
+      // It has children to carry, so it aims between families: landing
+      // inside one would leave them at two levels.
       final lines = noteOf([
         line('fruit', rank: 'b'),
         line('apples', indented: true, rank: 'c'),
@@ -328,9 +330,25 @@ void main() {
       ]);
     });
 
-    test('and a nested line dragged out of one leaves units of one', () {
-      // Which is what lets a nested line be dropped between two others
-      // under the same parent.
+    test('a line heading none aims at the gaps inside one', () {
+      // `bread` carries nothing, so it may be dropped between `fruit` and
+      // `apples` and come out nested under `fruit`.
+      final lines = noteOf([
+        line('fruit', rank: 'b'),
+        line('apples', indented: true, rank: 'c'),
+        line('bread', rank: 'd'),
+      ]);
+
+      final units = ChecklistOrder(lines).unitsFor(lines[2]);
+
+      check(units.map(words)).deepEquals([
+        ['fruit'],
+        ['apples'],
+        ['bread'],
+      ]);
+    });
+
+    test('and so does a nested line dragged out of one', () {
       final lines = noteOf([
         line('fruit', rank: 'b'),
         line('apples', indented: true, rank: 'c'),
@@ -343,6 +361,23 @@ void main() {
         ['fruit'],
         ['apples'],
         ['pears'],
+      ]);
+    });
+
+    test('a parent whose only child is ticked heads no family', () {
+      // The drag lives in the unticked run, and there is nothing left of
+      // that family in it to carry.
+      final lines = noteOf([
+        line('fruit', rank: 'b'),
+        line('apples', checked: true, indented: true, rank: 'c'),
+        line('bread', rank: 'd'),
+      ]);
+
+      final units = ChecklistOrder(lines).unitsFor(lines.first);
+
+      check(units.map(words)).deepEquals([
+        ['fruit'],
+        ['bread'],
       ]);
     });
 
@@ -366,6 +401,68 @@ void main() {
       ]);
 
       check(ChecklistOrder(lines).unitsFor(lines[1])).isEmpty();
+    });
+  });
+
+  group('the level a drop lands at', () {
+    /// The rule, over the reading order a drop would leave behind.
+    int levelAfter(List<Node> reading, List<Node> unit) =>
+        ChecklistOrder.indentAfterDrop(reading, unit);
+
+    test('a line whose next line is nested is nested itself', () {
+      final lines = noteOf([
+        line('fruit', rank: 'b'),
+        line('bread', rank: 'c'),
+        line('apples', indented: true, rank: 'd'),
+      ]);
+
+      check(levelAfter(lines, [lines[1]])).equals(1);
+    });
+
+    test('and one whose next line is flat is flat', () {
+      final lines = noteOf([
+        line('fruit', rank: 'b'),
+        line('bread', rank: 'c'),
+        line('jam', rank: 'd'),
+      ]);
+
+      check(levelAfter(lines, [lines[1]])).equals(0);
+    });
+
+    test('the end of the run is flat: there is nothing below to read', () {
+      // Which is the bottom of a family too — a line dropped between a
+      // family's last child and what follows lands flat, because what
+      // follows is not nested.
+      final lines = noteOf([
+        line('fruit', rank: 'b'),
+        line('apples', indented: true, rank: 'c'),
+        line('bread', rank: 'd'),
+      ]);
+
+      check(levelAfter(lines, [lines[2]])).equals(0);
+    });
+
+    test('a run carrying children is flat whatever stands below it', () {
+      // One level is all there is, so a family that nested would leave its
+      // children at two. The only reading that offers it a nested line
+      // below is one the note arrived holding.
+      final lines = noteOf([
+        line('bread', rank: 'c'),
+        line('pears', indented: true, rank: 'd'),
+        line('apples', indented: true, rank: 'e'),
+      ]);
+
+      check(levelAfter(lines, [lines[0], lines[1]])).equals(0);
+    });
+
+    test('a line the reading does not hold takes no level', () {
+      final lines = noteOf([
+        line('fruit', rank: 'b'),
+        line('apples', indented: true, rank: 'c'),
+      ]);
+      final elsewhere = noteOf([line('bread', rank: 'd')]);
+
+      check(levelAfter(lines, elsewhere)).equals(0);
     });
   });
 
