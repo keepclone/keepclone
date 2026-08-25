@@ -23,11 +23,18 @@ import '../line_reorder_controller.dart';
 /// the same question about where a line belongs.
 ///
 /// **An immediate multi-drag recognizer, through a [RawGestureDetector]**,
-/// which is what Flutter's own `ReorderableDragStartListener` uses and for
-/// the reason it uses it: it claims the pointer on the way down, ahead of the
-/// scroll view's slop and ahead of the editor's own long press, so a drag
-/// that starts here can never come out as a scroll or as a text selection. A
-/// pan detector would have to win a fight it does not reliably win.
+/// which is what Flutter's own `ReorderableDragStartListener` uses. Nothing
+/// claims a pointer on the way down: the handle is in the same gesture arena
+/// as the note's scroll view and the editor's own selection, and it wins by
+/// asking for less movement than any of them — no distance at all, against
+/// the device's slop. A pan detector would enter that arena for taps and
+/// long presses too.
+///
+/// **Claiming is not lifting.** The row is taken on the first movement of
+/// any size and the drag still has no axis until the finger has gone
+/// `kTouchSlop` from where it took hold (`../line_reorder_drag.dart`), so a
+/// tap that drifts a pixel shows the row's own shadow where it already sits
+/// and writes nothing.
 ///
 /// **It never changes the line's height**, the rule the box beside it already
 /// keeps: exactly one body line tall, so a line does not grow around it
@@ -62,6 +69,17 @@ class NoteDragHandle extends StatelessWidget {
   /// Sized to the box's glyph rather than to [lineHeight], which is the line
   /// *box* and carries the leading above and below it.
   static const _glyph = 20.0;
+
+  /// How far the finger has to travel before the recognizer takes the
+  /// pointer: no distance at all, which is how a grip that exists for one
+  /// gesture beats a scroll view asking for the device's own slop.
+  ///
+  /// A [RawGestureDetector] hands its recognizers no gesture settings, so
+  /// without this the handle asks for `kTouchSlop` — 18 pixels, against the
+  /// 8 Android hands `Scrollable` — and the scroll view claims the pointer
+  /// ten pixels first, every time
+  /// (`frontend/doc/architecture/editor-screen.md`).
+  static const _claimsAtOnce = DeviceGestureSettings(touchSlop: 0);
 
   @override
   Widget build(BuildContext context) {
@@ -99,9 +117,10 @@ class NoteDragHandle extends StatelessWidget {
                   ImmediateMultiDragGestureRecognizer
                 >(
                   ImmediateMultiDragGestureRecognizer.new,
-                  (recognizer) =>
-                      recognizer.onStart = (globalPosition) =>
-                          _take(context, editorState, globalPosition),
+                  (recognizer) => recognizer
+                    ..gestureSettings = _claimsAtOnce
+                    ..onStart = (globalPosition) =>
+                        _take(context, editorState, globalPosition),
                 ),
           },
           child: SizedBox(

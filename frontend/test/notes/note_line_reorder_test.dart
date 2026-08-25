@@ -49,6 +49,7 @@ void main() {
     bool checkboxes = true,
     bool editable = true,
     ThemeData? theme,
+    DeviceGestureSettings? gestureSettings,
   }) async {
     final document = Document.blank();
     document.insert([0], blocks);
@@ -66,28 +67,42 @@ void main() {
           // in raw global coordinates lands exactly this far out
           // (`note_editor_screen.dart`, the overlay under the bars).
           appBar: AppBar(title: const Text('Note')),
-          body: Overlay.wrap(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: SizedBox(
-                width: noteWidth,
-                child: Builder(
-                  builder: (context) => AppFlowyEditor(
-                    editorState: editorState,
-                    editable: editable,
-                    editorStyle: noteEditorStyle(Theme.of(context)),
-                    blockComponentBuilders: noteBlockComponentBuilders(
-                      Theme.of(context),
-                      reorder: reorder,
-                      noteColour: Theme.of(context).colorScheme.surface,
-                    ),
-                    characterShortcutEvents: noteCharacterShortcutEvents(
-                      marker,
-                    ),
-                    commandShortcutEvents: noteCommandShortcutEvents(marker),
-                    blockWrapper: noteLineWrapper(
-                      section: section,
-                      lineHeight: noteBodyLineHeight(Theme.of(context)),
+          // A test window carries no gesture settings at all, so every
+          // recognizer in it falls back to `kTouchSlop` and a race decided by
+          // the device's own slop cannot be seen. A case about that race says
+          // what the device would have said
+          // (`frontend/doc/architecture/editor-screen.md`).
+          body: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(gestureSettings: gestureSettings),
+              child: Overlay.wrap(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: SizedBox(
+                    width: noteWidth,
+                    child: Builder(
+                      builder: (context) => AppFlowyEditor(
+                        editorState: editorState,
+                        editable: editable,
+                        editorStyle: noteEditorStyle(Theme.of(context)),
+                        blockComponentBuilders: noteBlockComponentBuilders(
+                          Theme.of(context),
+                          reorder: reorder,
+                          noteColour: Theme.of(context).colorScheme.surface,
+                        ),
+                        characterShortcutEvents: noteCharacterShortcutEvents(
+                          marker,
+                        ),
+                        commandShortcutEvents: noteCommandShortcutEvents(
+                          marker,
+                        ),
+                        blockWrapper: noteLineWrapper(
+                          section: section,
+                          lineHeight: noteBodyLineHeight(Theme.of(context)),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -109,6 +124,17 @@ void main() {
     paragraphNode(text: 'bread'),
     paragraphNode(text: 'jam'),
   ], editable: editable);
+
+  /// A checklist with far more lines than the viewport, under the touch slop
+  /// an Android device reports.
+  ///
+  /// Both halves are needed to see the arena at all: a note that fits is a
+  /// note whose scroll view installs no drag recognizer, and a test window
+  /// with no gesture settings is one where every recognizer in it asks for
+  /// the same `kTouchSlop`.
+  Future<EditorState> aLongList(WidgetTester tester) => showNote(tester, [
+    for (var line = 0; line < 40; line++) paragraphNode(text: 'item $line'),
+  ], gestureSettings: const DeviceGestureSettings(touchSlop: 8));
 
   Node lineAt(EditorState editorState, int index) =>
       editorState.document.root.children.elementAt(index);
@@ -209,6 +235,57 @@ void main() {
     await tester.pumpAndSettle();
     return gesture;
   }
+
+  /// What the note is scrolled to.
+  ///
+  /// Asked for the way the drag asks for it: the scroll view a handle stands
+  /// in is the one its recognizer is in the arena against
+  /// (`line_reorder_controller.dart`).
+  ScrollPosition noteScroll(WidgetTester tester) =>
+      Scrollable.of(tester.element(find.byType(NoteDragHandle).first)).position;
+
+  /// How far a finger travels between two reported moves, and the whole
+  /// reason a pull is not one `moveBy`.
+  ///
+  /// A single move past every threshold in the arena at once is resolved by
+  /// whichever recognizer is offered it first, which is the innermost — the
+  /// handle. Only a pull that arrives in steps lets a lower threshold be
+  /// reached first, and a lower threshold reached first is the defect.
+  const pullStep = 6.0;
+
+  /// Presses at [start] and pulls [by] pixels the way a finger does,
+  /// [pullStep] at a time — down when [by] is positive, up when it is
+  /// negative, and sideways when [axis] says so.
+  Future<TestGesture> pullFrom(
+    WidgetTester tester,
+    Offset start, {
+    required double by,
+    Axis axis = Axis.vertical,
+  }) async {
+    final gesture = await tester.startGesture(start);
+    final sign = by.isNegative ? -1.0 : 1.0;
+    for (var left = by.abs(); left > 0; left -= pullStep) {
+      final step = sign * (left < pullStep ? left : pullStep);
+      await gesture.moveBy(
+        axis == Axis.vertical ? Offset(0, step) : Offset(step, 0),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    return gesture;
+  }
+
+  /// Takes hold of the line at [index] and pulls it [by] whole lines.
+  Future<TestGesture> pullLine(
+    WidgetTester tester,
+    EditorState editorState,
+    int index, {
+    required double by,
+  }) => pullFrom(
+    tester,
+    tester.getCenter(handleOn(editorState, index)),
+    by: tester.getRect(blockAt(editorState, index)).height * by,
+  );
 
   /// A note whose second line is nested under its first.
   Future<EditorState> aFamily(WidgetTester tester) async {
@@ -360,6 +437,117 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
       check(orderOf(editorState)).deepEquals(['bread', 'jam', 'milk']);
+    });
+  });
+
+  group('a note long enough to scroll', () {
+    testWidgets('a pull on a handle moves the line, not the note under it', (
+      tester,
+    ) async {
+      // Upwards, on a note standing at the top of its extent: that is the
+      // one direction the scroll view has somewhere to go, so a handle that
+      // loses the pointer is seen as a note that moved and not only as a
+      // line that did not.
+      final editorState = await aLongList(tester);
+      check(
+        noteScroll(tester).maxScrollExtent,
+        because: 'a note that fits installs no scroll recognizer to lose to',
+      ).isGreaterThan(0);
+
+      final gesture = await pullLine(tester, editorState, 5, by: -2.6);
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(
+        noteScroll(tester).pixels,
+        because: 'the scroll view took the pointer off the handle',
+      ).equals(0);
+      check(orderOf(editorState).take(7)).deepEquals([
+        'item 0',
+        'item 1',
+        'item 2',
+        'item 5',
+        'item 3',
+        'item 4',
+        'item 6',
+      ]);
+    });
+
+    testWidgets('and the same pull the other way, which is the report', (
+      tester,
+    ) async {
+      final editorState = await aLongList(tester);
+
+      final gesture = await pullLine(tester, editorState, 0, by: 2.6);
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(orderOf(editorState).take(4)) //
+          .deepEquals(['item 1', 'item 2', 'item 0', 'item 3']);
+    });
+
+    testWidgets('and a pull anywhere else in a line still scrolls it', (
+      tester,
+    ) async {
+      final editorState = await aLongList(tester);
+      final line = tester.getRect(blockAt(editorState, 0));
+
+      // Upwards, because a note already at the top of its extent has nowhere
+      // to go the other way.
+      final gesture = await pullFrom(
+        tester,
+        line.center,
+        by: -line.height * 2.6,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(noteScroll(tester).pixels).isGreaterThan(0);
+      check(orderOf(editorState).take(2)).deepEquals(['item 0', 'item 1']);
+    });
+
+    testWidgets('and a sideways pull on a handle still nests the line', (
+      tester,
+    ) async {
+      final editorState = await aLongList(tester);
+
+      final gesture = await pullFrom(
+        tester,
+        tester.getCenter(handleOn(editorState, 1)),
+        by: NoteLineGutter.indentStep,
+        axis: Axis.horizontal,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(ChecklistOrder.isIndented(lineAt(editorState, 1))).isTrue();
+      check(noteScroll(tester).pixels).equals(0);
+    });
+
+    testWidgets('and a press on a handle that drifts a pixel writes nothing', (
+      tester,
+    ) async {
+      // The row is claimed on the first movement of any size, which is what
+      // wins the arena outright — so what a jittered tap must not do is write
+      // anything, not fail to be a drag.
+      final editorState = await aLongList(tester);
+      final transactions = <Transaction>[];
+      editorState.transactionStream.listen((value) {
+        final (time, transaction, _) = value;
+        if (time == TransactionTime.after) transactions.add(transaction);
+      });
+
+      final gesture = await pullFrom(
+        tester,
+        tester.getCenter(handleOn(editorState, 0)),
+        by: 1,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(transactions).isEmpty();
+      check(orderOf(editorState).take(2)).deepEquals(['item 0', 'item 1']);
+      check(noteScroll(tester).pixels).equals(0);
     });
   });
 
