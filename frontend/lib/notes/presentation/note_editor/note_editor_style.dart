@@ -432,7 +432,7 @@ class _NoteLine extends StatelessWidget {
 /// **`[] ` used to become a checkbox and no longer does.** Google Keep leaves
 /// those characters as text, and this app's checkboxes are a mode over the
 /// whole note rather than something a line opts into by being typed a certain
-/// way (`doc/adr/0007-checklists-are-a-view-over-one-content-model.md`), so
+/// way (`doc/adr/0007-checklists-are-a-view.md`), so
 /// the shortcut had nothing left to mean.
 ///
 /// **`- `, `* ` and `1. ` still convert, but not while the boxes are on** —

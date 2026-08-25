@@ -55,7 +55,7 @@ record's `## Revisions` section and in git.
 | [0004](0004-registration-is-open.md) | Registration is open | Auth | Accepted, built |
 | [0005](0005-end-to-end-encryption-is-always-on.md) | End-to-end encryption is always on | Encryption | Accepted, built |
 | [0006](0006-appflowy-editor-stays.md) | AppFlowy Editor stays | Client | Accepted, built |
-| [0007](0007-checklists-are-a-view.md) | Checklists are a view over one content model, not a second note kind | Client | Accepted, not built |
+| [0007](0007-checklists-are-a-view.md) | Checklists are a view over one content model, not a second note kind | Client | Accepted, built |
 | [0008](0008-auth-token-in-secure-storage.md) | The auth token lives in the platform keychain | Client | Accepted, built |
 | [0009](0009-no-router-until-needed.md) | No router until there is a navigation need | Client | Accepted, built |
 | [0010](0010-toolchains-pinned-in-repo.md) | Toolchains are pinned in-repo | Build | Accepted, built |

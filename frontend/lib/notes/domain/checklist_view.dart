@@ -4,7 +4,7 @@ import '../../core/util/rank_between.dart';
 import 'checklist_order.dart';
 
 /// Checkboxes as a rendering mode over one note, and the commands that
-/// change it (`doc/adr/0007-checklists-are-a-view-over-one-content-model.md`).
+/// change it (`doc/adr/0007-checklists-are-a-view.md`).
 ///
 /// It introduces no node type. A line keeps whatever block it already is —
 /// a heading stays a heading, a bulleted line keeps its bullet — and gains a

@@ -60,7 +60,7 @@ void main() {
     test('typing "[] " leaves the characters where they were typed', () async {
       // AppFlowy turns `[] ` into its own `todo_list` node. Google Keep does
       // not, and neither does this: the boxes are a mode over the whole note
-      // (`doc/adr/0007-checklists-are-a-view-over-one-content-model.md`).
+      // (`doc/adr/0007-checklists-are-a-view.md`).
       final editorState = editorSaying([paragraphNode()]);
       putTheCaretAtTheEndOf(editorState, 0);
 

@@ -59,7 +59,9 @@ how it's built.
       again; a ticked item sinks into a collapsible checked section below the
       unticked ones and comes back to where it was; an item nests one level
       under another by dragging its handle sideways, and a family moves as
-      one when it is dragged up or down
+      one when it is dragged up or down. Hiding the boxes drops the ticks and
+      the nesting for good, the way Keep does, and leaves every line where
+      the sinking put it
 - [x] Android + Linux desktop verified; web scaffolded
 
 ### Planned, not built yet
