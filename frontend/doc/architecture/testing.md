@@ -54,11 +54,20 @@ needs a running backend, because enrolment is against a real server, and it
 is run by hand rather than as part of `fvm flutter test`.
 
 Every control it reaches for is found by the name that control publishes.
-One thing it has to work around is worth knowing before changing it: **the
-editor's bottom bar sits behind the soft keyboard rather than above it**,
-while the dump still reports it at its unshifted position — so the check
-puts the keyboard away before reaching for that bar, exactly as a user has
-to.
+Three things about driving this app through `adb` are worth knowing before
+changing the check or writing another one, and each of them fails by
+looking like the app did nothing:
+
+- **The editor's bottom bar sits behind the soft keyboard rather than above
+  it**, while the dump still reports it at its unshifted position — so the
+  check puts the keyboard away before reaching for that bar, exactly as a
+  user has to.
+- [ENTER does not split a
+  line](#input-keyevent-enter-does-not-split-a-line), so a typed note is
+  one paragraph that looks like many.
+- [A sideways swipe near the note's gutter is the system's back
+  gesture](#a-sideways-swipe-near-the-notes-gutter-is-the-systems-back-gesture),
+  so it never reaches the app at all.
 
 `test_live/live_backend_sync_test.dart` runs the real sync stack against a
 real backend, driving two simulated devices through push and cross-device
@@ -286,3 +295,52 @@ so a card that wants 630 is squeezed to 600 and the failure reads as a
 `RenderFlex` overflow of exactly 30 — which looks like a wrong prediction
 and is not one. Measuring a widget's natural height needs an unbounded main
 axis: a `SingleChildScrollView` around the `Align` is enough.
+
+## `input keyevent ENTER` does not split a line
+
+```yaml
+trap:
+  binds:
+    - frontend/tool/golden_path_check.py
+```
+
+Typing a note through `adb` is not typing a note. `input text` hands its
+characters to the keyboard, which holds them as a *composition* rather than
+committing them, and a hardware ENTER arriving over a composition commits
+that composition — as a newline **inside** the paragraph, not as the block
+split the editor's own Enter handler makes. Twenty typed lines come out as
+one paragraph carrying nineteen newlines: one node, one handle, one
+checkbox, and a screenshot that is indistinguishable from twenty lines.
+
+`input keyevent SPACE` before the ENTER commits the composition, and the
+ENTER then splits. The trailing space it leaves behind is cheaper than the
+alternative in every check written so far.
+
+Assert the lines rather than assuming them, and assert them on something a
+line *has*: the handles or the boxes, one per block, and never the words on
+screen — the failure's whole shape is that the words are all there.
+
+## A sideways swipe near the note's gutter is the system's back gesture
+
+```yaml
+trap:
+  binds:
+    - frontend/tool/golden_path_check.py
+```
+
+Gesture navigation claims a strip along each side of the screen, and the
+checklist's drag handle stands about 84 pixels in on a 1080-wide device —
+inside it. So an `input swipe` from a handle towards the middle of the note
+never reaches the app: it leaves the screen, and the next dump is of the
+notes list, which reads as the gesture having done nothing. Nothing about
+the app is wrong, and no amount of aiming at the handle helps.
+
+Three-button navigation for the length of the run, and back afterwards:
+
+```sh
+adb shell cmd overlay enable  com.android.internal.systemui.navbar.threebutton
+adb shell cmd overlay disable com.android.internal.systemui.navbar.gestural
+```
+
+Only sideways gestures are affected; the golden path itself taps and
+scrolls, which is why it has never met this.

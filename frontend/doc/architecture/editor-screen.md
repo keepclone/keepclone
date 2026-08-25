@@ -1254,10 +1254,16 @@ without a pointer over the line. Google Keep splits the gesture the same way
 — **the handle drags and the row does not**, so a press anywhere else in a
 line is still a caret, a selection, or a scroll of the note. The recognizer
 is an `ImmediateMultiDragGestureRecognizer` through a `RawGestureDetector`,
-which is what Flutter's own `ReorderableDragStartListener` uses and for the
-reason it uses it: it claims the pointer ahead of the scroll view's slop and
-ahead of the editor's own long press, so a drag that starts on the handle
-cannot come out as something else.
+which is what Flutter's own `ReorderableDragStartListener` uses. **It wins
+the pointer by asking for less movement than anything else in the arena**,
+not by claiming it on the way down — nothing in the framework claims a
+pointer on the way down. Its touch slop is zero against the scroll view's
+platform one, so the first movement of any size is the handle's and a drag
+that starts there cannot come out as a scroll or a selection. What that
+costs is a tap that drifts a pixel: the row is lifted at once, and because
+the drag has no axis until `kTouchSlop` it is drawn exactly where it already
+sits and a release writes nothing — a flash of the lifted row's own shadow,
+and the price of a grip that never has to win a tie.
 
 **A line that cannot be moved shows no handle and keeps its width.** A note
 this device may not write is one; so is a ticked line, whose place is the
@@ -1382,6 +1388,49 @@ eventually past the point where the list still keeps it. Only one line is
 carried at a time, too: a second finger on a second handle is declined,
 because the geometry the first drag was measured with describes a note that
 is already showing a preview.
+
+### A `RawGestureDetector` hands its recognizers no gesture settings
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/widgets/note_drag_handle.dart
+    - frontend/test/notes/note_line_reorder_test.dart
+```
+
+`RawGestureDetectorState._syncAll` constructs each recognizer from its
+factory and runs the factory's initializer, and never assigns
+`gestureSettings`. A recognizer built that way reads `null` and
+`computeHitSlop` falls back to `kTouchSlop`, 18 logical pixels — while
+`ScrollableState.setCanDrag` gives every drag recognizer it installs
+`..gestureSettings = _mediaQueryGestureSettings`, which on Android is the
+platform's own 8. So a recognizer competing with a scroll view is ten pixels
+behind before the gesture starts, and the scroll accepts first every time.
+
+It shows up only once the note is long enough to scroll:
+`ScrollPhysics.shouldAcceptUserOffset` is false while the extent is zero, so
+`setCanDrag(false)` installs no drag recognizer at all and a note that fits
+leaves the handle alone in the arena. Sideways survives on the very same
+handle, because a `VerticalDragGestureRecognizer` accumulates only the
+vertical component and never reaches its own threshold. Vertical broken,
+sideways intact, and only past a screenful of lines is the whole shape of
+it.
+
+Flutter's own `ReorderableDragStartListener` carries the missing line —
+`createRecognizer()..gestureSettings` read from
+`MediaQuery.maybeGestureSettingsOf(context)` — which levels the two and
+leaves hit-test order to settle the tie. The handle sets a touch slop of
+zero instead, so it does not depend on the tie at all. A mouse is unaffected
+either way: `computeHitSlop` answers `kPrecisePointerHitSlop` for one
+whatever the settings say.
+
+A widget test cannot stumble into this. A test window carries no gesture
+settings, so every recognizer in it falls back to the same 18 and the handle
+wins on order — a case about the race has to give the note more lines than
+its viewport **and** a `MediaQuery` whose touch slop is below Flutter's
+default, and to pull in steps: a single move past every threshold at once is
+resolved by whichever recognizer is offered it first, which is the innermost
+one.
 
 ### `Node.key` is a `GlobalKey`, so a block cannot be built twice
 
