@@ -1598,6 +1598,47 @@ out later — auto-scroll bringing it into view — is placed by measuring its
 height and stacking that onto the neighbour whose place is already known,
 never by reading its position.
 
+### A line's block is not the row it stands in
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/line_reorder_controller.dart
+    - frontend/lib/notes/presentation/note_editor/widgets/note_line_row.dart
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+`node.key` sits on the block, and the 48dp row a checklist line stands in is
+applied *around* it — `ConstrainedBox` and `Align` in the `blockWrapper`, not
+inside the block ([above](#checkboxes-are-a-mode-over-the-note-not-a-kind-of-note),
+"A boxed line stands in a row").
+So a one-line item measures 24 through its own key and occupies 48 in the
+note, and a drag that stacked those blocks put every unit half its true pitch
+from the next.
+
+The symptom is not a wrong answer at the drop: the gap opened where the drop
+would land, every time. It is that the gap *ran away from the finger* — one
+extra slot for every row dragged past, so a drag of half a note showed its
+landing place near the bottom of it, and a pull of less than a whole row had
+already moved the line. The drop then honoured the gap, which is what made it
+read as a preview that had lost the pointer rather than as arithmetic that
+was out.
+
+`NoteLineRow` is what the wrapper marks its output with, and
+`NoteLineRow.around` is what the drag measures through: the row, with
+whatever the note draws above it, rather than the block inside. The block is
+still what `origin` and `size` are read from — that is the thing lifted into
+the air and held under the finger — and the two frames agree because the
+block is centred in its row: `centres` are stacked from an anchor on the
+block and so is the centre they are compared against, and the half-row
+between the two anchors cancels.
+
+A test that measured the block would have agreed with a drag that aimed with
+it, which is exactly what happened: `note_line_reorder_test.dart` dragged "one
+line" by a block height and passed throughout. It measures the row now, and
+"the gap opens where the finger has actually got to" is the case that fails
+without this.
+
 ### An `Opacity` in the note does not reach the overlay
 
 ```yaml

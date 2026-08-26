@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../domain/checklist_view.dart';
 import 'line_reorder_drag.dart';
+import 'widgets/note_line_row.dart';
 
 /// How fast a drag held against an edge of the note scrolls it.
 ///
@@ -250,12 +251,18 @@ class LineReorderController extends ChangeNotifier
   /// A family's height is its rows added up: that is the slot a drag of it
   /// leaves behind, and it is what keeps the note's extent unchanged while
   /// one of them is in the air.
+  ///
+  /// **The row a line stands in, never the line's own block.** A checklist
+  /// line is centred in a row of at least `noteBoxedLineMinHeight` and is
+  /// itself half that, so heights read off the blocks put every unit half
+  /// its true pitch from the next — and the gap then runs away from the
+  /// finger, twice as fast as it moves ([NoteLineRow.around]).
   static double? _heightOf(List<Node> unit) {
     var height = 0.0;
     for (final line in unit) {
-      final box = _boxOf(line);
-      if (box == null) return null;
-      height += box.size.height;
+      final row = NoteLineRow.around(line);
+      if (row == null) return null;
+      height += row.size.height;
     }
     return height;
   }
@@ -296,18 +303,13 @@ class LineReorderController extends ChangeNotifier
     return centres;
   }
 
-  /// What [node] is rendered as, or null while the note has not built it.
+  /// The block [node] is drawn as, or null while the note has not built it.
   ///
-  /// `Node.key` sits on the block's own widget, so the box this answers
-  /// covers the line and everything nested under it — which is exactly what
-  /// a move takes along.
-  static RenderBox? _boxOf(Node node) {
-    final render = node.key.currentContext?.findRenderObject();
-    if (render is! RenderBox || !render.hasSize || !render.attached) {
-      return null;
-    }
-    return render;
-  }
+  /// `Node.key` sits on the block's own widget, so this is the line as it is
+  /// painted — what the drag lifts into the air and holds under the finger.
+  /// The slot it leaves behind is taller ([_heightOf]).
+  static RenderBox? _boxOf(Node node) =>
+      NoteLineRow.measurable(node.key.currentContext?.findRenderObject());
 }
 
 /// What the recognizer on a handle drives once it has claimed the pointer.

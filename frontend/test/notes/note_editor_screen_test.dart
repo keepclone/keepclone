@@ -30,6 +30,7 @@ import 'package:keepclone/notes/presentation/note_editor/widgets/hashtag_label_p
 import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_drag_handle.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_line_row.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_label_chips.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_line_gutter.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/raise_keyboard_on_tap.dart';
@@ -2070,7 +2071,19 @@ void main() {
       await openEditor(tester, harness, noteId);
       await chooseFromTheAddSheet(tester, 'Checkboxes');
       final milk = bodyOf(tester).document.root.children.first;
-      final line = tester.getRect(find.byKey(milk.key)).height;
+      // The row the line stands in and not the block inside it: one whole
+      // line of travel is the slot the drop lands in, which is half again as
+      // tall as the block (`widgets/note_line_row.dart`).
+      final line = tester
+          .getRect(
+            find
+                .ancestor(
+                  of: find.byKey(milk.key),
+                  matching: find.byType(NoteLineRow),
+                )
+                .first,
+          )
+          .height;
 
       final start = tester.getCenter(find.byType(NoteDragHandle).first);
       final gesture = await tester.startGesture(start);

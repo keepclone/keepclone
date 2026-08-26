@@ -10,6 +10,7 @@ import 'line_reorder_controller.dart';
 import 'marker_typing.dart';
 import 'widgets/drawn_rows.dart';
 import 'widgets/note_line_gutter.dart';
+import 'widgets/note_line_row.dart';
 import 'widgets/reordering_line.dart';
 
 /// What an empty body offers, the way `Title` is what an empty title
@@ -438,7 +439,10 @@ class _NoteLine extends StatelessWidget {
     // Built once and handed through: what is around a line changes far more
     // often than the line does.
     child: child,
-    builder: (context, child) => _rowsAround(child!),
+    // Marked as the row it is, because a drag measures the slot a line
+    // occupies and the block inside it is shorter than that
+    // ([NoteLineRow.around]).
+    builder: (context, child) => NoteLineRow(child: _rowsAround(child!)),
   );
 
   /// The header, the drawn parent and the line itself, in that order.

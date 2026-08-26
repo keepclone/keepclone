@@ -14,6 +14,7 @@ import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart'
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_drag_handle.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_line_gutter.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_line_row.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/reordering_line.dart';
 
 /// Dragging a checklist line, driven over a real editor: the handle, the
@@ -152,6 +153,25 @@ void main() {
     matching: find.byType(ReorderingLine),
   );
 
+  /// How tall the row the line at [index] stands in is, which is the pitch
+  /// the note reads at and the distance one whole line is dragged by.
+  ///
+  /// **Never the block's own height.** A checklist line is centred in a row
+  /// half again as tall as it is, so a test that measured the block would
+  /// drag half a line at a time and would agree with a drag that aimed the
+  /// same way (`widgets/note_line_row.dart`).
+  double rowHeight(WidgetTester tester, EditorState editorState, int index) =>
+      tester
+          .getRect(
+            find
+                .ancestor(
+                  of: blockAt(editorState, index),
+                  matching: find.byType(NoteLineRow),
+                )
+                .first,
+          )
+          .height;
+
   /// What the lifted line is painted on: its own background and its own
   /// shadow, which only exist while it is in the air.
   BoxDecoration liftedSurfaceOf(WidgetTester tester, Finder block) =>
@@ -207,7 +227,7 @@ void main() {
     int index, {
     required double by,
   }) async {
-    final line = tester.getRect(blockAt(editorState, index)).height;
+    final line = rowHeight(tester, editorState, index);
     final start = tester.getCenter(handleOn(editorState, index));
     final gesture = await tester.startGesture(start);
     await gesture.moveBy(const Offset(0, kTouchSlop + 1));
@@ -281,7 +301,7 @@ void main() {
   }) => pullFrom(
     tester,
     tester.getCenter(handleOn(editorState, index)),
-    by: tester.getRect(blockAt(editorState, index)).height * by,
+    by: rowHeight(tester, editorState, index) * by,
   );
 
   /// A note whose second line is nested under its first.
@@ -553,7 +573,7 @@ void main() {
       tester,
     ) async {
       final editorState = await aShoppingList(tester);
-      final line = tester.getRect(blockAt(editorState, 0)).height;
+      final line = rowHeight(tester, editorState, 0);
       final wasAt = tester.getRect(blockAt(editorState, 0));
 
       final gesture = await dragLine(tester, editorState, 0, by: 2.6);
@@ -578,7 +598,7 @@ void main() {
       tester,
     ) async {
       final editorState = await aShoppingList(tester);
-      final line = tester.getRect(blockAt(editorState, 0)).height;
+      final line = rowHeight(tester, editorState, 0);
       final was = tester.getRect(blockAt(editorState, 0));
       final start = tester.getCenter(handleOn(editorState, 0));
 
@@ -721,8 +741,10 @@ void main() {
     testWidgets('and the lines it passed have moved aside by one line', (
       tester,
     ) async {
+      // One whole row, which is the slot the drop lands in -- not the block
+      // inside it, which is shorter than the space a line has to make.
       final editorState = await aShoppingList(tester);
-      final line = tester.getRect(blockAt(editorState, 0)).height;
+      final line = rowHeight(tester, editorState, 0);
       final bread = tester.getRect(blockAt(editorState, 1)).top;
       final jam = tester.getRect(blockAt(editorState, 2)).top;
 
@@ -735,6 +757,25 @@ void main() {
 
       await gesture.up();
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('and the gap opens where the finger has actually got to', (
+      tester,
+    ) async {
+      // The defect this is about: the note was aimed with the height of a
+      // line's block rather than of the row it stands in, which is half as
+      // tall -- so the gap ran ahead of the finger, one further slot for
+      // every row dragged past, and a drag of less than a row already moved
+      // the line.
+      final editorState = await aShoppingList(tester);
+      final bread = tester.getRect(blockAt(editorState, 1)).top;
+
+      final gesture = await dragLine(tester, editorState, 0, by: 0.9);
+
+      check(tester.getRect(blockAt(editorState, 1)).top).equals(bread);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      check(orderOf(editorState)).deepEquals(['milk', 'bread', 'jam']);
     });
   });
 

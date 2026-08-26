@@ -70,11 +70,23 @@ class LineReorderDrag {
   /// Each unit's centre, measured down from the dragged unit's own top, in
   /// the note as it stood at the grab.
   ///
+  /// **Rows stacked from an anchor on the block.** What is stacked is the
+  /// slot each unit occupies, while the anchor the stack starts at is
+  /// [origin] — the top of the block, which stands centred in a taller row.
+  /// So every centre here is half that difference low, and so is the centre
+  /// [targetAt] compares them against: the two are read in one frame and the
+  /// anchor cancels.
+  ///
   /// Null for a unit the note had not built: a line far outside the viewport
   /// has no height to aim at until auto-scroll brings it in.
   final List<double?> centres;
 
-  /// How big the row under the finger is — the unit's head alone.
+  /// How big the block under the finger is — the unit's head alone, as it is
+  /// painted, which is what the drag carries.
+  ///
+  /// Not the row it stood in: a checklist line is centred in one at least
+  /// `noteBoxedLineMinHeight` tall, and what the drop has to make room for is
+  /// [unitHeight].
   final Size size;
 
   /// How tall the whole unit is, which is the slot it leaves behind and how
@@ -85,7 +97,8 @@ class LineReorderDrag {
   /// under the pointer for the whole drag.
   final Offset grab;
 
-  /// The dragged row's top-left in global coordinates, at the grab.
+  /// The dragged block's top-left in global coordinates, at the grab, which
+  /// is the anchor [centres] are stacked from.
   final Offset origin;
 
   /// What the note was scrolled to at the same moment.
