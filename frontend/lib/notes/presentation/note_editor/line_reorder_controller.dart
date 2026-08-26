@@ -89,8 +89,16 @@ class LineReorderController extends ChangeNotifier
     if (box == null || scrollable == null) return null;
     final from = units.indexWhere((unit) => identical(unit.first, line));
     if (from < 0) return null;
+    final row = NoteLineRow.around(line);
+    if (row == null) return null;
     final heights = [for (final unit in units) _heightOf(unit)];
-    if (heights[from] == null) return null;
+    // A family in the air stands as the one row that is in the air. What it
+    // leaves behind is the head's own row and the rest is folded away, so
+    // that is the height every unit below it is stacked from, the gap the
+    // preview opens, and how far the lines it passes move
+    // (`line_reorder_drag.dart`, `foldedHeight`).
+    final family = heights[from] ?? row.size.height;
+    heights[from] = row.size.height;
     final origin = box.localToGlobal(Offset.zero);
     _editorState = editorState;
     _scrollable = scrollable;
@@ -112,6 +120,7 @@ class LineReorderController extends ChangeNotifier
         centres: _centresFrom(heights, from),
         size: box.size,
         unitHeight: heights[from]!,
+        foldedHeight: family - heights[from]!,
         grab: globalPosition - origin,
         origin: origin,
         startScrollOffset: scrollable.position.pixels,
@@ -246,11 +255,14 @@ class LineReorderController extends ChangeNotifier
     return measured;
   }
 
-  /// How tall [unit] stands, or null while the note has not built all of it.
+  /// How tall [unit] stands in the note, or null while the note has not
+  /// built all of it.
   ///
-  /// A family's height is its rows added up: that is the slot a drag of it
-  /// leaves behind, and it is what keeps the note's extent unchanged while
-  /// one of them is in the air.
+  /// A family's height is its rows added up: that is the space a unit takes
+  /// while nothing is being dragged, and for the unit that *is* dragged it
+  /// is what the fold is measured against — the rows under the head are the
+  /// difference between this and the head's own row
+  /// (`line_reorder_drag.dart`, `foldedHeight`).
   ///
   /// **The row a line stands in, never the line's own block.** A checklist
   /// line is centred in a row of at least `noteBoxedLineMinHeight` and is

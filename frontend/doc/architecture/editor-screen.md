@@ -1401,10 +1401,13 @@ there is no room for that. A line heading none aims at every gap in the
 unticked run, the gaps inside a family included, so every line is a unit of
 one and any of them can be dropped into a family (`ChecklistOrder.unitsFor`).
 "Heads a family" is read in the unticked run, so a parent whose only child is
-ticked has no family left to carry. The slot the drag leaves behind is the
-whole unit's height, while what is drawn under the finger is the head row
-alone, which is what Keep carries too. **Targets stop at the ticked lines**:
-they are in no unit at all, so a drop cannot cross into them.
+ticked has no family left to carry. What is drawn under the finger is the head
+row alone, which is what Keep carries too, and **the family folds to match
+it**: the space it left, the gap the preview opens and the row in the reader's
+hand are one and the same size, and the drop unfolds it
+([below](#the-preview-is-a-transform-per-line-and-an-empty-slot)).
+**Targets stop at the ticked lines**: they are in no unit at all, so a drop
+cannot cross into them.
 
 **What a drop writes is the note's own order and the level the place
 implies.** The moved run takes fresh ranks between the units either side of
@@ -1454,14 +1457,33 @@ overflow rather than as a nudge and re-wraps the very words being carried.
 ### The preview is a transform per line, and an empty slot
 
 While a drag runs, every other unit of the note is drawn — not laid out — one
-dragged-family height aside, in the direction that opens the gap the drop
-would land in, over 180ms with `Curves.easeOut` (the notes list's own figures
-for the same question, `notes-list.md`). The dragged family's own slot stays
-where it is at its measured height and renders nothing — the head row is
-lifted out of it and the lines nested under it keep their slots and draw
-nothing — and the other units pass *through* it. Two things fall out of that:
-the note's total extent — and so its scroll — is unchanged for the whole drag,
-and the one gap on screen is the slot the family would land in.
+dragged row aside, in the direction that opens the gap the drop would land in,
+over 180ms with `Curves.easeOut` (the notes list's own figures for the same
+question, `notes-list.md`). The dragged unit's own slot stays where it is and
+renders nothing — the head row is lifted out of it and the lines nested under
+it keep their slots and draw nothing — and the other units pass *through* it.
+Two things fall out of that: the note's total extent — and so its scroll — is
+unchanged for the whole drag, and the one gap on screen is the slot the family
+would land in.
+
+**A family folds into the row that is in the air, and the fold is paint too.**
+The row under the finger is the head's alone, so a family that went on
+occupying three rows would have the note making room for three lines while the
+user carried one — the same complaint as a gap that runs away from the finger,
+in a second form. What folds it is one number, `LineReorderDrag.foldedHeight`:
+the unit is aimed and shifted at its head's row, and everything *below* it is
+drawn up by the rows the head gave up. The rows themselves keep their slots
+and draw nothing, so the note is exactly as long as it was and the strip that
+comes out at the foot of it is empty note.
+
+Folding it in **layout** is the version that does not work, and the reason is
+worth keeping: the note would be shorter by the folded rows, and a note
+already scrolled to its end answers a shorter note by clamping its scroll —
+which slides the content down under a finger that has not moved and takes the
+target slot with it. The drag reads that clamp the way it reads any other
+scroll, so the drop lands a slot away from the one the finger travelled to.
+`note_line_reorder_test.dart` drags the foot of a scrolled note for that
+reason alone.
 
 `ReorderingLine` is what each line is wrapped in, and it wraps the **block
 builders' output** rather than riding `AppFlowyEditor`'s `blockWrapper`: the

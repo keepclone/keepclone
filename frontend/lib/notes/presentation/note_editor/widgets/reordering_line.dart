@@ -17,9 +17,10 @@ import '../line_reorder_drag.dart';
 /// - **this line is the row under the finger**, and it is lifted out of its
 ///   own slot and drawn there, with the slot left standing at its height;
 /// - **this line is nested under that row**, and it draws nothing while
-///   keeping its slot. Google Keep carries the parent row alone too, and the
-///   family's whole height is what the drop is aimed with
-///   (`line_reorder_drag.dart`).
+///   keeping its slot. Google Keep carries the parent row alone too, so that
+///   row is what the drop is aimed with and the note below the family is
+///   drawn up over the slots it kept — a fold in paint rather than in
+///   layout (`line_reorder_drag.dart`, `foldedHeight`).
 ///
 /// **It wraps the *builder's* output, not a `blockWrapper`.** The wrapper
 /// `AppFlowyEditor` applies reaches top-level blocks only — `PageBlockComponent`

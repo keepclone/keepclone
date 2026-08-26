@@ -15,12 +15,15 @@ import 'widgets/note_line_gutter.dart';
 /// the note and applies the drop; this says what the drag means.
 ///
 /// **A unit is not always one line.** A line heading a family takes the run
-/// nested under it, so that drag moves the whole family and the slot it
-/// leaves is the family's full height — while what is drawn under the finger
-/// is the head row alone, which is what Google Keep carries too. A line
-/// heading none moves among units of one, which is what lets it be dropped
-/// inside a family. Which of the two this drag got was decided at the grab
-/// (`notes/domain/checklist_order.dart`).
+/// nested under it, so that drag moves the whole family — while what is
+/// drawn under the finger is the head row alone, which is what Google Keep
+/// carries too. **The family folds to match it**: the rows under the head
+/// draw nothing and the note below them is drawn up over their slots, so the
+/// space the family left, the gap the preview opens and the row in the
+/// reader's hand are one and the same size, and the drop unfolds it
+/// ([foldedHeight]). A line heading no family moves among units of one,
+/// which is what lets it be dropped inside a family. Which of the two this
+/// drag got was decided at the grab (`notes/domain/checklist_order.dart`).
 ///
 /// **The first movement decides the axis, and it is held for the rest of the
 /// gesture.** Sideways means one level of nesting and downwards means a new
@@ -44,6 +47,7 @@ class LineReorderDrag {
     required this.centres,
     required this.size,
     required this.unitHeight,
+    required this.foldedHeight,
     required this.grab,
     required this.origin,
     required this.startScrollOffset,
@@ -68,7 +72,8 @@ class LineReorderDrag {
   final int target;
 
   /// Each unit's centre, measured down from the dragged unit's own top, in
-  /// the note as it stood at the grab.
+  /// the note as it stood at the grab — and as the preview draws it, which
+  /// is the same note with the dragged family folded into its head.
   ///
   /// **Rows stacked from an anchor on the block.** What is stacked is the
   /// slot each unit occupies, while the anchor the stack starts at is
@@ -89,9 +94,22 @@ class LineReorderDrag {
   /// [unitHeight].
   final Size size;
 
-  /// How tall the whole unit is, which is the slot it leaves behind and how
-  /// far the lines it passes are drawn aside.
+  /// How tall the unit stands while it is in the air: the head's own row,
+  /// whatever the unit holds. It is the slot the unit leaves behind, the gap
+  /// the drop lands in, and how far the lines it passes are drawn aside.
   final double unitHeight;
+
+  /// How much of the unit is folded away while it is in the air — the rows
+  /// nested under the head, and nothing at all for a unit of one.
+  ///
+  /// **The fold is paint, like every other movement here.** The rows keep
+  /// their slots and draw nothing, and the whole note *below* the unit is
+  /// drawn this far up instead ([shiftFor]) — so what the reader sees is a
+  /// family collapsed into the row in their hand, while the note's extent,
+  /// and its scroll, have not moved. Folding it in layout would shorten the
+  /// note, and a note already scrolled to its end answers that by sliding
+  /// out from under the finger holding it.
+  final double foldedHeight;
 
   /// Where inside that row the finger took hold, so the same point stays
   /// under the pointer for the whole drag.
@@ -142,7 +160,11 @@ class LineReorderDrag {
 
   /// Whether [node] rides along with the row under the finger and so draws
   /// nothing: a line nested under it, which Keep does not carry visibly
-  /// either. Its slot stays, which is what keeps the note's extent unchanged.
+  /// either.
+  ///
+  /// Its slot stays, which is what keeps the note's extent unchanged — and
+  /// the note below is drawn over it, so what the reader sees is the family
+  /// folded away ([foldedHeight]).
   bool hides(Node node) => !lifts(node) && _unitOf[node] == from;
 
   /// Whether [node] is one of the lines this drag moves aside.
@@ -181,13 +203,23 @@ class LineReorderDrag {
   /// stays put, so the note's total extent — and its scroll — is the same for
   /// the whole drag, and the gap that opens is the slot the unit would land
   /// in.
+  ///
+  /// **Everything below the unit is also drawn up by [foldedHeight]**, which
+  /// is what closes the empty rows a folded family leaves. A line above it
+  /// takes no part of that: the fold is under the head and nothing above it
+  /// has moved.
+  ///
+  /// Nothing moves at all until the drag is known to run downwards — the
+  /// fold included, so a press that turns out to be a sideways one never
+  /// folds a family it is not going to carry anywhere.
   double shiftFor(Node node) {
     final unit = _unitOf[node];
-    if (unit == null || unit == from || axis == Axis.horizontal) return 0;
+    if (unit == null || unit == from || axis != Axis.vertical) return 0;
+    final folded = unit > from ? -foldedHeight : 0.0;
     final without = unit < from ? unit : unit - 1;
-    if (without >= from && without < target) return -unitHeight;
-    if (without >= target && without < from) return unitHeight;
-    return 0;
+    if (without >= from && without < target) return folded - unitHeight;
+    if (without >= target && without < from) return folded + unitHeight;
+    return folded;
   }
 
   /// How far sideways the row is drawn, with the pointer at [globalPosition].
@@ -252,6 +284,7 @@ class LineReorderDrag {
         centres: centres ?? this.centres,
         size: size,
         unitHeight: unitHeight,
+        foldedHeight: foldedHeight,
         grab: grab,
         origin: origin,
         startScrollOffset: startScrollOffset,

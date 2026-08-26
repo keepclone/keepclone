@@ -47,6 +47,8 @@ void main() {
             .take(linesPerUnit)
             .toList(growable: false),
     ];
+    // How tall a unit stands in the note. The dragged one stands at its
+    // head's row while it is in the air, and the difference is what folds.
     final unitHeight = lineHeight * linesPerUnit;
     return LineReorderDrag(
       line: units[from].first,
@@ -57,11 +59,14 @@ void main() {
         for (var index = 0; index < count; index++)
           if (unbuilt.contains(index))
             null
+          else if (index > from)
+            lineHeight + (index - from - 1) * unitHeight + unitHeight / 2
           else
-            (index - from) * unitHeight + unitHeight / 2,
+            (index - from) * unitHeight + lineHeight / 2,
       ],
       size: const Size(noteWidth, lineHeight),
-      unitHeight: unitHeight,
+      unitHeight: lineHeight,
+      foldedHeight: unitHeight - lineHeight,
       grab: const Offset(5, 5),
       origin: const Offset(0, 100),
       startScrollOffset: 0,
@@ -118,11 +123,15 @@ void main() {
       check(drag.targetAt(movedBy(-500), 0)).equals(0);
     });
 
-    test('a family is passed at its own height, not at one line’s', () {
+    test('a family is passed at the one row it is carried as', () {
+      // It folds into its head for the length of the drag, so what has to be
+      // covered to reach the next slot is that row and not the family's own
+      // height — the unit below it stands two lines tall all the same, and
+      // its centre is where the answer changes.
       final drag = heldAt(0, linesPerUnit: 2);
 
-      check(drag.targetAt(movedBy(39), 0)).equals(0);
-      check(drag.targetAt(movedBy(41), 0)).equals(1);
+      check(drag.targetAt(movedBy(29), 0)).equals(0);
+      check(drag.targetAt(movedBy(31), 0)).equals(1);
     });
   });
 
@@ -194,12 +203,28 @@ void main() {
           .deepEquals([lineHeight, 0.0, 0.0]);
     });
 
-    test('a family moves the lines it passes by its whole height', () {
-      // Two units of two lines: the second one steps up over both of the
-      // first one's rows, so the extent the note ends at is unchanged.
+    test('a family folds, and the note below it closes over the fold', () {
+      // Two units of two lines, aimed where it began: the dragged family's
+      // own rows keep their slots and draw nothing, and the unit below is
+      // drawn over the one row that is in the air.
+      check(
+        shiftsOf(heldAt(0, count: 2, linesPerUnit: 2)),
+      ).deepEquals([0.0, 0.0, -lineHeight, -lineHeight]);
+    });
+
+    test('and passing a unit costs the fold and one row on top of it', () {
+      // The unit below steps over the row in the air as well as over the
+      // rows the fold gave up, so the gap that opens is one row: the size of
+      // the thing that will land in it.
       check(
         shiftsOf(heldAt(0, count: 2, linesPerUnit: 2).towards(1)),
       ).deepEquals([0.0, 0.0, -2 * lineHeight, -2 * lineHeight]);
+    });
+
+    test('and nothing folds before the first movement has decided', () {
+      final held = heldAt(0, count: 2, linesPerUnit: 2, axis: null);
+
+      check(shiftsOf(held)).deepEquals([0.0, 0.0, 0.0, 0.0]);
     });
 
     test('and a horizontal drag moves nothing aside at all', () {

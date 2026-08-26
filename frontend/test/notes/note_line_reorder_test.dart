@@ -949,14 +949,40 @@ void main() {
       check(ChecklistOrder.isIndented(lineAt(editorState, 1))).isTrue();
     });
 
-    testWidgets('and draws only its own row while it is in the air', (
+    testWidgets('and a fold at the foot of a scrolled note still aims true', (
       tester,
     ) async {
-      // Keep carries the parent row alone under the finger. The rest of the
-      // family keeps its slot and draws nothing, so the gap left behind is
-      // the family's whole height and the note's extent does not change.
+      // The whole reason the fold is paint. Folded in layout, the note
+      // would be shorter by the rows the family gave up, and a note already
+      // scrolled to its end answers that by clamping — which slides the
+      // content down under a finger that has not moved and takes the slot
+      // with it. Here the extent never moves, so the drop is the same one
+      // it would be anywhere else in the note.
+      final editorState = await aLongList(tester);
+      await ChecklistView(
+        editorState,
+      ).setIndent(lineAt(editorState, 39), indent: 1);
+      await tester.pumpAndSettle();
+      final scroll = noteScroll(tester);
+      scroll.jumpTo(scroll.maxScrollExtent);
+      await tester.pumpAndSettle();
+
+      final gesture = await dragLine(tester, editorState, 38, by: -1.2);
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(orderOf(editorState).skip(36)) //
+          .deepEquals(['item 36', 'item 38', 'item 39', 'item 37']);
+    });
+
+    testWidgets('and it folds into the row that is in the air', (tester) async {
+      // Keep carries the parent row alone under the finger, so the note
+      // shows room for one row and not for three. The rows the family gave
+      // up keep their slots and draw nothing — the fold is paint, like every
+      // other movement here — and the note below is drawn over them.
       final editorState = await aFamily(tester);
       final slot = tester.getRect(slotOf(editorState, 1));
+      final fruit = tester.getRect(blockAt(editorState, 0)).top;
 
       final gesture = await dragLine(tester, editorState, 0, by: 2.6);
 
@@ -970,7 +996,16 @@ void main() {
             )
             .map((layer) => layer.visible),
       ).contains(false);
-      check(tester.getRect(slotOf(editorState, 1))).equals(slot);
+      check(
+        tester.getRect(slotOf(editorState, 1)),
+        because: 'the row it gave up is still its slot',
+      ).equals(slot);
+      check(
+        tester.getRect(blockAt(editorState, 2)).top,
+        because:
+            'and the line below is drawn over it, where the family '
+            'stood, with the one row it is aimed at open below',
+      ).isCloseTo(fruit, 0.5);
 
       await gesture.up();
       await tester.pumpAndSettle();
