@@ -340,10 +340,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                         // child has sunk away from it, the inset a nested
                         // line reads at, and the dim over a ticked one: what
                         // is around a line rather than in it.
-                        blockWrapper: noteLineWrapper(
-                          section: _checkedSection,
-                          lineHeight: noteBodyLineHeight(Theme.of(context)),
-                        ),
+                        blockWrapper: noteLineWrapper(section: _checkedSection),
                         // Still selectable and copyable, which is what a note
                         // the user may read and not write should be.
                         editable: !readOnly,
@@ -941,9 +938,32 @@ class _Header extends StatelessWidget {
 
   final bool readOnly;
 
+  /// What stands between the app bar and the title.
+  ///
+  /// Google Keep's, read off a Galaxy S23 frame where 3px is exactly 1dp.
+  /// It is paid by the field rather than by the header's `Column`, so a note
+  /// carrying an attention or a copy strip keeps that strip's own rhythm
+  /// instead of gaining 45dp above it.
+  static const _spaceAboveTheTitle = 45.0;
+
+  /// What stands between the title and the body's first line box.
+  ///
+  /// Keep's again. The 8 it replaces was `InputDecoration`'s default content
+  /// padding, which is a figure about a form field and not about a note.
+  static const _spaceBelowTheTitle = 24.0;
+
+  /// The title's own pitch, as a multiple of its font size.
+  ///
+  /// Keep's title is 24sp in a 30.3dp line box — the same 1.25 the body is
+  /// laid out at ([noteBodyLineHeightRatio]), which is what makes a title
+  /// that wraps read as part of the same note rather than as a heading in a
+  /// document. `headlineSmall` carries Material's 1.33.
+  static const _titleLineHeightRatio = noteBodyLineHeightRatio;
+
   @override
   Widget build(BuildContext context) {
     final record = attention;
+    final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -953,25 +973,38 @@ class _Header extends StatelessWidget {
         // one marker is chosen in: a record the account will not take is the
         // more urgent thing to read first.
         if (copyMark case final mark?) _CopyStrip(mark: mark),
-        TextField(
-          controller: titleController,
-          readOnly: readOnly,
-          style: Theme.of(context).textTheme.headlineSmall,
-          decoration: const InputDecoration(
-            hintText: 'Title',
-            border: InputBorder.none,
+        Padding(
+          padding: const EdgeInsets.only(
+            top: _spaceAboveTheTitle,
+            bottom: _spaceBelowTheTitle,
           ),
-          maxLines: null,
-          keyboardType: TextInputType.text,
-          textInputAction: TextInputAction.next,
-          onChanged: onTitleChanged,
-          onEditingComplete: () {
-            // Supplying this replaces the whole of Flutter's default,
-            // `clearComposing` included, and losing focus does not clear a
-            // composing region either.
-            titleController.clearComposing();
-            onMoveToBody?.call();
-          },
+          child: TextField(
+            controller: titleController,
+            readOnly: readOnly,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              height: _titleLineHeightRatio,
+            ),
+            cursorColor: AppTheme.noteCaret(theme.colorScheme),
+            cursorWidth: noteCaretWidth,
+            // Collapsed rather than borderless: an ordinary decoration
+            // supplies `vertical: 8` and floors its container at
+            // `kMinInteractiveDimension`, so a one-line title stood 48dp
+            // tall whatever its text measured and the space under it was
+            // Material's 8 rather than a figure anybody chose. Collapsing
+            // zeroes both and keeps the hint.
+            decoration: const InputDecoration.collapsed(hintText: 'Title'),
+            maxLines: null,
+            keyboardType: TextInputType.text,
+            textInputAction: TextInputAction.next,
+            onChanged: onTitleChanged,
+            onEditingComplete: () {
+              // Supplying this replaces the whole of Flutter's default,
+              // `clearComposing` included, and losing focus does not clear a
+              // composing region either.
+              titleController.clearComposing();
+              onMoveToBody?.call();
+            },
+          ),
         ),
       ],
     );

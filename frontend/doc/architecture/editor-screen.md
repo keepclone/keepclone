@@ -70,6 +70,38 @@ by the visible range on desktop and unguarded on mobile, so it would drag a
 short note's title off the top of one platform and not the other.
 `editorState.scrollableState` is the scroll view itself and is neither.
 
+**The space around the title is stated, and the field's own floor is
+dropped to state it.** Keep leaves about 45dp between the app bar and the
+title and about 24 between the title and the body's first line box; this app
+had 8 and 8, and neither was chosen — both are `InputDecoration`'s default
+content padding. Worse, an ordinary decoration floors its container at
+`kMinInteractiveDimension`, so a one-line title stood exactly 48dp tall
+whatever its text measured ([below](#an-inputdecoration-floors-its-container-at-48dp-unless-it-is-collapsed)).
+`InputDecoration.collapsed` zeroes the padding, drops the floor and keeps the
+hint, which leaves `_Header` stating all three figures itself. The padding
+sits on the field rather than on the header's `Column`, so a note carrying an
+attention or a copy strip keeps that strip's own rhythm instead of gaining
+45dp above it.
+
+#### An `InputDecoration` floors its container at 48dp unless it is collapsed
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+`_RenderDecoration` sizes the container to
+`max(contentHeight, kMinInteractiveDimension)` unless the decoration is
+dense, collapsed or expanding (`input_decorator.dart:1069`, Flutter 3.32) —
+so a field whose text is 30dp tall reports 48, and the 18dp of difference is
+distributed around the text where it reads as spacing somebody chose. It is
+the right default for a form and the wrong one for a note's title, which is
+a line of the note and not a control. `isDense: true` drops the floor but
+keeps a padding of its own; `InputDecoration.collapsed` drops both and is
+the only one of the three that leaves nothing implied — it keeps `hintText`,
+so the empty title still reads `Title`.
+
 **`NoteLabelChips` offers one gesture and no field.** Tapping any chip opens
 the label-selection screen through `openLabelSelection` — the same function
 the more menu calls, which is what makes "the same route" a fact rather than
@@ -149,6 +181,47 @@ padding — a heading keeps the spacing its block type needs.
 does get its full line box; that is accepted, and if it ever needs its own
 figure the answer is a `textStyleBuilder` with an explicit `height`, not a
 retreat from this.
+
+**Which pitch that one pitch is, is Keep's and is stated.**
+`noteBodyLineHeightRatio` is 1.25 — 16sp body text in a 20dp line box,
+measured off a Galaxy S23 frame where 3px is exactly 1dp — against
+Material's `bodyLarge`, which carries 1.50 because that is a document's
+figure. It lives in `note_editor_style.dart` and is read twice: by
+`noteEditorStyle`, which is what lays a line out, and by
+`noteBodyLineHeight`, which is what everything else measures a line
+against. It is set as `TextStyleConfiguration.lineHeight` and never as a
+`height` on the text style, for the reason [below](#a-height-on-the-notes-text-style-is-overwritten-by-textstyleconfigurationlineheight);
+the title states the same ratio for itself, since a title that wraps
+belongs to the note rather than to a document.
+
+**The caret is neutral and 1dp wide, in both text stacks.**
+`AppTheme.noteCaret` is `onSurface` — the note's own text colour, which is
+how Keep draws it (`#686868` against black text in light, `#E9EAEE` against
+`#FCFCFE` in dark) and what keeps it legible on a coloured note for the same
+reason the words on it are. The accent it replaces put an amber stroke in a
+note of black text, and the title took it from the theme while the body took
+it from `EditorStyle`, so the two were free to disagree. `noteCaretWidth`
+states the width the same way, over AppFlowy's packaged 2.0 and Flutter's
+identical `TextField` default. The *selection* keeps the accent: it is not a
+caret, and nothing was measured about it.
+
+#### A `height` on the note's text style is overwritten by `TextStyleConfiguration.lineHeight`
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+`AppFlowyRichText` builds every run as
+`textStyleConfiguration.text.copyWith(height: textStyleConfiguration.lineHeight)`
+— in `getTextSpan`, in `getPlaceholderTextSpan`, and again in
+`adjustTextSpan` — so the `height` on the style handed to
+`TextStyleConfiguration.text` never reaches the screen, and the packaged
+`lineHeight` of 1.5 is what the note is laid out at. Nothing warns: the
+style is accepted, the field is read back exactly as it was set, and the
+note simply renders at a pitch nobody chose. The pitch is a `lineHeight:`
+on the configuration, and a test that asserts it has to assert it there.
 
 **The placeholder belongs to the body, not to a line.** Keep's body is one
 field and `Note` is its hint: on screen whenever the body is empty, focused
@@ -1014,6 +1087,46 @@ showing and delegates otherwise — wrapped rather than filtered out, so the
 answer follows the mode without the editor being rebuilt when it flips. With
 the boxes off they convert as they always did.
 
+**A boxed line stands in a row, and the row is what gives the box air.**
+Google Keep's checklist item is 48dp: the box in it is an 18dp square inside
+a 24dp icon box, and the line of text beside it is 20dp — so what keeps a run
+of ticked items from reading as a stack of touching boxes is the row and not
+a small box. `noteBoxedLineMinHeight` states it, in `note_text_styles.dart`
+beside the three figures the gutter is built from, and `noteLineWrapper`
+applies it: at least 48, the line's content centred while it is shorter than
+that, and growing with its text past it. It goes on the wrapper rather than
+inside the gutter because the gutter rides in the block's own
+`actionTrailingBuilder` slot — a minimum set there would move the box and
+leave the line where it was. A line the mode gives no box gets no row either,
+or the blank a delta-less node draws would become a 48dp gap.
+
+That is also what makes the two controls legal at 24dp each. They used to be
+sized to the line's own box, which kept a 20dp glyph from ever heightening a
+line; Keep's glyph is *taller* than its line of text, so each control is now
+sized to its own glyph and the row is what absorbs the difference. Below the
+row the difference is invisible — a one-line item is centred in 48 either
+way — and above it, a line that wraps past 48 is taller than either control
+and the question does not arise.
+
+**The gutter's columns are Keep's, and the card scales them.** From the
+note's own 16dp inset: a 24dp handle, 16 to the box, a 24dp box, 12 to the
+words — 92dp to a checklist line's first letter, against Keep's ~94, the two
+dp being this app's inset against Keep's ~18. One level of nesting is the box
+column plus its gap, so a nested line's box lands exactly where its parent's
+words begin. The three shared figures live in `note_text_styles.dart` because
+a card renders what the editor renders at its own size: `noteScaledToBody`
+answers each of them at `bodyMedium`, so changing one of them changes the
+notes list too — which is the point of their being there.
+
+**The row is the one checklist figure a card does not take.** Keep stands a
+card's items 21.33dp apart where it gives them 48dp in the note — nine
+consecutive items measured flat at 64px on the same S23 frame — so
+`note_preview_plan.dart` floors a preview row at its own box and not at
+`noteBoxedLineMinHeight`. The row exists to make a control pressable and a
+card has no controls on it (`F050`); scaling it there made a checklist card
+more than twice as tall per item as the same words as plain text, which is
+what a by-hand pass against Keep's own list caught.
+
 **A new line starts unticked**, and needs nothing to make it so.
 `insertNewLine` builds a fresh paragraph node carrying the sliced delta and,
 at most, the line's text direction; the two list continuations rebuild *that*
@@ -1270,7 +1383,15 @@ this device may not write is one; so is a ticked line, whose place is the
 note's own order to decide. A grip on either is a control that lies — but a
 box that moved sideways when a line was ticked, or when the note went into
 the trash, would shift the whole row under the reader, so the column is
-reserved and left empty.
+reserved and left empty. What is reserved is the handle's column *and* the
+gap after it: the gap belongs to the handle, so reserving one without the
+other would slide every box of a read-only note 16dp left.
+
+**The gap is outside the recognizer.** The box carries its own gap inside its
+tap target, because that gap is between the box and the words and widening
+the box towards them costs nothing. The handle's gap is between the handle
+and the box, and a press there is a press towards the box — a drag started in
+it would move a line the user meant to tick.
 
 **A drag moves among units, and what a unit is depends on what is being
 dragged.** A line heading a family — an unindented line with a run of lines

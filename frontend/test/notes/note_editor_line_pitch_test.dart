@@ -3,7 +3,6 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
-import 'package:keepclone/notes/domain/checklist_view.dart';
 import 'package:keepclone/notes/presentation/note_editor/line_reorder_controller.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
 
@@ -21,7 +20,13 @@ import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart'
 /// Every assertion is an equality between two measured heights, never a
 /// pixel count, and how many lines the sentence wraps into is read off the
 /// layout rather than assumed. A literal would only record which font the
-/// suite happened to run under.
+/// suite happened to run under. The one exception is the pitch itself,
+/// which is a figure this app states rather than measures.
+///
+/// **A note showing its checkboxes is pitched by its row, not by its line
+/// box**, and its rhythm is measured in `note_checkbox_test.dart` — where
+/// the wrapper that states the row is installed, the way the screen installs
+/// it.
 void main() {
   // The two arguments a note's own screen supplies to the builders. Neither
   // bears on anything measured here.
@@ -33,16 +38,9 @@ void main() {
   const bodyWidth = 200.0;
   const aSentenceThatWraps = 'one two three four five six seven eight nine';
 
-  Future<EditorState> showBody(
-    WidgetTester tester,
-    List<Node> blocks, {
-    bool checkboxes = false,
-  }) async {
+  Future<EditorState> showBody(WidgetTester tester, List<Node> blocks) async {
     final document = Document.blank();
     document.insert([0], blocks);
-    if (checkboxes) {
-      document.root.updateAttributes({ChecklistView.checkboxesKey: true});
-    }
     final editorState = EditorState(document: document);
     await tester.pumpWidget(
       MaterialApp(
@@ -142,34 +140,17 @@ void main() {
     check(third.top).equals(second.bottom);
   });
 
-  testWidgets('and a note showing its checkboxes keeps that pitch', (
+  testWidgets('and a line is laid out at the pitch this app states', (
     tester,
   ) async {
-    // The boxes widen a line and must never heighten it, or the note stops
-    // being evenly spaced the moment the mode is switched on.
-    final single = await showBody(tester, [
-      paragraphNode(text: 'one'),
-    ], checkboxes: true);
-    final oneLine = heightOf(tester, single, [0]);
+    // The equalities above hold at whatever pitch the note is drawn at, so
+    // one of them has to say which pitch that is. Keep's is 16sp in a 20dp
+    // box; Material's `bodyLarge` carries a document's 1.50.
+    final editorState = await showBody(tester, [paragraphNode(text: 'one')]);
+    final theme = Theme.of(tester.element(find.byType(AppFlowyEditor)));
 
-    final wrapped = await showBody(tester, [
-      paragraphNode(text: aSentenceThatWraps),
-    ], checkboxes: true);
-    final wrappedHeight = heightOf(tester, wrapped, [0]);
-    final lines = (wrappedHeight / oneLine).round();
-    check(
-      lines,
-      because: 'the sentence has to wrap for the comparison to mean anything',
-    ).isGreaterThan(1);
-
-    final returned = await showBody(
-      tester,
-      List.generate(lines, (index) => paragraphNode(text: 'line $index')),
-      checkboxes: true,
-    );
-    final top = rectOf(tester, returned, [0]).top;
-    final bottom = rectOf(tester, returned, [lines - 1]).bottom;
-
-    check(bottom - top).equals(wrappedHeight);
+    check(heightOf(tester, editorState, [0])) //
+        .equals(noteBodyLineHeight(theme));
+    check(noteBodyLineHeight(theme)).equals(20);
   });
 }

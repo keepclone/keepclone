@@ -213,9 +213,14 @@ List<PreviewRow> _checklistRows(
     rows.add(
       PreviewRow(
         span: span,
-        // What a `Row` starting its children at the top comes to. The glyph
-        // is smaller than a body line at every text scale, so the text wins
-        // in practice; the `max` is what keeps that true by construction.
+        // What a `Row` starting its children at the top comes to, and the
+        // one checklist figure a card does *not* take from the editor: a
+        // card floors an item at its box and not at `noteBoxedLineMinHeight`
+        // (`../note_editor/note_editor_style.dart`). Google Keep's own list
+        // stands its items 21.33dp apart against the 48dp it gives them in
+        // the note, measured off a Galaxy S23 frame at 3px = 1dp — a
+        // checklist card is a preview, and the row exists to make a control
+        // pressable.
         height: math.max(boxGlyph, text),
         maxLines: bounds.maxItemLines,
         box: true,

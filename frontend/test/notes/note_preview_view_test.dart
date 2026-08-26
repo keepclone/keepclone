@@ -172,6 +172,40 @@ void main() {
       );
     });
 
+    testWidgets('stands its items at Keep\'s card pitch, not the note\'s row', (
+      tester,
+    ) async {
+      // The one checklist figure a card does not take from the editor. Keep
+      // stands a card's items 21.33dp apart where it gives them 48dp in the
+      // note, so the card floors an item at its own box: a preview is read,
+      // and the row in the note is there to make a control pressable.
+      await _pump(tester, _checklist(['milk', 'bread']));
+
+      final first = tester.getRect(find.text('milk'));
+      final second = tester.getRect(find.text('bread'));
+      final pitch = second.top - first.top;
+      check(pitch).isCloseTo(noteScaledToBody(noteCheckboxGlyph, _bodySize), 1);
+      check(
+        pitch,
+        because: 'the note\'s row would be more than twice this',
+      ).isLessThan(noteScaledToBody(noteBoxedLineMinHeight, _bodySize));
+    });
+
+    testWidgets('and the height it was packed at is the height it draws', (
+      tester,
+    ) async {
+      // The list predicts a card's height off the plan before the card
+      // exists; a row drawn shorter than the plan counted would leave every
+      // card in the column packed against a gap.
+      await _pump(tester, _checklist(['milk', 'bread', 'coffee']));
+
+      final plan = tester
+          .widget<NotePreviewView>(find.byType(NotePreviewView))
+          .plan;
+      check(tester.getSize(find.byType(NotePreviewView)).height) //
+          .equals(plan.height);
+    });
+
     testWidgets('says items were dropped only when they were', (tester) async {
       await _pump(tester, _checklist(['milk']));
       check(find.text('…').evaluate()).isEmpty();

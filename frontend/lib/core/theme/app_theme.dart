@@ -170,6 +170,20 @@ abstract final class AppTheme {
   /// box would make the pair read as one control and one decoration.
   static Color noteDragHandle(ColorScheme colours) => colours.onSurfaceVariant;
 
+  /// The caret, in the note's title and in its body alike.
+  ///
+  /// **A neutral bar read off the note's own text**, never the app's accent.
+  /// Google Keep draws `#686868` against black text in light and `#E9EAEE`
+  /// against `#FCFCFE` text in dark: in both, the mark is the same neutral
+  /// the words are. The amber `primary` this replaces put a coloured stroke
+  /// in a note of black text, and the title and the body were free to show
+  /// two different ones.
+  ///
+  /// It is the text's own colour, so it is exactly as legible on a coloured
+  /// note as the words already on it
+  /// (`doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md`).
+  static Color noteCaret(ColorScheme colours) => colours.onSurface;
+
   /// What a line being dragged casts, so it reads as held above the note
   /// rather than pasted onto it.
   ///

@@ -28,24 +28,20 @@ class NoteLineGutter extends StatelessWidget {
   const NoteLineGutter({
     super.key,
     required this.node,
-    required this.lineHeight,
     required this.controller,
   });
 
   /// The line this gutter belongs to.
   final Node node;
 
-  /// How tall a body line is, which is what both controls are sized to.
-  final double lineHeight;
-
   /// The drag a handle starts.
   final LineReorderController controller;
 
   /// How far one level of nesting insets a row.
   ///
-  /// Exactly the column the box stands in, so a nested line's box sits where
-  /// its parent's words begin — the step a bulleted line already indents its
-  /// text by, and the same one Google Keep nests a checklist item with.
+  /// Exactly the column the box stands in and the gap after it, so a nested
+  /// line's box sits where its parent's words begin — the same step Google
+  /// Keep nests a checklist item with.
   static const indentStep = NoteCheckbox.width + NoteCheckbox.gap;
 
   @override
@@ -60,14 +56,13 @@ class NoteLineGutter extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (movable)
-          NoteDragHandle(
-            node: node,
-            lineHeight: lineHeight,
-            controller: controller,
-          )
+          NoteDragHandle(node: node, controller: controller)
         else
-          const SizedBox(width: NoteDragHandle.width),
-        NoteCheckbox(node: node, lineHeight: lineHeight),
+          // The gap the handle carries as well as the column it stands in:
+          // reserving one without the other would slide the box of a line
+          // that may not be moved out of the column every other box is in.
+          const SizedBox(width: NoteDragHandle.width + NoteDragHandle.gap),
+        NoteCheckbox(node: node),
       ],
     );
   }

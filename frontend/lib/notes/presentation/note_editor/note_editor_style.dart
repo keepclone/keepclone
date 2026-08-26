@@ -16,10 +16,29 @@ import 'widgets/reordering_line.dart';
 /// offers. Keep's body is one field with one hint, and this is it.
 const noteBodyPlaceholder = 'Note';
 
+/// How tall one line of the note's body is, as a multiple of its font size.
+///
+/// **Google Keep's own pitch**, read off a Galaxy S23 frame where 3px is
+/// exactly 1dp: body text at 16sp in a 20dp line box. Material's `bodyLarge`
+/// carries 1.50 — a document's pitch, and what a note was inheriting rather
+/// than choosing.
+///
+/// It is stated once and read twice, by [noteEditorStyle] and by
+/// [noteBodyLineHeight], so the box the editor lays out and the figure the
+/// rest of the note measures against cannot drift.
+const noteBodyLineHeightRatio = 1.25;
+
+/// How wide the caret is, in both of the note's text stacks.
+///
+/// Keep draws a 1dp bar. AppFlowy's packaged `EditorStyle` defaults to 2.0
+/// and Flutter's `TextField` to the same, so the title states it too and the
+/// user is shown one caret rather than two.
+const noteCaretWidth = 1.0;
+
 /// The editor's appearance, derived from the app theme.
 ///
 /// AppFlowy's `EditorStyle.desktop()` defaults are built for a document app,
-/// not a Keep-style note, and three of them are wrong here:
+/// not a Keep-style note, and four of them are wrong here:
 ///
 /// - **Padding** defaults to 100px on each side, which turns a note into a
 ///   narrow centred column and wastes most of a phone's width. A note runs
@@ -42,21 +61,37 @@ const noteBodyPlaceholder = 'Note';
 ///   every line box exactly one line high, whatever the font is and
 ///   whatever the text scale does to it -- which is what lets the paragraph
 ///   drop its padding without a newline coming out tighter than a wrap.
+/// - **The line box's own size** is 1.50, which is Material's figure for a
+///   document. A note is pitched at [noteBodyLineHeightRatio], which is
+///   Keep's. It is stated as `lineHeight` and not as a `height` on the text
+///   style: `AppFlowyRichText` rebuilds every span as
+///   `textStyleConfiguration.text.copyWith(height: lineHeight)`, so a height
+///   set on the style is overwritten with the packaged 1.5 and the note
+///   would go on rendering at a pitch nothing chose
+///   (`frontend/doc/architecture/editor-screen.md`).
 ///
 /// Cursor and selection default to a fixed cyan, which ignores the seeded
-/// scheme, so they are themed here too.
+/// scheme, so they are themed here too. The caret takes a neutral read off
+/// the note's own text ([AppTheme.noteCaret]) and Keep's width
+/// ([noteCaretWidth]); the selection keeps the accent, because a selection is
+/// not a caret and nothing was measured about it.
 ///
 /// Takes [ThemeData] rather than a `BuildContext` so it can be checked
 /// directly, without pumping a widget tree.
 EditorStyle noteEditorStyle(ThemeData theme) {
   return EditorStyle.desktop(
     padding: EdgeInsets.zero,
-    cursorColor: theme.colorScheme.primary,
+    cursorColor: AppTheme.noteCaret(theme.colorScheme),
+    cursorWidth: noteCaretWidth,
     selectionColor: theme.colorScheme.primary.withValues(alpha: 0.3),
     textStyleConfiguration: TextStyleConfiguration(
       text:
           theme.textTheme.bodyLarge ??
-          TextStyle(fontSize: 16, color: theme.colorScheme.onSurface),
+          TextStyle(
+            fontSize: noteBodyReferenceSize,
+            color: theme.colorScheme.onSurface,
+          ),
+      lineHeight: noteBodyLineHeightRatio,
       applyHeightToFirstAscent: true,
       applyHeightToLastDescent: true,
     ),
@@ -122,7 +157,6 @@ Map<String, BlockComponentBuilder> noteBlockComponentBuilders(
   required LineReorderController reorder,
   required Color noteColour,
 }) {
-  final line = noteBodyLineHeight(theme);
   TextStyle struckWhenChecked(Node node, {TextSpan? textSpan}) =>
       _checkedLineStyle(node, theme);
   return {
@@ -142,7 +176,6 @@ Map<String, BlockComponentBuilder> noteBlockComponentBuilders(
         ),
         showPlaceholder: _bodyIsEmpty,
       ),
-      lineHeight: line,
       reorder: reorder,
       noteColour: noteColour,
     ),
@@ -153,7 +186,6 @@ Map<String, BlockComponentBuilder> noteBlockComponentBuilders(
             .copyWith(textStyle: struckWhenChecked),
         textStyleBuilder: noteHeadingTextStyle,
       ),
-      lineHeight: line,
       reorder: reorder,
       noteColour: noteColour,
     ),
@@ -164,7 +196,6 @@ Map<String, BlockComponentBuilder> noteBlockComponentBuilders(
           textStyle: struckWhenChecked,
         ),
       ),
-      lineHeight: line,
       reorder: reorder,
       noteColour: noteColour,
     ),
@@ -186,7 +217,6 @@ Map<String, BlockComponentBuilder> noteBlockComponentBuilders(
 /// rebuilds the page under it, and every block re-asks.
 T _boxed<T extends _Reorderable>(
   T builder, {
-  required double lineHeight,
   required LineReorderController reorder,
   required Color noteColour,
 }) {
@@ -196,11 +226,8 @@ T _boxed<T extends _Reorderable>(
     ..showActions = _lineTakesABox
     // Last in the cascade on purpose: a `..` after a lambda would continue
     // on what the lambda returns rather than on the builder.
-    ..actionTrailingBuilder = (blockComponentContext, _) => NoteLineGutter(
-      node: blockComponentContext.node,
-      lineHeight: lineHeight,
-      controller: reorder,
-    );
+    ..actionTrailingBuilder = (blockComponentContext, _) =>
+        NoteLineGutter(node: blockComponentContext.node, controller: reorder);
   return builder;
 }
 
@@ -348,9 +375,16 @@ double _fontSizeOf(Node node, ThemeData theme) {
 ///
 /// The line *box* rather than the font size: [noteEditorStyle] applies the
 /// text style's height to the first ascent and the last descent, so this is
-/// what every body line measures, wrapped or not.
+/// what every body line measures, wrapped or not — and it is stated at
+/// [noteBodyLineHeightRatio] rather than read back off the theme, which
+/// would answer Material's document pitch and not the note's.
+///
+/// Nothing in the editor is laid out *from* it: a control beside a line is
+/// sized to its own glyph and the row it stands in is
+/// [noteBoxedLineMinHeight]. This is the answer to "how tall is a line",
+/// for whatever has to measure against one.
 double noteBodyLineHeight(ThemeData theme) =>
-    noteBodyFontSize(theme) * (theme.textTheme.bodyLarge?.height ?? 1.5);
+    noteBodyFontSize(theme) * noteBodyLineHeightRatio;
 
 /// Every line of a note, with what the checklist puts around it.
 ///
@@ -368,34 +402,34 @@ double noteBodyLineHeight(ThemeData theme) =>
 /// which lines are on screen, so a row inserted there degrades the caret
 /// (`widgets/drawn_rows.dart`).
 ///
+/// **A line with a box in front of it stands in a row, not in a line box.**
+/// [noteBoxedLineMinHeight] is applied here rather than inside the gutter,
+/// because the gutter rides in the block's own `actionTrailingBuilder` slot
+/// and a minimum set there would move the box and leave the line where it
+/// was. It is what makes a 24dp glyph legal beside a 20dp line of text —
+/// take it away and a run of ticked items reads as a stack of touching
+/// boxes. A line the mode gives no box gets no row either: a node with no
+/// delta draws nothing, and a 48dp gap is not nothing.
+///
 /// **It listens to the node and to [section].** The wrapper is applied
 /// outside the `ChangeNotifierProvider<Node>` every block is built inside, so
 /// a tick that notified only its own line would repaint that line's box and
 /// leave every other line's header, copy and inset as they were
 /// (`frontend/doc/architecture/editor-screen.md`).
-BlockComponentWrapper noteLineWrapper({
-  required CheckedSection section,
-  required double lineHeight,
-}) {
-  return (context, {required node, required child}) => _NoteLine(
-    node: node,
-    section: section,
-    lineHeight: lineHeight,
-    child: child,
-  );
+BlockComponentWrapper noteLineWrapper({required CheckedSection section}) {
+  return (context, {required node, required child}) =>
+      _NoteLine(node: node, section: section, child: child);
 }
 
 class _NoteLine extends StatelessWidget {
   const _NoteLine({
     required this.node,
     required this.section,
-    required this.lineHeight,
     required this.child,
   });
 
   final Node node;
   final CheckedSection section;
-  final double lineHeight;
   final Widget child;
 
   @override
@@ -437,7 +471,7 @@ class _NoteLine extends StatelessWidget {
         header ?? const SizedBox.shrink(),
         drawnParent == null
             ? const SizedBox.shrink()
-            : DuplicatedParentLine(parent: drawnParent, lineHeight: lineHeight),
+            : _inARow(DuplicatedParentLine(parent: drawnParent)),
         Padding(
           padding: EdgeInsets.only(
             left: ChecklistOrder.isIndented(node)
@@ -446,12 +480,26 @@ class _NoteLine extends StatelessWidget {
           ),
           child: Opacity(
             opacity: ticked ? AppTheme.checkedLineOpacity : 1.0,
-            child: block,
+            child: _lineTakesABox(node) ? _inARow(block) : block,
           ),
         ),
       ],
     );
   }
+
+  /// [row] standing in a checklist row: [noteBoxedLineMinHeight] at the
+  /// least, its content centred while it is shorter than that, and growing
+  /// with its text past it.
+  ///
+  /// **A `heightFactor`, because the note's rows have no height to fill.**
+  /// Every line renders in a `ScrollablePositionedList`, which hands its
+  /// items an unbounded height, and an alignment with nothing to shrink-wrap
+  /// resolves to infinity there. The factor pins the box to the child's own
+  /// height first, so the minimum is the only thing that raises it.
+  Widget _inARow(Widget row) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: noteBoxedLineMinHeight),
+    child: Align(heightFactor: 1, child: row),
+  );
 }
 
 /// What a note's editor answers a typed character with.

@@ -9,7 +9,10 @@ import 'package:keepclone/notes/presentation/note_editor/checked_section.dart';
 import 'package:keepclone/notes/presentation/note_editor/line_reorder_controller.dart';
 import 'package:keepclone/notes/presentation/note_editor/marker_typing.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_style.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/drawn_rows.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_checkbox.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_drag_handle.dart';
+import 'package:keepclone/notes/presentation/note_text_styles.dart';
 
 /// What a note actually looks like with its boxes on, measured off the
 /// rendered tree.
@@ -67,10 +70,7 @@ void main() {
                   ),
                   characterShortcutEvents: noteCharacterShortcutEvents(marker),
                   commandShortcutEvents: noteCommandShortcutEvents(marker),
-                  blockWrapper: noteLineWrapper(
-                    section: section,
-                    lineHeight: noteBodyLineHeight(Theme.of(context)),
-                  ),
+                  blockWrapper: noteLineWrapper(section: section),
                 ),
               ),
             ),
@@ -162,6 +162,9 @@ void main() {
   Node ticked(Node line) =>
       line..updateAttributes({ChecklistView.checkedKey: true});
 
+  Node nested(Node line) =>
+      line..updateAttributes({ChecklistView.indentKey: 1});
+
   group('which lines carry a box', () {
     testWidgets('every line of a note that is showing them', (tester) async {
       final editorState = await showNote(tester, [
@@ -208,19 +211,65 @@ void main() {
   });
 
   group('how a boxed line is laid out', () {
-    testWidgets('a boxed line is exactly as tall as an unboxed one', (
+    testWidgets('the box leaves the words at the pitch they were laid out at', (
       tester,
     ) async {
-      // The pitch `B015` fixed has to survive the mode being switched on:
-      // the box widens the line and never heightens it.
-      final plain = await showNote(tester, [
+      // What gives a boxed item its air is the row it stands in, and the
+      // control beside the words is taller than they are. Neither may reach
+      // the words themselves: the pitch `B015` fixed is a fact about the
+      // text, and it has to survive the mode being switched on.
+      final editorState = await showNote(tester, [paragraphNode(text: 'milk')]);
+      final theme = Theme.of(tester.element(find.byType(AppFlowyEditor)));
+
+      check(
+        tester.getRect(wordsOf(editorState, 0, 'milk')).height,
+      ).equals(noteBodyLineHeight(theme));
+    });
+
+    testWidgets('a boxed line stands in a row of the stated minimum', (
+      tester,
+    ) async {
+      // Google Keep's 48dp item. An 18dp square in a 20dp line box needs the
+      // row, or a run of ticked lines reads as a stack of touching boxes.
+      final editorState = await showNote(tester, [
         paragraphNode(text: 'milk'),
-      ], checkboxes: false);
-      final unboxed = tester.getRect(blockAt(plain, 0)).height;
+        paragraphNode(text: 'bread'),
+      ]);
 
-      final boxed = await showNote(tester, [paragraphNode(text: 'milk')]);
+      final first = tester.getRect(blockAt(editorState, 0));
+      final second = tester.getRect(blockAt(editorState, 1));
+      check(second.top - first.top).equals(noteBoxedLineMinHeight);
+      // Centred in the row while it is shorter than it, so the words sit in
+      // the middle of the item rather than against its top edge.
+      check(
+        first.height,
+        because: 'a one-line item is shorter than the row',
+      ).isLessThan(noteBoxedLineMinHeight);
+      final rowTop = tester.getTopLeft(find.byType(AppFlowyEditor)).dy;
+      check(first.top - rowTop) //
+          .equals((noteBoxedLineMinHeight - first.height) / 2);
+    });
 
-      check(tester.getRect(blockAt(boxed, 0)).height).equals(unboxed);
+    testWidgets('and one that wraps past it grows with its text', (
+      tester,
+    ) async {
+      // Two wrapped lines, so that neither row is the minimum and the
+      // distance between them is the first one's own height.
+      final editorState = await showNote(tester, [
+        paragraphNode(text: aSentenceThatWraps),
+        paragraphNode(text: aSentenceThatWraps),
+      ]);
+
+      final wrapped = tester.getRect(blockAt(editorState, 0));
+      check(
+        wrapped.height,
+        because:
+            'the sentence has to wrap past the row for this to mean '
+            'anything',
+      ).isGreaterThan(noteBoxedLineMinHeight);
+      check(
+        tester.getRect(blockAt(editorState, 1)).top - wrapped.top,
+      ).equals(wrapped.height);
     });
 
     testWidgets('a line that wraps has one box, beside its first line', (
@@ -241,6 +290,82 @@ void main() {
         because: 'the sentence has to wrap',
       ).isGreaterThan(box.height * 1.5);
       check(box.top).equals(block.top);
+    });
+  });
+
+  group('which columns a boxed line stands in', () {
+    testWidgets('the handle, the box and the words take Keep\'s', (
+      tester,
+    ) async {
+      final editorState = await showNote(tester, [paragraphNode(text: 'milk')]);
+
+      final handle = tester.getRect(find.byType(NoteDragHandle));
+      final box = tester.getRect(boxOn(editorState, 0));
+      final words = tester.getTopLeft(wordsOf(editorState, 0, 'milk'));
+
+      // Each control holds its own column and the gap after it, so what
+      // stands where is the sum of the two figures in front of it.
+      check(handle.width).equals(NoteDragHandle.width + NoteDragHandle.gap);
+      check(box.width).equals(NoteCheckbox.width + NoteCheckbox.gap);
+      check(box.left - handle.left).equals(handle.width);
+      check(words.dx - box.left).equals(box.width);
+    });
+
+    testWidgets('a line that may not be moved keeps its box in the column', (
+      tester,
+    ) async {
+      // No grip on a note being read, and the reserved column has to cover
+      // the handle's gap as well as the handle: reserving one without the
+      // other would slide every box sideways.
+      final movable = await showNote(tester, [paragraphNode(text: 'milk')]);
+      final was = tester.getRect(boxOn(movable, 0)).left;
+
+      final readOnly = await showNote(tester, [
+        paragraphNode(text: 'milk'),
+      ], editable: false);
+
+      check(find.byType(NoteDragHandle).evaluate()).isEmpty();
+      check(tester.getRect(boxOn(readOnly, 0)).left).equals(was);
+    });
+
+    testWidgets('a nested line\'s box lands where its parent\'s words begin', (
+      tester,
+    ) async {
+      final editorState = await showNote(tester, [
+        paragraphNode(text: 'fruit'),
+        nested(paragraphNode(text: 'apples')),
+      ]);
+
+      check(
+        tester.getRect(boxOn(editorState, 1)).left,
+      ).equals(tester.getTopLeft(wordsOf(editorState, 0, 'fruit')).dx);
+    });
+
+    testWidgets('and a drawn parent stands in a real line\'s columns', (
+      tester,
+    ) async {
+      // The copy of a parent whose child has sunk into the checked section
+      // rebuilds a real row's geometry by hand, so it is the one place the
+      // two can drift apart.
+      final editorState = await showNote(tester, [
+        paragraphNode(text: 'fruit'),
+        ticked(nested(paragraphNode(text: 'apples'))),
+      ]);
+
+      final copy = find.byType(DuplicatedParentLine);
+      check(copy.evaluate()).length.equals(1);
+      final drawnBox = find.descendant(
+        of: copy,
+        matching: find.byIcon(Icons.check_box_outline_blank),
+      );
+      final drawnWords = find.descendant(
+        of: copy,
+        matching: find.text('fruit'),
+      );
+      check(tester.getRect(drawnBox).left) //
+          .equals(tester.getRect(boxOn(editorState, 0)).left);
+      check(tester.getTopLeft(drawnWords).dx) //
+          .equals(tester.getTopLeft(wordsOf(editorState, 0, 'fruit')).dx);
     });
   });
 

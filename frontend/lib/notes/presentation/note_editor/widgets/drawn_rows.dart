@@ -106,22 +106,27 @@ class CheckedSectionHeader extends StatelessWidget {
 /// It shows the parent's words and not the parent's widget: `Node.key` is a
 /// `GlobalKey`, so a block cannot be built a second time
 /// (`frontend/doc/architecture/editor-screen.md`).
+///
+/// **Every figure in it is a real line's.** The columns come from the two
+/// controls a real gutter is built from, and the words are drawn with the
+/// style the editor itself lays every line out in — read off the
+/// `EditorState` rather than taken from the theme, which carries Material's
+/// document pitch and not the note's (`../note_editor_style.dart`). The row
+/// it stands in is the wrapper's, the same one the line below it stands in.
 class DuplicatedParentLine extends StatelessWidget {
-  const DuplicatedParentLine({
-    super.key,
-    required this.parent,
-    required this.lineHeight,
-  });
+  const DuplicatedParentLine({super.key, required this.parent});
 
   /// The line this is a copy of.
   final Node parent;
 
-  /// How tall a body line is, so the drawn box matches the real ones.
-  final double lineHeight;
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final asALineIsDrawn = context
+        .read<EditorState>()
+        .editorStyle
+        .textStyleConfiguration
+        .text;
     return InertToTheEditor(
       child: IgnorePointer(
         child: Semantics(
@@ -130,12 +135,12 @@ class DuplicatedParentLine extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(width: NoteDragHandle.width),
+              const SizedBox(width: NoteDragHandle.width + NoteDragHandle.gap),
               Padding(
                 padding: const EdgeInsets.only(right: NoteCheckbox.gap),
                 child: SizedBox(
                   width: NoteCheckbox.width,
-                  height: lineHeight,
+                  height: noteCheckboxGlyph,
                   child: Icon(
                     Icons.check_box_outline_blank,
                     size: noteCheckboxGlyph,
@@ -146,7 +151,7 @@ class DuplicatedParentLine extends StatelessWidget {
               Expanded(
                 child: Text(
                   parent.delta?.toPlainText() ?? '',
-                  style: theme.textTheme.bodyLarge,
+                  style: asALineIsDrawn,
                 ),
               ),
             ],

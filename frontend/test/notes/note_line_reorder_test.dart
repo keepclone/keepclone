@@ -98,10 +98,7 @@ void main() {
                         commandShortcutEvents: noteCommandShortcutEvents(
                           marker,
                         ),
-                        blockWrapper: noteLineWrapper(
-                          section: section,
-                          lineHeight: noteBodyLineHeight(Theme.of(context)),
-                        ),
+                        blockWrapper: noteLineWrapper(section: section),
                       ),
                     ),
                   ),

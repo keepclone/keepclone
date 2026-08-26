@@ -36,39 +36,43 @@ import '../line_reorder_controller.dart';
 /// tap that drifts a pixel shows the row's own shadow where it already sits
 /// and writes nothing.
 ///
-/// **It never changes the line's height**, the rule the box beside it already
-/// keeps: exactly one body line tall, so a line does not grow around it
-/// (`widgets/note_checkbox.dart`).
+/// **It is sized to its own glyph, and the row is what gives it air.** A
+/// boxed line stands in a row of at least `noteBoxedLineMinHeight`
+/// (`../note_editor_style.dart`), which is what makes a 24dp grip legal
+/// beside a 20dp line of text — the figure that used to be implied by
+/// sizing the control to the line, and is now stated.
 class NoteDragHandle extends StatelessWidget {
   const NoteDragHandle({
     super.key,
     required this.node,
-    required this.lineHeight,
     required this.controller,
   });
 
   /// The line this handle moves.
   final Node node;
 
-  /// How tall a body line is, so the handle can fill one without making a
-  /// line taller than the text on it.
-  final double lineHeight;
-
   /// The drag this handle starts, and which every other line of the note is
   /// listening to.
   final LineReorderController controller;
 
-  /// The column the handle stands in, a little narrower than the box's 26 so
-  /// that the pair reads as a grip and a control rather than two controls.
+  /// The column the handle stands in.
   ///
-  /// A line that may not be moved reserves exactly this and draws nothing in
-  /// it, so its box sits in the column a movable line's does
+  /// Google Keep's own, read off a Galaxy S23 frame where 3px is exactly
+  /// 1dp: a 24dp icon box occupying 18 to 42 out from the screen edge, with
+  /// a 10 x 15.7 grip drawn inside it.
+  ///
+  /// A line that may not be moved reserves this and [gap] and draws nothing
+  /// in either, so its box sits in the column a movable line's does
   /// (`widgets/note_line_gutter.dart`).
   static const width = 24.0;
 
-  /// Sized to the box's glyph rather than to [lineHeight], which is the line
-  /// *box* and carries the leading above and below it.
-  static const _glyph = 20.0;
+  /// What separates the grip from the box beside it.
+  ///
+  /// Keep's handle ends at 42 and its box begins at 58.
+  static const gap = 16.0;
+
+  /// The glyph fills the column, the way Keep's does.
+  static const _glyph = width;
 
   /// How far the finger has to travel before the recognizer takes the
   /// pointer: no distance at all, which is how a grip that exists for one
@@ -107,29 +111,35 @@ class NoteDragHandle extends StatelessWidget {
           const CustomSemanticsAction(label: 'Outdent'): () =>
               _indent(editorState, 0),
       },
-      child: MouseRegion(
-        cursor: SystemMouseCursors.grab,
-        child: RawGestureDetector(
-          behavior: HitTestBehavior.opaque,
-          gestures: {
-            ImmediateMultiDragGestureRecognizer:
-                GestureRecognizerFactoryWithHandlers<
-                  ImmediateMultiDragGestureRecognizer
-                >(
-                  ImmediateMultiDragGestureRecognizer.new,
-                  (recognizer) => recognizer
-                    ..gestureSettings = _claimsAtOnce
-                    ..onStart = (globalPosition) =>
-                        _take(context, editorState, globalPosition),
-                ),
-          },
-          child: SizedBox(
-            width: width,
-            height: lineHeight,
-            child: Icon(
-              Icons.drag_indicator,
-              size: _glyph,
-              color: AppTheme.noteDragHandle(Theme.of(context).colorScheme),
+      child: Padding(
+        // Outside the recognizer on purpose: pressing the gap is a press
+        // towards the box, and a drag started there would move a line the
+        // user meant to tick.
+        padding: const EdgeInsets.only(right: gap),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.grab,
+          child: RawGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            gestures: {
+              ImmediateMultiDragGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    ImmediateMultiDragGestureRecognizer
+                  >(
+                    ImmediateMultiDragGestureRecognizer.new,
+                    (recognizer) => recognizer
+                      ..gestureSettings = _claimsAtOnce
+                      ..onStart = (globalPosition) =>
+                          _take(context, editorState, globalPosition),
+                  ),
+            },
+            child: SizedBox(
+              width: width,
+              height: _glyph,
+              child: Icon(
+                Icons.drag_indicator,
+                size: _glyph,
+                color: AppTheme.noteDragHandle(Theme.of(context).colorScheme),
+              ),
             ),
           ),
         ),

@@ -29,13 +29,32 @@ const noteBodyReferenceSize = 16.0;
 const noteHeadingSizes = [32.0, 28.0, 24.0, 18.0, 18.0, 18.0];
 
 /// The column a checkbox stands in, which is also one level of nesting.
-const noteCheckboxColumn = 26.0;
+///
+/// Google Keep's own, read off a Galaxy S23 frame where 3px is exactly 1dp:
+/// its box occupies 58 to 82 out from the screen edge — Material's 24dp icon
+/// box, no wider.
+const noteCheckboxColumn = 24.0;
 
 /// What separates that column from the words beside it.
-const noteCheckboxGap = 4.0;
+///
+/// Keep's box ends at 82 and its words begin at about 94.
+const noteCheckboxGap = 12.0;
 
-/// The box itself, which is smaller than the column it stands in.
-const noteCheckboxGlyph = 20.0;
+/// The box itself, which fills the column it stands in.
+///
+/// The ink is an 18dp square, which is what a 24dp `check_box` icon draws
+/// inside its own box — so the column, the glyph and the painted square are
+/// Keep's three figures and not three choices.
+const noteCheckboxGlyph = 24.0;
+
+/// The least a line with a box in front of it stands in.
+///
+/// **Keep's box has air because its row is 48dp, not because its box is
+/// small.** An 18dp square sits in a 20dp text line box there too; what keeps
+/// a run of ticked items from reading as a stack of touching boxes is the row
+/// minimum, so the row comes with the glyph size or neither does. A line that
+/// wraps past it grows with its text instead.
+const noteBoxedLineMinHeight = 48.0;
 
 /// [atReference] at a body size of [bodyFontSize].
 double noteScaledToBody(double atReference, double bodyFontSize) =>

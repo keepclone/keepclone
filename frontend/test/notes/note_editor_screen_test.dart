@@ -377,6 +377,81 @@ void main() {
       check(title.textInputAction).equals(TextInputAction.next);
     });
 
+    testWithHarness('a one-line title is exactly its own line box tall', (
+      tester,
+      harness,
+    ) async {
+      // An ordinary `InputDecoration` floors its container at
+      // `kMinInteractiveDimension`, so a one-line title stood 48dp tall
+      // whatever its text measured -- a form field's figure, in a note.
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await tester.enterText(theTitle(), 'Groceries');
+      await tester.pumpAndSettle();
+
+      final style = tester.widget<TextField>(theTitle()).style!;
+      check(tester.getSize(theTitle()).height) //
+          .equals(style.fontSize! * style.height!);
+      check(tester.getSize(theTitle()).height).isLessThan(48);
+    });
+
+    testWithHarness('an empty title still reads its hint', (
+      tester,
+      harness,
+    ) async {
+      // Collapsing the decoration is what drops the floor, and the hint is
+      // the one thing it must not drop with it.
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+
+      check(find.text('Title').evaluate()).isNotEmpty();
+      final hint = tester.widget<Text>(find.text('Title'));
+      check(hint.style?.fontSize ?? 0) //
+          .equals(tester.widget<TextField>(theTitle()).style!.fontSize!);
+    });
+
+    testWithHarness('a title that wraps stands at the note\'s own pitch', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await tester.enterText(theTitle(), 'Groceries');
+      await tester.pumpAndSettle();
+      final oneLine = tester.getSize(theTitle()).height;
+
+      await tester.enterText(
+        theTitle(),
+        'A title long enough that no phone made could hold it on one line',
+      );
+      await tester.pumpAndSettle();
+
+      final lines = (tester.getSize(theTitle()).height / oneLine).round();
+      check(lines, because: 'the title has to wrap').isGreaterThan(1);
+      check(tester.getSize(theTitle()).height).equals(oneLine * lines);
+    });
+
+    testWithHarness('the title and the body show one caret, not two', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+
+      await openEditor(tester, harness, note.id);
+
+      final title = tester.widget<TextField>(theTitle());
+      final body = tester
+          .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+          .editorStyle;
+      check(title.cursorColor).equals(body.cursorColor);
+      check(title.cursorWidth).equals(body.cursorWidth);
+      check(title.cursorColor).isNotNull().not(
+        (it) =>
+            it.equals(Theme.of(tester.element(theTitle())).colorScheme.primary),
+      );
+    });
+
     testWithHarness('pressing it lands the caret after the body\'s text', (
       tester,
       harness,

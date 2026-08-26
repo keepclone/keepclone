@@ -20,23 +20,20 @@ import '../../note_text_styles.dart';
 /// aligned to the first of them: the wrapper's row already starts its
 /// children at the top, so nothing here centres the box over the block.
 ///
-/// **It never changes the line's height.** The tap target is widened
-/// sideways only, and the box is exactly as tall as a body line — which is
-/// the shortest line a note has, so no line grows around it and the pitch
-/// `B015` fixed survives the mode being switched on.
+/// **It is sized to its own glyph, and the row is what gives it air.** The
+/// box used to be exactly as tall as a body line, which is what kept a 20dp
+/// glyph from making a line grow around it. Keep's glyph is 24 against a
+/// 20dp line box, and the figure that makes that legal is the row a boxed
+/// line stands in — `noteBoxedLineMinHeight`, applied over the whole row in
+/// `../note_editor_style.dart`.
 class NoteCheckbox extends StatelessWidget {
-  const NoteCheckbox({super.key, required this.node, required this.lineHeight});
+  const NoteCheckbox({super.key, required this.node});
 
   /// The line this box belongs to. Its `checked` attribute is what the box
   /// shows and what a tap changes.
   final Node node;
 
-  /// How tall a body line is, so the box can fill one without making a line
-  /// taller than the text on it.
-  final double lineHeight;
-
-  /// As wide as the column a bulleted line gives its bullet, so a boxed line
-  /// and a boxed bulleted line indent their text by the same step.
+  /// The column the box stands in.
   ///
   /// It is also one level of nesting: a line nested under another is inset
   /// by exactly this column plus [gap] (`widgets/note_line_gutter.dart`).
@@ -50,8 +47,7 @@ class NoteCheckbox extends StatelessWidget {
   /// What separates the box from the words beside it.
   static const gap = noteCheckboxGap;
 
-  /// Sized to the body text it stands beside rather than to [lineHeight],
-  /// which is the line *box* and carries the leading above and below it.
+  /// The box itself, which fills the column it stands in.
   static const _glyph = noteCheckboxGlyph;
 
   @override
@@ -83,7 +79,7 @@ class NoteCheckbox extends StatelessWidget {
             padding: const EdgeInsets.only(right: gap),
             child: SizedBox(
               width: width,
-              height: lineHeight,
+              height: _glyph,
               child: Icon(
                 checked ? Icons.check_box : Icons.check_box_outline_blank,
                 size: _glyph,

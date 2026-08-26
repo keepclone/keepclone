@@ -71,13 +71,31 @@ void main() {
     ).not((it) => it.equals(dark.textStyleConfiguration.text.color));
   });
 
-  test('cursor and selection are seeded from the colour scheme', () {
+  test('the caret is a neutral bar and the selection keeps the accent', () {
     final theme = AppTheme.light();
 
     final style = noteEditorStyle(theme);
 
-    check(style.cursorColor).equals(theme.colorScheme.primary);
+    // A caret in the app's amber over a note of black text reads as a second
+    // thing on the line; Google Keep's is the same neutral its words are.
+    check(style.cursorColor).equals(AppTheme.noteCaret(theme.colorScheme));
+    check(style.cursorColor).not((it) => it.equals(theme.colorScheme.primary));
+    check(style.cursorWidth).equals(noteCaretWidth);
     check(style.selectionColor.a).isGreaterThan(0);
+  });
+
+  test('a body line box is the pitch this app states, not the theme\'s', () {
+    final theme = AppTheme.light();
+
+    final configuration = noteEditorStyle(theme).textStyleConfiguration;
+
+    // Material's `bodyLarge` is 1.50 -- a document's pitch. Keep's note is
+    // 16sp in a 20dp box. It has to be the configuration's own `lineHeight`
+    // and not a height on the text style, which the package overwrites.
+    check(configuration.lineHeight).equals(noteBodyLineHeightRatio);
+    check(
+      noteBodyLineHeight(theme),
+    ).equals(noteBodyFontSize(theme) * noteBodyLineHeightRatio);
   });
 
   test('a line box is the full line height, wherever the line came from', () {
