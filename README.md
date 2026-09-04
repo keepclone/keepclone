@@ -61,9 +61,23 @@ per clone:
 ```sh
 pip install pyyaml                              # they need Python 3 and PyYAML
 git config core.hooksPath .githooks             # run the checks before each commit
-cairn skills install ~/.claude/skills           # the procedures, linked where an agent reads them
-roady skills install ~/.claude/skills           # links, so editing one needs no re-run
 ```
+
+The procedures an agent follows come from the same cairn checkout, as a
+Claude Code plugin. Registering it is once per machine; enabling it is
+already done for this repository, in the tracked `.claude/settings.json`,
+so every clone and every working tree inherits it:
+
+```sh
+claude plugin marketplace add <the cairn checkout>   # once per machine
+claude plugin install cairn@cairn --scope project    # a formality; already enabled here
+```
+
+A skill is then typed under the plugin's name — `/cairn:task-create`,
+`/cairn:task-prepare` — and read from the cairn checkout in place, so
+`git pull` there is the upgrade and nothing has to be re-installed. The
+guard that refuses an unpinned `flutter` or `dart` comes with the plugin
+rather than from a hook copied into each working tree.
 
 The cross-links from this repository's documentation into cairn's and
 roady's own pages are written as sibling paths. They resolve where the

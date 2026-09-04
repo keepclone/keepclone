@@ -210,8 +210,9 @@ roady task path F048
   task activity — `task-create`, `task-prepare`, `task-execute`,
   `task-split`, `task-update` — and `cairn skills list` the sessions
   upstream of them, of which `design-sparring` is the one a task
-  usually comes out of. `skills path <name>` prints the file, and
-  `skills install <directory>` puts them where a harness reads them.
+  usually comes out of. `skills path <name>` prints the file. What puts
+  them in front of a session here is the cairn plugin, which is why one
+  is typed `/cairn:task-create` and not `/task-create`.
   Accepting a task is the maintainer's step and has no skill.
 - **Long-term knowledge leaves the task.** ADRs, architecture and
   developer docs in *this* repository hold what outlives the work; the
