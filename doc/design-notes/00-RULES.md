@@ -12,3 +12,6 @@ produced and what stayed open.
   — why concurrent-edit resolution is one algorithm, why the inbound
   case is not one of its cases, and what a copy loses when the note it
   forked off is deleted.
+- [`2026-09-07-crdt-assessment.md`](2026-09-07-crdt-assessment.md) — what a
+  CRDT would buy over keep-both, why it needs no fork-tolerant wire, the
+  block identity AppFlowy does not persist, and why the answer is still no.
