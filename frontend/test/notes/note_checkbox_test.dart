@@ -369,6 +369,64 @@ void main() {
     });
   });
 
+  group('what a drawn parent looks like', () {
+    /// A note whose only ticked line is nested under a live parent, which is
+    /// the one arrangement that draws a copy.
+    Future<EditorState> aSunkChild(WidgetTester tester) => showNote(tester, [
+      paragraphNode(text: 'fruit'),
+      ticked(nested(paragraphNode(text: 'apples'))),
+    ]);
+
+    Finder theCopy() => find.byType(DuplicatedParentLine);
+
+    testWidgets('it is fainter than the ticked line it heads', (tester) async {
+      // Everything in the checked section is dimmed, so a copy at full
+      // strength heads that section as its liveliest row while being the one
+      // row that answers nothing.
+      final editorState = await aSunkChild(tester);
+
+      final drawnBox = find.descendant(
+        of: theCopy(),
+        matching: find.byIcon(Icons.check_box_outline_blank),
+      );
+      final drawnWords = find.descendant(
+        of: theCopy(),
+        matching: find.text('fruit'),
+      );
+
+      // The box steps back with the words, the way a ticked row's does.
+      check(dimOver(tester, drawnBox)) //
+          .equals(DuplicatedParentLine.opacity);
+      check(dimOver(tester, drawnWords)) //
+          .equals(DuplicatedParentLine.opacity);
+      check(
+        dimOver(tester, boxOn(editorState, 1)),
+      ).equals(AppTheme.checkedLineOpacity);
+      check(
+        dimOver(tester, drawnWords),
+      ).isLessThan(dimOver(tester, boxOn(editorState, 1)));
+    });
+
+    testWidgets('and the line it copies is left at full strength', (
+      tester,
+    ) async {
+      // The copy is the reference; the line up in the list is the one that
+      // can still be ticked, and it has to read as the brighter of the two.
+      final editorState = await aSunkChild(tester);
+
+      check(dimOver(tester, boxOn(editorState, 0))).equals(1);
+      check(dimOver(tester, wordsOf(editorState, 0, 'fruit'))).equals(1);
+    });
+
+    test('a copy can never be drawn level with a ticked line', () {
+      // The relation and not only the value: retuning either figure must not
+      // quietly bring the copy back up to the rows it stands among.
+      check(
+        DuplicatedParentLine.opacity,
+      ).isLessThan(AppTheme.checkedLineOpacity);
+    });
+  });
+
   group('what a ticked line looks like', () {
     testWidgets('its text is struck and the whole row is dimmed', (
       tester,

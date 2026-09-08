@@ -116,6 +116,31 @@ class CheckedSectionHeader extends StatelessWidget {
 class DuplicatedParentLine extends StatelessWidget {
   const DuplicatedParentLine({super.key, required this.parent});
 
+  /// How much of the copy is left standing.
+  ///
+  /// A figure of its own rather than [AppTheme.checkedLineOpacity], because
+  /// the copy is not a ticked line: everything else in the checked section
+  /// is dimmed, and a copy drawn level with them would head that section as
+  /// its brightest, most actionable-looking row while being the one row that
+  /// answers nothing at all.
+  ///
+  /// 0.38 is Material's strength for something that is on screen and cannot
+  /// be acted on, which is exactly what this is. It is also low enough to
+  /// put the copy visibly below a ticked line rather than a shade below it.
+  ///
+  /// **It is exempt from the 4.5:1 the rest of this app's text holds**, and
+  /// no opacity that clears that bar can be dimmer than a ticked line — the
+  /// two rules do not both fit. The exemption is deliberate: the copy is a
+  /// second rendering of words that stand at full strength one section up on
+  /// the same screen, and it says only "the item below belongs to that one".
+  /// What has to be read is up there. On a dark coloured note this takes the
+  /// words near 2:1, which is accepted rather than overlooked.
+  ///
+  /// It lives here and not in `AppTheme` because the note editor is the only
+  /// thing that draws a copy of a parent, and a figure one widget uses is
+  /// that widget's.
+  static const opacity = 0.38;
+
   /// The line this is a copy of.
   final Node parent;
 
@@ -132,29 +157,34 @@ class DuplicatedParentLine extends StatelessWidget {
         child: Semantics(
           container: true,
           label: 'Parent of the item below',
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(width: NoteDragHandle.width + NoteDragHandle.gap),
-              Padding(
-                padding: const EdgeInsets.only(right: NoteCheckbox.gap),
-                child: SizedBox(
-                  width: NoteCheckbox.width,
-                  height: noteCheckboxGlyph,
-                  child: Icon(
-                    Icons.check_box_outline_blank,
-                    size: noteCheckboxGlyph,
-                    color: AppTheme.noteCheckbox(theme.colorScheme),
+          child: Opacity(
+            opacity: opacity,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(
+                  width: NoteDragHandle.width + NoteDragHandle.gap,
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: NoteCheckbox.gap),
+                  child: SizedBox(
+                    width: NoteCheckbox.width,
+                    height: noteCheckboxGlyph,
+                    child: Icon(
+                      Icons.check_box_outline_blank,
+                      size: noteCheckboxGlyph,
+                      color: AppTheme.noteCheckbox(theme.colorScheme),
+                    ),
                   ),
                 ),
-              ),
-              Expanded(
-                child: Text(
-                  parent.delta?.toPlainText() ?? '',
-                  style: asALineIsDrawn,
+                Expanded(
+                  child: Text(
+                    parent.delta?.toPlainText() ?? '',
+                    style: asALineIsDrawn,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
