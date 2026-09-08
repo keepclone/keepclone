@@ -1029,6 +1029,36 @@ void main() {
       check(find.byTooltip('Clear title').evaluate()).isNotEmpty();
     });
 
+    testWithHarness('and none once the body takes the caret back', (
+      tester,
+      harness,
+    ) async {
+      // The title's node goes on reporting focus after the caret moves:
+      // AppFlowy places a selection without moving Flutter's focus, so a
+      // control gated on `hasFocus` alone stays drawn over a title the caret
+      // has left. The selection is set the way the rest of this file sets it
+      // -- on the editor's own state -- because that is exactly what a tap
+      // in the body does on a device.
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await typeATitle(tester, 'Groceries');
+      check(find.byTooltip('Clear title').evaluate()).isNotEmpty();
+
+      tester
+          .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+          .editorState
+          .selection = Selection.collapsed(
+        Position(path: [0]),
+      );
+      await tester.pumpAndSettle();
+
+      check(find.byTooltip('Clear title').evaluate()).isEmpty();
+      check(
+        tester.widget<TextField>(theTitle()).focusNode!.hasFocus,
+        because: 'the field keeps focus; it is the caret that moved',
+      ).isTrue();
+    });
+
     testWithHarness('and none at all while the title is empty', (
       tester,
       harness,

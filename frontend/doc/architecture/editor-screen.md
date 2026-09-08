@@ -197,9 +197,12 @@ than flush. The menu's presence and the step-in are driven by the same
 the frame the boxes appear in.
 
 **The clear button is on screen only while the title has the caret and
-something in it**, read off the controller and the focus node the screen
-already owns rather than off state of its own. A note being read carries no
-controls over its text. **Clearing is not undoable, and that is not a gap**:
+something in it**, read off the controller, the focus node and the editor's
+selection — all three already the screen's, none of them state this control
+keeps. It takes all three because "the title has the caret" is not one
+question: the node goes on reporting focus after the body takes the caret
+([below](#the-titles-focus-node-outlives-the-caret-it-took)). A note being
+read carries no controls over its text. **Clearing is not undoable, and that is not a gap**:
 the title is one plain string on the record and not part of the editor's
 document, so the strip's undo never saw it, and Keep offers no undo on it
 either.
@@ -219,6 +222,32 @@ Both refuse a note this device may not write, and both answer a tap through
 still take the caret in its title, so the clear button is drawn there and has
 to refuse rather than be absent; whether such a note should take a caret at
 all is `B030`'s question and not this one's.
+
+#### The title's focus node outlives the caret it took
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+The screen's one-caret rule runs one way. `_onTitleFocusChanged` clears the
+body's selection when the title takes focus, and nothing does the reverse:
+AppFlowy places a selection from a tap in the body without moving Flutter's
+focus, so the title's `TextField` goes on reporting `hasFocus` while the
+caret blinks in the body. Anything gated on that node alone is drawn over a
+title the caret has left, and no widget test that taps the editor would say
+so — in a widget test the tap moves focus, and on a device it does not.
+
+**`editorState.selection` is the authority on where the note's caret is**,
+and the rest of this screen already treats it that way: `canFormat` is
+`selection != null`, which is the same question asked of the same object. So
+"the title has the caret" is `titleFocus.hasFocus && selection == null`.
+
+It is the other half of [the editor's node covering the
+title](#the-editors-focus-node-covers-the-title-too): one node reports focus
+it does not have, the other reports focus for a descendant, and neither
+answers where the caret is.
 
 #### A programmatic controller write never calls `onChanged`
 

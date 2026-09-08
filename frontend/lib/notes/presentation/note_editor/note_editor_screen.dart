@@ -1299,6 +1299,7 @@ class _Title extends StatelessWidget {
               // collide beats a threshold in dp somebody has to defend.
               end: ChecklistView(editorState).isShowing ? box - edge : -edge,
               child: _ClearTitle(
+                editorState: editorState,
                 controller: controller,
                 focusNode: focusNode,
                 onCleared: onChanged,
@@ -1348,8 +1349,15 @@ class _Title extends StatelessWidget {
 /// **On screen only while the title has the caret and something in it.**
 /// Keep draws it on a focused title, and a note being read carries no
 /// controls over its text. Both conditions are read off objects the screen
-/// already owns and already rebuilds nothing else for, so there is no state
-/// here to keep in step with the field.
+/// already owns, so there is no state here to keep in step with the field.
+///
+/// **Which field holds the caret takes two answers, not one.** The title's
+/// node reports focus, and it goes on reporting it after the body takes the
+/// caret: AppFlowy places a selection without moving Flutter's focus, so
+/// `hasFocus` alone leaves this drawn over a title the caret has left. The
+/// editor's own selection is the other half, and it is the half the rest of
+/// this screen already judges by — `canFormat` asks the same question of the
+/// same object.
 ///
 /// **It wears the pill every other action wears**, unlike the bare menu
 /// above it: it is drawn over live text, and an opaque fill is the only
@@ -1362,6 +1370,7 @@ class _Title extends StatelessWidget {
 /// strip's undo never saw it. Keep offers no undo on this either.
 class _ClearTitle extends StatelessWidget {
   const _ClearTitle({
+    required this.editorState,
     required this.controller,
     required this.focusNode,
     required this.onCleared,
@@ -1369,6 +1378,10 @@ class _ClearTitle extends StatelessWidget {
     required this.onDisabledTap,
     required this.noteColour,
   });
+
+  /// Read for its selection, which is what says the note's one caret is in
+  /// the body rather than here.
+  final EditorState editorState;
 
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -1394,9 +1407,15 @@ class _ClearTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, focusNode]),
+      listenable: Listenable.merge([
+        controller,
+        focusNode,
+        editorState.selectionNotifier,
+      ]),
       builder: (context, _) {
-        if (!focusNode.hasFocus || controller.text.isEmpty) {
+        final theTitleHasTheCaret =
+            focusNode.hasFocus && editorState.selection == null;
+        if (!theTitleHasTheCaret || controller.text.isEmpty) {
           return const SizedBox.shrink();
         }
         // Without this the button is a tap *outside* the field, which on
