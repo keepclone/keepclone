@@ -37,8 +37,10 @@ import 'widgets/hashtag_label_picker.dart';
 import 'widgets/markup_toolbar.dart';
 import 'widgets/not_yet_implemented_dialog.dart';
 import 'widgets/note_label_chips.dart';
+import 'widgets/note_selection_toolbar.dart';
 import 'widgets/raise_keyboard_on_tap.dart';
 import 'widgets/say_why_disabled.dart';
+import 'widgets/selection_actions.dart';
 
 /// Whether the keyboard on this platform is one that takes up the screen.
 ///
@@ -345,103 +347,143 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           ),
           body: _NoteScroll(
             onMetrics: _readScrollExtent,
-            // The picker is outside the overlay below it on purpose, and the
-            // overlay is outside the note's inset for a reason of its own:
-            // a line lifted for a drag is carried on a surface that runs the
-            // full width of the note, and an overlay inside the inset could
-            // not reach either edge.
-            child: HashtagLabelPicker(
+            // Both of these sit outside the overlay below them, and hear
+            // the note's scroll before it reaches this listener.
+            child: SelectionActions(
               editorState: session.editorState,
-              labels: session.labelIndex,
-              enabled: !readOnly,
-              onChosen: session.completeHashtag,
-              child: _UnderTheBars(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _TapNotice(
-                    enabled: trashedAt != null,
-                    onTap: _sayItCannotBeEdited,
-                    child: RaiseKeyboardOnTap(
-                      enabled: !readOnly,
-                      onTouchWhileClosed: () =>
-                          _dropKeyboardConnection(session),
-                      child: AppFlowyEditor(
-                        editorState: session.editorState,
-                        editorStyle: noteEditorStyle(Theme.of(context)),
-                        blockComponentBuilders: noteBlockComponentBuilders(
-                          Theme.of(context),
-                          reorder: _reorder,
-                          // What a lifted line is painted on, so it covers the
-                          // lines it is dragged over rather than showing them
-                          // through itself. Null is Default, and what the note
-                          // is actually painted in then is what the `Scaffold`
-                          // above falls back to.
-                          noteColour:
-                              noteColour ??
-                              Theme.of(context).scaffoldBackgroundColor,
-                        ),
-                        // Keep's set rather than AppFlowy's, and named one
-                        // by one: return, and the marker's own two automatic
-                        // edits.
-                        characterShortcutEvents: noteCharacterShortcutEvents(
-                          _markerTyping,
-                        ),
-                        // Without this the editor falls back to AppFlowy's
-                        // whole standard list, which is where the todo
-                        // toggle, the link menu, the table commands and
-                        // indent used to reach a note.
-                        commandShortcutEvents: noteCommandShortcutEvents(
-                          _markerTyping,
-                        ),
-                        // The section's header, the copy of a parent whose
-                        // child has sunk away from it, the inset a nested
-                        // line reads at, and the dim over a ticked one: what
-                        // is around a line rather than in it.
-                        blockWrapper: noteLineWrapper(section: _checkedSection),
-                        // Still selectable and copyable, which is what a note
-                        // the user may read and not write should be.
-                        editable: !readOnly,
-                        // `editable: false` does not keep the keyboard down:
-                        // the editor's keyboard service attaches the IME on
-                        // any selection, and selection is what keeps the note
-                        // copyable. Dropping the service is the only lever,
-                        // and it costs the hardware copy shortcuts — so it is
-                        // spent only where there is a keyboard to keep down.
-                        disableKeyboardService: readOnly && _hasASoftKeyboard,
-                        // A note created for this screen is one the user asked
-                        // to write, so the caret starts in its body and the
-                        // keyboard comes with it; an existing note is something
-                        // to read until it is tapped. A note that refuses edits
-                        // has nothing to type into either way.
-                        autoFocus: widget.justCreated && !readOnly,
-                        header: _Header(
-                          attention: attention,
-                          copyMark: session.copyMark,
+              // The touch host only. On desktop and web AppFlowy's own
+              // selection service raises the same widget from
+              // `contextMenuBuilder` below, and two hosts would answer one
+              // selection with two popups.
+              enabled: _hasASoftKeyboard,
+              readOnly: readOnly,
+              // The picker is outside the overlay below it on purpose, and
+              // the overlay is outside the note's inset for a reason of its
+              // own: a line lifted for a drag is carried on a surface that
+              // runs the full width of the note, and an overlay inside the
+              // inset could not reach either edge.
+              child: HashtagLabelPicker(
+                editorState: session.editorState,
+                labels: session.labelIndex,
+                enabled: !readOnly,
+                onChosen: session.completeHashtag,
+                child: _UnderTheBars(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _TapNotice(
+                      enabled: trashedAt != null,
+                      onTap: _sayItCannotBeEdited,
+                      child: RaiseKeyboardOnTap(
+                        enabled: !readOnly,
+                        onTouchWhileClosed: () =>
+                            _dropKeyboardConnection(session),
+                        child: AppFlowyEditor(
                           editorState: session.editorState,
-                          titleController: _titleController,
-                          titleFocus: _titleFocus,
-                          onTitleChanged: session.updateTitle,
-                          onMoveToBody: readOnly
-                              ? null
-                              : () => unawaited(
-                                  _handOffToTheBody(session.editorState),
-                                ),
-                          readOnly: readOnly,
-                          onDisabledTap: trashedAt == null
-                              ? null
-                              : _sayItCannotBeEdited,
-                          noteColour: noteColour,
-                        ),
-                        footer: _NoteFooter(
-                          editorState: session.editorState,
-                          labels: session.labels,
-                          onAddLine: () =>
-                              unawaited(_addAChecklistLine(session)),
-                          onOpenLabels: () => openLabelSelection(
-                            context,
-                            noteIds: [widget.noteId],
+                          editorStyle: noteEditorStyle(
+                            Theme.of(context),
+                            // Picks `EditorStyle.mobile()`, which is what
+                            // gives a note visible drag handles and a
+                            // magnifier at all — `.desktop()` hardcodes
+                            // every mobile field to zero.
+                            softKeyboard: _hasASoftKeyboard,
+                            readOnly: readOnly,
                           ),
-                          readOnly: readOnly,
+                          blockComponentBuilders: noteBlockComponentBuilders(
+                            Theme.of(context),
+                            reorder: _reorder,
+                            // What a lifted line is painted on, so it covers the
+                            // lines it is dragged over rather than showing them
+                            // through itself. Null is Default, and what the note
+                            // is actually painted in then is what the `Scaffold`
+                            // above falls back to.
+                            noteColour:
+                                noteColour ??
+                                Theme.of(context).scaffoldBackgroundColor,
+                          ),
+                          // Keep's set rather than AppFlowy's, and named one
+                          // by one: return, and the marker's own two automatic
+                          // edits.
+                          characterShortcutEvents: noteCharacterShortcutEvents(
+                            _markerTyping,
+                          ),
+                          // Without this the editor falls back to AppFlowy's
+                          // whole standard list, which is where the todo
+                          // toggle, the link menu, the table commands and
+                          // indent used to reach a note.
+                          commandShortcutEvents: noteCommandShortcutEvents(
+                            _markerTyping,
+                          ),
+                          // The section's header, the copy of a parent whose
+                          // child has sunk away from it, the inset a nested
+                          // line reads at, and the dim over a ticked one: what
+                          // is around a line rather than in it.
+                          blockWrapper: noteLineWrapper(
+                            section: _checkedSection,
+                          ),
+                          // The desktop and web host for the same popup
+                          // `SelectionActions` raises by touch. The package
+                          // consults this only on the selection service it
+                          // picks for itself, so passing it always is what
+                          // keeps the two hosts from overlapping.
+                          contextMenuBuilder:
+                              (context, position, editorState, dismiss) =>
+                                  NoteSelectionMenu(
+                                    editorState: editorState,
+                                    // The package hands a global offset and
+                                    // owns the overlay it is measured in, so
+                                    // the menu is placed at the pointer with
+                                    // no second anchor to fall back to.
+                                    anchors: TextSelectionToolbarAnchors(
+                                      primaryAnchor: position,
+                                    ),
+                                    readOnly: readOnly,
+                                    onDismiss: dismiss,
+                                  ),
+                          // Still selectable and copyable, which is what a note
+                          // the user may read and not write should be.
+                          editable: !readOnly,
+                          // `editable: false` does not keep the keyboard down:
+                          // the editor's keyboard service attaches the IME on
+                          // any selection, and selection is what keeps the note
+                          // copyable. Dropping the service is the only lever,
+                          // and it costs the hardware copy shortcuts — so it is
+                          // spent only where there is a keyboard to keep down.
+                          disableKeyboardService: readOnly && _hasASoftKeyboard,
+                          // A note created for this screen is one the user asked
+                          // to write, so the caret starts in its body and the
+                          // keyboard comes with it; an existing note is something
+                          // to read until it is tapped. A note that refuses edits
+                          // has nothing to type into either way.
+                          autoFocus: widget.justCreated && !readOnly,
+                          header: _Header(
+                            attention: attention,
+                            copyMark: session.copyMark,
+                            editorState: session.editorState,
+                            titleController: _titleController,
+                            titleFocus: _titleFocus,
+                            onTitleChanged: session.updateTitle,
+                            onMoveToBody: readOnly
+                                ? null
+                                : () => unawaited(
+                                    _handOffToTheBody(session.editorState),
+                                  ),
+                            readOnly: readOnly,
+                            onDisabledTap: trashedAt == null
+                                ? null
+                                : _sayItCannotBeEdited,
+                            noteColour: noteColour,
+                          ),
+                          footer: _NoteFooter(
+                            editorState: session.editorState,
+                            labels: session.labels,
+                            onAddLine: () =>
+                                unawaited(_addAChecklistLine(session)),
+                            onOpenLabels: () => openLabelSelection(
+                              context,
+                              noteIds: [widget.noteId],
+                            ),
+                            readOnly: readOnly,
+                          ),
                         ),
                       ),
                     ),

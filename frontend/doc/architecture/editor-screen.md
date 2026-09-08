@@ -526,11 +526,18 @@ The only lever is `disableKeyboardService`, and it is spent per platform,
 because the service is also what carries the `commandShortcutEvents` — copy
 and select-all from a hardware keyboard:
 
-- **Android and iOS drop it** (`readOnly && _hasASoftKeyboard`). AppFlowy's
-  mobile copy affordance is `MobileToolbarV2`, which this screen does not
-  build, so on a touch platform the service carries nothing this app uses.
+- **Android and iOS drop it** (`readOnly && _hasASoftKeyboard`). There is no
+  hardware keyboard to carry the shortcuts for, so the service carries
+  nothing this app uses there.
 - **Desktop and web keep it.** Ctrl/Cmd+C is the copy path there, and there
   is no soft keyboard to raise, so it costs nothing.
+
+**Which is why the selection popup below has to survive `B030`.** When this
+was written the argument was that the service costs nothing on a touch
+platform *because there was no copy affordance there at all* — and there is
+one now. On Android the popup is the only way a trashed note's text gets
+out, since the shortcuts went with the service. `B030` may take the caret
+from a note that refuses edits; it may not take the range selection.
 
 Selection and scrolling are untouched: those are separate services, and only
 the keyboard one is dropped. The platform question goes to
@@ -558,6 +565,205 @@ raised a keyboard nothing could be typed into. Nothing intercepts that:
 races the attach rather than undoing it. Only `disableKeyboardService: true`
 stops it, and it takes the `commandShortcutEvents` — copy and select-all —
 with it, which is why the note editor spends it per platform (`B016`).
+
+## What a selection in the note offers
+
+The popup a selection raises is the platform's own, entry for entry.
+`AdaptiveTextSelectionToolbar.editable` builds its list through
+`EditableText.getEditableButtonItems` — the call a `TextField` makes — so
+the two fields of one note offer the same things in the same order under the
+same words *by construction*, and not by being kept in step. Which buttons
+those are is therefore not written down here, and adding one, reordering one
+or renaming one in this app's words is the thing to not do.
+
+What this app decides is which callback is non-null, because that is what the
+framework reads as "this entry applies". Every rule is
+`EditableTextState`'s, restated against an `EditorState`
+(`widgets/note_selection_toolbar.dart`):
+
+```yaml
+cut:        a range, on a note that takes edits
+copy:       a range
+paste:      a note that takes edits, and something on the clipboard
+select_all: the note says something, and the selection is not already all
+            of it — on iOS, a caret instead
+share:      Android and iOS, on a range that is not all whitespace
+look_up:    never. iOS-only in the framework, and iOS is `F037`
+search_web: never, for the same reason
+live_text:  never. It is a camera feature this app does not offer
+```
+
+A caret therefore offers paste and select all and nothing else, which is
+what a field offers and the only way to paste into a note on a phone at all.
+A note that refuses edits keeps copy, select all and share — the set a
+`readOnly: true` field carries, and
+[the only way a trashed note's text leaves an Android device](#a-note-that-refuses-edits-keeps-the-keyboard-down).
+
+**Two hosts, because AppFlowy has a hook on one platform and none on the
+other.**
+
+```yaml
+touch:
+  what:  widgets/selection_actions.dart, on the framework's own
+         ContextMenuController — the host a TextField uses
+  why:   the package's MobileSelectionServiceWidget takes no
+         contextMenuBuilder at all. Its own answer, MobileFloatingToolbar,
+         draws no row, hands its builder only the top of the selection, and
+         wants an EditorScrollController that ADR-0030 would have it rebuild
+         on every arriving version
+  shows: on a range however it was made, and on a caret only when the caret
+         was tapped where it already sat. Both arrive as one assignment to
+         selectionNotifier; the pair that tells them apart is that the second
+         tap re-assigns the *same* Selection and marks it a `uiEvent`
+  hides: on a scroll, on the selection collapsing, and when the note turns
+         read-only under it
+
+desktop_and_web:
+  what:  AppFlowyEditor(contextMenuBuilder:), which the package inserts into
+         the root overlay itself, with its own dismiss mask and keyboard
+         interceptor
+  why:   it exists, and it already settles the selection a right-click lands
+         on before it calls the builder
+```
+
+Only one is live, because they are gated on different questions and the two
+questions agree everywhere but one place: `SelectionActions` is enabled on
+`_hasASoftKeyboard`, which reads `defaultTargetPlatform`, while AppFlowy
+picks its selection service off `PlatformExtension`, which reads `dart:io`.
+On mobile web the two disagree — `defaultTargetPlatform` says android and
+`dart:io` says desktop — so a right-click there can raise the package's menu
+while the touch host is also live. Accepted: `ContextMenuController` keeps
+them from overlapping, and a right-click on a phone browser is not the case
+this was built for. **It is also why a widget test always exercises the
+desktop selection service**, whatever the target platform says.
+
+**Paste is `pasteCommand`**, the handler Ctrl+V already runs, and
+deliberately not the package's `handlePaste`: that one runs
+`markdownToDocument` and makes the quotes, lists and code blocks `F062`
+removed. One paste path, so `F064` has one door to fix
+(`editor.md`, "AppFlowy's clipboard never hands the decoder any HTML").
+
+**Share is the first route note text leaves this app by other than the
+clipboard.** It is `SystemChannels.platform.invokeMethod('Share.invoke',
+text)` — the call `EditableTextState.shareSelection` makes, so it costs no
+dependency — and it is user-initiated and client-side, so `ADR-0001` and
+`ADR-0011` are not in its path. It is named here because nothing in
+`doc/security.md` records what may leave the device.
+
+### The popup is held back until the clipboard has answered
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/widgets/note_selection_toolbar.dart
+    - frontend/lib/notes/presentation/note_editor/widgets/selection_actions.dart
+```
+
+`Clipboard.hasStrings` is a platform round trip, so paste is the one entry
+that cannot be decided in the frame the popup is raised in. Build the toolbar
+directly and the row appears without Paste and grows one a beat later,
+moving every button beside it out from under the finger already reaching for
+one. `NoteSelectionMenu` exists for exactly this: it owns the
+`ClipboardStatusNotifier`, and it renders nothing at all while the status is
+`unknown`. Briefly absent beats briefly wrong.
+
+The guard that looks like it already handles this does not.
+`EditableText.getEditableButtonItems` returns an empty list "while the
+clipboard status is unknown and paste is offered" — but a faithful copy of
+`EditableTextState.pasteEnabled` gates paste off *because* the status is
+unknown, so `onPaste` is null and the list builds anyway. The framework's
+own belt-and-braces is unreachable from a correct implementation, which is
+the trap: reading that branch and concluding the problem is handled leaves
+the jumping row in place.
+
+## What a selection in the note is drawn with
+
+The two drag handles and the magnifier are AppFlowy's widgets at Material's
+figures. The shape was never the problem: the package's Android handle is
+already a circle with one square corner, oriented the way Material's is, and
+its `MobileMagnifier` is a copy of Flutter's — the same `RawMagnifier`, the
+same radius 40, the same 1.25 magnification, the same 22dp focal shift. The
+numbers were, and every number is settable
+(`note_editor_style.dart`):
+
+```yaml
+mobileDragHandleBallSize:          Size(11, 11)
+  why: the ball is drawn at twice its width, and Material's private
+       `_kHandleSize` is 22. Written as noteSelectionHandleSize / 2
+dragHandleColor:                   selectionHandleColor ?? primary
+  why: the exact expression Material's own `buildHandle` evaluates, so the
+       body's handles and the title TextField's are one decision. The caret
+       keeps B027's neutral bar: that is the mismatch a real TextField has
+mobileDragHandleWidth:             0
+  why: Material draws no bar up the edge of the line, only the ball
+magnifierSize:                     Magnifier.kDefaultMagnifierSize
+  why: 77.37 x 37.9, and public, so it is used rather than copied
+enableHapticFeedbackOnAndroid:     true
+  why: Android's own answer to a handle dragged over text
+autoDismissCollapsedHandleDuration: noteCollapsedHandleLinger
+  why: the caret's own handle is the only grip on a caret placed by touch,
+       and nothing but another tap brings it back. A day is "never" said in
+       the units the field takes
+```
+
+### `EditorStyle.desktop()` hardcodes every mobile field
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_style.dart
+```
+
+`magnifierSize`, `mobileDragHandleBallSize`, `mobileDragHandleWidth`,
+`dragHandleColor`, `enableHapticFeedbackOnAndroid` and
+`autoDismissCollapsedHandleDuration` are not parameters of that constructor.
+It sets all six in its initialiser list, to zero, zero, zero, transparent,
+false and zero seconds — and `copyWith` is the only way to change any of them
+afterwards.
+
+This is not "the desktop style is a bit off on a phone". A note built with it
+on Android *has* selection handles, because the touch service builds them and
+deliberately extends their hit rect; they paint nothing. The caret's own
+handle is torn down on the tick after it is drawn. There is no magnifier. A
+user can make a selection and then never adjust it, and nothing about that
+looks like a style default — which is why it went unnoticed until somebody
+asked why the popup was missing.
+
+The lever is the *constructor*, not `copyWith`: `EditorStyle.mobile()` takes
+every argument `.desktop()` takes, so nothing already being passed has to
+move. Its own defaults are not Material's either — an 8 ball, a 2dp bar, a
+72x48 magnifier and a fixed cyan — so all six are passed explicitly, and
+`note_editor_style_test.dart` asserts the numbers rather than that a mobile
+style was built.
+
+## What a link tap does, and what a read-only note is spared
+
+The constructor also chooses the link decorator, and that is a behaviour
+change rather than a styling one:
+
+```yaml
+defaultTextSpanDecoratorForAttribute:   what .desktop() hardcodes
+  editable:  a 200ms timer selects the link and raises the package's
+             *desktop* link menu; a double tap opens the URL
+  read_only: a single tap opens the URL, and no menu is raised
+
+mobileTextSpanDecoratorForAttribute:    what .mobile() defaults to
+  tap:        opens the URL, which is what Keep does
+  long_press: the package's LinkEditForm — edit and remove
+```
+
+The desktop one was live on Android and raising a desktop menu on a phone, so
+taking `.mobile()` is a choice between two pieces of package UI rather than a
+loss of owned UI. `F063` owns what a link tap *should* do and inherits a
+better starting point than it would have had.
+
+**A read-only note names the desktop decorator explicitly, and that is the
+whole of this screen's read-only link handling.** `LinkEditForm`'s Done and
+Remove both write through `EditorState.apply`, which returns early when the
+editor is not editable — so on a trashed or frozen note the dialog would
+open, take an edit, and drop it silently. Naming the other decorator costs one
+argument and removes the dialog outright, and its own `!editable` branch does
+the right thing anyway: open the link, raise nothing.
 
 ## Typing `#` attaches a label
 

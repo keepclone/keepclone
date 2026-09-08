@@ -149,11 +149,12 @@ trap:
 called `mockSetData`. Every paste in the package goes through it —
 `pasteCommand`, `pasteTextWithoutFormattingCommand` and the context menu's
 `handlePaste` alike — so `pasteHtml`, `pasteHTML` and the whole of
-`html_document_decoder.dart` are dead outside tests. The second route is
-deader still: `_showContextMenu` returns immediately when
-`contextMenuBuilder` is null, and this app passes neither that nor a
-`MobileFloatingToolbar`, so there is no right-click menu and no mobile
-paste button to reach it from.
+`html_document_decoder.dart` are dead outside tests. The app now passes a
+`contextMenuBuilder`, and a mobile paste button reaches the same place
+(`editor-screen.md`, "What a selection in the note offers"), but neither is
+a second route into the decoder: both run `pasteCommand`, deliberately and
+not the package's `handlePaste`, so there is exactly one paste path and
+`F064` has one door to fix.
 
 Two ways to get this wrong. The cheap one is to read the decoder and
 conclude a note is full of block types it never receives. The expensive one

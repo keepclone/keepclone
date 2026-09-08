@@ -128,6 +128,112 @@ void main() {
         .equals(packaged.configuration.padding(heading));
   });
 
+  group('what a selection is drawn with', () {
+    /// The style a note on a phone is actually built with.
+    EditorStyle touchStyle({bool readOnly = false}) => noteEditorStyle(
+      AppTheme.light(),
+      softKeyboard: true,
+      readOnly: readOnly,
+    );
+
+    test('the handles are Material\'s size, not the constructor\'s zero', () {
+      // `EditorStyle.desktop()` hardcodes every mobile field, so a note built
+      // with it has handles that exist as hit targets and paint nothing at
+      // all. The ball is drawn at twice this width, and Material's is 22.
+      check(touchStyle().mobileDragHandleBallSize).equals(
+        const Size(noteSelectionHandleSize / 2, noteSelectionHandleSize / 2),
+      );
+      check(noteSelectionHandleSize).equals(22.0);
+    });
+
+    test('and they take the colour a TextField\'s handles take', () {
+      final theme = AppTheme.light();
+
+      // The exact expression Material's `buildHandle` evaluates, so the
+      // body's handles and the title's are one decision rather than two.
+      check(noteEditorStyle(theme, softKeyboard: true).dragHandleColor).equals(
+        theme.textSelectionTheme.selectionHandleColor ??
+            theme.colorScheme.primary,
+      );
+    });
+
+    test('and no bar up the edge of the line, which Material has none of', () {
+      // `EditorStyle.mobile()` draws a 2dp one.
+      check(touchStyle().mobileDragHandleWidth).equals(0);
+    });
+
+    test('the magnifier is the framework\'s own size', () {
+      // `.mobile()` ships 72x48, and `.desktop()` ships nothing at all.
+      check(touchStyle().magnifierSize).equals(Magnifier.kDefaultMagnifierSize);
+    });
+
+    test('the caret\'s own handle is not taken down on a timer', () {
+      // `.desktop()` sets zero seconds, so the handle the caret is dragged
+      // by was removed on the tick after it was drawn.
+      check(
+        touchStyle().autoDismissCollapsedHandleDuration,
+      ).equals(noteCollapsedHandleLinger);
+      check(noteCollapsedHandleLinger.inMinutes).isGreaterThan(60);
+    });
+
+    test('dragging a handle over text is answered the way Android does', () {
+      check(touchStyle().enableHapticFeedbackOnAndroid).isTrue();
+    });
+
+    test('a note off a touch platform keeps the desktop figures', () {
+      // The desktop selection service draws a cursor and no handles, so
+      // giving it handle figures would be stating something nothing reads.
+      final style = noteEditorStyle(AppTheme.light());
+
+      check(style.mobileDragHandleBallSize).equals(Size.zero);
+      check(style.magnifierSize).equals(Size.zero);
+    });
+  });
+
+  group('what a link tap does', () {
+    /// Which decorator the style carries, for all four combinations of the
+    /// two booleans the screen supplies.
+    Object? decoratorFor({
+      required bool softKeyboard,
+      required bool readOnly,
+    }) => noteEditorStyle(
+      AppTheme.light(),
+      softKeyboard: softKeyboard,
+      readOnly: readOnly,
+    ).textSpanDecorator;
+
+    test('a note on a phone opens the link on a single tap', () {
+      // The mobile decorator's own behaviour, and Keep's. The desktop one,
+      // which ships on Android today, selects the link and raises the
+      // package's link menu 200ms later instead.
+      check(
+        decoratorFor(softKeyboard: true, readOnly: false),
+      ).equals(mobileTextSpanDecoratorForAttribute);
+    });
+
+    test('and a note that refuses edits is offered no editing dialog', () {
+      // The mobile decorator's long-press dialog writes through
+      // `EditorState.apply`, which returns early when the editor is not
+      // editable -- so it would take an edit and silently drop it. The
+      // desktop decorator's `!editable` branch opens the link and raises
+      // nothing.
+      check(
+        decoratorFor(softKeyboard: true, readOnly: true),
+      ).equals(defaultTextSpanDecoratorForAttribute);
+    });
+
+    test('off a touch platform both notes carry the desktop decorator', () {
+      // Where there is no long press to make the dialog reachable, the
+      // question does not arise -- and `.desktop()` hardcodes this one.
+      check(
+        decoratorFor(softKeyboard: false, readOnly: false),
+      ).equals(defaultTextSpanDecoratorForAttribute);
+      check(
+        decoratorFor(softKeyboard: false, readOnly: true),
+      ).equals(defaultTextSpanDecoratorForAttribute);
+    });
+  });
+
   group('what a note is allowed to hold', () {
     test('a page, a paragraph, a heading, and a net under anything else', () {
       check(buildersFor().keys).unorderedEquals([

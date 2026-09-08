@@ -40,10 +40,29 @@ const noteBodyLineHeightRatio = 1.25;
 /// user is shown one caret rather than two.
 const noteCaretWidth = 1.0;
 
+/// How wide a selection handle is drawn, and where the figure comes from.
+///
+/// Material's own `_kHandleSize` (`material/text_selection.dart`), which is
+/// private, so the number is written here beside the name it belongs to
+/// rather than reached for. AppFlowy draws its ball at twice
+/// `mobileDragHandleBallSize.width` (`mobile_basic_handle.dart`), so the
+/// style is given half of it.
+const noteSelectionHandleSize = 22.0;
+
+/// How long the caret's own handle stays up once the caret has settled.
+///
+/// AppFlowy tears the collapsed handle down on a timer of this length, and
+/// `EditorStyle.desktop()` sets it to zero — so the handle the caret is
+/// dragged by was being removed on the tick after it was drawn. A note
+/// leaves it up: it is the only grip on a caret placed by touch, and
+/// nothing but another tap brings it back once it is gone. A day is
+/// "never" said in the units the field takes.
+const noteCollapsedHandleLinger = Duration(days: 1);
+
 /// The editor's appearance, derived from the app theme.
 ///
 /// AppFlowy's `EditorStyle.desktop()` defaults are built for a document app,
-/// not a Keep-style note, and four of them are wrong here:
+/// not a Keep-style note, and five of them are wrong here:
 ///
 /// - **Padding** defaults to 100px on each side, which turns a note into a
 ///   narrow centred column and wastes most of a phone's width. A note runs
@@ -74,32 +93,101 @@ const noteCaretWidth = 1.0;
 ///   set on the style is overwritten with the packaged 1.5 and the note
 ///   would go on rendering at a pitch nothing chose
 ///   (`frontend/doc/architecture/editor-screen.md`).
+/// - **Every mobile field is hardcoded**, and none of them is a parameter of
+///   that constructor: the magnifier and the drag handles are set to
+///   `Size.zero`, the handle colour to transparent, haptics to false and the
+///   collapsed handle's dismissal to zero seconds. A note built with it on a
+///   phone therefore *has* selection handles — the touch service extends
+///   their hit rect deliberately — and paints nothing at all where they are,
+///   so a selection can be made and then never adjusted
+///   (`frontend/doc/architecture/editor-screen.md`). [softKeyboard] picks
+///   `EditorStyle.mobile()` instead, and every figure below is passed
+///   explicitly because that constructor's own defaults are not Material's
+///   either: its ball is 8 where Material's is 11, it draws a 2dp bar
+///   Material has none of, its magnifier is 72x48 rather than 77.37x37.9,
+///   and its handle colour is the same fixed cyan.
 ///
 /// Cursor and selection default to a fixed cyan, which ignores the seeded
 /// scheme, so they are themed here too. The caret takes a neutral read off
 /// the note's own text ([AppTheme.noteCaret]) and Keep's width
 /// ([noteCaretWidth]); the selection keeps the accent, because a selection is
-/// not a caret and nothing was measured about it.
+/// not a caret and nothing was measured about it. The *handles* do not follow
+/// the caret: they take the expression Material's own `buildHandle`
+/// evaluates, so the body's handles and the title `TextField`'s are the same
+/// colour by construction rather than by being kept in step. The mismatch
+/// that leaves between a neutral caret and a primary handle is the one a real
+/// `TextField` already has.
+///
+/// **[readOnly] chooses the link decorator, and that is the whole of what it
+/// does here.** `EditorStyle.mobile()`'s own decorator opens a URL on a single
+/// tap and raises the package's edit-link dialog on a long press; that dialog
+/// writes through `EditorState.apply`, which returns early on a note that
+/// refuses edits, so on a trashed or frozen note it would take an edit and
+/// silently drop it. Such a note names `defaultTextSpanDecoratorForAttribute`
+/// instead, whose `!editorState.editable` branch opens the link on a single
+/// tap and raises no menu at all — which is what a note the user may read and
+/// not write should do. `EditorStyle.desktop()` hardcodes that same decorator,
+/// so the question does not arise off a touch platform.
 ///
 /// Takes [ThemeData] rather than a `BuildContext` so it can be checked
-/// directly, without pumping a widget tree.
-EditorStyle noteEditorStyle(ThemeData theme) {
-  return EditorStyle.desktop(
+/// directly, without pumping a widget tree — which is what lets a test read
+/// all four combinations of [softKeyboard] and [readOnly] off it.
+EditorStyle noteEditorStyle(
+  ThemeData theme, {
+  bool softKeyboard = false,
+  bool readOnly = false,
+}) {
+  final textStyleConfiguration = TextStyleConfiguration(
+    text:
+        theme.textTheme.bodyLarge ??
+        TextStyle(
+          fontSize: noteBodyReferenceSize,
+          color: theme.colorScheme.onSurface,
+        ),
+    lineHeight: noteBodyLineHeightRatio,
+    applyHeightToFirstAscent: true,
+    applyHeightToLastDescent: true,
+  );
+  final caretColour = AppTheme.noteCaret(theme.colorScheme);
+  final selectionColour = theme.colorScheme.primary.withValues(alpha: 0.3);
+
+  if (!softKeyboard) {
+    return EditorStyle.desktop(
+      padding: EdgeInsets.zero,
+      cursorColor: caretColour,
+      cursorWidth: noteCaretWidth,
+      selectionColor: selectionColour,
+      textStyleConfiguration: textStyleConfiguration,
+    );
+  }
+
+  return EditorStyle.mobile(
     padding: EdgeInsets.zero,
-    cursorColor: AppTheme.noteCaret(theme.colorScheme),
+    cursorColor: caretColour,
     cursorWidth: noteCaretWidth,
-    selectionColor: theme.colorScheme.primary.withValues(alpha: 0.3),
-    textStyleConfiguration: TextStyleConfiguration(
-      text:
-          theme.textTheme.bodyLarge ??
-          TextStyle(
-            fontSize: noteBodyReferenceSize,
-            color: theme.colorScheme.onSurface,
-          ),
-      lineHeight: noteBodyLineHeightRatio,
-      applyHeightToFirstAscent: true,
-      applyHeightToLastDescent: true,
+    selectionColor: selectionColour,
+    textStyleConfiguration: textStyleConfiguration,
+    textSpanDecorator: readOnly
+        ? defaultTextSpanDecoratorForAttribute
+        : mobileTextSpanDecoratorForAttribute,
+    // The expression Material's `buildHandle` evaluates, so the body's
+    // handles are the title's handles rather than a second reading of the
+    // theme.
+    dragHandleColor:
+        theme.textSelectionTheme.selectionHandleColor ??
+        theme.colorScheme.primary,
+    // Half of [noteSelectionHandleSize], because the ball is drawn at twice
+    // this width.
+    mobileDragHandleBallSize: const Size(
+      noteSelectionHandleSize / 2,
+      noteSelectionHandleSize / 2,
     ),
+    // Material draws no bar up the edge of the line, only the ball.
+    mobileDragHandleWidth: 0,
+    magnifierSize: Magnifier.kDefaultMagnifierSize,
+    // Android's own behaviour while a handle is dragged over text.
+    enableHapticFeedbackOnAndroid: true,
+    autoDismissCollapsedHandleDuration: noteCollapsedHandleLinger,
   );
 }
 

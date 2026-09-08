@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
@@ -34,6 +35,7 @@ import 'package:keepclone/notes/presentation/note_editor/widgets/note_drag_handl
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_line_row.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_label_chips.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/note_line_gutter.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/note_selection_toolbar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/raise_keyboard_on_tap.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
@@ -3574,6 +3576,258 @@ void main() {
       await tester.tap(find.byTooltip('Checkbox options'));
       await tester.pumpAndSettle();
       check(find.byType(SnackBar).evaluate()).isEmpty();
+    });
+  });
+
+  group('what a selection in the note offers', () {
+    /// A note whose body already holds [lines], one paragraph each.
+    Future<Note> aNoteWhoseBodySays(
+      TestHarness harness,
+      List<String> lines, {
+      String title = '',
+    }) async {
+      final note = await harness.noteService.createNote();
+      final document = Document.blank();
+      for (var line = 0; line < lines.length; line++) {
+        document.insert([line], [paragraphNode(text: lines[line])]);
+      }
+      await harness.noteService.recordTransaction(
+        noteId: note.id,
+        documentJson: document.toJson(),
+      );
+      if (title.isNotEmpty) {
+        await harness.noteService.updateTitle(note.id, title);
+      }
+      return note;
+    }
+
+    EditorState bodyOf(WidgetTester tester) =>
+        tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor)).editorState;
+
+    /// The entries the popup that is up was built from, or an empty list
+    /// when nothing is up.
+    ///
+    /// Read off the list handed to the framework rather than off the buttons
+    /// it drew: anything that does not fit is folded into a `⋮`, so painted
+    /// labels would measure the test's screen instead of the claim.
+    List<ContextMenuButtonType> entriesUp(WidgetTester tester) {
+      final toolbar = find.byType(AdaptiveTextSelectionToolbar);
+      if (toolbar.evaluate().isEmpty) return [];
+      return (tester
+                  .widget<AdaptiveTextSelectionToolbar>(toolbar)
+                  .buttonItems ??
+              [])
+          .map((item) => item.type)
+          .toList();
+    }
+
+    /// Selects [length] characters from the start of body line [line], the
+    /// way a long press on a word does.
+    Future<void> selectInBody(WidgetTester tester, int line, int length) async {
+      unawaited(
+        bodyOf(tester).updateSelectionWithReason(
+          Selection(
+            start: Position(path: [line], offset: 0),
+            end: Position(path: [line], offset: length),
+          ),
+          reason: SelectionUpdateReason.uiEvent,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    /// Answers `Clipboard.hasStrings` for every field on the screen, so the
+    /// title and the body are asked the same question.
+    void clipboardHolds(WidgetTester tester, {required bool something}) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async =>
+            call.method == 'Clipboard.hasStrings' ? {'value': something} : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+    }
+
+    testWithHarness('a run selected in the body raises the popup', (
+      tester,
+      harness,
+    ) async {
+      clipboardHolds(tester, something: false);
+      final note = await aNoteWhoseBodySays(harness, ['milk', 'bread']);
+      await openEditor(tester, harness, note.id);
+
+      await selectInBody(tester, 0, 4);
+
+      check(entriesUp(tester)).deepEquals([
+        ContextMenuButtonType.cut,
+        ContextMenuButtonType.copy,
+        ContextMenuButtonType.share,
+        ContextMenuButtonType.selectAll,
+      ]);
+    });
+
+    testWithHarness('and collapsing the selection takes it away', (
+      tester,
+      harness,
+    ) async {
+      clipboardHolds(tester, something: false);
+      final note = await aNoteWhoseBodySays(harness, ['milk', 'bread']);
+      await openEditor(tester, harness, note.id);
+      await selectInBody(tester, 0, 4);
+      check(entriesUp(tester)).isNotEmpty();
+
+      unawaited(
+        bodyOf(tester).updateSelectionWithReason(
+          Selection.collapsed(Position(path: [1], offset: 2)),
+          reason: SelectionUpdateReason.uiEvent,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Placing a caret is not asking for anything, which is what a field
+      // does too.
+      check(entriesUp(tester)).isEmpty();
+    });
+
+    testWithHarness('a caret tapped where it already sits raises it', (
+      tester,
+      harness,
+    ) async {
+      // The second assignment of the same collapsed selection is the whole
+      // signal there is: AppFlowy re-assigns it and marks it a `uiEvent`.
+      clipboardHolds(tester, something: true);
+      final note = await aNoteWhoseBodySays(harness, ['milk', 'bread']);
+      await openEditor(tester, harness, note.id);
+      final caret = Selection.collapsed(Position(path: [0], offset: 2));
+      final body = bodyOf(tester);
+      unawaited(
+        body.updateSelectionWithReason(
+          caret,
+          reason: SelectionUpdateReason.uiEvent,
+        ),
+      );
+      await tester.pumpAndSettle();
+      check(entriesUp(tester)).isEmpty();
+
+      unawaited(
+        body.updateSelectionWithReason(
+          caret,
+          reason: SelectionUpdateReason.uiEvent,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Paste and select all, and neither cut nor copy: cut on a collapsed
+      // selection would take the whole line.
+      check(entriesUp(tester)).deepEquals([
+        ContextMenuButtonType.paste,
+        ContextMenuButtonType.selectAll,
+      ]);
+    });
+
+    testWithHarness('scrolling the note takes the popup away', (
+      tester,
+      harness,
+    ) async {
+      clipboardHolds(tester, something: false);
+      final note = await aNoteWhoseBodySays(harness, [
+        for (var line = 0; line < 60; line++) 'line $line',
+      ]);
+      await openEditor(tester, harness, note.id);
+      await selectInBody(tester, 0, 4);
+      check(entriesUp(tester)).isNotEmpty();
+
+      await tester.drag(find.byType(AppFlowyEditor), const Offset(0, -200));
+      await tester.pumpAndSettle();
+
+      // It is anchored to a rectangle on the screen, so a note moving under
+      // it would leave it pointing at a line that has gone.
+      check(entriesUp(tester)).isEmpty();
+    });
+
+    testWithHarness('a note in the trash offers copy and share, not cut', (
+      tester,
+      harness,
+    ) async {
+      clipboardHolds(tester, something: true);
+      final note = await aNoteWhoseBodySays(harness, ['milk', 'bread']);
+      await harness.noteService.trash(note.id);
+      await openEditor(tester, harness, note.id);
+
+      await selectInBody(tester, 0, 4);
+
+      // The one way a trashed note's text gets off a phone: `B016` drops the
+      // keyboard service there, and Ctrl+C with it.
+      check(entriesUp(tester)).deepEquals([
+        ContextMenuButtonType.copy,
+        ContextMenuButtonType.share,
+        ContextMenuButtonType.selectAll,
+      ]);
+    });
+
+    testWithHarness('a right-click on a selection raises the same popup', (
+      tester,
+      harness,
+    ) async {
+      // AppFlowy picks its selection service off `dart:io`, so a test host
+      // always gets the desktop one -- which is the host `contextMenuBuilder`
+      // belongs to.
+      clipboardHolds(tester, something: false);
+      final note = await aNoteWhoseBodySays(harness, ['milk', 'bread']);
+      await openEditor(tester, harness, note.id);
+      unawaited(
+        bodyOf(tester).updateSelectionWithReason(
+          Selection(
+            start: Position(path: [0], offset: 0),
+            end: Position(path: [0], offset: 4),
+          ),
+          reason: SelectionUpdateReason.uiEvent,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('milk', findRichText: true)),
+        buttons: kSecondaryMouseButton,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(find.byType(NoteSelectionMenu).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('the title and the body raise the same entries', (
+      tester,
+      harness,
+    ) async {
+      // The claim, and not a list of expected buttons: both are built by
+      // `EditableText.getEditableButtonItems`, so the two fields of one note
+      // cannot drift apart without this failing.
+      clipboardHolds(tester, something: true);
+      final note = await aNoteWhoseBodySays(harness, [
+        'milk',
+        'bread',
+      ], title: 'milk bread');
+      await openEditor(tester, harness, note.id);
+
+      // Driven the way a user reaches it, so the title's toolbar is the one
+      // its own `TextField` puts up rather than one this test assembled.
+      await tester.longPressAt(
+        tester.getTopLeft(find.text('milk bread')) + const Offset(8, 8),
+      );
+      await tester.pumpAndSettle();
+      final fromTheTitle = entriesUp(tester);
+      check(fromTheTitle).isNotEmpty();
+
+      // Showing the body's takes the title's down: one context menu app-wide
+      // is the framework's own rule.
+      await selectInBody(tester, 0, 4);
+
+      check(entriesUp(tester)).deepEquals(fromTheTitle);
     });
   });
 }
