@@ -306,6 +306,32 @@ abstract final class AppTheme {
     style: _toggleStyle(colours, on: true, noteColour: noteColour),
   );
 
+  /// The chrome for a control that fills nothing at all: the checkbox menu,
+  /// at the corner of the note's own title.
+  ///
+  /// A builder for the reason the four above are, and stated here rather
+  /// than left to Material's defaults because those are wrong for this one:
+  /// an unwrapped `IconButton` draws its glyph in `onSurfaceVariant`, a step
+  /// below the note's text. A control standing on the note with nothing
+  /// under it is read against that text, so it is drawn in exactly what the
+  /// text is drawn in.
+  ///
+  /// It takes no `noteColour`: the note is what it stands on rather than
+  /// something it steps off, which is the whole difference between this and
+  /// [roundedActions]. Disabled it steps down the one role it has left,
+  /// since there is no fill for it to give up.
+  static IconButtonThemeData bareGlyphs(ColorScheme colours) =>
+      IconButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? colours.onSurfaceVariant
+                : colours.onSurface,
+          ),
+        ),
+      );
+
   /// Fill and foreground for an action, which has no on-state to report.
   ///
   /// Neutral rather than `secondaryContainer`: the seed of this app is amber,

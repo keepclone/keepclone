@@ -8,17 +8,22 @@ import '../../../domain/checklist_view.dart';
 import 'delete_checked_items_dialog.dart';
 import 'say_why_disabled.dart';
 
-/// What the app bar offers while — and only while — a note is showing its
-/// checkboxes.
+/// What the note's title offers at its top-right corner while — and only
+/// while — the note is showing its checkboxes.
 ///
 /// It is the counterpart of the add sheet's `Checkboxes` entry: that entry
-/// turns the mode on and disappears, and this menu appears in the app bar and
+/// turns the mode on and disappears, and this menu appears over the title and
 /// is where the mode is managed from and switched off again. Google Keep puts
-/// the same three entries in the same place.
+/// the same three entries in the same corner.
+///
+/// **It stands on the note rather than on the chrome above it**, which is
+/// what puts the one control that is about the note's *content* beside the
+/// content it acts on, and leaves the row it came from carrying one kind of
+/// thing: what acts on the note as a record.
 ///
 /// **It is a menu rather than three actions**, because none of the three is
-/// something to reach for often and an app bar with five controls on it would
-/// bury the two that act on the note as a record.
+/// something to reach for often and three glyphs over a title would bury the
+/// title.
 ///
 /// The two entries that need something ticked are absent rather than greyed
 /// while nothing is: they are read as a list of what can be done to the
@@ -29,15 +34,9 @@ class ChecklistMenu extends StatelessWidget {
     required this.editorState,
     required this.readOnly,
     required this.onDisabledTap,
-    this.noteColour,
   });
 
   final EditorState editorState;
-
-  /// What the note is painting, or null when it has no colour. It reaches
-  /// only this control's chrome, which is a step off the note rather than a
-  /// scheme role the note is not wearing.
-  final Color? noteColour;
 
   /// Whether this note is one this device may not write. Everything in this
   /// menu writes, so the whole control goes with it — the same answer pin and
@@ -53,7 +52,7 @@ class ChecklistMenu extends StatelessWidget {
     // The root is what carries the mode, and flipping it is an ordinary
     // transaction on the document -- so this listens to the node rather than
     // waiting for the note's row to come back from the database, which is
-    // several awaits away and would leave the app bar a frame behind the
+    // several awaits away and would leave this control a frame behind the
     // boxes.
     return ListenableBuilder(
       listenable: editorState.document.root,
@@ -61,27 +60,28 @@ class ChecklistMenu extends StatelessWidget {
         if (!ChecklistView(editorState).isShowing) {
           return const SizedBox.shrink();
         }
-        return IconButtonTheme(
-          data: AppTheme.roundedActions(
-            Theme.of(context).colorScheme,
-            noteColour: noteColour,
-          ),
-          child: SayWhyDisabled(
-            onTap: onDisabledTap,
-            child: PopupMenuButton<ChecklistCommand>(
-              enabled: !readOnly,
-              tooltip: 'Checkbox options',
-              // Not the `more_vert` the bottom strip's own overflow already
-              // wears: two identical glyphs at opposite ends of one screen
-              // read as one control that moved. This one says what its menu
-              // is about, which is the only reason it is on screen at all.
-              icon: const Icon(
-                Icons.checklist,
-                semanticLabel: 'Checkbox options',
-              ),
-              itemBuilder: _entries,
-              onSelected: (command) => unawaited(_run(context, command)),
+        return SayWhyDisabled(
+          onTap: onDisabledTap,
+          child: PopupMenuButton<ChecklistCommand>(
+            enabled: !readOnly,
+            tooltip: 'Checkbox options',
+            // The `more_vert` the bottom strip's own overflow wears, and
+            // the argument against sharing it went with the move: two
+            // identical glyphs read as one control that moved only while
+            // both are chrome at opposite ends of one screen. This one is on
+            // the note, where `more_vert` is what says "there is a menu
+            // here" and a picture of a checklist over a list of checkboxes
+            // says nothing the note is not already showing.
+            icon: const Icon(
+              Icons.more_vert,
+              semanticLabel: 'Checkbox options',
             ),
+            // No fill, so no `IconButtonTheme`: this stands on the note with
+            // nothing under it, and M3 hands an icon button a foreground a
+            // step below the note's own text unless it is told otherwise.
+            style: AppTheme.bareGlyphs(Theme.of(context).colorScheme).style,
+            itemBuilder: _entries,
+            onSelected: (command) => unawaited(_run(context, command)),
           ),
         );
       },

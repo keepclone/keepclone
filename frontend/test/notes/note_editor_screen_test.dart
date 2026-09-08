@@ -896,6 +896,17 @@ void main() {
     check(actions.evaluate()).length.equals(2);
     check(find.byIcon(Icons.label_outline).evaluate()).isEmpty();
     check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
+
+    // The case that made the count interesting: the checkbox menu used to be
+    // the third action here, and it is the one control on the bar that was
+    // about the note's content rather than about the note as a record.
+    await tester.tap(find.byTooltip('Add'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Checkboxes'));
+    await tester.pumpAndSettle();
+
+    check(find.byTooltip('Checkbox options').evaluate()).isNotEmpty();
+    check(actions.evaluate()).length.equals(2);
   });
 
   testWithHarness('and its trailing action ends on the note\'s own ruler', (
@@ -917,6 +928,283 @@ void main() {
       archive.right,
     ).equals(tester.getRect(find.byType(AppFlowyEditor)).right);
     check(archive.right).equals(fillRectOf(tester, 'More').right);
+  });
+
+  group('the title carries the controls that act on it', () {
+    Finder theTitle() => find.byType(TextField).first;
+
+    /// The line box the title is laid out in, which is what each of its two
+    /// controls is centred on.
+    double lineBoxOf(WidgetTester tester) {
+      final style = tester.widget<TextField>(theTitle()).style!;
+      return style.fontSize! * style.height!;
+    }
+
+    Future<void> showTheCheckboxes(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Checkboxes'));
+      await tester.pumpAndSettle();
+    }
+
+    /// Puts the caret in the title and types [title] into it.
+    Future<void> typeATitle(WidgetTester tester, String title) async {
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+      await tester.enterText(theTitle(), title);
+      await tester.pumpAndSettle();
+    }
+
+    IconButton buttonOf(WidgetTester tester, String tooltip) =>
+        tester.widget<IconButton>(
+          find.ancestor(
+            of: find.byTooltip(tooltip),
+            matching: find.byType(IconButton),
+          ),
+        );
+
+    testWithHarness('the checkbox menu stands at the title, not on the bar', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+
+      await showTheCheckboxes(tester);
+
+      check(
+        find
+            .descendant(
+              of: find.byType(AppBar),
+              matching: find.byTooltip('Checkbox options'),
+            )
+            .evaluate(),
+      ).isEmpty();
+      final title = tester.getRect(theTitle());
+      final menu = fillRectOf(tester, 'Checkbox options');
+      // On the title's first line box, and ending on the ruler the note's
+      // own text ends on -- the one the app bar's trailing action ends on.
+      check(menu.center.dy).equals(title.top + lineBoxOf(tester) / 2);
+      check(menu.right).equals(title.right);
+    });
+
+    testWithHarness('and it is a bare glyph, at the note\'s own strength', (
+      tester,
+      harness,
+    ) async {
+      // It sits on the note with nothing under it, so a fill would be a slab
+      // on the title and M3's own foreground would draw it a step below the
+      // words beside it.
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+
+      await showTheCheckboxes(tester);
+
+      check(chromeOf(tester, 'Checkbox options').color) //
+          .equals(Colors.transparent);
+      final glyph = find.descendant(
+        of: find.byTooltip('Checkbox options'),
+        matching: find.byIcon(Icons.more_vert),
+      );
+      check(glyph.evaluate()).isNotEmpty();
+      final colours = Theme.of(tester.element(theTitle())).colorScheme;
+      check(
+        IconTheme.of(tester.element(glyph.first)).color,
+      ).equals(colours.onSurface);
+    });
+
+    testWithHarness('the title shows no clear button until it has a caret', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.updateTitle(note.id, 'Groceries');
+      await openEditor(tester, harness, note.id);
+
+      check(find.byTooltip('Clear title').evaluate()).isEmpty();
+
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+
+      check(find.byTooltip('Clear title').evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('and none at all while the title is empty', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+
+      check(find.byTooltip('Clear title').evaluate()).isEmpty();
+
+      await tester.enterText(theTitle(), 'G');
+      await tester.pumpAndSettle();
+
+      check(find.byTooltip('Clear title').evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('clearing empties the title and records the edit', (
+      tester,
+      harness,
+    ) async {
+      // `controller.clear()` never reaches `onChanged` -- `EditableText`
+      // fires that from the IME's own path -- so a button that only wrote
+      // the field would leave the old title on the record.
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await typeATitle(tester, 'Groceries');
+      check(
+        await harness.noteService.getNote(note.id),
+      ).isNotNull().has((n) => n.title, 'title').equals('Groceries');
+
+      await tester.tap(find.byTooltip('Clear title'));
+      await tester.pumpAndSettle();
+
+      check(tester.widget<TextField>(theTitle()).controller!.text).isEmpty();
+      check(
+        await harness.noteService.getNote(note.id),
+      ).isNotNull().has((n) => n.title, 'title').isEmpty();
+      // And the caret stayed where it was: an `InkWell` does not take focus
+      // on tap, which is what makes a focus-gated control tappable at all.
+      check(tester.widget<TextField>(theTitle()).focusNode!.hasFocus).isTrue();
+      check(find.byTooltip('Clear title').evaluate()).isEmpty();
+    });
+
+    testWithHarness('and a press with a mouse keeps the caret too', (
+      tester,
+      harness,
+    ) async {
+      // Every desktop platform, and every mouse anywhere, drops a field's
+      // focus on a pointer-down outside it -- and "outside" is decided by
+      // tap region rather than by what is drawn over the field. Without a
+      // `TextFieldTapRegion` the button rebuilds away under the pointer and
+      // the press never lands at all.
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await typeATitle(tester, 'Groceries');
+
+      await tester.tap(
+        find.byTooltip('Clear title'),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+
+      check(tester.widget<TextField>(theTitle()).controller!.text).isEmpty();
+      check(tester.widget<TextField>(theTitle()).focusNode!.hasFocus).isTrue();
+    });
+
+    testWithHarness('a wrapped title takes the menu on its first line box', (
+      tester,
+      harness,
+    ) async {
+      // Neither control is placed from the field's height: the title wraps
+      // to any number of lines, so the menu takes the first line box and the
+      // clear button the last, whatever it measures.
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await showTheCheckboxes(tester);
+      await typeATitle(
+        tester,
+        'A title long enough that no phone made could hold it on one line, '
+        'nor on two of them, nor even on most of a third',
+      );
+
+      final title = tester.getRect(theTitle());
+      final lineBox = lineBoxOf(tester);
+      check((title.height / lineBox).round()).isGreaterOrEqual(3);
+      final menu = fillRectOf(tester, 'Checkbox options');
+      final clear = fillRectOf(tester, 'Clear title');
+      check(menu.center.dy).equals(title.top + lineBox / 2);
+      check(clear.center.dy).equals(title.bottom - lineBox / 2);
+      check(menu.overlaps(clear)).isFalse();
+    });
+
+    testWithHarness('and the clear button steps in while the menu is there', (
+      tester,
+      harness,
+    ) async {
+      // The case the step-in exists for: on a one-line title both controls
+      // want the same line box as well as the same edge.
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await typeATitle(tester, 'Groceries');
+      final ruler = tester.getRect(theTitle()).right;
+      check(fillRectOf(tester, 'Clear title').right).equals(ruler);
+
+      await showTheCheckboxes(tester);
+
+      final menu = fillRectOf(tester, 'Checkbox options');
+      final clear = fillRectOf(tester, 'Clear title');
+      check(menu.right).equals(ruler);
+      check(clear.right).isLessThan(menu.left);
+      check(menu.overlaps(clear)).isFalse();
+    });
+
+    testWithHarness('and steps back out again when it leaves', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await typeATitle(tester, 'Groceries');
+      final ruler = tester.getRect(theTitle()).right;
+      await showTheCheckboxes(tester);
+
+      await tester.tap(find.byTooltip('Checkbox options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hide checkboxes'));
+      await tester.pumpAndSettle();
+
+      check(find.byTooltip('Checkbox options').evaluate()).isEmpty();
+      check(fillRectOf(tester, 'Clear title').right).equals(ruler);
+    });
+
+    testWithHarness('the clear button wears the note\'s own colour', (
+      tester,
+      harness,
+    ) async {
+      // It is drawn over live text, so its fill is what keeps the glyph and
+      // the letters under it apart -- and on a coloured note that fill is
+      // the note's own step, like every other pill on the screen (`B025`).
+      final colours = AppTheme.light().colorScheme;
+      final coral = NotePalette.swatches.first;
+      final note = await harness.noteService.createNote();
+      await harness.noteService.setColour(note.id, coral.value);
+      await openEditor(tester, harness, note.id);
+
+      await typeATitle(tester, 'Groceries');
+
+      check(chromeOf(tester, 'Clear title').color) //
+          .equals(NotePalette.controlSurfaceOf(coral.light, colours));
+      check(chromeOf(tester, 'Clear title').shape) //
+          .isA<RoundedRectangleBorder>();
+    });
+
+    testWithHarness('in the trash both controls refuse, and say why', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await openEditor(tester, harness, note.id);
+      await typeATitle(tester, 'Groceries');
+      await harness.noteService.trash(note.id);
+      await tester.pumpAndSettle();
+
+      check(buttonOf(tester, 'Clear title').onPressed).isNull();
+      await tester.tap(find.byTooltip('Clear title'));
+      await tester.pumpAndSettle();
+
+      check(
+        find.text('Notes in Trash cannot be edited.').evaluate(),
+      ).isNotEmpty();
+      check(
+        tester.widget<TextField>(theTitle()).controller!.text,
+      ).equals('Groceries');
+    });
   });
 
   group('each bar\'s surface follows the note\'s scroll', () {
@@ -2404,7 +2692,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWithHarness('the app bar carries no menu until they are on', (
+    testWithHarness('the title carries no menu until they are on', (
       tester,
       harness,
     ) async {

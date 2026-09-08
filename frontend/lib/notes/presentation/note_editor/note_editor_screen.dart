@@ -74,9 +74,10 @@ bool get _hasASoftKeyboard =>
 /// surface that mentions it at all.
 ///
 /// The app bar carries what acts on the note as a record — pin and archive —
-/// and, while the note is showing its checkboxes, the menu that manages them
-/// ([ChecklistMenu]). Everything else is [EditorBottomBar]'s, including the
-/// entries whose features are not built yet.
+/// and nothing else; everything else is [EditorBottomBar]'s, including the
+/// entries whose features are not built yet. The menu that manages the
+/// checkboxes ([ChecklistMenu]) is neither: it acts on the note's content,
+/// so it stands at the title's own corner beside what it acts on.
 ///
 /// **Deleting is this screen's, though the control is the bar's.** It is the
 /// one action that ends the screen, and the bar has neither the route to pop
@@ -329,19 +330,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             scrolledUnderElevation: 0,
             // Pin and archive, and nothing else: undo, redo and labels are
             // the bottom bar's, and one screen offering two controls for one
-            // action is worse than either of them alone.
+            // action is worse than either of them alone. The checkbox menu
+            // is not here either — it acts on the note's content rather than
+            // on the note as a record, so it stands at the title's corner
+            // with the content it acts on.
             actions: [
               _PinAndArchive(
                 session: session,
-                readOnly: readOnly,
-                onDisabledTap: trashedAt == null ? null : _sayItCannotBeEdited,
-                noteColour: noteColour,
-              ),
-              // Renders nothing until the note is showing its boxes, and
-              // watches the document itself so it appears in the same frame
-              // the boxes do.
-              ChecklistMenu(
-                editorState: session.editorState,
                 readOnly: readOnly,
                 onDisabledTap: trashedAt == null ? null : _sayItCannotBeEdited,
                 noteColour: noteColour,
@@ -422,6 +417,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                         header: _Header(
                           attention: attention,
                           copyMark: session.copyMark,
+                          editorState: session.editorState,
                           titleController: _titleController,
                           titleFocus: _titleFocus,
                           onTitleChanged: session.updateTitle,
@@ -431,6 +427,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                                   _handOffToTheBody(session.editorState),
                                 ),
                           readOnly: readOnly,
+                          onDisabledTap: trashedAt == null
+                              ? null
+                              : _sayItCannotBeEdited,
+                          noteColour: noteColour,
                         ),
                         footer: _NoteFooter(
                           editorState: session.editorState,
@@ -1083,33 +1083,29 @@ class _NoteFooter extends StatelessWidget {
 /// its `footer` — with the labels inside the editor's scroll container there
 /// is nothing left outside it, and a title pinned over a body that scrolled
 /// under it would be a note in two pieces. Keep scrolls the title away too.
-///
-/// **The title wraps, and its keyboard key moves on to the body. That is one
-/// decision, not two.** `TextField` derives the keyboard type from `maxLines`
-/// and `EditableText` derives the action from the keyboard type, so simply
-/// letting a long title wrap would trade today's checkmark for an Enter key —
-/// the other half of what a title should not offer. All four properties are
-/// therefore stated. `TextInputType.text` is the one that keeps Android's
-/// multi-line flag off the field, on which its IME draws its own return key
-/// whatever action was requested.
-///
-/// There is no line cap, because the header scrolls with the body rather than
-/// competing with it for a box of fixed height.
 class _Header extends StatelessWidget {
   const _Header({
     required this.attention,
     required this.copyMark,
+    required this.editorState,
     required this.titleController,
     required this.titleFocus,
     required this.onTitleChanged,
     required this.onMoveToBody,
     required this.readOnly,
+    required this.onDisabledTap,
+    required this.noteColour,
   });
 
   final RecordAttention? attention;
 
   /// The conflict this note is one side of, or null when it is not one.
   final NoteCopyMark? copyMark;
+
+  /// Passed through to the title, whose menu is about the checkbox mode the
+  /// document root carries.
+  final EditorState editorState;
+
   final TextEditingController titleController;
 
   /// The screen's own node, so that somebody outside this field can tell
@@ -1131,6 +1127,87 @@ class _Header extends StatelessWidget {
   final VoidCallback? onMoveToBody;
 
   final bool readOnly;
+
+  /// Says why a tap on a greyed control over the title did nothing, or null
+  /// when there is nothing to say. Non-null only in the trash.
+  final VoidCallback? onDisabledTap;
+
+  /// What the note is painting, or null when it has no colour.
+  final Color? noteColour;
+
+  @override
+  Widget build(BuildContext context) {
+    final record = attention;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (record != null) _AttentionStrip(record: record, readOnly: readOnly),
+        // Under sync's strip where a note has both, in the order the card's
+        // one marker is chosen in: a record the account will not take is the
+        // more urgent thing to read first.
+        if (copyMark case final mark?) _CopyStrip(mark: mark),
+        _Title(
+          editorState: editorState,
+          controller: titleController,
+          focusNode: titleFocus,
+          onChanged: onTitleChanged,
+          onMoveToBody: onMoveToBody,
+          readOnly: readOnly,
+          onDisabledTap: onDisabledTap,
+          noteColour: noteColour,
+        ),
+      ],
+    );
+  }
+}
+
+/// The note's title, and the two controls that act on it: the checkbox menu
+/// at its top-right corner and the button that empties it.
+///
+/// **The title wraps, and its keyboard key moves on to the body. That is one
+/// decision, not two.** `TextField` derives the keyboard type from `maxLines`
+/// and `EditableText` derives the action from the keyboard type, so simply
+/// letting a long title wrap would trade today's checkmark for an Enter key —
+/// the other half of what a title should not offer. All four properties are
+/// therefore stated. `TextInputType.text` is the one that keeps Android's
+/// multi-line flag off the field, on which its IME draws its own return key
+/// whatever action was requested.
+///
+/// There is no line cap, because the header scrolls with the body rather than
+/// competing with it for a box of fixed height.
+///
+/// **Both controls are drawn over the field, and neither is laid out beside
+/// it.** In Keep the title's text runs under them rather than reflowing
+/// around them, so the field keeps no permanent right inset: one always-lost
+/// column on every line of every title costs more than the occasional
+/// overlap on a last line that runs to the edge.
+///
+/// **Each is anchored to an edge the field reports, never to its height.**
+/// A title wraps to any number of lines, so a `Stack` whose only unpositioned
+/// child is the field is what turns "the first line box" and "the last" into
+/// `top` and `bottom` — the menu takes the first and the clear button the
+/// last, whatever the title measures.
+class _Title extends StatelessWidget {
+  const _Title({
+    required this.editorState,
+    required this.controller,
+    required this.focusNode,
+    required this.onChanged,
+    required this.onMoveToBody,
+    required this.readOnly,
+    required this.onDisabledTap,
+    required this.noteColour,
+  });
+
+  final EditorState editorState;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<String> onChanged;
+  final VoidCallback? onMoveToBody;
+  final bool readOnly;
+  final VoidCallback? onDisabledTap;
+  final Color? noteColour;
 
   /// What stands between the app bar and the title.
   ///
@@ -1154,31 +1231,91 @@ class _Header extends StatelessWidget {
   /// document. `headlineSmall` carries Material's 1.33.
   static const _titleLineHeightRatio = noteBodyLineHeightRatio;
 
+  /// The fill an M3 `IconButton` paints, inside whatever touch target it
+  /// stands in (`_IconButtonDefaultsM3.minimumSize`).
+  static const _controlFill = 40.0;
+
+  /// The touch target a control here stands in, which is the platform's own:
+  /// 48dp where a finger is the pointer and the fill itself where a mouse is
+  /// ([ThemeData.materialTapTargetSize]). Read rather than assumed, since
+  /// both figures below are measured off it.
+  static double _controlBox(ThemeData theme) =>
+      theme.materialTapTargetSize == MaterialTapTargetSize.padded
+      ? kMinInteractiveDimension
+      : _controlFill;
+
   @override
   Widget build(BuildContext context) {
-    final record = attention;
     final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (record != null) _AttentionStrip(record: record, readOnly: readOnly),
-        // Under sync's strip where a note has both, in the order the card's
-        // one marker is chosen in: a record the account will not take is the
-        // more urgent thing to read first.
-        if (copyMark case final mark?) _CopyStrip(mark: mark),
-        Padding(
-          padding: const EdgeInsets.only(
-            top: _spaceAboveTheTitle,
-            bottom: _spaceBelowTheTitle,
-          ),
-          child: TextField(
-            controller: titleController,
-            focusNode: titleFocus,
-            readOnly: readOnly,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              height: _titleLineHeightRatio,
+    final style = theme.textTheme.headlineSmall?.copyWith(
+      height: _titleLineHeightRatio,
+    );
+    final lineBox = (style?.fontSize ?? 0) * _titleLineHeightRatio;
+    final box = _controlBox(theme);
+    // A control centred on a line box overhangs it by the same amount at each
+    // end, and a child that overhangs its `Stack` is not merely clipped: no
+    // tap reaches it either, because `RenderBox.hitTest` refuses a position
+    // outside its own size whatever the clip behaviour says. So the overhang
+    // is *inside* the stack and comes out of the space around the title
+    // rather than being added to it — the field still stands
+    // [_spaceAboveTheTitle] below the app bar.
+    final overhang = ((box - lineBox) / 2).clamp(0.0, _spaceBelowTheTitle);
+    // What an M3 icon button leaves between its touch target and its fill.
+    // The anchor gives it back, so that the *fill* ends on the note's own
+    // ruler — the line the app bar's trailing action already ends on.
+    final edge = (box - _controlFill) / 2;
+    return Padding(
+      padding: EdgeInsets.only(
+        top: _spaceAboveTheTitle - overhang,
+        bottom: _spaceBelowTheTitle - overhang,
+      ),
+      child: ListenableBuilder(
+        // The root is what carries the checkbox mode, so the clear button
+        // steps in and out in the same frame the menu appears and leaves in,
+        // rather than a rebuild later.
+        listenable: editorState.document.root,
+        builder: (context, field) => Stack(
+          // Only the transparent edge of a touch target reaches past the
+          // field, and clipping it would cost a layer to hide nothing.
+          clipBehavior: Clip.none,
+          children: [
+            field!,
+            PositionedDirectional(
+              top: 0,
+              end: -edge,
+              child: ChecklistMenu(
+                editorState: editorState,
+                readOnly: readOnly,
+                onDisabledTap: onDisabledTap,
+              ),
             ),
+            PositionedDirectional(
+              bottom: 0,
+              // One control in while the menu is showing, whatever the title
+              // wrapped to: the two are fills on line boxes 30dp apart, so
+              // pinning both to the same edge stands them on top of each
+              // other on any title of one or two lines, which is most
+              // titles. One rule that needs no measurement and can never
+              // collide beats a threshold in dp somebody has to defend.
+              end: ChecklistView(editorState).isShowing ? box - edge : -edge,
+              child: _ClearTitle(
+                controller: controller,
+                focusNode: focusNode,
+                onCleared: onChanged,
+                readOnly: readOnly,
+                onDisabledTap: onDisabledTap,
+                noteColour: noteColour,
+              ),
+            ),
+          ],
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: overhang),
+          child: TextField(
+            controller: controller,
+            focusNode: focusNode,
+            readOnly: readOnly,
+            style: style,
             cursorColor: AppTheme.noteCaret(theme.colorScheme),
             cursorWidth: noteCaretWidth,
             // Collapsed rather than borderless: an ordinary decoration
@@ -1191,17 +1328,100 @@ class _Header extends StatelessWidget {
             maxLines: null,
             keyboardType: TextInputType.text,
             textInputAction: TextInputAction.next,
-            onChanged: onTitleChanged,
+            onChanged: onChanged,
             onEditingComplete: () {
               // Supplying this replaces the whole of Flutter's default,
               // `clearComposing` included, and losing focus does not clear a
               // composing region either.
-              titleController.clearComposing();
+              controller.clearComposing();
               onMoveToBody?.call();
             },
           ),
         ),
-      ],
+      ),
+    );
+  }
+}
+
+/// Empties the title in one tap, at the end of its last line.
+///
+/// **On screen only while the title has the caret and something in it.**
+/// Keep draws it on a focused title, and a note being read carries no
+/// controls over its text. Both conditions are read off objects the screen
+/// already owns and already rebuilds nothing else for, so there is no state
+/// here to keep in step with the field.
+///
+/// **It wears the pill every other action wears**, unlike the bare menu
+/// above it: it is drawn over live text, and an opaque fill is the only
+/// thing that keeps its glyph and the letters under it from colliding. A
+/// last line that runs to the right edge loses its tail behind the pill, and
+/// that is what the fill is for.
+///
+/// **Clearing is not undoable, and that is not a gap**: the title is one
+/// plain string on the record and not part of the editor's document, so the
+/// strip's undo never saw it. Keep offers no undo on this either.
+class _ClearTitle extends StatelessWidget {
+  const _ClearTitle({
+    required this.controller,
+    required this.focusNode,
+    required this.onCleared,
+    required this.readOnly,
+    required this.onDisabledTap,
+    required this.noteColour,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+
+  /// Told what the title now says, which is nothing.
+  ///
+  /// **A controller written to in code never reaches `onChanged`.**
+  /// `EditableText` fires that from `_formatAndSetValue`, which the IME and
+  /// the field's own actions reach and a programmatic write does not — so
+  /// clearing has to report the edit itself, or the note keeps the old title
+  /// on the record while showing an empty field.
+  final ValueChanged<String> onCleared;
+
+  final bool readOnly;
+  final VoidCallback? onDisabledTap;
+  final Color? noteColour;
+
+  void _clear() {
+    controller.clear();
+    onCleared('');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([controller, focusNode]),
+      builder: (context, _) {
+        if (!focusNode.hasFocus || controller.text.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        // Without this the button is a tap *outside* the field, which on
+        // every desktop platform and for every mouse takes the title's focus
+        // on pointer-down -- so the control would rebuild away under the
+        // finger and the press would never land. A `TextFieldTapRegion`
+        // counts as part of the field it is drawn over, which is what
+        // Flutter's own suffix icons ride in.
+        return TextFieldTapRegion(
+          child: IconButtonTheme(
+            data: AppTheme.roundedActions(
+              Theme.of(context).colorScheme,
+              noteColour: noteColour,
+            ),
+            child: SayWhyDisabled(
+              onTap: onDisabledTap,
+              child: IconButton(
+                onPressed: readOnly ? null : _clear,
+                tooltip: 'Clear title',
+                icon: const Icon(Icons.close, semanticLabel: 'Clear title'),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

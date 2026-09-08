@@ -29,6 +29,14 @@ void main() {
     return (lighter + 0.05) / (darker + 0.05);
   }
 
+  /// What [AppTheme.bareGlyphs] resolves its foreground to, which is the
+  /// whole of that control's chrome: it paints no fill, so the only decision
+  /// left in it is the one being checked here.
+  Color bareGlyph(ColorScheme colours, {bool disabled = false}) =>
+      AppTheme.bareGlyphs(
+        colours,
+      ).style!.foregroundColor!.resolve({if (disabled) WidgetState.disabled})!;
+
   /// The pairs `app_theme.dart` resolves, named the way the tables in
   /// `10-description.md` name them.
   ///
@@ -40,6 +48,13 @@ void main() {
   /// half the time.
   Map<String, (Color, Color)> pairsOf(ColorScheme colours) => {
     'an enabled action': (colours.onSurface, AppTheme.controlSurface(colours)),
+    // The checkbox menu, which stands on the note itself: no fill, so what
+    // its glyph sits on is the surface the note's own text sits on.
+    'a bare glyph on the note': (bareGlyph(colours), colours.surface),
+    'a bare glyph that refuses': (
+      bareGlyph(colours, disabled: true),
+      colours.surface,
+    ),
     'a disabled action on a bare strip': (
       colours.onSurfaceVariant,
       colours.surface,
@@ -121,6 +136,18 @@ void main() {
           check(
             contrast(colours.onSurface, surface ?? colours.surface),
           ).isGreaterOrEqual(4.5);
+        });
+
+        test('and so does a bare glyph on ${swatch.name} in ${theme.key}', () {
+          // The menu at the title's corner paints nothing behind itself, so
+          // the pair it has to clear is its glyph against the note -- the
+          // same pair the note's own text clears, and the reason it is drawn
+          // in exactly what the text is drawn in.
+          final surface =
+              NotePalette.surfaceOf(swatch.value, colours.brightness) ??
+              colours.surface;
+
+          check(contrast(bareGlyph(colours), surface)).isGreaterOrEqual(4.5);
         });
 
         test('and so does a control on ${swatch.name} in ${theme.key}', () {

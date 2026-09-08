@@ -78,8 +78,8 @@ content padding. Worse, an ordinary decoration floors its container at
 `kMinInteractiveDimension`, so a one-line title stood exactly 48dp tall
 whatever its text measured ([below](#an-inputdecoration-floors-its-container-at-48dp-unless-it-is-collapsed)).
 `InputDecoration.collapsed` zeroes the padding, drops the floor and keeps the
-hint, which leaves `_Header` stating all three figures itself. The padding
-sits on the field rather than on the header's `Column`, so a note carrying an
+hint, which leaves `_Title` stating all three figures itself. The padding
+sits on the title rather than on the header's `Column`, so a note carrying an
 attention or a copy strip keeps that strip's own rhythm instead of gaining
 45dp above it.
 
@@ -148,6 +148,111 @@ on desktop and unguarded on mobile. `editorState.scrollableState` is the
 `ScrollableState` of the one list the whole note is rendered in — the same
 handle AppFlowy's own mobile scroll service reads its extents from — and it
 behaves the same everywhere.
+
+### The title carries the controls that act on it
+
+Two controls stand over the title: the menu that manages the checkbox mode,
+at its top-right corner, and a button that empties the field, at the end of
+its last line. Both are drawn *over* the field and neither is laid out beside
+it — in Keep the title's text runs under them rather than reflowing around
+them — so the field keeps no permanent right inset. One always-lost column on
+every line of every title costs more than the occasional overlap on a last
+line that runs to the edge.
+
+**Each is anchored to an edge the field reports, never to its height.** The
+title wraps to any number of lines and has no cap, so nothing here can be
+told where a line box is; but a `Stack` whose only unpositioned child is the
+field takes the field's own size, and that turns "the first line box" into
+`top` and "the last" into `bottom` whatever the title measured. The menu
+takes the first and the clear button the last.
+
+**The clear button sits at the field's right edge rather than at the end of
+the text.** Following the text's trailing edge would mean a second, hand-kept
+copy of the field's own layout — a `TextPainter` at the field's width, in the
+field's style, remeasured on every keystroke — to place a control the field's
+own bottom edge already locates.
+
+**Each control is centred on its line box, and its touch target is taller
+than that box, so the overhang goes inside the stack.** The line box is 30dp
+and the target is the platform's own — 48dp where a finger is the pointer and
+the 40dp fill itself where a mouse is (`ThemeData.materialTapTargetSize`) —
+so a control overhangs its line by the same amount at each end. That overhang
+is taken *out of* the space around the title rather than added to it, because
+a child hanging past its `Stack` is not merely clipped
+([below](#a-child-that-overhangs-its-stack-is-one-no-tap-reaches)); the field
+still stands 45dp below the app bar. What the anchor gives back the other way
+is the 4dp an M3 icon button leaves between its target and its fill, so that
+the *fill* ends on the note's own ruler — the line the app bar's trailing
+action already ends on.
+
+**While the menu is showing, the clear button steps one control in.** The two
+are fills on line boxes 30dp apart, so pinning both to the same edge stands
+them on top of each other on any title of one or two lines, which is most
+titles. One rule that needs no measurement can never collide; stepping in
+only where the collision is real would mean laying the field out first to
+learn its height, and a threshold in dp somebody has to defend. The cost is
+that on a three-line checklist title the `×` is a control's width in rather
+than flush. The menu's presence and the step-in are driven by the same
+`ListenableBuilder` on the document root, which is what makes both happen in
+the frame the boxes appear in.
+
+**The clear button is on screen only while the title has the caret and
+something in it**, read off the controller and the focus node the screen
+already owns rather than off state of its own. A note being read carries no
+controls over its text. **Clearing is not undoable, and that is not a gap**:
+the title is one plain string on the record and not part of the editor's
+document, so the strip's undo never saw it, and Keep offers no undo on it
+either.
+
+**The two wear different chrome, because they have different problems.** The
+menu is a bare `more_vert` with no fill at all (`AppTheme.bareGlyphs`): it
+sits in a corner with nothing under it, and a glyph at the strength of the
+note's own text is what makes it read as part of the note rather than as
+chrome parked on it. The clear button wears the rounded pill every other
+action wears, note-coloured with the rest, because it is drawn over live text
+and an opaque fill is the only thing that keeps its glyph and the letters
+under it from colliding. A last line running to the right edge loses its tail
+behind the pill, and that is what the fill is for.
+
+Both refuse a note this device may not write, and both answer a tap through
+`SayWhyDisabled` the way the app bar's controls do. A note in the trash can
+still take the caret in its title, so the clear button is drawn there and has
+to refuse rather than be absent; whether such a note should take a caret at
+all is `B030`'s question and not this one's.
+
+#### A programmatic controller write never calls `onChanged`
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+`EditableText` fires `onChanged` from `_formatAndSetValue`
+(`editable_text.dart:4442`, Flutter 3.32), which the IME and the field's own
+actions reach and a write through the `TextEditingController` does not — the
+class documents the same about `inputFormatters`. So `controller.clear()`
+empties what is on screen and tells nobody: a button that only wrote the
+field would leave the old title on the record, and the note would show an
+empty title while still carrying its old one. Whoever writes the controller
+reports the edit itself.
+
+#### A child that overhangs its `Stack` is one no tap reaches
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+`clipBehavior: Clip.none` buys back the *painting* of a child positioned past
+its stack's bounds and nothing else. Hit testing is not clipping:
+`RenderBox.hitTest` refuses any position outside its own size before it ever
+asks its children, so a control hanging over the edge is drawn, looks
+pressable, and silently answers nothing. The fix is not a clip setting but a
+bigger box — here the field carries the overhang as padding inside the stack,
+and the space around the title pays for it, so every control's target lands
+inside the box that hit-tests it.
 
 ### Every line sits at one pitch, and an empty body says `Note`
 
@@ -676,11 +781,12 @@ colour that is already right. Every tile carries its name as a tooltip and a
 semantics label: what it says, it says in colour, and a colour is not
 something every user can read.
 
-**The app bar keeps pin and archive**, and — while the note is showing its
-checkboxes — the menu that manages them
-([below](#checkboxes-are-a-mode-over-the-note-not-a-kind-of-note)). Undo,
+**The app bar keeps pin and archive**, and nothing else. Undo,
 redo and labels used to sit there and are now the bar's, because one screen
-offering two controls for one action is worse than either alone. Undo and redo appear
+offering two controls for one action is worse than either alone; the menu
+that manages the checkboxes left for the title's own corner, because it acts
+on the note's content rather than on the note as a record
+([above](#the-title-carries-the-controls-that-act-on-it)). Undo and redo appear
 as a pair once there is any history and are otherwise absent: `canRedo` is
 only ever true directly after an undo, so showing each with its own stack
 would shift the rest of the bar sideways on every undo and redo.
@@ -1169,9 +1275,14 @@ image have none: there is nothing on them to tick off, and they get no box.
 
 **Where the mode is switched from is not where it is managed from.** The add
 sheet's `Checkboxes` entry turns it on and then disappears — there is nothing
-left for it to do — and a `ChecklistMenu` appears in the app bar, carrying
+left for it to do — and a `ChecklistMenu` appears at the title's top-right
+corner ([above](#the-title-carries-the-controls-that-act-on-it)), carrying
 `Hide checkboxes` always and `Uncheck all items` and `Delete checked items`
-while at least one line is ticked. Absent and greyed answer two different
+while at least one line is ticked. Its glyph is the same `more_vert` the
+bottom strip's overflow wears: two identical glyphs read as one control that
+moved only while both are chrome at opposite ends of one screen, and this one
+is on the note, where a picture of a checklist over a list of checkboxes says
+nothing the note is not already showing. Absent and greyed answer two different
 questions and are not interchangeable: the add sheet's entry is *absent*
 while the mode is on, and *greyed* on a note this device may not write. Google
 Keep splits the two controls the same way.
