@@ -3,6 +3,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
 
 /// No harness here on purpose: the row takes an [EditorState] and nothing
@@ -19,6 +20,7 @@ void main() {
     WidgetTester tester,
     EditorState editorState, {
     VoidCallback? onClose,
+    Color? noteColour,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -27,6 +29,7 @@ void main() {
           bottomNavigationBar: MarkupToolbar(
             editorState: editorState,
             onClose: onClose ?? () {},
+            noteColour: noteColour,
           ),
         ),
       ),
@@ -244,7 +247,7 @@ void main() {
 
   group('a fill in this row means the style is on', () {
     final colours = AppTheme.light().colorScheme;
-    final lit = colours.secondaryContainer;
+    final lit = AppTheme.controlSurface(colours);
     const bare = Colors.transparent;
 
     /// A selection over the whole paragraph, so a style has something to be
@@ -313,7 +316,8 @@ void main() {
       // `_BlockStyleButton` renders `Text('H1')` as its icon and an
       // `IconButton` colours an `Icon` through an `IconTheme` a `Text` never
       // reads. Left alone, the row ends up with three buttons in one colour
-      // and three in another.
+      // and three in another. One role in both states, because the fill is
+      // now the whole of what "on" says.
       final editorState = aSelectedParagraph();
 
       await showToolbar(tester, editorState);
@@ -326,10 +330,27 @@ void main() {
       await tester.tap(find.byTooltip('Bold'));
       await tester.pumpAndSettle();
 
-      check(labelColourOf(tester, 'H1')).equals(colours.onSecondaryContainer);
-      check(
-        iconColourOf(tester, Icons.format_bold),
-      ).equals(colours.onSecondaryContainer);
+      check(labelColourOf(tester, 'H1')).equals(colours.onSurface);
+      check(iconColourOf(tester, Icons.format_bold)).equals(colours.onSurface);
+    });
+
+    testWidgets('and on a coloured note the fill is a step off the note', (
+      tester,
+    ) async {
+      // A fixed neutral is what Keep draws and it is measurably wrong here:
+      // `surfaceContainerHighest` sits inside the invisible band of four of
+      // the eleven swatches, which would leave "on" unsayable on them.
+      final coral = NotePalette.swatches.first.light;
+      final editorState = aSelectedParagraph();
+
+      await showToolbar(tester, editorState, noteColour: coral);
+      await tester.tap(find.byTooltip('Bold'));
+      await tester.pumpAndSettle();
+
+      final expected = NotePalette.controlSurfaceOf(coral, colours);
+      check(chromeOf(tester, 'Bold').color).equals(expected);
+      check(chromeOf(tester, 'Italic').color).equals(bare);
+      check(expected).not((c) => c.equals(lit));
     });
   });
 
@@ -476,7 +497,7 @@ void main() {
   });
 
   group('the two controls with no on-state answer a press by flashing', () {
-    final lit = AppTheme.light().colorScheme.secondaryContainer;
+    final lit = AppTheme.controlSurface(AppTheme.light().colorScheme);
     const bare = Colors.transparent;
 
     /// The fill [tooltip] wears [step] after the previous sample.

@@ -62,11 +62,21 @@ class EditorBottomBar extends StatelessWidget {
     required this.onAddition,
     this.omittedAdditions = const {},
     this.colour,
+    this.noteColour,
     this.readOnly = false,
     this.trash,
   });
 
   final String noteId;
+
+  /// What the note is painting, or null when it has no colour.
+  ///
+  /// A second thing from [colour] and not a replacement for it: that one is
+  /// the hex the palette opens on, this one is what the row's chrome is a
+  /// step off. The bar takes the rendered colour rather than rendering the
+  /// hex itself, because the screen already resolved it once for the body
+  /// and the two must not disagree.
+  final Color? noteColour;
 
   /// When the note was last edited, which titles the more sheet.
   final DateTime lastEditedAt;
@@ -172,7 +182,10 @@ class EditorBottomBar extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: IconButtonTheme(
-          data: AppTheme.circularActions(Theme.of(context).colorScheme),
+          data: AppTheme.circularActions(
+            Theme.of(context).colorScheme,
+            noteColour: noteColour,
+          ),
           child: Row(
             children: [
               SayWhyDisabled(

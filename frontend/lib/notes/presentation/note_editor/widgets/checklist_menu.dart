@@ -29,9 +29,15 @@ class ChecklistMenu extends StatelessWidget {
     required this.editorState,
     required this.readOnly,
     required this.onDisabledTap,
+    this.noteColour,
   });
 
   final EditorState editorState;
+
+  /// What the note is painting, or null when it has no colour. It reaches
+  /// only this control's chrome, which is a step off the note rather than a
+  /// scheme role the note is not wearing.
+  final Color? noteColour;
 
   /// Whether this note is one this device may not write. Everything in this
   /// menu writes, so the whole control goes with it — the same answer pin and
@@ -56,7 +62,10 @@ class ChecklistMenu extends StatelessWidget {
           return const SizedBox.shrink();
         }
         return IconButtonTheme(
-          data: AppTheme.roundedActions(Theme.of(context).colorScheme),
+          data: AppTheme.roundedActions(
+            Theme.of(context).colorScheme,
+            noteColour: noteColour,
+          ),
           child: SayWhyDisabled(
             onTap: onDisabledTap,
             child: PopupMenuButton<ChecklistCommand>(

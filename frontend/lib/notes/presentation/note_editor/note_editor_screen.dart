@@ -305,12 +305,19 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             // Nothing at rest, and a surface once the note runs under it.
             // Material decides *when*; this decides which colour, so that the
             // strip at the other end of the note can wear the same one. On a
-            // coloured note "nothing" is that colour rather than `surface`,
-            // so the bar is part of the note instead of a grey lid on it.
+            // coloured note it is nothing in either state, and what shows
+            // through is the `Scaffold` behind it wearing the note.
             backgroundColor: AppTheme.editorAppBarBackground(
               colours,
               noteColour: noteColour,
             ),
+            // The third ruler down this screen. The body is inset 16 and the
+            // bottom strip pays the same by another route -- 12, plus the 4
+            // an M3 `IconButton` leaves between its 48dp box and its 40dp
+            // fill -- while `actionsPadding` defaults to `EdgeInsets.zero`,
+            // which ran the trailing action off the side. Directional, so a
+            // right-to-left layout insets the end it actually ends on.
+            actionsPadding: const EdgeInsetsDirectional.only(end: 12),
             // Without this the two bars wear the same role and still do not
             // match: `AppBar` raises itself to elevation 3 once the note is
             // under it, and `Material` blends `surfaceTintColor` in at that
@@ -326,6 +333,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 session: session,
                 readOnly: readOnly,
                 onDisabledTap: trashedAt == null ? null : _sayItCannotBeEdited,
+                noteColour: noteColour,
               ),
               // Renders nothing until the note is showing its boxes, and
               // watches the document itself so it appears in the same frame
@@ -334,6 +342,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 editorState: session.editorState,
                 readOnly: readOnly,
                 onDisabledTap: trashedAt == null ? null : _sayItCannotBeEdited,
+                noteColour: noteColour,
               ),
             ],
           ),
@@ -458,6 +467,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                   session,
                   readOnly: readOnly,
                   trashedAt: trashedAt,
+                  noteColour: noteColour,
                 ),
               ),
             ),
@@ -649,15 +659,18 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     EditorSession session, {
     required bool readOnly,
     required DateTime? trashedAt,
+    required Color? noteColour,
   }) {
     if (_formatting && !readOnly) {
       return MarkupToolbar(
         editorState: session.editorState,
         onClose: () => setState(() => _formatting = false),
+        noteColour: noteColour,
       );
     }
     return EditorBottomBar(
       noteId: widget.noteId,
+      noteColour: noteColour,
       lastEditedAt: session.note.updatedAt,
       colour: session.note.colour,
       onColourChosen: session.setColour,
@@ -778,9 +791,9 @@ class _StripSurface extends StatelessWidget {
 
   final bool painted;
 
-  /// What the note itself is painting, or null when it has no colour. Both
-  /// of the strip's states are derived from it, so the bar steps off the
-  /// note rather than off a scheme role the note is not wearing.
+  /// What the note itself is painting, or null when it has no colour. A
+  /// colour takes the strip out of the statement altogether -- the step over
+  /// the note is the controls' rather than the bar's (`B025`).
   final Color? noteColour;
 
   final Widget child;
@@ -788,9 +801,14 @@ class _StripSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colours = Theme.of(context).colorScheme;
-    final surface = painted
-        ? AppTheme.barSurface(colours, noteColour: noteColour)
-        : noteColour ?? colours.surface;
+    // Nothing at all on a coloured note, in either state: the note runs on
+    // under here without a band, and what shows through is the `Scaffold`
+    // wearing the colour -- or, later, an image the strip must not cover.
+    final surface = noteColour != null
+        ? Colors.transparent
+        : painted
+        ? AppTheme.barSurface(colours)
+        : colours.surface;
     return AnimatedContainer(
       // The same duration a theme change takes, which is what the app bar's
       // own scrolled-under transition runs on: the two ends of the note have
@@ -822,10 +840,16 @@ class _PinAndArchive extends StatelessWidget {
     required this.session,
     required this.readOnly,
     required this.onDisabledTap,
+    required this.noteColour,
   });
 
   final EditorSession session;
   final bool readOnly;
+
+  /// What the note is painting, or null when it has no colour. The chrome on
+  /// these two is a step off it, so a green note does not carry two grey
+  /// pills in its app bar.
+  final Color? noteColour;
 
   /// Says why a tap on either of these did nothing, or null when there is
   /// nothing to say. Non-null only in the trash, which is the one read-only
@@ -835,7 +859,7 @@ class _PinAndArchive extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colours = Theme.of(context).colorScheme;
-    final chrome = AppTheme.roundedActions(colours);
+    final chrome = AppTheme.roundedActions(colours, noteColour: noteColour);
     final note = session.note;
     return IconButtonTheme(
       data: chrome,

@@ -37,17 +37,18 @@ abstract final class AppTheme {
     borderRadius: BorderRadius.all(Radius.circular(12)),
   );
 
-  /// The surface a bar paints while the note runs under it.
+  /// The surface a bar paints while an uncoloured note runs under it.
   ///
   /// One role for both of the editor's bars, so that the app bar and the
   /// bottom strip are one rule seen from two ends rather than two behaviours
   /// that can drift.
   ///
-  /// **[noteColour] moves the whole statement onto the note's own colour**
-  /// rather than switching it off. A coloured note runs on under its bars
-  /// exactly as an uncoloured one does, so the step is taken off the colour
-  /// it is stepping over (`NotePalette.barSurfaceOf`); the scheme role below
-  /// is what a note with no colour of its own steps over.
+  /// **A coloured note has no bar surface at all**, which is why there is no
+  /// note colour to hand this. Both bars wear the note flat there and the
+  /// step becomes the control's ([controlSurface]) — there is room over a
+  /// swatch for one rung, and a bar that spent it would leave the controls
+  /// on it unreadable (`B025`). This role is what a note with no colour of
+  /// its own steps over.
   ///
   /// **`surfaceContainerLow` is the token this ought to be and is not.** It
   /// is what a *filled* chip resolves, which is the layer a bar over the note
@@ -58,10 +59,25 @@ abstract final class AppTheme {
   /// is the largest step available that still leaves an enabled control's
   /// `surfaceContainerHighest` fill a step above it, so the ladder stays in
   /// order: the note, a bar over it, the pressable things on that bar.
-  static Color barSurface(ColorScheme colours, {Color? noteColour}) =>
+  static Color barSurface(ColorScheme colours) => colours.surfaceContainerHigh;
+
+  /// The fill every filled control in the editor wears.
+  ///
+  /// One expression for the app bar's rounded actions, the strip's circles
+  /// and a style toggle that is on, so that the three cannot drift apart —
+  /// the difference between them is *when* the fill is painted and what
+  /// shape it takes, never which colour it is.
+  ///
+  /// On a note with a [noteColour] it is a step off that colour rather than
+  /// a scheme role, because the whole screen is wearing the note and a grey
+  /// pill on green is the app's colour showing through the note's
+  /// (`doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md`).
+  /// `surfaceContainerHighest` is the same statement where there is no
+  /// colour to make it in.
+  static Color controlSurface(ColorScheme colours, {Color? noteColour}) =>
       noteColour == null
-      ? colours.surfaceContainerHigh
-      : NotePalette.barSurfaceOf(noteColour, colours);
+      ? colours.surfaceContainerHighest
+      : NotePalette.controlSurfaceOf(noteColour, colours);
 
   /// The editor app bar's background, which is nothing until the note runs
   /// under it.
@@ -74,16 +90,25 @@ abstract final class AppTheme {
   /// Scoped to the editor rather than put on `ThemeData.appBarTheme`: no
   /// other screen has been asked to behave this way.
   ///
-  /// On a note with a [noteColour] the bar wears that colour at rest, which
-  /// is what makes the whole screen one surface instead of a coloured panel
-  /// between two grey bars.
+  /// **On a note with a [noteColour] it paints nothing in either state**, so
+  /// what shows through is whatever the screen behind it is painting — the
+  /// note's colour today, and a background image when there is one. That is
+  /// the reason it is transparent rather than the colour itself: a bar that
+  /// painted an opaque step could not show an image through, and Keep's
+  /// bars do (`B025`).
+  ///
+  /// It costs nothing on screen today, because `Scaffold` wraps its whole
+  /// layout — this bar included — in a `Material` of its `backgroundColor`,
+  /// which the editor already sets to the note's colour.
   static Color editorAppBarBackground(
     ColorScheme colours, {
     Color? noteColour,
   }) => WidgetStateColor.resolveWith(
-    (states) => states.contains(WidgetState.scrolledUnder)
-        ? barSurface(colours, noteColour: noteColour)
-        : noteColour ?? colours.surface,
+    (states) => noteColour != null
+        ? Colors.transparent
+        : states.contains(WidgetState.scrolledUnder)
+        ? barSurface(colours)
+        : colours.surface,
   );
 
   /// [theme] with the fill a `Chip` paints behind itself taken away, for a
@@ -228,23 +253,35 @@ abstract final class AppTheme {
   /// filled background on every `IconButton` in the app — the drawer, the
   /// list, settings — so each group that wants this wraps its own controls in
   /// an `IconButtonTheme` carrying it.
-  static IconButtonThemeData circularActions(ColorScheme colours) =>
-      IconButtonThemeData(style: _actionStyle(colours, const CircleBorder()));
+  static IconButtonThemeData circularActions(
+    ColorScheme colours, {
+    Color? noteColour,
+  }) => IconButtonThemeData(
+    style: _actionStyle(colours, const CircleBorder(), noteColour),
+  );
 
   /// The same chrome as [circularActions], rounded: the editor's app bar.
   ///
   /// The shape is the whole difference. Where an action sits is what says
   /// which of the two it is, the same way it says whether a fill marks a hit
   /// area or reports a state.
-  static IconButtonThemeData roundedActions(ColorScheme colours) =>
-      IconButtonThemeData(style: _actionStyle(colours, _roundedControl));
+  static IconButtonThemeData roundedActions(
+    ColorScheme colours, {
+    Color? noteColour,
+  }) => IconButtonThemeData(
+    style: _actionStyle(colours, _roundedControl, noteColour),
+  );
 
   /// The chrome for a control that is filled only while it is on: the
   /// formatting row's six style toggles.
   ///
   /// Off, it paints nothing and whatever is behind the strip shows through.
-  static IconButtonThemeData formattingToggles(ColorScheme colours) =>
-      IconButtonThemeData(style: _toggleStyle(colours, on: false));
+  static IconButtonThemeData formattingToggles(
+    ColorScheme colours, {
+    Color? noteColour,
+  }) => IconButtonThemeData(
+    style: _toggleStyle(colours, on: false, noteColour: noteColour),
+  );
 
   /// [formattingToggles] with its fill forced on, whatever the button's own
   /// state.
@@ -254,34 +291,46 @@ abstract final class AppTheme {
   /// be the fill a live toggle wears rather than one that merely resembles
   /// it — so it is the same style with `on` decided here instead of read off
   /// the button.
-  static IconButtonThemeData litFormattingToggle(ColorScheme colours) =>
-      IconButtonThemeData(style: _toggleStyle(colours, on: true));
+  static IconButtonThemeData litFormattingToggle(
+    ColorScheme colours, {
+    Color? noteColour,
+  }) => IconButtonThemeData(
+    style: _toggleStyle(colours, on: true, noteColour: noteColour),
+  );
 
   /// Fill and foreground for an action, which has no on-state to report.
   ///
   /// Neutral rather than `secondaryContainer`: the seed of this app is amber,
   /// so the accent on eight buttons that mean nothing in particular would
   /// leave the style toggles — the one place "on" has to be visible — with no
-  /// colour left to say it with.
+  /// colour left to say it with. On a coloured note the same reasoning picks
+  /// the note's own step ([controlSurface]) over the scheme's grey.
   ///
-  /// Disabled loses its chrome rather than its contrast: it paints no fill at
-  /// all, so the control visibly stops looking pressable, and the icon steps
-  /// down one role instead of taking Material's 38% alpha, which does not
-  /// reach 4.5:1 in either brightness.
-  /// `control_chrome_contrast_test.dart` holds every pair here to that.
+  /// Disabled loses its contrast either way, stepping the icon down one role
+  /// rather than taking Material's 38% alpha, which does not reach 4.5:1 in
+  /// either brightness. `control_chrome_contrast_test.dart` holds every pair
+  /// here to that.
   ///
-  /// **Nothing, rather than a colour that is nearly the surface.** These
-  /// controls sit on a strip that paints [barSurface] while the note runs
-  /// under it and `surface` otherwise, so any fixed near-surface fill is the
-  /// wrong one half the time — and on a painted strip a fill lighter than the
-  /// strip would leave the disabled control the brightest thing in the row.
-  static ButtonStyle _actionStyle(ColorScheme colours, OutlinedBorder shape) {
+  /// **Whether it also loses its fill depends on where that fill came from.**
+  /// On an uncoloured note these controls sit on a strip that paints
+  /// [barSurface] while the note runs under it and `surface` otherwise, so a
+  /// fixed near-surface fill is the wrong one half the time and a fill
+  /// lighter than a painted strip would leave the disabled control the
+  /// brightest thing in the row — it paints none. On a coloured note the fill
+  /// *is* derived from what is behind it and the strip is only ever the note,
+  /// so the pill stays and only the glyph fades, which is how Keep draws it.
+  static ButtonStyle _actionStyle(
+    ColorScheme colours,
+    OutlinedBorder shape,
+    Color? noteColour,
+  ) {
+    final fill = controlSurface(colours, noteColour: noteColour);
     return ButtonStyle(
       shape: WidgetStatePropertyAll(shape),
       backgroundColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.disabled)
+        (states) => states.contains(WidgetState.disabled) && noteColour == null
             ? Colors.transparent
-            : colours.surfaceContainerHighest,
+            : fill,
       ),
       foregroundColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.disabled)
@@ -298,19 +347,32 @@ abstract final class AppTheme {
   /// resolve. [on] forces the selected appearance for a control that has no
   /// selected state of its own; otherwise it is read off the button, which
   /// `IconButton` puts in the state set from `isSelected`.
-  static ButtonStyle _toggleStyle(ColorScheme colours, {required bool on}) {
+  ///
+  /// **The fill is [controlSurface] and never the app's accent.** A fixed
+  /// neutral is what Keep draws, and it is measurably wrong on this palette:
+  /// `surfaceContainerHighest` lands inside the invisible band of Fog,
+  /// Blossom and Clay in light and of Dusk in dark, which would leave "on"
+  /// unsayable on four of the eleven. Deriving the fill from the note is what
+  /// keeps it sayable on all of them, and it is the same rung an action wears
+  /// — the two rows are alternatives and never on screen together, so there
+  /// is nothing for them to be confused with.
+  ///
+  /// One foreground for both states, because the fill is now the whole of
+  /// what "on" says.
+  static ButtonStyle _toggleStyle(
+    ColorScheme colours, {
+    required bool on,
+    Color? noteColour,
+  }) {
     bool selected(Set<WidgetState> states) =>
         on || states.contains(WidgetState.selected);
+    final fill = controlSurface(colours, noteColour: noteColour);
     return ButtonStyle(
       shape: const WidgetStatePropertyAll(_roundedControl),
       backgroundColor: WidgetStateProperty.resolveWith(
-        (states) =>
-            selected(states) ? colours.secondaryContainer : Colors.transparent,
+        (states) => selected(states) ? fill : Colors.transparent,
       ),
-      foregroundColor: WidgetStateProperty.resolveWith(
-        (states) =>
-            selected(states) ? colours.onSecondaryContainer : colours.onSurface,
-      ),
+      foregroundColor: WidgetStatePropertyAll(colours.onSurface),
     );
   }
 }

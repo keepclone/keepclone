@@ -808,6 +808,18 @@ void main() {
     return tester.widget<Material>(surface.first);
   }
 
+  /// Where a control's chrome actually lands, which is the 40dp fill rather
+  /// than the 48dp box around it.
+  Rect fillRectOf(WidgetTester tester, String tooltip) {
+    final button = find.ancestor(
+      of: find.byTooltip(tooltip),
+      matching: find.byType(IconButton),
+    );
+    return tester.getRect(
+      find.descendant(of: button, matching: find.byType(Material)).first,
+    );
+  }
+
   testWithHarness('the app bar\'s actions are rounded, not round', (
     tester,
     harness,
@@ -843,6 +855,29 @@ void main() {
     check(chromeOf(tester, 'Unpin').color).equals(unpinned);
   });
 
+  testWithHarness('a coloured note colours every control on the screen', (
+    tester,
+    harness,
+  ) async {
+    // Nine grey pills on a green note is the app's own colour showing
+    // through the note's. Both ends of the screen are checked at once
+    // because they are one decision: `AppTheme.controlSurface` is the rung
+    // `NotePalette` already argued for, moved off the bars and onto the
+    // controls (`B025`).
+    final colours = AppTheme.light().colorScheme;
+    final coral = NotePalette.swatches.first;
+    final note = await harness.noteService.createNote();
+    await harness.noteService.setColour(note.id, coral.value);
+
+    await openEditor(tester, harness, note.id);
+
+    final expected = NotePalette.controlSurfaceOf(coral.light, colours);
+    for (final control in ['Pin', 'Archive', 'Add', 'Colour', 'More']) {
+      check(chromeOf(tester, control).color, because: control).equals(expected);
+    }
+    check(expected).not((c) => c.equals(colours.surfaceContainerHighest));
+  });
+
   testWithHarness('the app bar keeps pin and archive, and nothing else', (
     tester,
     harness,
@@ -860,6 +895,27 @@ void main() {
     check(actions.evaluate()).length.equals(2);
     check(find.byIcon(Icons.label_outline).evaluate()).isEmpty();
     check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
+  });
+
+  testWithHarness('and its trailing action ends on the note\'s own ruler', (
+    tester,
+    harness,
+  ) async {
+    // Three rulers down one screen, and they have to be one line. The body
+    // is inset 16 and the strip pays the same by another route — 12, plus
+    // the 4 an M3 `IconButton` leaves between its 48dp box and its 40dp
+    // fill. `AppBar.actionsPadding` defaults to `EdgeInsets.zero`, which
+    // left the archive button's fill 4dp short of the screen edge and
+    // 12 past the line everything else stops on.
+    final note = await harness.noteService.createNote();
+
+    await openEditor(tester, harness, note.id);
+
+    final archive = fillRectOf(tester, 'Archive');
+    check(
+      archive.right,
+    ).equals(tester.getRect(find.byType(AppFlowyEditor)).right);
+    check(archive.right).equals(fillRectOf(tester, 'More').right);
   });
 
   group('each bar\'s surface follows the note\'s scroll', () {
@@ -1027,42 +1083,45 @@ void main() {
       tester,
       harness,
     ) async {
-      // Keep colours the screen, not a panel between two grey bars. `F048`
-      // and `F056` made the two bars one statement seen from two ends, and
-      // both ends resolve off the note's colour so they cannot disagree
-      // about it.
+      // Keep colours the screen, not a panel between two grey bars. Both
+      // bars paint nothing of their own, so what shows through them is the
+      // `Scaffold` behind — which is why both halves are checked together: a
+      // bar painting nothing over a screen painting nothing is a black band,
+      // and either check alone would pass for it.
       final note = await harness.noteService.createNote();
       final coral = await colour(harness, note.id);
 
       await openEditor(tester, harness, note.id);
 
       check(bodySurfaceOf(tester)).equals(coral.light);
-      check(appBarSurfaceOf(tester)).equals(coral.light);
-      check(stripSurfaceOf(tester)).equals(coral.light);
+      check(appBarSurfaceOf(tester)).equals(Colors.transparent);
+      check(stripSurfaceOf(tester)).equals(Colors.transparent);
     });
 
-    testWithHarness('and the bar over it steps off the colour, not surface', (
+    testWithHarness('and neither bar steps off it while the note runs under', (
       tester,
       harness,
     ) async {
-      // The statement survives the colour rather than being lost to it: the
-      // strip still says "the note runs on under here", in a step taken off
-      // what the note is actually painting.
+      // `F048` and `F056` gave both bars a step off the note's colour, and
+      // `B025` takes it back: there is room over a swatch for one rung, the
+      // controls spend it now, and Keep's own bars wear the note flat so
+      // that a background image can show through them (`B025`).
       final note = await aLongNote(harness, lines: 60);
       final coral = await colour(harness, note.id);
 
       await openEditor(tester, harness, note.id);
 
-      final expected = NotePalette.barSurfaceOf(coral.light, colours);
-      check(stripSurfaceOf(tester)).equals(expected);
-      check(stripSurfaceOf(tester)).not((c) => c.equals(coral.light));
-      check(appBarSurfaceOf(tester)).equals(coral.light);
+      check(stripSurfaceOf(tester)).equals(Colors.transparent);
+      check(appBarSurfaceOf(tester)).equals(Colors.transparent);
+      check(bodySurfaceOf(tester)).equals(coral.light);
     });
 
-    testWithHarness('and the app bar takes the same step once scrolled', (
+    testWithHarness('nor once the note has been scrolled under the app bar', (
       tester,
       harness,
     ) async {
+      // The other scroll state, at the other end. On an uncoloured note this
+      // is where the band appears; on a coloured one there is none to appear.
       final note = await aLongNote(harness, lines: 60);
       final coral = await colour(harness, note.id);
       await openEditor(tester, harness, note.id);
@@ -1070,9 +1129,9 @@ void main() {
       await tester.drag(find.byType(AppFlowyEditor), const Offset(0, -400));
       await tester.pumpAndSettle();
 
-      check(
-        appBarSurfaceOf(tester),
-      ).equals(NotePalette.barSurfaceOf(coral.light, colours));
+      check(appBarSurfaceOf(tester)).equals(Colors.transparent);
+      check(stripSurfaceOf(tester)).equals(Colors.transparent);
+      check(bodySurfaceOf(tester)).equals(coral.light);
     });
 
     testWithHarness('a colour the build cannot read leaves the screen bare', (

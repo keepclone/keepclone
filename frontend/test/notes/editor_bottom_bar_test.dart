@@ -28,6 +28,7 @@ void main() {
     ValueChanged<String?>? onColourChosen,
     ValueChanged<NoteAddition>? onAddition,
     Set<NoteAddition> omittedAdditions = const {},
+    Color? noteColour,
     double gestureInset = 0,
   }) async {
     final bar = EditorBottomBar(
@@ -41,6 +42,7 @@ void main() {
       onMarkup: onMarkup ?? () {},
       onDelete: onDelete ?? () {},
       colour: colour,
+      noteColour: noteColour,
       onColourChosen: onColourChosen ?? (_) {},
       onAddition: onAddition ?? (_) {},
       omittedAdditions: omittedAdditions,
@@ -77,6 +79,16 @@ void main() {
       matching: find.byType(Material),
     );
     return tester.widget<Material>(surface.first);
+  }
+
+  /// The colour an icon is actually drawn in: an `IconButton` states it on
+  /// the `IconTheme` it wraps its child in, never on the `Icon` itself.
+  Color? iconColourOf(WidgetTester tester, IconData glyph) {
+    final themes = find.ancestor(
+      of: find.byIcon(glyph),
+      matching: find.byType(IconTheme),
+    );
+    return tester.widget<IconTheme>(themes.first).data.color;
   }
 
   Rect controlRect(WidgetTester tester, String tooltip) {
@@ -180,6 +192,49 @@ void main() {
             .equals(colours.surfaceContainerHighest);
       },
     );
+
+    testWithHarness('on a coloured note every control wears the colour', (
+      tester,
+      harness,
+    ) async {
+      // The strip paints nothing on a coloured note, so a fixed
+      // `surfaceContainerHighest` here would be the app's grey sitting on the
+      // note rather than a step off it (`B025`).
+      final coral = NotePalette.swatches.first.light;
+
+      await showBar(tester, harness, canUndo: true, noteColour: coral);
+
+      final expected = NotePalette.controlSurfaceOf(coral, colours);
+      for (final control in ['Add', 'Colour', 'Formatting', 'More']) {
+        check(
+          chromeOf(tester, control).color,
+          because: control,
+        ).equals(expected);
+      }
+      check(expected).not((c) => c.equals(colours.surfaceContainerHighest));
+    });
+
+    testWithHarness('and a disabled one keeps its fill and dims its icon', (
+      tester,
+      harness,
+    ) async {
+      // The other half of "nothing rather than a near-surface colour": the
+      // reason a disabled control drops its fill is that the strip under it
+      // is two colours depending on the scroll. On a coloured note the strip
+      // is only ever the note and the fill is derived from it, so the pill
+      // stays and only the glyph fades — which is how Keep draws it.
+      final coral = NotePalette.swatches.first.light;
+
+      await showBar(tester, harness, readOnly: true, noteColour: coral);
+
+      check(
+        chromeOf(tester, 'Formatting').color,
+      ).equals(NotePalette.controlSurfaceOf(coral, colours));
+      check(iconColourOf(tester, Icons.text_format)) //
+          .equals(colours.onSurfaceVariant);
+      check(iconColourOf(tester, Icons.more_vert)) //
+          .equals(colours.onSurface);
+    });
 
     testWithHarness('and the row keeps clear of the gesture inset', (
       tester,

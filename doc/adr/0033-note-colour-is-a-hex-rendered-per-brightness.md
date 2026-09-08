@@ -201,13 +201,20 @@ rather than re-deriving them:
   strip — the way Keep does, rather than a coloured panel between two grey
   bars.
 
-The second has a consequence worth stating, because `F048` and `F056` spent
-real work on it: the bar surface that says "the note runs on under here" is
-derived off the note's colour on a coloured note instead of off `surface`.
-The statement survives the colour rather than being lost to it or
-contradicting it. How far the step may go is not a taste either — the
-controls on that bar are `onSurface` over it, and the step is bounded by
-keeping every swatch clear of 4.5:1 in dark.
+The second has a consequence worth stating, and `B025` is where it settled.
+There is room over a coloured note for exactly **one** rung: `onSurface` over
+a 0.07 blend is 4.545:1 on Fog in dark and 0.08 drops it under 4.5, while
+halving the blend to 0.035 leaves Peach's step below the luminance gap this
+project already calls invisible. Three visible surfaces — the note, a bar
+over it, a control on that bar — cannot all be read on this palette.
+
+So the rung is the **control's**, and both bars paint nothing at all on a
+coloured note. What shows through them is whatever the screen behind is
+painting, which is the note today and a background image later — Keep's bars
+show an image through rather than covering it, and a bar spending an opaque
+step could not. `F048`'s and `F056`'s scrolled-under band is unchanged on a
+note with no colour, which is the only place there is a surface for it to
+step off.
 
 On a card the colour is the surface and never a row, so it is not a term in
 the height prediction

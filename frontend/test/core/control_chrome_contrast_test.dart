@@ -39,7 +39,7 @@ void main() {
   /// bar on a bare strip and misses it on a painted one is still unreadable
   /// half the time.
   Map<String, (Color, Color)> pairsOf(ColorScheme colours) => {
-    'an enabled action': (colours.onSurface, colours.surfaceContainerHighest),
+    'an enabled action': (colours.onSurface, AppTheme.controlSurface(colours)),
     'a disabled action on a bare strip': (
       colours.onSurfaceVariant,
       colours.surface,
@@ -49,8 +49,8 @@ void main() {
       AppTheme.barSurface(colours),
     ),
     'a style toggle that is on': (
-      colours.onSecondaryContainer,
-      colours.secondaryContainer,
+      colours.onSurface,
+      AppTheme.controlSurface(colours),
     ),
     'a style toggle that is off on a bare strip': (
       colours.onSurface,
@@ -83,10 +83,12 @@ void main() {
   }
 
   test('a disabled action is told from a live one by its fill as well', () {
-    // Half of the disabled signal: the icon steps down a role, and the fill
-    // goes altogether so the control stops looking pressable. Leaving the
-    // fill would put the whole signal on the icon, which is what Material's
-    // 38% alpha does and what this chrome replaces.
+    // Half of the disabled signal on an uncoloured note: the icon steps down
+    // a role, and the fill goes altogether so the control stops looking
+    // pressable. Leaving the fill would put the whole signal on the icon,
+    // which is what Material's 38% alpha does and what this chrome replaces.
+    // On a coloured note the fill is derived from what is behind it and
+    // stays; `editor_bottom_bar_test.dart` holds that end.
     for (final colours in [
       AppTheme.light().colorScheme,
       AppTheme.dark().colorScheme,
@@ -121,17 +123,18 @@ void main() {
           ).isGreaterOrEqual(4.5);
         });
 
-        test('and so does a bar over ${swatch.name} in ${theme.key}', () {
-          // The strip and the app bar paint this, and an off style toggle
-          // and a disabled action sit on it with no fill of their own. It is
-          // what bounds the step `NotePalette.barSurfaceOf` may take.
+        test('and so does a control on ${swatch.name} in ${theme.key}', () {
+          // Every filled control on the screen wears this -- the app bar's
+          // rounded actions, the strip's circles and a lit style toggle --
+          // and its glyph is `onSurface` over it. It is what bounds the step
+          // `NotePalette.controlSurfaceOf` may take.
           final surface =
               NotePalette.surfaceOf(swatch.value, colours.brightness) ??
               colours.surface;
 
-          final bar = NotePalette.barSurfaceOf(surface, colours);
+          final control = AppTheme.controlSurface(colours, noteColour: surface);
 
-          check(contrast(colours.onSurface, bar)).isGreaterOrEqual(4.5);
+          check(contrast(colours.onSurface, control)).isGreaterOrEqual(4.5);
         });
       }
     }
@@ -156,10 +159,10 @@ void main() {
     });
   });
 
-  test('a bar over a coloured note is a step off it, of the usual size', () {
+  test('a control on a coloured note is a step off it, of the usual size', () {
     // The same statement the uncoloured editor makes, moved onto the note's
-    // own colour: the bar has to be visible over the note, and it must not
-    // become a band -- so it is measured against the step the screen already
+    // own colour: a control has to be visible over the note, and it must not
+    // become a slab -- so it is measured against the step the screen already
     // spends between `surface` and `barSurface`.
     double step(Color from, Color to) => contrast(from, to) - 1;
 
@@ -175,11 +178,14 @@ void main() {
             NotePalette.surfaceOf(swatch.value, colours.brightness) ??
             colours.surface;
 
-        final taken = step(surface, NotePalette.barSurfaceOf(surface, colours));
+        final taken = step(
+          surface,
+          AppTheme.controlSurface(colours, noteColour: surface),
+        );
 
         check(
           taken,
-          because: '${swatch.name} in ${theme.key} has to show a bar over it',
+          because: '${swatch.name} in ${theme.key} has to show a control on it',
         ).isGreaterThan(0);
         check(
             taken / plain,
@@ -187,6 +193,36 @@ void main() {
           )
           ..isGreaterOrEqual(0.4)
           ..isLessOrEqual(2);
+      }
+    }
+  });
+
+  test('and it is a step somebody can actually see', () {
+    // The other half of the ceiling, and the one that decides whether there
+    // is room for a rung at all. `surfaceContainerLow` is the band this
+    // project already calls invisible (`app_theme.dart`, `barSurface`), so a
+    // fill that did not clear it would leave the controls sunk into the note.
+    double step(Color from, Color to) =>
+        (from.computeLuminance() - to.computeLuminance()).abs();
+
+    for (final theme in {
+      'light': AppTheme.light(),
+      'dark': AppTheme.dark(),
+    }.entries) {
+      final colours = theme.value.colorScheme;
+      final invisible = step(colours.surface, colours.surfaceContainerLow);
+
+      for (final swatch in NotePalette.swatches) {
+        final surface =
+            NotePalette.surfaceOf(swatch.value, colours.brightness) ??
+            colours.surface;
+
+        final fill = AppTheme.controlSurface(colours, noteColour: surface);
+
+        check(
+          step(surface, fill),
+          because: '${swatch.name} in ${theme.key} has to show its controls',
+        ).isGreaterThan(invisible);
       }
     }
   });
@@ -211,7 +247,7 @@ void main() {
         because: 'the bar has to be visible over the note in ${theme.key}',
       ).isGreaterThan(step(colours.surface, colours.surfaceContainerLow));
       check(
-        step(bar, colours.surfaceContainerHighest),
+        step(bar, AppTheme.controlSurface(colours)),
         because: 'a control has to stay legible on a bar in ${theme.key}',
       ).isGreaterThan(0);
     }

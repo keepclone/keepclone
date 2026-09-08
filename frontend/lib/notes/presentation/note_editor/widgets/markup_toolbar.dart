@@ -22,6 +22,7 @@ class MarkupToolbar extends StatefulWidget {
     super.key,
     required this.editorState,
     required this.onClose,
+    this.noteColour,
   });
 
   /// The document being formatted. Taken rather than the `EditorSession`
@@ -31,6 +32,11 @@ class MarkupToolbar extends StatefulWidget {
   final EditorState editorState;
 
   final VoidCallback onClose;
+
+  /// What the note is painting, or null when it has no colour. A lit toggle
+  /// is a step off it, so "on" stays sayable on a swatch the scheme's own
+  /// near-surface roles disappear into.
+  final Color? noteColour;
 
   @override
   State<MarkupToolbar> createState() => _MarkupToolbarState();
@@ -79,7 +85,10 @@ class _MarkupToolbarState extends State<MarkupToolbar> {
   Widget build(BuildContext context) {
     final markup = TextMarkup(widget.editorState);
     final colours = Theme.of(context).colorScheme;
-    final chrome = AppTheme.formattingToggles(colours);
+    final chrome = AppTheme.formattingToggles(
+      colours,
+      noteColour: widget.noteColour,
+    );
     // The same `SafeArea`/`Padding` wrapper the action row uses, and for the
     // same reasons, so the two rows still swap into an identically shaped
     // strip that paints nothing of its own. Here a fill already means
@@ -108,6 +117,7 @@ class _MarkupToolbarState extends State<MarkupToolbar> {
                       builder: (context, _) => _MarkupButtons(
                         markup: markup,
                         controller: _controller,
+                        noteColour: widget.noteColour,
                       ),
                     ),
                     // Over the row's own last few pixels, not beside them, so
@@ -134,6 +144,7 @@ class _MarkupToolbarState extends State<MarkupToolbar> {
                   semanticLabel: 'Close formatting',
                 ),
                 onPressed: widget.onClose,
+                noteColour: widget.noteColour,
               ),
             ],
           ),
@@ -150,10 +161,18 @@ class _MarkupToolbarState extends State<MarkupToolbar> {
 /// user is *while they are moving through it* and then gets out of the way,
 /// which is all a row of eight controls needs.
 class _MarkupButtons extends StatelessWidget {
-  const _MarkupButtons({required this.markup, required this.controller});
+  const _MarkupButtons({
+    required this.markup,
+    required this.controller,
+    required this.noteColour,
+  });
 
   final TextMarkup markup;
   final ScrollController controller;
+
+  /// Carried only for the flashing control at the end of the row, which
+  /// builds a theme of its own rather than inheriting the strip's.
+  final Color? noteColour;
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +200,7 @@ class _MarkupButtons extends StatelessWidget {
                 semanticLabel: 'Clear formatting',
               ),
               onPressed: markup.clearFormatting,
+              noteColour: noteColour,
             ),
           ],
         ),
@@ -250,27 +270,23 @@ class _BlockStyleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final active = markup.isBlockStyleActive(style);
     final colours = Theme.of(context).colorScheme;
     return IconButton(
       tooltip: style.tooltip,
-      isSelected: active,
+      isSelected: markup.isBlockStyleActive(style),
       onPressed: () => markup.toggleBlockStyle(style),
       // `IconButton` colours an `Icon` child through an `IconTheme` a `Text`
       // does not read, and it sets no default text style at all, so the label
-      // states the colour the chrome gives the three icons beside it. These
-      // two roles are the toggle table in `AppTheme._toggleStyle`; drifting
-      // from it leaves the row with three buttons in one colour and three in
-      // another.
+      // states the colour the chrome gives the three icons beside it. One
+      // role rather than two, because `AppTheme._toggleStyle` now says "on"
+      // with its fill alone; drifting from it leaves the row with three
+      // buttons in one colour and three in another.
       icon: Text(
         style.label,
         // "H1" is what the row says and what a sighted user reads; a screen
         // reader gets the words behind it.
         semanticsLabel: style.tooltip,
-        style: TextStyle(
-          color: active ? colours.onSecondaryContainer : colours.onSurface,
-          fontWeight: FontWeight.w600,
-        ),
+        style: TextStyle(color: colours.onSurface, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -314,11 +330,16 @@ class _FlashOnPress extends StatefulWidget {
     required this.tooltip,
     required this.icon,
     required this.onPressed,
+    required this.noteColour,
   });
 
   final String tooltip;
   final Widget icon;
   final VoidCallback onPressed;
+
+  /// What the note is painting, so the flash is the fill a live toggle in
+  /// this row wears rather than one that merely resembles it.
+  final Color? noteColour;
 
   @override
   State<_FlashOnPress> createState() => _FlashOnPressState();
@@ -390,8 +411,14 @@ class _FlashOnPressState extends State<_FlashOnPress>
       builder: (context, child) {
         final lit = _lit.value > 0.5;
         final chrome = lit
-            ? AppTheme.litFormattingToggle(colours)
-            : AppTheme.formattingToggles(colours);
+            ? AppTheme.litFormattingToggle(
+                colours,
+                noteColour: widget.noteColour,
+              )
+            : AppTheme.formattingToggles(
+                colours,
+                noteColour: widget.noteColour,
+              );
         return IconButtonTheme(data: chrome, child: child!);
       },
     );

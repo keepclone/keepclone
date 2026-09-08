@@ -113,8 +113,8 @@ abstract final class NotePalette {
     return light ? parsed : _derivedDark(parsed);
   }
 
-  /// The surface a bar over a note of [noteColour] paints, the way
-  /// [AppTheme.barSurface] is a step over `surface`.
+  /// The fill a control on a note of [noteColour] wears, the way
+  /// `surfaceContainerHighest` is a step over `surface`.
   ///
   /// One expression for both brightnesses, and it is correct in both for a
   /// reason worth writing down: `onSurface` is dark in the light scheme and
@@ -122,16 +122,22 @@ abstract final class NotePalette {
   /// and lifts it in dark -- which is the direction Material states
   /// elevation in each.
   ///
-  /// **The alpha is a ceiling, not a taste.** The controls on that bar are
+  /// **The alpha is a ceiling, not a taste.** The icon on that control is
   /// `onSurface` over it, and 0.07 is the largest step that keeps every one
   /// of the eleven clear of 4.5:1 in dark -- Fog is the binding one, at
   /// 4.54:1, and 0.08 drops it to 4.46. What it buys is a step of the same
   /// order as the uncoloured `surface` to [AppTheme.barSurface] one:
   /// 1.13--1.15 against 1.16 in light, 1.14--1.20 against 1.28 in dark.
   /// `control_chrome_contrast_test.dart` holds both halves.
-  static Color barSurfaceOf(Color noteColour, ColorScheme colours) =>
+  ///
+  /// **It is a ceiling the whole screen shares, which is why the bars gave
+  /// it up.** There is room over a coloured note for exactly one rung -- at
+  /// 0.035 the step vanishes, at 0.08 the icon does -- so a bar that spent
+  /// it and a control that spent it again could not both be read. The bars
+  /// wear the note flat and the rung is the control's (`B025`).
+  static Color controlSurfaceOf(Color noteColour, ColorScheme colours) =>
       Color.alphaBlend(
-        colours.onSurface.withValues(alpha: _barStep),
+        colours.onSurface.withValues(alpha: _controlStep),
         noteColour,
       );
 
@@ -171,7 +177,7 @@ abstract final class NotePalette {
 
   static const _darkLightness = 0.20;
 
-  static const _barStep = 0.07;
+  static const _controlStep = 0.07;
 
   static final _hexShape = RegExp(r'^#[0-9A-Fa-f]{6}$');
 

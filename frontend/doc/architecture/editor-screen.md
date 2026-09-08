@@ -721,32 +721,54 @@ its own background — a circle on the action row, a rounded rectangle at
 radius 12 in the app bar. Once the strip floats above the keyboard, a filled
 bar is a band of colour between the note and the keyboard and the controls
 in it read as part of the band; a filled control reads as a thing to press.
-The fills are neutral (`surfaceContainerHighest` on `onSurface`, dropping to
-nothing at all on `onSurfaceVariant` when disabled) rather than
-`secondaryContainer`, because the seed of this app *is* amber: the accent on
-every control would say nothing and would leave the markup row's toggles no
-colour to say "on" with.
+**One fill for everything that is filled**, and `AppTheme.controlSurface` is
+it: the app bar's rounded actions, the strip's circles and a style toggle
+that is on. The difference between them is *when* the fill is painted and
+what shape it takes, never which colour. Neutral
+(`surfaceContainerHighest` on `onSurface`) rather than `secondaryContainer`,
+because the seed of this app *is* amber: the accent on every control would
+say nothing, and the markup row's toggles would be left no colour to say
+"on" with.
 
-**Disabled loses its chrome rather than its contrast.** Material's default
-is `onSurface` at 38% over 12%, and 38% clears 4.5:1 in neither brightness.
-Here both halves change — the fill goes, so the control visibly stops
-looking pressable, and the icon steps down one role.
-`test/core/control_chrome_contrast_test.dart` computes every pair in both
-schemes. That test exists because `outline` is the obvious role for a dimmed
-icon and lands at 4.05:1 on `surfaceContainerLow` in light, which nothing but
-arithmetic would have caught.
+**On a coloured note that fill is a step off the note instead**
+(`NotePalette.controlSurfaceOf`), because the whole screen is wearing the
+note and nine grey pills on green is the app's colour showing through the
+note's. The lit style toggle takes it too, though Keep draws a fixed neutral
+there: measured against this palette, `surfaceContainerHighest` sits inside
+the invisible band of Fog, Blossom and Clay in light and of Dusk in dark, so
+a fixed neutral would leave "on" unsayable on four of the eleven. The two
+rows are alternatives and never on screen together, so an action and a lit
+toggle sharing one fill is not something that can be seen at once.
 
-*Nothing*, rather than a colour near the surface, and the difference is not
-cosmetic: the strip under these controls paints two different surfaces
-depending on where the note is scrolled, so any fixed near-surface fill is
-the wrong one half the time. A disabled control filled lighter than a painted
-strip is the brightest thing in the row, which is the opposite of what
-"disabled" should look like.
+**Disabled loses its contrast, and loses its fill only where the fill is not
+derived from what is behind it.** Material's default is `onSurface` at 38%
+over 12%, and 38% clears 4.5:1 in neither brightness; here the icon steps
+down one role instead. `test/core/control_chrome_contrast_test.dart` computes
+every pair in both schemes. That test exists because `outline` is the obvious
+role for a dimmed icon and lands at 4.05:1 on `surfaceContainerLow` in light,
+which nothing but arithmetic would have caught.
 
-**The shapes come from three `IconButtonThemeData` builders in
+On an uncoloured note the fill goes altogether, so the control visibly stops
+looking pressable — *nothing*, rather than a colour near the surface, and the
+difference is not cosmetic: the strip under these controls paints two
+different surfaces depending on where the note is scrolled, so any fixed
+near-surface fill is the wrong one half the time, and a disabled control
+filled lighter than a painted strip is the brightest thing in the row. On a
+coloured note neither of those is true — the strip is only ever the note, and
+the fill is a step off it — so the pill stays and only the glyph fades, which
+is how Keep draws it. The dimmed glyph is not held to 4.5:1 there: WCAG
+exempts an inactive component, and the measured worst is 3.95 in light and
+3.45 in dark.
+
+**The shapes come from four `IconButtonThemeData` builders in
 `app_theme.dart`, and never from `ThemeData`.** A global `iconButtonTheme`
 would fill every icon button in the app — the drawer, the list, settings —
-so each of the three places wraps its own controls in an `IconButtonTheme`.
+so each of the places wraps its own controls in an `IconButtonTheme`. Each
+builder takes the note's colour as a parameter, and it travels down the tree
+as one: a scoped `Theme` carrying the colour is what
+[ADR-0033](../../../doc/adr/0033-note-colour-is-a-hex-rendered-per-brightness.md)
+rejected by name, because it would recolour every dialog and sheet the editor
+opens, the palette included.
 `IconButtonTheme` beats the `IconTheme` an `AppBar` installs
 (`material/icon_button.dart`, `themeStyleOf`), which is what lets the app
 bar's two actions carry an explicit foreground from inside one.
@@ -781,34 +803,53 @@ the body's bottom up to where the strip starts. Without it the strip would be
 lifted onto the keyboard and would cover the last lines of the body —
 including the line being typed (`B014`).
 
-### Each bar paints a surface exactly while the note runs under it
+### An uncoloured bar paints a surface exactly while the note runs under it
 
 One rule read from both ends of one scroll view: a bar paints nothing at the
 edge it is joined to, and `AppTheme.barSurface` the moment the note runs past
 it. A note short enough not to scroll leaves both bars bare, which is what
 stops one note from looking like three stacked panels.
 
-**A coloured note moves the whole statement onto its own colour.** The
-screen wears the note's surface — body, app bar and bottom strip — the way
-Keep does, rather than a coloured panel between two grey bars; the colour is
-resolved once in `_buildScreen` and handed to all three, so they cannot
-disagree about it. The bar's step is then taken off *that* colour
-(`NotePalette.barSurfaceOf`) instead of off `surface`, which is what keeps
-"the note runs on under here" true on a coloured note instead of losing it or
-contradicting it. Default and a value this build cannot read are the same
-thing here — no colour — and every one of the three falls back to its scheme
-role.
+**A coloured note has no bar surface at all**, and that is the whole of the
+rule there. The screen wears the note's surface — body, app bar and bottom
+strip — the way Keep does, rather than a coloured panel between two grey
+bars; the colour is resolved once in `_buildScreen` and handed to the
+`Scaffold` and to every control group, so they cannot disagree about it. Both
+bars then paint `Colors.transparent` in *either* scroll state, so what shows
+through them is whatever the screen behind is painting. Default and a value
+this build cannot read are the same thing here — no colour — and the
+uncoloured rule above applies unchanged.
 
-`barSurfaceOf` blends the colour toward `onSurface` at 0.07. One expression
-for both brightnesses, and it is right in both because `onSurface` is dark in
-the light scheme and light in the dark one — so it darkens the step in light
-and lifts it in dark, which is the direction Material states elevation in
-each. **The alpha is a ceiling rather than a taste**: the controls on that bar
-are `onSurface` over it, and 0.07 is the largest step that keeps all eleven
-clear of 4.5:1 in dark. Fog is the binding one, at 4.54:1; 0.08 drops it to
-4.46. What it buys is a step of the same order as the uncoloured one —
-1.13–1.15 against 1.16 in light, 1.14–1.20 against 1.28 in dark — and
-`control_chrome_contrast_test.dart` holds both halves of that.
+**The bars gave up their step because there was only one to spend.** `F048`
+and `F056` took it off the note's colour, and the arithmetic says three
+visible surfaces do not fit: `onSurface` over a 0.07 blend reads 4.545:1 on
+Fog in dark and 0.08 drops it under 4.5, while halving the blend to 0.035
+leaves Peach's step below the gap this project already calls invisible. So
+the rung moved onto the controls (`NotePalette.controlSurfaceOf`, same
+formula, same 0.07), which is also what Keep's own screenshots show: a
+coloured note's bars wear the colour flat and only the controls step above
+it. The transparency rather than the colour itself is deliberate — a bar
+painting an opaque step could not show a background image through, and Keep's
+does.
+
+It costs nothing on screen today: `Scaffold` wraps its whole layout, `appBar`
+and `bottomNavigationBar` included, in a `Material` of its `backgroundColor`
+(`material/scaffold.dart`), which `_buildScreen` already sets to the note's
+colour. A widget test therefore has to hold *both* halves — the screen paints
+the colour and neither bar paints over it — because a transparent bar over a
+screen painting nothing is a black band that either check alone would pass
+for.
+
+`controlSurfaceOf` blends the colour toward `onSurface` at 0.07. One
+expression for both brightnesses, and it is right in both because `onSurface`
+is dark in the light scheme and light in the dark one — so it darkens the
+step in light and lifts it in dark, which is the direction Material states
+elevation in each. **The alpha is a ceiling rather than a taste**: the glyph
+on that control is `onSurface` over it, and 0.07 is the largest step that
+keeps all eleven clear of 4.5:1 in dark. Fog is the binding one, at 4.54:1;
+0.08 drops it to 4.46. What it buys is a step of the same order as the
+uncoloured one — 1.13–1.15 against 1.16 in light, 1.14–1.20 against 1.28 in
+dark — and `control_chrome_contrast_test.dart` holds both halves of that.
 
 **The role is `surfaceContainerHigh`, and the token it ought to be is
 `surfaceContainerLow`.** A bar over content is the layer a *filled* chip sits
@@ -947,7 +988,8 @@ transparent rather than through grey.
 **`_BlockStyleButton` colours its own label**, and has to. Its "icon" is
 `Text('H1')`, and an `IconButton` states its foreground on an `IconTheme` a
 `Text` never reads while setting no text style at all. Those three labels
-follow the same two roles as the icons beside them; a widget test compares
+follow the same role as the icons beside them — one role, in both states,
+because the fill is now the whole of what "on" says; a widget test compares
 them directly, because the only other thing that would notice them drifting
 is an eye.
 
