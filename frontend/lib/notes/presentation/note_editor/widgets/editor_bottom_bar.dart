@@ -174,9 +174,6 @@ class EditorBottomBar extends StatelessWidget {
     // `SafeArea` keeps the row clear of the gesture inset, which is `B014`'s
     // and not decoration, while its 80dp height is dropped — the strip is as
     // tall as its buttons, and every dp it gives up is a line of note.
-    // `F053` will give this wrapper a surface that appears while the note
-    // scrolls under it; until then it paints nothing, which is the right
-    // resting state for a note too short to scroll.
     return SafeArea(
       top: false,
       child: Padding(
