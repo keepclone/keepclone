@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
 import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
+import 'package:keepclone/notes/presentation/note_editor/widgets/drawn_rows.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/editor_bottom_bar.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/markup_toolbar.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
@@ -114,6 +115,40 @@ void main() {
     await harness.syncModule.refreshStatus();
     await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
     await tester.pumpAndSettle();
+
+    await everyButtonIsNamed(tester);
+  });
+
+  testWithHarness('and the two controls a checklist puts on a note', (
+    tester,
+    harness,
+  ) async {
+    // Neither is on screen until the note is showing its boxes, and the
+    // cross only on the line the caret is in — so the editor's own case
+    // above walks a screen that has neither of them on it.
+    final note = await harness.noteService.createNote();
+    final document = Document.blank()
+      ..insert([0], [paragraphNode(text: 'milk')]);
+    await harness.noteService.recordTransaction(
+      noteId: note.id,
+      documentJson: document.toJson(),
+    );
+    await harness.syncModule.refreshStatus();
+    await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Add'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Checkboxes'));
+    await tester.pumpAndSettle();
+    tester
+        .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+        .editorState
+        .selection = Selection.collapsed(
+      Position(path: [0], offset: 0),
+    );
+    await tester.pumpAndSettle();
+    check(find.byType(AddListItemRow).evaluate()).isNotEmpty();
+    check(find.byIcon(Icons.close).evaluate()).isNotEmpty();
 
     await everyButtonIsNamed(tester);
   });

@@ -1191,7 +1191,8 @@ including the delete, which drops the ticked lines and clears the root flag
 together. Each is also a no-op when it would change nothing, the rule
 `TextMarkup` already follows: an idle press must not queue a snapshot of an
 unchanged note. A delete that would empty the note leaves one empty line
-behind, for the reason a note that was never written in is opened with one.
+behind only where the note will not be showing its boxes afterwards
+([below](#a-note-keeps-a-line-unless-it-is-showing-its-checkboxes)).
 
 **A ticked line is struck and dimmed, and those are two mechanisms because
 they answer two questions.** The stroke is a text decoration set through
@@ -1492,6 +1493,123 @@ order the moment something sinks: a line typed at the end of the unticked run
 has a ticked line after it in the document whose rank may be far lower. So the
 bound above a rankless line is *the smallest rank in the note that is above
 the bound below it*, found by looking, and never the next line's.
+
+## An item is taken away by its own control, and put back by a row
+
+Holding backspace until a line joins the one above it is the general text
+gesture, and it is wrong for a list of items: on a line with children it
+merges rather than removes, and on a wrapped line it is a long hold with no
+way to see when it is done. Google Keep answers with a control per line and
+a row under the list, and this is that.
+
+**The line the selection is confined to carries a cross at the note's right
+edge, and no other line does.** Keep's items are separate text fields and a
+selection cannot leave one; the nearest rule over a single document is
+`selection.isSingle && selection.start.path == node.path`, so a caret and a
+word selected inside one line both show the cross and a selection dragged
+across two shows it nowhere.
+
+**Every boxed line reserves the column whether or not it draws the glyph**,
+which is the stance `NoteLineGutter` already takes for the handle at the
+other end of the row: a control that came and went with the caret would
+re-wrap the line it appeared on, on every tap. The cross stands in the row
+`noteLineWrapper` draws around the block and not in the gutter — the gutter
+rides in the block's `actionTrailingBuilder`, a slot *in front of* the
+block, and nothing put there can reach the other end of the line.
+
+**The selection is listened to in that control's own subtree and nowhere
+else in the note's chrome** (`widgets/note_line_clear.dart`). `_NoteLine`
+already rebuilds on the node and on the checked section; adding the caret
+there would repaint every header, every drawn parent and every inset on the
+note each time the caret moved a character.
+
+**A clear takes what a tick carries.** `ChecklistOrder.groupOf` is the line
+and every line nested under it in the note's own order, so clearing a parent
+takes a child that has already sunk into the checked section with it, and a
+nested line clears alone because one level is all there is. It is one
+transaction — the orphan repair, the deletion and the re-sort together — so
+one undo puts the family back whole, with its levels and its ticks. The
+header over the checked section counts the survivors rather than a stored
+number, so a ticked child taken away by its parent leaves no count behind.
+
+**The caret lands where the reader is next going to type**: the start of the
+line the cleared group read before it in the note's own order, the end of
+the line before it where the group was last, and nowhere at all when no line
+is left. The keyboard stays up, so clearing several items is a run of taps.
+
+**The `+ List item` row is drawn, never a node.** Nothing about it reaches
+`content_json`, sync or undo, it carries no box, no handle and no cross of
+its own, and it cannot be cleared. Tapping it appends an empty unticked line
+at the end of the unticked run and puts the caret in it. It writes no rank:
+the line is inserted where it reads, right after the last unticked line the
+document holds, and `ChecklistOrder` mints exactly that rank for it the
+moment something has to sort — ranks in this feature are minted lazily and
+never eagerly.
+
+**It stands in three places, and two of them are a line's wrapper.** After
+the last unticked line; above the checked section's header where the note
+has no unticked line for it to follow, folded section included; and, where
+the note holds no line at all, in the editor's footer, which is the one case
+with no wrapper to ride. It is never an item of the page for the reason the
+other drawn rows are not: the editor maps the scroll list's item indices
+onto the root's children one for one, and a row inserted among them shifts
+that window and degrades the caret.
+
+**Both controls are absent on a note this device may not write and on a note
+in the trash**, the way the drag handle is and unlike the checkbox, which is
+present and inert. A control whose only purpose is to write is a control
+that lies when it cannot. The cross keeps its column there, so the words do
+not move when a note is trashed under the reader.
+
+### A note keeps a line unless it is showing its checkboxes
+
+The rule used to be that a note always keeps one line, because a document
+with no nodes has nowhere for a cursor to go — which is the same reason
+`EditorSession.open` seeds one paragraph into `Document.blank()`. Showing
+the boxes gives the note somewhere else to type from, so the rule narrows
+rather than goes:
+
+```yaml
+clear:                          may empty the note   # the row is on screen
+deleteCheckedItems:             may empty the note   # the row is on screen
+hide(deleteCheckedItems: true): keeps one empty line # it turns the mode off
+                                                     # in the same transaction
+```
+
+`ChecklistView._delete` is where it is stated, once, and it takes the run it
+is deleting and whether the note will be showing its boxes once the
+transaction lands. Two commands that empty a checklist must not leave it in
+two different states, which is why the sweep from the menu answers the same
+way the cross does.
+
+A zero-line document renders and is merely untappable, which is what the row
+answers. Verified against `AppFlowyEditor` before any of this was built: the
+page block's item count is `children.length` plus its header and its footer,
+so both still render over an empty root, and the document round-trips
+through `content_json` as `"children": []`.
+
+### A touch in the editor's footer drops the note's caret
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+`PageBlockComponent` wraps whatever is handed to `footer:` in
+`IgnoreEditorSelectionGesture`, and that widget does two things, not one. The
+`SelectionGestureInterceptor` it registers is the part that is documented by
+its name; the part that is not is a `Listener` whose `onPointerDown` schedules
+`editorState.updateSelectionWithReason(null)` in a **post-frame callback**
+whenever the touch lands inside the footer's bounds.
+
+So a control in the footer cannot leave the caret anywhere: the tap that
+follows the pointer-down places it, and the frame that follows the tap takes
+it away. The row that adds a line puts it back from a callback of its own,
+which runs after theirs because it is registered after theirs — and it is
+registered by the *screen* and not by the row, because the note gaining its
+first line moves the footer one slot down a list that builds its items by
+index, and the row's own element is gone by the time that frame ends.
 
 ## A checklist line is dragged by its handle
 

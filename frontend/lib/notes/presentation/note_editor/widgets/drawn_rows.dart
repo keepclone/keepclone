@@ -1,18 +1,28 @@
 /// The rows a checklist draws that its document does not hold: the header
-/// above the ticked lines, and the copy of a parent whose child has sunk
-/// away from it.
+/// above the ticked lines, the copy of a parent whose child has sunk away
+/// from it, and the row that adds a line.
 ///
-/// Both ride inside the wrapper of the line they head
+/// All three ride inside the wrapper of the line they head
 /// (`../note_editor_style.dart`) rather than being inserted as rows of the
 /// page. The page's items are mapped onto the document root's children one
 /// for one when the editor works out which lines are on screen, so a row
-/// inserted among them shifts that window and degrades the caret.
+/// inserted among them shifts that window and degrades the caret. The one
+/// exception is a note cleared to nothing: there is no line and so no
+/// wrapper, and the screen draws the row in the editor's footer
+/// (`../note_editor_screen.dart`).
 ///
-/// **Neither answers the editor's own gestures.** A tap inside a row the
-/// document does not hold would otherwise fall through to the selection
+/// **Inside the wrapper is not inside the line's own row.** [AddListItemRow]
+/// follows an unticked line, and the row a line stands in is the slot a drag
+/// measures — so it stands beside that row rather than in it. The other two
+/// head a *ticked* line, which no drag ever measures, and are inside it.
+///
+/// **None of them answers the editor's own gestures.** A tap inside a row
+/// the document does not hold would otherwise fall through to the selection
 /// service, which resolves it against the nearest line's rectangle and puts
 /// the caret in whichever line is underneath. Refused, it drops the caret
-/// instead — which is what a tap on the note's own header already does.
+/// instead — which is what a tap on the note's own header already does. A
+/// row that is itself a control takes the tap before the editor sees it,
+/// and the caret goes where that control puts it.
 library;
 
 import 'package:appflowy_editor/appflowy_editor.dart';
@@ -184,6 +194,97 @@ class DuplicatedParentLine extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The `+ List item` row a checklist always offers, and the only way back
+/// into a note that has been cleared to nothing.
+///
+/// Google Keep's own row: it stands after the last unticked item and above
+/// the checked section, it is there whether the note holds ten lines or
+/// none, and tapping it appends an empty item and puts the caret in it
+/// ([ChecklistView.addItem]).
+///
+/// **It is drawn and never a node of the document.** Nothing about it
+/// reaches `content_json`, sync or undo, and it carries no box, no handle
+/// and no cross of its own — there is no item there yet to tick, move or
+/// take away.
+///
+/// **Its columns are a real line's**, so the words begin where the words of
+/// the items above them do and the `+` stands in the box's column. The row
+/// states its own height rather than taking the wrapper's, because the
+/// whole of it is one control: a line's row centres a short block inside
+/// 48dp and leaves the rest of the slot to the editor, and a row where 12dp
+/// at each end drops the caret instead of adding an item is a control the
+/// finger can miss.
+class AddListItemRow extends StatelessWidget {
+  const AddListItemRow({super.key, required this.onTap});
+
+  /// Appends an empty unticked line and puts the caret in it.
+  final VoidCallback onTap;
+
+  /// What the row says. Keep's own wording, and an English literal like
+  /// every other label on this screen.
+  static const label = 'List item';
+
+  /// What a screen reader is told, which has to be the action and not the
+  /// row's words: `+ List item` read aloud is a plus sign.
+  static const name = 'Add list item';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InertToTheEditor(
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: noteBoxedLineMinHeight),
+          // A `heightFactor`, for the reason a line's own row has one: the
+          // note renders in a list that hands its items an unbounded height,
+          // and an alignment with nothing to shrink-wrap resolves to
+          // infinity there (`../note_editor_style.dart`).
+          child: Align(
+            heightFactor: 1,
+            child: Semantics(
+              container: true,
+              button: true,
+              label: name,
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: NoteDragHandle.width + NoteDragHandle.gap,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(right: NoteCheckbox.gap),
+                    child: SizedBox(
+                      width: NoteCheckbox.width,
+                      height: noteCheckboxGlyph,
+                      child: Icon(
+                        Icons.add,
+                        size: noteCheckboxGlyph,
+                        // The scheme's own quiet role, the way the section
+                        // header takes it: a drawn row is chrome, and the
+                        // box's colour names the box.
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      label,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

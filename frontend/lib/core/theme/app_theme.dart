@@ -195,6 +195,14 @@ abstract final class AppTheme {
   /// box would make the pair read as one control and one decoration.
   static Color noteDragHandle(ColorScheme colours) => colours.onSurfaceVariant;
 
+  /// The control that takes one checklist line away, at the end of its row.
+  ///
+  /// The same step below the text the gutter's two controls take, and for
+  /// the same reason: it is a third control on a line the reader is there
+  /// to read, and one of the three drawn louder than the others would read
+  /// as the thing to press.
+  static Color noteLineClear(ColorScheme colours) => colours.onSurfaceVariant;
+
   /// The caret, in the note's title and in its body alike.
   ///
   /// **A neutral bar read off the note's own text**, never the app's accent.

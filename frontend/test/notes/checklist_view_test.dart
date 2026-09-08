@@ -63,6 +63,16 @@ void main() {
           (line.delta?.toPlainText() ?? ''),
   ];
 
+  /// The caret, as the words of the line it is in and its offset — and null
+  /// where the note has none at all.
+  (String, int)? caretOf(EditorState editorState) {
+    final selection = editorState.selection;
+    if (selection == null) return null;
+    final line = editorState.getNodeAtPath(selection.start.path);
+    if (line == null) return null;
+    return (line.delta?.toPlainText() ?? '', selection.start.offset);
+  }
+
   /// A note showing its boxes, whose lines are [reading] read the same way.
   Future<EditorState> aNoteReading(List<String> reading) async {
     final editorState = editorSaying([
@@ -1084,6 +1094,192 @@ void main() {
       await view.show();
 
       check(ChecklistOrder.isIndented(lineAt(editorState, 1))).isFalse();
+    });
+  });
+
+  group('clearing one line', () {
+    test('a parent goes with its children, ticked ones included', () async {
+      final editorState = await aNoteReading([
+        'fruit',
+        '  apples',
+        '  pears',
+        'bread',
+      ]);
+      // The ticked child has sunk into the checked section and is still its
+      // parent's child, which is what a tick carries and what a clear takes.
+      await tickTheOneSaying(editorState, 'apples');
+
+      await ChecklistView(editorState).clear(lineSaying(editorState, 'fruit'));
+
+      check(readingOf(editorState)).deepEquals(['bread']);
+    });
+
+    test('and one undo brings the family back, levels and ticks', () async {
+      final editorState = await aNoteReading([
+        'fruit',
+        '  apples',
+        '  pears',
+        'bread',
+      ]);
+      await tickTheOneSaying(editorState, 'apples');
+      endTheSetup(editorState);
+      final before = storedShapeOf(editorState);
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(editorState).clear(lineSaying(editorState, 'fruit'));
+      await Future<void>.delayed(Duration.zero);
+      // Read before the undo, which is a transaction of its own.
+      final applied = transactions.length;
+      editorState.undoManager.undo();
+
+      check(applied).equals(1);
+      check(storedShapeOf(editorState)).deepEquals(before);
+    });
+
+    test('a nested line goes alone, and its parent stays', () async {
+      final editorState = await aNoteReading(['fruit', '  apples', '  pears']);
+
+      await ChecklistView(editorState).clear(lineSaying(editorState, 'apples'));
+
+      check(readingOf(editorState)).deepEquals(['fruit', '  pears']);
+    });
+
+    test('a line left nested under nothing is outdented', () async {
+      // The note arrived holding the orphan. The repair is the one every
+      // command that could leave one runs, and it has the last word.
+      final editorState = await aNoteReading(['  apples', 'bread']);
+
+      await ChecklistView(editorState).clear(lineSaying(editorState, 'bread'));
+
+      check(readingOf(editorState)).deepEquals(['apples']);
+    });
+
+    test(
+      'the caret goes to the start of the line the group read before',
+      () async {
+        final editorState = await aNoteReading(['milk', 'bread', 'jam']);
+
+        await ChecklistView(
+          editorState,
+        ).clear(lineSaying(editorState, 'bread'));
+
+        check(caretOf(editorState)).equals(('jam', 0));
+      },
+    );
+
+    test('and to the end of the line before it where it was last', () async {
+      final editorState = await aNoteReading(['milk', 'bread']);
+
+      await ChecklistView(editorState).clear(lineSaying(editorState, 'bread'));
+
+      check(caretOf(editorState)).equals(('milk', 4));
+    });
+
+    test('clearing the last line leaves no line and no caret', () async {
+      // A note showing its boxes has the row that adds one, so nothing has to
+      // be left behind for the reader to type into.
+      final editorState = await aNoteReading(['milk']);
+
+      await ChecklistView(editorState).clear(lineSaying(editorState, 'milk'));
+
+      check(editorState.document.root.children).isEmpty();
+      check(editorState.selection).isNull();
+    });
+
+    test('a note not showing its boxes refuses it', () async {
+      final editorState = editorSaying([paragraphNode(text: 'milk')]);
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(editorState).clear(lineAt(editorState, 0));
+      await Future<void>.delayed(Duration.zero);
+
+      check(transactions).isEmpty();
+      check(orderOf(editorState)).deepEquals(['milk']);
+    });
+  });
+
+  group('what may empty a note', () {
+    test('deleting the ticked items may leave a showing note bare', () async {
+      final editorState = await aNoteReading(['milk', 'bread']);
+      await tickTheOneSaying(editorState, 'milk');
+      await tickTheOneSaying(editorState, 'bread');
+
+      await ChecklistView(editorState).deleteCheckedItems();
+
+      check(editorState.document.root.children).isEmpty();
+      check(ChecklistView(editorState).isShowing).isTrue();
+    });
+
+    test('but hiding with them still leaves one line to type into', () async {
+      // The one caller whose guard stays: it turns the mode off in the same
+      // transaction, so there is no row left to add a line from.
+      final editorState = await aNoteReading(['milk', 'bread']);
+      await tickTheOneSaying(editorState, 'milk');
+      await tickTheOneSaying(editorState, 'bread');
+
+      await ChecklistView(editorState).hide(deleteCheckedItems: true);
+
+      check(orderOf(editorState)).deepEquals(['']);
+      check(ChecklistView(editorState).isShowing).isFalse();
+    });
+  });
+
+  group('adding a line from the note\'s own row', () {
+    test('it goes at the end of the unticked run, above the ticked', () async {
+      final editorState = await aNoteReading(['milk', 'bread', 'jam']);
+      await tickTheOneSaying(editorState, 'bread');
+
+      await ChecklistView(editorState).addItem();
+
+      check(orderOf(editorState)).deepEquals(['milk', 'jam', '', 'bread']);
+      check(caretOf(editorState)).equals(('', 0));
+    });
+
+    test('it writes no rank, and reads where a minted one puts it', () async {
+      // Ranks are minted lazily and never eagerly: the line is inserted where
+      // it reads, and the order mints exactly that rank when it has to sort.
+      final editorState = await aNoteReading(['milk', 'bread']);
+      await tickTheOneSaying(editorState, 'bread');
+
+      await ChecklistView(editorState).addItem();
+
+      check(
+        lineSaying(editorState, '').attributes,
+      ).not((it) => it.containsKey(ChecklistView.orderKey));
+      // Unticking puts every line back where the note's own order has it,
+      // which is what says where the minted rank landed.
+      await ChecklistView(editorState).uncheckAll();
+      check(orderOf(editorState)).deepEquals(['milk', '', 'bread']);
+    });
+
+    test('a note whose every line is ticked takes it at the top', () async {
+      final editorState = await aNoteReading(['milk']);
+      await tickTheOneSaying(editorState, 'milk');
+
+      await ChecklistView(editorState).addItem();
+
+      check(orderOf(editorState)).deepEquals(['', 'milk']);
+    });
+
+    test('a note cleared to nothing takes a line back', () async {
+      final editorState = await aNoteReading(['milk']);
+      await ChecklistView(editorState).clear(lineSaying(editorState, 'milk'));
+
+      await ChecklistView(editorState).addItem();
+
+      check(orderOf(editorState)).deepEquals(['']);
+      check(caretOf(editorState)).equals(('', 0));
+    });
+
+    test('a note not showing its boxes refuses it', () async {
+      final editorState = editorSaying([paragraphNode(text: 'milk')]);
+      final transactions = transactionsOf(editorState);
+
+      await ChecklistView(editorState).addItem();
+      await Future<void>.delayed(Duration.zero);
+
+      check(transactions).isEmpty();
+      check(orderOf(editorState)).deepEquals(['milk']);
     });
   });
 }

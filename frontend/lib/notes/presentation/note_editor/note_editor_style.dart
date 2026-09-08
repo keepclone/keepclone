@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../domain/checklist_order.dart';
@@ -9,6 +12,7 @@ import 'checked_section.dart';
 import 'line_reorder_controller.dart';
 import 'marker_typing.dart';
 import 'widgets/drawn_rows.dart';
+import 'widgets/note_line_clear.dart';
 import 'widgets/note_line_gutter.dart';
 import 'widgets/note_line_row.dart';
 import 'widgets/reordering_line.dart';
@@ -439,22 +443,39 @@ class _NoteLine extends StatelessWidget {
     // Built once and handed through: what is around a line changes far more
     // often than the line does.
     child: child,
-    // Marked as the row it is, because a drag measures the slot a line
-    // occupies and the block inside it is shorter than that
-    // ([NoteLineRow.around]).
-    builder: (context, child) => NoteLineRow(child: _rowsAround(child!)),
+    builder: (context, child) => _rowsAround(context, child!),
   );
 
-  /// The header, the drawn parent and the line itself, in that order.
+  /// The row that adds a line, the row the line stands in, and the row that
+  /// adds a line again — in that order.
   ///
-  /// The three slots are always there, and empty rather than absent when
-  /// there is nothing to put in them: a widget that comes and goes takes the
+  /// **[NoteLineRow] is the slot the line occupies, and only that.** A drag
+  /// stacks every unit it could land between from the height of that row
+  /// ([NoteLineRow.around], `line_reorder_controller.dart`), so a control
+  /// drawn inside it makes the line measure taller than a line and the drop
+  /// lands a slot out. The header and the copy of a parent are inside it and
+  /// stay there: both belong to a ticked line, and a ticked line is not one
+  /// a drag ever measures. [AddListItemRow] follows an *unticked* one, so it
+  /// stands outside.
+  ///
+  /// The slots are always there, and empty rather than absent when there is
+  /// nothing to put in them: a widget that comes and goes takes the
   /// subtree's element with it, and a zero-size box costs a layout and
-  /// nothing else.
-  Widget _rowsAround(Widget block) {
-    if (!ChecklistView.showsCheckboxes(node)) return block;
+  /// nothing else. A ticked line under a collapsed section fills none of the
+  /// inner three and its header still stands, and so does the row that adds
+  /// a line where the collapsed section is the whole note.
+  ///
+  /// **[AddListItemRow] has two slots because it stands in two places**: at
+  /// the end of the unticked run, and above the checked section's header
+  /// where the note has no unticked line for it to follow. A note with no
+  /// line at all has no wrapper to ride and the screen draws it
+  /// (`note_editor_screen.dart`).
+  Widget _rowsAround(BuildContext context, Widget block) {
+    if (!ChecklistView.showsCheckboxes(node)) return NoteLineRow(child: block);
+    final editorState = context.read<EditorState>();
     final order = ChecklistOrder(node.parent?.children ?? [node]);
     final ticked = ChecklistView.isChecked(node);
+    final folded = ticked && section.isCollapsed;
     final header = order.headsTheCheckedSection(node)
         ? CheckedSectionHeader(
             count: order.ticked.length,
@@ -462,34 +483,76 @@ class _NoteLine extends StatelessWidget {
             onToggle: section.toggle,
           )
         : null;
-    // A ticked line under a collapsed section renders nothing at all, and
-    // its header still does.
-    if (ticked && section.isCollapsed) {
-      return header ?? const SizedBox.shrink();
-    }
-    final drawnParent = order.drawnParentFor(node);
+    final drawnParent = folded ? null : order.drawnParentFor(node);
+    // Absent on a note this device may not write and on one in the trash,
+    // the way the drag handle is: a control whose only purpose is to add is
+    // a control that lies when it cannot.
+    final row = editorState.editable
+        ? AddListItemRow(
+            onTap: () => unawaited(ChecklistView(editorState).addItem()),
+          )
+        : null;
+    final above = order.unticked.isEmpty && header != null ? row : null;
+    final below =
+        order.unticked.isNotEmpty && identical(order.unticked.last, node)
+        ? row
+        : null;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        header ?? const SizedBox.shrink(),
-        drawnParent == null
-            ? const SizedBox.shrink()
-            : _inARow(DuplicatedParentLine(parent: drawnParent)),
-        Padding(
-          padding: EdgeInsets.only(
-            left: ChecklistOrder.isIndented(node)
-                ? NoteLineGutter.indentStep
-                : 0,
-          ),
-          child: Opacity(
-            opacity: ticked ? AppTheme.checkedLineOpacity : 1.0,
-            child: _lineTakesABox(node) ? _inARow(block) : block,
+        above ?? _nothing,
+        NoteLineRow(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header ?? _nothing,
+              drawnParent == null
+                  ? _nothing
+                  : _inARow(DuplicatedParentLine(parent: drawnParent)),
+              folded
+                  ? _nothing
+                  : Padding(
+                      padding: EdgeInsets.only(
+                        left: ChecklistOrder.isIndented(node)
+                            ? NoteLineGutter.indentStep
+                            : 0,
+                      ),
+                      child: Opacity(
+                        opacity: ticked ? AppTheme.checkedLineOpacity : 1.0,
+                        child: _lineTakesABox(node)
+                            ? _inARow(_theLineAndItsClear(block))
+                            : block,
+                      ),
+                    ),
+            ],
           ),
         ),
+        below ?? _nothing,
       ],
     );
   }
+
+  /// An empty slot: a zero-size box costs a layout and nothing else, where a
+  /// widget that came and went would take the subtree's element with it.
+  static const _nothing = SizedBox.shrink();
+
+  /// The line, and the control that takes it away at the note's right edge.
+  ///
+  /// A [Row] inside the line's own row rather than a slot in the gutter: the
+  /// gutter rides in the block's `actionTrailingBuilder`, which is a slot in
+  /// front of the block, and nothing put there can reach the other end of
+  /// the line ([NoteLineClear]). Its children start at the top for the
+  /// reason the gutter's do — a line that wraps keeps one control beside its
+  /// first visual line rather than a centred one beside its middle.
+  Widget _theLineAndItsClear(Widget block) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(child: block),
+      NoteLineClear(node: node),
+    ],
+  );
 
   /// [row] standing in a checklist row: [noteBoxedLineMinHeight] at the
   /// least, its content centred while it is shorter than that, and growing

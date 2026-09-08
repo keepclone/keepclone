@@ -31,9 +31,10 @@ import 'checklist_order.dart';
 /// **Unlike `TextMarkup`, no command here reads the selection to decide
 /// what to do.** The mode is a property of the whole document and its
 /// commands act on all of it, so there is no caret for one to need and none
-/// of them is silent for the want of one. What they do read it for is the
-/// opposite reason: a move renumbers the paths under the caret, and it has
-/// to come out on the line it went in on.
+/// of them is silent for the want of one. What they do with it is the
+/// opposite: a move renumbers the paths under the caret and has to come out
+/// on the line it went in on, and the two commands that add and take a line
+/// away put the caret where the reader is next going to type.
 class ChecklistView {
   const ChecklistView(this.editorState);
 
@@ -117,7 +118,10 @@ class ChecklistView {
       _write(transaction, line, {indentKey: null, orderKey: null});
     }
     if (deleteCheckedItems) {
-      _delete(transaction, checked);
+      // The one caller that keeps the guard: it turns the mode off in the
+      // same transaction, so a note left with no line here would have no row
+      // to add one from and no way to type.
+      _delete(transaction, checked, showingAfterwards: false);
     } else {
       _untick(transaction, checked);
     }
@@ -140,6 +144,9 @@ class ChecklistView {
   }
 
   /// Removes every ticked line, and leaves the boxes showing.
+  ///
+  /// It may empty the note, because the note is still showing its boxes
+  /// afterwards and the row that adds a line is on screen — see [_delete].
   Future<void> deleteCheckedItems() async {
     final checked = lines.where(isChecked).toList(growable: false);
     if (checked.isEmpty) return;
@@ -150,9 +157,67 @@ class ChecklistView {
     final left = ChecklistOrder(surviving);
     final transaction = editorState.transaction;
     _outdent(transaction, left.orphans);
-    _delete(transaction, checked);
+    _delete(transaction, checked, showingAfterwards: true);
     _sortInto(transaction, surviving, left.canonical);
     await editorState.apply(transaction);
+  }
+
+  /// Removes [line] and every line nested under it.
+  ///
+  /// **A clear takes what a tick carries** — [ChecklistOrder.groupOf], the
+  /// line and its children wherever a tick has moved them to, so a child
+  /// that sank into the checked section goes with its parent. A nested line
+  /// clears alone; one level is all there is. No line is left nested under
+  /// nothing, and it is all one transaction, so one undo puts the family
+  /// back whole.
+  ///
+  /// The caret lands at the start of the line the group read before, or at
+  /// the end of the line before it where the group was last, so clearing
+  /// several items is a run of taps with the keyboard up. A note cleared to
+  /// nothing keeps no line and no caret: the row that adds one is what is
+  /// left on screen ([addItem]).
+  Future<void> clear(Node line) async {
+    if (!isShowing || !_isNoteLine(line)) return;
+    final order = _order;
+    final group = order.groupOf(line);
+    final gone = Set<Node>.identity()..addAll(group);
+    final surviving = [
+      for (final other in _noteLines)
+        if (!gone.contains(other)) other,
+    ];
+    final left = ChecklistOrder(surviving);
+    final landing = _whereTheCaretLands(order, group);
+    final transaction = editorState.transaction;
+    _outdent(transaction, left.orphans);
+    _delete(transaction, group, showingAfterwards: true);
+    _sortInto(transaction, surviving, left.sorted);
+    await editorState.apply(transaction, withUpdateSelection: false);
+    _putTheCaretOn(landing);
+  }
+
+  /// Appends an empty unticked line at the end of the unticked run, and puts
+  /// the caret in it.
+  ///
+  /// What the note's own `+ List item` row does
+  /// (`presentation/note_editor/widgets/drawn_rows.dart`), and the only way
+  /// back into a note that has been cleared to nothing.
+  ///
+  /// **It writes no rank.** The line is inserted where it reads — after the
+  /// last unticked line the document holds — and [ChecklistOrder] mints
+  /// exactly that rank for it the moment something has to sort. Writing one
+  /// here would give a note nobody has ticked a line in its first `order`
+  /// attribute, and ranks in this feature are minted lazily and never
+  /// eagerly (`checklist_order.dart`).
+  Future<void> addItem() async {
+    if (!isShowing) return;
+    final line = _anEmptyLine();
+    final at = _noteLines.lastIndexWhere((other) => !isChecked(other)) + 1;
+    final transaction = editorState.transaction
+      // The node itself and not a copy of it, so the caret can be placed on
+      // it once the transaction has landed.
+      ..insertNode([at], line, deepCopy: false);
+    await editorState.apply(transaction, withUpdateSelection: false);
+    _putTheCaretOn((line: line, offset: 0));
   }
 
   /// Ticks or unticks one [line], and every line nested under it.
@@ -359,17 +424,74 @@ class ChecklistView {
     }
   }
 
-  void _delete(Transaction transaction, List<Node> checked) {
-    // A note with no line left in it has nowhere for a caret to go, which is
-    // the same reason a note that was never written in is opened with one
-    // empty paragraph in it. Added before the deletions rather than after, so
-    // that it is the same transaction and one undo still takes all of it back.
-    if (lines.every(isChecked)) {
+  /// Deletes [removed], and keeps the note from being left with nowhere to
+  /// type.
+  ///
+  /// **A note keeps at least one line unless it is showing its checkboxes.**
+  /// With the boxes on there is somewhere to type from without one — the
+  /// `+ List item` row stands whether the note holds a line or not — so a
+  /// note cleared to nothing is a legal state and neither [clear] nor
+  /// [deleteCheckedItems] guards against it. With the boxes off there is no
+  /// such row and a note with no line has nowhere for a caret to go, which
+  /// is the same reason a note that was never written in is opened with one
+  /// empty paragraph: [hide] is the one caller that passes false.
+  ///
+  /// The line goes in before the deletions rather than after, so that it is
+  /// the same transaction and one undo still takes all of it back.
+  void _delete(
+    Transaction transaction,
+    List<Node> removed, {
+    required bool showingAfterwards,
+  }) {
+    if (!showingAfterwards && removed.length == lines.length) {
       transaction.insertNode([
         editorState.document.root.children.length,
-      ], paragraphNode());
+      ], _anEmptyLine());
     }
-    transaction.deleteNodes(checked);
+    transaction.deleteNodes(removed);
+  }
+
+  /// The empty line this feature puts into a note: the one the row adds, and
+  /// the one a delete leaves behind where the note would otherwise have
+  /// nowhere to type.
+  static Node _anEmptyLine() => paragraphNode();
+
+  /// Where the caret goes once [group] is cleared: the start of the line the
+  /// group read before in the note's own order, the end of the line before
+  /// it where the group was last, and nowhere at all when the note keeps no
+  /// line.
+  ///
+  /// The line rather than its path, for the reason [_CaretOnItsLine] holds
+  /// nodes: a deletion renumbers everything after it, so the landing line is
+  /// asked for its path again once the transaction has landed.
+  ({Node line, int offset})? _whereTheCaretLands(
+    ChecklistOrder order,
+    List<Node> group,
+  ) {
+    final canonical = order.canonical;
+    final at = canonical.indexWhere((line) => identical(line, group.first));
+    if (at < 0) return null;
+    // The group is a run of [canonical], so the line after it is the one the
+    // whole family read before.
+    final after = at + group.length;
+    if (after < canonical.length) return (line: canonical[after], offset: 0);
+    if (at == 0) return null;
+    final before = canonical[at - 1];
+    return (line: before, offset: before.delta?.length ?? 0);
+  }
+
+  /// Puts the caret at [landing], and takes it off the note entirely where
+  /// there is nowhere for it to go — no line left, or a line the transaction
+  /// turned out to delete. A stale selection into a deleted path is worse
+  /// than none.
+  void _putTheCaretOn(({Node line, int offset})? landing) {
+    if (landing == null || landing.line.parent == null) {
+      editorState.selection = null;
+      return;
+    }
+    editorState.selection = Selection.collapsed(
+      Position(path: landing.line.path, offset: landing.offset),
+    );
   }
 
   /// Writes [attributes] on [node], and nothing where they change nothing.

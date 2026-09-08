@@ -17,6 +17,7 @@ import '../../../sync/presentation/record_attention_text.dart';
 import '../../../sync/sync_module.dart';
 import '../../domain/checklist_view.dart';
 import '../../domain/editor_session.dart';
+import '../../domain/label_entry.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note_copy_mark.dart';
 import '../../domain/note_service.dart';
@@ -30,6 +31,7 @@ import 'marker_typing.dart';
 import 'note_editor_style.dart';
 import 'widgets/add_to_note_sheet.dart';
 import 'widgets/checklist_menu.dart';
+import 'widgets/drawn_rows.dart';
 import 'widgets/editor_bottom_bar.dart';
 import 'widgets/hashtag_label_picker.dart';
 import 'widgets/markup_toolbar.dart';
@@ -430,13 +432,16 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                                 ),
                           readOnly: readOnly,
                         ),
-                        footer: NoteLabelChips(
+                        footer: _NoteFooter(
+                          editorState: session.editorState,
                           labels: session.labels,
+                          onAddLine: () =>
+                              unawaited(_addAChecklistLine(session)),
                           onOpenLabels: () => openLabelSelection(
                             context,
                             noteIds: [widget.noteId],
                           ),
-                          enabled: !readOnly,
+                          readOnly: readOnly,
                         ),
                       ),
                     ),
@@ -606,6 +611,35 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     if (!confirmed) return;
     await notes.deleteForever(widget.noteId);
     navigator.pop();
+  }
+
+  /// Appends a checklist line from the row the footer draws, and leaves the
+  /// caret in it ([ChecklistView.addItem]).
+  ///
+  /// **A touch in the editor's footer drops the note's caret a frame later.**
+  /// The packaged wrapper the page puts around a footer schedules that drop
+  /// from the pointer-down, so a caret placed by the tap that follows does
+  /// not survive it (`frontend/doc/architecture/editor-screen.md`). Putting
+  /// it back from a callback registered after theirs is what makes the line
+  /// the row adds one the reader can type in straight away.
+  ///
+  /// **It lives on the screen and not on the row**, because the row does not
+  /// live long enough to do it: the note gaining its first line moves the
+  /// footer one slot down the page's item list, which builds its items by
+  /// index — so the row's own element is gone by the time that frame ends.
+  Future<void> _addAChecklistLine(EditorSession session) async {
+    final editorState = session.editorState;
+    await ChecklistView(editorState).addItem();
+    final caret = editorState.selection;
+    if (caret == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Identity, not just `mounted`: a version arriving from the account
+      // replaces the session's whole state, and the caret belongs to the one
+      // the line was added to.
+      if (mounted && identical(_session?.editorState, editorState)) {
+        editorState.selection = caret;
+      }
+    });
   }
 
   /// Says why the tap did nothing, and offers the way out of it.
@@ -977,6 +1011,69 @@ Future<void> _handOffToTheBody(EditorState editorState) async {
   if (scroll == null || !scroll.hasContentDimensions) return;
   final bottom = scroll.maxScrollExtent;
   scroll.jumpTo(bottom);
+}
+
+/// Everything below the body: the row that adds a checklist line where the
+/// note has been cleared to nothing, and the labels on it.
+///
+/// **The row rides here in that one case only.** A note that still holds a
+/// line draws it inside that line's wrapper — after the last unticked item
+/// and above the checked section, which is where Google Keep puts it and
+/// where the labels are not (`widgets/drawn_rows.dart`). With no line there
+/// is no wrapper to ride, and the editor's footer is the last thing left
+/// inside the note.
+///
+/// It watches the document's own root, because whether the note has a line
+/// at all is what decides this: the clear that empties a note has to leave
+/// the row that puts one back on screen in the same frame.
+class _NoteFooter extends StatelessWidget {
+  const _NoteFooter({
+    required this.editorState,
+    required this.labels,
+    required this.onAddLine,
+    required this.onOpenLabels,
+    required this.readOnly,
+  });
+
+  final EditorState editorState;
+  final List<ActiveLabel> labels;
+
+  /// Appends a checklist line and leaves the caret in it. It belongs to the
+  /// screen and not to this row, because the caret it places has to survive
+  /// a frame this widget does not — see [_NoteEditorScreenState].
+  final VoidCallback onAddLine;
+
+  final VoidCallback onOpenLabels;
+  final bool readOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListenableBuilder(
+          listenable: editorState.document.root,
+          builder: (context, _) =>
+              _addsALine ? AddListItemRow(onTap: onAddLine) : _nothing,
+        ),
+        NoteLabelChips(
+          labels: labels,
+          onOpenLabels: onOpenLabels,
+          enabled: !readOnly,
+        ),
+      ],
+    );
+  }
+
+  static const _nothing = SizedBox.shrink();
+
+  /// Whether the note has been cleared to nothing and is still showing its
+  /// boxes, which is the one state with no line for the row to follow.
+  bool get _addsALine =>
+      !readOnly &&
+      ChecklistView(editorState).isShowing &&
+      editorState.document.root.children.isEmpty;
 }
 
 /// Everything above the body: what is outstanding about the note, and its

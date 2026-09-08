@@ -12,6 +12,7 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/document_repository.dart';
 import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/data/note_repository.dart';
+import 'package:keepclone/notes/domain/checklist_order.dart';
 import 'package:keepclone/notes/domain/checklist_view.dart';
 import 'package:keepclone/notes/domain/document_preview.dart';
 import 'package:keepclone/notes/domain/note.dart';
@@ -2258,6 +2259,32 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
 
+    /// Ticks the line whose words are [text], wherever it has got to.
+    Future<void> tickTheOneSaying(WidgetTester tester, String text) async {
+      final view = ChecklistView(bodyOf(tester));
+      await view.setChecked(
+        view.lines.firstWhere((line) => line.delta!.toPlainText() == text),
+        checked: true,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    /// Nests the line whose words are [text] under the one above it.
+    Future<void> nestTheOneSaying(WidgetTester tester, String text) async {
+      final view = ChecklistView(bodyOf(tester));
+      await view.setIndent(
+        view.lines.firstWhere((line) => line.delta!.toPlainText() == text),
+        indent: 1,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Finder blockSaying(WidgetTester tester, String text) => find.byKey(
+      ChecklistView(
+        bodyOf(tester),
+      ).lines.firstWhere((line) => line.delta!.toPlainText() == text).key,
+    );
+
     testWithHarness('a line lifted for a drag stays under the two bars', (
       tester,
       harness,
@@ -2562,32 +2589,6 @@ void main() {
         return noteId;
       }
 
-      /// Ticks the line whose words are [text], wherever it has got to.
-      Future<void> tickTheOneSaying(WidgetTester tester, String text) async {
-        final view = ChecklistView(bodyOf(tester));
-        await view.setChecked(
-          view.lines.firstWhere((line) => line.delta!.toPlainText() == text),
-          checked: true,
-        );
-        await tester.pumpAndSettle();
-      }
-
-      /// Nests the line whose words are [text] under the one above it.
-      Future<void> nestTheOneSaying(WidgetTester tester, String text) async {
-        final view = ChecklistView(bodyOf(tester));
-        await view.setIndent(
-          view.lines.firstWhere((line) => line.delta!.toPlainText() == text),
-          indent: 1,
-        );
-        await tester.pumpAndSettle();
-      }
-
-      Finder blockSaying(WidgetTester tester, String text) => find.byKey(
-        ChecklistView(
-          bodyOf(tester),
-        ).lines.firstWhere((line) => line.delta!.toPlainText() == text).key,
-      );
-
       testWithHarness('no header stands over a list with nothing ticked', (
         tester,
         harness,
@@ -2789,6 +2790,385 @@ void main() {
           tester.getRect(blockSaying(tester, 'fruit')).left,
           because: 'only the nested line moves',
         ).equals(was.left);
+      });
+    });
+
+    group('clearing a line, and adding one', () {
+      /// A note showing its boxes over [reading].
+      Future<String> aListSaying(
+        WidgetTester tester,
+        TestHarness harness,
+        List<String> reading,
+      ) async {
+        final noteId = await aNoteSaying(harness, [
+          for (final text in reading) paragraphNode(text: text),
+        ]);
+        await openEditor(tester, harness, noteId);
+        await chooseFromTheAddSheet(tester, 'Checkboxes');
+        return noteId;
+      }
+
+      /// The cross on the row of the line whose words are [text].
+      Finder theClearOn(WidgetTester tester, String text) => find.descendant(
+        of: find
+            .ancestor(
+              of: blockSaying(tester, text),
+              matching: find.byType(NoteLineRow),
+            )
+            .first,
+        matching: find.byIcon(Icons.close),
+      );
+
+      Node theLineSaying(WidgetTester tester, String text) => ChecklistView(
+        bodyOf(tester),
+      ).lines.firstWhere((line) => line.delta!.toPlainText() == text);
+
+      /// Puts the caret in the line whose words are [text].
+      Future<void> caretInto(WidgetTester tester, String text) async {
+        final editorState = bodyOf(tester);
+        editorState.selection = Selection.collapsed(
+          Position(path: theLineSaying(tester, text).path, offset: 0),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      /// The words of the line the caret is in, and where in them it sits.
+      (String, int)? caretOf(WidgetTester tester) {
+        final editorState = bodyOf(tester);
+        final selection = editorState.selection;
+        if (selection == null) return null;
+        final line = editorState.getNodeAtPath(selection.start.path);
+        if (line == null) return null;
+        return (line.delta?.toPlainText() ?? '', selection.start.offset);
+      }
+
+      testWithHarness('the line the caret is in carries the cross, alone', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk', 'bread', 'jam']);
+
+        await caretInto(tester, 'bread');
+
+        check(theClearOn(tester, 'bread').evaluate()).length.equals(1);
+        check(
+          find.byIcon(Icons.close).evaluate(),
+          because: 'no other line carries one',
+        ).length.equals(1);
+      });
+
+      testWithHarness('a word selected inside one line still carries it', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk', 'bread']);
+        final editorState = bodyOf(tester);
+
+        editorState.selection = Selection(
+          start: Position(path: theLineSaying(tester, 'bread').path, offset: 0),
+          end: Position(path: theLineSaying(tester, 'bread').path, offset: 5),
+        );
+        await tester.pumpAndSettle();
+
+        check(theClearOn(tester, 'bread').evaluate()).length.equals(1);
+      });
+
+      testWithHarness('a selection across two lines carries none', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk', 'bread']);
+        final editorState = bodyOf(tester);
+
+        editorState.selection = Selection(
+          start: Position(path: theLineSaying(tester, 'milk').path, offset: 0),
+          end: Position(path: theLineSaying(tester, 'bread').path, offset: 2),
+        );
+        await tester.pumpAndSettle();
+
+        check(find.byIcon(Icons.close).evaluate()).isEmpty();
+      });
+
+      testWithHarness('the cross takes the line and its ticked child', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['fruit', 'apples', 'bread']);
+        await nestTheOneSaying(tester, 'apples');
+        await tickTheOneSaying(tester, 'apples');
+        await caretInto(tester, 'fruit');
+
+        await tester.tap(theClearOn(tester, 'fruit'));
+        await tester.pumpAndSettle();
+
+        check(linesOf(tester)).deepEquals(['bread']);
+        // The header counted a line that is now gone, and reads off the
+        // survivors rather than off a stored number.
+        check(find.byType(CheckedSectionHeader).evaluate()).isEmpty();
+        check(find.byType(DuplicatedParentLine).evaluate()).isEmpty();
+      });
+
+      testWithHarness('and one undo brings the family back', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['fruit', 'apples', 'bread']);
+        await nestTheOneSaying(tester, 'apples');
+        await tickTheOneSaying(tester, 'apples');
+        await caretInto(tester, 'fruit');
+        await tester.tap(theClearOn(tester, 'fruit'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Undo'));
+        await tester.pumpAndSettle();
+
+        check(linesOf(tester)).deepEquals(['fruit', 'bread', 'apples']);
+        final apples = theLineSaying(tester, 'apples');
+        check(ChecklistView.isChecked(apples)).isTrue();
+        check(ChecklistOrder.isIndented(apples)).isTrue();
+      });
+
+      testWithHarness('a nested line goes alone, and its parent stays', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['fruit', 'apples', 'bread']);
+        await nestTheOneSaying(tester, 'apples');
+        await caretInto(tester, 'apples');
+
+        await tester.tap(theClearOn(tester, 'apples'));
+        await tester.pumpAndSettle();
+
+        check(linesOf(tester)).deepEquals(['fruit', 'bread']);
+      });
+
+      testWithHarness('the caret lands in the line the group read before', (
+        tester,
+        harness,
+      ) async {
+        // The keyboard stays up, so clearing several items is a run of taps.
+        await aListSaying(tester, harness, ['milk', 'bread', 'jam']);
+        await caretInto(tester, 'bread');
+
+        await tester.tap(theClearOn(tester, 'bread'));
+        await tester.pumpAndSettle();
+
+        check(caretOf(tester)).equals(('jam', 0));
+      });
+
+      testWithHarness('a note in the trash carries neither control', (
+        tester,
+        harness,
+      ) async {
+        final noteId = await aListSaying(tester, harness, ['milk']);
+        await caretInto(tester, 'milk');
+        check(find.byIcon(Icons.close).evaluate()).isNotEmpty();
+        check(find.byType(AddListItemRow).evaluate()).isNotEmpty();
+
+        await harness.noteService.trash(noteId);
+        await tester.pumpAndSettle();
+
+        check(find.byIcon(Icons.close).evaluate()).isEmpty();
+        check(find.byType(AddListItemRow).evaluate()).isEmpty();
+
+        // And tapping the line does not bring the cross back, which is the
+        // gesture that would put it there on a note the device may write.
+        await tester.tap(blockSaying(tester, 'milk'));
+        await tester.pumpAndSettle();
+
+        check(find.byIcon(Icons.close).evaluate()).isEmpty();
+      });
+
+      testWithHarness('and a note frozen by sync does the same', (
+        tester,
+        harness,
+      ) async {
+        final noteId = await aListSaying(tester, harness, ['milk']);
+        await caretInto(tester, 'milk');
+
+        await quarantineTheNote(harness, noteId);
+        await harness.syncModule.refreshStatus();
+        await tester.pumpAndSettle();
+
+        check(find.byIcon(Icons.close).evaluate()).isEmpty();
+        check(find.byType(AddListItemRow).evaluate()).isEmpty();
+      });
+
+      testWithHarness('a note not showing its boxes carries neither', (
+        tester,
+        harness,
+      ) async {
+        final noteId = await aNoteSaying(harness, [
+          paragraphNode(text: 'milk'),
+        ]);
+        await openEditor(tester, harness, noteId);
+        final editorState = bodyOf(tester);
+        editorState.selection = Selection.collapsed(
+          Position(path: [0], offset: 0),
+        );
+        await tester.pumpAndSettle();
+
+        check(find.byIcon(Icons.close).evaluate()).isEmpty();
+        check(find.byType(AddListItemRow).evaluate()).isEmpty();
+      });
+
+      testWithHarness('the row stands after the last unticked line', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk', 'bread', 'jam']);
+
+        await tickTheOneSaying(tester, 'jam');
+
+        final row = find.byType(AddListItemRow);
+        check(row.evaluate()).length.equals(1);
+        check(tester.getRect(row).top) //
+            .isGreaterThan(tester.getRect(blockSaying(tester, 'bread')).top);
+        check(
+          tester.getRect(row).top,
+          because: 'and above the checked section it heads',
+        ).isLessThan(tester.getRect(find.byType(CheckedSectionHeader)).top);
+      });
+
+      testWithHarness('and above the header when every line is ticked', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk']);
+
+        await tickTheOneSaying(tester, 'milk');
+
+        final row = find.byType(AddListItemRow);
+        check(row.evaluate()).length.equals(1);
+        check(
+          tester.getRect(row).top,
+        ).isLessThan(tester.getRect(find.byType(CheckedSectionHeader)).top);
+      });
+
+      testWithHarness('and stands even over a folded checked section', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk']);
+        await tickTheOneSaying(tester, 'milk');
+
+        await tester.tap(find.byType(CheckedSectionHeader));
+        await tester.pumpAndSettle();
+
+        check(find.byType(AddListItemRow).evaluate()).length.equals(1);
+      });
+
+      testWithHarness('tapping it appends a line and puts the caret in it', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk', 'bread']);
+        await tickTheOneSaying(tester, 'bread');
+
+        await tester.tap(find.byType(AddListItemRow));
+        await tester.pumpAndSettle();
+
+        check(linesOf(tester)).deepEquals(['milk', '', 'bread']);
+        check(caretOf(tester)).equals(('', 0));
+      });
+
+      testWithHarness('a note cleared to nothing keeps only the row', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk']);
+        await caretInto(tester, 'milk');
+
+        await tester.tap(theClearOn(tester, 'milk'));
+        await tester.pumpAndSettle();
+
+        check(bodyOf(tester).document.root.children).isEmpty();
+        check(find.byType(NoteCheckbox).evaluate()).isEmpty();
+        check(find.byType(AddListItemRow).evaluate()).length.equals(1);
+      });
+
+      testWithHarness('and the row puts a line back that can be typed in', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk']);
+        await caretInto(tester, 'milk');
+        await tester.tap(theClearOn(tester, 'milk'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(AddListItemRow));
+        await tester.pumpAndSettle();
+
+        // The caret is in the new line -- which the editor's footer drops a
+        // frame after any touch in it, and this row puts back.
+        check(caretOf(tester)).equals(('', 0));
+        final editorState = bodyOf(tester);
+        await editorState.insertTextAtPosition(
+          'jam',
+          position: editorState.selection!.start,
+        );
+        await tester.pumpAndSettle();
+
+        check(linesOf(tester)).deepEquals(['jam']);
+        check(find.byType(NoteCheckbox).evaluate()).length.equals(1);
+      });
+
+      testWithHarness('deleting the ticked items may leave the note bare', (
+        tester,
+        harness,
+      ) async {
+        await aListSaying(tester, harness, ['milk']);
+        await tickTheOneSaying(tester, 'milk');
+
+        await openTheMenu(tester);
+        await tester.tap(find.text('Delete checked items'));
+        await tester.pumpAndSettle();
+
+        check(bodyOf(tester).document.root.children).isEmpty();
+        check(find.byType(AddListItemRow).evaluate()).length.equals(1);
+      });
+
+      testWithHarness('but turning the boxes off with them leaves a line', (
+        tester,
+        harness,
+      ) async {
+        // No row and no boxes afterwards, so the note has to keep somewhere
+        // to type.
+        await aListSaying(tester, harness, ['milk']);
+        await tickTheOneSaying(tester, 'milk');
+
+        await openTheMenu(tester);
+        await tester.tap(find.text('Hide checkboxes'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete'));
+        await tester.pumpAndSettle();
+
+        check(linesOf(tester)).deepEquals(['']);
+        check(find.byType(AddListItemRow).evaluate()).isEmpty();
+      });
+
+      testWithHarness('a note cleared to nothing survives being reopened', (
+        tester,
+        harness,
+      ) async {
+        final noteId = await aNoteSaying(harness, [
+          paragraphNode(text: 'milk'),
+        ]);
+        await tester.pumpWidget(harness.wrap(_EditorLauncher(noteId: noteId)));
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+        await chooseFromTheAddSheet(tester, 'Checkboxes');
+        await caretInto(tester, 'milk');
+        await tester.tap(theClearOn(tester, 'milk'));
+        await tester.pumpAndSettle();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        check(bodyOf(tester).document.root.children).isEmpty();
+        check(find.byType(AddListItemRow).evaluate()).length.equals(1);
       });
     });
 
