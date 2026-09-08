@@ -295,6 +295,12 @@ meeting the same bar.
 keyboard too and look right in a screenshot, while putting the first thing
 typed in the wrong field. In Keep the title is reached by tapping it.
 
+**The title does have a `FocusNode` of the screen's own, and it clears none
+of the above**, because nothing drives it. It exists so the screen can *read*
+which of its two fields the caret is in, which is what decides whether
+formatting is offered; the bar above is about requesting focus, and this asks
+for none.
+
 ## A tap always brings the keyboard back
 
 `RaiseKeyboardOnTap` wraps the editor and, while the keyboard is down, closes
@@ -952,6 +958,93 @@ of the decision: `readOnly`, resolved once at the top from
 !readOnly`, a note frozen by sync *while the markup row is open* falls back
 to the action bar rather than leaving live formatting controls over a
 document that would refuse them.
+
+### Formatting belongs to the body, and the bar says so
+
+The row formats the body and only the body. A note's title is one plain
+string on the record — neither Keep nor this app has ever offered markup in
+it — so the underlined-**A** button is live **exactly while the note's caret
+is in the body**, and greyed otherwise: while the caret is in the title, and
+on a note just opened to be read, where there is no caret anywhere. The bar
+takes that as `canFormat`, a third reason beside `readOnly` and the trash
+rather than a rewrite of either; those two are about the note refusing
+writes, this one is about where the user is in it.
+
+**Greyed in place, never hidden.** The row would jump sideways every time the
+title was tapped. Keep greys its own underlined **A** for this case and
+leaves it where it is, which is the same answer `_MarkupButton` already gave
+for a note this device may not write.
+
+**One caret, not two.** The title taking focus takes the note's caret with
+it: `_onTitleFocusChanged` closes the strip and then clears
+`editorState.selection`. That is the half that makes this a defect rather
+than only a button that misbehaved — `MarkupToolbar`'s buttons act on the
+selection AppFlowy keeps on the `EditorState`, not on whatever has focus, so
+a caret left behind in the body meant **B** bolded a run the user was no
+longer looking at, off screen and silently. Moving the caret back into the
+body makes the button live again and does *not* reopen the strip: the user
+closed nothing and asked for nothing.
+
+The caret is cleared through `selectionExtraInfo`, with
+`selectionExtraInfoDoNotAttachTextService: true` set immediately before the
+assignment. That key makes the keyboard service's `_onSelectionChanged`
+return at its first line, before it reaches `textInputService.close()`, so
+clearing the body's caret does not close the IME the title is at that moment
+attaching its own. It is public API, exported from `editor_state.dart`, and
+it clears itself: every `updateSelectionWithReason` — which is what a tap in
+the body goes through — assigns `selectionExtraInfo` from its own `extraInfo`
+argument.
+
+`updateSelectionWithReason` is *not* what does the clearing, deliberately.
+The future it returns only ever completes for `SelectionUpdateReason.uiEvent`
+(`editor_state.dart`), so an awaited call with the default reason never
+returns. Two plain assignments have no future to get wrong.
+
+The strip's `ListenableBuilder` therefore listens to `document.root` and
+`selectionNotifier` merged, so the bar redraws in the frame the caret moves.
+`document.root` already fires on every keystroke, so the second listenable
+adds no new cost class.
+
+**A version arriving from the account greys the button.** ADR-0030 replaces
+the whole `EditorState`, and the new one has no selection — so formatting
+goes grey until the body is tapped again. That is correct under the rule
+rather than collateral: there is no caret.
+
+**A note that refuses edits is not carved out of this.** The title clears the
+caret on every note, including a read-only one, and there is deliberately no
+`readOnly` branch here. `B030` owns whether such a note should have had a
+caret at all; a third behaviour added here would be one more thing for it to
+unpick. Nor does the greyed button say anything when pressed: the goal is
+that nothing opens, and a note frozen by sync is already silent for the same
+reason — there is nothing the user could do that a notice would offer. In the
+trash it still answers, because `SayWhyDisabled` wraps the control and that
+is the trash's notice rather than formatting's.
+
+#### The editor's focus node covers the title too
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+`AppFlowyEditor` renders its `header` **inside** its `KeyboardServiceWidget`,
+so the title's `TextField` is a descendant of the editor's focus node — and
+`FocusNode.hasFocus` is true for a node *or any of its descendants*. When the
+title takes the caret, that node still reports focus,
+`KeyboardServiceWidgetState._onFocusChanged` finds nothing to do and returns,
+and the selection it holds survives with the caret visibly in the other
+field.
+
+So the editor's own focus cannot tell the two fields apart, and watching it
+is not an option however it is watched. The screen owns a `FocusNode` for the
+title instead, passed down to `_Header`; it is read and never driven, so no
+`requestFocus()` appears in `note_editor/` and none of what `autoFocus` gives
+for free is rebuilt by hand.
+
+The same subtree is why the tap reaches the field at all: `IgnoreEditorSelectionGesture`
+wraps the header in `page_block_component.dart`, so a tap on the title is not
+read as a gesture on the document.
 
 **`TextMarkup` (`notes/domain/`) holds the rules; the widgets hold none.** It
 wraps one `EditorState` and answers, per style, "is this on the selection"

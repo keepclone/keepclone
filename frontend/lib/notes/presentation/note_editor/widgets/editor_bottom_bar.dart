@@ -53,6 +53,7 @@ class EditorBottomBar extends StatelessWidget {
     required this.lastEditedAt,
     required this.canUndo,
     required this.canRedo,
+    required this.canFormat,
     required this.onUndo,
     required this.onRedo,
     required this.onMarkup,
@@ -72,6 +73,17 @@ class EditorBottomBar extends StatelessWidget {
 
   final bool canUndo;
   final bool canRedo;
+
+  /// Whether the note's caret is in its body, which is the only place
+  /// formatting has anything to act on.
+  ///
+  /// A third reason beside [readOnly] and the trash, not a rewrite of
+  /// either: those are about the note refusing writes, this is about where
+  /// the user is in it. False on a note just opened to be read, where there
+  /// is no caret anywhere, and while the caret is in the title — the note's
+  /// title is one plain string on the record and carries no markup at all.
+  final bool canFormat;
+
   final VoidCallback onUndo;
   final VoidCallback onRedo;
 
@@ -183,7 +195,7 @@ class EditorBottomBar extends StatelessWidget {
               SayWhyDisabled(
                 onTap: sayWhy,
                 child: _MarkupButton(
-                  onMarkup: readOnly || trashed ? null : onMarkup,
+                  onMarkup: readOnly || trashed || !canFormat ? null : onMarkup,
                 ),
               ),
               if (showHistory) ...[
@@ -283,6 +295,13 @@ class _ColourButton extends StatelessWidget {
 /// undo and redo: those come and go with the history, while formatting is
 /// offered on every note, and a greyed control is how the bar says "here,
 /// but not on this one" — the same answer the labels entry gives.
+///
+/// **It now has a second reason to be greyed, and the argument carries over
+/// unchanged.** Formatting acts on the body, so the button goes grey while
+/// the note's caret is anywhere else — in the title, or nowhere at all. It
+/// keeps its place in the row rather than leaving it: the row would jump
+/// sideways every time the title was tapped, and Keep greys its own
+/// underlined **A** in place for exactly this case.
 class _MarkupButton extends StatelessWidget {
   const _MarkupButton({required this.onMarkup});
 

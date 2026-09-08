@@ -132,6 +132,7 @@ void main() {
             lastEditedAt: DateTime.now(),
             canUndo: true,
             canRedo: true,
+            canFormat: true,
             onUndo: () {},
             onRedo: () {},
             onMarkup: () {},

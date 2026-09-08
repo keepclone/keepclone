@@ -18,6 +18,7 @@ void main() {
     DateTime? lastEditedAt,
     bool canUndo = false,
     bool canRedo = false,
+    bool canFormat = true,
     bool readOnly = false,
     VoidCallback? onUndo,
     VoidCallback? onRedo,
@@ -34,6 +35,7 @@ void main() {
       lastEditedAt: lastEditedAt ?? DateTime.now(),
       canUndo: canUndo,
       canRedo: canRedo,
+      canFormat: canFormat,
       onUndo: onUndo ?? () {},
       onRedo: onRedo ?? () {},
       onMarkup: onMarkup ?? () {},
@@ -227,6 +229,25 @@ void main() {
       check(markup.onPressed).isNull();
     },
   );
+
+  testWithHarness('and again while the note\'s caret is not in its body', (
+    tester,
+    harness,
+  ) async {
+    // A third reason beside read-only and the trash: formatting acts on the
+    // body's selection, so the button is greyed while the caret is in the
+    // title or nowhere at all. It keeps its place in the row either way.
+    await showBar(tester, harness, canFormat: false);
+
+    final markup = tester.widget<IconButton>(
+      find.ancestor(
+        of: find.byIcon(Icons.text_format),
+        matching: find.byType(IconButton),
+      ),
+    );
+    check(markup.onPressed).isNull();
+    check(find.byIcon(Icons.text_format).evaluate()).isNotEmpty();
+  });
 
   testWithHarness('a note with no history yet offers neither undo nor redo', (
     tester,

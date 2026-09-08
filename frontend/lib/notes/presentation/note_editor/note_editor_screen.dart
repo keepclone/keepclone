@@ -86,6 +86,12 @@ bool get _hasASoftKeyboard =>
 /// does — a note this device may not write gets the action bar whatever was
 /// showing, so a note frozen by sync mid-edit falls back rather than leaving
 /// live formatting controls over a document that would refuse them.
+///
+/// **Formatting is a body control, and the strip says so wherever the caret
+/// is.** The title taking focus takes the note's one caret with it, which
+/// closes the strip and greys the button that opens it; the button is live
+/// again the moment the body has the caret back, without the strip reopening,
+/// because the user closed nothing and asked for nothing.
 class NoteEditorScreen extends StatefulWidget {
   const NoteEditorScreen({
     super.key,
@@ -118,6 +124,20 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   // asynchronous and the screen can be popped before it finishes, and a
   // controller that always exists is one dispose() cannot get wrong.
   final TextEditingController _titleController = TextEditingController();
+
+  /// The title's focus, which is the only way this screen can tell which of
+  /// its two fields the note's one caret is in.
+  ///
+  /// **The editor's own focus node cannot answer that.** The title rides in
+  /// the editor's `header`, so its field is a descendant of that node, and
+  /// `hasFocus` is true for a node *or any descendant* — the editor goes on
+  /// reporting focus while the caret sits in the title
+  /// (`frontend/doc/architecture/editor-screen.md`).
+  ///
+  /// Read and never driven. Nothing here asks it for focus, so none of what
+  /// the editor's own `autoFocus` gives is rebuilt by hand and the bar that
+  /// page sets for reaching for focus is not approached.
+  final FocusNode _titleFocus = FocusNode();
 
   /// The drag of one checklist line, for as long as this screen is open.
   ///
@@ -154,6 +174,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   @override
   void initState() {
     super.initState();
+    _titleFocus.addListener(_onTitleFocusChanged);
     _sessionFuture = EditorSession.open(
       noteId: widget.noteId,
       noteService: context.read<NoteService>(),
@@ -199,11 +220,41 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     setState(() {});
   }
 
+  /// Takes the note's caret with the title when the title is tapped into,
+  /// and closes the markup strip behind it.
+  ///
+  /// **A note has one caret.** A second one left sitting in the body while
+  /// the title is being typed into is what made formatting-from-the-title a
+  /// defect rather than only the button that acted on it: the strip's buttons
+  /// act on `editorState.selection`, which AppFlowy keeps on the state rather
+  /// than deriving from focus, so they would format a run of the body the
+  /// user is no longer looking at.
+  ///
+  /// Losing focus does nothing. The caret went wherever the tap put it, and
+  /// this has no business placing one.
+  ///
+  /// The caret is cleared through `selectionExtraInfo` rather than plainly:
+  /// that key is what makes the keyboard service's `_onSelectionChanged`
+  /// return before it reaches `textInputService.close()`, so clearing the
+  /// body's caret does not close the IME the title is at that moment
+  /// attaching its own.
+  void _onTitleFocusChanged() {
+    if (!_titleFocus.hasFocus) return;
+    if (_formatting) setState(() => _formatting = false);
+    final editorState = _session?.editorState;
+    if (editorState == null || editorState.selection == null) return;
+    editorState.selectionExtraInfo = {
+      selectionExtraInfoDoNotAttachTextService: true,
+    };
+    editorState.selection = null;
+  }
+
   @override
   void dispose() {
     _session?.removeListener(_onSessionChanged);
     _session?.dispose();
     _titleController.dispose();
+    _titleFocus.dispose();
     _reorder.dispose();
     _checkedSection.dispose();
     _markerTyping.dispose();
@@ -361,6 +412,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                           attention: attention,
                           copyMark: session.copyMark,
                           titleController: _titleController,
+                          titleFocus: _titleFocus,
                           onTitleChanged: session.updateTitle,
                           onMoveToBody: readOnly
                               ? null
@@ -388,12 +440,20 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             child: _StripSurface(
               painted: _noteRunsUnderStrip,
               noteColour: noteColour,
-              // Rebuilt from the document's own root, because what the add
-              // sheet offers depends on it: the `Checkboxes` entry is gone
-              // while the mode is on, and back the moment it is hidden. The
-              // note's row says so too, but several awaits later.
+              // Rebuilt from both of the things the row is read from. The
+              // document's own root, because what the add sheet offers
+              // depends on it: the `Checkboxes` entry is gone while the mode
+              // is on, and back the moment it is hidden — the note's row says
+              // so too, but several awaits later. And the selection, because
+              // the formatting button is live exactly while the note's caret
+              // is in the body, so the bar has to redraw in the frame that
+              // caret moves. `document.root` already fires on every
+              // keystroke, so the second listenable adds no new cost class.
               child: ListenableBuilder(
-                listenable: session.editorState.document.root,
+                listenable: Listenable.merge([
+                  session.editorState.document.root,
+                  session.editorState.selectionNotifier,
+                ]),
                 builder: (context, _) => _bottomStrip(
                   session,
                   readOnly: readOnly,
@@ -610,6 +670,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       onUndo: session.undo,
       onRedo: session.redo,
       onMarkup: () => setState(() => _formatting = true),
+      // Formatting acts on the body's selection, so it is offered exactly
+      // while the note's one caret is there. With the title's focus clearing
+      // that selection, this reads "the caret is in the body" — and a note
+      // just opened to be read, which has no caret anywhere, is greyed until
+      // the body is tapped.
+      canFormat: session.editorState.selection != null,
       onDelete: _trashNote,
       readOnly: readOnly,
       trash: trashedAt == null
@@ -913,6 +979,7 @@ class _Header extends StatelessWidget {
     required this.attention,
     required this.copyMark,
     required this.titleController,
+    required this.titleFocus,
     required this.onTitleChanged,
     required this.onMoveToBody,
     required this.readOnly,
@@ -923,6 +990,12 @@ class _Header extends StatelessWidget {
   /// The conflict this note is one side of, or null when it is not one.
   final NoteCopyMark? copyMark;
   final TextEditingController titleController;
+
+  /// The screen's own node, so that somebody outside this field can tell
+  /// when the note's caret came here. Supplied rather than left to the
+  /// `TextField` to make: a field that mints its own is one nothing can read.
+  final FocusNode titleFocus;
+
   final ValueChanged<String> onTitleChanged;
 
   /// What the keyboard's `next` key does, or null on a note that refuses
@@ -980,6 +1053,7 @@ class _Header extends StatelessWidget {
           ),
           child: TextField(
             controller: titleController,
+            focusNode: titleFocus,
             readOnly: readOnly,
             style: theme.textTheme.headlineSmall?.copyWith(
               height: _titleLineHeightRatio,

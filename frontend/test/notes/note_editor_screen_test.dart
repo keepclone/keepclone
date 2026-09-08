@@ -154,6 +154,7 @@ void main() {
     TestHarness harness,
     String noteId, {
     required double height,
+    bool justCreated = false,
   }) async {
     await harness.syncModule.refreshStatus();
     await tester.pumpWidget(
@@ -163,7 +164,7 @@ void main() {
             data: MediaQuery.of(
               context,
             ).copyWith(viewInsets: EdgeInsets.only(bottom: height)),
-            child: NoteEditorScreen(noteId: noteId),
+            child: NoteEditorScreen(noteId: noteId, justCreated: justCreated),
           ),
         ),
       ),
@@ -1800,9 +1801,11 @@ void main() {
   testWithHarness(
     'the markup strip takes the bar\'s place, and gives it back',
     (tester, harness) async {
+      // Opened the way a note created for this screen is, so its body has the
+      // caret: formatting is offered exactly while the caret is there.
       final note = await harness.noteService.createNote();
 
-      await openEditor(tester, harness, note.id);
+      await openEditor(tester, harness, note.id, justCreated: true);
       await tester.tap(find.byTooltip('Formatting'));
       await tester.pumpAndSettle();
 
@@ -1825,7 +1828,7 @@ void main() {
       // arrives after the strip is already open.
       final note = await harness.noteService.createNote();
 
-      await openEditor(tester, harness, note.id);
+      await openEditor(tester, harness, note.id, justCreated: true);
       await tester.tap(find.byTooltip('Formatting'));
       await tester.pumpAndSettle();
       check(find.byType(MarkupToolbar).evaluate()).isNotEmpty();
@@ -1838,6 +1841,140 @@ void main() {
       check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
     },
   );
+
+  group('formatting belongs to the body, not to the title', () {
+    /// A note with one line of words in it, so a style button has something
+    /// to write an attribute into.
+    Future<Note> aNoteWithABody(TestHarness harness) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.recordTransaction(
+        noteId: note.id,
+        documentJson:
+            (Document.blank()..insert([0], [paragraphNode(text: 'hello')]))
+                .toJson(),
+      );
+      return note;
+    }
+
+    Finder theTitle() => find.byType(TextField).first;
+
+    /// Puts the note's caret over the body's first word.
+    ///
+    /// Set on the editor's own state rather than dragged: what is under test
+    /// is what the strip does about where the caret is, not how AppFlowy
+    /// builds a selection out of a gesture.
+    Future<void> selectTheFirstWord(WidgetTester tester) async {
+      final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+      editor.editorState.selection = Selection.single(
+        path: [0],
+        startOffset: 0,
+        endOffset: 5,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    /// Whether the bar's formatting button would answer a press.
+    bool formattingIsOffered(WidgetTester tester) {
+      final button = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byIcon(Icons.text_format),
+          matching: find.byType(IconButton),
+        ),
+      );
+      return button.onPressed != null;
+    }
+
+    testWithHarness(
+      'tapping the title closes the strip and takes the caret with it',
+      (tester, harness) async {
+        final note = await aNoteWithABody(harness);
+
+        await openEditor(tester, harness, note.id);
+        await selectTheFirstWord(tester);
+        await tester.tap(find.byTooltip('Formatting'));
+        await tester.pumpAndSettle();
+        check(find.byType(MarkupToolbar).evaluate()).isNotEmpty();
+
+        await tester.tap(theTitle());
+        await tester.pumpAndSettle();
+
+        check(find.byType(MarkupToolbar).evaluate()).isEmpty();
+        check(find.byType(EditorBottomBar).evaluate()).isNotEmpty();
+        check(caretIn(tester)).isNull();
+        check(formattingIsOffered(tester)).isFalse();
+      },
+    );
+
+    testWithHarness('and the greyed button opens nothing when it is pressed', (
+      tester,
+      harness,
+    ) async {
+      final note = await aNoteWithABody(harness);
+
+      await openEditor(tester, harness, note.id);
+      await selectTheFirstWord(tester);
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Formatting'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(MarkupToolbar).evaluate()).isEmpty();
+      // The document is what a press would have reached, so it is what says
+      // the press reached nothing.
+      final stored = await harness.noteService.loadDocumentJson(note.id);
+      check(stored).isNotNull().not((it) => it.contains('"bold":true'));
+    });
+
+    testWithHarness('tapping back into the body offers formatting again', (
+      tester,
+      harness,
+    ) async {
+      // And does not reopen the strip: the user closed nothing and asked for
+      // nothing.
+      final note = await aNoteWithABody(harness);
+
+      await openEditor(tester, harness, note.id);
+      await selectTheFirstWord(tester);
+      await tester.tap(find.byTooltip('Formatting'));
+      await tester.pumpAndSettle();
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+
+      await selectTheFirstWord(tester);
+
+      check(formattingIsOffered(tester)).isTrue();
+      check(find.byType(MarkupToolbar).evaluate()).isEmpty();
+    });
+
+    testWithHarness('an existing note opens with formatting greyed', (
+      tester,
+      harness,
+    ) async {
+      // Nothing has the caret on a note opened to be read, so there is no
+      // body selection for a style button to act on.
+      final note = await aNoteWithABody(harness);
+
+      await openEditor(tester, harness, note.id);
+
+      check(formattingIsOffered(tester)).isFalse();
+
+      await selectTheFirstWord(tester);
+
+      check(formattingIsOffered(tester)).isTrue();
+    });
+
+    testWithHarness(
+      'a note created for this screen opens with formatting live',
+      (tester, harness) async {
+        // Its body is autofocused, so the note's one caret is already there.
+        final note = await harness.noteService.createNote();
+
+        await openEditor(tester, harness, note.id, justCreated: true);
+
+        check(formattingIsOffered(tester)).isTrue();
+      },
+    );
+  });
 
   group('the bottom strip and the keyboard', () {
     const keyboard = 300.0;
@@ -1889,7 +2026,13 @@ void main() {
       // up, so the row that replaces the bar has to arrive in its place.
       final note = await harness.noteService.createNote();
 
-      await openEditorUnderKeyboard(tester, harness, note.id, height: keyboard);
+      await openEditorUnderKeyboard(
+        tester,
+        harness,
+        note.id,
+        height: keyboard,
+        justCreated: true,
+      );
       await tester.tap(find.byTooltip('Formatting'));
       await tester.pumpAndSettle();
 
