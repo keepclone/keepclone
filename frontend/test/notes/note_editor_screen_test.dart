@@ -3775,6 +3775,222 @@ void main() {
     });
   });
 
+  group('a note that refuses edits refuses the caret', () {
+    /// A note titled `Groceries` whose body says `milk` and then `bread`.
+    Future<Note> aNoteToRead(TestHarness harness) async {
+      final note = await harness.noteService.createNote();
+      final document = Document.blank();
+      document.insert([0], [paragraphNode(text: 'milk')]);
+      document.insert([1], [paragraphNode(text: 'bread')]);
+      await harness.noteService.recordTransaction(
+        noteId: note.id,
+        documentJson: document.toJson(),
+      );
+      await harness.noteService.updateTitle(note.id, 'Groceries');
+      return note;
+    }
+
+    EditorState bodyOf(WidgetTester tester) =>
+        tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor)).editorState;
+
+    /// A note with a title and two lines of body, already trashed.
+    Future<Note> aTrashedNote(TestHarness harness) async {
+      final note = await aNoteToRead(harness);
+      await harness.noteService.trash(note.id);
+      return note;
+    }
+
+    /// The same note, frozen by sync instead.
+    Future<Note> aFrozenNote(TestHarness harness) async {
+      final note = await aNoteToRead(harness);
+      await quarantineTheNote(harness, note.id);
+      return note;
+    }
+
+    /// The controller behind the title, which is where its selection is.
+    TextEditingController titleOf(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField).first).controller!;
+
+    /// Taps the body's first word, the way a reader does.
+    Future<void> tapTheBody(WidgetTester tester) async {
+      await tester.tap(find.text('milk', findRichText: true));
+      await tester.pumpAndSettle();
+    }
+
+    /// Selects a word of the title, the way a long press on one does.
+    Future<void> longPressTheTitle(WidgetTester tester) async {
+      await tester.longPressAt(
+        tester.getTopLeft(find.text('Groceries')) + const Offset(8, 8),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    /// Selects the body's first word, the way a long press does.
+    Future<void> selectInTheBody(WidgetTester tester) async {
+      unawaited(
+        bodyOf(tester).updateSelectionWithReason(
+          Selection.single(path: [0], startOffset: 0, endOffset: 4),
+          reason: SelectionUpdateReason.uiEvent,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWithHarness('a tap in a trashed note plants none', (
+      tester,
+      harness,
+    ) async {
+      final note = await aTrashedNote(harness);
+      await openEditor(tester, harness, note.id);
+
+      await tapTheBody(tester);
+
+      check(caretIn(tester)).isNull();
+    });
+
+    testWithHarness('and the trash still says why the tap did nothing', (
+      tester,
+      harness,
+    ) async {
+      // The notice is a `Listener` on pointer-up that never reads the
+      // selection, and taking the caret away must not take it with it.
+      final note = await aTrashedNote(harness);
+      await openEditor(tester, harness, note.id);
+
+      await tapTheBody(tester);
+
+      check(
+        find.text('Notes in Trash cannot be edited.').evaluate(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('a tap in a note frozen by sync plants none either', (
+      tester,
+      harness,
+    ) async {
+      final note = await aFrozenNote(harness);
+      await openEditor(tester, harness, note.id);
+
+      await tapTheBody(tester);
+
+      check(caretIn(tester)).isNull();
+      check(
+        find
+            .text("You are seeing this device's own last version of this note.")
+            .evaluate(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('a run of the body still stands, and is what is kept', (
+      tester,
+      harness,
+    ) async {
+      // The line this task draws: the caret goes, the range stays, because
+      // the range is how a trashed note's text leaves an Android device.
+      final note = await aTrashedNote(harness);
+      await openEditor(tester, harness, note.id);
+
+      await selectInTheBody(tester);
+
+      check(caretIn(tester)).isNotNull();
+    });
+
+    testWithHarness('and a caret re-tapped where it sat raises no popup', (
+      tester,
+      harness,
+    ) async {
+      // The one route a collapsed selection had to a popup, and the reason
+      // this widget is wired outside the host: the host is asked what to
+      // show after this has answered, and the answer is that there was
+      // never a caret to re-tap.
+      final note = await aTrashedNote(harness);
+      await openEditor(tester, harness, note.id);
+      final caret = Selection.collapsed(Position(path: [0], offset: 2));
+
+      for (var tap = 0; tap < 2; tap++) {
+        unawaited(
+          bodyOf(tester).updateSelectionWithReason(
+            caret,
+            reason: SelectionUpdateReason.uiEvent,
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      check(find.byType(NoteSelectionMenu).evaluate()).isEmpty();
+      check(caretIn(tester)).isNull();
+    });
+
+    testWithHarness('the title and the body cannot both hold a selection', (
+      tester,
+      harness,
+    ) async {
+      final note = await aTrashedNote(harness);
+      await openEditor(tester, harness, note.id);
+      await longPressTheTitle(tester);
+      check(titleOf(tester).selection.isCollapsed).isFalse();
+
+      await selectInTheBody(tester);
+
+      check(titleOf(tester).selection.isCollapsed).isTrue();
+      check(caretIn(tester)).isNotNull();
+    });
+
+    testWithHarness('and the title takes it back the same way', (
+      tester,
+      harness,
+    ) async {
+      // Driven the way `Select all` in the title's own popup drives it, and
+      // deliberately not with a long press. The title rides in the editor's
+      // `header`, so a press over it lands on the editor's gesture detector
+      // as well, and both of AppFlowy's selection services clear the body
+      // for a press that resolves to no node of their own — so a gesture
+      // here would prove the package's reflex rather than the note's rule.
+      // Select all, and Ctrl+A beside it, are the routes with no pointer
+      // over the editor at all.
+      final note = await aTrashedNote(harness);
+      await openEditor(tester, harness, note.id);
+      await selectInTheBody(tester);
+      check(caretIn(tester)).isNotNull();
+
+      titleOf(tester).selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 9,
+      );
+      await tester.pumpAndSettle();
+
+      check(caretIn(tester)).isNull();
+    });
+
+    testWithHarness('a note this device may write is untouched', (
+      tester,
+      harness,
+    ) async {
+      final note = await aNoteToRead(harness);
+      await openEditor(tester, harness, note.id);
+
+      await tapTheBody(tester);
+
+      check(caretIn(tester)).isNotNull();
+    });
+
+    testWithHarness('and a note frozen under a caret loses it', (
+      tester,
+      harness,
+    ) async {
+      final note = await aNoteToRead(harness);
+      await openEditor(tester, harness, note.id);
+      await tapTheBody(tester);
+      check(caretIn(tester)).isNotNull();
+
+      await quarantineTheNote(harness, note.id);
+      await harness.syncModule.refreshStatus();
+      await tester.pumpAndSettle();
+
+      check(caretIn(tester)).isNull();
+    });
+  });
+
   group('what a selection in the note offers', () {
     /// A note whose body already holds [lines], one paragraph each.
     Future<Note> aNoteWhoseBodySays(

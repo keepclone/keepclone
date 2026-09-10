@@ -573,7 +573,9 @@ Disabling the hook is not enough, and `editable: false` is not either.
 selection without asking whether the editor is editable, and a read-only note
 is still selectable — that is what keeps it copyable. So a tap in a trashed
 note used to raise an inert keyboard over half the note
-([below](#editable-false-does-not-keep-the-ime-shut)).
+([below](#editable-false-does-not-keep-the-ime-shut)). `B030` has since taken
+the tap out of it, and left the long press: a range is a non-null selection
+too, so the lever below is still the one that keeps the keyboard down.
 
 The only lever is `disableKeyboardService`, and it is spent per platform,
 because the service is also what carries the `commandShortcutEvents` — copy
@@ -585,12 +587,13 @@ and select-all from a hardware keyboard:
 - **Desktop and web keep it.** Ctrl/Cmd+C is the copy path there, and there
   is no soft keyboard to raise, so it costs nothing.
 
-**Which is why the selection popup below has to survive `B030`.** When this
-was written the argument was that the service costs nothing on a touch
-platform *because there was no copy affordance there at all* — and there is
-one now. On Android the popup is the only way a trashed note's text gets
-out, since the shortcuts went with the service. `B030` may take the caret
-from a note that refuses edits; it may not take the range selection.
+**Which is why the selection popup below survived `B030`.** When this was
+written the argument was that the service costs nothing on a touch platform
+*because there was no copy affordance there at all* — and there is one now.
+On Android the popup is the only way a trashed note's text gets out, since
+the shortcuts went with the service. So `B030` took the caret from a note
+that refuses edits and left the range standing
+([below](#a-note-that-refuses-edits-refuses-the-caret-and-holds-one-selection)).
 
 Selection and scrolling are untouched: those are separate services, and only
 the keyboard one is dropped. The platform question goes to
@@ -611,13 +614,131 @@ And there is exactly one lever that does.
 `KeyboardServiceWidgetState._onSelectionChanged` attaches the text input
 service on *any* non-null selection and never asks `editorState.editable`;
 the attach ends in `TextInputConnection.show()`. A read-only note still
-resolves a tap into a selection — that is what keeps it copyable — so it
-raised a keyboard nothing could be typed into. Nothing intercepts that:
+resolves a long press into a range — that is what keeps it copyable, and
+`B030` left it standing while taking the caret — so it raised a keyboard
+nothing could be typed into. Nothing intercepts that:
 `AppFlowyKeyboardServiceInterceptor` sees IME *deltas*, not the attach;
 `closeKeyboard()` is `TextInput.clearClient` and not `TextInput.hide`, so it
 races the attach rather than undoing it. Only `disableKeyboardService: true`
 stops it, and it takes the `commandShortcutEvents` — copy and select-all —
 with it, which is why the note editor spends it per platform (`B016`).
+
+## A note that refuses edits refuses the caret, and holds one selection
+
+Two rules, and they are one property of one note: **while a note refuses
+edits its body holds no caret, and the note holds one selection rather than
+one per field.** `widgets/read_only_selection.dart` owns both, wrapped
+outside `SelectionActions` so its listener is registered first and the caret
+is gone before the popup host is asked what to show.
+
+```yaml
+a collapsed selection in the body:  cleared as it arrives
+a range in the body:                kept, and it collapses the title's
+a range in the title:               kept, and it clears the body's
+a note frozen under a caret:        loses it; a standing range survives
+a note the device may write:        untouched, and holds no listener at all
+```
+
+**The caret goes because a caret means "type here."** Every other control on
+the screen says a trashed or frozen note cannot be written, and the title
+already refuses one for free — `TextField(readOnly: true)` resolves
+`showCursor` to `!readOnly` (`editable_text.dart`). Only the body disagreed,
+and it is the body that was brought to the title's behaviour rather than the
+other way round. This reverses the half of `B016` that kept the caret on
+purpose.
+
+**The range stays, and this app differs from Google Keep there deliberately.**
+Keep will not let you select the text of a trashed note at all; Keep also has
+no conflict copy whose text is worth rescuing, and this app does until
+conflict resolution stops needing one (`conflict-review.md`). On Android the
+popup over a range is the only route off the device, because
+`B016` dropped the keyboard service there and Ctrl+C with it
+([above](#a-note-that-refuses-edits-keeps-the-keyboard-down)). No ADR: this
+is one screen's behaviour, and `ADR-0024` says a frozen record is shown
+read-only without reaching its selection.
+
+**The value is refused, never the gesture.** What separates a caret from a
+range is which gesture made it, and the package's `registerGestureInterceptor`
+cannot be used to tell them apart: the mobile selection service keeps the
+interceptor list and never asks it. A rule built on it would pass a widget
+test — which always builds the desktop service (`testing.md`) — and change
+nothing on the phone it was written for. So the collapsed selection is
+cleared as it arrives instead. Both services listen to `selectionNotifier`
+themselves and drop their painted cursor when it goes null, so nothing else
+has to be told.
+
+Three shapes rejected on the way, each for a reason that still holds:
+
+```yaml
+disableSelectionService: true:
+  takes the range, the drag handles and the magnifier with the caret, so
+  copy, select all and share go too
+
+a transparent cursor colour:
+  the state still holds a caret, so the popup and every rule reading
+  `selection.isCollapsed` go on believing there is one. A painted lie
+
+a platform branch:
+  a caret means "type here" to a mouse as much as to a finger, and the title
+  refuses one on every platform already
+```
+
+**Neither direction of the one-selection rule could be built on focus**, which
+is what the screen's own pair for a live note is built on:
+`_onTitleFocusChanged` takes the body's caret when the title gains focus, and
+`_onBodyCaretChanged` gives the title's focus up when the body takes the
+caret. Both are inert on a note that refuses edits
+([below](#disablekeyboardservice-leaves-the-body-with-no-focus-node)), so both
+directions here are built on the two selections themselves. The title's
+*selection* is what yields, never its focus: `unfocus()` hands focus to the
+enclosing `FocusScope`, an ancestor of the editor's own node, which on desktop
+takes Ctrl+C down with it. A collapsed selection in a read-only field paints
+nothing, which is the whole of what was wanted.
+
+**The clear is plain, and that is deliberate.** `_onTitleFocusChanged`
+routes its own clear through `selectionExtraInfo`, so the keyboard service
+does not close an IME the title is at that moment attaching. There is
+nothing to protect here — a read-only note on a phone has no keyboard
+service at all — and that key outlives the caret move that sets it
+([above](#selectionextrainfo-outlives-the-caret-move-that-set-it)): a flag
+set here would still be standing for the next caret the screen places with
+the plain setter, on a note restored underneath it.
+
+**What desktop and web lose is click-then-Ctrl+A.** A click in the body no
+longer leaves a selection, so the hardware shortcuts have nothing to act on
+until a drag-select or a right-click. Accepted: a drag-selected run still
+copies, which is the case that matters.
+
+**On desktop a press over the title already clears the body's selection, for
+a reason of the package's own.** AppFlowy wraps its `header` in
+`IgnoreEditorSelectionGesture`, whose `canTap` interceptor refuses a press
+inside it, and the desktop selection service answers a refused press with
+`updateSelection(null)` (`desktop_selection_service.dart`) — while the mobile
+service keeps the interceptor list and never asks it, so nothing of the kind
+happens on a phone. A widget test always builds the desktop service
+(`testing.md`), so a test that long-pressed the title would pass without this
+rule and prove nothing about the device it was written for. The routes that
+put no pointer over the editor are what the rule is really for and what its
+test drives: `Select all` in the title's own popup, and Ctrl+A beside it.
+
+### `disableKeyboardService` leaves the body with no focus node
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+`AppFlowyEditor.focusNode` is passed to `KeyboardServiceWidget` and to
+nothing else (`editor.dart`), and `disableKeyboardService: true` builds no
+`KeyboardServiceWidget` at all — so `editorState.service.keyboardService` is
+null and the body of a read-only note on a phone has no focus to take.
+Anything built on focus there is silently inert: `_onBodyCaretChanged` asks
+the keyboard service for focus and finds none, so the title is never asked
+to give its own up, and `_onTitleFocusChanged` fires once and never again,
+because a focus listener fires on *change* and the title's focus has stopped
+changing. Read-only rules on this screen are built on the selections
+themselves for exactly this reason.
 
 ## What a selection in the note offers
 
@@ -651,6 +772,11 @@ what a field offers and the only way to paste into a note on a phone at all.
 A note that refuses edits keeps copy, select all and share — the set a
 `readOnly: true` field carries, and
 [the only way a trashed note's text leaves an Android device](#a-note-that-refuses-edits-keeps-the-keyboard-down).
+**That row is the only one a read-only note ever raises**, because its body
+holds no caret to re-tap
+([above](#a-note-that-refuses-edits-refuses-the-caret-and-holds-one-selection)) —
+so cut, paste and the caret's own two entries are unreachable there rather
+than merely refused.
 
 **Two hosts, because AppFlowy has a hook on one platform and none on the
 other.**
@@ -667,7 +793,9 @@ touch:
   shows: on a range however it was made, and on a caret only when the caret
          was tapped where it already sat. Both arrive as one assignment to
          selectionNotifier; the pair that tells them apart is that the second
-         tap re-assigns the *same* Selection and marks it a `uiEvent`
+         tap re-assigns the *same* Selection and marks it a `uiEvent`. On a
+         note that refuses edits only the first case arises: there is no
+         caret to re-tap
   hides: on a scroll, on the selection collapsing, and when the note turns
          read-only under it
 
