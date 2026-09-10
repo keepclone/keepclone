@@ -125,8 +125,13 @@ ever loses a response is wedged.
 *ciphertext*, keyed `(account_id, ciphertext_hash)`, in their own table with
 their own endpoint — never inlined into a snapshot, which would multiply
 every size in the system
-([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md)). Designed,
-not built.
+([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md)). They are
+stored as `bytea`; a note points at one through the `attachments` list on its
+own record ([ADR-0034](../adr/0034-attachments-are-a-list-on-the-note-record.md)),
+which is what makes the account's reference set cheap enough to enumerate.
+Reclaiming a blob nothing references runs on four rails, and the server can
+sum an account's stored bytes without reading any of them — both in ADR-0014.
+Designed, not built.
 
 ## Dart's `DateTime.toIso8601String()` omits the offset for local times
 

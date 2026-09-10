@@ -103,13 +103,14 @@ rejected-permanently     (the server said never; see classification)
 frozen-by-quarantine     (ADR-0024: the record is quarantined on pull)
 frozen-by-owning-domain  (ADR-0030: its domain is holding a version)
 needs-a-newer-writer     (ADR-0026: the record's read-only rung)
+blobs-not-yet-stored     (ADR-0014: an attachment the server has not got)
 ```
 
 The catch never widens beyond these. A reason is a fact about the row,
 recorded on the row. The fourth was added when the ladder was built and the
 fifth when the surface was; see the 2026-08-12 and 2026-08-13 revisions
 below for why each is its own reason rather than another cause of an
-existing one.
+existing one, and the 2026-09-10 revision for the sixth.
 
 **2. The outbox is one table with a row status.** `queued` rows are what
 U002 decided — deleted on ack, no row outlives delivery. A `held(reason)`
@@ -220,6 +221,34 @@ and [ADR-0012](0012-blind-append-only-log.md), whose push contract decision
 4 changes from per-request to per-record atomicity.
 
 ## Revisions
+
+- **2026-09-10** — The catch has a sixth reason, for attachments (task
+  `D011`; the behaviour lands with `F069`).
+
+  **`blobs-not-yet-stored`.** A note naming a blob the server has not got
+  is a note no sibling can render, and
+  [ADR-0014](0014-attachments-as-content-addressed-blobs.md) addresses a
+  blob by content hash rather than by anything a fetch could resolve
+  another way. So the row waits for its bytes.
+
+  It is its own reason rather than a cause of an existing one for the
+  argument decision 1 already makes: the reason is a fact about the row,
+  and the two surfaces that read it want different words. It is not a
+  conflict, nothing is quarantined, no domain is holding a version, and no
+  writer is too old — it is the one hold that resolves without anyone
+  deciding anything, as soon as an upload finishes.
+
+  The alternatives were to push the note anyway and let siblings show a
+  broken image until the uploading device returns, or to upload
+  synchronously before the edit commits — which would make attaching
+  something you cannot do offline, against
+  [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md).
+
+  **Decision 3's classification is untouched here.** Its temporary list
+  names "quota", which is right for a rate limit and wrong for an account
+  that is full — that one does not free itself by waiting. Correcting it
+  belongs with the task that owns the behaviour (`F077`), not with this
+  one.
 
 - **2026-08-13** — The third reason was two facts under one word, and the
   catch has a fifth (task `F046`).

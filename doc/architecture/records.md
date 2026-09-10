@@ -93,6 +93,37 @@ client's own column rather than ADR-0026 §3's carry-through of unknown
 fields. The field is additive and coupled to nothing, so it did not bump the
 payload generation.
 
+## Attachments
+
+**A note names the blobs it holds in an `attachments` list on its own
+record**, beside `title` and `document`, rather than as nodes inside the
+document ([ADR-0034](../adr/0034-attachments-are-a-list-on-the-note-record.md)).
+Each entry carries the content address of an encrypted blob and enough to
+draw a placeholder for it before the bytes arrive. Like every other field
+on the record it is sealed inside the payload, so the dimensions are as
+private as the title; they sit on the note rather than inside the blob
+because a card's height is predicted before any blob is fetched
+([ADR-0031](../adr/0031-the-notes-list-computes-its-own-layout.md)). The blobs themselves are
+stored and addressed separately
+([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md)); this
+field is only the reference.
+
+It is a field rather than a node because Keep draws attachments as a grid
+above the title and never in the text flow, because it leaves AppFlowy's
+model alone, and because orphan collection reads the reference set of every
+note in the account — one field access per note, against a tree walk.
+
+**A note holding an attachment and nothing else is not empty.** "Content"
+stops meaning "a title or text in the body" the day this field exists,
+which reaches the discard of a new note, what a card draws, and how a
+preview is derived.
+
+**Designed, not built.** The field lands with `F070`, and whether an older
+reader meeting it needs a payload generation is that task's to settle —
+unlike Colour above, a reader that ignored it and round-tripped the note
+would drop attachments a newer device attached, which is not the additive
+case.
+
 ## Ordering
 
 **Order** is a lexicographic rank string in the note's metadata, so the
