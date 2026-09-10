@@ -87,6 +87,21 @@ pins what it attached until the server confirms it, and re-uploads a blob
 the server no longer has — which is what the 404's `blob_not_found` code is
 for.
 
+## A second port, in the other direction
+
+`AttachmentBlobStorage` implements `account.BlobStorage`: what an account's
+blobs come to, summed over `size_bytes` and never over `bytes`, for
+`GET /account/storage`. The edge to `account/` is the one already here for
+`AccountSequence` — what is unusual is that the class being implemented
+lives on the other side of it.
+
+The port is declared in `account/` because the ordinary direction would
+close a cycle against that existing edge
+([ADR-0025](../../../../doc/adr/0025-backend-slices-own-their-tables.md),
+2026-09-10). `account/account.md` carries the argument; it is repeated here
+because nothing at the call site says it, and "tidying" the interface into
+this package is what would undo it.
+
 ## What this table may never learn
 
 `attachment_blobs` carries no `record_id`, no note id, no reference count
@@ -94,8 +109,11 @@ and no device id, and no column that would amount to one may be added.
 Which note holds a blob is readable only from an encrypted document, so it
 is the client's knowledge and stays there (ADR-0014 r4 and r8). The byte
 sums this table supports — per account, and per record over the snapshot log
-— are blind and exact; "what does this note hold, blobs included" is
-permanently a client-side join.
+— are blind and exact, and both are now answered: `GET /account/storage`
+sums this table and the log, and `records:fetch` says what one record's
+history costs. Neither can be joined into "what does this note hold, blobs
+included", which is permanently a client-side join and why per-note figures
+do not sum to the account total.
 
 ## What a change here obliges
 

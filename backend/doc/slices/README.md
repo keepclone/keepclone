@@ -32,7 +32,7 @@ answer for it
 config     ──▶ account, attachment, auth, server   composition root
 server     ──▶ account
 account    ──▶ auth
-sync       ──▶ auth
+sync       ──▶ account, auth
 attachment ──▶ account, auth
 auth       ──▶ nothing
 ```
@@ -45,8 +45,9 @@ auth       ──▶ nothing
 | `config → server` | `ApiVersionFilter`, `ApiVersionTooOldException`, `dto.ApiVersionErrorResponse` |
 | `server → account` | `RegistrationPolicy` |
 | `account → auth` | `AccountKeyService`, `AuthenticatedDevice` |
+| `sync → account` | `SnapshotStorage`, `StorageFigures` |
 | `sync → auth` | `DeviceDirectory`, `AuthenticatedDevice` |
-| `attachment → account` | `AccountSequence` |
+| `attachment → account` | `AccountSequence`, `BlobStorage`, `StorageFigures` |
 | `attachment → auth` | `AuthenticatedDevice` |
 
 `auth/` imports no other slice, and nothing points into `sync/` — including
@@ -54,6 +55,20 @@ auth       ──▶ nothing
 nowhere near it. Each `via` above is one class, because that is what a port
 is on this side: a narrow published call, not a package
 ([ADR-0025](../../../doc/adr/0025-backend-slices-own-their-tables.md)).
+
+**Two of those ports are declared by the consumer.** `SnapshotStorage` and
+`BlobStorage` live in `account/` and are implemented in `sync/` and
+`attachment/`, which is the reverse of every other row above — elsewhere the
+provider publishes the class and the reacher imports it. A quota is a fact
+about an account, so `account/` owns the question of what one holds; but it
+may not import either slice that holds it. `account → attachment` would
+close a cycle against the `attachment → account` row already here, and
+`account → sync` would be the first arrow ever pointing into `sync/`.
+Declaring the ports on the asking side is what leaves both arrows pointing
+at `account/`, and it is
+[ADR-0025](../../../doc/adr/0025-backend-slices-own-their-tables.md)'s
+2026-09-10 revision. Nothing at a call site says so, which is why it is
+here, on both slice pages, and in the KDoc.
 
 **This is more edges than the port table it replaced.** That table listed
 four and did not have `config`'s seven, because a table maintained by hand

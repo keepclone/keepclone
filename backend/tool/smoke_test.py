@@ -17,7 +17,9 @@ version and confirm the newest is refused -> confirm a push naming a version
 another device has replaced is refused by name and lands once it names the
 one that won -> store an attachment under the address its ciphertext hashes to,
 read it back byte for byte, and confirm the two server-side collection rails
-refuse a stale proposal and spare a blob that is still young -> confirm a second
+refuse a stale proposal and spare a blob that is still young -> ask what the
+account is storing and confirm each figure moves by exactly what was pushed,
+uploaded and purged -> confirm a second
 account sees none of it and that unauthenticated calls are rejected.
 
 Deliberately uses nothing but the standard library, so it runs in CI or on a
@@ -484,6 +486,21 @@ def run(api: Api) -> Checks:
         [s["record_id"] for s in fetched["snapshots"]] == [third_note],
         json.dumps(fetched),
     )
+    figures = fetched.get("storage_by_record_id", {}).get(third_note, {})
+    check(
+        "and says what that record's history costs",
+        figures.get("snapshot_count", 0) >= 1 and figures.get("content_bytes", 0) > 0,
+        json.dumps(fetched.get("storage_by_record_id")),
+    )
+    # Absent from a pull rather than null: a pull page holds many versions of
+    # one record and runs every few seconds on every device, so the figure
+    # would be both expensive and -- under echo suppression -- stale.
+    _, pulled_again = api.post("/sync/pull", {"cursor": {"value": None}}, token_b)
+    check(
+        "a pull carries no storage figures at all",
+        "storage_by_record_id" not in pulled_again,
+        json.dumps(list(pulled_again.keys())),
+    )
 
     print("8. history cleanup")
     kept_note = str(uuid.uuid4())
@@ -712,6 +729,55 @@ def run(api: Api) -> Checks:
         f"status={status}",
     )
 
+    print("9d. storage figures")
+    # Asserted as a delta rather than against a constant: everything above has
+    # already stored things on this account, and what the endpoint promises is
+    # that a figure moves by exactly what was stored -- not that a smoke run
+    # can predict its own total.
+    status, before = api.get("/account/storage", token_a)
+    check("an account can ask what it is storing", status == 200, f"status={status}")
+    check(
+        "and is answered in snapshots, blobs and their sum",
+        status == 200
+        and before["total_bytes"]
+        == before["snapshots"]["bytes"] + before["blobs"]["bytes"],
+        json.dumps(before),
+    )
+
+    sized_note = str(uuid.uuid4())
+    # ASCII, so its character count is its byte count -- which is the shape of
+    # a real payload too (doc/encryption.md).
+    payload = "a payload of a known size"
+    api.post("/sync/push", push_payload(sized_note, str(uuid.uuid4()), payload), token_a)
+    _, after_push = api.get("/account/storage", token_a)
+    check(
+        "a push moves the snapshot figures by exactly its own size",
+        after_push["snapshots"]["count"] == before["snapshots"]["count"] + 1
+        and after_push["snapshots"]["bytes"]
+        == before["snapshots"]["bytes"] + len(payload),
+        f"before={json.dumps(before)} after={json.dumps(after_push)}",
+    )
+
+    sized_blob = ciphertext("an attachment of a known size")
+    api.put_bytes(f"/attachment/blobs/{blob_address(sized_blob)}", sized_blob, token_a)
+    _, after_upload = api.get("/account/storage", token_a)
+    check(
+        "an upload moves the blob figures by exactly its own size",
+        after_upload["blobs"]["count"] == after_push["blobs"]["count"] + 1
+        and after_upload["blobs"]["bytes"]
+        == after_push["blobs"]["bytes"] + len(sized_blob),
+        f"before={json.dumps(after_push)} after={json.dumps(after_upload)}",
+    )
+
+    api.request("DELETE", f"/sync/records/{sized_note}", None, token_a)
+    _, after_purge = api.get("/account/storage", token_a)
+    check(
+        "a purge takes the snapshot figures back down",
+        after_purge["snapshots"]["count"] == before["snapshots"]["count"]
+        and after_purge["snapshots"]["bytes"] == before["snapshots"]["bytes"],
+        f"expected={json.dumps(before)} after={json.dumps(after_purge)}",
+    )
+
     print("10. keys, isolation and authentication")
     _, other = api.post("/accounts", {})
     _, x = api.post("/auth/enrol", {"api_key": other["api_key"], "device_id": "dev-x"})
@@ -729,6 +795,14 @@ def run(api: Api) -> Checks:
         "and sees an empty blob listing of its own",
         their_blobs["blobs"] == [],
         json.dumps(their_blobs),
+    )
+    _, their_storage = api.get("/account/storage", x["token"])
+    check(
+        "and is told its own storage figures, which are nothing",
+        their_storage["total_bytes"] == 0
+        and their_storage["snapshots"]["count"] == 0
+        and their_storage["blobs"]["count"] == 0,
+        json.dumps(their_storage),
     )
 
     status, minted = api.post("/auth/keys", {}, token_a)

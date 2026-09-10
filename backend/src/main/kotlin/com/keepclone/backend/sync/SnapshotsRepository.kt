@@ -1,5 +1,6 @@
 package com.keepclone.backend.sync
 
+import com.keepclone.backend.account.StorageFigures
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
@@ -213,6 +214,74 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
             .list()
     }
 
+    /**
+     * How many versions this account holds, and what they cost.
+     *
+     * Reads `content_bytes`, the column Postgres generates from
+     * `content_json`, and never `content_json` itself: measuring the
+     * envelope here would detoast every row in the account to produce a
+     * number already stored beside each one. The single place that
+     * measurement is written is the column's own definition, in
+     * `V3__snapshot_content_bytes.sql` -- so no statement in Kotlin names
+     * it, which is a property the next reader can check by eye.
+     *
+     * **Counted over `content_bytes` rather than over rows.** The column is
+     * null exactly where `content_json` is, so `count` and `sum` describe
+     * the same set and a tombstone -- which is a fact about a record, not a
+     * version of it -- adds to neither. A record left holding only a
+     * tombstone therefore reads as zero and zero.
+     *
+     * `sum` over no rows is null, not zero, so a fresh account would
+     * otherwise answer with an absent figure rather than an empty one.
+     */
+    fun storageFigures(accountId: UUID): StorageFigures = jdbc.sql(
+        """
+        select count(content_bytes) as count,
+               coalesce(sum(content_bytes), 0) as bytes
+        from sync_snapshots
+        where account_id = :accountId
+        """.trimIndent(),
+    )
+        .param("accountId", accountId)
+        .query { rs, _ -> rs.toStorageFigures() }
+        .single()
+
+    /**
+     * The same figures per record, for the records the caller named.
+     *
+     * Grouped rather than looped: the ids come from one request and the
+     * answer is one statement over the index that already serves
+     * fetch-by-id.
+     *
+     * A named record the account holds no row for is absent from the map
+     * rather than present as zero -- there is no group without a row. That
+     * is the same set [latestByRecordIds] answers over, so a caller can put
+     * the two side by side without reconciling their keys.
+     */
+    fun storageFiguresByRecordId(
+        accountId: UUID,
+        recordIds: List<String>,
+    ): Map<String, StorageFigures> {
+        if (recordIds.isEmpty()) return emptyMap()
+        return jdbc.sql(
+            """
+            select record_id,
+                   count(content_bytes) as count,
+                   coalesce(sum(content_bytes), 0) as bytes
+            from sync_snapshots
+            where account_id = :accountId and record_id in (:recordIds)
+            group by record_id
+            """.trimIndent(),
+        )
+            .param("accountId", accountId)
+            .param("recordIds", recordIds)
+            .query { rs, _ ->
+                rs.getString("record_id") to rs.toStorageFigures()
+            }
+            .list()
+            .toMap()
+    }
+
     /** The highest sequence allocated to this account, 0 if none. */
     fun maxSeq(accountId: UUID): Long = jdbc.sql(
         "select last_seq from accounts where id = :accountId",
@@ -344,6 +413,16 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
  * that behaves differently depending on whether a client reached it by
  * cursor scan or by id.
  */
+/**
+ * The two aggregates answer the same pair of numbers and read it the same
+ * way, so the column aliases above are a contract between them rather than
+ * decoration.
+ */
+private fun ResultSet.toStorageFigures() = StorageFigures(
+    count = getLong("count"),
+    bytes = getLong("bytes"),
+)
+
 private fun ResultSet.toSnapshot() = Snapshot(
     seq = getLong("seq"),
     recordId = getString("record_id"),

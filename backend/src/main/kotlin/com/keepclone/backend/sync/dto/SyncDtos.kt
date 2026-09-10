@@ -216,9 +216,54 @@ data class RemoteSnapshotDto(
     val clientChangeId: UUID,
 )
 
+/**
+ * What one record's stored history costs.
+ *
+ * [snapshotCount] counts the versions carrying content, which is why a
+ * record left holding only a tombstone reads as zero and zero: a tombstone
+ * is a fact about the record, not a version of it, and counting it would
+ * make the count and the bytes describe different sets.
+ *
+ * **Snapshots only.** A record's attachments are not in here and no field
+ * will put them there -- which blobs a record references is readable only
+ * from its encrypted document, so the join belongs to the client
+ * (`doc/adr/0014-attachments-as-content-addressed-blobs.md` r4). A client
+ * charging a deduplicated blob to every note that references it is why
+ * per-record figures do not sum to the account total on
+ * `GET /account/storage`.
+ */
+data class RecordStorageDto(
+    val snapshotCount: Long,
+    val contentBytes: Long,
+)
+
+/**
+ * The answer to both read paths, and to only one of them with figures.
+ *
+ * [storageByRecordId] is filled by `records:fetch` and left null by `pull`,
+ * where `non_null` inclusion drops it from the JSON entirely -- so a pull
+ * answers exactly as it did before the field existed, rather than with an
+ * empty map a client would have to know to ignore.
+ *
+ * That asymmetry is the design, not an omission. A pull page holds many
+ * versions of one record rather than one of many, so the group-by would
+ * land on a call every device makes every five seconds; and echo
+ * suppression means a record only this device edits never arrives by pull
+ * at all, so the figure that mattered most would be the one that went
+ * stale. `records:fetch` names the records it wants, which makes a figure
+ * per record metadata about something the caller is already asking for --
+ * the way `push` answers with `seq_by_client_change_id`.
+ *
+ * Its keys are exactly the records [snapshots] carries: both come from the
+ * ids the caller named, and a record with a row has a head. The count may
+ * sit one version ahead of that head under a concurrent push, since the two
+ * statements take their own snapshots -- a figure that is momentarily
+ * generous, never one that is wrong about a record.
+ */
 data class PullResponse(
     val snapshots: List<RemoteSnapshotDto>,
     val nextCursor: SyncCursorDto,
+    val storageByRecordId: Map<String, RecordStorageDto>? = null,
 )
 
 /**

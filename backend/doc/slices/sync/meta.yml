@@ -19,6 +19,18 @@ may_depend_on:
       reconciler honest; the third tells an account that ran out of devices
       apart from a cursor table that is merely wrong.
 
+  - slice: account
+    via:
+      - com.keepclone.backend.account.SnapshotStorage
+      - com.keepclone.backend.account.StorageFigures
+    why: >-
+      What an account's snapshots cost is asked of this slice rather than
+      answered by it: `account/` declares the port and sync implements it,
+      so the arrow points out of sync rather than into it. The inversion is
+      the point — the ordinary direction would be the first edge ever
+      pointing into `sync/` — and `account/AccountStorage.kt` carries the
+      argument.
+
 approved_exceptions: []
 
 doc:

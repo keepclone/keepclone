@@ -5,8 +5,11 @@ title: Full history is kept; cadence is 5s plus a commit on close
 area: system
 status: accepted
 built: partial
-built_note: the retention policy is deferred, deliberately and by name
+built_note: >-
+  the retention policy is deferred, deliberately and by name; the metrics
+  it was to be chosen from are built
 decided: 2026-08-01
+revised: [2026-09-10]
 rationale:
   - id: r1
     kind: preference
@@ -62,6 +65,9 @@ binds:
   - frontend/lib/sync/data/snapshot_queue.dart
   - frontend/lib/sync/data/scheduled_snapshots_table.dart
   - doc/architecture/history.md
+  - backend/src/main/kotlin/com/keepclone/backend/account/AccountStorage.kt
+  - backend/src/main/kotlin/com/keepclone/backend/account/AccountStorageService.kt
+  - backend/src/main/resources/db/migration/V3__snapshot_content_bytes.sql
 derives_from: [ADR-0001]
 ---
 
@@ -103,13 +109,14 @@ later is one nullable column.
 
 The shape it will probably take: a cleanup job flags notes carrying many
 dense snapshots, and offers the user a policy (simplest: keep only the
-latest). The server can support all of it blindly — `count(*)` and
-`sum(length(content_json))` grouped by `note_id` are enough to identify
-candidates and to show storage figures without reading anything.
+latest). The server can support all of it blindly, and **the figures are
+now built** — see the 2026-09-10 revision for what they are and how they
+differ from the sketch here.
 
-Planned surfaces, not yet built: a storage metric on the profile screen, a
+Planned surfaces, still not built: a storage metric on the profile screen, a
 per-note figure in the note details ("latest snapshot 450 B; full history
-6 kB"), and the cleanup job triggerable from there.
+6 kB"), and the cleanup job triggerable from there. What is built is what
+they read.
 
 ## The purge APIs
 
@@ -292,3 +299,45 @@ deletes a record's only remaining content" structurally impossible.
 
   The retention policy above stays deferred. What became configurable is how
   often a version is taken, not how many are kept.
+
+- **2026-09-10** — The metrics this record sketched exist (task `F027`), in
+  a wider form than it imagined and by a different mechanism. The retention
+  policy above is still deferred; what is built is the figures a policy
+  would be chosen from, and the ones a quota would be enforced against.
+
+  **Where they are.** `GET /account/storage` answers the account's snapshot
+  count and bytes, its blob count and bytes, and the sum of the two.
+  `POST /sync/records:fetch` answers, per record it returns, that record's
+  snapshot count and content bytes. `POST /sync/pull` deliberately carries
+  no figure: its page holds many versions of one record rather than one of
+  many, it runs every few seconds on every device, and echo suppression
+  means a record only one device edits never arrives by pull at all — so the
+  figure that mattered most would be the one that went stale.
+
+  **Wider than the sketch, in one direction and not the other.** The total
+  spans attachment blobs as well as snapshots
+  ([ADR-0014](0014-attachments-as-content-addressed-blobs.md)), because that
+  is where an account's bytes actually go and a quota that ignored them
+  would bound the wrong thing. The two are separate fields, since they grow
+  for different reasons. What it does **not** answer, and no column will be
+  added to make it able to, is the size of a note *including* its blobs:
+  that needs the reference set only a client can read, so per-note figures
+  do not sum to the account total, deliberately.
+
+  **`count(*)` and `sum(length(content_json))` grouped by record, as
+  sketched above, is not how it is done.** Two corrections. The sum is over
+  `content_bytes`, a stored generated column Postgres maintains from
+  `content_json`: computing it at read time detoasts the account's whole log
+  on every call, and the same denormalisation was already argued once for
+  `attachment_blobs.size_bytes`. And the count is over that column rather
+  than over rows, so the count and the bytes describe the same set and a
+  record left holding only a tombstone reads as zero and zero — a tombstone
+  is a fact about a record, not a version of it.
+
+  The property that made this record's sketch acceptable is unchanged and is
+  now checkable by eye: no statement outside the generated column's own
+  definition measures `content_json`
+  ([ADR-0001](0001-server-never-reads-note-content.md)).
+
+  Quota *enforcement* is not built and is not here. It needs a typed hold
+  reason on the client's outbox that nothing carries yet.

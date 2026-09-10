@@ -17,9 +17,10 @@ bridges them via one property in `application.yml`).
 | `POST /account/key-material` | store an account's first keyring, adopting an account that has none |
 | `POST /account/key-material:restore` | put back a keyring the server lost, from a device that still holds it |
 | `PUT /account/key-material` | replace it, after a passphrase change |
+| `GET /account/storage` | what the account is storing: snapshots, blobs, and their sum |
 | `POST /sync/push` | store snapshots, get back the `seq` range they occupied and what was refused |
 | `POST /sync/pull` | get snapshots after a cursor |
-| `POST /sync/records:fetch` | get named records by id, for bootstrap |
+| `POST /sync/records:fetch` | get named records by id, for bootstrap, with what each one's history costs |
 | `DELETE /sync/records/{recordId}` | purge a record: all its rows, plus a tombstone |
 | `POST /sync/snapshots:purge` | purge specific versions by `seq` |
 | `PUT /attachment/blobs/{hash}` | store an encrypted blob at the address its ciphertext hashes to |
@@ -163,8 +164,9 @@ storage, since the log takes a row per version and caps versions at nothing;
 1 MiB is roughly 17× the largest note a client could legitimately send — see
 [ADR-0012](../../../doc/adr/0012-blind-append-only-log.md) for the arithmetic.
 No cap looks inside; they bound size and nothing else. Bounding an *account*
-rather than one object is a separate, unbuilt concern, and the attachment
-store deliberately has no total of its own.
+rather than one object is a separate, unbuilt concern — the figure it would
+be enforced against now exists, below, and nothing yet refuses anything on
+the strength of it.
 
 **An attachment is addressed by the hash of its own ciphertext, and the
 client names the address.** `PUT /attachment/blobs/{hash}` takes a raw
@@ -214,6 +216,61 @@ the account has; a byte count is not a read, and `size_bytes` is a stored
 column precisely so that answering costs no blob bytes. What it will never
 answer is which note a blob belongs to — that needs the reference set, which
 only the client can see.
+
+**`GET /account/storage` says what an account holds, blindly.** Two figures
+and their sum:
+
+```json
+{"snapshots": {"count": 12, "bytes": 34567},
+ "blobs": {"count": 3, "bytes": 900000},
+ "total_bytes": 934567}
+```
+
+Separate rather than one number because they grow for different reasons and
+a user looking at a full account has to see which half is growing: history
+accumulates a version at a time, attachments a megabyte at a time.
+`total_bytes` is the figure a quota would be enforced against, once
+something enforces one. The account comes from the token, as everywhere
+else; there is no parameter that could name another.
+
+Neither figure reads anything. The snapshot bytes are a sum over
+`content_bytes`, a column Postgres generates from `content_json` and stores
+beside it, and the blob bytes a sum over `size_bytes`, denormalised for this
+one question a migration earlier — so no statement on either read path names
+`content_json` or `bytes`, which is a property the next reader can check by
+eye ([`persistence.md`](persistence.md)). The snapshot **count** is over
+versions carrying content, not over rows, so a record left holding only a
+tombstone reads as zero and zero: a tombstone is a fact about a record, not
+a version of it, and counting it would make the count and the bytes describe
+different sets. Key material is deliberately in neither figure — it is one
+row an account cannot work without, and refusing an account for the size of
+its own keyring would not be a quota.
+
+**`records:fetch` answers with a figure per record; `pull` does not.**
+`storage_by_record_id` sits beside `snapshots` — `{"snapshot_count": n,
+"content_bytes": n}` per record — the way `push` answers with
+`seq_by_client_change_id`. A caller that names records is asking about those
+records, so what their history costs is metadata about something already
+being asked for rather than a second endpoint. Its keys are exactly the
+records the answer carries.
+
+`pull` leaves the field **absent**, not null: the DTO is shared and Jackson's
+`non_null` inclusion drops it, so a pull answers exactly as it did before the
+field existed. That asymmetry is the design. A pull page holds many versions
+of one record rather than one of many, so the group-by would land on a call
+every device makes every five seconds; and echo suppression means a record
+only this device edits never arrives by pull at all, so the figure that
+mattered most would be the one that went stale.
+
+**What no endpoint will answer is the size of a note including its
+attachments.** That needs to know which blobs a record references, which is
+readable only from an encrypted document, so it is permanently a client-side
+join: the client takes the per-record figures from `records:fetch` and the
+sizes from `GET /attachment/blobs`, and charges a deduplicated blob to every
+note that references it. Per-note figures therefore do not sum to
+`total_bytes`, deliberately, and the surface rendering them says so
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+r4, r8).
 
 **The purge endpoints are atomic server-side**, so a client crash cannot
 leave a half-deleted note, and `snapshots:purge` refuses to delete the

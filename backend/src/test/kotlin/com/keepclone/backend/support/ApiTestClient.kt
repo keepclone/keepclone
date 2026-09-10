@@ -66,6 +66,9 @@ class ApiTestClient(
             header("Authorization", "Bearer $token")
         }.andReturn()
 
+    fun accountStorage(token: String): MvcResult =
+        getJson("/account/storage", token)
+
     fun readKeyMaterial(token: String): MvcResult =
         getJson("/account/key-material", token)
 

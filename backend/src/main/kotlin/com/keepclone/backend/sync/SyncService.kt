@@ -1,5 +1,6 @@
 package com.keepclone.backend.sync
 
+import com.keepclone.backend.account.StorageFigures
 import com.keepclone.backend.auth.AuthenticatedDevice
 import com.keepclone.backend.auth.DeviceDirectory
 import com.keepclone.backend.sync.dto.FetchRecordsRequest
@@ -13,6 +14,7 @@ import com.keepclone.backend.sync.dto.RECORD_GROUP_REFUSED
 import com.keepclone.backend.sync.dto.RECORD_ID_MALFORMED
 import com.keepclone.backend.sync.dto.RECORD_ID_PATTERN
 import com.keepclone.backend.sync.dto.RECORD_VERSION_MOVED
+import com.keepclone.backend.sync.dto.RecordStorageDto
 import com.keepclone.backend.sync.dto.RejectedSnapshotDto
 import com.keepclone.backend.sync.dto.RemoteSnapshotDto
 import com.keepclone.backend.sync.dto.SNAPSHOT_CONTENT_BLANK
@@ -256,22 +258,36 @@ class SyncService(
     }
 
     /**
-     * Returns specific records by id, without a cursor scan.
+     * Returns specific records by id, without a cursor scan, and says what
+     * each one's history costs.
      *
      * Bootstrap needs this: a fresh device derives its settings record id and
      * fetches it directly, rather than decrypting the whole account before it
      * can render anything. Only the newest version of each is returned --
      * nothing here is interested in history.
+     *
+     * The figures are the exception, and they are about the history this
+     * call declines to send: how many versions the record holds and what
+     * they cost. A caller that names a record is asking about that record,
+     * so the number rides on the answer rather than on a second endpoint
+     * (`PullResponse.storageByRecordId` says why `pull` carries none). Both
+     * statements read the same rows and neither reads content -- the second
+     * sums a column Postgres generates from `content_json` without this
+     * side ever naming it.
      */
     @Transactional(readOnly = true)
     fun fetchRecords(
         caller: AuthenticatedDevice,
         request: FetchRecordsRequest,
     ): PullResponse {
-        val rows = snapshots.latestByRecordIds(caller.accountId, request.recordIds)
+        val accountId = caller.accountId
+        val rows = snapshots.latestByRecordIds(accountId, request.recordIds)
+        val figures =
+            snapshots.storageFiguresByRecordId(accountId, request.recordIds)
         return PullResponse(
             snapshots = rows.map { it.toDto() },
             nextCursor = SyncCursorDto(value = null),
+            storageByRecordId = figures.mapValues { (_, it) -> it.toDto() },
         )
     }
 
@@ -394,6 +410,11 @@ private fun SnapshotDto.refusal(reason: String, field: String?) =
  * arrived by cursor scan or by id, so a field present in one answer and
  * missing from the other would make the two disagree.
  */
+private fun StorageFigures.toDto() = RecordStorageDto(
+    snapshotCount = count,
+    contentBytes = bytes,
+)
+
 private fun Snapshot.toDto() = RemoteSnapshotDto(
     seq = seq,
     recordId = recordId,

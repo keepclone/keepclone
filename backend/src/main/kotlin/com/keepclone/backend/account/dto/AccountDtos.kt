@@ -44,3 +44,38 @@ data class StoreKeyMaterialRequest(
     @field:Size(max = KEY_MATERIAL_MAX_LENGTH)
     val materialJson: String,
 )
+
+/**
+ * How many things of one kind an account holds, and what they cost.
+ *
+ * Its own type rather than the port's `StorageFigures`, which carries the
+ * same pair: the port is what two slices agree on and this is what the wire
+ * promises, and they change for different reasons. A quota field added to
+ * the first must not appear on the second by having forgotten to stop it.
+ */
+data class StorageFiguresDto(val count: Long, val bytes: Long)
+
+/**
+ * What an account is storing, in the two forms it stores anything.
+ *
+ * Separate figures rather than one number, because they grow for different
+ * reasons and a user looking at a full account needs to know which: history
+ * accumulates a version at a time and attachments arrive a megabyte at a
+ * time. [totalBytes] is their sum and the figure a quota would be enforced
+ * against.
+ *
+ * **Not the size of a note including its attachments, and no field here
+ * will ever be.** That needs to know which blobs a record references, which
+ * is readable only from an encrypted document
+ * (`doc/adr/0014-attachments-as-content-addressed-blobs.md` r4,
+ * `doc/adr/0001-server-never-reads-note-content.md`). A client joins the
+ * per-record figures on `POST /sync/records:fetch` with the blob sizes it
+ * gets from `GET /attachment/blobs`, charging a deduplicated blob to every
+ * note that references it -- so per-note figures deliberately do not sum to
+ * [totalBytes], and the surface rendering them says so.
+ */
+data class AccountStorageResponse(
+    val snapshots: StorageFiguresDto,
+    val blobs: StorageFiguresDto,
+    val totalBytes: Long,
+)

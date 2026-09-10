@@ -8,6 +8,8 @@ KeyMaterial, KeyMaterialService       the wrapped keys, stored and returned
 RegistrationService                   creating an account, and its first key
 RegistrationProperties                whether registration is open at all
 AccountSequence                       has this account moved past a `seq`
+AccountStorage.kt                     the two storage ports, declared here
+AccountStorageService, …Controller    what the account holds, added up
 ```
 
 ## Why the line falls here and not around `auth/`
@@ -96,6 +98,41 @@ A caller that reads it outside a transaction gets an honest answer and no
 lock at all, because the lock is released with the statement. That is the
 one way to use it that quietly means nothing, which is why it is written
 down here as well as on the method.
+
+## Two ports this slice declares and does not implement
+
+`SnapshotStorage` and `BlobStorage` are in `AccountStorage.kt`, and their
+implementations are in `sync/` and `attachment/`. **That is the reverse of
+every other port on this side**, where the provider publishes the class and
+the reacher imports it — `AccountSequence` above is the ordinary shape.
+
+The question is this slice's: a quota is a fact about an account, so what an
+account holds belongs where the account is. Neither answer is. And the
+ordinary direction is not available in either case:
+
+```text
+account -> attachment    closes a cycle: attachment -> account already exists
+account -> sync          the first arrow ever pointing into sync/
+```
+
+Declaring the ports on the asking side leaves both arrows pointing at
+`account/` and nothing pointing into `sync/`
+([ADR-0025](../../../../doc/adr/0025-backend-slices-own-their-tables.md),
+2026-09-10). `AccountStorageService` asks both and sums, and is the only
+place the total is computed — a third kind of stored thing is a third port
+and one more term, not a rewrite of the question.
+
+**Nothing at a call site says any of this**, which is why it is here, on
+both other slice pages, and in the KDoc. A later reader "tidying"
+`SnapshotStorage` into `sync/` restores the cycle, and only `cairn arch
+check` would say so.
+
+The figures themselves stay blind: each side sums a column it keeps beside
+what it describes, and neither statement names `content_json` or `bytes`
+([`../../architecture/persistence.md`](../../architecture/persistence.md)).
+Key material is counted by neither — it is one row an account cannot work
+without, and refusing an account for the size of its own keyring would not
+be a quota.
 
 ## What a change here obliges
 

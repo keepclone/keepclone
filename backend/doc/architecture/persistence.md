@@ -6,14 +6,14 @@
 | `account_key_material` | `account/` | the account's wrapped keyring, one opaque document per account |
 | `account_keys`         | `auth/` | hashed API keys, one-to-many per account |
 | `auth_devices`         | `auth/` | one row per installation; hashed bearer token, last seen, which key enrolled it — deliberately no name, and no sync state |
-| `sync_snapshots`       | `sync/` | the append-only log: one row per record version |
+| `sync_snapshots`       | `sync/` | the append-only log: one row per record version, each carrying its own size |
 | `sync_device_cursors`  | `sync/` | how far each device has pulled |
 | `sync_maintenance`     | `sync/` | one row: where the daily pass last looked for new devices |
 | `attachment_blobs`     | `attachment/` | one row per encrypted attachment, keyed by the hash of its own ciphertext — no note id, no reference count, ever |
 
 Migrations are immutable and a change is a new `V<n>__<name>.sql`.
 
-## Seven details that are load-bearing
+## Eight details that are load-bearing
 
 ### Sequence allocation
 
@@ -65,6 +65,39 @@ account's whole stored set and a quota sums it, and both want byte counts
 rather than bytes — so the listing statement never names `bytes` at all. That
 is a property the next reader can check by eye, where `octet_length(bytes)`
 is a claim about when Postgres detoasts.
+
+### A snapshot's size is generated, not written
+
+`sync_snapshots.content_bytes` is
+`integer generated always as (octet_length(content_json)) stored`, added by
+`V3__snapshot_content_bytes.sql`, and
+`idx_sync_snapshots_account_record` was recreated there with
+`include (content_bytes)` so the sums do not fall back to the heap for a
+value that sits on the TOAST-able column they exist to avoid touching.
+
+It is the same denormalisation as `size_bytes` above and deliberately not
+the same mechanism. A blob's bytes arrive in one piece and are never
+rewritten, so a plain column filled by the insert is a single definition of
+the number. The snapshot log is written by a client, a row at a time, for
+ever — a plain column there would be a second definition of a number the
+value already determines, kept in step by nothing. Postgres maintains this
+one, so there is no write path to keep honest, no backfill (the `alter`
+computes it for whatever is already stored) and no way for it to drift.
+`push` and `appendSnapshot` are untouched, and an insert that named
+`content_bytes` would be an error Postgres does not raise until somebody
+writes one.
+
+That definition is the **one place** a snapshot's content is measured. No
+statement in Kotlin names `content_json` to get a size, which is the same
+check-by-eye property `size_bytes` buys for blobs.
+
+Two consequences worth stating. The column is null exactly where
+`content_json` is — on a tombstone — so `count(content_bytes)` means
+"versions carrying content" without a second predicate, and a record left
+holding only a tombstone reads as zero and zero. And whoever first deploys
+this should know the `alter` **rewrites the table** and the index is rebuilt:
+free today, because nothing is deployed and no instance holds data, and not
+a metadata-only step.
 
 ### The collection rail is a lock, not a comparison
 

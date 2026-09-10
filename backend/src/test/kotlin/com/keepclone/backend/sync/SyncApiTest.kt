@@ -433,6 +433,67 @@ class SyncApiTest @Autowired constructor(
     }
 
     @Test
+    fun `fetching by id says what each record's history costs`() {
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, "one")
+        push(deviceA, recordId, "three")
+
+        val result = api.readJson(api.fetchRecords(deviceB, listOf(recordId)))
+
+        // Every version the record holds, not the one version this call
+        // returns: the figure is about the history the answer leaves out.
+        val figures = result["storage_by_record_id"][recordId]
+        assertThat(figures["snapshot_count"].asLong()).isEqualTo(2)
+        assertThat(figures["content_bytes"].asLong()).isEqualTo(8)
+    }
+
+    @Test
+    fun `a record left holding only a tombstone costs nothing`() {
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, "gone")
+        api.purgeRecord(deviceA, recordId)
+
+        val result = api.readJson(api.fetchRecords(deviceB, listOf(recordId)))
+
+        // The record is still there and still answered for -- a tombstone is
+        // a fact about it, not a version of it, so it is counted as neither
+        // a snapshot nor a byte.
+        assertThat(result["snapshots"][0]["deleted"].asBoolean()).isTrue()
+        val figures = result["storage_by_record_id"][recordId]
+        assertThat(figures["snapshot_count"].asLong()).isZero()
+        assertThat(figures["content_bytes"].asLong()).isZero()
+    }
+
+    @Test
+    fun `a record the account does not hold appears in neither answer`() {
+        val recordId = UUID.randomUUID().toString()
+        push(deviceA, recordId, "one")
+        val stranger = newAccountDevice()
+
+        val result = api.readJson(api.fetchRecords(stranger, listOf(recordId)))
+
+        // The keys of the map are exactly the records the answer carries, so
+        // a client can put the two side by side without reconciling them --
+        // and a record belonging to somebody else is in neither.
+        assertThat(result["snapshots"]).isEmpty()
+        assertThat(result["storage_by_record_id"]).isEmpty()
+    }
+
+    @Test
+    fun `a pull carries no storage figures at all`() {
+        push(deviceA, UUID.randomUUID().toString(), "one")
+
+        val pulled = api.readJson(api.pull(deviceB))
+
+        // Absent from the JSON rather than present and null. Asserted on the
+        // response body for that reason: a deserialized DTO would hold null
+        // either way, and what is being pinned is that a pull answers exactly
+        // as it did before this field existed.
+        assertThat(pulled["snapshots"]).hasSize(1)
+        assertThat(pulled.has("storage_by_record_id")).isFalse()
+    }
+
+    @Test
     fun `an empty push is accepted`() {
         val result = api.push(deviceA, """{"snapshots":[]}""")
 

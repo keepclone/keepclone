@@ -6,7 +6,7 @@ area: backend
 status: accepted
 built: full
 decided: 2026-08-07
-revised: [2026-08-19, 2026-08-20]
+revised: [2026-08-19, 2026-08-20, 2026-09-10]
 rationale:
   - id: r1
     kind: empirical
@@ -123,6 +123,8 @@ another, it calls a published port and the call points one way:
 | sync -> auth | `DeviceDirectory.existing(deviceRowIds)` |
 | sync -> auth | `DeviceDirectory.enrolledSince(instant, after, limit)` |
 | sync -> auth | `DeviceDirectory.hasDevices(accountId)` |
+| sync -> account | `SnapshotStorage.figuresFor(accountId)` — declared by the consumer, see the 2026-09-10 revision |
+| attachment -> account | `BlobStorage.figuresFor(accountId)` — likewise |
 
 `auth/` names no other slice. Nothing points back into `sync/`.
 
@@ -246,3 +248,60 @@ amending it again rather than reverting a numbered step.
   this port: **a resumable pass has to page on a unique key.** A key that is
   merely usually-distinct gives a loop that usually advances, and the case
   where it does not is invisible until it happens.
+
+- **2026-09-10** — **A port may be declared by the consumer**, where the
+  ordinary direction would close a cycle (task `F027`). Two rows above are
+  the first: `SnapshotStorage` and `BlobStorage` live in `account/` and are
+  implemented in `sync/` and `attachment/`.
+
+  Every port before these was a class the *provider* published and the
+  reacher imported — `RegistrationPolicy`, `AccountKeyService`,
+  `DeviceDirectory`, `AccountSequence`. That idiom is unchanged as the
+  default, and this entry names the one condition that overrides it.
+
+  **The case that forced it.** An account's total storage is a fact about an
+  account, so `GET /account/storage` belongs on the slice that *is* the
+  account; but the bytes are in two other slices' tables and this decision
+  forbids reading them from here. Both ordinary edges were unavailable, for
+  two different reasons:
+
+  ```text
+  account -> attachment    closes a cycle: attachment -> account exists,
+                           for AccountSequence
+  account -> sync          the first arrow ever pointing into sync/, which
+                           "nothing points back into sync/" above forbids
+  ```
+
+  The package cycle is r1's original finding verbatim, and the second would
+  cost the property that makes `sync/` the top of the graph. Moving the
+  endpoint instead only relocates the problem: on `sync/` it names an
+  account question after the wrong slice, and on `server/` it still needs
+  the arrow into `sync/`.
+
+  Inverting both ports leaves every arrow pointing at `account/` and nothing
+  pointing into `sync/`. The registry records it the same way it records any
+  other edge — on the slice that writes the import, which is still the
+  implementing side — so `cairn arch check` needs nothing new to see it.
+
+  **The condition, stated so it does not spread.** Declare a port on the
+  consumer only when the ordinary direction would close a cycle or violate a
+  recorded direction, and the question genuinely belongs to the consumer.
+  Convenience is not a reason: an inverted port is harder to read, because
+  nothing at the call site says why the interface is where it is. That cost
+  is paid in prose — the KDoc on both interfaces, the two slice pages, the
+  registry README and this entry — because the failure mode is a later
+  reader "tidying" the interface into the slice that implements it, which
+  restores the cycle and is caught by nothing but `cairn arch check`.
+
+  **The "a slice can publish too much" cost above now cuts both ways.** A
+  declared port can grow as easily as a published one, and `account/` has
+  less reason to notice: it is not the slice paying for the implementation.
+  Both are one method over one account the caller already named, answering
+  a pair of numbers, and the table above is still the review surface.
+
+## Relations
+
+The 2026-09-10 revision is what
+[ADR-0016](0016-snapshot-cadence-and-retention.md)'s storage metrics are
+built on: that record decides the figures exist and this one decides where
+the question may live.

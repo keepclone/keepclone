@@ -8,11 +8,12 @@ learns from it. The client-side ordering that drives these calls is
 ## The log
 
 ```sql
-seq, account_id, record_id, content_json, deleted, client_change_id
+seq, account_id, record_id, content_json, deleted, client_change_id,
+content_bytes
 ```
 
-Six columns, and the server's knowledge of a record is exhausted by its
-identity and its approximate size
+Seven columns, and the server's knowledge of a record is exhausted by its
+identity and its size
 ([ADR-0012](../adr/0012-blind-append-only-log.md)).
 
 - **`seq` is per-account**, allocated by a counter on `accounts` under the
@@ -27,6 +28,14 @@ identity and its approximate size
 - **No timestamps.** Order comes from `seq`. A per-write timestamp is a
   precise activity timeline and buys nothing the design needs. Times the UI
   wants travel inside the payload.
+- **`content_bytes` is generated, not sent.** Postgres computes it from
+  `content_json` and stores it, so it is not a seventh thing a client tells
+  the server — it is the size the server could always have measured, written
+  down once so that summing it never touches the envelope
+  ([ADR-0016](../adr/0016-snapshot-cadence-and-retention.md)). It is what
+  `GET /account/storage` and the per-record figures on `records:fetch` add
+  up; the "approximate size" the log always leaked is now exact and
+  answerable, and the account it belongs to is the only one that can ask.
 
 ## Content is opaque
 
@@ -138,7 +147,9 @@ returns those bytes unchanged and answers `blob_not_found` for an address
 this account does not hold; a keyset-paged listing of `(hash, size)`, which
 is the stored set a collecting device subtracts its reference set from; and
 `:collect`, which proposes hashes against the account `seq` the device
-observed. Uploading the same bytes twice leaves one row and answers 200
+observed. A fifth, on the account rather than the store —
+`GET /account/storage` — adds an account's blob bytes to its snapshot bytes
+and answers the total. Uploading the same bytes twice leaves one row and answers 200
 rather than 201 — and makes the blob young again, which the grace window
 below depends on. One blob is capped at 10 MiB, enforced by the read rather
 than by `Content-Length`.
@@ -147,9 +158,11 @@ Reclaiming a blob nothing references runs on four rails, and the two the
 server holds are in `:collect`: the whole proposal is refused with
 `account_seq_moved` if `accounts.last_seq` has moved since the device
 computed its reference set, and a blob younger than the grace window survives
-and comes back in `kept` with reason `too_young`. The server can sum an
+and comes back in `kept` with reason `too_young`. The server sums an
 account's stored bytes without reading any of them, and can never say which
-note a blob belongs to — both in ADR-0014.
+note a blob belongs to — both in ADR-0014. Which is why the size of a note
+*including* its attachments is a client-side join and per-note figures do
+not sum to the account total.
 
 **The client half is not built, and neither is collection.** Rails 1 and 2
 run on the device, and nothing yet uploads, fetches or sweeps.

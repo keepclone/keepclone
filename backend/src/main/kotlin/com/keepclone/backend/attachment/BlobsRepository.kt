@@ -1,5 +1,6 @@
 package com.keepclone.backend.attachment
 
+import com.keepclone.backend.account.StorageFigures
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.util.UUID
@@ -116,6 +117,38 @@ class BlobsRepository(private val jdbc: JdbcClient) {
             )
         }.list()
     }
+
+    /**
+     * How many blobs this account holds, and what they come to.
+     *
+     * **This statement must never name `bytes`**, for the reason [page]
+     * does not: it walks every blob the account has, and selecting the
+     * column would drag an account's entire attachment storage through JVM
+     * heap to answer a question about sizes. `size_bytes` is stored for
+     * exactly this.
+     *
+     * `count(*)` rather than a count over `size_bytes`, unlike sync's side
+     * of the same question: every blob row has bytes, so there is no row
+     * here that is a fact about a blob rather than a blob.
+     *
+     * `sum` over no rows is null, so an account holding no attachments
+     * would otherwise answer with an absent figure rather than a zero one.
+     */
+    fun storageFigures(accountId: UUID): StorageFigures = jdbc.sql(
+        """
+        select count(*) as count, coalesce(sum(size_bytes), 0) as bytes
+        from attachment_blobs
+        where account_id = :accountId
+        """.trimIndent(),
+    )
+        .param("accountId", accountId)
+        .query { rs, _ ->
+            StorageFigures(
+                count = rs.getLong("count"),
+                bytes = rs.getLong("bytes"),
+            )
+        }
+        .single()
 
     /**
      * Deletes the named blobs that are older than [graceSeconds], answering

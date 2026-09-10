@@ -43,6 +43,15 @@ Where one slice needs something from another it calls a narrow published
 class, and the arrow points one way. `auth/` imports no other slice, and
 nothing points into `sync/`.
 
+Two of those classes are declared by the slice that *asks* rather than the
+one that answers — `account/`'s `SnapshotStorage` and `BlobStorage`,
+implemented in `sync/` and `attachment/`. That is what keeping the two rules
+above true costs when the question belongs to `account/` and both answers
+are elsewhere; the registry records the edge on the implementing side all
+the same, and
+[ADR-0025](../../../doc/adr/0025-backend-slices-own-their-tables.md)'s
+2026-09-10 revision states the one condition that permits it.
+
 `attachment/` is the newest cut and the one that looks closest to a wrong
 line: it stores opaque blobs, as `sync/` stores opaque snapshots. It is
 separate because the *shape* is different rather than merely bigger — a blob

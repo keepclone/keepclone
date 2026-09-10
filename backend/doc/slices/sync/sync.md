@@ -3,6 +3,8 @@
 Push, pull, the two purges, the device cursors and the tombstone sweep.
 Nothing in the server points into this slice: it is the top of the graph,
 and the only thing that reads `sync_snapshots` and `sync_device_cursors`.
+Keeping it the top is what shapes the one port it implements for somebody
+else, below.
 
 ## The rules that live here
 
@@ -36,6 +38,36 @@ It is written here rather than as an `approved_exception` because there is
 no import to record. No registry field can hold it, and `cairn arch
 check` cannot find it either — the scan reads import statements, and there
 is none — which is exactly why it is on this page.
+
+## The one port this slice implements rather than publishes
+
+`SyncSnapshotStorage` implements `account.SnapshotStorage` — a port declared
+in `account/` and implemented here, which is the reverse of every other edge
+on this side.
+
+It is the shape "nothing points into `sync/`" forces. The question is
+`account/`'s (a quota is a fact about an account, and `GET /account/storage`
+is where it is answered), the answer is this slice's, and an
+`account -> sync` import would be the first arrow ever aimed at this
+package. Declaring the port on the asking side turns it round
+([ADR-0025](../../../../doc/adr/0025-backend-slices-own-their-tables.md),
+2026-09-10). It stays one method over one account, like `DeviceDirectory`'s
+three going the other way — there is no way to walk it into a listing.
+
+**It costs no read of content.** `SnapshotsRepository` sums `content_bytes`,
+a column Postgres generates from `content_json` and stores beside it, so no
+statement here names `content_json` to get a size
+([`../../architecture/persistence.md`](../../architecture/persistence.md)).
+The count is over versions carrying content, so a tombstone adds to neither
+figure.
+
+The same figures per record ride on `records:fetch`, in
+`storage_by_record_id`. **`pull` deliberately carries none** — it runs every
+few seconds on every device, its page holds many versions of one record
+rather than one of many, and echo suppression means a record only one device
+edits never arrives by pull at all, so the figure that mattered most would
+be the one that went stale. The field is nullable and left null there, which
+`non_null` inclusion turns into an absent field rather than a null one.
 
 ## Two persistence styles, deliberately
 

@@ -16,12 +16,19 @@ may_depend_on:
   - slice: account
     via:
       - com.keepclone.backend.account.AccountSequence
+      - com.keepclone.backend.account.BlobStorage
+      - com.keepclone.backend.account.StorageFigures
     why: >-
       Collection refuses a proposal computed from an account position the
       account has since left behind, and the position is `accounts.last_seq` —
       `account/`'s column. It is asked through a class that states the one
       question and holds the row against allocation while the answer is acted
       on, rather than by reading the table from here.
+
+      And what an account's blobs cost is asked of this slice rather than
+      answered by it: `account/` declares `BlobStorage` and this slice
+      implements it, which keeps the one arrow between them pointing the way
+      it already pointed.
 
 approved_exceptions: []
 
