@@ -50,6 +50,17 @@ enough to launch Gradle — do not add a system JDK requirement.
 - **`snapshots:purge` must refuse to delete the highest `seq` for a note.**
   The purge list comes from client-side logic; this rail is what stops a
   buggy client from deleting a note's only remaining content.
+- **The same division of labour governs attachments, with two rails here.**
+  Which blobs are unreferenced is decided on the device -- only a client can
+  read the documents that reference them -- and this side refuses a proposal
+  whose `observed_seq` the account has moved past, and any blob younger than
+  the grace window. The first is a *locking* read of the account row, not a
+  comparison; `backend/doc/architecture/persistence.md` says why (ADR-0014).
+- **Never add a column that attributes a blob to a note.** Not a record id,
+  not a reference count, not a device id. The server may sum bytes per
+  account and per record, and may never say what a note holds *including* its
+  blobs -- that needs the reference set only the client can see (ADR-0014 r4,
+  r8).
 - **`seq` comes from the account's counter under the advisory lock** — never
   from a Postgres sequence (it does not roll back) and never from
   `max(seq) + 1` (it walks backwards after a purge and reissues numbers).
@@ -65,8 +76,8 @@ enough to launch Gradle — do not add a system JDK requirement.
 ## Conventions
 
 - **Package by capability** (`config/`, `server/`, `account/`, `auth/`,
-  `sync/`), controller -> service -> repository. No extra abstraction layers:
-  this application appends rows and reads ranges.
+  `sync/`, `attachment/`), controller -> service -> repository. No extra
+  abstraction layers: this application appends rows and reads ranges.
 - **A repository is named after the rows it holds**, and the table after the
   slice that owns them: `sync_snapshots` is reached through
   `SnapshotsRepository`, `sync_device_cursors` through
@@ -86,10 +97,13 @@ enough to launch Gradle — do not add a system JDK requirement.
   it. Migrations are immutable once merged — add `V<n>__<name>.sql`, never
   edit an applied one.
 - **JPA for entities with mutable identity** (accounts, keys, devices).
-  **`JdbcClient` and plain SQL for `sync_snapshots` and
-  `sync_device_cursors`**, which need `insert ... on conflict do nothing
-  returning`, `greatest(...)` upserts and keyset scans that JPA cannot
-  express. Do not "unify" these; each is used where it fits.
+  **`JdbcClient` and plain SQL for `sync_snapshots`, `sync_device_cursors`
+  and `attachment_blobs`**, which need `insert ... on conflict do nothing
+  returning`, `greatest(...)` upserts, keyset scans and a `returning` delete
+  that JPA cannot express. Do not "unify" these; each is used where it fits.
+  The one native query outside them is `AccountRepository.lockAndReadLastSeq`,
+  because JPA's `PESSIMISTIC_WRITE` can only render `for update` and the lock
+  mode there is the point.
 - **DTOs are Kotlin data classes with camelCase properties.** The wire
   format is snake_case, handled globally by
   `spring.jackson.property-naming-strategy` — do not annotate per field.

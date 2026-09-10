@@ -109,6 +109,55 @@ class ApiTestClient(
     fun purgeSnapshots(token: String, seqs: List<Long>): MvcResult =
         postJson("/sync/snapshots:purge", mapOf("seqs" to seqs), token)
 
+    /**
+     * Uploads a blob as a raw body, the way the client will.
+     *
+     * [declaredLength] overrides the `Content-Length` MockMvc computes, so a
+     * test can send a body that lies about its own size -- which is the case
+     * the size cap has to survive without help from the header.
+     */
+    fun uploadBlob(
+        token: String,
+        ciphertextHash: String,
+        bytes: ByteArray,
+        declaredLength: Long? = null,
+    ): MvcResult = mockMvc.put(
+        "/attachment/blobs/{ciphertextHash}",
+        ciphertextHash,
+    ) {
+        declareApiVersion()
+        contentType = MediaType.APPLICATION_OCTET_STREAM
+        content = bytes
+        declaredLength?.let { header("Content-Length", it) }
+        header("Authorization", "Bearer $token")
+    }.andReturn()
+
+    fun downloadBlob(token: String, ciphertextHash: String): MvcResult =
+        mockMvc.get("/attachment/blobs/{ciphertextHash}", ciphertextHash) {
+            declareApiVersion()
+            header("Authorization", "Bearer $token")
+        }.andReturn()
+
+    fun listBlobs(token: String, after: String? = null): MvcResult =
+        mockMvc.get("/attachment/blobs") {
+            declareApiVersion()
+            after?.let { param("after", it) }
+            header("Authorization", "Bearer $token")
+        }.andReturn()
+
+    fun collectBlobs(
+        token: String,
+        observedSeq: Long,
+        ciphertextHashes: List<String>,
+    ): MvcResult = postJson(
+        "/attachment/blobs:collect",
+        mapOf(
+            "observed_seq" to observedSeq,
+            "ciphertext_hashes" to ciphertextHashes,
+        ),
+        token,
+    )
+
     fun putJson(path: String, body: Map<String, Any?>, token: String? = null): MvcResult =
         mockMvc.put(path) {
             declareApiVersion()

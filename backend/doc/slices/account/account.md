@@ -7,6 +7,7 @@ Account, AccountRepository            identity, and the seq counter
 KeyMaterial, KeyMaterialService       the wrapped keys, stored and returned
 RegistrationService                   creating an account, and its first key
 RegistrationProperties                whether registration is open at all
+AccountSequence                       has this account moved past a `seq`
 ```
 
 ## Why the line falls here and not around `auth/`
@@ -66,6 +67,35 @@ it back. The server cannot tell that call from an adoption — both fill an
 empty slot on an account with records, and only the client knows which
 keyring it is holding — so the two have separate routes and the claim rides
 the route. `restore` still creates and never replaces.
+
+## The port this slice publishes about `last_seq`, and what it locks
+
+`AccountSequence.hasAdvancedSince(accountId, observedSeq)` is the whole of
+what another slice may ask about the counter: one account the caller already
+named, one boolean back, and no way to walk it into a number.
+
+**Answering it takes a lock, and that is the point of it.** It reads the
+account row `for no key update` and holds it until the caller's transaction
+ends, so no sequence can be allocated between the answer and whatever the
+caller does on the strength of it. `attachment/` uses it as a
+compare-and-swap over the account as a whole before deleting blobs a device
+has decided are unreferenced
+([ADR-0014](../../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
+rail 3); an unlocked read would answer truthfully and let a push commit in
+the gap, which closes that race *nearly*.
+
+`for no key update` and not `for update` deliberately. It is the mode
+`push`'s own `update accounts set last_seq = …` takes, so the two conflict
+and a sequence cannot be handed out while it is held; and it leaves `for key
+share` alone, which is what any insert referencing this account acquires, so
+an attachment upload is not queued behind a caller of this method. That is
+why it is a native query rather than JPA's `PESSIMISTIC_WRITE`, which can
+only render `for update`.
+
+A caller that reads it outside a transaction gets an honest answer and no
+lock at all, because the lock is released with the statement. That is the
+one way to use it that quietly means nothing, which is why it is written
+down here as well as on the method.
 
 ## What a change here obliges
 

@@ -9,10 +9,11 @@
 | `sync_snapshots`       | `sync/` | the append-only log: one row per record version |
 | `sync_device_cursors`  | `sync/` | how far each device has pulled |
 | `sync_maintenance`     | `sync/` | one row: where the daily pass last looked for new devices |
+| `attachment_blobs`     | `attachment/` | one row per encrypted attachment, keyed by the hash of its own ciphertext — no note id, no reference count, ever |
 
 Migrations are immutable and a change is a new `V<n>__<name>.sql`.
 
-## Five details that are load-bearing
+## Seven details that are load-bearing
 
 ### Sequence allocation
 
@@ -52,6 +53,47 @@ under push's advisory lock, so a committed mark of `M` means every row up to
 `M` is already visible to the query that follows. `pull` deliberately does
 not take that lock itself — the early read gives the same guarantee without
 blocking every write behind a read that runs every five seconds per device.
+
+### The blob column is `external`, and its size is stored beside it
+
+Ciphertext does not compress, so `attachment_blobs.bytes` on the default
+`extended` storage would spend a compression pass on every insert that cannot
+win; `set storage external` keeps it out of line and skips the attempt.
+
+`size_bytes` is denormalised for a different reason. Collection lists an
+account's whole stored set and a quota sums it, and both want byte counts
+rather than bytes — so the listing statement never names `bytes` at all. That
+is a property the next reader can check by eye, where `octet_length(bytes)`
+is a claim about when Postgres detoasts.
+
+### The collection rail is a lock, not a comparison
+
+```yaml
+trap:
+  binds:
+    - backend/src/main/kotlin/com/keepclone/backend/attachment/**
+    - backend/src/main/kotlin/com/keepclone/backend/account/AccountSequence.kt
+```
+
+A device proposes blobs for collection against the `seq` it observed, and the
+server refuses the whole proposal if `accounts.last_seq` has moved
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
+rail 3). Reading the counter and comparing it is not enough: a push committing
+between the answer and the delete lands a note whose references this proposal
+never saw, and the blob goes anyway. The read is therefore `select last_seq …
+for no key update`, which holds the account row until the collecting
+transaction ends.
+
+**`for no key update` and not `for update`, deliberately.** It is the mode
+`push`'s own `update accounts set last_seq = …` takes, so the two conflict and
+no sequence can be handed out while it is held — and it leaves `for key share`
+alone, which is what any insert referencing the account acquires, so an
+attachment upload is not queued behind a collection. It is a native query for
+exactly this reason: JPA's `PESSIMISTIC_WRITE` can only render `for update`.
+
+Nothing fails if someone simplifies it into a plain read. What notices is
+`BlobCollectionTest`'s "a push cannot commit while a proposal holds the
+account", which is the only test in this repository that would.
 
 ### Idempotency
 

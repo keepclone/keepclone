@@ -9,11 +9,11 @@ covers only what is local to the backend.
 | Page | What you will find there |
 |---|---|
 | [What the server is](architecture/slices.md) | Its three jobs, everything it deliberately does not do, and why there are two persistence styles |
-| [How it is cut](slices/README.md) | The eight slices, what each owns, the ports between them — the registry, one directory per slice |
-| [Persistence](architecture/persistence.md) | The seven tables and their owners, plus the five details that are load-bearing: sequence allocation, the advisory lock, `pull`'s read order, idempotency, the empty-page cursor write |
+| [How it is cut](slices/README.md) | The nine slices, what each owns, the ports between them — the registry, one directory per slice |
+| [Persistence](architecture/persistence.md) | The eight tables and their owners, plus the seven details that are load-bearing: sequence allocation, the advisory lock, `pull`'s read order, blob storage, the collection lock, idempotency, the empty-page cursor write |
 | [Tombstone collection](architecture/tombstone-collection.md) | The daily seed / sweep / collect pass, and the three ways of getting its cursor set wrong |
 | [Authentication](architecture/authentication.md) | API keys versus device tokens, why hashing is SHA-256, `last_seen_at`, the inactivity sign-out, open registration |
-| [The API](architecture/api.md) | Every endpoint, and the rules that hold across all of them: the version floor, account-from-token, per-record push atomicity, the two size caps, the purge rails |
+| [The API](architecture/api.md) | Every endpoint, and the rules that hold across all of them: the version floor, account-from-token, per-record push atomicity, the three size caps, the purge and collection rails |
 | [What is not built yet](architecture/scope-and-limits.md) | The backend-specific half of the root doc's list |
 | [Conventions](architecture/conventions.md) | Stack choices, Flyway's ownership of the schema, Testcontainers, tests that drive HTTP |
 | [Testing](architecture/testing.md) | How to run them, and how `smoke_test.py` divides the wire with the client's own checks |

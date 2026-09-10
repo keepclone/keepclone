@@ -1,6 +1,6 @@
 # How the server is cut
 
-Eight slices, each a directory here holding a `meta.yml` a program reads
+Nine slices, each a directory here holding a `meta.yml` a program reads
 and a page a person reads. The format is
 [`doc/architecture/slices/schema.yml`](../../../doc/architecture/slices/schema.yml)
 at the repository root; `cairn arch check` says whether this registry is
@@ -18,6 +18,7 @@ page is the cut.
 | [`account`](account/account.md) | `account/` | the account and its opaque documents; registration |
 | [`auth`](auth/auth.md) | `auth/` | credentials in both forms, and the act of proving one |
 | [`sync`](sync/sync.md) | `sync/` | push, pull, purge, the snapshot log and its device cursors |
+| [`attachment`](attachment/attachment.md) | `attachment/` | the blob store: an account's attachments, addressed by their own hash |
 | [`schema`](schema/schema.md) | `db/migration/` | the Flyway sequence, which owns the database schema |
 | [`test-support`](test-support/test-support.md) | `test/…/support/` | the Postgres container, and the client the API tests drive |
 
@@ -28,25 +29,30 @@ answer for it
 ## The edges
 
 ```text
-config  ──▶ account, auth, server        composition root
-server  ──▶ account
-account ──▶ auth
-sync    ──▶ auth
-auth    ──▶ nothing
+config     ──▶ account, attachment, auth, server   composition root
+server     ──▶ account
+account    ──▶ auth
+sync       ──▶ auth
+attachment ──▶ account, auth
+auth       ──▶ nothing
 ```
 
 | Edge | Port |
 |---|---|
 | `config → account` | `KeyMaterialMissingException`, `RegistrationClosedException` |
+| `config → attachment` | `BlobNotFoundException`, `AccountSeqMovedException`, `dto` codes |
 | `config → auth` | `DeviceTokenAuthFilter`, `InvalidApiKeyException` |
 | `config → server` | `ApiVersionFilter`, `ApiVersionTooOldException`, `dto.ApiVersionErrorResponse` |
 | `server → account` | `RegistrationPolicy` |
 | `account → auth` | `AccountKeyService`, `AuthenticatedDevice` |
 | `sync → auth` | `DeviceDirectory`, `AuthenticatedDevice` |
+| `attachment → account` | `AccountSequence` |
+| `attachment → auth` | `AuthenticatedDevice` |
 
-`auth/` imports no other slice, and nothing points into `sync/`. Each `via`
-above is one class, because that is what a port is on this side: a narrow
-published call, not a package
+`auth/` imports no other slice, and nothing points into `sync/` — including
+`attachment/`, whose table looks adjacent to the log and is reached from
+nowhere near it. Each `via` above is one class, because that is what a port
+is on this side: a narrow published call, not a package
 ([ADR-0025](../../../doc/adr/0025-backend-slices-own-their-tables.md)).
 
 **This is more edges than the port table it replaced.** That table listed
@@ -64,6 +70,14 @@ unnoticed. Three things are outside what that can see:
   advisory lock, to allocate a sequence inside push's transaction. It is
   documented on both sides and the reasoning is in
   [`sync/sync.md`](sync/sync.md).
+- **`attachment → account` is an edge whose point is a lock**, not a value.
+  `AccountSequence.hasAdvancedSince` answers a boolean *and* holds the
+  account row against sequence allocation until the caller's transaction
+  ends. The import is visible here; that it must stay inside a transaction,
+  and that "simplifying" it into a plain read would break a collection rail
+  without failing anything, is not. It is on both pages for that reason —
+  [`attachment/attachment.md`](attachment/attachment.md) and
+  [`account/account.md`](account/account.md).
 - **A fully qualified name in a KDoc comment.** The scan reads a line only
   when it begins `import`, so the reference to `…sync.Snapshot` in
   `account/KeyMaterial.kt` and to `…auth.DeviceTokenAuthFilter` in

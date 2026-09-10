@@ -22,6 +22,10 @@ bridges them via one property in `application.yml`).
 | `POST /sync/records:fetch` | get named records by id, for bootstrap |
 | `DELETE /sync/records/{recordId}` | purge a record: all its rows, plus a tombstone |
 | `POST /sync/snapshots:purge` | purge specific versions by `seq` |
+| `PUT /attachment/blobs/{hash}` | store an encrypted blob at the address its ciphertext hashes to |
+| `GET /attachment/blobs/{hash}` | get those bytes back, unchanged |
+| `GET /attachment/blobs` | the account's stored set as `(hash, size)`, a page at a time |
+| `POST /attachment/blobs:collect` | propose blobs for removal against the account position you observed |
 
 `push` and `pull` mirror the client's `SyncTransport` exactly — that
 interface is the specification this was built to satisfy.
@@ -146,18 +150,70 @@ shape and the content ceiling — moved into `SyncService`. The constants stay
 in `SyncDtos.kt` with the reasoning that argues them, and the service
 imports them, so there is one definition rather than two that can drift.
 
-**Both opaque blobs are capped.** `content_json` may be at most **1 MiB**
-per snapshot and `material_json` at most **16 KiB** — the first checked in
-`SyncService.push` and named in `rejected`, the second by
-`jakarta.validation` on its request DTO, which still answers 400 because
-key material has no per-record answer to give. The snapshot ceiling is the
-one that matters: the log
-takes a row per version and caps versions at nothing, so it is what decides
-whether an account can use the server as free storage. 1 MiB is roughly 17×
-the largest note a client could legitimately send — see
+**Every opaque blob is capped, and each cap is checked where its refusal
+has somewhere to go.** `content_json` may be at most **1 MiB** per snapshot,
+`material_json` at most **16 KiB**, and an attachment at most **10 MiB** —
+the first in `SyncService.push` and named in `rejected`, the second by
+`jakarta.validation` on its request DTO, which still answers 400 because key
+material has no per-record answer to give, and the third by the bounded read
+in `AttachmentService.upload`, because a converter that has already buffered
+the body has spent exactly what the cap exists to bound. The snapshot ceiling
+is the one that decides whether an account can use the server as free
+storage, since the log takes a row per version and caps versions at nothing;
+1 MiB is roughly 17× the largest note a client could legitimately send — see
 [ADR-0012](../../../doc/adr/0012-blind-append-only-log.md) for the arithmetic.
-Neither cap looks inside; they bound size and nothing else. Bounding an
-*account* rather than a record is a separate, unbuilt concern.
+No cap looks inside; they bound size and nothing else. Bounding an *account*
+rather than one object is a separate, unbuilt concern, and the attachment
+store deliberately has no total of its own.
+
+**An attachment is addressed by the hash of its own ciphertext, and the
+client names the address.** `PUT /attachment/blobs/{hash}` takes a raw
+octet-stream body and is refused with **400** `hash_mismatch` when the bytes
+hash to something else. The client holds the hash before it uploads either
+way — it is what the note record points at
+([ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md))
+— so a PUT to a known URL is idempotent by construction, which is what a lost
+ack needs. Recomputing the digest is a checksum over opaque bytes and not a
+read of them: nothing sniffs a content type, compresses, thumbnails, indexes
+or logs a body, and the `Content-Type` on the way out is a constant
+([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md)).
+
+**201 stored, 200 already there** — and the second is not a no-op. A dedup
+hit refreshes the blob's age, because attaching an image the account already
+holds is exactly the case the grace window below exists for, and leaving the
+timestamp alone would be the hole in it. **404 carries `blob_not_found`**,
+which is what tells an uploading device to send the bytes again rather than
+to retry the fetch.
+
+**The blob cap is enforced by the read, not by `Content-Length`.** The body
+is read one byte past **10 MiB** and refused there with **413**
+`blob_too_large`, so a client that sends a wrong length or a chunked body
+with none is refused all the same and nothing is stored. `Content-Length` is
+only the cheap first refusal. `server.tomcat.max-swallow-size` is raised to
+clear the cap for a related reason: past it Tomcat aborts the connection
+rather than swallowing a body the application declined to read, and a refusal
+that reaches the client as a reset looks like a network failure and is
+retried forever.
+
+**Collection is a proposal, and the server holds two of its four rails.**
+`POST /attachment/blobs:collect` carries `observed_seq` — the account
+position the proposing device computed its reference set at — and the
+hashes. The whole proposal is refused with **409** `account_seq_moved` if the
+account has allocated anything since, because a note written in that gap
+carries references that device never saw; and a blob younger than the
+configured grace window (**1h**) survives, named in `kept` with reason
+`too_young`. The answer is a **200** carrying both lists, for the reason a
+partially refused push is: part of it succeeded. Which blobs are unreferenced
+is decided entirely on the device — only a client can read the documents that
+reference them — and the other two rails run there
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)).
+
+**The listing answers `(hash, size)` and never bytes.** It is the stored set
+a collecting device subtracts its reference set from, so it walks everything
+the account has; a byte count is not a read, and `size_bytes` is a stored
+column precisely so that answering costs no blob bytes. What it will never
+answer is which note a blob belongs to — that needs the reference set, which
+only the client can see.
 
 **The purge endpoints are atomic server-side**, so a client crash cannot
 leave a half-deleted note, and `snapshots:purge` refuses to delete the

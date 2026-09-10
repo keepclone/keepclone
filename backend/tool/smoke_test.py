@@ -15,8 +15,10 @@ idempotent and consumes no sequence -> purge a record and confirm the
 tombstone reaches the sibling -> fetch a record by id -> purge an old
 version and confirm the newest is refused -> confirm a push naming a version
 another device has replaced is refused by name and lands once it names the
-one that won -> confirm a second account sees none of it and that
-unauthenticated calls are rejected.
+one that won -> store an attachment under the address its ciphertext hashes to,
+read it back byte for byte, and confirm the two server-side collection rails
+refuse a stale proposal and spare a blob that is still young -> confirm a second
+account sees none of it and that unauthenticated calls are rejected.
 
 Deliberately uses nothing but the standard library, so it runs in CI or on a
 fresh self-hosted box without installing anything.
@@ -31,6 +33,7 @@ Exits 0 when every check passes, 1 otherwise.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -68,6 +71,33 @@ class Api:
     def delete(self, path: str, token: str | None = None) -> tuple[int, dict | None]:
         return self.request("DELETE", path, None, token)
 
+    def put_bytes(
+        self, path: str, body: bytes, token: str | None = None
+    ) -> tuple[int, dict | None]:
+        """An attachment upload: a raw octet-stream body, never base64 JSON."""
+        return self.raw("PUT", path, body, "application/octet-stream", token)
+
+    def get_bytes(self, path: str, token: str | None = None) -> tuple[int, bytes | dict | None]:
+        """A blob download, which answers with bytes rather than JSON."""
+        request = urllib.request.Request(self.base_url + path, method="GET")
+        return self.send(request, token, expect_json=False)
+
+    def raw(
+        self,
+        method: str,
+        path: str,
+        body: bytes,
+        content_type: str,
+        token: str | None = None,
+    ) -> tuple[int, dict | None]:
+        request = urllib.request.Request(
+            self.base_url + path,
+            data=body,
+            headers={"Content-Type": content_type},
+            method=method,
+        )
+        return self.send(request, token)
+
     def request(
         self, method: str, path: str, body: dict | None, token: str | None = None
     ) -> tuple[int, dict | list | None]:
@@ -77,17 +107,31 @@ class Api:
             headers={"Content-Type": "application/json"},
             method=method,
         )
+        return self.send(request, token)
+
+    def send(
+        self, request: urllib.request.Request, token: str | None, expect_json: bool = True
+    ) -> tuple[int, object]:
+        """Declares the version, carries the token, and decodes the answer.
+
+        A refusal is decoded as JSON whatever the call asked for: every error
+        on this API is the same {"error": "..."} shape, including the ones
+        answering a request whose success would have been raw bytes.
+        """
         if self.api_version is not None:
             request.add_header(API_VERSION_HEADER, str(self.api_version))
         if token:
             request.add_header("Authorization", f"Bearer {token}")
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                raw = response.read().decode()
-                return response.status, (json.loads(raw) if raw else None)
+                raw = response.read()
+                if not expect_json:
+                    return response.status, raw
+                text = raw.decode()
+                return response.status, (json.loads(text) if text else None)
         except urllib.error.HTTPError as error:
-            raw = error.read().decode()
-            return error.code, (json.loads(raw) if raw else None)
+            text = error.read().decode()
+            return error.code, (json.loads(text) if text else None)
 
     def wait_until_healthy(self, attempts: int = 30, delay: float = 2.0) -> bool:
         for _ in range(attempts):
@@ -130,6 +174,22 @@ def push_payload(record_id: str, change_id: str, content: str) -> dict:
             }
         ]
     }
+
+
+def ciphertext(marker: str) -> bytes:
+    """Stands in for a sealed attachment; the server never looks inside."""
+    return marker.encode()
+
+
+def blob_address(body: bytes) -> str:
+    """The address a blob is stored under: the SHA-256 of its ciphertext."""
+    return hashlib.sha256(body).hexdigest()
+
+
+def blob_status(api: Api, address: str, token: str) -> int:
+    """The status another account gets for a hash it does not hold."""
+    status, _ = api.get_bytes(f"/attachment/blobs/{address}", token)
+    return status
 
 
 def delete(api: Api, path: str, token: str) -> tuple[int, dict | None]:
@@ -532,11 +592,137 @@ def run(api: Api) -> Checks:
         f"status={status} ack={json.dumps(accepted)}",
     )
 
+    print("9c. attachments")
+    # The client names the address and the server verifies it. It knows the
+    # hash before it uploads either way -- the note record points at it -- so a
+    # PUT to a known URL is idempotent by construction, which is what a lost
+    # ack needs (doc/adr/0014-attachments-as-content-addressed-blobs.md).
+    blob = ciphertext("an encrypted attachment")
+    address = blob_address(blob)
+    status, stored = api.put_bytes(f"/attachment/blobs/{address}", blob, token_a)
+    check(
+        "a blob is stored under the address its bytes hash to",
+        status == 201 and stored["ciphertext_hash"] == address,
+        f"status={status} body={json.dumps(stored)}",
+    )
+    status, again = api.put_bytes(f"/attachment/blobs/{address}", blob, token_a)
+    # 200 rather than 201: the account already held these bytes. It is not a
+    # no-op all the same -- it makes the blob young again, so the grace window
+    # protects it from collection once more.
+    check(
+        "the same bytes uploaded twice are stored once",
+        status == 200 and again["ciphertext_hash"] == address,
+        f"status={status} body={json.dumps(again)}",
+    )
+
+    status, fetched = api.get_bytes(f"/attachment/blobs/{address}", token_b)
+    check(
+        "a sibling device gets back exactly the bytes that went in",
+        status == 200 and fetched == blob,
+        f"status={status}",
+    )
+
+    # Hashing opaque bytes to check an address is a checksum over ciphertext,
+    # not a read of content: it says whether the address is the one those
+    # bytes have, and nothing else.
+    wrong = ciphertext("bytes that are not what the url claims")
+    status, refusal = api.put_bytes(f"/attachment/blobs/{address}", wrong, token_a)
+    check(
+        "an upload naming the wrong address is refused",
+        status == 400 and refusal["error"] == "hash_mismatch",
+        f"status={status} body={json.dumps(refusal)}",
+    )
+    status, unchanged = api.get_bytes(f"/attachment/blobs/{address}", token_a)
+    check(
+        "and leaves the blob that was already there alone",
+        status == 200 and unchanged == blob,
+        f"status={status}",
+    )
+
+    absent = blob_address(ciphertext("never uploaded"))
+    status, missing = api.get_bytes(f"/attachment/blobs/{absent}", token_a)
+    # The code, not an empty body: it is what tells an uploading device to
+    # send the bytes again rather than to retry the fetch.
+    check(
+        "a hash the account does not hold answers the re-upload code",
+        status == 404 and missing["error"] == "blob_not_found",
+        f"status={status} body={json.dumps(missing)}",
+    )
+
+    status, listing = api.get("/attachment/blobs", token_a)
+    listed = {b["ciphertext_hash"]: b["size_bytes"] for b in listing["blobs"]}
+    check(
+        "the listing names each blob's size, and never its bytes",
+        status == 200 and listed.get(address) == len(blob),
+        f"status={status} body={json.dumps(listing)}",
+    )
+
+    # Rail 3: the proposal names the account position it was computed from,
+    # and the whole of it is refused if the account has moved since -- a note
+    # written in that gap carries references the proposing device never saw.
+    _, drained = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
+    observed = int(drained["next_cursor"]["value"])
+    api.post(
+        "/sync/push",
+        push_payload(str(uuid.uuid4()), str(uuid.uuid4()), json.dumps({"v": "x"})),
+        token_b,
+    )
+    status, stale = api.post(
+        "/attachment/blobs:collect",
+        {"observed_seq": observed, "ciphertext_hashes": [address]},
+        token_a,
+    )
+    check(
+        "a proposal computed before another device wrote is refused whole",
+        status == 409 and stale["error"] == "account_seq_moved",
+        f"status={status} body={json.dumps(stale)}",
+    )
+
+    # Rail 4: an upload consumes no seq, so rail 3 cannot see one. This blob
+    # was uploaded a moment ago, which is exactly the sibling that has stored
+    # a blob and not yet pushed the note referencing it.
+    _, drained = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
+    status, kept = api.post(
+        "/attachment/blobs:collect",
+        {
+            "observed_seq": int(drained["next_cursor"]["value"]),
+            "ciphertext_hashes": [address],
+        },
+        token_a,
+    )
+    check(
+        "a blob younger than the grace window survives, and is named as kept",
+        status == 200
+        and kept["collected"] == []
+        and [k["ciphertext_hash"] for k in kept["kept"]] == [address]
+        and kept["kept"][0]["reason"] == "too_young",
+        f"status={status} body={json.dumps(kept)}",
+    )
+    status, still_there = api.get_bytes(f"/attachment/blobs/{address}", token_a)
+    check(
+        "and is still there afterwards",
+        status == 200 and still_there == blob,
+        f"status={status}",
+    )
+
     print("10. keys, isolation and authentication")
     _, other = api.post("/accounts", {})
     _, x = api.post("/auth/enrol", {"api_key": other["api_key"], "device_id": "dev-x"})
     _, stranger = api.post("/sync/pull", {"cursor": {"value": None}}, x["token"])
     check("another account sees none of this data", stranger["snapshots"] == [])
+
+    reached = blob_status(api, address, x["token"])
+    check(
+        "another account cannot reach a blob by naming its hash",
+        reached == 404,
+        f"status={reached}",
+    )
+    _, their_blobs = api.get("/attachment/blobs", x["token"])
+    check(
+        "and sees an empty blob listing of its own",
+        their_blobs["blobs"] == [],
+        json.dumps(their_blobs),
+    )
 
     status, minted = api.post("/auth/keys", {}, token_a)
     check("a device can mint a key for another", status == 201, f"status={status}")

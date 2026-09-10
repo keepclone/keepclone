@@ -20,7 +20,7 @@ That is the entire protocol. Everything below is a consequence.
 |---|---|
 | [Records](architecture/records.md) | What a record is: one snapshot per note, the id shape, the payload envelope, the four kinds, and where a note's order is kept |
 | [The account's own records](architecture/account-records.md) | Settings, labels and device names — the three records that belong to no note, and the derived id a fresh device starts from |
-| [The wire contract](architecture/wire-contract.md) | The log's six columns, the opaque envelope, what a push answers with, and where attachments would live |
+| [The wire contract](architecture/wire-contract.md) | The log's six columns, the opaque envelope, what a push answers with, and the four calls an attachment reaches its blob store through |
 | [Versioning](architecture/versioning.md) | The payload format generation and its four reader rungs; the API version floor and the 426 that enforces it |
 | [The sync loop](architecture/sync-loop.md) | The order a flush does things in: pull before push, the quarantine, the outbox gate, forks, live editors, echo suppression, rejoining |
 | [Deletion](architecture/deletion.md) | Trashing, the retention window, the purge and its tombstone, and what happens to an edit made after the delete |

@@ -3,8 +3,18 @@ package com.keepclone.backend.config
 import com.keepclone.backend.account.AccountHasRecordsException
 import com.keepclone.backend.account.KeyMaterialExistsException
 import com.keepclone.backend.account.KeyMaterialMissingException
-import com.keepclone.backend.auth.InvalidApiKeyException
 import com.keepclone.backend.account.RegistrationClosedException
+import com.keepclone.backend.attachment.AccountSeqMovedException
+import com.keepclone.backend.attachment.BlobHashMalformedException
+import com.keepclone.backend.attachment.BlobHashMismatchException
+import com.keepclone.backend.attachment.BlobNotFoundException
+import com.keepclone.backend.attachment.BlobTooLargeException
+import com.keepclone.backend.attachment.dto.ACCOUNT_SEQ_MOVED
+import com.keepclone.backend.attachment.dto.BLOB_HASH_MALFORMED
+import com.keepclone.backend.attachment.dto.BLOB_HASH_MISMATCH
+import com.keepclone.backend.attachment.dto.BLOB_NOT_FOUND
+import com.keepclone.backend.attachment.dto.BLOB_TOO_LARGE
+import com.keepclone.backend.auth.InvalidApiKeyException
 import com.keepclone.backend.server.ApiVersionTooOldException
 import com.keepclone.backend.server.dto.ApiVersionErrorResponse
 import org.springframework.http.HttpStatus
@@ -74,6 +84,47 @@ class ApiExceptionHandler {
                 minApiVersion = exception.floor,
             )
         )
+
+    /**
+     * An address that is not a hash at all, refused before anything is read or
+     * looked up. It is the blob store's `record_id_malformed`: a shape rule,
+     * not a claim about what the account holds.
+     */
+    @ExceptionHandler(BlobHashMalformedException::class)
+    fun handleBlobHashMalformed(exception: BlobHashMalformedException) =
+        error(HttpStatus.BAD_REQUEST, BLOB_HASH_MALFORMED)
+
+    /**
+     * Bytes that hash to something other than the address they were sent to.
+     * A 400 rather than a 409: the request disagrees with itself, and no
+     * state on this server would make it succeed.
+     */
+    @ExceptionHandler(BlobHashMismatchException::class)
+    fun handleBlobHashMismatch(exception: BlobHashMismatchException) =
+        error(HttpStatus.BAD_REQUEST, BLOB_HASH_MISMATCH)
+
+    @ExceptionHandler(BlobTooLargeException::class)
+    fun handleBlobTooLarge(exception: BlobTooLargeException) =
+        error(HttpStatus.PAYLOAD_TOO_LARGE, BLOB_TOO_LARGE)
+
+    /**
+     * A 404 that means "this account holds no such blob", which a client has
+     * to tell apart from a wrong URL -- it is what says re-upload rather than
+     * retry, so it carries the code rather than an empty body.
+     */
+    @ExceptionHandler(BlobNotFoundException::class)
+    fun handleBlobNotFound(exception: BlobNotFoundException) =
+        error(HttpStatus.NOT_FOUND, BLOB_NOT_FOUND)
+
+    /**
+     * A 409 that means "the account moved while you were deciding". The
+     * caller has to tell it apart from a refused blob: nothing was deleted,
+     * and the way on is to pull, recompute the reference set and propose
+     * again -- never to retry the same proposal.
+     */
+    @ExceptionHandler(AccountSeqMovedException::class)
+    fun handleAccountSeqMoved(exception: AccountSeqMovedException) =
+        error(HttpStatus.CONFLICT, ACCOUNT_SEQ_MOVED)
 
     @ExceptionHandler(MethodArgumentNotValidException::class)
     fun handleValidation(exception: MethodArgumentNotValidException): ResponseEntity<Map<String, String>> {

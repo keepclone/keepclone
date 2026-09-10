@@ -1,0 +1,31 @@
+id: attachment
+title: The blob store — an account's attachments, addressed by their own hash
+
+owns:
+  - backend/src/main/kotlin/com/keepclone/backend/attachment/**
+  - backend/src/test/kotlin/com/keepclone/backend/attachment/**
+
+may_depend_on:
+  - slice: auth
+    via:
+      - com.keepclone.backend.auth.AuthenticatedDevice
+    why: >-
+      Every call takes its account from the authenticated principal rather
+      than from a path or a body, which is what makes a blob unreachable from
+      another account's token even when that account names its hash exactly.
+  - slice: account
+    via:
+      - com.keepclone.backend.account.AccountSequence
+    why: >-
+      Collection refuses a proposal computed from an account position the
+      account has since left behind, and the position is `accounts.last_seq` —
+      `account/`'s column. It is asked through a class that states the one
+      question and holds the row against allocation while the answer is acted
+      on, rather than by reading the table from here.
+
+approved_exceptions: []
+
+doc:
+  - backend/doc/slices/attachment/attachment.md
+  - backend/doc/architecture/persistence.md
+  - backend/doc/architecture/api.md

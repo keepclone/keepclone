@@ -126,12 +126,33 @@ ever loses a response is wedged.
 their own endpoint — never inlined into a snapshot, which would multiply
 every size in the system
 ([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md)). They are
-stored as `bytea`; a note points at one through the `attachments` list on its
-own record ([ADR-0034](../adr/0034-attachments-are-a-list-on-the-note-record.md)),
-which is what makes the account's reference set cheap enough to enumerate.
-Reclaiming a blob nothing references runs on four rails, and the server can
-sum an account's stored bytes without reading any of them — both in ADR-0014.
-Designed, not built.
+stored as `bytea` in `attachment_blobs`; a note points at one through the
+`attachments` list on its own record
+([ADR-0034](../adr/0034-attachments-are-a-list-on-the-note-record.md)), which
+is what makes the account's reference set cheap enough to enumerate.
+
+**The server half is built.** Four calls under `/attachment/blobs`: a `PUT`
+to the address the client names, taking a raw octet-stream body and refusing
+it with `hash_mismatch` when the bytes hash to something else; a `GET` that
+returns those bytes unchanged and answers `blob_not_found` for an address
+this account does not hold; a keyset-paged listing of `(hash, size)`, which
+is the stored set a collecting device subtracts its reference set from; and
+`:collect`, which proposes hashes against the account `seq` the device
+observed. Uploading the same bytes twice leaves one row and answers 200
+rather than 201 — and makes the blob young again, which the grace window
+below depends on. One blob is capped at 10 MiB, enforced by the read rather
+than by `Content-Length`.
+
+Reclaiming a blob nothing references runs on four rails, and the two the
+server holds are in `:collect`: the whole proposal is refused with
+`account_seq_moved` if `accounts.last_seq` has moved since the device
+computed its reference set, and a blob younger than the grace window survives
+and comes back in `kept` with reason `too_young`. The server can sum an
+account's stored bytes without reading any of them, and can never say which
+note a blob belongs to — both in ADR-0014.
+
+**The client half is not built, and neither is collection.** Rails 1 and 2
+run on the device, and nothing yet uploads, fetches or sweeps.
 
 ## Dart's `DateTime.toIso8601String()` omits the offset for local times
 

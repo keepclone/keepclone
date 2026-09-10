@@ -18,6 +18,17 @@ spring:
 
 server:
   port: 8080
+  tomcat:
+    # How much of a request body Tomcat will read and throw away after the
+    # application has already answered. Past it the connection is aborted
+    # instead, which reaches the client as a reset rather than as the JSON
+    # refusal it needs -- and a refusal a client cannot parse looks like a
+    # network failure and gets retried forever. An oversized attachment is
+    # refused before its body is read, so this has to clear
+    # keepclone.attachment.max-blob-size with room for the framing. Not
+    # unlimited: swallowing whatever a client cares to send is the cost this
+    # bound exists to cap.
+    max-swallow-size: 11MB
 
 management:
   endpoints:
@@ -62,6 +73,23 @@ keepclone:
     # commits, so it can surface bearing a timestamp an earlier pass swept
     # past; overlapping is what stops it being skipped for good.
     seed-window-overlap: 1h
+  attachment:
+    # The largest single blob this server stores, refused before any of it is
+    # kept. Bounds the heap one upload can occupy, which is the accepted cost
+    # of holding blobs in Postgres as bytea rather than as files
+    # (doc/adr/0014-attachments-as-content-addressed-blobs.md). There is
+    # deliberately no account-wide ceiling here: a total is a different
+    # refusal, with a reason of its own, and it is not built.
+    max-blob-size: 10MB
+    # How long a newly stored blob is protected from collection. A blob upload
+    # consumes no seq, so the account-sequence rail cannot see one; this window
+    # is what covers a sibling that has uploaded a blob and not yet pushed the
+    # note referencing it. Raise it where devices here go offline for longer
+    # between the two.
+    collection-grace-period: 1h
+    # Upper bound on how many blobs one listing page names; the caller pages
+    # through the rest with the hash the answer ends on.
+    list-page-size: 500
   auth:
     device:
       # How stale a device's last_seen_at may get before a sync call refreshes

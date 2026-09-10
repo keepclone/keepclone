@@ -14,6 +14,19 @@ may_depend_on:
       The exception handler turns each slice's refusals into the
       {"error": "..."} shape the client parses. An exception type is the
       only thing it takes from a slice, and it takes no service.
+  - slice: attachment
+    via:
+      - com.keepclone.backend.attachment.BlobNotFoundException
+      - com.keepclone.backend.attachment.AccountSeqMovedException
+      - com.keepclone.backend.attachment.dto.BLOB_NOT_FOUND
+      - com.keepclone.backend.attachment.dto.ACCOUNT_SEQ_MOVED
+    why: >-
+      The same refusal-to-body mapping, plus the codes those bodies carry.
+      The blob store is the one slice that defines its codes as constants
+      rather than leaving them as literals here, because a client acts on
+      them — `blob_not_found` is what says re-upload rather than retry — and
+      one definition the handler imports cannot drift from the wire the way
+      two copies would.
   - slice: auth
     via:
       - com.keepclone.backend.auth.DeviceTokenAuthFilter

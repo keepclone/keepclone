@@ -43,6 +43,14 @@ Where one slice needs something from another it calls a narrow published
 class, and the arrow points one way. `auth/` imports no other slice, and
 nothing points into `sync/`.
 
+`attachment/` is the newest cut and the one that looks closest to a wrong
+line: it stores opaque blobs, as `sync/` stores opaque snapshots. It is
+separate because the *shape* is different rather than merely bigger — a blob
+is immutable, has no versions and nothing to order, its key is its own
+content hash, and paging the log by row count with blobs in it would make one
+`pull` page hundreds of megabytes
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)).
+
 Inside a slice it is small and layered on purpose: controller → service →
 repository, no hexagonal ceremony for an application whose domain logic is
 "append a row, read a range". A repository is named after the rows it holds
@@ -52,7 +60,8 @@ and a table after the slice that owns them, so the two meet in the middle:
 
 **Two persistence styles, deliberately.** Accounts, keys and devices are
 mutable entities with identity, so they use Spring Data JPA. Sync's two tables
-are read by keyset scan and written with `insert … on conflict do nothing
-returning` and `greatest(…)` upserts, which JPA cannot express — so
-`SnapshotsRepository` and `DeviceCursorsRepository` use `JdbcClient` and plain
+and the blob store are read by keyset scan and written with `insert … on
+conflict do nothing returning`, `greatest(…)` upserts and a `returning`
+delete, which JPA cannot express — so `SnapshotsRepository`,
+`DeviceCursorsRepository` and `BlobsRepository` use `JdbcClient` and plain
 SQL. Each is used where it is actually the better tool; do not "unify" them.
