@@ -600,18 +600,20 @@ def run(api: Api) -> Checks:
     blob = ciphertext("an encrypted attachment")
     address = blob_address(blob)
     status, stored = api.put_bytes(f"/attachment/blobs/{address}", blob, token_a)
+    stored = stored or {}
     check(
         "a blob is stored under the address its bytes hash to",
-        status == 201 and stored["ciphertext_hash"] == address,
+        status == 201 and stored.get("ciphertext_hash") == address,
         f"status={status} body={json.dumps(stored)}",
     )
     status, again = api.put_bytes(f"/attachment/blobs/{address}", blob, token_a)
+    again = again or {}
     # 200 rather than 201: the account already held these bytes. It is not a
     # no-op all the same -- it makes the blob young again, so the grace window
     # protects it from collection once more.
     check(
         "the same bytes uploaded twice are stored once",
-        status == 200 and again["ciphertext_hash"] == address,
+        status == 200 and again.get("ciphertext_hash") == address,
         f"status={status} body={json.dumps(again)}",
     )
 
@@ -627,9 +629,10 @@ def run(api: Api) -> Checks:
     # bytes have, and nothing else.
     wrong = ciphertext("bytes that are not what the url claims")
     status, refusal = api.put_bytes(f"/attachment/blobs/{address}", wrong, token_a)
+    refusal = refusal or {}
     check(
         "an upload naming the wrong address is refused",
-        status == 400 and refusal["error"] == "hash_mismatch",
+        status == 400 and refusal.get("error") == "hash_mismatch",
         f"status={status} body={json.dumps(refusal)}",
     )
     status, unchanged = api.get_bytes(f"/attachment/blobs/{address}", token_a)
@@ -641,16 +644,18 @@ def run(api: Api) -> Checks:
 
     absent = blob_address(ciphertext("never uploaded"))
     status, missing = api.get_bytes(f"/attachment/blobs/{absent}", token_a)
+    missing = missing if isinstance(missing, dict) else {}
     # The code, not an empty body: it is what tells an uploading device to
     # send the bytes again rather than to retry the fetch.
     check(
         "a hash the account does not hold answers the re-upload code",
-        status == 404 and missing["error"] == "blob_not_found",
+        status == 404 and missing.get("error") == "blob_not_found",
         f"status={status} body={json.dumps(missing)}",
     )
 
     status, listing = api.get("/attachment/blobs", token_a)
-    listed = {b["ciphertext_hash"]: b["size_bytes"] for b in listing["blobs"]}
+    listing = listing if isinstance(listing, dict) else {}
+    listed = {b["ciphertext_hash"]: b["size_bytes"] for b in listing.get("blobs", [])}
     check(
         "the listing names each blob's size, and never its bytes",
         status == 200 and listed.get(address) == len(blob),
@@ -672,9 +677,10 @@ def run(api: Api) -> Checks:
         {"observed_seq": observed, "ciphertext_hashes": [address]},
         token_a,
     )
+    stale = stale or {}
     check(
         "a proposal computed before another device wrote is refused whole",
-        status == 409 and stale["error"] == "account_seq_moved",
+        status == 409 and stale.get("error") == "account_seq_moved",
         f"status={status} body={json.dumps(stale)}",
     )
 
@@ -690,11 +696,12 @@ def run(api: Api) -> Checks:
         },
         token_a,
     )
+    kept = kept or {}
     check(
         "a blob younger than the grace window survives, and is named as kept",
         status == 200
-        and kept["collected"] == []
-        and [k["ciphertext_hash"] for k in kept["kept"]] == [address]
+        and kept.get("collected") == []
+        and [k["ciphertext_hash"] for k in kept.get("kept", [])] == [address]
         and kept["kept"][0]["reason"] == "too_young",
         f"status={status} body={json.dumps(kept)}",
     )
