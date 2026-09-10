@@ -4,7 +4,10 @@ kind: decision
 title: The outbox is gated; a held row carries a typed reason
 area: system
 status: accepted
-built: full
+built: partial
+built_note: >-
+  five of the six reasons are built; `blobs-not-yet-stored` waits on the
+  note record's `attachments` field
 decided: 2026-08-09
 rationale:
   - id: r1
@@ -223,7 +226,14 @@ and [ADR-0012](0012-blind-append-only-log.md), whose push contract decision
 ## Revisions
 
 - **2026-09-10** — The catch has a sixth reason, for attachments (task
-  `D011`; the behaviour lands with `F069`).
+  `D011`). **It is not built.** `F069` built the pipeline underneath it —
+  sealing an attachment, keeping it, delivering it — while the hold is a
+  fact about a note *referencing* a hash, and no note can name one until
+  the note record carries an `attachments` field
+  ([ADR-0034](0034-attachments-are-a-list-on-the-note-record.md)). The gate
+  asks the domain that owns the record rather than reading a note's field
+  itself ([ADR-0023](0023-records-route-to-their-domain.md)), so the hold
+  lands with that field and not before it.
 
   **`blobs-not-yet-stored`.** A note naming a blob the server has not got
   is a note no sibling can render, and
