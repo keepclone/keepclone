@@ -252,6 +252,9 @@ class _Device {
       transactor: services.transactor,
       transport: _transport!,
       appVersion: appVersion,
+      // Nothing here attaches anything, and a default nobody read is
+      // exactly what this callback exists to prevent.
+      deliverPendingBlobs: () async {},
     );
   }
 

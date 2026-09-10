@@ -145,6 +145,7 @@ class _Fixture {
       beforeFirstPull: services.beforeFirstPull,
       transactor: services.transactor,
       snapshotQueue: snapshotQueue,
+      blobStore: services.blobStore,
       // Standing in for `AuthModule.authenticatedClient`, which is what
       // `app.dart` passes: the module has no revocation policy of its own
       // any more, it only syncs through whatever client it is handed.

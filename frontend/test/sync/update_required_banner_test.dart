@@ -51,6 +51,7 @@ class _Harness {
       beforeFirstPull: services.beforeFirstPull,
       transactor: services.transactor,
       snapshotQueue: snapshotQueue,
+      blobStore: services.blobStore,
       createApiClient: (baseUrl, token) => ApiClient.authenticated(
         baseUrl: baseUrl,
         token: token,

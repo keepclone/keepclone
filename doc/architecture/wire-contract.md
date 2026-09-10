@@ -164,8 +164,18 @@ note a blob belongs to — both in ADR-0014. Which is why the size of a note
 *including* its attachments is a client-side join and per-note figures do
 not sum to the account total.
 
-**The client half is not built, and neither is collection.** Rails 1 and 2
-run on the device, and nothing yet uploads, fetches or sweeps.
+**Sealing, storing, uploading and fetching are built on the client too.** A
+device seals an attachment under a fresh content key, keeps the bytes in
+files of its own, delivers what the server has not confirmed inside the
+flush — between the pull and the push — and downloads a blob only when
+something is about to draw it, checking the bytes against the address they
+came from before any key is tried
+([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md),
+and the framing in [`doc/encryption.md`](../encryption.md)).
+
+**What is not built is the reference and the sweep.** No note names a blob
+yet, so rails 1 and 2 have nothing to run over, and nothing calls the
+listing or `:collect`.
 
 ## Dart's `DateTime.toIso8601String()` omits the offset for local times
 

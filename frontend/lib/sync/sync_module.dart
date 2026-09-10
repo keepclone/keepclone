@@ -12,11 +12,16 @@ import '../core/crypto/crypto_suite.dart';
 import '../core/module.dart';
 import '../core/network/api_client.dart';
 import '../core/transactor.dart';
+import 'data/attachment_api_client.dart';
 import 'data/quarantine_repository.dart';
 import 'data/snapshot_queue.dart';
 import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
 import 'domain/before_first_pull.dart';
+import 'domain/blob_envelope.dart';
+import 'domain/blob_service.dart';
+import 'domain/blob_store.dart';
+import 'domain/blob_transport.dart';
 import 'domain/http_sync_transport.dart';
 import 'domain/outbox_hold.dart';
 import 'domain/quarantined_record.dart';
@@ -55,6 +60,7 @@ class SyncModule implements Module {
     required BeforeFirstPull beforeFirstPull,
     required Transactor transactor,
     required SnapshotQueue snapshotQueue,
+    required BlobStore blobStore,
     required ApiClient Function(Uri baseUrl, String token) createApiClient,
     Duration interval = const Duration(seconds: 5),
     Duration exitPushTimeout = const Duration(seconds: 2),
@@ -68,6 +74,7 @@ class SyncModule implements Module {
        _beforeFirstPull = beforeFirstPull,
        _transactor = transactor,
        _snapshotQueue = snapshotQueue,
+       _blobStore = blobStore,
        _createApiClient = createApiClient,
        _exitPushTimeout = exitPushTimeout {
     _scheduler = SyncScheduler(
@@ -105,6 +112,12 @@ class SyncModule implements Module {
   final BeforeFirstPull _beforeFirstPull;
   final Transactor _transactor;
 
+  /// Not part of the per-session stack either: an attachment on the device
+  /// belongs to the device, and signing out no more discards it than it
+  /// discards a note. What *is* per-session is the [BlobService] built over
+  /// it, which needs the account's keys and a client carrying its token.
+  final BlobStore _blobStore;
+
   /// Not part of the per-session stack: the queue outlives every session,
   /// because what it holds has to survive signing out and back in. It is
   /// here only so that leaving the foreground can make the buffer durable
@@ -134,6 +147,8 @@ class SyncModule implements Module {
   /// The token the current stack was built for, or null while suspended.
   /// The same identity the sign-in gate keys its widget on.
   String? _activeToken;
+
+  BlobService? _blobService;
 
   Future<void>? _teardown;
 
@@ -250,6 +265,14 @@ class SyncModule implements Module {
     });
   }
 
+  /// The account's attachment pipeline, or null with nobody signed in.
+  ///
+  /// Reached through the module for the reason everything else here is: it
+  /// belongs to one session and is rebuilt when that changes, so a screen
+  /// holding one directly would hold the previous account's keys. A caller
+  /// with no session has nothing to attach to.
+  BlobService? get blobService => _blobService;
+
   /// Asks for a flush now, joining one already in flight rather than
   /// starting a second.
   ///
@@ -363,6 +386,16 @@ class SyncModule implements Module {
   /// case in the middle of a flush.
   SyncActive _assemble(Session session, Keyring keyring) {
     final apiClient = _createApiClient(session.serverUrl, session.token);
+    final blobs = BlobService(
+      envelope: BlobEnvelope(suite: _cryptoSuite, keyring: keyring),
+      store: _blobStore,
+      transport: HttpBlobTransport(apiClient: AttachmentApiClient(apiClient)),
+      // Reported by the service and not by the engine, because the rule is
+      // "a phase is published only where there is work" and only this knows
+      // whether anything is pending.
+      onActivity: _tracker.reportActivity,
+    );
+    _blobService = blobs;
     return SyncActive(
       engine: SyncEngine(
         syncRepository: _syncRepository,
@@ -375,12 +408,16 @@ class SyncModule implements Module {
         // belongs to one session and the tracker outlives every one of them,
         // so it would have to re-find whichever engine is current.
         onActivity: _tracker.reportActivity,
+        deliverPendingBlobs: blobs.uploadPending,
         transport: HttpSyncTransport(
           apiClient: SyncApiClient(apiClient),
           codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),
         ),
       ),
-      release: () async => apiClient.close(),
+      release: () async {
+        if (identical(_blobService, blobs)) _blobService = null;
+        apiClient.close();
+      },
     );
   }
 }

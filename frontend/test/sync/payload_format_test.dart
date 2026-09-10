@@ -439,6 +439,9 @@ void main() {
         transport: server,
         transactor: services.transactor,
         appVersion: 'test-app-1',
+        // Nothing here attaches anything, and a default nobody read is
+        // exactly what this callback exists to prevent.
+        deliverPendingBlobs: () async {},
       );
     });
 

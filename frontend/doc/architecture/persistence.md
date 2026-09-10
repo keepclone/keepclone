@@ -15,10 +15,11 @@
 | `scheduled_snapshots` | records whose next snapshot has not been taken yet |
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `quarantined_records` | versions this device pulled and could not apply |
+| `blobs` | the attachments this device holds, and which of them the server has confirmed |
 | `key_value` | device id, the theme, whether the trash banner was read, and the persisted pull cursor |
 
 The first seven are the **domain tables**: the account's own content, written
-through the feature services and read by the UI. The seven below them
+through the feature services and read by the UI. The eight below them
 are sync's bookkeeping. The domain tables are what a snapshot is built *from*
 ([`sync-engine.md`](sync-engine.md)); the queue that carries one is
 [`outbox.md`](outbox.md), and the label set has rules of its own
@@ -94,6 +95,14 @@ entries its successor does not. An editor closing releases the first; a
 repair — a keyring, an upgrade — releases the second. They share exactly one
 thing, the outbox freeze, and sharing a release rule between them would be a
 bug.
+
+**`blobs` names bytes it does not hold.** An attachment is up to 10 MiB and
+immutable, so it sits in a file behind the `BlobBytes` port and this row is
+the index over it — the address, a device-local hash of the plaintext, the
+size, and when the server confirmed it. Two orderings hold that pair
+together, and the index on the plaintext hash is deliberately not unique;
+both are on [`attachments.md`](attachments.md), with the rest of the
+pipeline. Nothing evicts a row.
 
 `record_heads` is one row per record — the `seq` and change id of the newest
 version this device knows the server holds, and the record's kind — written

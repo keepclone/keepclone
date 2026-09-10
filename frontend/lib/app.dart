@@ -14,9 +14,12 @@ import 'database/app_database.dart';
 import 'notes/notes_module.dart';
 import 'settings/domain/device_preferences_service.dart';
 import 'settings/settings_module.dart';
+import 'sync/data/blob_repository.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/data/quarantine_repository.dart';
 import 'sync/data/sync_repository.dart';
+import 'sync/domain/blob_bytes.dart';
+import 'sync/domain/blob_store.dart';
 import 'sync/domain/record_gateway.dart';
 import 'sync/domain/record_ids.dart';
 import 'sync/sync_module.dart';
@@ -43,6 +46,7 @@ class App extends StatefulWidget {
     required this.database,
     required this.cryptoSuite,
     required this.snapshotQueue,
+    required this.blobBytes,
     required this.authService,
     required this.recordIds,
     required this.devicePreferencesService,
@@ -56,6 +60,11 @@ class App extends StatefulWidget {
   /// Built before the modules and outliving all of them, because what it
   /// holds has to survive signing out and back in.
   final SnapshotQueue snapshotQueue;
+
+  /// Where this device keeps attachment bytes. Built in `main.dart`, which
+  /// is the only place that may ask the platform where that is, and handed
+  /// down so a test can hold blobs without a filesystem.
+  final BlobBytes blobBytes;
 
   final AuthService authService;
 
@@ -162,6 +171,10 @@ class _AppState extends State<App> {
       beforeFirstPull: AccountBootstrap(recordGateway),
       transactor: transactor,
       snapshotQueue: widget.snapshotQueue,
+      blobStore: BlobStore(
+        repository: BlobRepository(widget.database),
+        bytes: widget.blobBytes,
+      ),
       createApiClient: _authModule.authenticatedClient,
     );
     // Every kind has an owner and every owner has a binding, asserted here

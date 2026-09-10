@@ -1,0 +1,145 @@
+# Attachments on the client
+
+What turns bytes into something a note can point at: sealing them, keeping
+them on the device, getting them to the server, and fetching one back when
+something is about to draw it. Nothing here knows what a note is — an
+attachment goes in as bytes and comes back as an address.
+
+The decisions are
+[ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+(content-addressed blobs, lazy fetching, the pin) and
+[ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)
+(where a note points at one). The framing is specified in
+[`doc/encryption.md`](../../../doc/encryption.md), because another client has
+to reproduce it byte for byte.
+
+## Three seams, in `sync/`
+
+```text
+BlobEnvelope   plaintext ⇄ the uploaded byte string. Knows the keyring and
+               the framing; knows nothing about storage or the network.
+BlobStore      the bytes and the row about them. Knows the `blobs` table and
+               the BlobBytes port; knows nothing about crypto or the wire.
+BlobService    attach, open, uploadPending. The only thing holding all
+               three, and the only one the rest of the app calls.
+```
+
+**Sync's, and not a slice of its own.** It adds no edge to the registry: the
+per-session stack an upload needs is already here — the `ApiClient` carrying
+the token, the keyring, the scheduler that drives a flush. The asymmetry with
+the backend's `attachment/` slice is honest: there a blob is a table with its
+own key and its own URL space, here it is the same session, the same keyring
+and the same scheduler as a record.
+
+**`SyncCodec` is untouched, and nothing is extracted over the two.** A record
+envelope is a JSON string in a text column; a blob is a byte body at a
+content address. What they share is the key hierarchy, which is `CryptoSuite`
+and already shared — a common abstraction would have to be generic in its
+encoding, which is the whole of what differs.
+
+## Dedup is local, and the index is not unique
+
+`attach` hashes the plaintext and looks for an address this device already
+holds, so the same image attached to two notes is one blob and one upload
+while every content key stays fresh and random. **That hash never leaves the
+device**: sending it would hand the server the confirmation-of-file oracle
+ADR-0014 rejects convergent encryption to avoid. It is written on the
+download path too, so an image a sibling attached and this device later picks
+from a gallery is the blob that is already here.
+
+The index deliberately carries no unique constraint. Two devices sealing one
+image produce two addresses for one plaintext and both can legitimately end
+up on one device; a constraint that looked right would throw at exactly that
+moment. The lookup answers with the oldest row instead.
+
+## Two orderings
+
+**The bytes go in before the row.** An orphaned byte string is harmless —
+nothing reads it, and the next store at that address overwrites it — where a
+row whose bytes are absent is an index that lies, and everything downstream
+trusts the row. `BlobStore` is the only writer of the pair, which is what
+makes that a property rather than a convention.
+
+**A file is written beside its address and renamed onto it.** A rename within
+a directory is atomic, so a process killed mid-write leaves a `.part` nothing
+can read rather than a truncated file that looks whole.
+
+## Where the bytes live
+
+Files under a directory of their own, beside `keepclone.sqlite` — not in a
+cache directory, because a blob this device attached and has not delivered is
+the only copy there is and a platform may empty a cache whenever it likes.
+
+They are reached through the `BlobBytes` port. Its first payer is a unit
+test, which holds blobs in a map and never touches a filesystem; an IndexedDB
+implementation is where it would go if the local database ever grew one.
+`path_provider` is asked in `main.dart` only — which directory this
+installation writes to is the composition root's answer, and a slice with an
+opinion about it would be a second one.
+
+**Nothing evicts a blob.** Every fetched one stays. The account's reference
+set caps how many there can be, so the cache cannot exceed what the account
+holds, and a budget can be added later without changing anything here. What
+that makes trivially true today is that a blob this device attached is never
+evicted; the retention rule the pin implies becomes load-bearing the day
+eviction exists.
+
+## Delivery, and what a failure does
+
+`uploadPending` runs inside the flush, between the pull and the push, so a
+note's bytes are on the server in the same pass that would carry the note
+rather than a tick later. The scheduler's in-flight guard is what stops two
+passes overlapping. A blob stays in the pending set until the server confirms
+it — until that moment this device holds the only copy.
+
+```yaml
+unreachable / 5xx / timeout: >-
+  The row stays pending and the pass stops: nothing else in the set will get
+  through either. Being offline is an expected state here, not an error to
+  surface.
+hash_mismatch: >-
+  This build sealed or hashed wrongly. Logged severe, row left pending and
+  the pass goes on: a fixed build heals it, where dropping the row would
+  lose the only copy.
+blob_too_large: >-
+  A deployment whose ceiling is below what `attach` refuses against. Handled
+  the same way, and for the same reason.
+a refused session: >-
+  Not about a blob at all. It ends the flush, having already been reported
+  to whoever owns the session by `ApiClient`.
+```
+
+A blob put **back** into the pending set is uploaded again rather than
+treated as lost. That is what a device does when it learns the account no
+longer holds a blob it attached, which is how ADR-0014's residual race costs
+a round trip instead of an image.
+
+## Fetching one back
+
+`open` reads local bytes first and downloads only what something is about to
+draw, which is what lets a device hold the account's whole reference set
+while caching almost none of the bytes.
+
+Arriving bytes are **hashed against the address they came from before any key
+is tried**, and nothing is kept until they have both hashed and opened. The
+three ways it can fail are distinct on purpose: `BlobUnavailable` (the
+account no longer holds it), `BlobAddressMismatch` (these are not the bytes
+that address names) and `DecryptionFailure` (no key on this device opens
+them, which a keyring arriving later would fix).
+
+## The bound on a blob call
+
+A blob call swaps its timeout for `blobBodyTimeout` on the phase that carries
+the bytes — which is not the same phase for an upload as for a download, and
+is the surprise written up in
+[`sync-scheduler.md`](sync-scheduler.md#an-upload-spends-its-bytes-before-the-headers-not-after-them).
+`api_timeouts.dart` carries the number and what it costs.
+
+## What is not here
+
+No note names a blob yet, and nothing sweeps. The `attachments` field on the
+note record, the outbox hold for a note whose blobs are not stored, the
+drawing, and the collection sweep are all their own tasks. The whole body is
+buffered in both directions — 10 MiB of Dart heap each way — which is the
+same cost the server accepts for `bytea`, and streaming is a change to
+`ApiClient`'s shape rather than to this pipeline's.

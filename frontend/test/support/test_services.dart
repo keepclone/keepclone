@@ -14,12 +14,15 @@ import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/data/settings_repository.dart';
 import 'package:keepclone/settings/domain/settings_record_handler.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
+import 'package:keepclone/sync/data/blob_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/account_bootstrap.dart';
 import 'package:keepclone/sync/domain/before_first_pull.dart';
+import 'package:keepclone/sync/domain/blob_store.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_ids.dart';
 
+import 'test_blobs.dart';
 import 'test_keys.dart';
 
 /// The four feature services over one database and one queue, wired exactly
@@ -99,6 +102,10 @@ class TestServices {
 
     return TestServices._(
       transactor: transactor,
+      blobStore: BlobStore(
+        repository: BlobRepository(database),
+        bytes: InMemoryBlobBytes(),
+      ),
       gateway: gateway,
       beforeFirstPull: AccountBootstrap(gateway),
       settings: settings,
@@ -110,6 +117,7 @@ class TestServices {
 
   TestServices._({
     required this.transactor,
+    required this.blobStore,
     required this.gateway,
     required this.beforeFirstPull,
     required this.settings,
@@ -119,6 +127,11 @@ class TestServices {
   });
 
   final Transactor transactor;
+
+  /// The attachment cache, over bytes that never reach a filesystem. The
+  /// sync module needs one whether or not the test is about attachments.
+  final BlobStore blobStore;
+
   final RecordGateway gateway;
   final BeforeFirstPull beforeFirstPull;
   final SettingsService settings;

@@ -63,6 +63,9 @@ void main() {
       transport: server,
       transactor: services.transactor,
       appVersion: appVersion,
+      // Nothing here attaches anything, and a default nobody read is
+      // exactly what this callback exists to prevent.
+      deliverPendingBlobs: () async {},
     );
     await localAccount.bindTo(accountId);
   });

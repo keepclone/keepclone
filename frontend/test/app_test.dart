@@ -20,6 +20,7 @@ import 'package:keepclone/settings/domain/device_preferences_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/app.dart';
+import 'support/test_blobs.dart';
 import 'support/test_harness.dart' show closeAnyOpenEditor;
 import 'support/test_keys.dart';
 import 'support/test_services.dart';
@@ -157,6 +158,9 @@ void main() {
         database: database,
         cryptoSuite: Aead1CryptoSuite(),
         snapshotQueue: snapshotQueue,
+        // The app's blobs, in memory: a widget test has no more business
+        // writing files than it has opening sockets.
+        blobBytes: InMemoryBlobBytes(),
         authService: authService,
         recordIds: testRecordIds,
         devicePreferencesService: DevicePreferencesService(

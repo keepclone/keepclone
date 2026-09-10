@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -64,9 +65,11 @@ final class SessionRejected extends ApiException {
 ///
 /// **Every call through it is bounded**, in the two phases a request has
 /// (`api_timeouts.dart`). One place, because every caller funnels through
-/// [_sendRaw]: the sync loop, the login screen and the sync screen's
+/// [_exchange]: the sync loop, the login screen and the sync screen's
 /// `Sync now` hang on the same code otherwise, and each would have had to
-/// remember a bound of its own.
+/// remember a bound of its own. [putBytes] and [getBytes] are the one pair
+/// whose body is not JSON, and they funnel through it too rather than beside
+/// it.
 class ApiClient {
   /// A client for the endpoints that are reached before there is a session:
   /// `/server/info`, `/accounts`, `/auth/enrol`.
@@ -143,7 +146,7 @@ class ApiClient {
   /// Told once, here, when the server refuses [_token].
   ///
   /// It is the whole of this client's authentication policy: every
-  /// authenticated call goes through [_sendRaw], so a screen never has to
+  /// authenticated call goes through [_exchange], so a screen never has to
   /// remember to look for a revocation.
   ///
   /// It is handed the token that was refused, because a reply can outlive
@@ -175,6 +178,35 @@ class ApiClient {
 
   Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
 
+  /// Sends [bytes] as the request body, unencoded.
+  ///
+  /// The one call in this app whose body is not JSON, and it is here rather
+  /// than beside it: the token, the version header, the two bounds and the
+  /// report of a refused session are this class's whole policy, and a
+  /// raw-body call that went around them would be a second one
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  ///
+  /// The answer is still JSON and is discarded — an upload's only outcome is
+  /// whether it threw.
+  Future<void> putBytes(String path, List<int> bytes) async {
+    // The body is written during `send`, so the bytes are spent before the
+    // headers come back: it is the headers phase that has to be generous
+    // here, not the body one (`api_timeouts.dart`).
+    await _exchange(
+      'PUT',
+      path,
+      rawBody: bytes,
+      headersTimeout: blobBodyTimeout,
+    );
+  }
+
+  /// The response body as bytes, for the one endpoint that answers with
+  /// something other than JSON.
+  Future<Uint8List> getBytes(String path) async {
+    final response = await _exchange('GET', path, bodyTimeout: blobBodyTimeout);
+    return response.bodyBytes;
+  }
+
   Future<Map<String, dynamic>> _send(
     String method,
     String path, {
@@ -188,13 +220,34 @@ class ApiClient {
     String method,
     String path, {
     Map<String, dynamic>? body,
+  }) async => _decodeBody(await _exchange(method, path, jsonBody: body));
+
+  /// One request, with everything this client is for around it: the version
+  /// header, the token, both bounds, and the refusal a failing status means.
+  ///
+  /// It answers with the response rather than with a decoded body, because
+  /// the two callers disagree about what a body is — JSON for every endpoint
+  /// but one, and an attachment's bytes for that one.
+  ///
+  /// [headersTimeout] and [bodyTimeout] override this client's own for the
+  /// call that carries a blob, whose two phases are not the same size as
+  /// every other call's (`api_timeouts.dart`).
+  Future<http.Response> _exchange(
+    String method,
+    String path, {
+    Map<String, dynamic>? jsonBody,
+    List<int>? rawBody,
+    Duration? headersTimeout,
+    Duration? bodyTimeout,
   }) async {
     final token = _token;
     final http.Response response;
     try {
       final request = http.Request(method, _baseUrl.resolve(path))
         ..headers.addAll({
-          'Content-Type': 'application/json',
+          'Content-Type': rawBody == null
+              ? 'application/json'
+              : 'application/octet-stream',
           // On every request, from the first release. A server enforces its
           // floor per request, so a call that omitted this would read as a
           // build too old to have the header at all
@@ -202,7 +255,8 @@ class ApiClient {
           apiVersionHeader: '$apiVersion',
           if (token != null) 'Authorization': 'Bearer $token',
         });
-      if (body != null) request.body = jsonEncode(body);
+      if (jsonBody != null) request.body = jsonEncode(jsonBody);
+      if (rawBody != null) request.bodyBytes = rawBody;
       // Bounded in two phases, because they fail for different reasons: a
       // route that has gone away can only ever hang before the headers, and
       // only the body gets slower with a larger answer.
@@ -212,8 +266,12 @@ class ApiClient {
       // That is the trade: closing the shared `http.Client` would abort every
       // other call in flight, and what matters here is that the *app* stops
       // waiting, not that the kernel does.
-      final streamed = await _httpClient.send(request).timeout(_headersTimeout);
-      response = await http.Response.fromStream(streamed).timeout(_bodyTimeout);
+      final streamed = await _httpClient
+          .send(request)
+          .timeout(headersTimeout ?? _headersTimeout);
+      response = await http.Response.fromStream(
+        streamed,
+      ).timeout(bodyTimeout ?? _bodyTimeout);
     } on Object catch (error) {
       // Offline is the normal case for this app rather than an exception, so
       // transport failures surface as the same type as protocol failures and
@@ -225,31 +283,36 @@ class ApiClient {
       throw ApiException(message: 'could not reach the server: $error');
     }
 
+    if (response.statusCode >= 400) _refuse(response, path, token);
+    return response;
+  }
+
+  /// Turns a failing response into the exception it means, and reports a
+  /// refused session on the way.
+  ///
+  /// A failure body is JSON whatever the call's success body is, so the
+  /// server's own error code reaches a caller from here too.
+  Never _refuse(http.Response response, String path, String? token) {
     final decoded = _decodeBody(response);
-
-    if (response.statusCode >= 400) {
-      final error = decoded is Map<String, dynamic> ? decoded['error'] : null;
-      final failure = ApiException(
-        message: error is String
-            ? error
-            : 'request to $path failed with ${response.statusCode}',
-        statusCode: response.statusCode,
-        error: error is String ? error : null,
-      );
-      // A token was sent and came back refused, which no other 401 can
-      // mean: the enrolment endpoints carry none, so a bad API key reaches
-      // the login screen as the ordinary failure it is.
-      if (failure.isUnauthorized && token != null) {
-        // Not awaited. Ending the session is a state transition for
-        // whoever owns it, not part of this call's result, and this call
-        // has already failed either way.
-        unawaited(_onSessionRejected?.call(token) ?? Future<void>.value());
-        throw SessionRejected(message: failure.message, error: failure.error);
-      }
-      throw failure;
+    final error = decoded is Map<String, dynamic> ? decoded['error'] : null;
+    final failure = ApiException(
+      message: error is String
+          ? error
+          : 'request to $path failed with ${response.statusCode}',
+      statusCode: response.statusCode,
+      error: error is String ? error : null,
+    );
+    // A token was sent and came back refused, which no other 401 can
+    // mean: the enrolment endpoints carry none, so a bad API key reaches
+    // the login screen as the ordinary failure it is.
+    if (failure.isUnauthorized && token != null) {
+      // Not awaited. Ending the session is a state transition for
+      // whoever owns it, not part of this call's result, and this call
+      // has already failed either way.
+      unawaited(_onSessionRejected?.call(token) ?? Future<void>.value());
+      throw SessionRejected(message: failure.message, error: failure.error);
     }
-
-    return decoded;
+    throw failure;
   }
 
   Object? _decodeBody(http.Response response) {

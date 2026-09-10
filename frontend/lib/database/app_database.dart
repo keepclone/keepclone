@@ -20,6 +20,7 @@ import '../sync/domain/record_kind.dart';
 import '../core/database/key_value_table.dart';
 import '../settings/data/settings_table.dart';
 import '../sync/data/applied_record_formats_table.dart';
+import '../sync/data/blobs_table.dart';
 import '../sync/data/record_heads_table.dart';
 import '../sync/data/record_snapshots_table.dart';
 import '../sync/data/pending_snapshot_purges_table.dart';
@@ -44,6 +45,7 @@ part '../_gen/database/app_database.g.dart';
     RecordSnapshots,
     RecordHeads,
     AppliedRecordFormats,
+    Blobs,
     PendingSnapshotPurges,
     QuarantinedRecords,
     ScheduledSnapshots,

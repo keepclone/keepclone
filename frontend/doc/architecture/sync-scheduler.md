@@ -111,6 +111,31 @@ socket stays open until the platform gives up on it. That is the trade:
 closing the shared `http.Client` would abort every other call in flight, and
 what has to stop waiting is the app, not the kernel.
 
+### An upload spends its bytes before the headers, not after them
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/core/network/**
+    - frontend/lib/sync/data/attachment_api_client.dart
+```
+
+The two bounds above split a request by *when* it fails, and the obvious
+reading of that split — headers are small, bodies are large — is wrong for
+anything that sends a large body. `Client.send` completes when the response
+headers arrive, and the request body has to be written before a server can
+answer at all: **a 10 MiB upload is spent inside the 10 s headers bound**,
+while the body it then reads is a one-line ack.
+
+So a blob call takes the generous bound on the phase that carries the bytes
+and the default on the other, and which phase that is depends on the verb — a
+`PUT` takes it on the headers, a `GET` on the body
+(`core/network/api_timeouts.dart`, `blobBodyTimeout`). Putting it on the body
+for both would have cut every large upload off at 20 s while leaving the
+transfer nobody was waiting for unbounded; putting it on both phases of both
+verbs would have thrown away the seconds-not-minutes answer to a dead route
+that the whole trap above is about.
+
 A bound that expires must arrive as an `ApiException` with a null status,
 like every other transport failure — that is what `classifySyncFailure` reads
 as unreachable. Given a type of its own it would classify as a defect and

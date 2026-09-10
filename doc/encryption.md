@@ -220,6 +220,55 @@ pass rather than skipped or allowed to stall the sync loop
 
 `sync_codec.dart` is the reference implementation.
 
+## The blob envelope
+
+An attachment is not a record: it is a byte body at a content address, so it
+carries its own framing rather than a JSON envelope. The structure is the
+record envelope's — a fresh content key per blob, wrapped under the account's
+active epoch — and the encoding deliberately is not.
+
+```text
+offset  size   field
+------  ----   -----------------------------------------
+0       1      format version (1)
+1       4      epoch number, uint32 big-endian
+5       24     wrapped-key nonce
+29      48     wrapped content key (32 key + 16 tag)
+77      24     content nonce
+101     ...    ciphertext + Poly1305 tag
+
+address = sha256(bytes 0..end), lowercase hex
+```
+
+The header is 101 bytes and the tag 16, so a blob is never smaller than 117
+bytes and an attachment may be at most 117 bytes below whatever ceiling the
+server enforces (10 MiB by default).
+
+**Binary rather than JSON and base64url**, which is the whole reason this is
+a second format: base64 costs a third of 10 MiB on the wire and again in
+heap, in both directions.
+
+**Fixed offsets rather than length prefixes.** Every field has exactly one
+size in `aead-1`, and a length a reader trusts is a length an attacker sets.
+The version byte does what `enc` does for a record — version 1 *is* `aead-1`
+— and a version that is not 1 is refused rather than guessed at.
+
+**No additional authenticated data.** A record binds its id because a host
+could otherwise splice one record's ciphertext onto another. A blob has no
+such address to be moved to: its name *is* the hash of these bytes, and the
+note that names it is sealed under its own record id
+([ADR-0034](adr/0034-attachments-are-a-list-on-the-note-record.md)).
+
+**The address is the hash of the ciphertext**, so two accounts holding one
+image produce two addresses and share nothing
+([ADR-0014](adr/0014-attachments-as-content-addressed-blobs.md)). A device
+also keeps a hash of the *plaintext*, so that attaching the same bytes twice
+is one blob and one upload — that one is **device-local and never on the
+wire**, because sending it would hand the server the confirmation-of-file
+oracle convergent encryption was rejected to avoid.
+
+`blob_envelope.dart` is the reference implementation.
+
 ## Suite `aead-1`
 
 | Purpose | Algorithm |

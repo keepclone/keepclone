@@ -19,9 +19,9 @@ may_depend_on:
     via:
       - frontend/lib/database/app_database.dart
     why: >-
-      Its six bookkeeping tables — snapshots, heads, the queue, the
-      quarantine, the purges, the applied formats — are reached through the
-      generated database.
+      Its seven bookkeeping tables — snapshots, heads, the queue, the
+      quarantine, the purges, the applied formats, and the blobs this
+      device holds — are reached through the generated database.
   - slice: auth
     via:
       - frontend/lib/auth/domain/**
@@ -44,6 +44,7 @@ approved_exceptions:
 doc:
   - frontend/doc/slices/sync/sync.md
   - frontend/doc/architecture/sync-engine.md
+  - frontend/doc/architecture/attachments.md
   - frontend/doc/architecture/record-gateway.md
   - frontend/doc/architecture/outbox.md
   - frontend/doc/architecture/outbox-gate.md

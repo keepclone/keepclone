@@ -21,6 +21,12 @@ Manual ordering is built
 is minted with a rank, the notes list starts on that order, and a held press
 drags a card into a new one ([`notes-list.md`](notes-list.md)). What is left
 of that decision is the rebalance, which shortens the rank strings again and
-which nothing calls. Attachments are designed and unbuilt
-([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)).
+which nothing calls.
+
+The attachment **pipeline** is built and nothing names a blob yet: bytes are
+sealed, cached, delivered inside the flush and fetched back on demand
+([`attachments.md`](attachments.md)), while no note carries an `attachments`
+list, nothing draws one, and nothing sweeps an orphan
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
+[ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)).
 See [`doc/prototype.md`](../../../doc/prototype.md) for the fuller picture.

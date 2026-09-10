@@ -42,6 +42,14 @@ class _PulledLog {
 /// The default [SyncEngine.onActivity]: an engine nobody is watching.
 void _saysNothing(SyncActivity activity) {}
 
+/// Delivers the attachments this device has sealed and the server has not
+/// confirmed (`BlobService.uploadPending`).
+///
+/// A callback rather than a dependency, for the reason `onActivity` is one:
+/// the engine drives the order of a flush and owns none of what runs in it,
+/// and a blob has nothing to do with the record log it is otherwise moving.
+typedef DeliverPendingBlobs = Future<void> Function();
+
 /// Drains the local queue through a [SyncTransport] and applies what comes
 /// back.
 ///
@@ -50,6 +58,10 @@ void _saysNothing(SyncActivity activity) {}
 /// because a snapshot carries the whole note, a stale body would overwrite
 /// someone else's typing. Draining first means the snapshot it builds is
 /// based on everything the account knows.
+///
+/// **Attachments go between the two.** A record that names a blob is only
+/// worth pushing once the account has the bytes, so the delivery runs in the
+/// same pass rather than a tick later ([DeliverPendingBlobs]).
 class SyncEngine {
   SyncEngine({
     required SyncRepository syncRepository,
@@ -59,9 +71,11 @@ class SyncEngine {
     required SyncTransport transport,
     required Transactor transactor,
     required String appVersion,
+    required DeliverPendingBlobs deliverPendingBlobs,
     void Function(SyncActivity activity) onActivity = _saysNothing,
     Logger? logger,
-  }) : _onActivity = onActivity,
+  }) : _deliverPendingBlobs = deliverPendingBlobs,
+       _onActivity = onActivity,
        _syncRepository = syncRepository,
        _quarantine = quarantine,
        _gateway = recordGateway,
@@ -77,6 +91,15 @@ class SyncEngine {
   final BeforeFirstPull _beforeFirstPull;
   final SyncTransport _transport;
   final Transactor _transactor;
+
+  /// Runs between the pull and the push, so a note's bytes are on the server
+  /// in the same pass that would carry the note rather than a tick later.
+  ///
+  /// **Required, and deliberately.** A composition that silently uploads
+  /// nothing would leave every attachment on the device that made it, with
+  /// nothing on screen saying so — so every construction site is edited when
+  /// this arrives rather than inheriting a default nobody read.
+  final DeliverPendingBlobs _deliverPendingBlobs;
 
   /// Which half of a flush this is in, for whoever renders it
   /// (`doc/adr/0032-what-the-app-says-about-sync.md` §4).
@@ -138,6 +161,12 @@ class SyncEngine {
     if (reconciling) await _gateway.flushAll();
 
     final pull = await _pullAll(reReading: reconciling);
+    // Before the rejoin's own early return, not after it. What holds a push
+    // back there is that this device cannot yet tell what the account still
+    // has; a blob is addressed by its own bytes and answers no such
+    // question, so getting it to safety is never the unsafe half.
+    await _deliverPendingBlobs();
+
     if (reconciling) {
       // Only a log that drained says what the account still holds. The
       // no-advance rail means a page never arrived, and an edit pushed on the

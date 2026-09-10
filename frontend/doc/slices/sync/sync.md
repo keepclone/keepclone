@@ -19,6 +19,20 @@ keeps it honest is the other half: **nothing outside this slice imports
 `sync/data/**`**, apart from the composition root, which builds it. The
 queue, the repositories and the quarantine are not vocabulary.
 
+## What it owns that is not a record
+
+An **attachment** is sync's too, and it is not a record: no `seq`, no
+versions, nothing to order, and its bytes never enter a snapshot. It is here
+rather than in a slice of its own because everything an upload needs is
+already here — the session's `ApiClient`, the keyring it is sealed under, and
+the flush it runs inside — so it adds no edge to the registry at all
+([`attachments.md`](../../architecture/attachments.md)).
+
+The bytes themselves are not in the database. They are files behind the
+`BlobBytes` port, and the directory they go in is resolved in `main.dart`:
+nothing under `lib/sync/` may ask `path_provider` where this installation
+writes.
+
 ## What it depends on, and what it deliberately does not
 
 It takes the keyring from `auth/domain/` — a payload is sealed with it — and

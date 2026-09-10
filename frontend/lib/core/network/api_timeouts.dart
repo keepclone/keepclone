@@ -25,3 +25,21 @@ const Duration defaultHeadersTimeout = Duration(seconds: 10);
 /// `fetch` resolves, which is when the headers are in; the body is a stream
 /// read afterwards, exactly as `IOClient`'s is (`package:http` 1.6.0).
 const Duration defaultBodyTimeout = Duration(seconds: 20);
+
+/// How long a blob call may spend on the phase that carries the attachment.
+///
+/// **Which phase that is depends on the verb**, and the asymmetry is the
+/// thing to know here. A request's body is written during `send`, so an
+/// *upload* spends its 10 MiB before the headers ever come back and takes
+/// this bound on the headers phase; a *download* has answered by then and
+/// spends them on the body. The other phase keeps the default in both cases,
+/// which is what leaves a dead route on a download a fact within seconds
+/// still.
+///
+/// Two minutes: 10 MiB at roughly 85 kB/s. **It is a number chosen without
+/// measurement**, and it buys the cost it names — a blob call to a route that
+/// has gone away occupies a flush for that long, where the 20 s body bound
+/// would have cut a working upload off on a phone connection instead. The
+/// scheduler's in-flight guard means that shows as a flush that takes its
+/// time, never as two.
+const Duration blobBodyTimeout = Duration(minutes: 2);

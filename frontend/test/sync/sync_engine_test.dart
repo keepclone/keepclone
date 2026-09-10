@@ -366,6 +366,9 @@ void main() {
       transport: server,
       transactor: services.transactor,
       appVersion: appVersion,
+      // Recorded beside the wire calls, because what it has to prove is
+      // where in the flush it runs and not what it did.
+      deliverPendingBlobs: () async => server.calls.add('blobs'),
       onActivity: reported.add,
       logger: logger,
     );
@@ -421,6 +424,18 @@ void main() {
     final syncCalls = server.calls.where((call) => call != 'fetch');
     check(syncCalls.first).equals('pull');
     check(syncCalls).contains('push');
+  });
+
+  test('flush delivers attachments between the pull and the push', () async {
+    await queueLocalSnapshot('note-1', 'local');
+
+    await syncEngine.flush();
+
+    // A record naming a blob is only worth pushing once the account has the
+    // bytes, and the pull has to come first for the reason above.
+    final syncCalls = server.calls.where((call) => call != 'fetch').toList();
+    check(syncCalls.indexOf('blobs')).isGreaterThan(syncCalls.indexOf('pull'));
+    check(syncCalls.indexOf('blobs')).isLessThan(syncCalls.indexOf('push'));
   });
 
   test('a queued snapshot leaves the outbox once the push is acked', () async {
@@ -562,6 +577,7 @@ void main() {
         transport: server,
         transactor: transactor,
         appVersion: appVersion,
+        deliverPendingBlobs: () async {},
       );
       server.failNextPull = true;
       await check(restarted.flush()).throws<StateError>();
@@ -606,6 +622,7 @@ void main() {
       transport: server,
       transactor: transactor,
       appVersion: appVersion,
+      deliverPendingBlobs: () async {},
     );
     server.calls.clear();
     await restarted.flush();
@@ -1113,6 +1130,7 @@ void main() {
         transport: server,
         transactor: patient.transactor,
         appVersion: appVersion,
+        deliverPendingBlobs: () async {},
       );
 
       server.writeFromSibling(sharedNoteId, snapshotOf('shared'));
