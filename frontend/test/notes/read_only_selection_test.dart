@@ -15,13 +15,18 @@ import 'package:keepclone/notes/presentation/note_editor/widgets/read_only_selec
 void main() {
   late EditorState body;
   late TextEditingController title;
+  late FocusNode titleFocus;
 
   setUp(() {
     body = EditorState.blank();
     title = TextEditingController(text: 'Groceries');
+    titleFocus = FocusNode();
   });
 
-  tearDown(() => title.dispose());
+  tearDown(() {
+    title.dispose();
+    titleFocus.dispose();
+  });
 
   /// The selection a long press over the body's first word makes.
   Selection aRunOfTheBody() =>
@@ -31,6 +36,8 @@ void main() {
 
   const aRunOfTheTitle = TextSelection(baseOffset: 0, extentOffset: 4);
 
+  /// Mounts the widget with the title's node in a real focus tree, so that
+  /// asking it for focus and losing it both mean what they mean on screen.
   Future<void> showIt(
     WidgetTester tester, {
     required bool enabled,
@@ -40,10 +47,19 @@ void main() {
       ReadOnlySelection(
         editorState: watching ?? body,
         titleController: title,
+        titleFocus: titleFocus,
         enabled: enabled,
-        child: const SizedBox.shrink(),
+        child: Focus(focusNode: titleFocus, child: const SizedBox.shrink()),
       ),
     );
+    await tester.pump();
+  }
+
+  /// Puts the note's one selection in the title, the way a long press does.
+  Future<void> selectInTheTitle(WidgetTester tester) async {
+    titleFocus.requestFocus();
+    await tester.pump();
+    title.selection = aRunOfTheTitle;
     await tester.pump();
   }
 
@@ -145,6 +161,50 @@ void main() {
     body.selection = aCaretInTheBody();
     await tester.pump();
     check(body.selection).equals(aCaretInTheBody());
+  });
+
+  testWidgets('a run of the body takes the title\'s focus with it', (
+    tester,
+  ) async {
+    // Collapsing the title's selection is not enough on a touch platform:
+    // a focused field always holds a valid selection and a valid selection
+    // always has a drag handle, so the handle stays until the overlay is
+    // disposed — and losing focus is what disposes it.
+    await showIt(tester, enabled: true);
+    await selectInTheTitle(tester);
+    check(titleFocus.hasFocus).isTrue();
+
+    body.selection = aRunOfTheBody();
+    await tester.pump();
+
+    check(titleFocus.hasFocus).isFalse();
+    check(title.selection.isCollapsed).isTrue();
+  });
+
+  testWidgets('and a caret in the body takes neither', (tester) async {
+    // The caret is refused outright, so there is no selection in the note
+    // for the title to lose anything to.
+    await showIt(tester, enabled: true);
+    await selectInTheTitle(tester);
+
+    body.selection = aCaretInTheBody();
+    await tester.pump();
+
+    check(titleFocus.hasFocus).isTrue();
+    check(title.selection).equals(aRunOfTheTitle);
+  });
+
+  testWidgets('and a note the device may write keeps its title focused', (
+    tester,
+  ) async {
+    await showIt(tester, enabled: false);
+    await selectInTheTitle(tester);
+
+    body.selection = aRunOfTheBody();
+    await tester.pump();
+
+    check(titleFocus.hasFocus).isTrue();
+    check(title.selection).equals(aRunOfTheTitle);
   });
 
   testWidgets('a note that stops refusing edits takes its caret back', (

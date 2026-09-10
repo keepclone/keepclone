@@ -633,7 +633,8 @@ is gone before the popup host is asked what to show.
 
 ```yaml
 a collapsed selection in the body:  cleared as it arrives
-a range in the body:                kept, and it collapses the title's
+a range in the body:                kept, and it takes the title's
+                                    selection and its focus
 a range in the title:               kept, and it clears the body's
 a note frozen under a caret:        loses it; a standing range survives
 a note the device may write:        untouched, and holds no listener at all
@@ -689,11 +690,10 @@ is what the screen's own pair for a live note is built on:
 `_onBodyCaretChanged` gives the title's focus up when the body takes the
 caret. Both are inert on a note that refuses edits
 ([below](#disablekeyboardservice-leaves-the-body-with-no-focus-node)), so both
-directions here are built on the two selections themselves. The title's
-*selection* is what yields, never its focus: `unfocus()` hands focus to the
-enclosing `FocusScope`, an ancestor of the editor's own node, which on desktop
-takes Ctrl+C down with it. A collapsed selection in a read-only field paints
-nothing, which is the whole of what was wanted.
+directions here are *watched* on the two selections themselves. What a range
+in the body then takes from the title is both its selection and its focus,
+and the focus is not optional
+([below](#a-read-only-field-still-draws-a-handle-over-a-collapsed-selection)).
 
 **The clear is plain, and that is deliberate.** `_onTitleFocusChanged`
 routes its own clear through `selectionExtraInfo`, so the keyboard service
@@ -737,8 +737,50 @@ Anything built on focus there is silently inert: `_onBodyCaretChanged` asks
 the keyboard service for focus and finds none, so the title is never asked
 to give its own up, and `_onTitleFocusChanged` fires once and never again,
 because a focus listener fires on *change* and the title's focus has stopped
-changing. Read-only rules on this screen are built on the selections
-themselves for exactly this reason.
+changing. What the read-only rules on this screen *watch* is therefore the
+selections themselves, not focus — though the title's focus is still what
+they take, for a reason of the framework's rather than the package's.
+
+### A read-only field still draws a handle over a collapsed selection
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+`TextField(readOnly: true)` paints no cursor — `showCursor` resolves to
+`!readOnly` — so collapsing its selection looks like the whole of taking a
+selection away. On a touch platform it is not: `SelectionOverlay` builds a
+*start* handle for a collapsed selection and hides only the end one
+(`text_selection.dart`, `_buildStartHandle`/`_buildEndHandle`), so the
+collapsed drag handle goes on sitting over the field.
+
+**Clearing to `TextSelection.invalid` does not do it either**, which is the
+half that costs an afternoon. `RenderEditable.paint` pushes no handle leader
+layer for an invalid selection, so it looks like the answer — but
+`EditableTextState._didChangeTextEditingValue` puts the cursor back at the
+end of the text the moment a *focused* field is left holding one, and the
+framework's own comment there says it is done at that point rather than on
+focus precisely because doing it on focus "makes selection handles visible on
+Android". A focused field always holds a valid selection.
+
+So the handle goes when the overlay does, and the overlay is disposed by
+losing focus (`EditableTextState._handleFocusChanged` →
+`_updateOrDisposeSelectionOverlayIfNeeded`). That is the mechanism two
+ordinary fields already use on each other, and the reason the note's
+one-selection rule takes the title's focus and not only its selection.
+
+**Taking it needs no platform test**, which is the part that looks wrong
+until it is checked. `unfocus()` hands focus to the enclosing `FocusScope`,
+an ancestor of the editor's own node, so it should take the hardware Ctrl+C
+down with it — except that wherever the editor still has a keyboard service,
+that service calls `focusNode.requestFocus()` for every selection arriving as
+a `SelectionUpdateReason.uiEvent` (`keyboard_service_widget.dart`), which is
+what a gesture-made range is. `ReadOnlySelection` is registered first, so its
+unfocus is transient exactly where it would have cost something and
+load-bearing exactly where the service was dropped and nothing is left below
+the title to feed.
 
 ## What a selection in the note offers
 

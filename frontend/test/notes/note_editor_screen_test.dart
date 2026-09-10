@@ -3962,6 +3962,81 @@ void main() {
       check(caretIn(tester)).isNull();
     });
 
+    /// What the title still has drawn over it: its selection handles and
+    /// its popup, each anchored to the field's own layer links.
+    ///
+    /// A [CompositedTransformFollower] in the root overlay is what one is,
+    /// and on this screen there is nothing else that is one — the body's
+    /// own selection is drawn by AppFlowy, and a test host builds its
+    /// desktop service, which draws no handles at all.
+    int drawnOverTheTitle(WidgetTester tester) => find
+        .descendant(
+          of: find.byType(Overlay),
+          matching: find.byType(CompositedTransformFollower),
+        )
+        .evaluate()
+        .length;
+
+    testWithHarness('a run of the body takes the title\'s handles with it', (
+      tester,
+      harness,
+    ) async {
+      // Collapsing the title's selection is not enough: a focused field
+      // always holds a valid selection, and a valid selection on a touch
+      // platform always has a drag handle — so the collapsed handle stayed
+      // over the title while the body held the note's only selection.
+      final note = await aTrashedNote(harness);
+      await openEditor(tester, harness, note.id);
+      await longPressTheTitle(tester);
+      check(drawnOverTheTitle(tester)).isGreaterThan(0);
+
+      await selectInTheBody(tester);
+
+      check(drawnOverTheTitle(tester)).equals(0);
+    });
+
+    testWithHarness(
+      'and the hardware copy still reaches the body where there is one',
+      (tester, harness) async {
+        // What keeps the title's focus safe to take without asking which
+        // platform this is: wherever the editor still has a keyboard
+        // service, that service requests focus for itself for any selection
+        // arriving as a `uiEvent`, so the unfocus is transient exactly where
+        // it would otherwise take Ctrl+C down with it.
+        String? copied;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied = (call.arguments as Map)['text'] as String?;
+            }
+            return call.method == 'Clipboard.hasStrings'
+                ? {'value': false}
+                : null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        final note = await aTrashedNote(harness);
+        await openEditor(tester, harness, note.id);
+        await tester.tap(find.text('Groceries'));
+        await tester.pumpAndSettle();
+
+        await selectInTheBody(tester);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        check(copied).equals('milk');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
     testWithHarness('a note this device may write is untouched', (
       tester,
       harness,

@@ -30,21 +30,42 @@ import 'package:flutter/material.dart';
 /// services listen to `selectionNotifier` themselves and drop their painted
 /// cursor when it goes null, so nothing else has to be told.
 ///
-/// **Neither direction of the one-selection rule can be built on focus.**
-/// The screen's own pair is (`note_editor_screen.dart`): the title taking
+/// **Which direction is built on what.** The screen's own pair for a live
+/// note (`note_editor_screen.dart`) is both halves on focus: the title taking
 /// focus clears the body's selection, and the body taking the caret hands
-/// focus to the editor. Both are inert here. A read-only note on a phone is
-/// built with `disableKeyboardService: true`, which builds no
+/// focus to the editor. Neither works here, because a read-only note on a
+/// phone is built with `disableKeyboardService: true`, which builds no
 /// `KeyboardServiceWidget` — and that widget is the only thing
 /// `AppFlowyEditor.focusNode` is ever passed to, so the body has no focus to
-/// take and the title is never asked to give its own up. So both directions
-/// are built on the two selections themselves.
+/// take and the title is never asked to give its own up. So the *watching*
+/// is on the two selections. What the body's range then takes from the title
+/// is both its selection and its focus.
 ///
-/// **The title's selection is collapsed, not its focus taken.**
-/// `unfocus()` hands focus to the enclosing `FocusScope`, an ancestor of the
-/// editor's own node, which on desktop takes Ctrl+C down with it. A collapsed
-/// selection in a read-only field paints nothing, which is the whole of what
-/// was wanted.
+/// **The focus has to go, because collapsing the selection is not enough and
+/// the framework will not let it be.** A collapsed selection in a read-only
+/// field paints no cursor, but a touch platform still draws the collapsed
+/// *drag handle* over it: `SelectionOverlay` builds a start handle for a
+/// collapsed selection and hides only the end one. Clearing to
+/// `TextSelection.invalid` does not help, because
+/// `EditableTextState._didChangeTextEditingValue` puts the cursor back at the
+/// end of the text whenever a focused field is left with an invalid one —
+/// and its own comment says why it does it there rather than on focus:
+/// doing it through focus "makes selection handles visible on Android". A
+/// focused field always holds a valid selection, and a valid selection on a
+/// touch platform always has a handle. Losing focus is what disposes the
+/// overlay (`EditableTextState._handleFocusChanged`), and it is the mechanism
+/// two ordinary text fields already use on each other.
+///
+/// **Taking it costs the desktop nothing, and no platform test is needed to
+/// see that.** `unfocus()` hands focus to the enclosing `FocusScope`, an
+/// ancestor of the editor's own node, which would take the hardware Ctrl+C
+/// down with it — except that on any platform where the editor still has a
+/// keyboard service, that service requests focus for itself for every
+/// selection arriving as a `SelectionUpdateReason.uiEvent`
+/// (`keyboard_service_widget.dart`), which is what a gesture-made range is.
+/// This listener runs first, so the unfocus is transient exactly where it
+/// would have cost something and load-bearing exactly where nothing is left
+/// below the title to feed.
 ///
 /// Disabled, it leaves the child untouched and holds no listener, so a note
 /// the device may write carries none of this.
@@ -53,6 +74,7 @@ class ReadOnlySelection extends StatefulWidget {
     super.key,
     required this.editorState,
     required this.titleController,
+    required this.titleFocus,
     required this.enabled,
     required this.child,
   });
@@ -68,6 +90,10 @@ class ReadOnlySelection extends StatefulWidget {
 
   /// Whether the note refuses edits. False holds no listener at all.
   final bool enabled;
+
+  /// The title's focus, dropped along with its selection when the body
+  /// takes the note's selection.
+  final FocusNode titleFocus;
 
   final Widget child;
 
@@ -163,7 +189,7 @@ class _ReadOnlySelectionState extends State<ReadOnlySelection> {
       body.selection = null;
       return;
     }
-    _collapseTheTitlesSelection();
+    _takeTheTitlesSelection();
   }
 
   /// Gives the note's one selection to a range in the title.
@@ -180,13 +206,25 @@ class _ReadOnlySelectionState extends State<ReadOnlySelection> {
     body.selection = null;
   }
 
-  /// Leaves the title selectable and takes only the run it is holding.
-  void _collapseTheTitlesSelection() {
+  /// Leaves the title selectable and takes the run it is holding, along
+  /// with the focus that would go on drawing a handle over it.
+  ///
+  /// The selection is collapsed rather than invalidated, because a focused
+  /// field refuses to hold an invalid one — and it is collapsed as well as
+  /// unfocused, because a range left standing in the controller is painted
+  /// again by any route that returns focus without placing a caret.
+  ///
+  /// **A collapsed title needs neither.** `TextField._shouldShowSelectionHandles`
+  /// already answers false for a read-only field whose selection is
+  /// collapsed, so a title that was only tapped into has no handle to take
+  /// and no focus worth taking.
+  void _takeTheTitlesSelection() {
     final title = _watchedTitle;
     if (title == null) return;
     final selection = title.selection;
     if (selection.isCollapsed) return;
     title.selection = TextSelection.collapsed(offset: selection.extentOffset);
+    widget.titleFocus.unfocus();
   }
 
   @override

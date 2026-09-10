@@ -416,6 +416,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             child: ReadOnlySelection(
               editorState: session.editorState,
               titleController: _titleController,
+              titleFocus: _titleFocus,
               enabled: readOnly,
               // Both of these sit outside the overlay below them, and hear
               // the note's scroll before it reaches this listener.
