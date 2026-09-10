@@ -15,9 +15,11 @@ curl localhost:8080/actuator/health
 That is the whole deployment: Postgres plus the backend, with the schema
 migrated on startup. The client then points at `http://<this-host>:8080`.
 
-**Before exposing it beyond your own network:** change `POSTGRES_PASSWORD`
-(see `docker-compose.yml`), put TLS in front of it, and consider disabling
-open registration — the defaults assume a private LAN or WireGuard subnet.
+**Before exposing it beyond your own network:** `cp .env.example .env` and
+set `POSTGRES_PASSWORD` there before the first `up` (Postgres only reads it
+while it initialises its volume), put TLS in front of it, and consider
+disabling open registration — the defaults assume a private LAN or
+WireGuard subnet.
 
 ### A stack of your own
 
