@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
@@ -75,6 +76,48 @@ class PendingNoteService extends NoteService {
   }
 
   void completeLoad(Note note) => _load.complete(note);
+}
+
+/// A service that hands an open session a version from the account on
+/// demand, and answers the document read from memory.
+///
+/// Everything else is the real thing. Both halves are faked for the same
+/// reason: what `applyRemote` publishes reaches the session through a stream
+/// and a drift read, and neither completes inside a widget test's pumped
+/// fake clock unless the test body is itself the thing awaiting it
+/// (`frontend/doc/architecture/testing.md`). Announcing from the test puts
+/// the swap `ADR-0030` performs on the near side of that line, and leaves
+/// the swap itself and the screen's answer to it real.
+class ArrivingVersionNoteService extends NoteService {
+  ArrivingVersionNoteService(AppDatabase database, RecordGateway gateway)
+    : super(
+        notes: NoteRepository(database),
+        documents: DocumentRepository(database),
+        heldVersions: HeldNoteVersionRepository(database),
+        gateway: gateway,
+        transactor: DatabaseTransactor(database),
+      );
+
+  final StreamController<String> _arrivals =
+      StreamController<String>.broadcast();
+
+  /// What the next document read answers with, for any note.
+  String? documentJson;
+
+  @override
+  Stream<String> get remoteApplies => _arrivals.stream;
+
+  @override
+  Future<String?> loadDocumentJson(String noteId) async => documentJson;
+
+  /// Says a version of [noteId] arrived, the way `applyRemote` would.
+  void announceArrival(String noteId) => _arrivals.add(noteId);
+
+  @override
+  void dispose() {
+    unawaited(_arrivals.close());
+    super.dispose();
+  }
 }
 
 /// A screen that pushes the editor, so the editor is reached the way the app
@@ -1035,12 +1078,11 @@ void main() {
       tester,
       harness,
     ) async {
-      // The title's node goes on reporting focus after the caret moves:
-      // AppFlowy places a selection without moving Flutter's focus, so a
-      // control gated on `hasFocus` alone stays drawn over a title the caret
-      // has left. The selection is set the way the rest of this file sets it
-      // -- on the editor's own state -- because that is exactly what a tap
-      // in the body does on a device.
+      // The caret is placed on the editor's own state rather than by tapping
+      // the body: a tap moves Flutter's focus in a widget test and does not
+      // on a device, which is what hid this. It is also how
+      // `_addAChecklistLine` puts a caret back, which is the screen's own
+      // route into the body.
       final note = await harness.noteService.createNote();
       await openEditor(tester, harness, note.id);
       await typeATitle(tester, 'Groceries');
@@ -1057,8 +1099,8 @@ void main() {
       check(find.byTooltip('Clear title').evaluate()).isEmpty();
       check(
         tester.widget<TextField>(theTitle()).focusNode!.hasFocus,
-        because: 'the field keeps focus; it is the caret that moved',
-      ).isTrue();
+        because: 'the body holds the caret, so the title holds no focus',
+      ).isFalse();
     });
 
     testWithHarness('and none at all while the title is empty', (
@@ -2253,6 +2295,19 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    /// Puts the note's caret at the start of the body's first line, the way
+    /// the screen's own `_addAChecklistLine` puts one back.
+    ///
+    /// The plain setter, and never a tap: a tap in the body moves Flutter's
+    /// focus in a widget test and does not on a device, so tapping would
+    /// prove the focus move that costs nothing rather than the one that
+    /// matters.
+    Future<void> putTheCaretInTheBody(WidgetTester tester) async {
+      final editor = tester.widget<AppFlowyEditor>(find.byType(AppFlowyEditor));
+      editor.editorState.selection = Selection.collapsed(Position(path: [0]));
+      await tester.pumpAndSettle();
+    }
+
     /// Whether the bar's formatting button would answer a press.
     bool formattingIsOffered(WidgetTester tester) {
       final button = tester.widget<IconButton>(
@@ -2354,6 +2409,147 @@ void main() {
         check(formattingIsOffered(tester)).isTrue();
       },
     );
+
+    testWithHarness('the body taking the caret takes the title\'s focus', (
+      tester,
+      harness,
+    ) async {
+      // The other half of the one-caret rule. AppFlowy hands focus to its own
+      // node only for a selection that arrives as a `uiEvent`, so a caret
+      // placed with the plain setter -- `_addAChecklistLine`'s restore is the
+      // screen's own -- would leave the title painting a second cursor.
+      final note = await aNoteWithABody(harness);
+
+      await openEditor(tester, harness, note.id);
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+      check(tester.widget<TextField>(theTitle()).focusNode!.hasFocus).isTrue();
+
+      await putTheCaretInTheBody(tester);
+
+      check(tester.widget<TextField>(theTitle()).focusNode!.hasFocus).isFalse();
+      check(caretIn(tester)).isNotNull();
+    });
+
+    testWithHarness('and the title takes it back when it is tapped', (
+      tester,
+      harness,
+    ) async {
+      // `B026`'s direction, unchanged by the one this task added: the round
+      // trip leaves one caret at each end of it.
+      final note = await aNoteWithABody(harness);
+
+      await openEditor(tester, harness, note.id);
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+      await putTheCaretInTheBody(tester);
+
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+
+      check(caretIn(tester)).isNull();
+      check(tester.widget<TextField>(theTitle()).focusNode!.hasFocus).isTrue();
+    });
+
+    testWithHarness('the keyboard follows the caret out of the title', (
+      tester,
+      harness,
+    ) async {
+      // Handing focus over is not enough on its own: the title's field closes
+      // its own IME connection the moment it loses focus, and the keyboard
+      // service does not always attach one for the selection that displaced
+      // it -- the `selectionExtraInfo` the title set on its way in is still
+      // standing, and makes the service return before it attaches anything.
+      // So the round trip is the case that matters, not the one-way move.
+      // `newline` is the action the editor configures its own connection
+      // with, and `next` is the title's.
+      final note = await aNoteWithABody(harness);
+
+      await openEditor(tester, harness, note.id);
+      await putTheCaretInTheBody(tester);
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+      check(
+        tester.testTextInput.setClientArgs!['inputAction'],
+      ).equals('TextInputAction.next');
+
+      await putTheCaretInTheBody(tester);
+
+      check(tester.testTextInput.isVisible).isTrue();
+      check(
+        tester.testTextInput.setClientArgs!['inputAction'],
+      ).equals('TextInputAction.newline');
+    });
+
+    testWithHarness('a note that refuses edits is left exactly as it was', (
+      tester,
+      harness,
+    ) async {
+      // Such a note is built with no keyboard service at all, so the hand-off
+      // has nothing to hand anything to and the title keeps its focus. That
+      // is what it did before this rule existed, and whether a note that
+      // refuses edits should take a caret in the first place is `B030`'s
+      // question rather than this one's.
+      final note = await aNoteWithABody(harness);
+      await holdTheNotesRow(harness, note.id, OutboxHold.needsANewerWriter);
+
+      await openEditor(tester, harness, note.id);
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+
+      await putTheCaretInTheBody(tester);
+
+      check(tester.widget<TextField>(theTitle()).focusNode!.hasFocus).isTrue();
+    });
+
+    testWithHarness('a version arriving under the note is followed', (
+      tester,
+      harness,
+    ) async {
+      // A version the account moved on to replaces the whole `EditorState`
+      // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`), so the
+      // caret the screen watches is on a new object. Watching the old one
+      // would leave the title drawing a cursor the body has taken back.
+      final notes = ArrivingVersionNoteService(
+        harness.database,
+        harness.recordGateway,
+      );
+      addTearDown(notes.dispose);
+      final note = await notes.createNote();
+      await tester.pumpWidget(
+        harness.wrap(
+          MultiProvider(
+            providers: [Provider<NoteService>.value(value: notes)],
+            child: NoteEditorScreen(noteId: note.id),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final opened = tester
+          .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+          .editorState;
+      await tester.tap(theTitle());
+      await tester.pumpAndSettle();
+
+      notes.documentJson = jsonEncode(
+        (Document.blank()
+              ..insert([0], [paragraphNode(text: 'written elsewhere')]))
+            .toJson(),
+      );
+      notes.announceArrival(note.id);
+      await tester.pumpAndSettle();
+      final arrived = tester
+          .widget<AppFlowyEditor>(find.byType(AppFlowyEditor))
+          .editorState;
+      check(identical(arrived, opened), because: 'the state was replaced') //
+          .isFalse();
+
+      await putTheCaretInTheBody(tester);
+
+      check(tester.widget<TextField>(theTitle()).focusNode!.hasFocus).isFalse();
+      check(opened.selection, because: 'the old state is not written to') //
+          .isNull();
+    });
   });
 
   group('the bottom strip and the keyboard', () {

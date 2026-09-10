@@ -130,8 +130,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   // controller that always exists is one dispose() cannot get wrong.
   final TextEditingController _titleController = TextEditingController();
 
-  /// The title's focus, which is the only way this screen can tell which of
-  /// its two fields the note's one caret is in.
+  /// The title's focus, and the whole answer to which of the screen's two
+  /// fields the note's one caret is in.
   ///
   /// **The editor's own focus node cannot answer that.** The title rides in
   /// the editor's `header`, so its field is a descendant of that node, and
@@ -139,10 +139,23 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// reporting focus while the caret sits in the title
   /// (`frontend/doc/architecture/editor-screen.md`).
   ///
+  /// **It is one answer and not half of one**, because the two directions
+  /// are both kept: [_onTitleFocusChanged] takes the body's caret when this
+  /// node gains focus, and [_onBodyCaretChanged] gives this node up when the
+  /// body takes the caret back. Nothing on the screen has to ask a second
+  /// object where the caret is.
+  ///
   /// Read and never driven. Nothing here asks it for focus, so none of what
-  /// the editor's own `autoFocus` gives is rebuilt by hand and the bar that
-  /// page sets for reaching for focus is not approached.
+  /// the editor's own `autoFocus` gives is rebuilt by hand.
   final FocusNode _titleFocus = FocusNode();
+
+  /// The `EditorState` [_onBodyCaretChanged] is registered against.
+  ///
+  /// Held because it is replaced: a version arriving from the account swaps
+  /// the session's whole state, and a listener left on the old notifier is a
+  /// leak one way and a silent regression the other
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  EditorState? _watchedForTheCaret;
 
   /// The drag of one checklist line, for as long as this screen is open.
   ///
@@ -201,10 +214,20 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     }
     _titleController.text = session.note.title;
     _session = session;
+    _followTheCaret(session.editorState);
     _checkedSection.follow(session.editorState);
     _markerTyping.follow(session.editorState);
     session.addListener(_onSessionChanged);
     return session;
+  }
+
+  /// Watches [editorState] for the note's caret instead of whatever it was
+  /// watching, the way `follow` does for the rest of the screen's parts.
+  void _followTheCaret(EditorState editorState) {
+    if (identical(editorState, _watchedForTheCaret)) return;
+    _watchedForTheCaret?.selectionNotifier.removeListener(_onBodyCaretChanged);
+    _watchedForTheCaret = editorState;
+    editorState.selectionNotifier.addListener(_onBodyCaretChanged);
   }
 
   void _onSessionChanged() {
@@ -215,6 +238,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     final editorState = _session?.editorState;
     if (editorState != null) {
       _reorder.endUnlessOn(editorState);
+      _followTheCaret(editorState);
       _checkedSection.follow(editorState);
       _markerTyping.follow(editorState);
     }
@@ -228,12 +252,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// Takes the note's caret with the title when the title is tapped into,
   /// and closes the markup strip behind it.
   ///
-  /// **A note has one caret.** A second one left sitting in the body while
-  /// the title is being typed into is what made formatting-from-the-title a
-  /// defect rather than only the button that acted on it: the strip's buttons
-  /// act on `editorState.selection`, which AppFlowy keeps on the state rather
-  /// than deriving from focus, so they would format a run of the body the
-  /// user is no longer looking at.
+  /// **A note has one caret**, and this is one of the two directions that
+  /// keep it so ([_onBodyCaretChanged] is the other). A second one left
+  /// sitting in the body while the title is being typed into is what made
+  /// formatting-from-the-title a defect rather than only the button that
+  /// acted on it: the strip's buttons act on `editorState.selection`, which
+  /// AppFlowy keeps on the state rather than deriving from focus, so they
+  /// would format a run of the body the user is no longer looking at.
   ///
   /// Losing focus does nothing. The caret went wherever the tap put it, and
   /// this has no business placing one.
@@ -254,8 +279,45 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     editorState.selection = null;
   }
 
+  /// Gives the title's focus up when the body takes the note's caret, so the
+  /// screen never draws two.
+  ///
+  /// **AppFlowy moves focus for one class of caret move and not the rest.**
+  /// Its keyboard service requests focus for its own node only when the
+  /// selection arrived with `SelectionUpdateReason.uiEvent`
+  /// (`keyboard_service_widget.dart`), so a caret placed with the plain
+  /// setter — [_addAChecklistLine]'s restore is the screen's own — leaves
+  /// Flutter's focus in the title, painting a cursor beside the one the body
+  /// now carries.
+  ///
+  /// **Focus is handed *to* the editor, never taken *from* the title.**
+  /// `_titleFocus.unfocus()` would give focus to the enclosing `FocusScope`,
+  /// which is an ancestor of the editor's own node rather than a descendant
+  /// of it — so the keyboard service would see itself unfocused and close
+  /// its text input service, dropping the keyboard under a reader in the
+  /// middle of moving the caret.
+  ///
+  /// **The IME goes with the focus.** The title is giving up both, and the
+  /// service's own attach is not guaranteed to run for this selection: a
+  /// `selectionExtraInfo` left standing by an earlier caret move makes it
+  /// return before it attaches anything
+  /// (`frontend/doc/architecture/editor-screen.md`).
+  ///
+  /// The guard is what makes this inert everywhere else, and what makes a
+  /// loop impossible: once focus has moved, the title no longer holds it.
+  void _onBodyCaretChanged() {
+    if (!_titleFocus.hasFocus) return;
+    final editorState = _watchedForTheCaret;
+    final caret = editorState?.selection;
+    if (editorState == null || caret == null) return;
+    final keyboard = editorState.service.keyboardService;
+    keyboard?.enable();
+    keyboard?.enableKeyBoard(caret);
+  }
+
   @override
   void dispose() {
+    _watchedForTheCaret?.selectionNotifier.removeListener(_onBodyCaretChanged);
     _session?.removeListener(_onSessionChanged);
     _session?.dispose();
     _titleController.dispose();
@@ -1026,9 +1088,10 @@ class _TapNoticeState extends State<_TapNotice> {
 /// Moves the caret out of the title and into the body, behind everything the
 /// body already holds.
 ///
-/// **The one thing on this screen that moves focus by hand**
-/// (`frontend/doc/architecture/editor-screen.md`), and it costs none of what
-/// the editor's own `autoFocus` gives, because it is the same call.
+/// **One of the two places on this screen that move focus by hand**
+/// (`frontend/doc/architecture/editor-screen.md`), and like
+/// `_onBodyCaretChanged` it lands on the editor's own node rather than on one
+/// of the screen's, so it costs none of what the editor's `autoFocus` gives.
 /// `SelectionUpdateReason.uiEvent` is the branch the keyboard service reads
 /// to take focus and attach the IME, so the keyboard follows without being
 /// asked for; and a selection is not a transaction, so a new note handed off
@@ -1341,7 +1404,6 @@ class _Title extends StatelessWidget {
               // collide beats a threshold in dp somebody has to defend.
               end: ChecklistView(editorState).isShowing ? box - edge : -edge,
               child: _ClearTitle(
-                editorState: editorState,
                 controller: controller,
                 focusNode: focusNode,
                 onCleared: onChanged,
@@ -1393,13 +1455,10 @@ class _Title extends StatelessWidget {
 /// controls over its text. Both conditions are read off objects the screen
 /// already owns, so there is no state here to keep in step with the field.
 ///
-/// **Which field holds the caret takes two answers, not one.** The title's
-/// node reports focus, and it goes on reporting it after the body takes the
-/// caret: AppFlowy places a selection without moving Flutter's focus, so
-/// `hasFocus` alone leaves this drawn over a title the caret has left. The
-/// editor's own selection is the other half, and it is the half the rest of
-/// this screen already judges by — `canFormat` asks the same question of the
-/// same object.
+/// **The title's focus node is the whole answer to which field holds the
+/// caret.** The screen keeps that node honest in both directions — the title
+/// taking focus clears the body's selection, and the body taking the caret
+/// gives the title's focus up — so this asks one object and not two.
 ///
 /// **It wears the pill every other action wears**, unlike the bare menu
 /// above it: it is drawn over live text, and an opaque fill is the only
@@ -1412,7 +1471,6 @@ class _Title extends StatelessWidget {
 /// strip's undo never saw it. Keep offers no undo on this either.
 class _ClearTitle extends StatelessWidget {
   const _ClearTitle({
-    required this.editorState,
     required this.controller,
     required this.focusNode,
     required this.onCleared,
@@ -1420,10 +1478,6 @@ class _ClearTitle extends StatelessWidget {
     required this.onDisabledTap,
     required this.noteColour,
   });
-
-  /// Read for its selection, which is what says the note's one caret is in
-  /// the body rather than here.
-  final EditorState editorState;
 
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -1449,15 +1503,9 @@ class _ClearTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        controller,
-        focusNode,
-        editorState.selectionNotifier,
-      ]),
+      listenable: Listenable.merge([controller, focusNode]),
       builder: (context, _) {
-        final theTitleHasTheCaret =
-            focusNode.hasFocus && editorState.selection == null;
-        if (!theTitleHasTheCaret || controller.text.isEmpty) {
+        if (!focusNode.hasFocus || controller.text.isEmpty) {
           return const SizedBox.shrink();
         }
         // Without this the button is a tap *outside* the field, which on

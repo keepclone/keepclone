@@ -257,7 +257,12 @@ class EditorSession extends ChangeNotifier {
   Future<void> _showWhatArrived() async {
     final documentJson = await _noteService.loadDocumentJson(_note.id);
     if (documentJson == null) return;
-    await _subscription.cancel();
+    // Not awaited, as everywhere else in this class: with nothing to unwind
+    // `cancel()` completes on the root zone's microtask queue, which a widget
+    // test's fake clock never turns, so awaiting it strands the swap in every
+    // widget test (`frontend/doc/architecture/testing.md`). It takes effect
+    // synchronously either way.
+    unawaited(_subscription.cancel());
     _editorState = EditorState(
       document: Document.fromJson(
         Map<String, Object>.from(

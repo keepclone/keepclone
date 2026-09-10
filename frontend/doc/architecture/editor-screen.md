@@ -197,15 +197,15 @@ than flush. The menu's presence and the step-in are driven by the same
 the frame the boxes appear in.
 
 **The clear button is on screen only while the title has the caret and
-something in it**, read off the controller, the focus node and the editor's
-selection — all three already the screen's, none of them state this control
-keeps. It takes all three because "the title has the caret" is not one
-question: the node goes on reporting focus after the body takes the caret
-([below](#the-titles-focus-node-outlives-the-caret-it-took)). A note being
-read carries no controls over its text. **Clearing is not undoable, and that is not a gap**:
-the title is one plain string on the record and not part of the editor's
-document, so the strip's undo never saw it, and Keep offers no undo on it
-either.
+something in it**, read off the controller and the focus node — both already
+the screen's, neither of them state this control keeps. Two objects and not
+three, because the node is the whole answer to which field holds the caret:
+the screen keeps it honest in both directions
+([below](#formatting-belongs-to-the-body-and-the-bar-says-so)). A note being
+read carries no controls over its text. **Clearing is not undoable, and that
+is not a gap**: the title is one plain string on the record and not part of
+the editor's document, so the strip's undo never saw it, and Keep offers no
+undo on it either.
 
 **The two wear different chrome, because they have different problems.** The
 menu is a bare `more_vert` with no fill at all (`AppTheme.bareGlyphs`): it
@@ -223,7 +223,7 @@ still take the caret in its title, so the clear button is drawn there and has
 to refuse rather than be absent; whether such a note should take a caret at
 all is `B030`'s question and not this one's.
 
-#### The title's focus node outlives the caret it took
+#### AppFlowy hands focus to itself for one class of caret move only
 
 ```yaml
 trap:
@@ -231,23 +231,76 @@ trap:
     - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
 ```
 
-The screen's one-caret rule runs one way. `_onTitleFocusChanged` clears the
-body's selection when the title takes focus, and nothing does the reverse:
-AppFlowy places a selection from a tap in the body without moving Flutter's
-focus, so the title's `TextField` goes on reporting `hasFocus` while the
-caret blinks in the body. Anything gated on that node alone is drawn over a
-title the caret has left, and no widget test that taps the editor would say
-so — in a widget test the tap moves focus, and on a device it does not.
+The keyboard service requests focus for its own node from
+`_onSelectionChanged`, but only inside the branch that tests
+`editorState.selectionUpdateReason == SelectionUpdateReason.uiEvent`
+(`keyboard_service_widget.dart`). A selection that arrives any other way —
+`editorState.selection = ...`, or a transaction with no reason on it — places
+the caret and moves no focus at all. So a caret the app places itself lands
+in the body while Flutter's focus stays wherever it was, which on this screen
+is the title, painting a second cursor beside the real one.
 
-**`editorState.selection` is the authority on where the note's caret is**,
-and the rest of this screen already treats it that way: `canFormat` is
-`selection != null`, which is the same question asked of the same object. So
-"the title has the caret" is `titleFocus.hasFocus && selection == null`.
+That is why the screen closes the loop itself
+([below](#formatting-belongs-to-the-body-and-the-bar-says-so)) rather than
+trusting the package to: `_addAChecklistLine` restores its caret with the
+plain setter, and its restore is the screen's own route into the body.
 
-It is the other half of [the editor's node covering the
-title](#the-editors-focus-node-covers-the-title-too): one node reports focus
-it does not have, the other reports focus for a descendant, and neither
-answers where the caret is.
+No widget test that *taps* the body would have said so — in a widget test the
+tap moves focus and on a device it does not, which is why the tests here
+place the caret on the editor's state instead.
+
+#### Unfocusing the title closes the editor's keyboard
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+`_titleFocus.unfocus()` is the obvious way to take the caret out of the
+title, and it drops the keyboard under the user. `UnfocusDisposition.scope`
+— the default — hands focus to the enclosing `FocusScope`, which is an
+*ancestor* of the editor's own node rather than a descendant of it. So
+`KeyboardServiceWidgetState._onFocusChanged` finds its node unfocused, finds
+the new primary focus is not one of its children, and calls
+`textInputService.close()` (`keyboard_service_widget.dart`).
+
+Focus is handed **to** the editor instead, through the published
+`keyboardService.enable()`. It lands on the same node the package's own
+`uiEvent` path lands it on, so nothing downstream sees a state the package
+does not already produce, and the title's field gives its focus up as a
+consequence rather than being told to.
+
+#### `selectionExtraInfo` outlives the caret move that set it
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/note_editor/note_editor_screen.dart
+```
+
+Nothing clears it on the way past. `EditorState.selection = ...` does not
+touch it, and `EditorState.apply` only overwrites it when the transaction
+carries one of its own (`editor_state.dart`) — only
+`updateSelectionWithReason` assigns it unconditionally, from its own
+`extraInfo` argument. So the `selectionExtraInfoDoNotAttachTextService` the
+title sets when it takes the caret is still standing at the *next* caret
+move, and the keyboard service returns at the first line of
+`_onSelectionChanged` without attaching the IME for a caret that is now real.
+
+That is why handing the caret back to the body hands the IME over with it
+(`keyboardService.enableKeyBoard`) rather than leaving the attach to the
+service: the title's field closes its own connection the moment it loses
+focus, and a service that returned early has not opened one to replace it.
+Re-attaching a connection the service did attach is inert — `attach` reuses
+a live connection and re-sends the same editing value.
+
+The path this is reachable on is the app's own: the title takes the caret
+from the body, and the caret goes back with the plain setter. A tap in the
+body goes through `updateSelectionWithReason` and clears the flag on the way,
+which is also why a widget test on this host cannot reproduce it — the test
+host builds the desktop selection service, whose tap handling clears the flag
+before the caret comes back.
 
 #### A programmatic controller write never calls `onChanged`
 
@@ -1358,8 +1411,8 @@ title was tapped. Keep greys its own underlined **A** for this case and
 leaves it where it is, which is the same answer `_MarkupButton` already gave
 for a note this device may not write.
 
-**One caret, not two.** The title taking focus takes the note's caret with
-it: `_onTitleFocusChanged` closes the strip and then clears
+**One caret, not two, in both directions.** The title taking focus takes the
+note's caret with it: `_onTitleFocusChanged` closes the strip and then clears
 `editorState.selection`. That is the half that makes this a defect rather
 than only a button that misbehaved — `MarkupToolbar`'s buttons act on the
 selection AppFlowy keeps on the `EditorState`, not on whatever has focus, so
@@ -1368,15 +1421,43 @@ longer looking at, off screen and silently. Moving the caret back into the
 body makes the button live again and does *not* reopen the strip: the user
 closed nothing and asked for nothing.
 
+The other direction is `_onBodyCaretChanged`, a listener on
+`selectionNotifier`: a selection arriving while the title holds focus hands
+focus — and the IME with it — to the editor. Without it the rule ran one way
+only, and the title went on painting a cursor beside the body's
+([above](#appflowy-hands-focus-to-itself-for-one-class-of-caret-move-only)).
+The guard is what makes the listener inert everywhere else and a loop
+impossible: once focus has moved, the title no longer holds it. It follows
+the session's `EditorState` rather than being registered once, because a
+version arriving from the account replaces that object entirely
+([ADR-0030](../../../doc/adr/0030-versions-arriving-under-a-live-editor.md)).
+
+**A note that refuses edits is untouched by the hand-off.** Such a note is
+built with `disableKeyboardService: true`, so no `KeyboardServiceWidget` is
+built and `editorState.service.keyboardService` is null — the listener has
+nothing to hand the caret to and the title keeps its focus, exactly as it did
+before the rule ran both ways. Whether such a note should take a caret at all
+is `B030`'s.
+
+**So `_titleFocus.hasFocus` alone answers "is the caret in the title".** The
+node is kept honest at both ends, so nothing on this screen pairs it with a
+second reader; the clear button over the title is the control that used to
+([above](#the-title-carries-the-controls-that-act-on-it)).
+
 The caret is cleared through `selectionExtraInfo`, with
 `selectionExtraInfoDoNotAttachTextService: true` set immediately before the
 assignment. That key makes the keyboard service's `_onSelectionChanged`
 return at its first line, before it reaches `textInputService.close()`, so
 clearing the body's caret does not close the IME the title is at that moment
-attaching its own. It is public API, exported from `editor_state.dart`, and
-it clears itself: every `updateSelectionWithReason` — which is what a tap in
-the body goes through — assigns `selectionExtraInfo` from its own `extraInfo`
-argument.
+attaching its own. It is public API, exported from `editor_state.dart`.
+
+**It does not always clear itself.** Every `updateSelectionWithReason` —
+which is what a tap in the body goes through — assigns `selectionExtraInfo`
+from its own `extraInfo` argument, so the ordinary route out of the title
+takes the key with it. The plain setter does not, and neither does a
+transaction carrying no `extraInfo` of its own, which is how the key outlives
+the caret move that set it
+([above](#selectionextrainfo-outlives-the-caret-move-that-set-it)).
 
 `updateSelectionWithReason` is *not* what does the clearing, deliberately.
 The future it returns only ever completes for `SelectionUpdateReason.uiEvent`
@@ -1393,15 +1474,16 @@ the whole `EditorState`, and the new one has no selection — so formatting
 goes grey until the body is tapped again. That is correct under the rule
 rather than collateral: there is no caret.
 
-**A note that refuses edits is not carved out of this.** The title clears the
-caret on every note, including a read-only one, and there is deliberately no
-`readOnly` branch here. `B030` owns whether such a note should have had a
-caret at all; a third behaviour added here would be one more thing for it to
-unpick. Nor does the greyed button say anything when pressed: the goal is
-that nothing opens, and a note frozen by sync is already silent for the same
-reason — there is nothing the user could do that a notice would offer. In the
-trash it still answers, because `SayWhyDisabled` wraps the control and that
-is the trash's notice rather than formatting's.
+**A note that refuses edits is not carved out of the title's half of this.**
+The title clears the caret on every note, including a read-only one, and
+there is deliberately no `readOnly` branch here — the other half is inert
+there for a reason of its own, above. `B030` owns whether such a note should
+have had a caret at all; a third behaviour added here would be one more thing
+for it to unpick. Nor does the greyed button say anything when pressed: the
+goal is that nothing opens, and a note frozen by sync is already silent for
+the same reason — there is nothing the user could do that a notice would
+offer. In the trash it still answers, because `SayWhyDisabled` wraps the
+control and that is the trash's notice rather than formatting's.
 
 #### The editor's focus node covers the title too
 
@@ -1421,9 +1503,11 @@ field.
 
 So the editor's own focus cannot tell the two fields apart, and watching it
 is not an option however it is watched. The screen owns a `FocusNode` for the
-title instead, passed down to `_Header`; it is read and never driven, so no
-`requestFocus()` appears in `note_editor/` and none of what `autoFocus` gives
-for free is rebuilt by hand.
+title instead, passed down to `_Header`; it is read and never driven — what
+moves focus off it hands focus to the *editor's* node through the published
+keyboard service, so no `requestFocus()` on a node of the screen's own
+appears in `note_editor/` and none of what `autoFocus` gives for free is
+rebuilt by hand.
 
 The same subtree is why the tap reaches the field at all: `IgnoreEditorSelectionGesture`
 wraps the header in `page_block_component.dart`, so a tap on the title is not

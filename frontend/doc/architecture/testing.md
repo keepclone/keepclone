@@ -91,7 +91,10 @@ trap:
 With nothing to unwind, `cancel()` returns Dart's shared pre-completed
 future, which belongs to the *root* zone — so the continuation is scheduled
 on the real microtask queue, which `fake_async` (and therefore every widget
-test) never turns. `SyncScheduler`'s teardown hung on exactly this. The
+test) never turns. `SyncScheduler`'s teardown hung on exactly this, and so
+did `EditorSession._showWhatArrived`: one awaited cancel in the middle of it
+made the swap `ADR-0030` performs unreachable from any widget test, and the
+only sign of it was the session being used after its screen was gone. The
 cancel itself takes effect synchronously, so do not await it. The same trap
 sits behind `Future<void>.value()` as a "nothing to wait for" placeholder:
 `EditorSession` holds `Future<void>?` and skips the await instead.
