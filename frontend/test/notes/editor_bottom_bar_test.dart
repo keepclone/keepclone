@@ -392,9 +392,9 @@ void main() {
     tester,
     harness,
   ) async {
-    // The bar carries out none of them. Four are still placeholders and the
-    // fifth turns the note's checkbox mode on, and only the screen holding
-    // the document can tell those apart.
+    // The bar carries out none of them. Two are still placeholders, two put
+    // a picture on the note and the fifth turns its checkbox mode on, and
+    // only the screen holding the session can tell those apart.
     final chosen = <NoteAddition>[];
 
     await showBar(tester, harness, onAddition: chosen.add);
@@ -415,7 +415,8 @@ void main() {
   ) async {
     // Absent, not greyed: a note that already shows its checkboxes has
     // nothing for that entry to turn on, which is a different statement from
-    // a note refusing to be written.
+    // a note refusing to be written -- and the same rule leaves Take photo
+    // out where the platform has no camera.
     await showBar(
       tester,
       harness,
@@ -429,20 +430,27 @@ void main() {
     ).deepEquals(['Take photo', 'Add image', 'Drawing', 'Recording']);
   });
 
-  testWithHarness('and the one that writes is greyed on a read-only note', (
+  testWithHarness('and the three that write are greyed on a read-only note', (
     tester,
     harness,
   ) async {
-    // Turning checkboxes on is a transaction on the note, so offering it on
-    // a note this device may not write would make read-only a lie. The four
-    // placeholders write nothing, so they stay offered.
+    // Each of the three writes: checkboxes is a transaction on the document
+    // and a picture is a reference on the record, so offering any of them on
+    // a note this device may not write would make read-only a lie. The two
+    // remaining placeholders write nothing, so they stay offered.
     final chosen = <NoteAddition>[];
 
     await showBar(tester, harness, readOnly: true, onAddition: chosen.add);
     await tester.tap(find.byTooltip('Add'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Checkboxes'));
-    await tester.pumpAndSettle();
+    for (final greyed in const [
+      NoteAddition.checkboxes,
+      NoteAddition.takePhoto,
+      NoteAddition.addImage,
+    ]) {
+      await tester.tap(find.text(greyed.label));
+      await tester.pumpAndSettle();
+    }
 
     check(chosen).isEmpty();
     await tester.tap(find.text('Drawing'));

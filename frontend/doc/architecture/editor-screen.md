@@ -1165,14 +1165,14 @@ version lands.
 
 `EditorBottomBar` is the frame the rest of the editor work hangs on: add,
 colour, markup, undo, redo and more, left to right, with three bottom sheets
-behind them. Some of what it offers does not exist yet — attachments behind
-the plus, search / copy / send behind the more button — and each of those
-opens one plain
+behind them. Some of what it offers does not exist yet — a drawing and a
+recording behind the plus, search / copy / send behind the more button — and
+each of those opens one plain
 `showNotYetImplementedDialog` rather than being absent. **That is the
 deliverable, not a shortcut**: the shape of the editor is decided once, and
-each entry is wired by the task that builds its feature. Four entries lead
-somewhere today: the palette, labels, to the existing labels screen, delete,
-and checkboxes.
+each entry is wired by the task that builds its feature. What leads somewhere
+today: the palette, labels, to the existing labels screen, delete,
+checkboxes, and the two that put a picture on the note.
 
 **Each sheet returns the choice; whoever holds what the choice needs decides
 what it can do.** `showAddToNoteSheet` and `showNoteActionsSheet` pop with an
@@ -1180,9 +1180,9 @@ enum value the way `showSortOrderSheet` pops with a sort order, so "which of
 these is built" is one exhaustive `switch` instead of five `Navigator` calls
 spread through the sheet rows. The more button's switch is the bar's own,
 because both of its live entries need only a route. The add sheet's is the
-*screen's*: its one live entry turns the note's checkbox mode on, which is a
-transaction on the document, and the bar is built from facts precisely so a
-test can drive it without one. When a feature lands, the compiler names the
+*screen's*: every live entry needs the session — checkboxes are a transaction
+on the document, and a picture is a write against the note — and the bar is
+built from facts precisely so a test can drive it without one. When a feature lands, the compiler names the
 place to wire it. The palette is the one sheet that does not pop with an
 answer, and for a reason of its own: it stays open and reports each tap, so
 what it hands back is a callback rather than a return value.
@@ -1255,8 +1255,9 @@ the more sheet's two writing entries, delete and labels. Trashing is one of
 them because it queues the same snapshot a pin does, so offering it would
 put a row behind the gate and make read-only a lie. Which entries those are
 is `NoteAction`'s own property rather than a list the sheet keeps, since it
-changes as each feature lands. The placeholders stay offered, because they
-write nothing on any note. Markup is *disabled* rather than hidden, unlike
+changes as each feature lands — and the same rule now greys **Take photo**
+and **Add image**, which put a reference on the record. The two remaining
+placeholders stay offered, because they write nothing on any note. Markup is *disabled* rather than hidden, unlike
 undo and redo:
 those come and go with the history, while formatting is offered on every
 note, so a greyed control is how the bar says "here, but not on this one".

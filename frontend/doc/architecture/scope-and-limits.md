@@ -23,10 +23,13 @@ drags a card into a new one ([`notes-list.md`](notes-list.md)). What is left
 of that decision is the rebalance, which shortens the rank strings again and
 which nothing calls.
 
-The attachment **pipeline** is built and nothing names a blob yet: bytes are
-sealed, cached, delivered inside the flush and fetched back on demand
-([`attachments.md`](attachments.md)), while no note carries an `attachments`
-list, nothing draws one, and nothing sweeps an orphan
-([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
+Attachments are built end to end for **pictures**: bytes are sealed, cached,
+delivered inside the flush and fetched back on demand, a note names them on
+its record, the editor and the card draw them, and the add sheet puts one
+there from the camera or the gallery
+([`attachments.md`](attachments.md),
+[ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
 [ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)).
+A drawing and a voice recording are not, and nothing sweeps the blobs no note
+references any more.
 See [`doc/prototype.md`](../../../doc/prototype.md) for the fuller picture.

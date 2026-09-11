@@ -4,8 +4,10 @@ The largest slice, and the only one with a real domain: notes and their
 documents, labels, the editor, the list, the search and the trash.
 
 ```text
-data/                  six repositories, and the seven tables they own
-domain/                NoteService, LabelService, and two record handlers
+data/                  six repositories and the seven tables they own, plus
+                       the device's camera and gallery behind a port
+domain/                NoteService, LabelService, two record handlers, and
+                       what a picked picture has to be to go on a note
 presentation/conflict_review/  the two sides of a copy, and the three
                        ways out of it
 presentation/labels/   the label screen and the inline picker
@@ -41,10 +43,17 @@ A note owns its text, its labels and the blobs it points at. The last of
 those is a list of references on the record
 ([ADR-0034](../../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md))
 over a `note_attachments` relation locally, and `NoteService.attach` and
-`detach` are the whole of what this slice does with one: the bytes belong to
-sync's blob pipeline
+`detach` are the whole of what this slice does with one *reference*: the
+bytes belong to sync's blob pipeline
 ([`attachments.md`](../../architecture/attachments.md)), and detaching
-removes a reference without touching them. Sync asks this slice which hashes
+removes a reference without touching them.
+
+**Where a picture comes in is this slice's too.** The camera and the gallery
+sit behind `NoteImageSource`, with `image_picker` named in one adapter and
+nowhere else, and `AttachableImage` is what judges a picked picture — size,
+type, dimensions — before a byte is sealed
+([`attachments.md`](../../architecture/attachments.md), "Where the bytes
+come in"). Sync asks this slice which hashes
 a queued note names, through `NoteRecordHandler.blobsIn`, rather than reading
 the field itself.
 

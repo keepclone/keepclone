@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 // scroll of one.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
 
 import '../../../settings/domain/settings_service.dart';
@@ -21,6 +22,7 @@ import '../../domain/label_entry.dart';
 import '../../domain/label_service.dart';
 import '../../domain/note_attachment.dart';
 import '../../domain/note_copy_mark.dart';
+import '../../domain/note_image_source.dart';
 import '../../domain/note_service.dart';
 import '../attachments/attachment_grid_plan.dart';
 import '../attachments/attachment_grid_view.dart';
@@ -30,6 +32,7 @@ import '../conflict_review/conflict_review_screen.dart';
 import '../conflict_review/note_copy_text.dart';
 import '../labels/labels_screen.dart';
 import '../trash/widgets/trash_confirmations.dart';
+import 'attach_pictures.dart';
 import 'checked_section.dart';
 import 'line_reorder_controller.dart';
 import 'marker_typing.dart';
@@ -52,10 +55,30 @@ import 'widgets/selection_actions.dart';
 ///
 /// Asked of [defaultTargetPlatform] rather than of `PlatformExtension`, which
 /// resolves through `dart:io` and cannot be overridden in a test
-/// (`frontend/doc/architecture/things-that-bit-us.md`).
+/// (`frontend/doc/architecture/testing.md`).
 bool get _hasASoftKeyboard =>
     defaultTargetPlatform == TargetPlatform.android ||
     defaultTargetPlatform == TargetPlatform.iOS;
+
+/// Whether this platform can take a photograph at all.
+///
+/// The same two platforms as [_hasASoftKeyboard] and a different question:
+/// a camera and an on-screen keyboard are separate facts that happen to
+/// agree on the four targets this app ships to, and folding them into one
+/// getter would name neither.
+///
+/// [defaultTargetPlatform] reports the *host* on web, which is the answer
+/// that matches what a browser actually does: a phone browser opens the
+/// camera for a capture and a desktop browser quietly offers a file chooser
+/// instead. So the entry stays on a phone and goes on a desktop, which is
+/// also where Linux lands: the picker has no camera there and throws rather
+/// than answering null, which is written up in
+/// `frontend/doc/architecture/attachments.md`.
+bool get _hasACamera =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
+
+final _logger = Logger('NoteEditorScreen');
 
 /// Hosts one [EditorSession] for the lifetime of this screen. The session
 /// is opened in [initState] and disposed in [dispose], which is what gives
@@ -199,10 +222,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   void initState() {
     super.initState();
     _titleFocus.addListener(_onTitleFocusChanged);
+    // The module, not the pipeline it currently holds: that one belongs to a
+    // session of the account and is rebuilt when that changes, and this
+    // context is gone by the time a seal started on the way out finishes.
+    final syncModule = context.read<SyncModule>();
     _sessionFuture = EditorSession.open(
       noteId: widget.noteId,
       noteService: context.read<NoteService>(),
       labelService: context.read<LabelService>(),
+      blobService: () => syncModule.blobService,
       justCreated: widget.justCreated,
     ).then(_adoptSession);
   }
@@ -827,23 +855,90 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 
   /// Answers what the add sheet was asked for.
   ///
-  /// Only one of the five is built, and it is the document's own: turning the
-  /// checkbox mode on is a transaction on the note, so it belongs to the
-  /// screen holding the session rather than to the bar that reported the tap.
+  /// Three of the five are built, and each belongs here rather than to the
+  /// bar that reported the tap: turning the checkbox mode on is a transaction
+  /// on the note, and a picture is a write against the session the screen
+  /// holds.
   ///
   /// Exhaustive on purpose, the way the more button's switch is: the task
-  /// that builds one of the other four is told by the compiler where its
-  /// entry is wired.
+  /// that builds one of the other two is told by the compiler where its entry
+  /// is wired.
   Future<void> _addToNote(EditorSession session, NoteAddition chosen) async {
     switch (chosen) {
       case NoteAddition.checkboxes:
         await ChecklistView(session.editorState).show();
       case NoteAddition.takePhoto:
       case NoteAddition.addImage:
+        await _attachPictures(session, chosen);
       case NoteAddition.drawing:
       case NoteAddition.recording:
         await showNotYetImplementedDialog(context, feature: chosen.label);
     }
+  }
+
+  /// Puts pictures on the note, from the camera or from the gallery.
+  ///
+  /// **Picking and attaching fail differently**, so they are reported
+  /// differently. The device refusing to open its camera at all is one
+  /// sentence about the pick; a picture this client will not take is a
+  /// sentence about that picture, and the ones beside it still land.
+  ///
+  /// Coming back with nothing is neither: a user who opens the gallery and
+  /// changes their mind has done an ordinary thing, and the screen says
+  /// nothing about it.
+  Future<void> _attachPictures(
+    EditorSession session,
+    NoteAddition chosen,
+  ) async {
+    final fromTheCamera = chosen == NoteAddition.takePhoto;
+    final source = context.read<NoteImageSource>();
+    final List<Uint8List> pictures;
+    try {
+      pictures = fromTheCamera
+          ? await _onePhotograph(source)
+          : await source.pickFromGallery();
+    } on ImageSourceDenied {
+      _sayAboutPictures(
+        fromTheCamera
+            ? 'Camera access was declined.'
+            : 'Access to your pictures was declined.',
+      );
+      return;
+    } on Object catch (error, stackTrace) {
+      _logger.severe('could not ask for a picture', error, stackTrace);
+      _sayAboutPictures(
+        fromTheCamera
+            ? 'The camera could not be opened.'
+            : 'Your pictures could not be opened.',
+      );
+      return;
+    }
+    // The whole pick, and not each picture in turn: the session has to wait
+    // for all of it before it settles the note, and between two pictures
+    // there is a moment when no write is outstanding at all.
+    final picking = attachPictures(pictures, session.attachImage);
+    session.settleBehind(picking);
+    final refusal = await picking;
+    if (refusal != null) _sayAboutPictures(refusal);
+  }
+
+  /// The camera's one photograph as a list, or an empty one for a user who
+  /// came back without taking it.
+  Future<List<Uint8List>> _onePhotograph(NoteImageSource source) async {
+    final taken = await source.takePhoto();
+    return taken == null ? const [] : [taken];
+  }
+
+  /// Says [sentence] over the note, unless the screen has already gone.
+  ///
+  /// A pick outlives the frame that opened it — the user can leave the note
+  /// while the camera is in front of them — so the messenger is reached only
+  /// after checking there is still a screen to reach it through.
+  void _sayAboutPictures(String sentence) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(sentence)));
   }
 
   Widget _bottomStrip(
@@ -866,9 +961,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       colour: session.note.colour,
       onColourChosen: session.setColour,
       onAddition: (chosen) => unawaited(_addToNote(session, chosen)),
-      omittedAdditions: ChecklistView(session.editorState).isShowing
-          ? const {NoteAddition.checkboxes}
-          : const {},
+      // Absent rather than greyed, and the two are not interchangeable:
+      // greying says "not on this note", and there is no note on a Linux
+      // desktop that has a camera.
+      omittedAdditions: {
+        if (ChecklistView(session.editorState).isShowing)
+          NoteAddition.checkboxes,
+        if (!_hasACamera) NoteAddition.takePhoto,
+      },
       canUndo: session.canUndo,
       canRedo: session.canRedo,
       onUndo: session.undo,

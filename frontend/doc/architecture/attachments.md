@@ -135,6 +135,77 @@ is the surprise written up in
 [`sync-scheduler.md`](sync-scheduler.md#an-upload-spends-its-bytes-before-the-headers-not-after-them).
 `api_timeouts.dart` carries the number and what it costs.
 
+## Where the bytes come in
+
+A picture reaches this pipeline from the note editor's add sheet — **Take
+photo** or **Add image** — and everything between the tap and `attach` is the
+notes slice's.
+
+```text
+NoteImageSource    notes/domain  the port: pickFromGallery() answers a list,
+                                 takePhoto() one or nothing. Bytes, never
+                                 files, and a declined permission arrives as
+                                 this project's own ImageSourceDenied.
+DeviceImageSource  notes/data    the adapter, and the one file in the tree
+                                 that names `image_picker`.
+AttachableImage    notes/domain  the describer: size, then type, then
+                                 dimensions, or ImageRefused with a reason.
+```
+
+**The plugin stays behind the port** so that no `XFile` and no
+`PlatformException` reaches a screen or a service, and so that a declined
+permission is a case the domain declares rather than a string code a widget
+has to recognise. It is also what makes the refusal testable at all: a
+modern Android device asks for no permission to open its system photo picker,
+so "the user said no" is a state only a fake can put the app in.
+
+**The describer's order is the design.** Size first, against
+`BlobService.maxPlaintextBytes` and never a second copy of the number, so
+forty megabytes are never handed to a decoder. Then the type, **sniffed from
+the leading bytes** rather than believed from what the device called the
+file — the answer travels on the record and a sibling device reads it, and
+Android's declared type is wrong often enough to matter. Then the width and
+height, which ADR-0034 requires of every `image/` entry and which double as
+proof that the bytes decode: a picture the engine cannot measure is one the
+list cannot lay out, and it is refused here rather than becoming a reference
+every device shows as a broken tile.
+
+### `image_picker` throws where there is no camera, instead of answering null
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/data/**
+    - frontend/lib/notes/presentation/note_editor/**
+```
+
+A pick the user backs out of answers null, and a pick the platform cannot
+make does not: on Linux, Windows and macOS the plugin delegates
+`ImageSource.camera` to a `cameraDelegate` that nobody sets, and the platform
+interface throws a `StateError` instead. The two look alike from the call
+site and are not, which is why **Take photo** is left out of the add sheet
+altogether where there is no camera rather than offered and allowed to fail.
+
+What answers "is there a camera" is `defaultTargetPlatform`, not the
+plugin's own `supportsImageSource`: that one says yes on the web, where the
+camera is an `accept`/`capture` hint a desktop browser quietly turns back
+into a file chooser. `defaultTargetPlatform` reports the *host* there, so a
+phone browser keeps the entry and a desktop browser does not — which is what
+each of them actually does.
+
+Nothing is re-encoded in the app. The picker is asked for a bounded copy
+instead (2560px, quality 88), which Android honours — and which is also what
+turns a HEIC the gallery offers into something Flutter can draw. What comes
+back out of that is not knowable in advance, which is the second reason
+nothing downstream trusts a declared type. The desktops ignore the bound and
+hand the file over as it is, which is what the cap is for.
+
+**A refusal costs the note nothing, and costs the pictures beside it
+nothing.** It happens before a byte is sealed, written or referenced, and
+each picture in a multi-picture pick is judged on its own
+(`notes/presentation/note_editor/attach_pictures.dart`), so one screenshot in
+a format this client cannot draw still leaves the other four on the note.
+
 ## What now points at one
 
 A note names the blobs it holds in an `attachments` list on its own record,
@@ -166,10 +237,11 @@ tile and the viewer are
 
 ## What is not here
 
-Nothing puts an attachment on a note from a screen — there is no picker, no
-camera and no gallery, so the only way a reference gets onto a note today is a
-record arriving from another device. Nothing sweeps either: the collection of
-blobs no note references is its own task, and this field is the reference set
-it will read. The whole body is buffered in both directions — 10 MiB of Dart
+A picture is the only thing a note can be given from a screen. A drawing
+canvas and an audio recorder are each their own task, and so is redrawing a
+picked photograph as a tile while its seal is still running — until that
+lands, several pictures in a row appear one at a time with nothing else on
+screen saying so. Nothing sweeps either: the collection of blobs no note
+references is its own task, and this field is the reference set it will read. The whole body is buffered in both directions — 10 MiB of Dart
 heap each way — which is the same cost the server accepts for `bytea`, and
 streaming is a change to `ApiClient`'s shape rather than to this pipeline's.

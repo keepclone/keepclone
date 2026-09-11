@@ -6,12 +6,14 @@ import '../core/transactor.dart';
 import '../database/app_database.dart';
 import '../settings/domain/settings_service.dart';
 import '../sync/domain/record_gateway.dart';
+import 'data/device_image_source.dart';
 import 'data/document_repository.dart';
 import 'data/held_note_version_repository.dart';
 import 'data/label_repository.dart';
 import 'data/note_repository.dart';
 import 'domain/label_service.dart';
 import 'domain/labels_record_handler.dart';
+import 'domain/note_image_source.dart';
 import 'domain/note_record_handler.dart';
 import 'domain/note_service.dart';
 
@@ -73,6 +75,13 @@ class NotesModule implements Module {
   final NoteService noteService;
   late final LabelService labelService;
 
+  /// Where a picture comes into a note from.
+  ///
+  /// Built here and published as its port, so that the only file naming the
+  /// picker plugin is the adapter itself. It holds no state and nothing to
+  /// dispose: a pick is a question asked of the device and answered in bytes.
+  final NoteImageSource imageSource = DeviceImageSource();
+
   /// What the two bindings undo.
   ///
   /// Held here rather than by the services: after the service layer landed,
@@ -84,6 +93,7 @@ class NotesModule implements Module {
   late final List<SingleChildWidget> providers = [
     Provider<NoteService>.value(value: noteService),
     Provider<LabelService>.value(value: labelService),
+    Provider<NoteImageSource>.value(value: imageSource),
   ];
 
   /// The bindings, and the notice the note service publishes. The editor's

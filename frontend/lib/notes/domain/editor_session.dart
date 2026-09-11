@@ -5,6 +5,8 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 
+import '../../sync/domain/blob_service.dart';
+import 'attachable_image.dart';
 import 'label_entry.dart';
 import 'label_hashtag.dart';
 import 'label_index.dart';
@@ -13,6 +15,12 @@ import 'note.dart';
 import 'note_attachment.dart';
 import 'note_copy_mark.dart';
 import 'note_service.dart';
+
+/// The default [EditorSession.open] pipeline: an app with nobody signed in.
+///
+/// A session opens on a note either way -- reading one needs no keys -- and
+/// it is attaching that has nothing to seal with.
+BlobService? _noBlobService() => null;
 
 /// Owns one opened note's [EditorState] for the lifetime of the editing
 /// screen (`frontend/doc/architecture/editor.md`): loading, applying edits,
@@ -34,6 +42,7 @@ class EditorSession extends ChangeNotifier {
     required EditorState editorState,
     required NoteService noteService,
     required LabelService labelService,
+    required BlobService? Function() blobService,
     required bool justCreated,
     Logger? logger,
   }) : _note = note,
@@ -41,6 +50,7 @@ class EditorSession extends ChangeNotifier {
        _editorState = editorState,
        _noteService = noteService,
        _labelService = labelService,
+       _blobService = blobService,
        _justCreated = justCreated,
        _logger = logger ?? Logger('EditorSession') {
     _watchDocument();
@@ -62,10 +72,18 @@ class EditorSession extends ChangeNotifier {
   /// anything else, which is what lets closing it throw it away when nothing
   /// was ever typed into it. An existing note the user emptied is an edit,
   /// not a discard, so it defaults to false — the answer that keeps notes.
+  ///
+  /// [blobService] is **asked** for the account's attachment pipeline rather
+  /// than handed one, for the reason `BlobImage` is: it belongs to one
+  /// session of the account and is rebuilt when that changes, so a session
+  /// holding one directly would go on sealing under the previous account's
+  /// keys. It answers null with nobody signed in, which is the default —
+  /// a session that can do everything a note needs except attach.
   static Future<EditorSession> open({
     required String noteId,
     required NoteService noteService,
     required LabelService labelService,
+    BlobService? Function() blobService = _noBlobService,
     bool justCreated = false,
   }) async {
     final note = await noteService.getNote(noteId);
@@ -90,6 +108,7 @@ class EditorSession extends ChangeNotifier {
       editorState: EditorState(document: document),
       noteService: noteService,
       labelService: labelService,
+      blobService: blobService,
       justCreated: justCreated,
     );
   }
@@ -101,15 +120,16 @@ class EditorSession extends ChangeNotifier {
   EditorState _editorState;
   final NoteService _noteService;
   final LabelService _labelService;
+  final BlobService? Function() _blobService;
 
   /// Whether this session opened on a note that had just been created for it.
   final bool _justCreated;
 
   final Logger _logger;
 
-  /// The last write this session started and did not wait for, or null while
-  /// nothing has been written in the note. See [_track].
-  Future<void>? _lastWrite;
+  /// Every write this session started and nobody is waiting for. See
+  /// [_track].
+  final Set<Future<Object?>> _outstandingWrites = {};
 
   late StreamSubscription<EditorTransactionValue> _subscription;
   late final StreamSubscription<Note?> _noteChanges;
@@ -216,6 +236,61 @@ class EditorSession extends ChangeNotifier {
   /// attachment watch, like every other field.
   Future<void> detachBlob(String ciphertextHash) =>
       _noteService.detach(_note.id, ciphertextHash);
+
+  /// Makes closing wait for [work] before it settles the note.
+  ///
+  /// **A pick of several pictures is one gesture and several writes**, and
+  /// between two of them there is a moment when nothing at all is
+  /// outstanding. A close landing in that gap would find the note empty and
+  /// discard it, and the pictures still coming would land on a note in the
+  /// trash — so the caller that knows the pick is one thing says so, once,
+  /// and the close waits for the whole of it ([_track]).
+  ///
+  /// Failures stay with whoever started the work; this copy only marks time.
+  void settleBehind(Future<Object?> work) => _track(work);
+
+  /// Puts a picture on the note: describes [bytes], seals them into a blob,
+  /// and names that blob on the record.
+  ///
+  /// **Three steps and one write.** The three have to happen in this order —
+  /// nothing may be sealed before it has been judged, and nothing may be
+  /// referenced before it is sealed — and the close has to wait for all
+  /// three, because a note that lost the race ends up trashed for holding
+  /// nothing while its picture arrives a second later ([_track]).
+  ///
+  /// Nothing is mirrored here either: the longer list arrives back through
+  /// the attachment watch, which is what puts the picture on screen.
+  ///
+  /// Reaches no network. Sealing is local, so a device with no connection
+  /// attaches exactly as one with it and the bytes go out at the next flush
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  ///
+  /// Throws [ImageRefused] for a picture this client will not take — which is
+  /// the caller's to report, because it is an answer to something the user
+  /// just did.
+  Future<void> attachImage(Uint8List bytes) {
+    final write = _attachImage(bytes);
+    _track(write);
+    return write;
+  }
+
+  Future<void> _attachImage(Uint8List bytes) async {
+    final blobs = _blobService();
+    if (blobs == null) {
+      throw StateError('a picture cannot be sealed with nobody signed in');
+    }
+    final image = await AttachableImage.from(bytes);
+    final ciphertextHash = await blobs.attach(image.bytes);
+    await _noteService.attach(
+      _note.id,
+      NoteAttachment(
+        ciphertextHash: ciphertextHash,
+        mime: image.mime,
+        width: image.width,
+        height: image.height,
+      ),
+    );
+  }
 
   /// Completes [located] with [name] and attaches the label of that name.
   ///
@@ -337,19 +412,27 @@ class EditorSession extends ChangeNotifier {
 
   /// Remembers a write nobody is waiting for, so that closing can.
   ///
-  /// The two mutators that decide whether the note holds anything are
-  /// fire-and-forget by construction: one is driven by a text field's
-  /// `onChanged` and the other by the editor's transaction stream, and
-  /// neither may make the UI wait. Closing reads what the note holds — to
-  /// commit it, or to throw away a note nobody wrote in — so it has to happen
-  /// behind the last of them, or it reads the note as it was one keystroke
-  /// ago and acts on that.
+  /// The mutators that decide whether the note holds anything are
+  /// fire-and-forget by construction: the title is driven by a text field's
+  /// `onChanged`, the body by the editor's transaction stream, and a picture
+  /// by a picker the user has already walked away from. None of them may make
+  /// the UI wait. Closing reads what the note holds — to commit it, or to
+  /// throw away a note nobody wrote in — so it has to happen behind all of
+  /// them, or it reads the note as it was one keystroke ago and acts on that.
   ///
-  /// Only the newest is kept: the database serialises these writes, so the
-  /// last one to start is the last one to finish. Failures stay with whoever
-  /// started the write; this copy only marks time.
-  void _track(Future<void> write) {
-    _lastWrite = write.catchError((Object _) {});
+  /// **Every outstanding write, not just the newest.** Keystrokes are
+  /// serialised by the database and finish in the order they start, so one
+  /// slot was enough while they were the only writes here; sealing a
+  /// photograph takes seconds, and a keystroke landing behind it would have
+  /// replaced it — leaving the close to commit or discard a note whose
+  /// picture had not arrived. Each write drops out again as it finishes, so
+  /// the set is the work actually in flight and not a log of the session.
+  ///
+  /// Failures stay with whoever started the write; this copy only marks time.
+  void _track(Future<Object?> write) {
+    final tracked = write.catchError((Object _) => null);
+    _outstandingWrites.add(tracked);
+    unawaited(tracked.whenComplete(() => _outstandingWrites.remove(tracked)));
   }
 
   /// Ends the session, which is what settles the note.
@@ -387,13 +470,13 @@ class EditorSession extends ChangeNotifier {
   /// (`doc/adr/0016-snapshot-cadence-and-retention.md`), and a discard it
   /// does not make leaves a note that was never on the wire.
   Future<void> _settle() async {
-    final pending = _lastWrite;
+    final pending = List<Future<Object?>>.of(_outstandingWrites);
     try {
-      // Never `await null`: with nothing written this would otherwise await
-      // a pre-completed future, whose continuation belongs to the root zone
-      // and never runs under a widget test's clock
-      // (`frontend/doc/architecture/things-that-bit-us.md`).
-      if (pending != null) await pending;
+      // Never awaited when there is nothing to wait for: with nothing written
+      // this would otherwise await a pre-completed future, whose continuation
+      // belongs to the root zone and never runs under a widget test's clock
+      // (`frontend/doc/architecture/testing.md`).
+      if (pending.isNotEmpty) await Future.wait(pending);
       await _noteService.endSession(_note.id, discardIfEmpty: _justCreated);
     } on Object catch (error, stackTrace) {
       _logger.severe('failed to settle note ${_note.id}', error, stackTrace);

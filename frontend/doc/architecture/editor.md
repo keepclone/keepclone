@@ -270,10 +270,11 @@ an ordinary snapshot, every device converges on it, and the retention window
 drops it seven days later
 ([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)).
 
-**Empty** means no title and no body text (`notes/domain/note_content.dart`).
-Labels, pinning and archiving are not content, so a pinned, labelled note
-with no words in it is still discarded — Keep's reading of the same
-question.
+**Empty** means no title, no body text and no attachment
+(`notes/domain/note_content.dart`). Labels, pinning and archiving are not
+content, so a pinned, labelled note with no words in it is still discarded —
+Keep's reading of the same question. A photograph is: a note whose whole
+content is one picture is kept.
 
 Only a note the session created: `justCreated`, which only the notes list
 can say, because it is what created the note. An existing note the user
@@ -283,9 +284,22 @@ The discard runs **before** the commit on close, so what goes to the account
 is the trashed note rather than an empty live one corrected a moment later.
 
 **Whether the note holds anything is read from the database, not from the
-editor.** The last keystroke's write has committed by then — the session
-waits for it, see `EditorSession._track` — and a note kept or thrown away on
-a stale reading is the one mistake this must not make. Nothing waits on the
+editor.** Every write the session started has committed by then — it waits
+for all of them, see `EditorSession._track` — and a note kept or thrown away
+on a stale reading is the one mistake this must not make.
+
+*All* of them rather than the newest, which was enough only while every write
+here was a keystroke: those are serialised by the database and finish in the
+order they start, where sealing a photograph takes seconds and a keystroke
+landing behind one would have replaced it, leaving the close to discard a
+note whose only content was still in flight.
+
+**And a pick of several pictures is one piece of work, not several.** Between
+two of them there is a moment when nothing at all is outstanding, and a close
+landing in that moment finds an empty note and discards it while the rest of
+the pick is still coming. So the caller that knows the pick is one gesture
+hands the whole of it to `settleBehind`, once
+(`notes/presentation/note_editor/attach_pictures.dart`). Nothing waits on the
 settle itself: a failure is logged, and costs nothing, because the schedule
 in `scheduled_snapshots` still owes whatever snapshot it missed.
 

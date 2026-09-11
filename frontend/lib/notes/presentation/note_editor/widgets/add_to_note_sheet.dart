@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 
 /// What the plus button offers to add to a note.
 ///
-/// The first four are somebody else's task — attachments (`F015`) — so the
-/// sheet reports the choice and the caller decides what a choice can do
-/// today. [checkboxes] is the one that does something: it turns the note's
-/// checkbox mode on.
+/// The sheet reports the choice and the caller decides what a choice can do
+/// today. Three do something: [takePhoto] and [addImage] put a picture on the
+/// note, and [checkboxes] turns the note's checkbox mode on. The two that
+/// remain are each somebody else's task — [drawing] is `F074` and [recording]
+/// is `F075` — and open the placeholder dialog until then.
 enum NoteAddition {
-  takePhoto('Take photo', Icons.photo_camera_outlined),
-  addImage('Add image', Icons.image_outlined),
+  takePhoto('Take photo', Icons.photo_camera_outlined, writes: true),
+  addImage('Add image', Icons.image_outlined, writes: true),
   drawing('Drawing', Icons.draw_outlined),
   recording('Recording', Icons.mic_none_outlined),
   checkboxes('Checkboxes', Icons.check_box_outlined, writes: true);
@@ -26,7 +27,8 @@ enum NoteAddition {
   /// The addition's own property rather than a list the sheet keeps, exactly
   /// as `NoteAction.writes` is: the sheet's rule is "read-only disables what
   /// would write", and which entries that applies to changes as each feature
-  /// lands. The four placeholders write nothing on any note.
+  /// lands. The two remaining placeholders write nothing on any note, so they
+  /// stay offered on one this device may not write.
   final bool writes;
 }
 

@@ -19,11 +19,13 @@ import 'package:keepclone/notes/domain/checklist_view.dart';
 import 'package:keepclone/notes/domain/document_preview.dart';
 import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/notes/domain/note_image_source.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
+import 'package:keepclone/notes/presentation/attachments/attachment_grid_view.dart';
 import 'package:keepclone/notes/presentation/conflict_review/conflict_review_screen.dart';
 import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
@@ -43,6 +45,42 @@ import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 import 'package:provider/provider.dart';
 
 import '../support/test_harness.dart';
+
+/// The device's camera and gallery, as a test decides they behave.
+///
+/// The port is what makes a declined permission a state a test can be in at
+/// all: no amount of poking a modern Android device gets its system photo
+/// picker to refuse, because it asks for no permission in the first place.
+class FakeImageSource implements NoteImageSource {
+  FakeImageSource({this.gallery = const [], this.photo, this.declines = false});
+
+  /// What the gallery hands over. Empty is a user who backed out of it.
+  List<Uint8List> gallery;
+
+  /// What the camera hands over, or null for a user who came back without
+  /// taking one.
+  Uint8List? photo;
+
+  /// Whether the device refuses to open either at all.
+  bool declines;
+
+  int galleryAsks = 0;
+  int cameraAsks = 0;
+
+  @override
+  Future<List<Uint8List>> pickFromGallery() async {
+    galleryAsks++;
+    if (declines) throw const ImageSourceDenied();
+    return gallery;
+  }
+
+  @override
+  Future<Uint8List?> takePhoto() async {
+    cameraAsks++;
+    if (declines) throw const ImageSourceDenied();
+    return photo;
+  }
+}
 
 /// A service that holds the note load open until the test releases it, and
 /// remembers the flush its session performs on the way out.
@@ -2896,7 +2934,7 @@ void main() {
       check(find.text('Drawing').evaluate()).isNotEmpty();
     });
 
-    testWithHarness('while the four that are not built still say so', (
+    testWithHarness('while the two that are not built still say so', (
       tester,
       harness,
     ) async {
@@ -3773,6 +3811,160 @@ void main() {
       await tester.pumpAndSettle();
       check(find.byType(SnackBar).evaluate()).isEmpty();
     });
+  });
+
+  group('putting a picture on the note', () {
+    /// The editor with [source] behind the two picture entries.
+    ///
+    /// The provider is nested under the harness's rather than added to it,
+    /// because this is the only screen that asks for one and the app wires it
+    /// through `NotesModule` exactly the same way.
+    Future<String> openEditorWith(
+      WidgetTester tester,
+      TestHarness harness,
+      FakeImageSource source,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await harness.syncModule.refreshStatus();
+      await tester.pumpWidget(
+        harness.wrap(
+          Provider<NoteImageSource>.value(
+            value: source,
+            child: NoteEditorScreen(noteId: note.id),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return note.id;
+    }
+
+    Future<void> chooseFromTheAddSheet(
+      WidgetTester tester,
+      String entry,
+    ) async {
+      await tester.tap(find.byTooltip('Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(entry));
+      await tester.pumpAndSettle();
+    }
+
+    List<String?> addSheetEntries(WidgetTester tester) => tester
+        .widgetList<ListTile>(find.byType(ListTile))
+        .map((tile) => (tile.title! as Text).data)
+        .toList(growable: false);
+
+    testWithHarness('Add image opens the gallery, not the placeholder', (
+      tester,
+      harness,
+    ) async {
+      final source = FakeImageSource();
+
+      await openEditorWith(tester, harness, source);
+      await chooseFromTheAddSheet(tester, 'Add image');
+
+      check(source.galleryAsks).equals(1);
+      check(find.text('This is not built yet.').evaluate()).isEmpty();
+    });
+
+    testWithHarness(
+      'and a gallery the device refuses says so, and leaves the note alone',
+      (tester, harness) async {
+        final source = FakeImageSource(declines: true);
+
+        await openEditorWith(tester, harness, source);
+        await chooseFromTheAddSheet(tester, 'Add image');
+
+        check(
+          find.text('Access to your pictures was declined.').evaluate(),
+        ).isNotEmpty();
+        // Nothing was picked, so nothing was sealed and the note has no
+        // collage above its title.
+        check(find.byType(AttachmentGridView).evaluate()).isEmpty();
+      },
+    );
+
+    testWithHarness('and a gallery the user backs out of says nothing at all', (
+      tester,
+      harness,
+    ) async {
+      final source = FakeImageSource();
+
+      await openEditorWith(tester, harness, source);
+      await chooseFromTheAddSheet(tester, 'Add image');
+
+      check(find.byType(SnackBar).evaluate()).isEmpty();
+      check(find.byType(AttachmentGridView).evaluate()).isEmpty();
+    });
+
+    testWithHarness(
+      'Take photo opens the camera, not the placeholder',
+      (tester, harness) async {
+        final source = FakeImageSource();
+
+        await openEditorWith(tester, harness, source);
+        await chooseFromTheAddSheet(tester, 'Take photo');
+
+        check(source.cameraAsks).equals(1);
+        check(find.text('This is not built yet.').evaluate()).isEmpty();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWithHarness(
+      'and a camera the device refuses says so',
+      (tester, harness) async {
+        final source = FakeImageSource(declines: true);
+
+        await openEditorWith(tester, harness, source);
+        await chooseFromTheAddSheet(tester, 'Take photo');
+
+        check(find.text('Camera access was declined.').evaluate()).isNotEmpty();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWithHarness(
+      'and a camera the user backs out of says nothing at all',
+      (tester, harness) async {
+        // Backing out of the camera is how most photographs are not taken.
+        final source = FakeImageSource();
+
+        await openEditorWith(tester, harness, source);
+        await chooseFromTheAddSheet(tester, 'Take photo');
+
+        check(find.byType(SnackBar).evaluate()).isEmpty();
+        check(find.byType(AttachmentGridView).evaluate()).isEmpty();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWithHarness(
+      'Take photo is offered where the platform has a camera',
+      (tester, harness) async {
+        await openEditorWith(tester, harness, FakeImageSource());
+        await tester.tap(find.byTooltip('Add'));
+        await tester.pumpAndSettle();
+
+        check(addSheetEntries(tester)).contains('Take photo');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWithHarness(
+      'and absent where it has none, rather than offered and failing',
+      (tester, harness) async {
+        // Absent rather than greyed: greying says "not on this note", and
+        // there is no note on a Linux desktop that has a camera. Adding an
+        // image still is: that one opens a file chooser.
+        await openEditorWith(tester, harness, FakeImageSource());
+        await tester.tap(find.byTooltip('Add'));
+        await tester.pumpAndSettle();
+
+        check(addSheetEntries(tester)).not((it) => it.contains('Take photo'));
+        check(addSheetEntries(tester)).contains('Add image');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
   });
 
   group('a note that refuses edits refuses the caret', () {
