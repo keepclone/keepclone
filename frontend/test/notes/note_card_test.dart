@@ -6,8 +6,10 @@ import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_index.dart';
 import 'package:keepclone/notes/domain/note.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
 import 'package:keepclone/notes/domain/note_preview.dart';
+import 'package:keepclone/notes/presentation/attachments/attachment_tile.dart';
 import 'package:keepclone/notes/presentation/notes_list/layout/note_card_metrics.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 
@@ -36,6 +38,66 @@ _Card _busiestCard({bool selected = false}) => _card(
 );
 
 void main() {
+  testWithHarness('a card draws the note\'s pictures above its title', (
+    tester,
+    harness,
+  ) async {
+    final card = _card(
+      labelNames: const [],
+      attachments: [_picture(1), _picture(2)],
+    );
+    await tester.pumpWidget(harness.wrap(_measured(card)));
+
+    final tiles = find.byType(AttachmentTile);
+    check(tiles.evaluate()).length.equals(2);
+    check(
+      tester.getTopLeft(tiles.first).dy,
+    ).isLessThan(tester.getTopLeft(find.text('Shopping')).dy);
+  });
+
+  testWithHarness('and nothing on one of them answers a tap of its own', (
+    tester,
+    harness,
+  ) async {
+    // `F050` took the controls off a card: a tap anywhere on one opens the
+    // note, and a tile that opened the viewer instead would be a second
+    // destination on a surface that has one.
+    var opened = 0;
+    final card = _card(
+      labelNames: const [],
+      attachments: [_picture(1)],
+      onTap: () => opened++,
+    );
+    await tester.pumpWidget(harness.wrap(_measured(card)));
+
+    await tester.tap(find.byType(AttachmentTile).first);
+    await tester.pumpAndSettle();
+
+    check(opened).equals(1);
+  });
+
+  testWithHarness('a note holding something to play says so, with no labels '
+      'to hang it on', (tester, harness) async {
+    final card = _card(labelNames: const [], attachments: const [_memo]);
+    await tester.pumpWidget(harness.wrap(_measured(card)));
+
+    check(find.byIcon(Icons.play_arrow).evaluate()).length.equals(1);
+    check(find.byType(AttachmentTile).evaluate()).isEmpty();
+  });
+
+  testWithHarness('and says it once however many it holds', (
+    tester,
+    harness,
+  ) async {
+    final card = _card(
+      labelNames: const ['Groceries'],
+      attachments: const [_memo, _secondMemo],
+    );
+    await tester.pumpWidget(harness.wrap(_measured(card)));
+
+    check(find.byIcon(Icons.play_arrow).evaluate()).length.equals(1);
+  });
+
   testWithHarness(
     'a card with more than three labels names the rest as a count',
     (tester, harness) async {
@@ -371,6 +433,7 @@ _Card _card({
   NotePreview? richPreview,
   String? attentionMessage,
   String? colour,
+  List<NoteAttachment> attachments = const [],
   bool selected = false,
   VoidCallback? onTap,
   VoidCallback? onLongPress,
@@ -388,6 +451,7 @@ _Card _card({
       colour: colour,
     ),
     preview: richPreview ?? _plainPreview(preview),
+    attachments: attachments,
   ),
   labelIndex: _labelIndex(labelNames),
   attentionMessage: attentionMessage,
@@ -395,6 +459,17 @@ _Card _card({
   onTap: onTap ?? () {},
   onLongPress: onLongPress,
 );
+
+NoteAttachment _picture(int number) => NoteAttachment(
+  ciphertextHash: '$number'.padLeft(64, 'f'),
+  mime: 'image/png',
+  width: 100 * number,
+  height: 100,
+);
+
+/// An entry the collage draws nowhere, which is what the play icon is about.
+const _memo = NoteAttachment(ciphertextHash: 'memo-1', mime: 'audio/mp4');
+const _secondMemo = NoteAttachment(ciphertextHash: 'memo-2', mime: 'audio/mp4');
 
 /// A preview of one unstyled line, which is what most of these cards show.
 NotePreview _plainPreview(String text) => text.isEmpty
@@ -433,6 +508,7 @@ class _Card extends StatelessWidget {
     return NoteCard(
       item: item,
       preview: metrics.planFor(item),
+      attachments: metrics.attachmentsFor(item),
       labelIndex: labelIndex,
       attentionMessage: attentionMessage,
       selected: selected,

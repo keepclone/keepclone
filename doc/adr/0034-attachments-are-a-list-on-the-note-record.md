@@ -6,8 +6,8 @@ area: system
 status: accepted
 built: partial
 built_note: >-
-  the field, its refusals and the outbox hold are built; nothing draws an
-  attachment yet and nothing produces one
+  the field, its refusals, the outbox hold and the grid that draws one are
+  built; nothing produces an attachment from a screen yet
 decided: 2026-09-10
 rationale:
   - id: r1
@@ -186,9 +186,14 @@ decision is the reason a separate attachments record was rejected, and
 [ADR-0014](0014-attachments-as-content-addressed-blobs.md), whose
 collection design rests on this field being cheap to read.
 
-The field, its refusals and the outbox hold are built (`F078`). What is not
-is either end of it: nothing on a screen puts an entry on a note, and
-nothing draws one that is there.
+The field, its refusals and the outbox hold are built (`F078`), and so is
+the reading end: a note's pictures are a collage above its title on the card
+and in the editor, laid out from the dimensions on the record and never from
+a byte, and a tile in the editor opens a viewer that can take one off
+(`F070`,
+[`frontend/doc/architecture/attachment-grid.md`](../../frontend/doc/architecture/attachment-grid.md)).
+What is still missing is the producing end: nothing on a screen puts an
+entry on a note.
 
 **It grew inside payload generation 1, and nothing was bumped.** The
 question this record left open — whether an older reader seeing the field

@@ -11,6 +11,8 @@ presentation/conflict_review/  the two sides of a copy, and the three
 presentation/labels/   the label screen and the inline picker
 presentation/note_editor/   the editor screen, its bottom bar and markup row
 presentation/notes_list/    the list, its masonry, its cards and the drawer
+presentation/attachments/   the collage a note's pictures draw as, on a card
+                       and in the editor, and the viewer a tile opens
 presentation/preview/  what a card draws for a note's text, and how tall
                        it comes to
 presentation/search/   the search field over the list
@@ -49,6 +51,14 @@ the field itself.
 **A photograph is content.** `holdsContent` asks for a title, body text *or*
 an attachment, which is what keeps a note whose only content is a picture
 from being discarded when the editor that created it closes.
+
+**This slice draws them too.** A note's pictures are a collage above its
+title, on the card and in the editor alike
+([`attachment-grid.md`](../../architecture/attachment-grid.md)). It lays out
+from the dimensions on the record and never from a byte, which is what keeps a
+card measurable before it is built; `BlobImage` is the one place a screen here
+calls `BlobService.open`, and a tile in the editor opens a viewer whose bar
+calls `detach` and nothing else. The bytes stay sync's throughout.
 
 ## Where its rules live
 

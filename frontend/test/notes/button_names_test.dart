@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
+import 'package:keepclone/notes/presentation/attachments/attachment_viewer.dart';
 import 'package:keepclone/notes/presentation/labels/labels_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/note_editor/widgets/drawn_rows.dart';
@@ -215,6 +217,51 @@ void main() {
     final spare = (await harness.labelService.create('spare'))!;
     await harness.labelService.trash(spare);
     await tester.pumpWidget(harness.wrap(const LabelsScreen.edit()));
+    await tester.pumpAndSettle();
+
+    await everyButtonIsNamed(tester);
+  });
+
+  testWidgets('the attachment viewer names its buttons', (tester) async {
+    // With the removal on, because a note that refuses edits has one control
+    // fewer and would vouch for a bar nobody sees.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: AttachmentViewer(
+          attachments: const [
+            NoteAttachment(
+              ciphertextHash: 'a',
+              mime: 'image/png',
+              width: 100,
+              height: 100,
+            ),
+          ],
+          initialIndex: 0,
+          blobService: () => null,
+          onRemove: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await everyButtonIsNamed(tester);
+  });
+
+  testWithHarness('and the picture that opens it, which is a control however '
+      'it is drawn', (tester, harness) async {
+    final note = await harness.noteService.createNote();
+    await harness.noteService.attach(
+      note.id,
+      const NoteAttachment(
+        ciphertextHash: 'b',
+        mime: 'image/png',
+        width: 100,
+        height: 100,
+      ),
+    );
+    await harness.syncModule.refreshStatus();
+    await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
     await tester.pumpAndSettle();
 
     await everyButtonIsNamed(tester);

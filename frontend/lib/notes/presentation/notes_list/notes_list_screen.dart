@@ -838,11 +838,18 @@ class _NotesMasonryState extends State<_NotesMasonry> {
 
   NoteCard _cardFor(NoteListItem item, {bool floating = false}) {
     final mark = widget.copyMarks[item.note.id];
+    // The module and not the service it currently holds: the pipeline belongs
+    // to one session and is rebuilt when that changes, so a card that took
+    // the service here would go on asking the previous account's keys for
+    // bytes (`../attachments/blob_image.dart`).
+    final syncModule = context.read<SyncModule>();
     return NoteCard(
       item: item,
-      // The plan the height was taken from, so the card draws exactly the
-      // rows the packing made room for.
+      // The plans the height was taken from, so the card draws exactly the
+      // rows and the tiles the packing made room for.
       preview: _metrics.planFor(item),
+      attachments: _metrics.attachmentsFor(item),
+      blobService: () => syncModule.blobService,
       labelIndex: widget.labelIndex,
       attentionMessage: widget.attentionMessages[item.note.id],
       copyMessage: mark == null ? null : copyMarkSentenceFor(mark),

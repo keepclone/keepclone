@@ -19,8 +19,13 @@ import '../../domain/checklist_view.dart';
 import '../../domain/editor_session.dart';
 import '../../domain/label_entry.dart';
 import '../../domain/label_service.dart';
+import '../../domain/note_attachment.dart';
 import '../../domain/note_copy_mark.dart';
 import '../../domain/note_service.dart';
+import '../attachments/attachment_grid_plan.dart';
+import '../attachments/attachment_grid_view.dart';
+import '../attachments/attachment_viewer.dart';
+import '../attachments/blob_image.dart';
 import '../conflict_review/conflict_review_screen.dart';
 import '../conflict_review/note_copy_text.dart';
 import '../labels/labels_screen.dart';
@@ -533,6 +538,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                             header: _Header(
                               attention: attention,
                               copyMark: session.copyMark,
+                              attachments: session.attachments,
+                              onOpenAttachment: (index) =>
+                                  _openAttachment(session, index, readOnly),
                               editorState: session.editorState,
                               titleController: _titleController,
                               titleFocus: _titleFocus,
@@ -771,6 +779,37 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// note they may edit — the editor takes that from the row it watches
   /// without being told. The service is captured rather than looked up when
   /// the action runs, because a notice outlives the frame that raised it.
+  /// Opens the viewer on the picture at [index] of the drawn order.
+  ///
+  /// The route is rebuilt from [session] rather than handed a snapshot of the
+  /// list: removing the picture on screen has to shorten what the viewer is
+  /// swiping across, and removing the last one has to close it.
+  ///
+  /// A note that refuses edits offers no removal -- the trash, and a record
+  /// the account cannot take -- which is the same rule every other control on
+  /// this screen follows.
+  void _openAttachment(EditorSession session, int index, bool readOnly) {
+    final syncModule = context.read<SyncModule>();
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ListenableBuilder(
+            listenable: session,
+            builder: (context, _) => AttachmentViewer(
+              attachments: attachmentsInCollageOrder(session.attachments),
+              initialIndex: index,
+              blobService: () => syncModule.blobService,
+              onRemove: readOnly
+                  ? null
+                  : (attachment) =>
+                        session.detachBlob(attachment.ciphertextHash),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _sayItCannotBeEdited() {
     final notes = context.read<NoteService>();
     ScaffoldMessenger.of(context)
@@ -1206,6 +1245,8 @@ class _Header extends StatelessWidget {
   const _Header({
     required this.attention,
     required this.copyMark,
+    required this.attachments,
+    required this.onOpenAttachment,
     required this.editorState,
     required this.titleController,
     required this.titleFocus,
@@ -1220,6 +1261,14 @@ class _Header extends StatelessWidget {
 
   /// The conflict this note is one side of, or null when it is not one.
   final NoteCopyMark? copyMark;
+
+  /// The blobs the note holds, in the record's own order. The grid draws them
+  /// newest first, which is the packer's rule
+  /// (`../attachments/attachment_grid_plan.dart`).
+  final List<NoteAttachment> attachments;
+
+  /// Opens the viewer on the tile at that place in the drawn order.
+  final void Function(int index) onOpenAttachment;
 
   /// Passed through to the title, whose menu is about the checkbox mode the
   /// document root carries.
@@ -1266,6 +1315,11 @@ class _Header extends StatelessWidget {
         // one marker is chosen in: a record the account will not take is the
         // more urgent thing to read first.
         if (copyMark case final mark?) _CopyStrip(mark: mark),
+        // Above the title and never interleaved with the body, which is where
+        // Keep puts them and what keeps AppFlowy out of this entirely
+        // (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
+        if (attachments.isNotEmpty)
+          _AttachmentGrid(attachments: attachments, onOpen: onOpenAttachment),
         _Title(
           editorState: editorState,
           controller: titleController,
@@ -1280,6 +1334,52 @@ class _Header extends StatelessWidget {
     );
   }
 }
+
+/// The note's pictures, above the title, at whatever width the editor has.
+///
+/// The one place the collage is measured against something other than a
+/// card's column: the editor draws **every** row, so a note of twenty
+/// pictures is a tall header rather than a truncated one, and the width comes
+/// from the box the header is actually given.
+class _AttachmentGrid extends StatelessWidget {
+  const _AttachmentGrid({required this.attachments, required this.onOpen});
+
+  final List<NoteAttachment> attachments;
+  final void Function(int index) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    // The module and not the service it currently holds: the pipeline belongs
+    // to one session and is rebuilt when that changes
+    // (`../attachments/blob_image.dart`).
+    final syncModule = context.read<SyncModule>();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final plan = AttachmentGridPlan.measure(
+          attachments,
+          width: constraints.maxWidth,
+        );
+        if (plan.rows.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: _attachmentGridGap),
+          child: AttachmentGridView(
+            plan: plan,
+            imageFor: (index) => BlobImage(
+              plan.tiles[index].attachment.ciphertextHash,
+              blobService: () => syncModule.blobService,
+            ),
+            onOpen: onOpen,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Between the collage and the title, which is the editor's own number: a
+/// card's is `NoteCardGeometry.attachmentGridGap`, and neither surface is
+/// laid out by the other.
+const _attachmentGridGap = 12.0;
 
 /// The note's title, and the two controls that act on it: the checkbox menu
 /// at its top-right corner and the button that empties it.

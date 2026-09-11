@@ -6,6 +6,7 @@ import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/label_index.dart';
 import 'package:keepclone/notes/domain/note.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
 import 'package:keepclone/notes/domain/note_preview.dart';
 import 'package:keepclone/notes/presentation/notes_list/layout/note_card_metrics.dart';
@@ -39,6 +40,26 @@ NotePreview _text(List<String> lines) => NotePreview.of(
       PreviewLine(runs: [if (line.isNotEmpty) PreviewRun(line)]),
   ],
 );
+
+/// One picture on a note, at whatever shape the card has to reserve for it.
+///
+/// The address is only an address here: nothing in the prediction fetches a
+/// byte, which is the property the placeholder cases below are about.
+NoteAttachment _picture(int number, {int width = 1000, int height = 750}) =>
+    NoteAttachment(
+      ciphertextHash: '$number'.padLeft(64, 'a'),
+      mime: 'image/jpeg',
+      width: width,
+      height: height,
+    );
+
+List<NoteAttachment> _pictures(int count) => [
+  for (var number = 1; number <= count; number++) _picture(number),
+];
+
+/// A voice memo: an entry the collage draws nowhere and the strip leads with
+/// one play icon for.
+const _memo = NoteAttachment(ciphertextHash: 'b', mime: 'audio/mp4');
 
 /// A checklist's preview: the unticked items, which are the only ones a card
 /// draws, plus what it says about the rest.
@@ -202,6 +223,83 @@ final _cases = <_CardCase>[
     preview: _text([_lorem]),
     labels: ['Groceries', 'Household', 'Weekends'],
     marked: true,
+  ),
+  _CardCase('one picture', preview: _milk, attachments: [_picture(1)]),
+  _CardCase(
+    'two pictures, which share a row',
+    preview: _milk,
+    attachments: _pictures(2),
+  ),
+  _CardCase(
+    'three pictures, which fill a row',
+    preview: _milk,
+    attachments: _pictures(3),
+  ),
+  _CardCase(
+    'four pictures, which are two rows',
+    preview: _milk,
+    attachments: _pictures(4),
+  ),
+  _CardCase(
+    'six pictures, which is everything a card draws',
+    preview: _milk,
+    attachments: _pictures(6),
+  ),
+  _CardCase(
+    'a seventh, drawn nowhere and said nothing about',
+    preview: _milk,
+    attachments: _pictures(7),
+  ),
+  _CardCase(
+    'a very tall screenshot, which makes a card taller than the screen',
+    preview: _milk,
+    attachments: [_picture(1, width: 1080, height: 2400)],
+  ),
+  _CardCase(
+    'three very wide ones, which make a row a hairline',
+    preview: _milk,
+    attachments: [
+      for (var number = 1; number <= 3; number++)
+        _picture(number, width: 4000, height: 400),
+    ],
+  ),
+  _CardCase(
+    'a note whose only content is a picture',
+    title: '',
+    preview: NotePreview.empty,
+    attachments: [_picture(1)],
+  ),
+  _CardCase(
+    'pictures under a title that wraps, with the marker and three labels',
+    title: 'A title far longer than one line of this card can hold, and more',
+    preview: _text([_lorem]),
+    labels: ['Groceries', 'Household', 'Weekends'],
+    attachments: _pictures(4),
+    marked: true,
+  ),
+  _CardCase(
+    'something to play and no labels at all, which still gets a strip',
+    preview: _milk,
+    attachments: const [_memo],
+  ),
+  _CardCase(
+    'something to play beside three labels',
+    preview: _milk,
+    labels: ['Groceries', 'Household', 'Weekends'],
+    attachments: const [_memo],
+  ),
+  _CardCase(
+    'something to play beside a label long enough to leave it a row of its '
+    'own',
+    preview: _milk,
+    labels: ['A label name long enough to take the whole of a narrow card'],
+    attachments: const [_memo],
+  ),
+  _CardCase(
+    'something to play beside pictures, which are not in the same strip',
+    preview: _milk,
+    labels: ['Groceries'],
+    attachments: [_picture(1), _memo, _picture(2)],
   ),
 ];
 
@@ -460,6 +558,7 @@ Widget _underTest({
     title: testCase.title,
     preview: testCase.preview,
     labelNames: testCase.labels,
+    attachments: testCase.attachments,
     colour: testCase.coloured ? NotePalette.swatches.first.value : null,
   );
   return _harness(
@@ -478,6 +577,7 @@ Widget _underTest({
             child: NoteCard(
               item: item,
               preview: metrics.planFor(item),
+              attachments: metrics.attachmentsFor(item),
               labelIndex: _labelIndex(testCase.labels),
               attentionMessage: marked ? 'This device cannot read it' : null,
               onTap: () {},
@@ -502,6 +602,7 @@ NoteListItem _item({
   required String title,
   required NotePreview preview,
   List<String> labelNames = const [],
+  List<NoteAttachment> attachments = const [],
   bool edited = false,
   String? colour,
 }) => NoteListItem(
@@ -517,6 +618,7 @@ NoteListItem _item({
     colour: colour,
   ),
   preview: preview,
+  attachments: attachments,
 );
 
 String _idOf(String name) => 'label-${name.toLowerCase()}';
@@ -538,6 +640,7 @@ class _CardCase {
     this.title = 'Shopping',
     required this.preview,
     this.labels = const [],
+    this.attachments = const [],
     this.marked = false,
     this.coloured = false,
   });
@@ -546,6 +649,11 @@ class _CardCase {
   final String title;
   final NotePreview preview;
   final List<String> labels;
+
+  /// The blobs the note holds, in the record's own order. The collage draws
+  /// them newest first, which is the packer's business and not this test's.
+  final List<NoteAttachment> attachments;
+
   final bool marked;
 
   /// Whether the note wears one of the eleven. It must not move a single

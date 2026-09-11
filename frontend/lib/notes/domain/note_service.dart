@@ -437,6 +437,15 @@ class NoteService {
     });
   }
 
+  /// The blobs a note holds, and every later set of them.
+  ///
+  /// What an open editor draws its grid from. The lists read theirs off the
+  /// card's own value instead ([NoteListItem.attachments]), because a card
+  /// has to be measurable before it is built and a stream per card is not
+  /// that (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`).
+  Stream<List<NoteAttachment>> watchAttachments(String noteId) =>
+      _notes.watchAttachments(noteId);
+
   /// Records that something about the note changed even though no column of
   /// its own did -- a label came or went, which lives in another table.
   Future<void> touch(String noteId) => _write(noteId);

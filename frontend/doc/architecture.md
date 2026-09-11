@@ -17,6 +17,7 @@ covers only what is local to the client.
 | [Layers and modules](architecture/layers.md) | Feature-first modules that wire themselves, the service layer that owns the transaction boundary, and how a slice is layered inside |
 | [The notes list](architecture/notes-list.md) | The masonry it computes for itself: predicted card heights, the packing, the sliver adapter, and the one test the whole approach rests on |
 | [The editor's two domains, and one session](architecture/editor.md) | Note versus document, what a note may carry and why it is narrower than AppFlowy's default, what `EditorSession` owns, what closing one settles, and why a live session makes sync wait |
+| [What draws a note's attachments](architecture/attachment-grid.md) | The collage above the title on both surfaces: Keep's row rule, why every tile is a `SizedBox`, the four states of a tile, one decode keyed on the address, and the viewer |
 | [The note editor screen](architecture/editor-screen.md) | One scrolling column from header to footer, the `#` label picker, the list marker that is text on the line, the bottom bar and the markup row |
 | [The trash](architecture/trash.md) | Why it is a screen rather than a fourth view, what its cards render, the window banner, delete forever, and the read-only editor behind a trashed note |
 | [Reviewing a copy nobody asked for](architecture/conflict-review.md) | What says a note is a copy, why the marking is derived from two notes rather than stored, the three outcomes, and the case with nothing to compare |

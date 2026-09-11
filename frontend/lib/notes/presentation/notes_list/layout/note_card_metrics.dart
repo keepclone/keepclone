@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../domain/label_entry.dart';
 import '../../../domain/note_list_item.dart';
 import '../../../domain/note_preview.dart';
+import '../../attachments/attachment_grid_plan.dart';
 import '../../preview/note_preview_plan.dart';
 import '../widgets/note_card.dart';
 
@@ -13,15 +14,23 @@ import '../widgets/note_card.dart';
 /// The list packs its cards from heights rather than discovering them as it
 /// scrolls (`frontend/doc/architecture/notes-list.md`), and this is where
 /// those heights come from. It walks the card's rows in the order the widget
-/// draws them — marker and title, the gap, the preview, the label strip —
+/// draws them — the collage, marker and title, the gap, the preview, the
+/// label strip —
 /// measuring each run of text with a [TextPainter] configured the way the
 /// [Text] above it is, and taking every fixed number from
 /// [NoteCardGeometry] so that neither description can move without the
 /// other.
 ///
-/// **The preview is not predicted twice: it is planned once here and drawn
-/// from that plan.** [planFor] is what the card is handed, and its height is
-/// what this adds up (`../../preview/note_preview_plan.dart`).
+/// **Neither the preview nor the collage is predicted twice: each is planned
+/// once here and drawn from that plan.** [planFor] and [attachmentsFor] are
+/// what the card is handed, and their heights are what this adds up
+/// (`../../preview/note_preview_plan.dart`,
+/// `../../attachments/attachment_grid_plan.dart`).
+///
+/// **A picture's bytes reach none of this.** The collage lays out from the
+/// dimensions on the note's own record, so a card is exactly as tall before
+/// a download as after and the prediction never hears about one
+/// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
 ///
 /// **The prediction is a tested contract**, not an estimate:
 /// `test/notes/note_card_metrics_test.dart` builds the real card over a
@@ -82,6 +91,14 @@ class NoteCardMetrics {
   /// plan depends on: retitling a note re-measures its title row and reuses
   /// its preview.
   final Map<NotePreview, NotePreviewPlan> _plans = {};
+
+  /// The collages already packed, against the item that produced them.
+  ///
+  /// Keyed on the whole item rather than on its attachments, because a list
+  /// is not a value key -- two equal lists are two different keys. The cost
+  /// of the coarser key is that retitling a note repacks its collage, which
+  /// is a handful of divisions and no text shaping at all.
+  final Map<NoteListItem, AttachmentGridPlan> _collages = {};
 
   /// A chip's box, against the words on it.
   ///
@@ -158,11 +175,16 @@ class NoteCardMetrics {
         NoteCardGeometry.margin.vertical +
         NoteCardGeometry.padding.vertical +
         NoteCardGeometry.titleGap;
-    final strip = entries.isEmpty
+    final collage = attachmentsFor(item);
+    final grid = collage.rows.isEmpty
         ? 0.0
-        : NoteCardGeometry.labelStripGap + _stripHeight(entries);
+        : collage.height + NoteCardGeometry.attachmentGridGap;
+    final plays = collage.holdsSomethingToPlay;
+    final strip = entries.isEmpty && !plays
+        ? 0.0
+        : NoteCardGeometry.labelStripGap + _stripHeight(entries, plays: plays);
     final title = _titleRowHeight(item, marked: marked);
-    return fixed + title + planFor(item).height + strip;
+    return fixed + grid + title + planFor(item).height + strip;
   }
 
   /// The marker and the title share a row, and the row is as tall as the
@@ -198,31 +220,71 @@ class NoteCardMetrics {
     return plan;
   }
 
-  /// The label strip is a [Wrap], so its height is a count of runs.
+  /// What this card will draw for [item]'s pictures, and how tall that comes
+  /// to.
   ///
-  /// Every chip on it holds one line of the same style and is therefore the
-  /// same height, which is what lets a run be counted rather than measured.
-  double _stripHeight(List<String> entries) {
+  /// Bounded at [NoteCardGeometry.attachmentGridRows], which is what makes a
+  /// card of six pictures and a card of sixty the same height: the editor
+  /// packs the same note unbounded and draws every row
+  /// (`../../attachments/attachment_grid_plan.dart`).
+  AttachmentGridPlan attachmentsFor(NoteListItem item) {
+    final remembered = _collages[item];
+    if (remembered != null) return remembered;
+    final plan = AttachmentGridPlan.measure(
+      item.attachments,
+      width: contentWidth,
+      maxRows: NoteCardGeometry.attachmentGridRows,
+    );
+    _collages[item] = plan;
+    return plan;
+  }
+
+  /// The label strip is a [Wrap], so its height is what its runs come to.
+  ///
+  /// **Run by run and not a count times a height.** Every chip holds one line
+  /// of the same style, so a strip of chips alone is uniform -- but [plays]
+  /// puts a 24-pixel icon in front of them, and at a narrow width that icon
+  /// can end up on a run of its own with nothing to set the run's height but
+  /// itself.
+  ///
+  /// The arithmetic is `RenderWrap`'s own, including how it groups the gaps:
+  /// a finished run contributes its height *and* the gap after it, and the
+  /// last contributes only its height (`rendering/wrap.dart`).
+  double _stripHeight(List<String> entries, {required bool plays}) {
     final width = contentWidth;
-    var runs = 1;
+    final runs = <double>[];
     var runWidth = 0.0;
-    var chipHeight = 0.0;
-    for (final entry in entries) {
-      final chip = _chipSize(entry);
-      chipHeight = math.max(chipHeight, chip.height);
-      if (runWidth == 0) {
-        runWidth = chip.width;
-        continue;
+    var runHeight = 0.0;
+    var placed = false;
+
+    void place(Size box) {
+      if (!placed) {
+        placed = true;
+        runWidth = box.width;
+        runHeight = box.height;
+        return;
       }
-      final extended = runWidth + NoteCardGeometry.labelGap + chip.width;
+      final extended = runWidth + NoteCardGeometry.labelGap + box.width;
       if (extended > width) {
-        runs++;
-        runWidth = chip.width;
-      } else {
-        runWidth = extended;
+        runs.add(runHeight);
+        runWidth = box.width;
+        runHeight = box.height;
+        return;
       }
+      runWidth = extended;
+      runHeight = math.max(runHeight, box.height);
     }
-    return runs * chipHeight + (runs - 1) * NoteCardGeometry.labelGap;
+
+    if (plays) place(const Size.square(NoteCardGeometry.playIconSize));
+    for (final entry in entries) {
+      place(_chipSize(entry));
+    }
+    if (!placed) return 0;
+    var height = 0.0;
+    for (final run in runs) {
+      height += run + NoteCardGeometry.labelGap;
+    }
+    return height + runHeight;
   }
 
   /// One chip, never wider than the column: a chip whose name does not fit

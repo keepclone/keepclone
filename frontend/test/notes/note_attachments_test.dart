@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_copy_cause.dart';
+import 'package:keepclone/notes/domain/label_service.dart';
+import 'package:keepclone/notes/domain/note_list_item.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
@@ -33,12 +35,14 @@ void main() {
   late SnapshotQueue queue;
   late TestServices services;
   late NoteService service;
+  late LabelService labels;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
     queue = SnapshotQueue(database, debounce: Duration.zero);
     services = TestServices(database, queue);
     service = services.notes;
+    labels = services.labels;
   });
 
   tearDown(() {
@@ -287,6 +291,73 @@ void main() {
       // The user chose the copy's content, and its photographs are part of
       // what they chose.
       check((await snapshotOf(original.id)).attachments).deepEquals([_photo]);
+    });
+  });
+
+  group('what the notes list is handed', () {
+    /// One picture, distinguishable by its address so an order reads back.
+    NoteAttachment picture(int number) => NoteAttachment(
+      ciphertextHash: '$number'.padLeft(64, 'c'),
+      mime: 'image/png',
+      width: 100 * number,
+      height: 100,
+    );
+
+    Future<NoteListItem> onlyItem() async =>
+        (await service.watchNotes(archived: false).first).single;
+
+    test('a note carries the blobs it holds out of the list query', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, picture(1));
+      await service.attach(note.id, picture(2));
+
+      check(
+        (await onlyItem()).attachments,
+      ).deepEquals([picture(1), picture(2)]);
+    });
+
+    test('in the record order, not the order the join happened to '
+        'yield', () async {
+      // The reversal is the collage's and lives in the packer. A query that
+      // sorted for it would rearrange somebody's photographs.
+      final note = await service.createNote();
+      for (var number = 1; number <= 4; number++) {
+        await service.attach(note.id, picture(number));
+      }
+
+      check(
+        (await onlyItem()).attachments.map((each) => each.ciphertextHash),
+      ).deepEquals([
+        for (var number = 1; number <= 4; number++)
+          picture(number).ciphertextHash,
+      ]);
+    });
+
+    test('and a note with three labels draws each picture once, not three '
+        'times', () async {
+      // Two left joins cross-product: three labels and four pictures are
+      // twelve rows for one note, and a grid built from them would draw the
+      // same photograph three times over.
+      final note = await service.createNote();
+      for (var number = 1; number <= 4; number++) {
+        await service.attach(note.id, picture(number));
+      }
+      for (final name in ['Groceries', 'Household', 'Weekends']) {
+        await service.addLabel(
+          noteId: note.id,
+          labelId: await labels.idForName(name),
+        );
+      }
+
+      final item = await onlyItem();
+      check(item.attachments.length).equals(4);
+      check(item.note.labelIds.length).equals(3);
+    });
+
+    test('a note holding none carries an empty list', () async {
+      await service.createNote();
+
+      check((await onlyItem()).attachments).isEmpty();
     });
   });
 

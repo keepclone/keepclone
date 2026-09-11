@@ -8,6 +8,10 @@ import '../../../domain/label_entry.dart';
 import '../../../domain/label_index.dart';
 import '../../../domain/note_list_item.dart';
 import '../../../domain/note_preview.dart';
+import '../../../../sync/domain/blob_service.dart';
+import '../../attachments/attachment_grid_plan.dart';
+import '../../attachments/attachment_grid_view.dart';
+import '../../attachments/blob_image.dart';
 import '../../preview/note_preview_plan.dart';
 import '../../preview/note_preview_view.dart';
 
@@ -37,9 +41,31 @@ abstract final class NoteCardGeometry {
   /// Between the title row and the preview.
   static const titleGap = 4.0;
 
-  /// Between the preview and the label strip. There only when there are
-  /// labels, because the strip is.
+  /// Between the preview and the label strip. There only when there is a
+  /// strip -- which is labels, or something on the note to play.
   static const labelStripGap = 8.0;
+
+  /// Between the collage and the title row. There only when the card draws a
+  /// collage, because the grid is.
+  static const attachmentGridGap = 8.0;
+
+  /// How many rows of a note's collage this card draws, and therefore how
+  /// many pictures fit on one: three to a row, so six.
+  ///
+  /// The card's own bound and not the collage's: the editor passes none and
+  /// draws every row (`../../attachments/attachment_grid_plan.dart`). What is
+  /// past it is drawn nowhere and said nothing about -- no "+n", which is
+  /// Keep's own answer.
+  static const attachmentGridRows = 2;
+
+  /// The round play icon's box, which is the strip's leading entry on a note
+  /// holding something that is not a picture.
+  ///
+  /// Under a chip's height at every text scale, so it never sets the height
+  /// of a run it shares with one. It does not grow with the system font
+  /// scale, for the reason [markerSize] does not: [Icon] leaves
+  /// `applyTextScaling` off.
+  static const playIconSize = 24.0;
 
   /// The attention marker's icon, and the gap between it and the title. It
   /// does not grow with the system font scale: [Icon] leaves
@@ -134,8 +160,8 @@ abstract final class NoteCardGeometry {
   }
 }
 
-/// A note's card in the list: a title, the note's own text as the editor
-/// renders it, and up to three of its labels.
+/// A note's card in the list: the pictures it holds, a title, the note's own
+/// text as the editor renders it, and up to three of its labels.
 ///
 /// **That is everything it shows.** It offers no way to pin or archive the
 /// note, and says nothing about either state: both are the editor's, one tap
@@ -176,6 +202,8 @@ class NoteCard extends StatelessWidget {
     required this.preview,
     required this.labelIndex,
     required this.onTap,
+    this.attachments = AttachmentGridPlan.empty,
+    this.blobService,
     this.onLongPress,
     this.onPressMove,
     this.onPressEnd,
@@ -190,6 +218,28 @@ class NoteCard extends StatelessWidget {
   /// What this card draws for the note's text, already measured at this
   /// card's own width, scale and theme.
   final NotePreviewPlan preview;
+
+  /// The collage this card draws above the title, already packed at this
+  /// card's own width and bounded at [NoteCardGeometry.attachmentGridRows].
+  ///
+  /// Handed over rather than worked out here, for the reason [preview] is:
+  /// the metric that said how tall this card would be already packed it, and
+  /// a card that packed its own would be a second description of the collage
+  /// (`layout/note_card_metrics.dart`).
+  ///
+  /// Defaulted to the empty plan, which is what a note holding nothing draws
+  /// and what the surfaces that show a card without a list behind them pass.
+  final AttachmentGridPlan attachments;
+
+  /// The account's attachment pipeline, asked at the moment a tile loads, or
+  /// null where there is nothing to ask.
+  ///
+  /// A closure rather than the service, because it belongs to one session and
+  /// is rebuilt when that changes: a card holding one would go on asking the
+  /// previous account's keys for bytes
+  /// (`../../attachments/blob_image.dart`). Null draws every tile as a
+  /// picture that has not arrived, which is what it is.
+  final BlobService? Function()? blobService;
 
   /// What is outstanding about this note's record, or null when nothing is.
   ///
@@ -314,6 +364,10 @@ class NoteCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (attachments.rows.isNotEmpty) ...[
+                    AttachmentGridView(plan: attachments, imageFor: _imageFor),
+                    const SizedBox(height: NoteCardGeometry.attachmentGridGap),
+                  ],
                   Row(
                     // The marker sits beside the title's first line rather
                     // than in the middle of it: a title of six lines centres
@@ -338,9 +392,13 @@ class NoteCard extends StatelessWidget {
                   ),
                   const SizedBox(height: NoteCardGeometry.titleGap),
                   NotePreviewView(plan: preview),
-                  if (labels.isNotEmpty) ...[
+                  if (labels.isNotEmpty ||
+                      attachments.holdsSomethingToPlay) ...[
                     const SizedBox(height: NoteCardGeometry.labelStripGap),
-                    _LabelStrip(labels: labels),
+                    _LabelStrip(
+                      labels: labels,
+                      plays: attachments.holdsSomethingToPlay,
+                    ),
                   ],
                 ],
               ),
@@ -348,6 +406,18 @@ class NoteCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  /// Where the tile at [index] gets its bytes.
+  ///
+  /// One provider per blob address, so Flutter's own `ImageCache` serves this
+  /// card, the editor and the viewer from one decode.
+  ImageProvider<Object> _imageFor(int index) {
+    final service = blobService;
+    return BlobImage(
+      attachments.tiles[index].attachment.ciphertextHash,
+      blobService: service ?? _nothingIsSignedIn,
     );
   }
 
@@ -373,6 +443,10 @@ class NoteCard extends StatelessWidget {
     onPressMove!(details, box.localToGlobal(Offset.zero) & box.size);
   }
 }
+
+/// A card built with no pipeline behind it, whose tiles are pictures that
+/// have not arrived. A constant, so a card that draws none allocates none.
+BlobService? _nothingIsSignedIn() => null;
 
 /// Material's own card radius, mirrored because a shape carrying a
 /// [BorderSide] has to state its corner too and `CardTheme` leaves that to
@@ -403,9 +477,13 @@ const _borderWidth = 2.0;
 /// is on that member; the strip's own business is that nothing here is a
 /// control, so nothing here has a fill to justify.
 class _LabelStrip extends StatelessWidget {
-  const _LabelStrip({required this.labels});
+  const _LabelStrip({required this.labels, required this.plays});
 
   final List<ActiveLabel> labels;
+
+  /// Whether the note holds something the collage does not draw, which the
+  /// strip leads with one play icon for.
+  final bool plays;
 
   @override
   Widget build(BuildContext context) {
@@ -416,9 +494,40 @@ class _LabelStrip extends StatelessWidget {
         runSpacing: NoteCardGeometry.labelGap,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
+          if (plays) const _PlayIcon(),
           for (final entry in NoteCardGeometry.labelStripEntries(labels))
             _LabelChip(text: entry),
         ],
+      ),
+    );
+  }
+}
+
+/// Says the note holds something to play, and nothing about how many.
+///
+/// **One icon whatever the count, and no tap of its own.** `F050` took the
+/// controls off a card, so this says what is on the note the way a chip says
+/// which labels are: the note is one tap away and playing happens there
+/// (`F073`).
+class _PlayIcon extends StatelessWidget {
+  const _PlayIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SizedBox.square(
+      dimension: NoteCardGeometry.playIconSize,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: theme.colorScheme.surfaceContainerHighest,
+        ),
+        child: Icon(
+          Icons.play_arrow,
+          size: NoteCardGeometry.playIconSize / 2,
+          color: theme.colorScheme.onSurfaceVariant,
+          semanticLabel: 'This note holds something to play',
+        ),
       ),
     );
   }

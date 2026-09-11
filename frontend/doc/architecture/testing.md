@@ -157,6 +157,46 @@ through the navigator, not the back button, since an editor mounted as
 `home` has neither a button nor anything to pop — and `app_test` does the
 same in its own fixture.
 
+## A widget that animates forever makes `pumpAndSettle` time out
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/**
+```
+
+`pumpAndSettle` pumps until no frame is scheduled, so a screen holding a
+`CircularProgressIndicator` — or any other indefinite animation — never
+settles, and every test that reaches that screen fails with the same bare
+"pumpAndSettle timed out" and no clue which widget is spinning.
+
+It is the obvious thing to write for a waiting state, which is why it is
+worth writing down. The attachment viewer draws a flat fill while a blob's
+bytes are on their way for exactly this reason, and it costs nothing: a blob
+is read from this device first, so the spinner would mostly have been a flash
+([`attachment-grid.md`](attachment-grid.md)).
+
+## Decoding an image needs `tester.runAsync`
+
+```yaml
+trap:
+  binds:
+    - frontend/test/notes/**
+    - frontend/test/support/**
+```
+
+`ui.decodeImageFromPixels` and `ui.ImmutableBuffer.fromUint8List` complete on
+the real event loop, which a widget test's fake clock never turns. So
+`await createTestImage()` written straight into a `testWidgets` body hangs
+until the suite's 30-second timeout, and so does anything drawing a real
+`ImageProvider` — including this app's `BlobImage`.
+
+Both belong inside `tester.runAsync`, and the pump that shows the decoded
+frame belongs there too: `await tester.runAsync(() async { ...pumpWidget,
+then a real Future.delayed... })`, and only then an ordinary `pump` outside
+it. A provider that never completes needs none of this, which is why most of
+`attachment_grid_view_test.dart` uses one.
+
 ## `flutter_test` hides a widget test's real network calls
 
 ```yaml

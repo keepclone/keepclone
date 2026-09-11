@@ -1,6 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import 'note.dart';
+import 'note_attachment.dart';
 import 'note_preview.dart';
 
 part '../../_gen/notes/domain/note_list_item.freezed.dart';
@@ -36,5 +37,20 @@ abstract class NoteListItem with _$NoteListItem {
     /// (`note_preview.dart`). It stays derived at the one write path, which
     /// is what lets a card be measured before it is built.
     required NotePreview preview,
+
+    /// The blobs the note holds, in the note's own order -- the order
+    /// `position` stores and `attachmentsOf` reads back, never the order a
+    /// collage draws them in (`presentation/attachments/`).
+    ///
+    /// Here for the reason [preview] is: a card draws these, and its height
+    /// is a declared function of what it draws, so a card that had to go and
+    /// fetch them could not be measured before it was built
+    /// (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`). What lays
+    /// out is the dimensions on each entry and never a byte of the blob
+    /// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
+    ///
+    /// Defaulted, because most notes hold none and every value built outside
+    /// the query means exactly that.
+    @Default(<NoteAttachment>[]) List<NoteAttachment> attachments,
   }) = _NoteListItem;
 }

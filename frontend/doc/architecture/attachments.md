@@ -153,12 +153,23 @@ between the pull and the push, an online pass delivers the bytes and
 releases the row in the same flush; what leaves the hold standing is being
 offline.
 
+## What draws one
+
+A note's pictures are a collage above its title, on the card and in the
+editor alike, laid out from the dimensions on the record and never from a
+byte — so a card reserves its space before anything is fetched, which is what
+this pipeline's laziness is for. `BlobImage` is the one door from a screen to
+`open`, keyed on the blob's address so Flutter's own `ImageCache` decodes each
+picture once for every surface showing it. The row rule, the four states of a
+tile and the viewer are
+[`attachment-grid.md`](attachment-grid.md).
+
 ## What is not here
 
-Nothing draws an attachment and nothing puts one on a note from a screen —
-the pipeline and the reference both exist, and neither end does. Nothing
-sweeps either: the collection of blobs no note references is its own task,
-and this field is the reference set it will read. The whole body is
-buffered in both directions — 10 MiB of Dart heap each way — which is the
-same cost the server accepts for `bytea`, and streaming is a change to
-`ApiClient`'s shape rather than to this pipeline's.
+Nothing puts an attachment on a note from a screen — there is no picker, no
+camera and no gallery, so the only way a reference gets onto a note today is a
+record arriving from another device. Nothing sweeps either: the collection of
+blobs no note references is its own task, and this field is the reference set
+it will read. The whole body is buffered in both directions — 10 MiB of Dart
+heap each way — which is the same cost the server accepts for `bytea`, and
+streaming is a change to `ApiClient`'s shape rather than to this pipeline's.

@@ -10,6 +10,7 @@ import 'label_hashtag.dart';
 import 'label_index.dart';
 import 'label_service.dart';
 import 'note.dart';
+import 'note_attachment.dart';
 import 'note_copy_mark.dart';
 import 'note_service.dart';
 
@@ -47,6 +48,9 @@ class EditorSession extends ChangeNotifier {
     _noteChanges = _noteService.watchNote(_note.id).listen(_showNote);
     _labelChanges = _labelService.watchIndex().listen(_showLabels);
     _copyMarks = _noteService.watchCopyMarks().listen(_showCopyMark);
+    _attachmentChanges = _noteService
+        .watchAttachments(_note.id)
+        .listen(_showAttachments);
     _remoteApplies = _noteService.remoteApplies
         .where((noteId) => noteId == _note.id)
         .listen((_) => unawaited(_showWhatArrived()));
@@ -93,6 +97,7 @@ class EditorSession extends ChangeNotifier {
   Note _note;
   LabelIndex _labelIndex;
   NoteCopyMark? _copyMark;
+  List<NoteAttachment> _attachments = const [];
   EditorState _editorState;
   final NoteService _noteService;
   final LabelService _labelService;
@@ -110,6 +115,7 @@ class EditorSession extends ChangeNotifier {
   late final StreamSubscription<Note?> _noteChanges;
   late final StreamSubscription<LabelIndex> _labelChanges;
   late final StreamSubscription<Map<String, NoteCopyMark>> _copyMarks;
+  late final StreamSubscription<List<NoteAttachment>> _attachmentChanges;
   late final StreamSubscription<String> _remoteApplies;
 
   /// The state the editor widget is built from.
@@ -133,6 +139,19 @@ class EditorSession extends ChangeNotifier {
 
   /// The account's whole label set, which is what a picker offers from.
   LabelIndex get labelIndex => _labelIndex;
+
+  /// The blobs the note holds, in the note's own order.
+  ///
+  /// Watched rather than read off [note], because they are another table:
+  /// the editor's own note watch deliberately does not join them
+  /// (`notes/data/note_repository.dart`). Watching is also what empties the
+  /// grid when the viewer removes one, and what fills it when a version
+  /// arrives from the account.
+  ///
+  /// The order here is the record's. Drawing them newest first is the
+  /// collage's own rule and belongs to the packer
+  /// (`presentation/attachments/attachment_grid_plan.dart`).
+  List<NoteAttachment> get attachments => _attachments;
 
   /// The note's labels, resolved to the ones worth showing.
   ///
@@ -187,6 +206,17 @@ class EditorSession extends ChangeNotifier {
   Future<void> removeLabel(String labelId) =>
       _noteService.removeLabel(noteId: _note.id, labelId: labelId);
 
+  /// Takes a blob off the note.
+  ///
+  /// **The reference goes and the bytes stay.** Another note may hold the
+  /// same blob -- they are addressed by content -- and deciding that nothing
+  /// references one any more is an account-wide sweep
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`). Nothing is
+  /// mirrored here either: the shorter list arrives back through the
+  /// attachment watch, like every other field.
+  Future<void> detachBlob(String ciphertextHash) =>
+      _noteService.detach(_note.id, ciphertextHash);
+
   /// Completes [located] with [name] and attaches the label of that name.
   ///
   /// One method deliberately: the body would otherwise say `#Wor` while the
@@ -235,6 +265,11 @@ class EditorSession extends ChangeNotifier {
 
   void _showLabels(LabelIndex latest) {
     _labelIndex = latest;
+    notifyListeners();
+  }
+
+  void _showAttachments(List<NoteAttachment> latest) {
+    _attachments = latest;
     notifyListeners();
   }
 
@@ -336,6 +371,7 @@ class EditorSession extends ChangeNotifier {
     unawaited(_noteChanges.cancel());
     unawaited(_labelChanges.cancel());
     unawaited(_copyMarks.cancel());
+    unawaited(_attachmentChanges.cancel());
     unawaited(_remoteApplies.cancel());
     unawaited(_settle());
     super.dispose();

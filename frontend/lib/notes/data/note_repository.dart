@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:drift/drift.dart';
 
 import '../../core/util/name_order.dart';
@@ -170,21 +172,57 @@ class NoteRepository {
   /// Ordered by `position` rather than by address, unlike the label set
   /// above: this order is the user's and the grid draws it, so sorting for
   /// byte-stability here would silently rearrange somebody's photographs.
-  Future<List<NoteAttachment>> attachmentsOf(String noteId) async {
-    final rows =
-        await (_db.select(_db.noteAttachments)
-              ..where((t) => t.noteId.equals(noteId))
-              ..orderBy([(t) => OrderingTerm.asc(t.position)]))
-            .get();
-    return [
-      for (final row in rows)
-        NoteAttachment(
-          ciphertextHash: row.ciphertextHash,
-          mime: row.mime,
-          width: row.width,
-          height: row.height,
-        ),
-    ];
+  Future<List<NoteAttachment>> attachmentsOf(String noteId) =>
+      _selectAttachments(noteId).get().then(_toAttachments);
+
+  /// The blobs a note holds, and again every time that set changes.
+  ///
+  /// What an open editor draws its grid from. A watch rather than a read
+  /// because removing one in the viewer has to empty the grid underneath it,
+  /// and because a version arriving from the account replaces the whole set
+  /// (`data/note_repository.dart`'s `_replaceAttachments`).
+  ///
+  /// **Deduplicated, for the reason [watchNote] is.** Drift re-runs a watched
+  /// query on any write to the tables it reads and emits without comparing,
+  /// so attaching a blob to one note would otherwise wake the editor open on
+  /// every other. [NoteAttachment] is a value, which is what makes `distinct`
+  /// mean "this note's blobs changed" here.
+  Stream<List<NoteAttachment>> watchAttachments(String noteId) =>
+      _selectAttachments(
+        noteId,
+      ).watch().map(_toAttachments).distinct(_sameAttachments);
+
+  /// One note's attachment rows, in the note's own order. Shared by the read
+  /// and the watch so the two cannot answer differently.
+  SimpleSelectStatement<$NoteAttachmentsTable, NoteAttachmentRow>
+  _selectAttachments(String noteId) => _db.select(_db.noteAttachments)
+    ..where((t) => t.noteId.equals(noteId))
+    ..orderBy([(t) => OrderingTerm.asc(t.position)]);
+
+  List<NoteAttachment> _toAttachments(List<NoteAttachmentRow> rows) => [
+    for (final row in rows) _toAttachment(row),
+  ];
+
+  NoteAttachment _toAttachment(NoteAttachmentRow row) => NoteAttachment(
+    ciphertextHash: row.ciphertextHash,
+    mime: row.mime,
+    width: row.width,
+    height: row.height,
+  );
+
+  /// Whether two emissions describe the same blobs in the same order.
+  ///
+  /// A list of values, so `==` on the list itself is identity and would let
+  /// every emission through.
+  static bool _sameAttachments(
+    List<NoteAttachment> before,
+    List<NoteAttachment> after,
+  ) {
+    if (before.length != after.length) return false;
+    for (var index = 0; index < before.length; index++) {
+      if (before[index] != after[index]) return false;
+    }
+    return true;
   }
 
   /// How many blobs a note holds.
@@ -719,11 +757,16 @@ class NoteRepository {
     ]);
   }
 
-  /// The same, with the preview the document write stored beside it.
+  /// The same, with the preview the document write stored beside it and the
+  /// blobs the note holds.
   ///
   /// Left outer again, because a note nobody has opened has no document row;
-  /// it cannot multiply the result either way, since `documents` is keyed by
-  /// the note id.
+  /// `documents` cannot multiply the result either way, since it is keyed by
+  /// the note id. **`note_attachments` can**: it is a row per blob, and it
+  /// cross-products with the label join -- three labels and four images are
+  /// twelve rows for one note. [_groupRows] collapses both fan-outs, and the
+  /// attachments are keyed by `position` there so a note does not draw each
+  /// image once per label.
   ///
   /// Deliberately a second builder rather than a column added to
   /// [_withLabels]: drift re-runs a watched query whenever a table it reads
@@ -740,6 +783,10 @@ class NoteRepository {
       leftOuterJoin(
         _db.documents,
         _db.documents.noteId.equalsExp(_db.notes.id),
+      ),
+      leftOuterJoin(
+        _db.noteAttachments,
+        _db.noteAttachments.noteId.equalsExp(_db.notes.id),
       ),
     ]);
   }
@@ -840,8 +887,8 @@ class NoteRepository {
     return [for (final entry in grouped) _toNote(entry.row, entry.labelIds)];
   }
 
-  /// The same rows as what a card renders, on either screen: each note, and
-  /// the preview stored with its document.
+  /// The same rows as what a card renders, on either screen: each note, the
+  /// preview stored with its document, and the blobs it holds.
   List<NoteListItem> _groupByListItem(List<TypedResult> rows) {
     final grouped = _groupRows(rows);
     return [
@@ -849,46 +896,75 @@ class NoteRepository {
         NoteListItem(
           note: _toNote(entry.row, entry.labelIds),
           preview: entry.preview,
+          attachments: entry.attachments,
         ),
     ];
   }
 
   /// One entry per note, in the order the query returned them.
   ///
-  /// The label join produces a row per label, so a note appears once for each
-  /// one it carries and the labels are collected across those rows. The
-  /// document join, where the query has one, adds nothing to that: it
-  /// contributes the same preview to every row of a note, and none at all to
-  /// a note nobody has opened, which reads as the empty preview it renders.
+  /// **Two joins fan out and both are collapsed here.** The label join
+  /// produces a row per label and the attachment join a row per blob, so a
+  /// note carrying three labels and four images comes back as twelve rows of
+  /// the same note. Labels are collected across those rows and would
+  /// otherwise repeat four times each; attachments are collected *by
+  /// `position`*, which is unique per note, so a blob contributes one entry
+  /// however many labels multiplied it.
   ///
-  /// The column is wrapped and never parsed here: this runs once per note on
-  /// every emission of a watched query, and `documents` is written on every
-  /// editor transaction, so a preview that decoded on the way through would
-  /// decode the whole account per keystroke (`domain/note_preview.dart`).
-  List<({NoteRow row, List<String> labelIds, NotePreview preview})> _groupRows(
-    List<TypedResult> rows,
-  ) {
+  /// The document join adds nothing to that: it contributes the same preview
+  /// to every row of a note, and none at all to a note nobody has opened,
+  /// which reads as the empty preview it renders.
+  ///
+  /// The preview column is wrapped and never parsed here: this runs once per
+  /// note on every emission of a watched query, and `documents` is written on
+  /// every editor transaction, so a preview that decoded on the way through
+  /// would decode the whole account per keystroke
+  /// (`domain/note_preview.dart`).
+  List<
+    ({
+      NoteRow row,
+      List<String> labelIds,
+      NotePreview preview,
+      List<NoteAttachment> attachments,
+    })
+  >
+  _groupRows(List<TypedResult> rows) {
     final notes = <String, NoteRow>{};
-    final labelIds = <String, List<String>>{};
+    final labelIds = <String, Set<String>>{};
     final previews = <String, NotePreview>{};
+    final attachments = <String, SplayTreeMap<int, NoteAttachment>>{};
     for (final row in rows) {
       final note = row.readTable(_db.notes);
       notes[note.id] = note;
       final labelId = row.readTableOrNull(_db.noteLabels)?.labelId;
       if (labelId != null) {
-        labelIds.putIfAbsent(note.id, () => []).add(labelId);
+        labelIds.putIfAbsent(note.id, () => <String>{}).add(labelId);
       }
       final document = row.readTableOrNull(_db.documents);
       if (document != null) {
         previews[note.id] = NotePreview.stored(document.preview);
+      }
+      final attachment = row.readTableOrNull(_db.noteAttachments);
+      if (attachment != null) {
+        attachments.putIfAbsent(
+          note.id,
+          SplayTreeMap<int, NoteAttachment>.new,
+        )[attachment.position] = _toAttachment(
+          attachment,
+        );
       }
     }
     return [
       for (final note in notes.values)
         (
           row: note,
-          labelIds: labelIds[note.id] ?? const [],
+          labelIds: labelIds[note.id]?.toList(growable: false) ?? const [],
           preview: previews[note.id] ?? NotePreview.empty,
+          // Sorted by `position` and not by the order the join happened to
+          // yield: this is the user's own order and the grid reads it
+          // (`presentation/attachments/attachment_grid_plan.dart`).
+          attachments:
+              attachments[note.id]?.values.toList(growable: false) ?? const [],
         ),
     ];
   }

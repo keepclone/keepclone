@@ -1,0 +1,244 @@
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/theme/app_theme.dart';
+import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
+import 'package:keepclone/notes/presentation/attachments/attachment_tile.dart';
+import 'package:keepclone/notes/presentation/attachments/attachment_viewer.dart';
+import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
+
+import '../support/test_harness.dart';
+
+NoteAttachment _picture(int number) => NoteAttachment(
+  ciphertextHash: '$number'.padLeft(64, 'e'),
+  mime: 'image/png',
+  width: 100,
+  height: 100,
+);
+
+/// The viewer over a list a test can shorten, standing in for the editor's
+/// own watch of the note.
+class _Host extends StatefulWidget {
+  const _Host({required this.attachments, required this.initialIndex});
+
+  final List<NoteAttachment> attachments;
+  final int initialIndex;
+
+  @override
+  State<_Host> createState() => _HostState();
+}
+
+class _HostState extends State<_Host> {
+  late List<NoteAttachment> _attachments = widget.attachments;
+
+  /// What the note's own watch would emit after a detach: the same list,
+  /// minus the reference.
+  Future<void> _remove(NoteAttachment attachment) async {
+    setState(() => _attachments = [..._attachments]..remove(attachment));
+  }
+
+  @override
+  Widget build(BuildContext context) => AttachmentViewer(
+    attachments: _attachments,
+    initialIndex: widget.initialIndex,
+    blobService: () => null,
+    onRemove: _remove,
+  );
+}
+
+Widget _wrap(Widget child) => MaterialApp(theme: AppTheme.light(), home: child);
+
+void main() {
+  group('what the viewer opens on', () {
+    testWidgets('the picture that was tapped, not the first one', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          AttachmentViewer(
+            attachments: [for (var n = 1; n <= 4; n++) _picture(n)],
+            initialIndex: 2,
+            blobService: () => null,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      check(find.text('Image 3 of 4').evaluate()).isNotEmpty();
+    });
+
+    testWidgets('and swiping runs through the list it was handed', (
+      tester,
+    ) async {
+      // Which list that is, is the collage's order: the caller packs it the
+      // way the grid drew it (`attachment_grid_plan.dart`).
+      await tester.pumpWidget(
+        _wrap(
+          AttachmentViewer(
+            attachments: [for (var n = 1; n <= 4; n++) _picture(n)],
+            initialIndex: 0,
+            blobService: () => null,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
+      await tester.pumpAndSettle();
+
+      check(find.text('Image 2 of 4').evaluate()).isNotEmpty();
+    });
+
+    testWidgets('a single picture is not counted at its owner', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          AttachmentViewer(
+            attachments: [_picture(1)],
+            initialIndex: 0,
+            blobService: () => null,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      check(find.text('Image').evaluate()).isNotEmpty();
+    });
+  });
+
+  group('removing the one on screen', () {
+    testWidgets('takes it out of what the viewer is swiping across', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          _Host(
+            attachments: [for (var n = 1; n <= 3; n++) _picture(n)],
+            initialIndex: 0,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Remove'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Image 1 of 2').evaluate()).isNotEmpty();
+    });
+
+    testWidgets('and removing the last one closes the screen', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      _Host(attachments: [_picture(1)], initialIndex: 0),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Remove'));
+      await tester.pumpAndSettle();
+
+      check(find.byType(AttachmentViewer).evaluate()).isEmpty();
+      check(find.text('open').evaluate()).isNotEmpty();
+    });
+
+    testWidgets('while a note that refuses edits offers no removal at all', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          AttachmentViewer(
+            attachments: [_picture(1)],
+            initialIndex: 0,
+            blobService: () => null,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      check(find.byTooltip('Remove').evaluate()).isEmpty();
+    });
+  });
+
+  group('from the editor', () {
+    testWithHarness('tapping a picture opens the viewer over the note', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.attach(note.id, _picture(1));
+      await harness.syncModule.refreshStatus();
+      await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
+      await tester.pumpAndSettle();
+
+      check(find.byType(AttachmentTile).evaluate()).isNotEmpty();
+      await tester.tap(find.byType(AttachmentTile).first);
+      await tester.pumpAndSettle();
+
+      check(find.byType(AttachmentViewer).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('and removing there drops the note\'s reference while '
+        'the blob stays', (tester, harness) async {
+      // The bytes are not this screen's to delete: another note may hold the
+      // same content-addressed blob, and deciding that nothing references one
+      // is an account-wide sweep
+      // (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+      final note = await harness.noteService.createNote();
+      await harness.noteService.attach(note.id, _picture(1));
+      await harness.database
+          .into(harness.database.blobs)
+          .insert(
+            BlobsCompanion.insert(
+              ciphertextHash: _picture(1).ciphertextHash,
+              plaintextHash: 'plaintext-1',
+              sizeBytes: 4,
+              storedAt: DateTime.utc(2026, 9, 11),
+            ),
+          );
+      await harness.syncModule.refreshStatus();
+      await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(AttachmentTile).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Remove'));
+      await tester.pumpAndSettle();
+
+      check(
+        await harness.database.select(harness.database.noteAttachments).get(),
+      ).isEmpty();
+      check(
+        await harness.database.select(harness.database.blobs).get(),
+      ).isNotEmpty();
+    });
+
+    testWithHarness('a trashed note offers no removal', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.attach(note.id, _picture(1));
+      await harness.noteService.trash(note.id);
+      await harness.syncModule.refreshStatus();
+      await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(AttachmentTile).first);
+      await tester.pumpAndSettle();
+
+      check(find.byType(AttachmentViewer).evaluate()).isNotEmpty();
+      check(find.byTooltip('Remove').evaluate()).isEmpty();
+    });
+  });
+}

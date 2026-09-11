@@ -176,6 +176,30 @@ single row therefore fires for every change to every other row — so a
 watcher whose emissions cost something (a rebuild, a notification) wants
 `.distinct()` and a value-equal model to make it mean anything.
 
+## Two one-to-many left joins in one query multiply each other
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/data/**
+```
+
+A left join to a table holding many rows per note gives one result row per
+match, which is what `_groupRows` collapses. Adding a *second* such join does
+not add rows — it multiplies them: a note with three labels and four
+attachments comes back as twelve rows, each carrying one label and one
+attachment. Collecting either side by appending then yields every label four
+times and every picture three times.
+
+The fix is to collect both by a key that is unique per note rather than by
+position in the list — a set for the label ids, a map keyed on
+`note_attachments.position` for the blobs. It is silent otherwise: the query
+works, the counts are wrong, and the symptom is a card drawing the same
+photograph once per label.
+
+`documents` is not one of these. It is keyed by the note id, so it
+contributes the same row to every result row and multiplies nothing.
+
 ## A drift `textEnum` column needs its enum imported by `app_database.dart`
 
 ```yaml

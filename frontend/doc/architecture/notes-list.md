@@ -17,6 +17,8 @@ Everything here lives under
 | `widgets/note_card.dart` — `NoteCardGeometry` | every number a card's height is made of, and the two rules that bound its text | `note_card_test.dart` |
 | `../preview/note_preview_plan.dart` | which rows a preview draws as, how many lines each may take, and how tall they come to | `note_preview_view_test.dart`, `note_card_metrics_test.dart` |
 | `../preview/note_preview_view.dart` | those rows, drawn — and nothing measured | `note_preview_view_test.dart` |
+| `../attachments/attachment_grid_plan.dart` | which of the note's pictures pack into which rows, the box each fills, and how tall the collage comes to | `attachment_grid_plan_test.dart`, `note_card_metrics_test.dart` |
+| `../attachments/attachment_grid_view.dart` | those boxes, drawn — and nothing measured ([`attachment-grid.md`](attachment-grid.md)) | `attachment_grid_view_test.dart` |
 | `layout/note_card_metrics.dart` | how tall one card will be, at a column width and a text scale | `note_card_metrics_test.dart` |
 | `layout/masonry_layout.dart` | given heights, a column count and spacings: rects, the exact extent, and the index range an offset can see | `masonry_layout_test.dart` |
 | `layout/masonry_grid_delegate.dart` | four methods forwarded, so `SliverGrid` can render the above | `notes_list_screen_test.dart` |
@@ -62,8 +64,9 @@ scrollbar to be honest at every offset.
 ## The prediction, and the one thing that keeps it true
 
 `NoteCardMetrics` walks the card's rows in the order `NoteCard` draws them —
-marker and title, the gap, the preview, the label strip — measuring each run
-of text with a `TextPainter` configured the way the `Text` above it is.
+the collage, marker and title, the gap, the preview, the label strip —
+measuring each run of text with a `TextPainter` configured the way the `Text`
+above it is.
 
 The hazard is structural: **a card is described twice**, and if the two
 descriptions drift the list draws its cards on top of each other. Three
@@ -74,12 +77,14 @@ things hold them together.
   could not be predicted they stopped being defaults: the card's margin and
   the chip's padding, label padding, outline and density are set on the
   widgets explicitly.
-- **The preview is not described twice at all.** It is a `NotePreviewPlan`
-  — the rows, their spans, their line budgets and their heights — worked out
-  by the metric and *handed to the card*, which draws it and measures
-  nothing. `NoteCard` takes one as a constructor argument, and
-  `_NotesMasonryState._cardFor` passes the plan the height was taken from.
-  The rest of the card — title, chips, gaps — is still described twice.
+- **Neither the preview nor the collage is described twice at all.** Each is
+  a plan — `NotePreviewPlan` carrying the rows, their spans, their line
+  budgets and their heights; `AttachmentGridPlan` carrying the rows of
+  pictures and the exact box each tile fills — worked out by the metric and
+  *handed to the card*, which draws them and measures nothing. `NoteCard`
+  takes both as constructor arguments, and `_NotesMasonryState._cardFor`
+  passes the plans the height was taken from. The rest of the card — title,
+  chips, gaps — is still described twice.
 - **The prediction is asserted against the laid-out card**, exactly, across
   a matrix of arrangements at two column widths and three text scales, with
   styled runs, headings, blank lines and checklists among them. That test is
@@ -91,6 +96,36 @@ things hold them together.
 (32) is private, and a chip's height is `max(32 - padding, label) + density
 + padding + outline`. The matrix test is what will notice if a release moves
 it.
+
+### What a card reserves for a picture
+
+A card draws the first two rows of the collage — six pictures — and nothing at
+all for what is past them. The term it adds to the prediction is the plan's
+height plus one gap above the title row, and it is **zero for a note that
+holds no pictures**, so most cards are exactly the height they always were.
+
+**The reservation never depends on a byte.** The dimensions are on the note's
+own record, a tile that has not been fetched draws a flat placeholder in
+exactly the box its picture will fill, and one whose blob is gone draws a
+broken glyph in the same box — so a card is exactly as tall before a download
+as after. The matrix asserts that with one picture, two, three, four, six and
+seven, with a screenshot that makes a card taller than the screen, and with
+three panoramas that make a row a hairline.
+
+### The strip's leading icon
+
+An attachment that is not a picture is drawn nowhere in the collage. The card
+says the note holds one with a single round play icon at the head of the label
+strip — one icon whatever the count, answering no tap — and **the strip is
+drawn for that icon alone on a note carrying no labels**.
+
+That is why `_stripHeight` walks the `Wrap`'s runs rather than multiplying a
+count by one chip height. Every chip holds one line of the same style, so a
+strip of chips alone is uniform; the icon is a fixed 24 pixels and at a narrow
+width can end up on a run of its own with nothing to set that run's height but
+itself. The arithmetic mirrors `RenderWrap`'s, including how it groups the
+gaps: a finished run contributes its height *and* the gap after it, and the
+last contributes only its height.
 
 ## What a card draws for the note's text
 
