@@ -9,6 +9,7 @@ import '../auth/data/device_names_table.dart';
 import '../notes/data/documents_table.dart';
 import '../notes/data/held_note_versions_table.dart';
 import '../notes/data/labels_table.dart';
+import '../notes/data/note_attachments_table.dart';
 import '../notes/data/note_labels_table.dart';
 import '../notes/data/note_purge_requests_table.dart';
 // The enums behind `textEnum` columns. Imported here rather than only in the
@@ -40,6 +41,7 @@ part '../_gen/database/app_database.g.dart';
     HeldNoteVersions,
     Labels,
     NoteLabels,
+    NoteAttachments,
     NotePurgeRequests,
     Settings,
     RecordSnapshots,

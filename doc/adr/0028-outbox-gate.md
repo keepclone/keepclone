@@ -4,10 +4,7 @@ kind: decision
 title: The outbox is gated; a held row carries a typed reason
 area: system
 status: accepted
-built: partial
-built_note: >-
-  five of the six reasons are built; `blobs-not-yet-stored` waits on the
-  note record's `attachments` field
+built: full
 decided: 2026-08-09
 rationale:
   - id: r1
@@ -113,7 +110,7 @@ The catch never widens beyond these. A reason is a fact about the row,
 recorded on the row. The fourth was added when the ladder was built and the
 fifth when the surface was; see the 2026-08-12 and 2026-08-13 revisions
 below for why each is its own reason rather than another cause of an
-existing one, and the 2026-09-10 revision for the sixth.
+existing one, and the 2026-09-10 and 2026-09-11 revisions for the sixth.
 
 **2. The outbox is one table with a row status.** `queued` rows are what
 U002 decided — deleted on ack, no row outlives delivery. A `held(reason)`
@@ -225,10 +222,29 @@ and [ADR-0012](0012-blind-append-only-log.md), whose push contract decision
 
 ## Revisions
 
+- **2026-09-11** — The sixth reason is built (task `F078`), with the
+  `attachments` field it was waiting on. The gate reads the pending-upload
+  set once per pass and asks the record's own domain which hashes its
+  queued payload names, through a `RecordHandler.blobsIn` hook that
+  defaults to none — so a kind with nothing to say answers without knowing
+  the question was about attachments
+  ([ADR-0023](0023-records-route-to-their-domain.md)).
+
+  **It is last in the precedence**, after the fork check. Every reason
+  above it is something this device cannot resolve on its own; this one
+  resolves itself on the next flush that finishes the upload. A record
+  that is both forked and waiting on bytes reports the fork, because that
+  is the one somebody has to act on.
+
+  **It is filtered out of what the shell reports**, beside
+  `frozen-by-owning-domain` and for the same reason: nothing has gone
+  wrong. The row stays inside the pending count, so the edit still reads
+  as undelivered.
+
 - **2026-09-10** — The catch has a sixth reason, for attachments (task
-  `D011`). **It is not built.** `F069` built the pipeline underneath it —
-  sealing an attachment, keeping it, delivering it — while the hold is a
-  fact about a note *referencing* a hash, and no note can name one until
+  `D011`). **It is not built yet.** `F069` built the pipeline underneath
+  it — sealing an attachment, keeping it, delivering it — while the hold is
+  a fact about a note *referencing* a hash, and no note can name one until
   the note record carries an `attachments` field
   ([ADR-0034](0034-attachments-are-a-list-on-the-note-record.md)). The gate
   asks the domain that owns the record rather than reading a note's field

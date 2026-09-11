@@ -4,7 +4,7 @@ The largest slice, and the only one with a real domain: notes and their
 documents, labels, the editor, the list, the search and the trash.
 
 ```text
-data/                  six repositories, and the six tables they own
+data/                  six repositories, and the seven tables they own
 domain/                NoteService, LabelService, and two record handlers
 presentation/conflict_review/  the two sides of a copy, and the three
                        ways out of it
@@ -32,6 +32,23 @@ its id from every note carrying it, which is a note write, so it calls
 domain decides what a touched note owes the account. Open-coding that in the
 labels domain meant re-deciding it, and getting it wrong: `note_labels` has
 no foreign key, so a row can name a note that no longer exists.
+
+## What a note holds
+
+A note owns its text, its labels and the blobs it points at. The last of
+those is a list of references on the record
+([ADR-0034](../../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md))
+over a `note_attachments` relation locally, and `NoteService.attach` and
+`detach` are the whole of what this slice does with one: the bytes belong to
+sync's blob pipeline
+([`attachments.md`](../../architecture/attachments.md)), and detaching
+removes a reference without touching them. Sync asks this slice which hashes
+a queued note names, through `NoteRecordHandler.blobsIn`, rather than reading
+the field itself.
+
+**A photograph is content.** `holdsContent` asks for a title, body text *or*
+an attachment, which is what keeps a note whose only content is a picture
+from being discarded when the editor that created it closes.
 
 ## Where its rules live
 

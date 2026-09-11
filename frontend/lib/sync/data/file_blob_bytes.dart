@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../domain/blob_bytes.dart';
+import '../domain/blob_envelope.dart';
 
 /// Attachment bytes as one file per address, in a directory of their own.
 ///
@@ -12,15 +13,6 @@ import '../domain/blob_bytes.dart';
 /// asked as well would be a second opinion about it.
 class FileBlobBytes implements BlobBytes {
   FileBlobBytes(this._directory);
-
-  /// The shape every address has, and the only names this will open or
-  /// create.
-  ///
-  /// An address reaches here from a note record, which is content another
-  /// device wrote: without this, a hash of `../keepclone.sqlite` would be a
-  /// path rather than a refusal. Checking it costs one match per call and
-  /// makes the filename question closed.
-  static final RegExp _address = RegExp(r'^[0-9a-f]{64}$');
 
   final Directory _directory;
 
@@ -50,8 +42,14 @@ class FileBlobBytes implements BlobBytes {
     if (await file.exists()) await file.delete();
   }
 
+  /// The only names this will open or create.
+  ///
+  /// An address reaches here from a note record, which is content another
+  /// device wrote: without [isBlobAddress], a hash of `../keepclone.sqlite`
+  /// would be a path rather than a refusal. Checking it costs one match per
+  /// call and makes the filename question closed.
   File _fileFor(String ciphertextHash) {
-    if (!_address.hasMatch(ciphertextHash)) {
+    if (!isBlobAddress(ciphertextHash)) {
       throw ArgumentError.value(
         ciphertextHash,
         'ciphertextHash',

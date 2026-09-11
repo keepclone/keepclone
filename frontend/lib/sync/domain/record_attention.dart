@@ -44,9 +44,11 @@ class RecordAttention {
   /// Two ways to be: a version of it is quarantined, so anything assembled
   /// here provably excludes content the account has; or the record's newest
   /// version asked for a writer this build is not
-  /// (`doc/adr/0026-payload-format-versioning.md`). Never
-  /// [OutboxHold.frozenByOwningDomain] — that record is perfectly writable,
-  /// and the user is the one writing it.
+  /// (`doc/adr/0026-payload-format-versioning.md`). Never either of the two
+  /// holds that are not faults — under
+  /// [OutboxHold.frozenByOwningDomain] the user is the one writing the
+  /// record, and under [OutboxHold.blobsNotYetStored] it is written and
+  /// waiting on bytes. Both records are perfectly writable.
   bool get isFrozen =>
       quarantined.isNotEmpty || _isHeldUnder(OutboxHold.needsANewerWriter);
 
@@ -99,9 +101,10 @@ List<RecordAttention> recordsNeedingAttention(SyncStatus status) =>
 /// What is outstanding about one record, or null when nothing is.
 ///
 /// Reads the whole of [SyncStatus.held], unlike [recordsNeedingAttention]:
-/// the editor of a note is the one surface that reports the note's own
-/// domain holding a version, because it is the one place that fact is
-/// actionable — the user closes the note and the edit goes out.
+/// the editor of a note is the one surface that reports the two holds
+/// nothing has gone wrong about, because it is the one place either is
+/// actionable — the user closes the note and the edit goes out, or the
+/// upload their attachment is waiting on finishes.
 RecordAttention? attentionFor(SyncStatus status, String recordId) {
   final records = _byRecord(status.held, status.quarantined);
   for (final record in records) {

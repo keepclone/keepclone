@@ -16,6 +16,17 @@ import '../../core/crypto/crypto_suite.dart';
 /// what is uploaded, the index over what was sealed.
 String sha256Hex(List<int> bytes) => sha256.convert(bytes).toString();
 
+/// Whether [value] is shaped like a blob address at all.
+///
+/// One predicate rather than a regular expression per caller: the shape is a
+/// cross-client contract, and two copies of it drift. An address reaches a
+/// caller from a note record another device wrote, so everything that takes
+/// one -- the file store that turns it into a path, the note entry that
+/// carries it -- asks the same question here.
+bool isBlobAddress(String value) => _blobAddress.hasMatch(value);
+
+final RegExp _blobAddress = RegExp(r'^[0-9a-f]{64}$');
+
 /// A byte string that is not a blob this build can read.
 ///
 /// Separate from [DecryptionFailure], which is what a blob that *is* framed

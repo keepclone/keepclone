@@ -4,6 +4,7 @@ import '../../core/util/name_order.dart';
 import '../../database/app_database.dart';
 import '../domain/fork_origin.dart';
 import '../domain/note.dart';
+import '../domain/note_attachment.dart';
 import '../domain/note_copy_cause.dart';
 import '../domain/note_copy_mark.dart';
 import '../domain/note_fork_edge.dart';
@@ -13,7 +14,7 @@ import '../domain/note_snapshot.dart';
 import '../domain/note_sort_direction.dart';
 import '../domain/note_sort_order.dart';
 
-/// The `notes` table and the note-to-label relation.
+/// The `notes` table and the note-to-label and note-to-blob relations.
 ///
 /// Rows and queries only. When a note is owed to the account, and what a
 /// toggle means, are [NoteService]'s
@@ -156,11 +157,87 @@ class NoteRepository {
       updatedAt: note.updatedAt,
       colour: note.colour,
       rank: note.rank,
+      attachments: await attachmentsOf(noteId),
       trashedAt: note.trashedAt,
       forkedFrom: _forkOriginOf(note),
       copyCause: NoteCopyCause.fromWire(note.copyCause),
       document: document,
     );
+  }
+
+  /// The blobs a note holds, in the note's own order.
+  ///
+  /// Ordered by `position` rather than by address, unlike the label set
+  /// above: this order is the user's and the grid draws it, so sorting for
+  /// byte-stability here would silently rearrange somebody's photographs.
+  Future<List<NoteAttachment>> attachmentsOf(String noteId) async {
+    final rows =
+        await (_db.select(_db.noteAttachments)
+              ..where((t) => t.noteId.equals(noteId))
+              ..orderBy([(t) => OrderingTerm.asc(t.position)]))
+            .get();
+    return [
+      for (final row in rows)
+        NoteAttachment(
+          ciphertextHash: row.ciphertextHash,
+          mime: row.mime,
+          width: row.width,
+          height: row.height,
+        ),
+    ];
+  }
+
+  /// How many blobs a note holds.
+  ///
+  /// A count rather than [attachmentsOf], because the one caller only asks
+  /// whether the note is empty and a note with photographs in it should not
+  /// have to build them to answer.
+  Future<int> attachmentCount(String noteId) async {
+    final count = _db.noteAttachments.position.count();
+    return (_db.selectOnly(_db.noteAttachments)
+          ..addColumns([count])
+          ..where(_db.noteAttachments.noteId.equals(noteId)))
+        .map((row) => row.read(count) ?? 0)
+        .getSingle();
+  }
+
+  /// Appends [attachment] to what the note holds, and says whether that was
+  /// news.
+  ///
+  /// **One entry per address.** The list is the user's order rather than a
+  /// set, but a second entry naming a blob the note already holds would draw
+  /// the same picture twice and leave [removeAttachment] with no way to say
+  /// which of the two it meant. Attaching the same bytes again is therefore
+  /// a no-op, which is also what content addressing already says about them.
+  Future<bool> addAttachment(String noteId, NoteAttachment attachment) async {
+    final held = await attachmentsOf(noteId);
+    final already = held.any(
+      (each) => each.ciphertextHash == attachment.ciphertextHash,
+    );
+    if (already) return false;
+    await _db
+        .into(_db.noteAttachments)
+        .insert(_attachmentRow(noteId, held.length, attachment));
+    return true;
+  }
+
+  /// Drops the entry naming [ciphertextHash], and says whether there was one.
+  ///
+  /// The blob itself is left exactly where it is: this removes a reference,
+  /// and reclaiming bytes nothing references any more is a sweep of its own
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  Future<bool> removeAttachment(String noteId, String ciphertextHash) async {
+    final held = await attachmentsOf(noteId);
+    final kept = [
+      for (final each in held)
+        if (each.ciphertextHash != ciphertextHash) each,
+    ];
+    if (kept.length == held.length) return false;
+    // Rewritten rather than deleted in place, so `position` stays dense:
+    // the column is the note's order, and the next append takes the end of
+    // it by counting.
+    await _replaceAttachments(noteId, kept);
+    return true;
   }
 
   /// The pair of columns as the one thing they describe, or null when the
@@ -413,6 +490,12 @@ class NoteRepository {
     await (_db.delete(
       _db.noteLabels,
     )..where((t) => t.noteId.equals(noteId))).go();
+    // The references go too, or they would go on naming blobs on behalf of
+    // a note nobody holds -- and the orphan sweep subtracts what is
+    // referenced, so those bytes would never be reclaimed.
+    await (_db.delete(
+      _db.noteAttachments,
+    )..where((t) => t.noteId.equals(noteId))).go();
     await (_db.delete(
       _db.notePurgeRequests,
     )..where((t) => t.recordId.equals(noteId))).go();
@@ -616,6 +699,7 @@ class NoteRepository {
           ),
         );
     await _replaceLabels(noteId, snapshot.labelIds);
+    await _replaceAttachments(noteId, snapshot.attachments);
   }
 
   /// Joins each note to the labels it carries.
@@ -821,6 +905,38 @@ class NoteRepository {
           NoteLabelsCompanion.insert(noteId: noteId, labelId: labelId),
       ], mode: InsertMode.insertOrIgnore);
     });
+  }
+
+  /// Replaced wholesale, for the same reason the labels are, and numbered
+  /// from zero in the order the snapshot gives them.
+  Future<void> _replaceAttachments(
+    String noteId,
+    List<NoteAttachment> attachments,
+  ) async {
+    await (_db.delete(
+      _db.noteAttachments,
+    )..where((t) => t.noteId.equals(noteId))).go();
+    await _db.batch((batch) {
+      batch.insertAll(_db.noteAttachments, [
+        for (final (position, each) in attachments.indexed)
+          _attachmentRow(noteId, position, each),
+      ]);
+    });
+  }
+
+  NoteAttachmentsCompanion _attachmentRow(
+    String noteId,
+    int position,
+    NoteAttachment attachment,
+  ) {
+    return NoteAttachmentsCompanion.insert(
+      noteId: noteId,
+      position: position,
+      ciphertextHash: attachment.ciphertextHash,
+      mime: attachment.mime,
+      width: Value(attachment.width),
+      height: Value(attachment.height),
+    );
   }
 
   Note _toNote(NoteRow row, List<String> labelIds) {

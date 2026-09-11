@@ -307,6 +307,17 @@ class RecordGateway {
   Future<bool> isFrozen(RecordKind kind, String recordId) =>
       _handlerFor(kind).isFrozen(recordId);
 
+  /// Which blobs the queued version in [contentJson] needs the account to
+  /// have.
+  ///
+  /// Decodes and routes, the way [resolveFork] does: the gate hands over a
+  /// payload it never looks inside, and the kind that owns the record
+  /// answers (`doc/adr/0023-records-route-to-their-domain.md`).
+  Set<String> blobsIn(String contentJson) {
+    final payload = RecordPayload.decode(contentJson);
+    return _handlerFor(payload.kind).blobsIn(payload.json);
+  }
+
   /// Drops what [kind]'s record for [subject] still owes the account,
   /// queued rows and pending snapshot alike.
   ///

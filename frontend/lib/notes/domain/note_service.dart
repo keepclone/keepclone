@@ -16,6 +16,7 @@ import 'fork_lineage.dart';
 import 'fork_origin.dart';
 import 'held_note_version.dart';
 import 'note.dart';
+import 'note_attachment.dart';
 import 'note_content.dart';
 import 'note_copy_cause.dart';
 import 'note_copy_mark.dart';
@@ -404,6 +405,38 @@ class NoteService {
     if (unlinked) await touch(noteId);
   }
 
+  /// Puts a blob on a note, and says nothing about where its bytes are.
+  ///
+  /// The bytes are [BlobService]'s: they are sealed and kept before this is
+  /// called, and delivered on their own schedule. What this adds is the
+  /// reference -- and until the account can fetch what it names, the note's
+  /// own record waits in the outbox rather than going out
+  /// (`doc/adr/0028-outbox-gate.md`).
+  ///
+  /// A note that already holds this blob is left alone, the way a note that
+  /// already carries a label is.
+  Future<void> attach(String noteId, NoteAttachment attachment) {
+    return _transactor.run(() async {
+      if (await _notes.addAttachment(noteId, attachment)) {
+        await touch(noteId);
+      }
+    });
+  }
+
+  /// Takes a blob off a note.
+  ///
+  /// **The bytes stay.** Another note may hold the same blob -- they are
+  /// addressed by content -- and deciding that nothing references one any
+  /// more is an account-wide sweep rather than something one detach can
+  /// conclude (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  Future<void> detach(String noteId, String ciphertextHash) {
+    return _transactor.run(() async {
+      if (await _notes.removeAttachment(noteId, ciphertextHash)) {
+        await touch(noteId);
+      }
+    });
+  }
+
   /// Records that something about the note changed even though no column of
   /// its own did -- a label came or went, which lives in another table.
   Future<void> touch(String noteId) => _write(noteId);
@@ -477,7 +510,11 @@ class NoteService {
     final note = await getNote(noteId);
     if (note == null) return;
     final document = await _documents.loadDocument(noteId);
-    final content = holdsContent(title: note.title, document: document);
+    final content = holdsContent(
+      title: note.title,
+      document: document,
+      hasAttachment: await _notes.attachmentCount(noteId) > 0,
+    );
     if (content) return;
     await trash(noteId);
     _announce(_discards, noteId);
@@ -695,6 +732,11 @@ class NoteService {
           ? null
           : ForkOrigin(recordId: noteId, changeId: basedOn),
       copyCause: cause,
+      // The copy holds what the forked version held. A reference is not
+      // bytes: both notes name the same blobs, which is what content
+      // addressing is for, and dropping them here would lose the user's
+      // photographs on a fork nobody asked for.
+      attachments: forked.attachments,
       document: forked.document,
     );
     await _writeWholeNote(copyId, copy);
@@ -821,6 +863,9 @@ class NoteService {
       pinned: copy.pinned,
       archived: copy.archived,
       labelIds: copy.labelIds,
+      // The copy's, with the rest of its content: this is the version the
+      // user chose, and its attachments are part of what they chose.
+      attachments: copy.attachments,
       document: copy.document,
       createdAt: over.createdAt,
       updatedAt: DateTime.now(),

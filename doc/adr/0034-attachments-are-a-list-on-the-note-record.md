@@ -4,7 +4,10 @@ kind: decision
 title: A note's attachments are a list on its record, not nodes in its document
 area: system
 status: accepted
-built: none
+built: partial
+built_note: >-
+  the field, its refusals and the outbox hold are built; nothing draws an
+  attachment yet and nothing produces one
 decided: 2026-09-10
 rationale:
   - id: r1
@@ -74,10 +77,28 @@ anywhere:
   "document": { "...": "AppFlowy Document.toJson()" },
   "attachments": [
     { "hash": "<ciphertext hash>", "mime": "image/jpeg",
-      "width": 3024, "height": 4032 }
+      "width": 3024, "height": 4032 },
+    { "hash": "<ciphertext hash>", "mime": "audio/mp4" }
   ]
 }
 ```
+
+**The dimensions are the image case, not every entry's.** They exist so the
+list can reserve a card's space before fetching a byte (r5), which is a
+question only about something drawn to a size: an `image/*` entry carries
+both or the record is refused, and an entry of another kind is well-formed
+without them. That is what lets a later kind — a voice memo — land without a
+generation bump, and under
+[ADR-0026](0026-payload-format-versioning.md) a bump is forever.
+
+**A malformed entry is refused, not skipped.** An entry with no hash, an
+address that is not 64 lowercase hex, no `mime`, or an image missing either
+dimension holds the whole record under
+[ADR-0024](0024-unapplicable-records-are-quarantined.md). Dropping the
+entry instead would make it a reference that vanished — and ADR-0014's
+collection sweep deletes the blob nothing references, so a silently dropped
+entry costs the account a live attachment. A held record is reversible; a
+collected blob is not.
 
 The blobs themselves are stored and addressed by
 [ADR-0014](0014-attachments-as-content-addressed-blobs.md). This record
@@ -165,8 +186,22 @@ decision is the reason a separate attachments record was rejected, and
 [ADR-0014](0014-attachments-as-content-addressed-blobs.md), whose
 collection design rests on this field being cheap to read.
 
-Nothing here is built. The field lands with `F070`, and whether an older
-reader seeing it needs a payload format generation under
-[ADR-0026](0026-payload-format-versioning.md) is that task's to settle: a
-reader that ignores the field loses only the images, but one that
-round-trips a note would drop attachments a newer device attached.
+The field, its refusals and the outbox hold are built (`F078`). What is not
+is either end of it: nothing on a screen puts an entry on a note, and
+nothing draws one that is there.
+
+**It grew inside payload generation 1, and nothing was bumped.** The
+question this record left open — whether an older reader seeing the field
+needs a generation under
+[ADR-0026](0026-payload-format-versioning.md) — is answered on the ground
+`rank` took: nothing had shipped, so there is no absent-field generation to
+grandfather and a payload without `attachments` is an ordinary note with
+none rather than an older one
+([`doc/architecture/records.md`](../architecture/records.md)).
+
+The worry that argued the other way — that a reader which round-trips a
+note would drop attachments a newer device attached — was written before
+the round-trip rule was built, and it does not hold: ADR-0026 §3 makes an
+editing reader preserve the top-level fields it does not know, through
+`RecordHandler.payloadFields` and `RecordGateway.unknownFieldsIn`, so the
+field would survive read-edit-write even against production data.

@@ -118,11 +118,20 @@ stops meaning "a title or text in the body" the day this field exists,
 which reaches the discard of a new note, what a card draws, and how a
 preview is derived.
 
-**Designed, not built.** The field lands with `F070`, and whether an older
-reader meeting it needs a payload generation is that task's to settle —
-unlike Colour above, a reader that ignored it and round-tripped the note
-would drop attachments a newer device attached, which is not the additive
-case.
+**An entry is refused, not dropped.** It carries a `hash` that is 64
+lowercase hex, a non-empty `mime`, and — for an `image/*` entry — a `width`
+and a `height` as whole pixels; a `width` and `height` are optional for an
+entry of any other kind, because only something drawn to a size needs its
+space reserved before the bytes arrive. An entry failing any of that holds
+the record ([ADR-0024](../adr/0024-unapplicable-records-are-quarantined.md))
+rather than being skipped: a dropped entry is a reference that vanished, and
+the orphan sweep deletes the blob nothing references — so the record is held,
+which is reversible, instead of an attachment being collected, which is not.
+
+**Built** as of `F078`: the field, its refusals, the local relation under it
+and the outbox hold that keeps a note from going out while the account
+cannot fetch what it names. Nothing on a screen puts an entry on a note yet,
+and nothing draws one.
 
 ## Ordering
 

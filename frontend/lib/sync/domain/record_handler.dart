@@ -225,6 +225,26 @@ abstract class RecordHandler<P> {
   /// it.
   Future<bool> isFrozen(String recordId) async => false;
 
+  /// Which blobs a queued version of this record needs the account to have.
+  ///
+  /// The gate holds a row whose blobs the server has not got yet, and it
+  /// learns which those are by asking here rather than by reading a field
+  /// off the payload: the shape of a kind's content is the domain's, and a
+  /// gate that read `attachments` itself would make one kind's field
+  /// something sync understands generically
+  /// (`doc/adr/0023-records-route-to-their-domain.md`).
+  ///
+  /// Defaults to none, so a kind with nothing to say answers without
+  /// knowing the question was about attachments.
+  ///
+  /// **Total, never throwing.** [json] is a queued payload, which is
+  /// usually one this device assembled but may also be one replayed out of
+  /// the quarantine — and an exception here aborts the flush for every
+  /// record, not just this one. An entry it cannot make sense of
+  /// contributes no hash; refusing it is the reader's job, where the cost
+  /// is one held record (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+  Set<String> blobsIn(Map<String, Object?> json) => const {};
+
   /// What this kind does with a queued version whose parent is no longer the
   /// record's head.
   ///

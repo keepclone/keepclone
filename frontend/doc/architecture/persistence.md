@@ -7,6 +7,7 @@
 | `held_note_versions` | versions waiting for an editor to close |
 | `labels` | the account's labels: one row per entry, four states |
 | `note_labels` | which labels a note carries, one row per pair |
+| `note_attachments` | which blobs a note holds, one row per reference, in the note's own order |
 | `note_purge_requests` | notes the user asked to be rid of now, until the delete lands |
 | `settings` | one row: where the labels and devices records live, and the account's two settings |
 | `record_snapshots` | the outgoing sync queue, for records of every kind |
@@ -18,12 +19,21 @@
 | `blobs` | the attachments this device holds, and which of them the server has confirmed |
 | `key_value` | device id, the theme, whether the trash banner was read, and the persisted pull cursor |
 
-The first seven are the **domain tables**: the account's own content, written
+The first eight are the **domain tables**: the account's own content, written
 through the feature services and read by the UI. The eight below them
 are sync's bookkeeping. The domain tables are what a snapshot is built *from*
 ([`sync-engine.md`](sync-engine.md)); the queue that carries one is
 [`outbox.md`](outbox.md), and the label set has rules of its own
 ([`labels.md`](labels.md)).
+
+**`note_attachments` carries a `position`, and `note_labels` deliberately
+does not.** A note's labels are shown sorted by name, so the pairs are a set
+and sorting them by id on the way out is what makes an unchanged note encode
+byte for byte the same on every device. A note's attachments are a list in
+the order the user put them in — it is what the grid draws — so the column
+exists and the read is ordered by it. `position` is dense from zero:
+removing an entry rewrites the survivors rather than leaving a gap, because
+the next append takes the end of the list by counting.
 
 **`documents.preview` is derived data, and it is local.** It holds what a
 card draws for the note, written by the same call that writes `content_json`

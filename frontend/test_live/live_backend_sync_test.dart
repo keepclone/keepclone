@@ -255,6 +255,7 @@ class _Device {
       // Nothing here attaches anything, and a default nobody read is
       // exactly what this callback exists to prevent.
       deliverPendingBlobs: () async {},
+      pendingBlobUploads: () async => const <String>{},
     );
   }
 

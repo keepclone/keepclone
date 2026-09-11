@@ -50,6 +50,15 @@ void _saysNothing(SyncActivity activity) {}
 /// and a blob has nothing to do with the record log it is otherwise moving.
 typedef DeliverPendingBlobs = Future<void> Function();
 
+/// The blobs this device has sealed and the server has not confirmed
+/// (`BlobStore.pendingUploads`).
+///
+/// A callback for the reason [DeliverPendingBlobs] is one, and the gate is
+/// the only thing that asks: a record naming one of these addresses is a
+/// record no sibling could render, so its rows wait
+/// (`doc/adr/0028-outbox-gate.md`).
+typedef PendingBlobUploads = Future<Set<String>> Function();
+
 /// Drains the local queue through a [SyncTransport] and applies what comes
 /// back.
 ///
@@ -72,9 +81,11 @@ class SyncEngine {
     required Transactor transactor,
     required String appVersion,
     required DeliverPendingBlobs deliverPendingBlobs,
+    required PendingBlobUploads pendingBlobUploads,
     void Function(SyncActivity activity) onActivity = _saysNothing,
     Logger? logger,
   }) : _deliverPendingBlobs = deliverPendingBlobs,
+       _pendingBlobUploads = pendingBlobUploads,
        _onActivity = onActivity,
        _syncRepository = syncRepository,
        _quarantine = quarantine,
@@ -100,6 +111,14 @@ class SyncEngine {
   /// nothing on screen saying so — so every construction site is edited when
   /// this arrives rather than inheriting a default nobody read.
   final DeliverPendingBlobs _deliverPendingBlobs;
+
+  /// What the gate compares a record's references against.
+  ///
+  /// **Required, for the reason above.** A composition answering "nothing is
+  /// pending" would release every record the moment it was queued, which is
+  /// exactly the note-without-its-bytes this hold exists to stop -- and it
+  /// would look like everything working.
+  final PendingBlobUploads _pendingBlobUploads;
 
   /// Which half of a flush this is in, for whoever renders it
   /// (`doc/adr/0032-what-the-app-says-about-sync.md` §4).
@@ -843,6 +862,11 @@ class SyncEngine {
     final minWrite = await _syncRepository.minWriteOf(
       rows.map((row) => row.recordId),
     );
+    // Once per pass, and the emptiness is load-bearing: with nothing
+    // pending no payload is decoded at all. A note is capped at a megabyte
+    // and this runs every five seconds, so a gate that decoded first and
+    // asked afterwards would pass every test and cost a phone its battery.
+    final pendingBlobs = await _pendingBlobUploads();
 
     final released = <QueuedSnapshot>[];
     for (final entry in _byRecord(rows).entries) {
@@ -857,6 +881,7 @@ class SyncEngine {
           quarantined: quarantined,
           minWrite: minWrite,
           ownChangeIds: ownChangeIds,
+          pendingBlobs: pendingBlobs,
         ),
       );
     }
@@ -875,6 +900,7 @@ class SyncEngine {
     required Set<String> quarantined,
     required Map<String, int> minWrite,
     required Set<String> ownChangeIds,
+    required Set<String> pendingBlobs,
   }) async {
     final hold = await _holdFor(
       recordId,
@@ -882,6 +908,7 @@ class SyncEngine {
       quarantined: quarantined,
       minWrite: minWrite,
       ownChangeIds: ownChangeIds,
+      pendingBlobs: pendingBlobs,
     );
     if (hold == null) return _releaseBranch(branch);
 
@@ -913,6 +940,7 @@ class SyncEngine {
     required Set<String> quarantined,
     required Map<String, int> minWrite,
     required Set<String> ownChangeIds,
+    required Set<String> pendingBlobs,
   }) async {
     final kind = branch.first.kind;
     if (quarantined.contains(recordId)) return OutboxHold.frozenByQuarantine;
@@ -925,7 +953,54 @@ class SyncEngine {
     for (final row in branch) {
       if (await _isFork(row, ownChangeIds)) return OutboxHold.conflict;
     }
+    if (_awaitsBlobs(branch, pendingBlobs)) {
+      return OutboxHold.blobsNotYetStored;
+    }
     return null;
+  }
+
+  /// Whether this branch names a blob the server has not got.
+  ///
+  /// **Last in the precedence, and deliberately.** Every reason above is
+  /// something this device cannot resolve on its own; this one resolves
+  /// itself on the next flush that finishes the upload. So a record that is
+  /// both forked and waiting on bytes reports the fork, because that is the
+  /// one somebody has to act on.
+  ///
+  /// The whole branch, not only its newest row: every version queued for the
+  /// record goes out together, so a hash named by any of them has to be
+  /// fetchable before any of them ships.
+  bool _awaitsBlobs(List<QueuedSnapshot> branch, Set<String> pendingBlobs) {
+    if (pendingBlobs.isEmpty) return false;
+    for (final row in branch) {
+      if (_blobsNamedBy(row).any(pendingBlobs.contains)) {
+        _logger.info(
+          'record ${row.recordId} names blobs the server has not got yet',
+        );
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// The addresses one queued row names, and nothing thrown.
+  ///
+  /// A row this device assembled is well-formed, but this runs over every
+  /// queued row of every record on every pass -- so one payload nothing can
+  /// decode would stop the flush for all the records that are fine. A row
+  /// that cannot be read names no blobs and goes to the server, which is the
+  /// conservative direction: it either stores it or refuses it by name, and
+  /// the refusal is a hold that says so.
+  Set<String> _blobsNamedBy(QueuedSnapshot row) {
+    try {
+      return _gateway.blobsIn(row.contentJson);
+    } on UnreadableRecord catch (error) {
+      _logger.warning(
+        'could not read what blobs record ${row.recordId} names: '
+        '${error.errorType}',
+      );
+      return const {};
+    }
   }
 
   Future<List<QueuedSnapshot>> _releaseBranch(

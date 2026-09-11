@@ -1,6 +1,7 @@
 import '../../sync/domain/record_kind.dart';
 import '../../sync/domain/record_payload.dart';
 import 'fork_origin.dart';
+import 'note_attachment.dart';
 import 'note_copy_cause.dart';
 
 /// A whole note as it crosses the network: metadata and document content in
@@ -25,6 +26,7 @@ class NoteSnapshot {
     required this.updatedAt,
     required this.document,
     required this.rank,
+    this.attachments = const [],
     this.colour,
     this.trashedAt,
     this.forkedFrom,
@@ -76,6 +78,24 @@ class NoteSnapshot {
   /// same string. The list breaks that tie by id, which is what makes the
   /// order identical everywhere (`notes/data/note_repository.dart`).
   final String rank;
+
+  /// The blobs the note holds, in the order it holds them.
+  ///
+  /// A list of references, never bytes: the blobs live under their own
+  /// addresses and are fetched lazily
+  /// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`). The
+  /// order is the user's, which is why it is a list rather than a set --
+  /// it is what a grid draws in.
+  ///
+  /// **An absent key is a note with none.** The field grew inside payload
+  /// generation 1: nothing had shipped when it landed, so a payload without
+  /// it is an ordinary note rather than an older one, and a reader that does
+  /// not know the field carries it through an edit byte for byte
+  /// (`RecordHandler.payloadFields`, `doc/adr/0026-payload-format-versioning.md`).
+  ///
+  /// A note holding one of these and nothing else is not empty: a photograph
+  /// is content.
+  final List<NoteAttachment> attachments;
 
   /// When the note went to the trash, or null while it is live.
   ///
@@ -129,6 +149,8 @@ class NoteSnapshot {
       if (trashedStamp != null) 'trashed_at': trashedStamp,
       if (forkedFrom != null) 'forked_from': forkedFrom?.toJson(),
       if (copyCause != null) 'copy_cause': copyCause?.wireName,
+      if (attachments.isNotEmpty)
+        'attachments': [for (final each in attachments) each.toJson()],
       if (document != null) 'document': document,
     };
   }
@@ -154,6 +176,7 @@ class NoteSnapshot {
       // over its decoration.
       colour: json['colour'] is String ? json['colour'] as String : null,
       rank: _requiredRank(json['rank']),
+      attachments: NoteAttachment.listFromJson(json['attachments']),
       trashedAt: parseOptionalRecordTime(json['trashed_at']),
       forkedFrom: ForkOrigin.fromJson(json['forked_from']),
       copyCause: NoteCopyCause.fromWire(json['copy_cause']),

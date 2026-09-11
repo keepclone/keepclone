@@ -1,0 +1,355 @@
+import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:checks/checks.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
+import 'package:keepclone/notes/domain/note_copy_cause.dart';
+import 'package:keepclone/notes/domain/note_service.dart';
+import 'package:keepclone/notes/domain/note_snapshot.dart';
+import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/record_payload.dart';
+
+import '../support/test_services.dart';
+
+const _photo = NoteAttachment(
+  ciphertextHash:
+      'a3f1b2c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80',
+  mime: 'image/jpeg',
+  width: 3024,
+  height: 4032,
+);
+
+const _drawing = NoteAttachment(
+  ciphertextHash:
+      'b4e2c3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091',
+  mime: 'image/png',
+  width: 800,
+  height: 600,
+);
+
+void main() {
+  late AppDatabase database;
+  late SnapshotQueue queue;
+  late TestServices services;
+  late NoteService service;
+
+  setUp(() {
+    database = AppDatabase(NativeDatabase.memory());
+    queue = SnapshotQueue(database, debounce: Duration.zero);
+    services = TestServices(database, queue);
+    service = services.notes;
+  });
+
+  tearDown(() {
+    queue.dispose();
+    return database.close();
+  });
+
+  Future<NoteSnapshot> snapshotOf(String noteId) async =>
+      (await service.snapshot(noteId))!;
+
+  Future<NoteSnapshot> latestQueued() async {
+    final rows = await database.select(database.recordSnapshots).get();
+    return NoteSnapshot.fromJson(
+      RecordPayload.decode(rows.last.contentJson).json,
+    );
+  }
+
+  group('attaching and detaching', () {
+    test('a note holds what was attached to it', () async {
+      final note = await service.createNote();
+
+      await service.attach(note.id, _photo);
+
+      check(await snapshotOf(note.id)).has((s) => s.attachments, 'attachments')
+        ..deepEquals([_photo])
+        ..single.has((a) => a.width, 'width').equals(3024);
+    });
+
+    test('two attachments keep the order they were added in', () async {
+      final note = await service.createNote();
+
+      await service.attach(note.id, _photo);
+      await service.attach(note.id, _drawing);
+
+      check(
+        (await snapshotOf(note.id)).attachments,
+      ).deepEquals([_photo, _drawing]);
+    });
+
+    test('attaching the same blob twice adds one reference', () async {
+      final note = await service.createNote();
+
+      await service.attach(note.id, _photo);
+      await service.attach(note.id, _photo);
+
+      check((await snapshotOf(note.id)).attachments).deepEquals([_photo]);
+    });
+
+    test(
+      'detaching removes the reference and keeps the rest in order',
+      () async {
+        final note = await service.createNote();
+        await service.attach(note.id, _photo);
+        await service.attach(note.id, _drawing);
+
+        await service.detach(note.id, _photo.ciphertextHash);
+
+        check((await snapshotOf(note.id)).attachments).deepEquals([_drawing]);
+      },
+    );
+
+    test('and the one left can be joined by another, at the end', () async {
+      // The positions are renumbered on a detach, so the next append lands
+      // after what is there rather than on top of it.
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      await service.attach(note.id, _drawing);
+      await service.detach(note.id, _photo.ciphertextHash);
+
+      await service.attach(note.id, _photo);
+
+      check(
+        (await snapshotOf(note.id)).attachments,
+      ).deepEquals([_drawing, _photo]);
+    });
+
+    test('detaching leaves the blob alone', () async {
+      // F071 reclaims bytes; a detach is a reference and nothing else.
+      final note = await service.createNote();
+      await services.blobStore.storeAttached(
+        ciphertextHash: _photo.ciphertextHash,
+        plaintextHash: 'plain',
+        bytes: const [1, 2, 3],
+      );
+      await service.attach(note.id, _photo);
+
+      await service.detach(note.id, _photo.ciphertextHash);
+
+      check(
+        await services.blobStore.bytesOf(_photo.ciphertextHash),
+      ).isNotNull().deepEquals(const [1, 2, 3]);
+    });
+
+    test('detaching what the note never held changes nothing', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      await pumpEventQueue();
+      await database.delete(database.recordSnapshots).go();
+
+      await service.detach(note.id, _drawing.ciphertextHash);
+      await pumpEventQueue();
+
+      check((await snapshotOf(note.id)).attachments).deepEquals([_photo]);
+      check(await database.select(database.recordSnapshots).get()).isEmpty();
+    });
+
+    test('attaching owes the account a version of the note', () async {
+      final note = await service.createNote();
+      await pumpEventQueue();
+      await database.delete(database.recordSnapshots).go();
+
+      await service.attach(note.id, _photo);
+      await pumpEventQueue();
+
+      check((await latestQueued()).attachments).deepEquals([_photo]);
+    });
+  });
+
+  group('the record', () {
+    test('carries the entries into another device copy', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      await service.attach(note.id, _drawing);
+      final sent = await snapshotOf(note.id);
+
+      // The round trip a sibling makes: encode, decode, apply.
+      final arrived = NoteSnapshot.fromJson(
+        RecordPayload.decode(sent.encode()).json,
+      );
+      await service.applyRemote('another-note', arrived);
+
+      check(
+        (await snapshotOf('another-note')).attachments,
+      ).deepEquals([_photo, _drawing]);
+    });
+
+    test('a note with none emits no key at all', () async {
+      final note = await service.createNote();
+
+      final json = (await snapshotOf(note.id)).toJson();
+
+      check(json.containsKey('attachments')).isFalse();
+    });
+
+    test('and a payload with no key reads as a note with none', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      final json = (await snapshotOf(note.id)).toJson()..remove('attachments');
+
+      await service.applyRemote(note.id, NoteSnapshot.fromJson(json));
+
+      check((await snapshotOf(note.id)).attachments).isEmpty();
+    });
+
+    test(
+      'an arriving version replaces the set rather than adding to it',
+      () async {
+        // A snapshot is the whole note as of its version, so what it does not
+        // name is not kept (`doc/adr/0011-one-snapshot-per-note.md`).
+        final note = await service.createNote();
+        await service.attach(note.id, _photo);
+        final sibling = await snapshotOf(note.id);
+
+        await service.applyRemote(
+          note.id,
+          NoteSnapshot(
+            rank: sibling.rank,
+            title: sibling.title,
+            pinned: sibling.pinned,
+            archived: sibling.archived,
+            labelIds: sibling.labelIds,
+            createdAt: sibling.createdAt,
+            updatedAt: sibling.updatedAt,
+            attachments: const [_drawing],
+            document: sibling.document,
+          ),
+        );
+
+        check((await snapshotOf(note.id)).attachments).deepEquals([_drawing]);
+      },
+    );
+
+    test('forgetting a note takes its references with it', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+
+      await service.forget(note.id);
+
+      final rows = await database.select(database.noteAttachments).get();
+      check(rows).isEmpty();
+    });
+  });
+
+  group('a conflict', () {
+    NoteSnapshot forkedEdit({List<NoteAttachment> attachments = const []}) {
+      final now = DateTime.now();
+      return NoteSnapshot(
+        rank: 'n',
+        title: 'my version',
+        pinned: false,
+        archived: false,
+        labelIds: const [],
+        createdAt: now,
+        updatedAt: now,
+        attachments: attachments,
+        document: null,
+      );
+    }
+
+    test(
+      'copy keeps the attachments of the version it was made from',
+      () async {
+        final note = await service.createNote();
+
+        await service.keepBoth(
+          note.id,
+          forkedEdit(attachments: const [_photo]),
+          basedOn: 'change-1',
+        );
+
+        final copies = (await service.watchNotes(archived: false).first)
+            .where((item) => item.note.copyCause != null)
+            .toList();
+        check(copies).single
+            .has((i) => i.note.copyCause, 'cause')
+            .equals(NoteCopyCause.editedInTwoPlaces);
+        check(
+          (await snapshotOf(copies.single.note.id)).attachments,
+        ).deepEquals([_photo]);
+      },
+    );
+
+    test('resolved back over its original takes them with it', () async {
+      final original = await service.createNote();
+      await service.attach(original.id, _drawing);
+      await service.keepBoth(
+        original.id,
+        forkedEdit(attachments: const [_photo]),
+        basedOn: 'change-1',
+      );
+      final marks = await service.watchCopyMarks().first;
+      final copyId = marks[original.id]!.copyId;
+
+      await service.keepMineOf(copyId, originalId: original.id);
+
+      // The user chose the copy's content, and its photographs are part of
+      // what they chose.
+      check((await snapshotOf(original.id)).attachments).deepEquals([_photo]);
+    });
+  });
+
+  group('a note whose only content is an attachment', () {
+    test('is not discarded when the editor that made it closes', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+
+      await service.endSession(note.id, discardIfEmpty: true);
+
+      check(
+        await service.getNote(note.id),
+      ).isNotNull().has((n) => n.trashedAt, 'trashedAt').isNull();
+    });
+
+    test('while one with neither words nor blobs still is', () async {
+      final note = await service.createNote();
+
+      await service.endSession(note.id, discardIfEmpty: true);
+
+      check(
+        await service.getNote(note.id),
+      ).isNotNull().has((n) => n.trashedAt, 'trashedAt').isNotNull();
+    });
+
+    test('and one whose attachment was taken off again is discarded', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      await service.detach(note.id, _photo.ciphertextHash);
+
+      await service.endSession(note.id, discardIfEmpty: true);
+
+      check(
+        await service.getNote(note.id),
+      ).isNotNull().has((n) => n.trashedAt, 'trashedAt').isNotNull();
+    });
+
+    test('is announced to the account with its reference on it', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+
+      await service.endSession(note.id, discardIfEmpty: true);
+      await pumpEventQueue();
+
+      final queued = await latestQueued();
+      check(queued.trashedAt).isNull();
+      check(queued.attachments).deepEquals([_photo]);
+    });
+
+    test('and body text still counts on its own', () async {
+      final note = await service.createNote();
+      final document = Document.blank()
+        ..insert([0], [paragraphNode(text: 'words')]);
+      await service.recordTransaction(
+        noteId: note.id,
+        documentJson: document.toJson(),
+      );
+
+      await service.endSession(note.id, discardIfEmpty: true);
+
+      check(
+        await service.getNote(note.id),
+      ).isNotNull().has((n) => n.trashedAt, 'trashedAt').isNull();
+    });
+  });
+}

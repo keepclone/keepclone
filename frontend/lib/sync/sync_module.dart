@@ -409,6 +409,10 @@ class SyncModule implements Module {
         // so it would have to re-find whichever engine is current.
         onActivity: _tracker.reportActivity,
         deliverPendingBlobs: blobs.uploadPending,
+        // The store rather than the service: this is a read of what is
+        // outstanding, and the service's job is the uploading.
+        pendingBlobUploads: () async =>
+            (await _blobStore.pendingUploads()).toSet(),
         transport: HttpSyncTransport(
           apiClient: SyncApiClient(apiClient),
           codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),

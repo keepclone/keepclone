@@ -369,6 +369,7 @@ void main() {
       // Recorded beside the wire calls, because what it has to prove is
       // where in the flush it runs and not what it did.
       deliverPendingBlobs: () async => server.calls.add('blobs'),
+      pendingBlobUploads: () async => const <String>{},
       onActivity: reported.add,
       logger: logger,
     );
@@ -578,6 +579,7 @@ void main() {
         transactor: transactor,
         appVersion: appVersion,
         deliverPendingBlobs: () async {},
+        pendingBlobUploads: () async => const <String>{},
       );
       server.failNextPull = true;
       await check(restarted.flush()).throws<StateError>();
@@ -623,6 +625,7 @@ void main() {
       transactor: transactor,
       appVersion: appVersion,
       deliverPendingBlobs: () async {},
+      pendingBlobUploads: () async => const <String>{},
     );
     server.calls.clear();
     await restarted.flush();
@@ -1131,6 +1134,7 @@ void main() {
         transactor: patient.transactor,
         appVersion: appVersion,
         deliverPendingBlobs: () async {},
+        pendingBlobUploads: () async => const <String>{},
       );
 
       server.writeFromSibling(sharedNoteId, snapshotOf('shared'));

@@ -135,11 +135,30 @@ is the surprise written up in
 [`sync-scheduler.md`](sync-scheduler.md#an-upload-spends-its-bytes-before-the-headers-not-after-them).
 `api_timeouts.dart` carries the number and what it costs.
 
+## What now points at one
+
+A note names the blobs it holds in an `attachments` list on its own record,
+and `NoteService.attach` / `detach` are what put an entry on a note and take
+one off — references only, never bytes: a detach leaves the blob exactly
+where it is, because another note may name the same address and deciding
+that nothing does is an account-wide sweep. The shape of an entry and what
+makes one refusable are
+[`records.md`](../../../doc/architecture/records.md#attachments).
+
+**A note does not go out ahead of its bytes.** The outbox gate holds a
+record naming a blob in the pending set under `blobs-not-yet-stored`, asking
+the record's own domain which hashes it names rather than reading the field
+itself ([`outbox-gate.md`](outbox-gate.md)). Because `uploadPending` runs
+between the pull and the push, an online pass delivers the bytes and
+releases the row in the same flush; what leaves the hold standing is being
+offline.
+
 ## What is not here
 
-No note names a blob yet, and nothing sweeps. The `attachments` field on the
-note record, the outbox hold for a note whose blobs are not stored, the
-drawing, and the collection sweep are all their own tasks. The whole body is
+Nothing draws an attachment and nothing puts one on a note from a screen —
+the pipeline and the reference both exist, and neither end does. Nothing
+sweeps either: the collection of blobs no note references is its own task,
+and this field is the reference set it will read. The whole body is
 buffered in both directions — 10 MiB of Dart heap each way — which is the
 same cost the server accepts for `bytea`, and streaming is a change to
 `ApiClient`'s shape rather than to this pipeline's.
