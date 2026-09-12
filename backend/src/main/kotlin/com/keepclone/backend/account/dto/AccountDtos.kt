@@ -2,6 +2,7 @@ package com.keepclone.backend.account.dto
 
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -61,8 +62,16 @@ data class StorageFiguresDto(val count: Long, val bytes: Long)
  * Separate figures rather than one number, because they grow for different
  * reasons and a user looking at a full account needs to know which: history
  * accumulates a version at a time and attachments arrive a megabyte at a
- * time. [totalBytes] is their sum and the figure a quota would be enforced
- * against.
+ * time. [totalBytes] is their sum and the figure the account's storage
+ * limit is enforced against.
+ *
+ * [limitBytes] is that limit and [limitUntil] when it lapses, **both absent
+ * from the JSON** when nothing bounds the account (`non_null` inclusion), so
+ * a client reads a missing limit as "unlimited" rather than as zero.
+ * [limitUntil] is absent too for a limit that does not lapse -- one the
+ * account holds for good, or the deployment's default -- and after it the
+ * account falls back to that default
+ * (`doc/adr/0035-an-accounts-storage-is-bounded.md`).
  *
  * **Not the size of a note including its attachments, and no field here
  * will ever be.** That needs to know which blobs a record references, which
@@ -78,4 +87,6 @@ data class AccountStorageResponse(
     val snapshots: StorageFiguresDto,
     val blobs: StorageFiguresDto,
     val totalBytes: Long,
+    val limitBytes: Long? = null,
+    val limitUntil: Instant? = null,
 )

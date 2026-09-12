@@ -56,6 +56,18 @@ keepclone:
       # reachability is the gate. Close it for anything publicly reachable and
       # hand out API keys yourself.
       open: true
+    # The most one account may store -- its snapshots and attachment blobs
+    # together, the `total_bytes` of GET /account/storage -- when nothing has
+    # bounded that account in particular, or its own limit has lapsed. A write
+    # that would carry an account past it is refused: a push names the record
+    # as account_full, an upload answers 507. Purges, blob collection and key
+    # material are never refused, since they are how an account gets back
+    # under. Absent means unlimited, which is the default: on a private
+    # network the disk is the ceiling
+    # (doc/adr/0035-an-accounts-storage-is-bounded.md). A hosted deployment
+    # sets 0 and raises it per account.
+    # storage:
+    #   default-bytes: 1GB
   sync:
     # Upper bound on how many changes one pull() returns; the client pages
     # through the rest with the returned cursor.
@@ -77,9 +89,10 @@ keepclone:
     # The largest single blob this server stores, refused before any of it is
     # kept. Bounds the heap one upload can occupy, which is the accepted cost
     # of holding blobs in Postgres as bytea rather than as files
-    # (doc/adr/0014-attachments-as-content-addressed-blobs.md). There is
-    # deliberately no account-wide ceiling here: a total is a different
-    # refusal, with a reason of its own, and it is not built.
+    # (doc/adr/0014-attachments-as-content-addressed-blobs.md). One blob and
+    # not an account: what an account may hold in total is
+    # keepclone.account.storage.default-bytes, a different refusal with a
+    # status of its own.
     max-blob-size: 10MB
     # How long a newly stored blob is protected from collection. A blob upload
     # consumes no seq, so the account-sequence rail cannot see one; this window

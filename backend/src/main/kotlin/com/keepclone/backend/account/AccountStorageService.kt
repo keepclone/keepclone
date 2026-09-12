@@ -23,22 +23,33 @@ import java.util.UUID
  * Key material is deliberately not counted. It is one row an account cannot
  * work without, and refusing an account for the size of its own keyring
  * would not be a quota.
+ *
+ * The limit rides on the same answer rather than on an endpoint of its own:
+ * a figure is only legible beside what it is held to. Which limit applies is
+ * [StorageCeiling]'s to say, since that is what enforces it.
  */
 @Service
 class AccountStorageService(
     private val snapshots: SnapshotStorage,
     private val blobs: BlobStorage,
+    private val ceiling: StorageCeiling,
 ) {
 
-    /** Both figures and their sum, for one account the caller named. */
+    /**
+     * Both figures and their sum, for one account the caller named, and the
+     * limit the sum is held to when one applies.
+     */
     @Transactional(readOnly = true)
     fun storageOf(accountId: UUID): AccountStorageResponse {
         val snapshotFigures = snapshots.figuresFor(accountId)
         val blobFigures = blobs.figuresFor(accountId)
+        val limit = ceiling.limitOf(accountId)
         return AccountStorageResponse(
             snapshots = snapshotFigures.toDto(),
             blobs = blobFigures.toDto(),
             totalBytes = snapshotFigures.bytes + blobFigures.bytes,
+            limitBytes = limit?.bytes,
+            limitUntil = limit?.until,
         )
     }
 }

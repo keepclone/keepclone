@@ -1,5 +1,7 @@
 package com.keepclone.backend.sync
 
+import com.keepclone.backend.account.ACCOUNT_FULL
+import com.keepclone.backend.account.StorageCeiling
 import com.keepclone.backend.account.StorageFigures
 import com.keepclone.backend.auth.AuthenticatedDevice
 import com.keepclone.backend.auth.DeviceDirectory
@@ -39,6 +41,7 @@ class SyncService(
     private val snapshots: SnapshotsRepository,
     private val deviceCursors: DeviceCursorsRepository,
     private val devices: DeviceDirectory,
+    private val ceiling: StorageCeiling,
     private val syncProperties: SyncProperties,
 ) {
 
@@ -71,6 +74,10 @@ class SyncService(
      * between a device's pull and its push. The comparison runs under the
      * advisory lock taken above and before anything is stored, so two pushes
      * racing each other cannot both find the record where they left it.
+     *
+     * And a record is refused when storing it would carry the account past
+     * its storage limit, under the same lock
+     * (`doc/adr/0035-an-accounts-storage-is-bounded.md`).
      */
     @Transactional
     fun push(caller: AuthenticatedDevice, request: PushRequest): PushResponse {
@@ -106,33 +113,79 @@ class SyncService(
      * (`doc/adr/0027-fork-detection-and-resolution.md`). Every snapshot of a
      * refused record is named so the client can hold exactly those rows.
      *
-     * **Shape first, expectation second.** A malformed or oversized snapshot
-     * is one the server will never accept, and a client has to hear that
-     * rather than "try again with a fresher expectation", which it would
-     * obey forever.
+     * **Shape first, expectation second, room last.** A malformed or
+     * oversized snapshot is one the server will never accept, and a client
+     * has to hear that rather than "try again with a fresher expectation",
+     * which it would obey forever. And a record that raced another writer is
+     * told so before it is told the account is full: its bytes are about to
+     * change when the fork is resolved, and freeing room for them first
+     * would be work spent on a version that will not be stored.
+     *
+     * Room is checked group by group in request order, each against what
+     * the account holds plus what this push has already accepted. A group
+     * that does not fit takes nothing from the total, so a smaller group
+     * behind it may still fit -- a refusal is per record, and one record not
+     * fitting says nothing about the next.
      */
     private fun refusedRecords(
         accountId: UUID,
         request: PushRequest,
     ): Map<String, List<RejectedSnapshotDto>> {
         val refused = linkedMapOf<String, List<RejectedSnapshotDto>>()
+        var acceptedBytes = 0L
         val groups = request.snapshots.groupBy(SnapshotDto::recordId)
         for ((recordId, group) in groups) {
-            val faults = group.map { it to it.fault() }
-            if (faults.any { (_, fault) -> fault != null }) {
-                refused[recordId] = faults.map { (row, fault) ->
-                    fault ?: row.refusal(RECORD_GROUP_REFUSED, field = null)
-                }
+            val refusal = group.shapeRefusal()
+                ?: versionRefusal(accountId, recordId, group, request)
+            if (refusal != null) {
+                refused[recordId] = refusal
                 continue
             }
-            val expected = request.expectedSeqByRecordId[recordId] ?: continue
-            if (!movedPast(accountId, recordId, group, expected)) continue
-            refused[recordId] = group.map {
-                it.refusal(RECORD_VERSION_MOVED, field = null)
+            val bytes = bytesAdded(accountId, group)
+            if (ceiling.roomFor(accountId, acceptedBytes + bytes)) {
+                acceptedBytes += bytes
+            } else {
+                refused[recordId] = group.refusedAll(ACCOUNT_FULL)
             }
         }
         return refused
     }
+
+    /**
+     * Every snapshot of [recordId] refused as moved, or null when the push
+     * named no expectation for it or the account has not moved past it.
+     */
+    private fun versionRefusal(
+        accountId: UUID,
+        recordId: String,
+        group: List<SnapshotDto>,
+        request: PushRequest,
+    ): List<RejectedSnapshotDto>? {
+        val expected = request.expectedSeqByRecordId[recordId] ?: return null
+        if (!movedPast(accountId, recordId, group, expected)) return null
+        return group.refusedAll(RECORD_VERSION_MOVED)
+    }
+
+    /**
+     * What storing [group] would add to the account's figure.
+     *
+     * A snapshot already stored adds nothing, so it is not counted: a
+     * replay after a lost ack is already in the figure, and counting it
+     * again would refuse the pusher's own retry and leave the client holding
+     * rows that are stored (ADR-0035 r4). By change id, as [movedPast]
+     * excludes them, so a batch that was only partly stored is charged for
+     * the part that was not.
+     *
+     * Measured as UTF-8 octets because that is what `octet_length` stores
+     * beside each row, so the figure moves by exactly what was checked. Not
+     * `length`, which is what the per-snapshot cap measures: UTF-16 units.
+     * The envelope is ASCII and the two coincide today; the choice is about
+     * what the number means.
+     */
+    private fun bytesAdded(accountId: UUID, group: List<SnapshotDto>): Long =
+        group
+            .filter { snapshots.findSeq(accountId, it.clientChangeId) == null }
+            .sumOf { it.contentJson.toByteArray(Charsets.UTF_8).size.toLong() }
 
     /**
      * Whether another writer has moved [recordId] past [expected] since the
@@ -375,6 +428,26 @@ private const val NO_DEVICE_LEFT_TO_WAIT_FOR = Long.MAX_VALUE
 private data class StoredSnapshot(val seq: Long, val wasAllocated: Boolean)
 
 private val recordIdShape = Regex(RECORD_ID_PATTERN)
+
+/**
+ * Every snapshot of a group refused, each with its own fault or as having
+ * gone down with the group; null when none of them is at fault.
+ */
+private fun List<SnapshotDto>.shapeRefusal(): List<RejectedSnapshotDto>? {
+    val faults = map { it to it.fault() }
+    if (faults.none { (_, fault) -> fault != null }) return null
+    return faults.map { (row, fault) ->
+        fault ?: row.refusal(RECORD_GROUP_REFUSED, field = null)
+    }
+}
+
+/**
+ * Every snapshot of a group refused for [reason], which is about where the
+ * group would sit or what it would cost and never about one row's bytes --
+ * so no field is named.
+ */
+private fun List<SnapshotDto>.refusedAll(reason: String) =
+    map { it.refusal(reason, field = null) }
 
 /**
  * What is wrong with this snapshot, or null when nothing is.

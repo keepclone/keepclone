@@ -19,7 +19,9 @@ one that won -> store an attachment under the address its ciphertext hashes to,
 read it back byte for byte, and confirm the two server-side collection rails
 refuse a stale proposal and spare a blob that is still young -> ask what the
 account is storing and confirm each figure moves by exactly what was pushed,
-uploaded and purged -> confirm a second
+uploaded and purged -> confirm a fresh account is told the limit this stack
+holds it to, and, on a stack started with a default, that a push and an
+upload one byte past it are refused -> confirm a second
 account sees none of it and that unauthenticated calls are rejected.
 
 Deliberately uses nothing but the standard library, so it runs in CI or on a
@@ -28,6 +30,13 @@ fresh self-hosted box without installing anything.
 Usage:
     docker compose up --build -d
     python3 tool/smoke_test.py [--base-url http://localhost:8080]
+                               [--storage-default-bytes N]
+
+--storage-default-bytes names the default the stack was started with
+(KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES). This script cannot reach the
+database, so it cannot find out for itself; without the flag it checks
+that a fresh account is told of no limit, which is what an unbounded stack
+answers.
 
 Exits 0 when every check passes, 1 otherwise.
 """
@@ -143,7 +152,12 @@ class Api:
                 ) as response:
                     if response.status == 200:
                         return True
-            except (urllib.error.URLError, TimeoutError):
+            # ConnectionError as well as URLError: urllib wraps a failure to
+            # send the request, but not one while reading the answer. A
+            # container that has just been recreated accepts on the published
+            # port before the backend listens, and the reset that follows
+            # arrives raw -- which is still "not up yet", not a failed check.
+            except (urllib.error.URLError, ConnectionError, TimeoutError):
                 pass
             time.sleep(delay)
         return False
@@ -198,7 +212,7 @@ def delete(api: Api, path: str, token: str) -> tuple[int, dict | None]:
     return api.request("DELETE", path, None, token)
 
 
-def run(api: Api) -> Checks:
+def run(api: Api, storage_default_bytes: int | None) -> Checks:
     check = Checks()
 
     print("1. account and devices")
@@ -778,6 +792,8 @@ def run(api: Api) -> Checks:
         f"expected={json.dumps(before)} after={json.dumps(after_purge)}",
     )
 
+    check_storage_limit(api, check, storage_default_bytes)
+
     print("10. keys, isolation and authentication")
     _, other = api.post("/accounts", {})
     _, x = api.post("/auth/enrol", {"api_key": other["api_key"], "device_id": "dev-x"})
@@ -919,6 +935,65 @@ def run(api: Api) -> Checks:
     return check
 
 
+def check_storage_limit(api: Api, check: Checks, default_bytes: int | None) -> None:
+    """What a fresh account is told of its limit, and on a bounded stack the
+    two refusals of doc/adr/0035-an-accounts-storage-is-bounded.md."""
+    print("9e. storage limit")
+    _, created = api.post("/accounts", {})
+    _, enrolled = api.post(
+        "/auth/enrol", {"api_key": created["api_key"], "device_id": "dev-limit"}
+    )
+    token = enrolled["token"]
+
+    _, storage = api.get("/account/storage", token)
+    if default_bytes is None:
+        check(
+            "a fresh account on an unbounded stack is told of no limit",
+            "limit_bytes" not in storage and "limit_until" not in storage,
+            json.dumps(storage),
+        )
+        return
+    # The default has no end, so a fresh account is told the number alone.
+    check(
+        "a fresh account is told the stack's default limit, without an end",
+        storage.get("limit_bytes") == default_bytes and "limit_until" not in storage,
+        json.dumps(storage),
+    )
+
+    # One byte past the limit on an empty account. ASCII, so its length is
+    # its byte count.
+    change = str(uuid.uuid4())
+    status, ack = api.post(
+        "/sync/push",
+        push_payload(str(uuid.uuid4()), change, "x" * (default_bytes + 1)),
+        token,
+    )
+    rejected = (ack or {}).get("rejected", [])
+    check(
+        "a push one byte past the limit is refused by name as account_full",
+        status == 200
+        and [r["client_change_id"] for r in rejected] == [change]
+        and rejected[0]["reason"] == "account_full"
+        and "field" not in rejected[0],
+        f"status={status} body={json.dumps(ack)}",
+    )
+
+    blob = b"x" * (default_bytes + 1)
+    status, refusal = api.put_bytes(f"/attachment/blobs/{blob_address(blob)}", blob, token)
+    check(
+        "an upload one byte past the limit answers 507 account_full",
+        status == 507 and (refusal or {}).get("error") == "account_full",
+        f"status={status} body={refusal}",
+    )
+
+    _, after = api.get("/account/storage", token)
+    check(
+        "and neither refusal stored anything",
+        after["total_bytes"] == 0,
+        json.dumps(after),
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -928,6 +1003,13 @@ def main() -> int:
     parser.add_argument(
         "--no-wait", action="store_true", help="fail immediately instead of waiting for health"
     )
+    parser.add_argument(
+        "--storage-default-bytes",
+        type=int,
+        default=None,
+        metavar="N",
+        help="the default storage limit the stack was started with, if any",
+    )
     args = parser.parse_args()
 
     api = Api(args.base_url, args.timeout)
@@ -935,7 +1017,7 @@ def main() -> int:
         print(f"backend at {args.base_url} never became healthy", file=sys.stderr)
         return 1
 
-    check = run(api)
+    check = run(api, args.storage_default_bytes)
     print()
     print(f"{check.passed}/{check.passed + check.failed} checks passed")
     return 0 if check.failed == 0 else 1

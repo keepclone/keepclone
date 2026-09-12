@@ -21,6 +21,71 @@ while it initialises its volume), put TLS in front of it, and consider
 disabling open registration — the defaults assume a private LAN or
 WireGuard subnet.
 
+**The proxy that terminates TLS is also where the request rate is bounded.**
+The application has no rate limiter of its own, deliberately
+([ADR-0035](../doc/adr/0035-an-accounts-storage-is-bounded.md) §5): a
+publicly reachable server needs the proxy anyway, and bounding rate there is
+a few lines of its configuration rather than a second, in-memory place to be
+wrong. With nginx, one bound per client address and one per bearer token:
+
+```nginx
+# in http { }: a request without a token has an empty key, which nginx does
+# not count against the token zone -- the address zone still bounds it
+limit_req_zone $binary_remote_addr zone=keepclone_ip:10m    rate=10r/s;
+limit_req_zone $http_authorization zone=keepclone_token:10m rate=5r/s;
+
+server {
+    listen 443 ssl;
+    # ssl_certificate, ssl_certificate_key ...
+
+    # nginx refuses bodies over 1m by default, and that 413 would reach a
+    # device as "this attachment will never be accepted". Clear the
+    # per-blob cap (keepclone.attachment.max-blob-size) with room to spare.
+    client_max_body_size 11m;
+
+    location / {
+        limit_req zone=keepclone_ip    burst=50 nodelay;
+        limit_req zone=keepclone_token burst=50 nodelay;
+        # nginx answers 503 unless told otherwise
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:8080;
+    }
+}
+```
+
+A device polls every few seconds and flushes in short bursts, so the burst
+matters more than the rate. The 429 is one the client already treats as
+temporary: it pauses, resumes on the next tick and holds no row against it
+([ADR-0028](../doc/adr/0028-outbox-gate.md)).
+
+### Bounding what an account stores
+
+Unbounded by default: on a private network the disk is the ceiling. To hold
+every account to a limit, start the backend with
+`keepclone.account.storage.default-bytes` set — through Compose, the
+`KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES` variable, which it passes on only
+when the shell sets it:
+
+```shell
+KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=5GB docker compose up -d
+```
+
+A limit for one account is two columns on its row, and no endpoint sets
+them; write them by hand. `storage_limit_until` null means the limit does
+not lapse, and once a set one passes the account falls back to the default:
+
+```sql
+update accounts
+set storage_limit_bytes = 21474836480, storage_limit_until = null
+where id = '<account id>';
+```
+
+A push that would carry an account past its limit has that record refused as
+`account_full` while the rest is stored, and an upload answers **507**.
+Purging, blob collection and replacing key material are never refused, so a
+full account can always free itself
+([`doc/architecture/api.md`](doc/architecture/api.md)).
+
 ### A stack of your own
 
 The compose file fixes `name: keepclone`, so the stack above is
@@ -47,6 +112,18 @@ through its `--dart-define`. Take it down with the same project name, and
 docker compose -p keepclone-mine down -v
 ```
 
+A stack of your own is also the only one to start bounded. The smoke test
+drives the two storage refusals only when told the default the stack was
+started with, since it cannot read the database to find out — and starting
+the shared stack bounded would hold everybody else's accounts to it:
+
+```shell
+KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=4096 BACKEND_PORT=8091 \
+    docker compose -p keepclone-mine up --build -d
+python3 tool/smoke_test.py --base-url http://localhost:8091 \
+    --storage-default-bytes 4096
+```
+
 ## Develop
 
 Requires any JDK 17+ to launch Gradle and a running Docker daemon (for
@@ -70,7 +147,9 @@ python3 tool/smoke_test.py
 
 Creates an account, enrols two devices, and drives every endpoint in the
 table below: key material, push and pull, deletion and both purges, key
-management, account isolation and version negotiation.
+management, account isolation and version negotiation — and the storage
+limit a fresh account is told of, plus both refusals on a stack started
+with `--storage-default-bytes` ([a stack of your own](#a-stack-of-your-own)).
 Standard library only, so it also runs in CI.
 
 ## API

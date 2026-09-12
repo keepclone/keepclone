@@ -6,7 +6,8 @@ way to it.
 
 ```text
 AttachmentController      PUT/GET/list/collect under /attachment/blobs
-AttachmentService         the cap, the hash check, the two server-side rails
+AttachmentService         the cap, the hash check, the storage limit, the
+                          two server-side rails
 BlobsRepository           attachment_blobs, JdbcClient and plain SQL
 AttachmentProperties      the cap, the grace window, the page size
 dto/                      the hash pattern, the wire shapes, the codes
@@ -24,9 +25,10 @@ page hundreds of megabytes
 [ADR-0025](../../../../doc/adr/0025-backend-slices-own-their-tables.md)).
 
 Nothing here imports `sync/`, and nothing in `sync/` knows this slice
-exists. The one thing this slice needs from elsewhere is
-`accounts.last_seq`, and it arrives through `account/`'s `AccountSequence`
-rather than by reaching into a table.
+exists. The two things this slice needs from elsewhere are
+`accounts.last_seq` and the account's storage limit, and they arrive
+through `account/`'s `AccountSequence` and `StorageCeiling` rather than by
+reaching into a table.
 
 ## The rules that live here
 
@@ -50,6 +52,18 @@ answers 200 rather than 201 and refreshes `created_at`, so the grace window
 protects that blob again. Attaching an image the account already has is
 exactly the case that window exists for, and leaving the timestamp alone
 would be a hole in it.
+
+**A new blob has to fit the account's storage limit.** After the body is
+read and its hash checked, a blob the account does not hold yet is checked
+against the limit and written in one short transaction, and refused with
+**507** `account_full` when it does not fit
+([ADR-0035](../../../../doc/adr/0035-an-accounts-storage-is-bounded.md)).
+The check holds the account row until the insert commits, so two uploads
+racing for the last of the room cannot both be stored. A dedup hit is never
+refused and stays the one unlocked statement it was: it adds nothing, and
+refusing it would hold back a note whose attachment is already here. The
+read stays outside the transaction, for the reason `upload` is not
+`@Transactional` at all.
 
 **The cap is enforced by the read.** The body is read one byte past the
 ceiling and refused there. `Content-Length` is the cheap first refusal for

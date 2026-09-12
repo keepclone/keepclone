@@ -10,10 +10,14 @@ may_depend_on:
     via:
       - com.keepclone.backend.account.KeyMaterialMissingException
       - com.keepclone.backend.account.RegistrationClosedException
+      - com.keepclone.backend.account.AccountFullException
+      - com.keepclone.backend.account.ACCOUNT_FULL
     why: >-
       The exception handler turns each slice's refusals into the
       {"error": "..."} shape the client parses. An exception type is the
-      only thing it takes from a slice, and it takes no service.
+      only thing it takes from a slice, and it takes no service — plus, for
+      a full account, the code, which push names per record as well and so
+      has one definition both answers import.
   - slice: attachment
     via:
       - com.keepclone.backend.attachment.BlobNotFoundException

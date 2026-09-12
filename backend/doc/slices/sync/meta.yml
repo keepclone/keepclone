@@ -23,6 +23,8 @@ may_depend_on:
     via:
       - com.keepclone.backend.account.SnapshotStorage
       - com.keepclone.backend.account.StorageFigures
+      - com.keepclone.backend.account.StorageCeiling
+      - com.keepclone.backend.account.ACCOUNT_FULL
     why: >-
       What an account's snapshots cost is asked of this slice rather than
       answered by it: `account/` declares the port and sync implements it,
@@ -30,6 +32,12 @@ may_depend_on:
       the point — the ordinary direction would be the first edge ever
       pointing into `sync/` — and `account/AccountStorage.kt` carries the
       argument.
+
+      And whether a push fits the account's storage limit is asked of
+      `account/` in the ordinary direction: the limit is a fact on the
+      account row, and `StorageCeiling` states the one question and holds
+      the row while push stores what it was told fits. The refusal code
+      comes with it, because the upload refusal carries the same one.
 
 approved_exceptions: []
 

@@ -183,6 +183,33 @@ account's own. The same sweep runs the other subtraction unconditionally: a
 blob a record names and the account has lost is uploaded again from the
 device that still holds it.
 
+## A full account refuses what adds, never what frees
+
+**An account may be held to a storage limit, and a write past it is refused
+with `account_full`**
+([ADR-0035](../adr/0035-an-accounts-storage-is-bounded.md)). On a push it
+comes back through the per-record channel like every other refusal —
+`rejected` names each snapshot of the record, no `field`, and the status
+stays 200 while every record that fits is stored. On an upload it is a
+**507** `{"error": "account_full"}`. A fresh code rather than
+`content_too_large` or `blob_too_large`, because it says nothing about the
+bytes: the same record or blob is accepted the moment the account frees
+room, where the other two never will be. Teaching the client that is
+`F077`'s. Until it lands, today's client holds a record refused this way as
+it holds any permanent refusal, and retries a 507 as it retries any 5xx.
+
+Only what adds bytes can be refused. A replayed snapshot is not counted —
+it is stored already — and neither is an upload of a blob the account
+holds, so a retry after a lost ack is answered exactly as it would have been.
+The two purges, blob collection and replacing key material never ask at
+all: they are how a full account gets back under.
+
+`GET /account/storage` says what the account is held to, beside what it
+holds: `limit_bytes`, and `limit_until` when that limit lapses, both absent
+when nothing bounds the account. The check sums the same two columns the
+figure does, so a refusal teaches the server nothing it did not already
+store ([ADR-0001](../adr/0001-server-never-reads-note-content.md)).
+
 ## Dart's `DateTime.toIso8601String()` omits the offset for local times
 
 ```yaml

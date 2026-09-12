@@ -2,7 +2,7 @@
 
 | Table                  | Owner | Purpose |
 |------------------------|---|---|
-| `accounts`             | `account/` | a random id and the per-account `seq` counter; no personal data at all |
+| `accounts`             | `account/` | a random id, the per-account `seq` counter and the account's storage limit; no personal data at all |
 | `account_key_material` | `account/` | the account's wrapped keyring, one opaque document per account |
 | `account_keys`         | `auth/` | hashed API keys, one-to-many per account |
 | `auth_devices`         | `auth/` | one row per installation; hashed bearer token, last seen, which key enrolled it — deliberately no name, and no sync state |
@@ -13,7 +13,7 @@
 
 Migrations are immutable and a change is a new `V<n>__<name>.sql`.
 
-## Eight details that are load-bearing
+## Nine details that are load-bearing
 
 ### Sequence allocation
 
@@ -121,12 +121,45 @@ transaction ends.
 `push`'s own `update accounts set last_seq = …` takes, so the two conflict and
 no sequence can be handed out while it is held — and it leaves `for key share`
 alone, which is what any insert referencing the account acquires, so an
-attachment upload is not queued behind a collection. It is a native query for
-exactly this reason: JPA's `PESSIMISTIC_WRITE` can only render `for update`.
+insert is not queued behind a collection. It is a native query for exactly
+this reason: JPA's `PESSIMISTIC_WRITE` can only render `for update`. An
+upload of a new blob *does* wait behind a collection, because its storage
+check below takes the same lock before the insert.
 
 Nothing fails if someone simplifies it into a plain read. What notices is
 `BlobCollectionTest`'s "a push cannot commit while a proposal holds the
 account", which is the only test in this repository that would.
+
+### The storage limit is two columns, and checking it takes the row
+
+`accounts.storage_limit_bytes` and `accounts.storage_limit_until`, both
+nullable, added by `V4__account_storage_limit.sql`. Null is the ordinary
+state: an account with no limit of its own, or one whose `until` has passed,
+is held to `keepclone.account.storage.default-bytes`, and that is absent by
+default. Nothing in the application writes either column — an operator does
+by hand, and a hosted plan will
+([ADR-0035](../../../doc/adr/0035-an-accounts-storage-is-bounded.md),
+[ADR-0036](../../../doc/adr/0036-a-hosted-plan-is-a-blind-signed-entitlement.md)).
+`until` is a point in time rather than a duration, so a limit lapses with no
+job to lapse it. A negative limit is refused by a check constraint rather
+than read as "unlimited", which is what null already says.
+
+`StorageCeiling` reads the two columns with `select … for no key update` —
+the lock the collection rail above argues, for a different race. Two writers
+checking the same account each sum the figure without the other's
+uncommitted row, so an unlocked check would let both spend the last of the
+room; holding the row makes the second wait for the first to commit and then
+read a figure that includes it. The figure itself is the two sums
+`GET /account/storage` answers, so the check still names neither
+`content_json` nor `bytes`.
+
+The lock order stays acyclic. Push holds its advisory lock and takes the row
+lock in the check, then again in `nextSeq`; an upload and a collection take
+only the row lock. Every path takes the row lock last, and nothing that
+holds it waits for the advisory lock. What changed is that a new blob's
+upload now waits behind another one and behind a collection — for a lock,
+two sums and one insert, since the body has been read before the
+transaction opens.
 
 ### Idempotency
 

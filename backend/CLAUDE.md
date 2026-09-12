@@ -72,6 +72,13 @@ enough to launch Gradle — do not add a system JDK requirement.
   `attachment/`, because the ordinary direction would close a cycle against
   `attachment -> account` or aim the first arrow into `sync/`. Do not "tidy"
   either interface into the slice that implements it (ADR-0025).
+- **The storage ceiling never refuses a way out.** `StorageCeiling` is asked
+  by push and by an upload of a new blob, and by nothing else:
+  `records:purge`, `snapshots:purge`, `blobs:collect` and
+  `PUT /account/key-material` must never ask it, or a full account has no
+  exit. A write is charged only what it adds, measured on the request as the
+  size caps are — a replay or a dedup hit is never refused — and the check
+  holds the account row until the write commits (ADR-0035).
 - **`seq` comes from the account's counter under the advisory lock** — never
   from a Postgres sequence (it does not roll back) and never from
   `max(seq) + 1` (it walks backwards after a purge and reissues numbers).
@@ -112,9 +119,10 @@ enough to launch Gradle — do not add a system JDK requirement.
   and `attachment_blobs`**, which need `insert ... on conflict do nothing
   returning`, `greatest(...)` upserts, keyset scans and a `returning` delete
   that JPA cannot express. Do not "unify" these; each is used where it fits.
-  The one native query outside them is `AccountRepository.lockAndReadLastSeq`,
-  because JPA's `PESSIMISTIC_WRITE` can only render `for update` and the lock
-  mode there is the point.
+  The two native queries outside them are on `AccountRepository` —
+  `lockAndReadLastSeq` and `lockAndReadStorageLimit` — because JPA's
+  `PESSIMISTIC_WRITE` can only render `for update` and the lock mode there is
+  the point.
 - **DTOs are Kotlin data classes with camelCase properties.** The wire
   format is snake_case, handled globally by
   `spring.jackson.property-naming-strategy` — do not annotate per field.

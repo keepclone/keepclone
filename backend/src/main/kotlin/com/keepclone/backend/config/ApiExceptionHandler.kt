@@ -1,5 +1,7 @@
 package com.keepclone.backend.config
 
+import com.keepclone.backend.account.ACCOUNT_FULL
+import com.keepclone.backend.account.AccountFullException
 import com.keepclone.backend.account.AccountHasRecordsException
 import com.keepclone.backend.account.KeyMaterialExistsException
 import com.keepclone.backend.account.KeyMaterialMissingException
@@ -106,6 +108,18 @@ class ApiExceptionHandler {
     @ExceptionHandler(BlobTooLargeException::class)
     fun handleBlobTooLarge(exception: BlobTooLargeException) =
         error(HttpStatus.PAYLOAD_TOO_LARGE, BLOB_TOO_LARGE)
+
+    /**
+     * A 507 that means "this account is full", which a client has to tell
+     * apart from a 413: that one says these bytes will never be accepted,
+     * and this one says the same bytes are accepted the moment the account
+     * frees room (`doc/adr/0035-an-accounts-storage-is-bounded.md`). Only an
+     * upload answers with it; a push names the same code per record, inside
+     * a 200.
+     */
+    @ExceptionHandler(AccountFullException::class)
+    fun handleAccountFull(exception: AccountFullException) =
+        error(HttpStatus.INSUFFICIENT_STORAGE, ACCOUNT_FULL)
 
     /**
      * A 404 that means "this account holds no such blob", which a client has

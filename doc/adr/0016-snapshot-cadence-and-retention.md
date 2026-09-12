@@ -9,7 +9,7 @@ built_note: >-
   the retention policy is deferred, deliberately and by name; the metrics
   it was to be chosen from are built
 decided: 2026-08-01
-revised: [2026-09-10]
+revised: [2026-09-10, 2026-09-12]
 rationale:
   - id: r1
     kind: preference
@@ -341,3 +341,13 @@ deletes a record's only remaining content" structurally impossible.
 
   Quota *enforcement* is not built and is not here. It needs a typed hold
   reason on the client's outbox that nothing carries yet.
+
+- **2026-09-12** — The figure is enforced now, on the server (task `F035`,
+  [ADR-0035](0035-an-accounts-storage-is-bounded.md)). An account may be held
+  to a storage limit, and a push or an upload that would carry it past
+  `total_bytes` is refused as `account_full`; the purges this record
+  describes are never refused, because they are how a full account gets
+  back under. The retention policy is still deferred — a limit bounds how
+  much history an account may keep, and choosing which versions go is still
+  the user's. The typed hold the previous revision named is `F077`'s, and
+  is still not built.

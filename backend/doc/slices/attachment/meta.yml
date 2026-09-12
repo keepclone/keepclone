@@ -18,6 +18,8 @@ may_depend_on:
       - com.keepclone.backend.account.AccountSequence
       - com.keepclone.backend.account.BlobStorage
       - com.keepclone.backend.account.StorageFigures
+      - com.keepclone.backend.account.StorageCeiling
+      - com.keepclone.backend.account.AccountFullException
     why: >-
       Collection refuses a proposal computed from an account position the
       account has since left behind, and the position is `accounts.last_seq` —
@@ -29,6 +31,11 @@ may_depend_on:
       answered by it: `account/` declares `BlobStorage` and this slice
       implements it, which keeps the one arrow between them pointing the way
       it already pointed.
+
+      Whether a new blob fits the account's storage limit is asked the same
+      way rail 3 is: through `StorageCeiling`, which reads the limit off the
+      account row and holds it while the upload stores what it was told
+      fits.
 
 approved_exceptions: []
 

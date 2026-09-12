@@ -35,8 +35,10 @@ class AccountSequence(private val accounts: AccountRepository) {
      * That is the mode `push`'s own `update accounts set last_seq = ...`
      * takes, so the two conflict and a sequence cannot be allocated while
      * this is held; it leaves `for key share` alone, which is what any insert
-     * referencing this account acquires, so an upload on the same account is
-     * not queued behind a caller of this method.
+     * referencing this account acquires, so an insert on the same account is
+     * not queued behind a caller of this method. An upload of a new blob
+     * still is, and on purpose: it asks [StorageCeiling] for room first, and
+     * that read takes this same lock.
      *
      * A caller that reads this outside a transaction gets an honest answer and
      * no lock at all, because the lock is released with the statement -- which

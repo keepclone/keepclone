@@ -17,7 +17,7 @@ bridges them via one property in `application.yml`).
 | `POST /account/key-material` | store an account's first keyring, adopting an account that has none |
 | `POST /account/key-material:restore` | put back a keyring the server lost, from a device that still holds it |
 | `PUT /account/key-material` | replace it, after a passphrase change |
-| `GET /account/storage` | what the account is storing: snapshots, blobs, and their sum |
+| `GET /account/storage` | what the account is storing: snapshots, blobs, their sum, and the limit it is held to |
 | `POST /sync/push` | store snapshots, get back the `seq` range they occupied and what was refused |
 | `POST /sync/pull` | get snapshots after a cursor |
 | `POST /sync/records:fetch` | get named records by id, for bootstrap, with what each one's history costs |
@@ -164,9 +164,55 @@ storage, since the log takes a row per version and caps versions at nothing;
 1 MiB is roughly 17× the largest note a client could legitimately send — see
 [ADR-0012](../../../doc/adr/0012-blind-append-only-log.md) for the arithmetic.
 No cap looks inside; they bound size and nothing else. Bounding an *account*
-rather than one object is a separate, unbuilt concern — the figure it would
-be enforced against now exists, below, and nothing yet refuses anything on
-the strength of it.
+rather than one object is a separate refusal with a code of its own, below.
+
+**An account's storage is bounded, and a write past the limit is refused
+where the write is.** The limit is the account row's own
+`storage_limit_bytes` while it is set and its `storage_limit_until` has not
+passed, otherwise `keepclone.account.storage.default-bytes`, otherwise
+nothing — which is the default, because on a private network the disk is
+the ceiling ([ADR-0035](../../../doc/adr/0035-an-accounts-storage-is-bounded.md)).
+No endpoint sets the columns; an operator writes them by hand, and a hosted
+plan will ([ADR-0036](../../../doc/adr/0036-a-hosted-plan-is-a-blind-signed-entitlement.md)).
+What is compared with it is `total_bytes` below, so a refusal reads nothing
+the figure did not already read.
+
+```text
+POST /sync/push           200; the record's group in `rejected` with reason
+                          account_full and no field, every group that fits
+                          stored beside it
+PUT  /attachment/blobs/…  507 {"error": "account_full"}, nothing stored
+```
+
+A push refuses **per record**, for the reason any refusal there is per
+record ([ADR-0028](../../../doc/adr/0028-outbox-gate.md)): room is checked
+after shape and after the version claim, group by group in request order,
+each against the figure plus what the push has already accepted — so a
+smaller group behind a refused one may still be stored. An upload has only
+a status, and 507 rather than 413 because 413 already means "these bytes
+will never be accepted" to the client; the same bytes are accepted the
+moment the account frees room.
+
+**What adds nothing is never refused.** A snapshot whose `client_change_id`
+is already stored is not counted, so a replay after a lost ack is
+acknowledged however full the account is — its bytes are in the figure
+already. An upload of a blob the account holds is a dedup hit and answers
+as it always did. A new blob is checked and inserted in one short
+transaction after its body has been read, and the check holds the account
+row until the insert commits, so two uploads racing for the last of the
+room cannot both be stored ([`persistence.md`](persistence.md)).
+
+**Four calls never ask.** `DELETE /sync/records/{recordId}`,
+`POST /sync/snapshots:purge` and `POST /attachment/blobs:collect` are how an
+account gets back under, and `PUT /account/key-material` is a keyring an
+account cannot be opened without. A ceiling that could refuse any of them
+would have no exit.
+
+**The request rate is not this application's.** A publicly reachable
+deployment already needs a TLS-terminating proxy, and a per-IP or per-token
+rate bound is a line of its configuration —
+[`../../README.md`](../../README.md) shows one. The 429 it answers is one the
+client already treats as temporary.
 
 **An attachment is addressed by the hash of its own ciphertext, and the
 client names the address.** `PUT /attachment/blobs/{hash}` takes a raw
@@ -223,15 +269,25 @@ and their sum:
 ```json
 {"snapshots": {"count": 12, "bytes": 34567},
  "blobs": {"count": 3, "bytes": 900000},
- "total_bytes": 934567}
+ "total_bytes": 934567,
+ "limit_bytes": 1073741824,
+ "limit_until": "2026-10-12T00:00:00Z"}
 ```
 
 Separate rather than one number because they grow for different reasons and
 a user looking at a full account has to see which half is growing: history
 accumulates a version at a time, attachments a megabyte at a time.
-`total_bytes` is the figure a quota would be enforced against, once
-something enforces one. The account comes from the token, as everywhere
-else; there is no parameter that could name another.
+`total_bytes` is the figure the limit above is enforced against. The account
+comes from the token, as everywhere else; there is no parameter that could
+name another.
+
+`limit_bytes` is the limit that applies now and `limit_until` when it
+lapses, and both are **absent** — not null, `non_null` inclusion drops them
+— when nothing bounds the account, so a client reads a missing limit as
+"unlimited" and never as zero. `limit_until` is absent as well for a limit
+that does not lapse: the row's own limit with no `until`, or the
+deployment's default. After `limit_until` the account falls back to the
+default, and the answer changes with it.
 
 Neither figure reads anything. The snapshot bytes are a sum over
 `content_bytes`, a column Postgres generates from `content_json` and stores

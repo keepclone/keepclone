@@ -41,4 +41,23 @@ class Account(
      */
     @Column(name = "last_seq", nullable = false)
     var lastSeq: Long = 0,
+
+    /**
+     * The most this account may store, snapshots and blobs together; null
+     * when nothing has bounded this account in particular.
+     *
+     * Written by nothing in this application. An operator sets it by hand,
+     * and a hosted plan will
+     * (`doc/adr/0036-a-hosted-plan-is-a-blind-signed-entitlement.md`). Read
+     * through [StorageCeiling], which is where a limit that has lapsed, or
+     * was never set, falls back to the deployment's default.
+     */
+    @Column(name = "storage_limit_bytes")
+    var storageLimitBytes: Long? = null,
+
+    /**
+     * When [storageLimitBytes] stops applying; null when it does not lapse.
+     */
+    @Column(name = "storage_limit_until")
+    var storageLimitUntil: Instant? = null,
 )

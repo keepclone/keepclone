@@ -9,10 +9,10 @@ data class AttachmentProperties(
     /**
      * The largest blob this server stores, refused before anything is kept.
      *
-     * A ceiling on one blob and deliberately not on an account: enforcing a
-     * total is a separate concern with a refusal reason of its own, and the
-     * figure it would enforce against is not built either
-     * (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+     * A ceiling on one blob and deliberately not on an account: a total is a
+     * separate refusal with a reason of its own, and it is
+     * `keepclone.account.storage.default-bytes`
+     * (`doc/adr/0035-an-accounts-storage-is-bounded.md`).
      *
      * It is also what bounds the cost `bytea` was chosen with open eyes: the
      * bytes pass through JVM heap in both directions, so the worst case is

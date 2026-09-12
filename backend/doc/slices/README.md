@@ -39,15 +39,15 @@ auth       ──▶ nothing
 
 | Edge | Port |
 |---|---|
-| `config → account` | `KeyMaterialMissingException`, `RegistrationClosedException` |
+| `config → account` | `KeyMaterialMissingException`, `RegistrationClosedException`, `AccountFullException`, `ACCOUNT_FULL` |
 | `config → attachment` | `BlobNotFoundException`, `AccountSeqMovedException`, `dto` codes |
 | `config → auth` | `DeviceTokenAuthFilter`, `InvalidApiKeyException` |
 | `config → server` | `ApiVersionFilter`, `ApiVersionTooOldException`, `dto.ApiVersionErrorResponse` |
 | `server → account` | `RegistrationPolicy` |
 | `account → auth` | `AccountKeyService`, `AuthenticatedDevice` |
-| `sync → account` | `SnapshotStorage`, `StorageFigures` |
+| `sync → account` | `SnapshotStorage`, `StorageFigures`, `StorageCeiling`, `ACCOUNT_FULL` |
 | `sync → auth` | `DeviceDirectory`, `AuthenticatedDevice` |
-| `attachment → account` | `AccountSequence`, `BlobStorage`, `StorageFigures` |
+| `attachment → account` | `AccountSequence`, `BlobStorage`, `StorageFigures`, `StorageCeiling`, `AccountFullException` |
 | `attachment → auth` | `AuthenticatedDevice` |
 
 `auth/` imports no other slice, and nothing points into `sync/` — including

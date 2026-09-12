@@ -1,6 +1,8 @@
 package com.keepclone.backend.attachment
 
+import com.keepclone.backend.account.AccountFullException
 import com.keepclone.backend.account.AccountSequence
+import com.keepclone.backend.account.StorageCeiling
 import com.keepclone.backend.attachment.dto.ACCOUNT_SEQ_MOVED
 import com.keepclone.backend.attachment.dto.BLOB_TOO_YOUNG
 import com.keepclone.backend.attachment.dto.BlobPageDto
@@ -14,8 +16,10 @@ import com.keepclone.backend.attachment.dto.StoredBlobDto
 import com.keepclone.backend.auth.AuthenticatedDevice
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionOperations
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.UUID
 
 /** A blob address that is not a lowercase SHA-256 in hex. */
 class BlobHashMalformedException : RuntimeException("hash malformed")
@@ -55,6 +59,8 @@ data class UploadOutcome(val blob: StoredBlobDto, val wasStored: Boolean)
 class AttachmentService(
     private val blobs: BlobsRepository,
     private val accountSequence: AccountSequence,
+    private val ceiling: StorageCeiling,
+    private val transactions: TransactionOperations,
     private val properties: AttachmentProperties,
 ) {
 
@@ -82,11 +88,14 @@ class AttachmentService(
      * Deliberately not `@Transactional`: the body is read off the socket
      * before anything is written, and holding a pooled connection open across
      * that read would tie a database resource to how fast a phone's uplink is.
-     * What follows it is one statement, which is atomic without help.
+     * Only what follows the read touches the database, and [store] says how
+     * little of that is a transaction.
      *
      * @throws BlobHashMalformedException when the address is not a hash
      * @throws BlobTooLargeException when the body exceeds the per-blob cap
      * @throws BlobHashMismatchException when the bytes hash to something else
+     * @throws AccountFullException when the blob is new to the account and
+     *   the account has no room for it
      */
     fun upload(
         caller: AuthenticatedDevice,
@@ -102,7 +111,7 @@ class AttachmentService(
         val bytes = readCapped(body)
         if (digestOf(bytes) != ciphertextHash) throw BlobHashMismatchException()
 
-        val stored = blobs.upsert(caller.accountId, ciphertextHash, bytes)
+        val stored = store(caller.accountId, ciphertextHash, bytes)
         return UploadOutcome(
             blob = StoredBlobDto(
                 ciphertextHash = ciphertextHash,
@@ -193,6 +202,50 @@ class AttachmentService(
         return CollectBlobsResponse(
             collected = collected,
             kept = kept.map { KeptBlobDto(it, BLOB_TOO_YOUNG) },
+        )
+    }
+
+    /**
+     * Writes [bytes] under [ciphertextHash], asking for room only when the
+     * account does not hold them already; true when this call inserted the
+     * row.
+     *
+     * **A dedup hit is never refused.** It adds nothing to the figure, and
+     * it is the upload a device repeats after a lost ack or when it attaches
+     * an image the account already has -- refusing it on a full account
+     * would hold a note back for bytes that are stored. It stays the one
+     * statement it always was, unlocked.
+     *
+     * A new blob is checked and written in one short transaction, because the
+     * check holds the account row until the row it allowed is committed: a
+     * second upload racing for the last of the room waits there and then
+     * finds it spent (`StorageCeiling.roomFor`). The body is already in hand,
+     * so the connection is held for a lock, two sums and an insert, never for
+     * the network.
+     *
+     * Whether the account holds the blob is read before the lock, which
+     * leaves two narrow edges, both accepted. Two devices uploading the same
+     * new blob at the last of the room can see the second refused though the
+     * first stored it; its retry is a dedup hit. And a blob collected between
+     * the hit and the upsert comes back uncounted -- it has to have aged past
+     * the grace window and been proposed in that instant, and it re-adds the
+     * bytes collection just freed, so the overshoot is at most one blob
+     * another upload fitted into the same gap.
+     */
+    private fun store(
+        accountId: UUID,
+        ciphertextHash: String,
+        bytes: ByteArray,
+    ): Boolean {
+        val held = blobs.existing(accountId, listOf(ciphertextHash))
+        if (held.isNotEmpty()) {
+            return blobs.upsert(accountId, ciphertextHash, bytes)
+        }
+        return checkNotNull(
+            transactions.execute {
+                ceiling.requireRoom(accountId, bytes.size.toLong())
+                blobs.upsert(accountId, ciphertextHash, bytes)
+            },
         )
     }
 

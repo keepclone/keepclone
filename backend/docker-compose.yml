@@ -33,6 +33,12 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-keepclone}
       POSTGRES_USER: ${POSTGRES_USER:-keepclone}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-keepclone}
+      # The most one account may store when nothing bounds it in particular
+      # (keepclone.account.storage.default-bytes). Written without a value on
+      # purpose: Compose passes it only when the shell sets it, and leaves it
+      # out of the container otherwise -- so the stack is unbounded unless
+      # asked, and never handed an empty string to parse as a size.
+      KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES:
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     healthcheck:

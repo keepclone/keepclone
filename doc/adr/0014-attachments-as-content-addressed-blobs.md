@@ -121,7 +121,7 @@ alternatives:
       unrelated note is deleted — which reads as a bug.
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0014
-revised: [2026-09-10, 2026-09-11]
+revised: [2026-09-10, 2026-09-11, 2026-09-12]
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - frontend/lib/sync/domain/**
@@ -395,3 +395,12 @@ why.
 
   What is *not* revised: the counting boundary stands as it was, and the
   quota it exists for is still `F027`'s.
+
+- **2026-09-12** — The ceiling this record's rejection of "never collecting
+  orphaned blobs" rested on exists (task `F035`,
+  [ADR-0035](0035-an-accounts-storage-is-bounded.md)), so collection is
+  load-bearing rather than tidy: it is how an account at its limit gets
+  room back. `blobs:collect` is never refused by the ceiling, and an upload
+  of a blob the account already holds is not counted against it. The
+  counting boundary is unchanged — the limit is enforced over the per-account
+  sum it permits, and nothing attributes a blob to a note.

@@ -4,7 +4,7 @@ kind: decision
 title: An account's storage is bounded per deployment, and the ceiling never refuses a way out
 area: system
 status: accepted
-built: none
+built: full
 decided: 2026-09-12
 rationale:
   - id: r1
@@ -159,5 +159,6 @@ attachment half of the figure is
 [ADR-0014](0014-attachments-as-content-addressed-blobs.md)'s, whose
 rejection of "never collect orphans" rested on a ceiling one day existing.
 
-Built by `F035`. Until it lands, `built: none` and the api doc's sentence
-that nothing refuses on the strength of the figure stays true.
+Built by `F035`. `StorageCeiling` in `account/` is the check, and
+`backend/doc/architecture/api.md` describes both refusals and the fields
+`GET /account/storage` gained.

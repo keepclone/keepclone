@@ -24,6 +24,21 @@ occupied so a client can tell its own writes from a sibling's.
 
 **`pull`'s cursor keeps advancing** even when a page comes back empty.
 
+**A record that would carry the account past its storage limit is
+refused**, as `account_full` with no field, and every group that fits is
+stored beside it
+([ADR-0035](../../../../doc/adr/0035-an-accounts-storage-is-bounded.md)).
+The check is the third in `refusedRecords`, after shape and after the
+version claim, under the advisory lock push already holds. Groups are
+checked in request order against the figure plus what this push has
+already accepted, so a smaller group behind a refused one may still fit.
+A group is charged only for its snapshots whose `client_change_id` is not
+stored yet — the exclusion `movedPast` already makes, and for the same
+reason: a replay is in the figure already. Its bytes are measured on the
+request as UTF-8, which is what `content_bytes` stores, and asking
+`StorageCeiling` holds the account row until push commits
+([`../account/account.md`](../account/account.md)).
+
 ## The one boundary an import scan cannot see
 
 `SnapshotsRepository.nextSeq` writes `accounts.last_seq` in plain SQL —
