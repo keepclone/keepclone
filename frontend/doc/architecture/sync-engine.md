@@ -7,11 +7,24 @@ The protocol, the cursor rules and the conflict model are in the root
 SyncEngine.flush()
   -> replay quarantined_records    retry what earlier passes could not apply
   -> SyncTransport.pull(cursor)    drain first, then
+  -> BlobService.uploadPending     the bytes a record is about to name
+  -> BlobCollector.sweep           the blobs no record names any more
   -> gate the outbox               release a record's rows, or hold them
   -> SyncTransport.push(snapshots, naming what each record supersedes)
                                    the ack says what it stored and refused
   -> advance and persist the cursor
 ```
+
+**The two blob steps sit between the pull and the push, and each for its own
+reason.** A record naming a blob is only worth pushing once the account has
+the bytes, so the upload happens in the same pass rather than a tick later.
+The sweep then goes after it, so a blob just delivered is in the stored set
+and the reference set rather than straddling them — and before the push,
+because a push allocates sequences and would leave the position the sweep
+proposes against stale against an account this device itself moved
+([`attachments.md`](attachments.md)). Both are callbacks rather than
+dependencies: the engine drives the order of a flush and owns none of what
+runs in it.
 
 **The domain tables are primary, and the client keeps no local change log.**
 `notes`, `documents`, `labels` and `settings` are written through their

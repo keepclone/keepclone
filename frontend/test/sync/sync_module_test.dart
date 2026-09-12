@@ -51,6 +51,11 @@ class _FakeServer extends http.BaseClient {
 
   static const _emptyPull = '{"snapshots":[],"next_cursor":{"value":null}}';
 
+  /// An account storing no blobs, which is nothing for the sweep to propose
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`). The flush
+  /// lists the store once per run, so a stack assembled here reaches this.
+  static const _emptyStore = '{"blobs":[]}';
+
   int _nextSeq = 0;
 
   @override
@@ -58,7 +63,8 @@ class _FakeServer extends http.BaseClient {
     requests.add(request.url);
     authorizations.add(request.headers['Authorization']);
 
-    final isPush = request.url.path == '/sync/push';
+    final path = request.url.path;
+    final isPush = path == '/sync/push';
     var ack = '{"seq_by_client_change_id":{}}';
     if (isPush) {
       final snapshots = await _snapshotsOf(request);
@@ -74,8 +80,10 @@ class _FakeServer extends http.BaseClient {
     final String body;
     if (code >= 400) {
       body = '{"error":"invalid_token"}';
+    } else if (isPush) {
+      body = ack;
     } else {
-      body = isPush ? ack : _emptyPull;
+      body = path == '/attachment/blobs' ? _emptyStore : _emptyPull;
     }
     return http.StreamedResponse(
       Stream.value(utf8.encode(body)),

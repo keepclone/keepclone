@@ -227,6 +227,31 @@ class NoteRepository {
 
   /// How many blobs a note holds.
   ///
+  /// Every blob address any note on this device still names, trashed notes
+  /// included.
+  ///
+  /// The reference set the collection sweep subtracts the account's stored set
+  /// from (`doc/adr/0014-attachments-as-content-addressed-blobs.md`). One
+  /// `select distinct` over the index `note_attachments` already carries on
+  /// the hash, rather than a decode per note: locally the list is a real
+  /// relation precisely so that this question is a query
+  /// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
+  ///
+  /// **A trashed note counts**, because it is restorable and its picture has
+  /// to come back with it. Purging is what releases a blob, and it does so
+  /// without a line here: [forget] drops the attachment rows with the note.
+  Future<Set<String>> referencedBlobHashes() async {
+    final hash = _db.noteAttachments.ciphertextHash;
+    final rows = await (_db.selectOnly(
+      _db.noteAttachments,
+      distinct: true,
+    )..addColumns([hash])).get();
+    return {
+      for (final row in rows)
+        if (row.read(hash) case final String held) held,
+    };
+  }
+
   /// A count rather than [attachmentsOf], because the one caller only asks
   /// whether the note is empty and a note with photographs in it should not
   /// have to build them to answer.

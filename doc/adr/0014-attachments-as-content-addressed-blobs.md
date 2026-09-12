@@ -4,7 +4,7 @@ kind: decision
 title: Attachments are content-addressed blobs, not inlined content
 area: system
 status: accepted
-built: none
+built: full
 decided: 2026-08-01
 rationale:
   - id: r1
@@ -62,6 +62,17 @@ rationale:
       account and per record without opening anything, but it cannot
       attribute a blob to a note, because that needs the reference set
       only the client can see (r4).
+  - id: r9
+    kind: preference
+    owner: user
+    claim: >-
+      A queued outbox row is a payload frozen at flush time, so a device
+      that attached a blob and detached it again holds a row naming a hash
+      its domain tables no longer name. The answer is to abstain from
+      proposing while the outbox is non-empty rather than to decode the
+      queued payloads into the reference set: the outbox gate is already
+      the most intricate seam in the client, and abstaining costs nothing
+      because an outbox is empty within seconds of a flush.
 alternatives:
   - name: Inlining attachments in content_json
     rejected_because: >-
@@ -91,6 +102,18 @@ alternatives:
       `KeyMaterialService` reads `last_seq > 0` as "this account has
       records", so an upload would make a note-less account look
       populated.
+  - name: Reading the queued outbox payloads into the reference set
+    rejected_because: >-
+      It would close the attach-then-detach hole precisely, at the cost of
+      a payload-decoding loop in a fifth place and one more thing the
+      outbox gate's reader has to hold in mind. Abstaining while the
+      outbox is non-empty is strictly more conservative and costs nothing
+      (r9).
+  - name: Letting a domain contribute a held version's hashes
+    rejected_because: >-
+      More precise than rail 2 and in contradiction with it: a version
+      this device pulled and could not apply is exactly the record whose
+      references it must not claim to know (r7). Abstaining costs seconds.
   - name: Splitting a shared blob's size evenly across the notes holding it
     rejected_because: >-
       Per-note figures would sum to the account total, at the price of
@@ -98,7 +121,7 @@ alternatives:
       unrelated note is deleted — which reads as a bug.
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0014
-revised: [2026-09-10]
+revised: [2026-09-10, 2026-09-11]
 binds:
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - frontend/lib/sync/domain/**
@@ -200,11 +223,11 @@ orphans         stored set − reference set
 Blob *bytes* are fetched lazily — only what something is about to draw. A
 device holds the whole reference set while caching almost none of it.
 
-### Four rails, each against its own race
+### Five rails, each against its own race
 
 They are not a belt-and-braces set. Each exists because a concrete failure
 survived the ones before it, and removing any one reopens a specific way to
-delete a live blob.
+delete a live blob. Three run on the device and two on the server.
 
 1. **The device's pull came back empty.** Otherwise its reference set is
    merely local, and a note a sibling wrote is missing from it.
@@ -224,10 +247,59 @@ delete a live blob.
    cannot see an upload, because an upload consumes no `seq` (r6). This
    rail is what covers a sibling that has stored a blob and not yet pushed
    the note referencing it.
+5. **The device's outbox is empty.** A queued row is a payload frozen at
+   flush time, so a device that attached a blob and detached it again holds
+   a row naming a hash its domain tables no longer name — and collecting
+   that hash would push a reference to a blob no sibling can fetch (r9).
+   Reading the queued payloads instead was considered and rejected; the
+   alternatives list says why.
 
-The alternatives list says why making an upload consume a `seq` was
+The alternatives list also says why making an upload consume a `seq` was
 rejected: it would close rail 4's race at source, and break `pull`'s cursor
 and the has-records test on the way.
+
+**Rail 1 and rail 3 are the same fact read twice**, which is what makes
+rail 3 free to satisfy rather than a second thing to arrange: a pull that
+drained left its cursor at the account's high-water mark, and that mark is
+`accounts.last_seq`. So the position a drained pull leaves behind is exactly
+the one the compare-and-swap is against.
+
+### The rails gate the proposal; the heal does not
+
+A sweep does two things, and only one of them can lose anything:
+
+```text
+propose   stored set − reference set, behind all five rails
+heal      reference set − stored set, under none of them
+```
+
+Re-uploading a blob is never destructive, and the device most likely to be
+missing one is the device in an odd state — behind, holding a quarantined
+version, or with a full outbox. So the heal runs on every sweep and the
+abstentions apply to the proposal alone.
+
+A referenced blob that neither side holds cannot be healed. It is reported
+and left: pinning it would leave a pending upload that never drains.
+
+### When it runs
+
+Once per app run, on the first flush whose preconditions hold, and then at
+most daily; plus a control on the sync screen that reclaims now. Never on
+the five-second flush tick — the listing is the one part of this that grows
+with the account, and an orphan costs storage and nothing else, so there is
+no hurry.
+
+The sweep sits **after the blob upload and before the push** inside a
+flush, which is the one window where both of its facts are true of the
+account: after the upload, so a blob just delivered is in the stored set and
+the reference set rather than straddling them; before the push, because a
+push allocates sequences and would leave the observed position stale against
+an account this device itself moved.
+
+A device that can never satisfy a rail — one permanently held outbox row,
+say — never proposes, and that is accepted: a sibling with a clean outbox
+sweeps for the account, and a single-device account in that state has a
+louder problem the same screen reports.
 
 ### The residual race heals rather than being prevented
 
@@ -291,3 +363,35 @@ why.
   store, `F069` the client pipeline, `F071` the collection — and `F071` is
   what turns this record from a design into a description of what was
   built.
+
+- **2026-09-11** — The collection was built, and this record now describes
+  what runs rather than what was designed (task `F071`).
+
+  `built: none` becomes `full`. `F068` shipped the store and the two
+  server-side rails, `F069` the client pipeline, `F078` the reference on the
+  note's record, and `F071` the sweep that joins them.
+
+  **A fifth rail** is new, and it is the maintainer's call (r9): a queued
+  outbox row is a payload frozen at flush time, so it can name a hash the
+  domain tables no longer name, and a device with anything in its outbox
+  abstains from proposing. Decoding those payloads into the reference set
+  was the precise alternative and was rejected — the outbox gate is already
+  the most intricate seam in the client, and an outbox is empty within
+  seconds of a flush. So "four rails" becomes five, and three of them now
+  run on the device.
+
+  **The division between the two halves of a sweep is stated**, because it
+  was implicit and reads the wrong way round: the rails gate the *proposal*
+  only, and the self-heal runs under every one of them. Re-uploading a blob
+  cannot lose anything, and the device most likely to be missing one is the
+  device in an odd state.
+
+  **The cadence is recorded** — once per app run, then at most daily, never
+  on the five-second tick — together with where in a flush the sweep sits
+  and why that is the only window in which both of its facts hold. The
+  observation that rail 1 and rail 3 read one fact twice is written down
+  because it is what makes rail 3 free rather than a second thing to
+  arrange.
+
+  What is *not* revised: the counting boundary stands as it was, and the
+  quota it exists for is still `F027`'s.

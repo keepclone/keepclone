@@ -362,6 +362,40 @@ class RecordGateway {
     return purgeable;
   }
 
+  /// Every blob address the account still references, from every domain that
+  /// names one.
+  ///
+  /// The union, because a blob is referenced if *anything* references it: the
+  /// sweep proposes what is stored and not in here, so a domain left out of
+  /// this answer is a domain whose attachments get collected. Today only notes
+  /// name any (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
+  ///
+  /// A caught-up device's answer is the account's whole reference set, and
+  /// that is what makes the sweep possible without any blob bytes: every
+  /// device pulls every record, and each record carries its own list
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  Future<Set<String>> referencedBlobs() async {
+    final referenced = <String>{};
+    for (final handler in _handlers.values) {
+      referenced.addAll(await handler.referencedBlobs());
+    }
+    return referenced;
+  }
+
+  /// Whether any domain is holding a version it pulled and did not apply.
+  ///
+  /// The disjunction, and for the mirror of the reason above: one domain
+  /// holding a version is enough to make the reference set incomplete, so one
+  /// yes is the answer. It stops the whole device proposing rather than the
+  /// kind that said yes, because the hashes at risk are not this sweep's to
+  /// narrow (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  Future<bool> anyDomainHoldsAVersion() async {
+    for (final handler in _handlers.values) {
+      if (await handler.holdsUnappliedVersion()) return true;
+    }
+    return false;
+  }
+
   /// Drops every domain's local trace of a record the account has deleted.
   ///
   /// **Broadcast, not routed.** A tombstone carries no payload and therefore

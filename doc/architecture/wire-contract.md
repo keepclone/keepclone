@@ -154,7 +154,7 @@ rather than 201 — and makes the blob young again, which the grace window
 below depends on. One blob is capped at 10 MiB, enforced by the read rather
 than by `Content-Length`.
 
-Reclaiming a blob nothing references runs on four rails, and the two the
+Reclaiming a blob nothing references runs on five rails, and the two the
 server holds are in `:collect`: the whole proposal is refused with
 `account_seq_moved` if `accounts.last_seq` has moved since the device
 computed its reference set, and a blob younger than the grace window survives
@@ -173,9 +173,15 @@ came from before any key is tried
 ([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md),
 and the framing in [`doc/encryption.md`](../encryption.md)).
 
-**What is not built is the reference and the sweep.** No note names a blob
-yet, so rails 1 and 2 have nothing to run over, and nothing calls the
-listing or `:collect`.
+**The sweep is built on the client too, and the other three rails are
+there.** A device lists the stored set, subtracts the reference set its own
+records carry, and proposes the difference — but only when its pull drained,
+nothing is quarantined or held, and its outbox is empty. It runs once per app
+run and then at most daily, inside a flush between the blob upload and the
+push, which is the one point where the position it proposes against is the
+account's own. The same sweep runs the other subtraction unconditionally: a
+blob a record names and the account has lost is uploaded again from the
+device that still holds it.
 
 ## Dart's `DateTime.toIso8601String()` omits the offset for local times
 

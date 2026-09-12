@@ -51,7 +51,9 @@ it closes quietly.
   left is the lock itself — the app still treats a session without a keyring
   as not enrolled and sends the user to the gate.
 - **Encryption at rest on the device**, per [`doc/security.md`](../security.md).
-- **Attachments**, per ADR-0014.
+- **Capturing audio and a drawing.** Pictures are attachable and the blob
+  pipeline behind them is whole, per ADR-0014 — what is missing is the two
+  other things a note can hold, which are `F073`, `F074` and `F075`.
 - **Retention policy and the storage UI**, per ADR-0016.
 - **Live delivery.** Clients poll every five seconds. WebSocket/SSE for
   foregrounded clients and FCM/APNs to wake backgrounded ones is the known

@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/sync/domain/blob_reclaim.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
@@ -265,6 +266,50 @@ void main() {
       ..contains('content_too_large')
       ..not((it) => it.contains('diary'));
     expect(find.textContaining('Detail copied'), findsOne);
+  });
+
+  testWithHarness('a device that has never reclaimed storage is told so', (
+    tester,
+    harness,
+  ) async {
+    await show(tester, harness);
+
+    expect(
+      find.text('This device has not reclaimed unused storage yet.'),
+      findsOne,
+    );
+    expect(find.text('Reclaim now'), findsOne);
+  });
+
+  testWithHarness('a sweep that freed something is shown with its figure', (
+    tester,
+    harness,
+  ) async {
+    harness.syncModule.reportReclaim(
+      BlobReclaim(
+        at: DateTime.now().toUtc().subtract(const Duration(hours: 3)),
+        freedBytes: 5 * 1024 * 1024,
+      ),
+    );
+
+    await show(tester, harness);
+
+    expect(find.text('Freed 5.0 MiB of unused storage 3 hours ago.'), findsOne);
+  });
+
+  testWithHarness('the reclaim control asks for one and comes back', (
+    tester,
+    harness,
+  ) async {
+    // With nobody signed in the flush is skipped rather than reaching a
+    // server, which is what makes this a presentation test: what is under
+    // test is that the button asks and returns to its label.
+    await show(tester, harness);
+
+    await tester.tap(find.text('Reclaim now'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Reclaim now'), findsOne);
   });
 
   testWithHarness('a newer row waiting behind a held one is said in words', (

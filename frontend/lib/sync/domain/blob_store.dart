@@ -58,6 +58,14 @@ class BlobStore {
   /// Every blob the server has not confirmed, oldest first.
   Future<List<String>> pendingUploads() => _repository.pendingUploads();
 
+  /// Which of [ciphertextHashes] this device holds bytes for.
+  ///
+  /// What the collection sweep's self-heal narrows itself to: a blob the
+  /// account has lost can be put back only by the device that still has it,
+  /// and asking here costs one query rather than a read per address.
+  Future<Set<String>> heldAmong(Iterable<String> ciphertextHashes) =>
+      _repository.heldAmong(ciphertextHashes);
+
   /// Records that the server holds a blob, taking it out of the pending set.
   Future<void> confirmUploaded(String ciphertextHash) =>
       _repository.setUploadedAt(ciphertextHash, DateTime.now());

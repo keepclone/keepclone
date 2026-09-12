@@ -246,6 +246,8 @@ void main() {
         transactor: transactor,
         appVersion: 'test-app-1',
         deliverPendingBlobs: () async {},
+        collectOrphanedBlobs:
+            ({required observedSeq, required drained}) async {},
         pendingBlobUploads: () async => pending,
       );
 

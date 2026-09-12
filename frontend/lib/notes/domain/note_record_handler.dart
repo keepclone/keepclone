@@ -117,6 +117,19 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
     };
   }
 
+  /// The addresses every note on this device names, trashed ones included.
+  ///
+  /// The only kind that names any, which is why the hook defaults to none.
+  /// Unlike [blobsIn] this is a query over the notes' own relation rather
+  /// than a read of a payload, and it answers for the whole domain.
+  @override
+  Future<Set<String>> referencedBlobs() => _notes.referencedBlobs();
+
+  /// The one kind that can be holding a version, and for the reason it is the
+  /// one kind with [heldInstead]: it is the one with a live writer.
+  @override
+  Future<bool> holdsUnappliedVersion() => _notes.isHoldingAnyVersion();
+
   /// Keeps both sides: the account's version stays the note, and the edit
   /// that was based on the version it replaced becomes a copy.
   ///

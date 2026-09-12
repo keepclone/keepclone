@@ -50,6 +50,7 @@ import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/core/network/api_version.dart';
+import 'package:keepclone/sync/data/attachment_api_client.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_copy_cause.dart';
@@ -61,6 +62,8 @@ import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/auth/data/database_local_account_data.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
+import 'package:keepclone/sync/domain/blob_envelope.dart';
+import 'package:keepclone/sync/domain/blob_transport.dart';
 import 'package:keepclone/sync/domain/http_sync_transport.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_ids.dart';
@@ -195,6 +198,14 @@ class _Device {
   ApiClient? _apiClient;
   SyncEngine? _engine;
   _RacedTransport? _transport;
+  BlobTransport? _blobs;
+
+  /// This device's blob store over the real wire.
+  ///
+  /// The sweep's own collaborators are faked in `test/sync/`; what has never
+  /// been spoken from Dart before is the listing and the proposal, so this is
+  /// the port itself against a real server.
+  BlobTransport get blobs => _blobs!;
 
   /// Lets another device land a version between this device's pull and its
   /// push, which is the one gap its own gate cannot see into.
@@ -232,6 +243,7 @@ class _Device {
       baseUrl: serverUrl,
       token: auth.token!,
     );
+    _blobs = HttpBlobTransport(apiClient: AttachmentApiClient(_apiClient!));
     _transport = _RacedTransport(
       HttpSyncTransport(
         apiClient: SyncApiClient(_apiClient!),
@@ -255,6 +267,7 @@ class _Device {
       // Nothing here attaches anything, and a default nobody read is
       // exactly what this callback exists to prevent.
       deliverPendingBlobs: () async {},
+      collectOrphanedBlobs: ({required observedSeq, required drained}) async {},
       pendingBlobUploads: () async => const <String>{},
     );
   }
@@ -848,6 +861,73 @@ void main() {
       ),
     ).contains(copies.single.note.id);
   });
+
+  test('the account lists the blob it was handed, without its bytes', () async {
+    await deviceA.createAccount(serverUrl);
+    final bytes = List<int>.generate(2048, (i) => (i * 31) % 256);
+    final address = sha256Hex(bytes);
+
+    await deviceA.blobs.upload(address, bytes);
+
+    final stored = await deviceA.blobs.storedSet();
+    final mine = stored.where((blob) => blob.ciphertextHash == address);
+    check(mine).single.has((blob) => blob.sizeBytes, 'sizeBytes').equals(2048);
+  });
+
+  test(
+    'a proposal against the cursor a drained pull left is not refused',
+    () async {
+      // The claim the whole sweep rests on: a drained pull's cursor *is*
+      // `accounts.last_seq`, so rail 3's compare-and-swap is free to satisfy.
+      // Against a server that disagreed, every proposal would come back
+      // `account_seq_moved` on an account nothing else is writing.
+      await deviceA.createAccount(serverUrl);
+      final note = await deviceA.notes.createNote();
+      await deviceA.notes.updateTitle(note.id, 'with a picture');
+      await deviceA.flush();
+
+      final bytes = List<int>.generate(512, (i) => i % 256);
+      final address = sha256Hex(bytes);
+      await deviceA.blobs.upload(address, bytes);
+      await deviceA.flush();
+
+      final observed = (await deviceA.sync.loadCursor()).position;
+      final outcome = await deviceA.blobs.collect(
+        observedSeq: observed,
+        ciphertextHashes: [address],
+      );
+
+      // Kept rather than collected, because the blob is younger than the
+      // deployment's grace window -- rail 4, and an answer rather than a
+      // failure. What is being checked here is that rail 3 let it through.
+      check(outcome.kept).deepEquals({address});
+      check(outcome.collected).isEmpty();
+    },
+  );
+
+  test(
+    'a proposal naming a position the account has left is refused whole',
+    () async {
+      await deviceA.createAccount(serverUrl);
+      await deviceA.notes.createNote();
+      await deviceA.flush();
+
+      final bytes = List<int>.generate(256, (i) => (i * 7) % 256);
+      final address = sha256Hex(bytes);
+      await deviceA.blobs.upload(address, bytes);
+
+      // Zero is the position before the account's first sequence, and the note
+      // above moved it past that.
+      await check(
+        deviceA.blobs.collect(observedSeq: 0, ciphertextHashes: [address]),
+      ).throws<BlobProposalStale>();
+      check(
+        (await deviceA.blobs.storedSet()).where(
+          (blob) => blob.ciphertextHash == address,
+        ),
+      ).isNotEmpty();
+    },
+  );
 
   test('a second push of the same queue is harmless', () async {
     await deviceA.createAccount(serverUrl);

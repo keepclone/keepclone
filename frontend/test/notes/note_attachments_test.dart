@@ -60,6 +60,75 @@ void main() {
     );
   }
 
+  group('the reference set the collection sweep asks for', () {
+    test('names every address any note holds', () async {
+      final one = await service.createNote();
+      final two = await service.createNote();
+      await service.attach(one.id, _photo);
+      await service.attach(two.id, _drawing);
+
+      check(
+        await service.referencedBlobs(),
+      ).deepEquals({_photo.ciphertextHash, _drawing.ciphertextHash});
+    });
+
+    test('names one address once when two notes hold it', () async {
+      final one = await service.createNote();
+      final two = await service.createNote();
+      await service.attach(one.id, _photo);
+      await service.attach(two.id, _photo);
+
+      check(
+        await service.referencedBlobs(),
+      ).deepEquals({_photo.ciphertextHash});
+    });
+
+    test(
+      'keeps a trashed note in it, because the note is restorable',
+      () async {
+        final note = await service.createNote();
+        await service.attach(note.id, _photo);
+
+        await service.trash(note.id);
+
+        check(
+          await service.referencedBlobs(),
+        ).deepEquals({_photo.ciphertextHash});
+      },
+    );
+
+    test(
+      'drops a purged note from it, which is what releases the blob',
+      () async {
+        final note = await service.createNote();
+        await service.attach(note.id, _photo);
+        await service.trash(note.id);
+
+        await service.forget(note.id);
+
+        check(await service.referencedBlobs()).isEmpty();
+      },
+    );
+
+    test('drops a detached address, and keeps the rest', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      await service.attach(note.id, _drawing);
+
+      await service.detach(note.id, _photo.ciphertextHash);
+
+      check(
+        await service.referencedBlobs(),
+      ).deepEquals({_drawing.ciphertextHash});
+    });
+
+    test('is empty on a device with no attachments at all', () async {
+      await service.createNote();
+
+      check(await service.referencedBlobs()).isEmpty();
+    });
+  });
+
   group('attaching and detaching', () {
     test('a note holds what was attached to it', () async {
       final note = await service.createNote();

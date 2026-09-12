@@ -111,3 +111,20 @@ carries no payload and therefore no kind, so every handler is asked and only
 the owner has rows under that id. Sync drops its own rows for the record —
 the outbox row above all, since one outliving the note it describes would
 push it straight back — in the same transaction.
+
+**Collecting an orphaned attachment is the same split again**, and it is why
+the gateway has two more fan-outs. Which blob addresses the account still
+references is a domain question — only notes name any, and there it is a
+query over their own relation — so `referencedBlobs()` asks every handler and
+unions the answers, and `anyDomainHoldsAVersion()` asks whether any of them
+is sitting on a version it pulled and could not apply. Both default to
+"nothing" and "no" on `RecordHandler`, the way `blobsIn` does, so a kind with
+nothing to say answers without knowing the question was about attachments.
+
+The union and the disjunction are the shapes the two answers have to take: a
+blob is referenced if *anything* references it, so a domain left out of the
+first answer is a domain whose attachments get collected; and one domain
+holding a version is enough to make the reference set incomplete, so one yes
+is the whole answer. The sweep that reads them is
+[`attachments.md`](attachments.md); sync never learns what made a hash
+referenced.

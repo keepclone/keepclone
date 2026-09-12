@@ -245,6 +245,45 @@ abstract class RecordHandler<P> {
   /// is one held record (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
   Set<String> blobsIn(Map<String, Object?> json) => const {};
 
+  /// Every blob address the records of this kind still name.
+  ///
+  /// The reference set the collection sweep subtracts the account's stored
+  /// set from (`doc/adr/0014-attachments-as-content-addressed-blobs.md`). It
+  /// is asked of the domain rather than read off a table for the reason
+  /// [blobsIn] is: the shape of a kind's content is the domain's, and sync
+  /// knowing which table holds a hash would make one kind's relation
+  /// something sync understands generically
+  /// (`doc/adr/0023-records-route-to-their-domain.md`).
+  ///
+  /// **Not the same question as [blobsIn]**, which answers for one queued
+  /// payload and is what the gate holds a row against. This answers for
+  /// everything this domain holds, is asked at most daily, and includes a
+  /// trashed record's references — a trashed note is restorable, so its
+  /// blobs are still needed.
+  ///
+  /// Defaults to none, which is a claim: a kind that names no blob
+  /// contributes nothing to the reference set, and the sweep would propose
+  /// its hashes for collection if it were wrong. Every kind that can name
+  /// one overrides this.
+  Future<Set<String>> referencedBlobs() async => const {};
+
+  /// Whether this domain is holding a version it has pulled and not applied.
+  ///
+  /// Rail 2 of the collection sweep: an unapplied version's references are
+  /// invisible to [referencedBlobs] — they are in a payload, not in the
+  /// domain tables — so its blobs would look orphaned
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). A domain
+  /// holding one makes the whole device abstain from proposing; the
+  /// self-heal runs regardless, because re-uploading a blob is never
+  /// destructive.
+  ///
+  /// Asked once per sweep and about the domain rather than about a record,
+  /// unlike [isFrozen], which the push path asks per record.
+  ///
+  /// Defaults to false, and that default is safe in a way the one above is
+  /// not: a kind with no held-version table cannot be holding one.
+  Future<bool> holdsUnappliedVersion() async => false;
+
   /// What this kind does with a queued version whose parent is no longer the
   /// record's head.
   ///

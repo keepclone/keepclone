@@ -65,6 +65,19 @@ class _NoTransport implements BlobTransport {
   Future<Uint8List?> download(String ciphertextHash) async {
     throw StateError('attaching a picture reaches no server');
   }
+
+  @override
+  Future<List<StoredBlob>> storedSet() async {
+    throw StateError('attaching a picture reaches no server');
+  }
+
+  @override
+  Future<CollectionOutcome> collect({
+    required int observedSeq,
+    required List<String> ciphertextHashes,
+  }) async {
+    throw StateError('attaching a picture reaches no server');
+  }
 }
 
 void main() {

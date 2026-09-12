@@ -161,6 +161,25 @@ there is no loop — suspended, disposed, or stopped by the API floor. A flush
 the user asked for does not move it: `Timer.periodic` keeps its own
 schedule, and saying otherwise would be a countdown that lied.
 
+### And one row on the screen is not derived from the status at all
+
+`SyncModule.lastReclaim` is the second thing the sync screen reads beside
+the value, and its reason is different: what this device last freed from the
+account's blob store is neither of the two axes ADR-0032 fixes — not what
+sync is doing, and not whether it can — and a field on `SyncStatus` would
+also republish it through `SyncStatusTracker`, which knows nothing about a
+sweep. So it rides its own `ValueListenable` on the module, written by
+`BlobCollector.onSwept` and seeded at construction from the durable row so a
+device that swept before the restart says so before anything renders
+([`attachments.md`](attachments.md)).
+
+The sentence is `reclaimedFor`, a pure function of the fact beside the other
+sentences in `sync_status_text.dart`, so the wording is tested without a
+widget. It has three states and not two: a device that has never swept has no
+date to show, and a sweep that freed nothing says exactly that rather than
+claiming there was nothing to free — the same zero covers a sweep the rails
+stopped.
+
 ## The rows ride on the value, not beside it
 
 `SyncStatus` carries the `OutboxHoldDetail`s and `QuarantineDetail`s
@@ -247,8 +266,9 @@ not arrived yet does arrive, and the retry is what applies the record then.
   drives an animation from a build. Tapping it opens `SyncScreen`.
 - **`SyncScreen`** is where "why, and what does that cost me" is answered:
   the state sentence, when this device last synced, the impact **in both
-  directions**, a live countdown to the next attempt with `Sync now`, and
-  then the held and quarantined records. `outboundImpact` is always sayable
+  directions**, a live countdown to the next attempt with `Sync now`, what
+  this device last reclaimed with `Reclaim now`, and then the held and
+  quarantined records. `outboundImpact` is always sayable
   and `inboundImpact` is null while sync is healthy, so "nothing is waiting
   to go out" beside "this device may not be showing the latest" is a real
   pair of sentences — which is the case an empty outbox used to hide. Each

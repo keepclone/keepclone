@@ -22,6 +22,10 @@ BlobStore      the bytes and the row about them. Knows the `blobs` table and
                the BlobBytes port; knows nothing about crypto or the wire.
 BlobService    attach, open, uploadPending. The only thing holding all
                three, and the only one the rest of the app calls.
+BlobCollector  the sweep: what the account stores minus what its records
+               name, and the reverse. Knows the transport, the store and
+               the record gateway; knows nothing about crypto, and never
+               asks for a byte.
 ```
 
 **Sync's, and not a slice of its own.** It adds no edge to the registry: the
@@ -224,6 +228,97 @@ between the pull and the push, an online pass delivers the bytes and
 releases the row in the same flush; what leaves the hold standing is being
 offline.
 
+## The sweep
+
+`BlobCollector` gets the account's storage back. It runs inside the flush,
+after `uploadPending` and before the push, and does two subtractions over
+one pair of sets:
+
+```text
+stored set     the transport drains the account's listing -- (hash, size),
+               keyset-paged, and no blob bytes at all
+reference set  RecordGateway.referencedBlobs, the union over every domain
+               that names a hash. Only notes do, and there it is a
+               `select distinct` over `note_attachments`
+propose        stored - referenced  ->  POST /attachment/blobs:collect
+heal           referenced - stored, narrowed to what this device holds
+               bytes for  ->  BlobStore.returnToPending
+```
+
+**The reference set is asked of the domains, never read off a table.** Two
+defaulted hooks on `RecordHandler` — `referencedBlobs` and
+`holdsUnappliedVersion` — with a fan-out on `RecordGateway`, the same
+inversion `blobsIn` and `isFrozen` already use: sync must not import
+`notes/`, and a gate that read `attachments` itself would make one kind's
+field something sync understands generically (ADR-0023).
+
+A caught-up device's reference set is the **account's**, not merely its own:
+every device pulls every record and each record carries its own list, so the
+subtraction is sound having downloaded nothing.
+
+### Five rails, and only three of them are here
+
+Rails 3 and 4 are the server's and shipped with the store. What the client
+owns is the abstentions:
+
+```yaml
+1 the pull drained:        a device that is behind has an incomplete
+                          reference set. The engine hands the sweep the
+                          `drained` flag from its own pull.
+2 nothing is set aside:    the quarantine ledger is empty and no domain
+                          holds an unapplied version. Such a version's
+                          hashes live in a payload, invisible to the
+                          reference set (ADR-0024, ADR-0030). A *trashed*
+                          note is fine -- it still carries its list.
+5 the outbox is empty:     a queued row is a payload frozen at flush time,
+                          so it can name a hash the domain tables no longer
+                          name. `pendingChangeCount`, every row, held or
+                          not.
+```
+
+**They gate the proposal and nothing else.** The heal runs under every one
+of them, because putting a blob back can only ever add one and the device
+most likely to be missing one is the device in an odd state. A blob a record
+names and neither side holds is reported and left alone — pinning it would
+leave a pending upload that never drains.
+
+`observedSeq` is the position the pull left the cursor at, and satisfying
+rail 3 costs nothing because of it: `pull` skips to the account's high-water
+mark on any page below the page size, and that mark is `accounts.last_seq` —
+the very column `:collect` compares against. Which is why the sweep goes
+*before* the push: a push allocates sequences and would leave the observed
+position stale against an account this device itself moved.
+
+### The cadence, and what it writes down
+
+Once per app run, on the first flush whose preconditions hold, and then at
+most daily — never on the five-second tick, because the listing is the one
+part of this that grows with the account and an orphan costs storage and
+nothing else.
+
+A listing that fails ends the sweep having written nothing, the cadence
+included, so the next flush tries again: being offline is an expected state.
+Anything past a listing that worked counts as a sweep, **including an
+abstention** — otherwise a device that can never satisfy rail 5 would list
+the account every five seconds.
+
+Two key/value rows carry the result: when this device last swept, and what
+that sweep freed. They gate nothing — the cadence runs off an instant the
+collector holds in memory — and exist so the sync screen can say what
+happened before the process was restarted. The figure is taken from the
+sizes the *listing* named, not from this device's own `blobs` rows: an
+orphan is usually a blob this device never held.
+
+A sweep that freed nothing and a sweep the rails stopped are one state from
+outside, and the sentence on screen says "nothing was freed" rather than
+"there was nothing to free" for exactly that reason. Which precondition
+failed is a log line.
+
+`SyncModule.reclaimNow` is the control on the sync screen. It arms the
+collector and asks for a flush rather than sweeping directly, because the
+two facts a sweep cannot answer for itself are facts of a flush — so the
+press gets a sweep that can actually propose something.
+
 ## What draws one
 
 A note's pictures are a collage above its title, on the card and in the
@@ -241,7 +336,7 @@ A picture is the only thing a note can be given from a screen. A drawing
 canvas and an audio recorder are each their own task, and so is redrawing a
 picked photograph as a tile while its seal is still running — until that
 lands, several pictures in a row appear one at a time with nothing else on
-screen saying so. Nothing sweeps either: the collection of blobs no note
-references is its own task, and this field is the reference set it will read. The whole body is buffered in both directions — 10 MiB of Dart
-heap each way — which is the same cost the server accepts for `bytea`, and
-streaming is a change to `ApiClient`'s shape rather than to this pipeline's.
+screen saying so. The whole body is buffered in both directions — 10 MiB of
+Dart heap each way — which is the same cost the server accepts for `bytea`,
+and streaming is a change to `ApiClient`'s shape rather than to this
+pipeline's.

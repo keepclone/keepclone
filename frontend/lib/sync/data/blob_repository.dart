@@ -80,6 +80,24 @@ class BlobRepository {
     return rows.map((row) => row.ciphertextHash).toList(growable: false);
   }
 
+  /// Which of [ciphertextHashes] this device has a row for.
+  ///
+  /// Asked by the collection sweep's self-heal, which re-pins a blob the
+  /// account has lost and this device still holds. It answers in rows rather
+  /// than in bytes on purpose: the row is what makes a blob pending, and
+  /// reading the byte strings to count them would spend the whole cache to
+  /// answer a question about addresses.
+  ///
+  /// An empty argument asks nothing and reads nothing.
+  Future<Set<String>> heldAmong(Iterable<String> ciphertextHashes) async {
+    final asked = ciphertextHashes.toList(growable: false);
+    if (asked.isEmpty) return const {};
+    final rows = await (_db.select(
+      _db.blobs,
+    )..where((t) => t.ciphertextHash.isIn(asked))).get();
+    return {for (final row in rows) row.ciphertextHash};
+  }
+
   /// Writes when the server confirmed it holds a blob, or clears that back to
   /// null to put the blob into the pending set again.
   Future<void> setUploadedAt(String ciphertextHash, DateTime? when) async {

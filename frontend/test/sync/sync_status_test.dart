@@ -1,5 +1,6 @@
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/sync/domain/blob_reclaim.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/quarantined_record.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
@@ -666,6 +667,53 @@ void main() {
           ),
         ),
       ).equals('1 change(s) held back, 2 version(s) could not be applied');
+    });
+  });
+
+  group('what this device last reclaimed', () {
+    test(
+      'a device that has never swept says so rather than showing a date',
+      () {
+        check(reclaimedFor(null, now)) //
+            .equals('This device has not reclaimed unused storage yet.');
+      },
+    );
+
+    test('a sweep that freed nothing says nothing was freed, and not that '
+        'there was nothing to free', () {
+      // The same zero covers a sweep the rails stopped, so the sentence
+      // cannot claim the store was found clean.
+      final swept = BlobReclaim(
+        at: now.subtract(const Duration(minutes: 3)),
+        freedBytes: 0,
+      );
+
+      check(reclaimedFor(swept, now)) //
+          .equals(
+            'Checked for unused storage 3 minutes ago; nothing was '
+            'freed.',
+          );
+    });
+
+    test('a sweep that freed something names the figure and when', () {
+      final swept = BlobReclaim(
+        at: now.subtract(const Duration(hours: 2)),
+        freedBytes: 2 * 1024 * 1024,
+      );
+
+      check(reclaimedFor(swept, now)) //
+          .equals('Freed 2.0 MiB of unused storage 2 hours ago.');
+    });
+
+    test('a figure is named in the largest unit that leaves it above one', () {
+      String freed(int bytes) =>
+          reclaimedFor(BlobReclaim(at: now, freedBytes: bytes), now);
+
+      check(freed(512)).equals('Freed 512 bytes of unused storage just now.');
+      check(freed(2048)).equals('Freed 2.0 KiB of unused storage just now.');
+      check(
+        freed(3 * 1024 * 1024 * 1024),
+      ).equals('Freed 3.0 GiB of unused storage just now.');
     });
   });
 

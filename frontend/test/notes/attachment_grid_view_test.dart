@@ -392,6 +392,16 @@ class _ReachesNoServer implements BlobTransport {
   @override
   Future<void> upload(String ciphertextHash, List<int> bytes) async =>
       throw StateError('this test reaches no server');
+
+  @override
+  Future<List<StoredBlob>> storedSet() async =>
+      throw StateError('this test reaches no server');
+
+  @override
+  Future<CollectionOutcome> collect({
+    required int observedSeq,
+    required List<String> ciphertextHashes,
+  }) async => throw StateError('this test reaches no server');
 }
 
 /// A one-pixel PNG, so a decode is a real decode of real bytes.

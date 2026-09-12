@@ -1,4 +1,5 @@
 import '../../core/util/relative_time.dart';
+import '../domain/blob_reclaim.dart';
 import '../domain/sync_status.dart';
 
 /// What the sync status says, in one sentence.
@@ -32,6 +33,45 @@ String lastSyncedFor(SyncStatus status, DateTime now) {
   final last = status.lastSuccessfulSync;
   if (last == null) return 'Never synced on this device';
   return 'Last synced ${relativeTime(last, now)}';
+}
+
+/// What this device's last collection sweep achieved, for the same surface.
+///
+/// Three states and not two. "Never" is its own sentence, because a device
+/// that has never swept and one that swept and found nothing are different
+/// facts and only the second has a date.
+///
+/// A sweep that freed nothing says exactly that, and deliberately does not
+/// claim there was nothing to free: the same zero covers a sweep the rails
+/// stopped from proposing, and which of the five preconditions failed is a log
+/// line rather than a sentence here
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+String reclaimedFor(BlobReclaim? reclaim, DateTime now) {
+  if (reclaim == null) {
+    return 'This device has not reclaimed unused storage yet.';
+  }
+  final when = relativeTime(reclaim.at, now);
+  if (reclaim.freedBytes == 0) {
+    return 'Checked for unused storage $when; nothing was freed.';
+  }
+  return 'Freed ${_sizeOf(reclaim.freedBytes)} of unused storage $when.';
+}
+
+/// A byte count in the largest unit that leaves it above one.
+///
+/// Powers of 1024 and named as such, matching every other size in this app
+/// (`BlobService.maxBlobBytes` is 10 MiB). One decimal place above a kibibyte,
+/// because the figure is read once and compared against nothing.
+String _sizeOf(int bytes) {
+  const units = ['KiB', 'MiB', 'GiB'];
+  if (bytes < 1024) return '$bytes bytes';
+  var size = bytes / 1024;
+  var unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit++;
+  }
+  return '${size.toStringAsFixed(1)} ${units[unit]}';
 }
 
 /// What this device still owes the server, always sayable.

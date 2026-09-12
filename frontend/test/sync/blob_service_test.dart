@@ -41,6 +41,19 @@ class _FakeBlobTransport implements BlobTransport {
     final bytes = stored[ciphertextHash];
     return bytes == null ? null : Uint8List.fromList(bytes);
   }
+
+  /// Neither call is the pipeline's: the sweep drives them, and it has its
+  /// own tests over its own fake.
+  @override
+  Future<List<StoredBlob>> storedSet() async =>
+      throw StateError('the attachment pipeline never lists the store');
+
+  @override
+  Future<CollectionOutcome> collect({
+    required int observedSeq,
+    required List<String> ciphertextHashes,
+  }) async =>
+      throw StateError('the attachment pipeline never proposes a collection');
 }
 
 const _unreachable = ApiException(message: 'could not reach the server');

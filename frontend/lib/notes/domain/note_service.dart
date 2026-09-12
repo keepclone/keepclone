@@ -572,6 +572,24 @@ class NoteService {
   Future<bool> isHolding(String noteId) async =>
       await _held.heldFor(noteId) != null;
 
+  /// Every blob address the notes on this device still name.
+  ///
+  /// What the collection sweep's reference set is made of, for this domain.
+  /// It is the whole of what notes contribute: a document holds no attachment
+  /// nodes, so there is nowhere else a hash could be hiding
+  /// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
+  Future<Set<String>> referencedBlobs() => _notes.referencedBlobHashes();
+
+  /// Whether any note is holding a version this device pulled and did not
+  /// apply.
+  ///
+  /// Rail 2 of that sweep, asked of the domain rather than of a record. A held
+  /// version's references live in its payload and not in the notes tables, so
+  /// while one is held the reference set is incomplete and this device
+  /// proposes nothing
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  Future<bool> isHoldingAnyVersion() async => (await _held.all()).isNotEmpty;
+
   /// Notes that changed underneath an open editor.
   ///
   /// Broadcast and without replay. Only a session listens, and only for its

@@ -50,6 +50,17 @@ void _saysNothing(SyncActivity activity) {}
 /// and a blob has nothing to do with the record log it is otherwise moving.
 typedef DeliverPendingBlobs = Future<void> Function();
 
+/// Removes the blobs no record references any more, and re-pins the ones a
+/// record references and the account has lost (`BlobCollector.sweep`).
+///
+/// A callback for the reason [DeliverPendingBlobs] is one. What it is handed
+/// are two facts only a flush has: the position the pull left the cursor at,
+/// and whether the log drained. They are rails 3 and 1 of ADR-0014 — a device
+/// that is behind has an incomplete reference set, and a proposal computed
+/// from a stale position is refused whole.
+typedef CollectOrphanedBlobs =
+    Future<void> Function({required int observedSeq, required bool drained});
+
 /// The blobs this device has sealed and the server has not confirmed
 /// (`BlobStore.pendingUploads`).
 ///
@@ -81,10 +92,12 @@ class SyncEngine {
     required Transactor transactor,
     required String appVersion,
     required DeliverPendingBlobs deliverPendingBlobs,
+    required CollectOrphanedBlobs collectOrphanedBlobs,
     required PendingBlobUploads pendingBlobUploads,
     void Function(SyncActivity activity) onActivity = _saysNothing,
     Logger? logger,
   }) : _deliverPendingBlobs = deliverPendingBlobs,
+       _collectOrphanedBlobs = collectOrphanedBlobs,
        _pendingBlobUploads = pendingBlobUploads,
        _onActivity = onActivity,
        _syncRepository = syncRepository,
@@ -111,6 +124,19 @@ class SyncEngine {
   /// nothing on screen saying so — so every construction site is edited when
   /// this arrives rather than inheriting a default nobody read.
   final DeliverPendingBlobs _deliverPendingBlobs;
+
+  /// Runs after the upload and before the push, which is the one window where
+  /// both of its facts are true of the account.
+  ///
+  /// After the upload, so a blob this device has just delivered is in the
+  /// stored set and in the reference set rather than straddling them. Before
+  /// the push, because a push allocates sequences and would leave the observed
+  /// position stale against an account this device itself moved.
+  ///
+  /// **Required, for the reason [_deliverPendingBlobs] is.** A composition
+  /// that swept nothing would leave an account unable to get back under a
+  /// quota it had reached, with nothing on screen saying why.
+  final CollectOrphanedBlobs _collectOrphanedBlobs;
 
   /// What the gate compares a record's references against.
   ///
@@ -201,6 +227,14 @@ class SyncEngine {
       }
       await _rejoin.run(pull.delivered);
     }
+
+    // After the rejoin pass rather than before it: that pass re-creates notes
+    // from work this device never delivered, so a reference set read ahead of
+    // it would be one the pass is about to add to.
+    await _collectOrphanedBlobs(
+      observedSeq: pull.cursor.position,
+      drained: pull.drained,
+    );
 
     await _pushQueued(pull.cursor);
     await _purgeSuperseded();
