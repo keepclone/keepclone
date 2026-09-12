@@ -19,3 +19,7 @@ produced and what stayed open.
   — where a note's attachment reference lives, what the server may count
   and what it may not, the four rails orphan collection stands on and the
   race a blob upload leaves open because it consumes no `seq`.
+- [`2026-09-12-blind-signed-entitlements.md`](2026-09-12-blind-signed-entitlements.md)
+  — how a hosted plan reaches a server that must not know who paid: the
+  three integrations weighed, the payment and renewal cycle, and why the
+  join between plane and account is removed rather than guarded.

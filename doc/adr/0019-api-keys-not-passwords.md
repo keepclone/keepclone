@@ -6,7 +6,7 @@ area: auth
 status: accepted
 built: full
 decided: 2026-08-02
-revised: [2026-08-07]
+revised: [2026-08-07, 2026-09-12]
 rationale:
   - id: r1
     kind: logical
@@ -184,3 +184,13 @@ restores both halves.
   ([ADR-0025](0025-backend-slices-own-their-tables.md)) — what makes tombstone
   collection possible is per-device *identity*, which is unchanged, not the
   column's address.
+
+- **2026-09-12** — r4's control plane is narrowed from a provisioner to a
+  signer. This record said a hosted offering's email, billing and consent
+  belong in a control plane that "provisions accounts and hands out keys".
+  A plane that provisions holds the account id beside the email, and
+  [ADR-0036](0036-a-hosted-plan-is-a-blind-signed-entitlement.md) decides
+  that join must not exist: the plane signs blinded entitlements the
+  client redeems, and never sees an account. API keys stay the seam for
+  enrolment exactly as argued here; what the plane hands out is a purchase
+  code, not a key.
