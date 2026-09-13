@@ -43,38 +43,45 @@ class TestServices {
   /// purge itself, where waiting a week is not an option. Left unset, the
   /// note service reads the account's setting exactly as `NotesModule` wires
   /// it, so a test can change the window by changing the setting.
+  ///
+  /// [transactor] and [heldVersions] replace the transactor every service
+  /// shares and the note service's held-version table, for a test that has
+  /// to make something happen between a decision and the write acting on it.
+  /// Left unset, they are the ones `app.dart` and `NotesModule` build.
   factory TestServices(
     AppDatabase database,
     SnapshotQueue snapshots, {
     RecordIds Function() recordIds = testRecordIds,
     Duration? trashWindow,
+    Transactor? transactor,
+    HeldNoteVersionRepository? heldVersions,
   }) {
-    final transactor = DatabaseTransactor(database);
-    final gateway = RecordGateway(snapshots, transactor: transactor);
+    final shared = transactor ?? DatabaseTransactor(database);
+    final gateway = RecordGateway(snapshots, transactor: shared);
 
     final settings = SettingsService(
       repository: SettingsRepository(database),
       gateway: gateway,
-      transactor: transactor,
+      transactor: shared,
     );
     final notes = NoteService(
       notes: NoteRepository(database),
       documents: DocumentRepository(database),
-      heldVersions: HeldNoteVersionRepository(database),
+      heldVersions: heldVersions ?? HeldNoteVersionRepository(database),
       gateway: gateway,
-      transactor: transactor,
+      transactor: shared,
       trashWindow: () => trashWindow ?? settings.current.trashWindow,
     );
     final labels = LabelService(
       repository: LabelRepository(database),
       notes: notes,
       gateway: gateway,
-      transactor: transactor,
+      transactor: shared,
     );
     final devices = DeviceNameService(
       repository: DeviceNameRepository(database),
       gateway: gateway,
-      transactor: transactor,
+      transactor: shared,
     );
 
     final settingsHandler = SettingsRecordHandler(recordIds: recordIds);
@@ -101,7 +108,7 @@ class TestServices {
     gateway.requireComposed();
 
     return TestServices._(
-      transactor: transactor,
+      transactor: shared,
       blobStore: BlobStore(
         repository: BlobRepository(database),
         bytes: InMemoryBlobBytes(),

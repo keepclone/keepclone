@@ -129,8 +129,12 @@ this device is waiting on would overwrite that version on the way out. When
 the session ends, the held version becomes the note and the text that was on
 screen becomes the conflict copy, taking the note's queued rows out of the
 outbox with it. A session with nothing unassembled applies and reloads
-normally, so a note being read stays live. Keep-both is one resolution with
-two triggers: the gate for a queued row, a closing session for a held
+normally, so a note being read stays live. **A note already holding a
+version holds the next one too**, open or not: the hold outlives its
+session — it is released when the session ends or at the next launch, and
+nothing that pulls waits for either — and a version applied beside it would
+be written over by the older one when it is. Keep-both is one resolution
+with two triggers: the gate for a queued row, a closing session for a held
 version.
 
 ## Echo suppression, and convergence

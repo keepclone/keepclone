@@ -193,10 +193,11 @@ abstract class RecordHandler<P> {
   /// Takes an arriving version this kind is not ready to apply, and says so.
   ///
   /// Nothing by default: a record is applied when it arrives, and a kind
-  /// that wants otherwise has to say why. Only notes do, and only for a note
-  /// somebody is typing into — applying underneath a live editor is undone
-  /// by the next keystroke, and reloading the editor would delete text under
-  /// a cursor (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  /// that wants otherwise has to say why. Only notes do: a note somebody is
+  /// typing into holds what arrives, and goes on holding until that hold is
+  /// released — applying underneath a live editor is undone by the next
+  /// keystroke, and reloading the editor would delete text under a cursor
+  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
   ///
   /// [supersedes] names the version this device holds that the arriving one
   /// replaces, or null when it holds none. A handler that keeps the payload

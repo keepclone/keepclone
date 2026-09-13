@@ -347,17 +347,18 @@ transaction wrote its in-memory document back over them — so whichever side
 survived was decided by whether the user happened to type again, silently
 either way.
 
-The rule turns on what the note *owes*, not on what the screen is doing, and
-"owes" means one thing: a row in `scheduled_snapshots`, which
-`RecordGateway.hasPendingSnapshot` is how the note domain asks. Two notions
-of dirty would eventually disagree, and the disagreement would be a lost
-edit.
+The rule turns on what the note *owes* and what it *holds*, not on what the
+screen is doing, and "owes" means one thing: a row in
+`scheduled_snapshots`, which `RecordGateway.hasPendingSnapshot` is how the
+note domain asks. Two notions of dirty would eventually disagree, and the
+disagreement would be a lost edit.
 
 | The note | What happens to the arriving version |
 |---|---|
 | no session | its pending snapshot is flushed, then the version applies |
 | session, nothing scheduled | applies, and the session reloads |
 | session, scheduled edit | held until the session ends |
+| already holding a version, open or not | held in that one's place, until the hold is released |
 
 The first row is not about editors. A snapshot is assembled from the domain
 tables when the edits stop, so between a change and its flush the edit
@@ -371,6 +372,15 @@ reloading it would delete text under a cursor, so the version waits in
 `held_note_versions` — the payload itself, durably, because the pull cursor
 has already moved past it.
 
+The fourth row is asked first, and it is the one that outlives the editor.
+A hold is released when the session ends or at the next launch, and the
+note is no longer open by then, so a note nobody has open can still be
+holding. `NoteService.holdIfEditing` asks the table rather than whether an
+editor is open, and holds the newer version in the same row: its payload,
+and the `supersedes` of the first, because what the local text forked off
+has not changed. Why applying there loses the user's text is the trap at
+the end of this page.
+
 **A held note is frozen in both directions**, which is the part that is easy
 to leave out and expensive to leave out. A session goes on flushing every
 five seconds of quiet, and each of those rows is assembled from tables that
@@ -381,24 +391,66 @@ not lost: when the session ends they leave the outbox with the conflict
 copy.
 
 When the session ends `NoteService.endSession` settles it, in **one
-transaction whose internal order is the point**: the local text is read out
-of the domain tables, the note's queued rows and pending snapshot are
-withdrawn, the copy is written, and only then does the held version
-overwrite the tables the local text came from. Anything less atomic either
-loses that text or leaves a hold that makes a second copy at the next
-launch. Keep-both itself belongs to the note domain, called from two places:
-the gate, for a queued row, and the closing session, for a held one.
+transaction whose internal order is the point**: the held version is read,
+the local text is read out of the domain tables, the note's queued rows and
+pending snapshot are withdrawn, the copy is written, and only then does the
+held version overwrite the tables the local text came from. Anything less
+atomic either loses that text or leaves a hold that makes a second copy at
+the next launch. The held version is read there and not before, because a
+version held in between would otherwise be deleted by a release writing the
+older one. Keep-both itself belongs to the note domain, called from two
+places: the gate, for a queued row, and the closing session, for a held one.
 
 **A session that never closes is why the release also runs at launch.** A
 killed process leaves the version durable and the session not, so
 `releaseHeldVersions()` runs from the same post-frame callback as
 `resumeScheduled()` and before it — releasing withdraws what the note owed,
-so resuming afterwards finds nothing stale to take a snapshot of.
+so resuming afterwards finds nothing stale to take a snapshot of. Nothing
+waits for it, sync included: a version pulled first for such a note is held
+by the fourth row, and the release writes whichever version is held when
+its transaction reads it.
 
 **Showing the arriving version means replacing the `EditorState`.**
 AppFlowy's `Document` is final on it, so a new document is a new state; the
 session swaps the field, re-subscribes its transaction listener and
 notifies, and `AppFlowyEditor.didUpdateWidget` picks the new one up. The
 undo history goes with it, which is honest — it described a document this
-note no longer has. This only ever happens on the middle row of the table
+note no longer has. This only ever happens on the second row of the table
 above, so there is nothing of the user's in that history to lose.
+
+#### A hold outlives its session, so whether a note is open does not decide whether a version applies
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/domain/note_service.dart
+    - frontend/lib/notes/data/held_note_version_repository.dart
+```
+
+It reads as though it should: a version is held under an editor, so a note
+with no editor open applies what arrives. But the hold is released after the
+editor has gone, and nothing that pulls waits for the release. Two windows
+are open:
+
+- **At launch.** `releaseHeldVersions` runs from a post-frame callback
+  nothing awaits (`app.dart`), so the first flush can pull a newer version
+  for a note that holds one and is open nowhere.
+- **In `endSession`.** The note leaves `_openNotes` first, and its release
+  runs after the discard.
+
+A version applied in either window lands in the tables the release copies
+the user's text out of. The release then writes the older held version over
+the newer one, and its copy holds the newer version instead of what the user
+typed, which is gone from the device. So what decides is whether the note
+*holds* a version, read from `held_note_versions` — never from `_heldNotes`,
+which a new process starts empty.
+
+Two more steps belong inside a transaction for the same reason. `_release`
+reads the held version inside its own: read before it, a version held in
+between replaces the row, and the release writes the older version and then
+deletes the newer one. `holdIfEditing` decides and holds in one: apart, a
+release committing between the two leaves a version held on a note with
+nothing left to release it, frozen until the next launch — which then copies
+the account's own version and tells the user it kept their text. Both rest
+on drift running one transaction at a time on a connection, which is also
+why neither may be split back into a check and a separate write.

@@ -17,9 +17,13 @@ class HeldNoteVersionRepository {
 
   /// Holds [contentJson] for [noteId], replacing anything already held.
   ///
-  /// [supersedes] is written only by the first hold. A second version
-  /// arriving during the same session replaces what is held but not what the
-  /// local text forked off, which has not changed.
+  /// [supersedes] is written only by the first hold. A later version —
+  /// arriving during the same session, or after it while the hold waits for
+  /// its release — replaces what is held but not what the local text forked
+  /// off, which has not changed.
+  ///
+  /// A read and then a write, so the caller runs it inside the transaction
+  /// that decided to hold.
   Future<void> hold(
     String noteId, {
     required String contentJson,

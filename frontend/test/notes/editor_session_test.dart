@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/data/held_note_version_repository.dart';
+import 'package:keepclone/notes/domain/held_note_version.dart';
 import 'package:keepclone/notes/domain/label_hashtag.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
@@ -27,6 +32,62 @@ String arrivingVersion(String title, String text) {
     updatedAt: now,
     document: document.toJson(),
   ).encode();
+}
+
+/// The real transactor, with one thing allowed to happen just before the
+/// next transaction opens.
+///
+/// It reaches the moment between deciding to release a note and the
+/// release's own transaction, which no sequence of awaited calls lands in.
+class _InterleavingTransactor implements Transactor {
+  _InterleavingTransactor(AppDatabase database)
+    : _real = DatabaseTransactor(database);
+
+  final Transactor _real;
+  Future<void> Function()? _interleaved;
+
+  /// Runs [interleaved] once, before the next transaction that is not nested
+  /// in another.
+  void beforeNextTransaction(Future<void> Function() interleaved) =>
+      _interleaved = interleaved;
+
+  @override
+  Future<T> run<T>(Future<T> Function() work) async {
+    final interleaved = _interleaved;
+    if (interleaved != null && !Transactor.inTransaction) {
+      _interleaved = null;
+      await interleaved();
+    }
+    return _real.run(work);
+  }
+}
+
+/// The real held-version table, with one thing allowed to happen just after
+/// the next read of a note's held version, before the reader acts on it.
+///
+/// It reaches the moment between a hold deciding and writing: a release that
+/// commits there is what would leave a version held on a note with nothing
+/// left to release it.
+class _InterruptedHeldVersions extends HeldNoteVersionRepository {
+  _InterruptedHeldVersions(super.db);
+
+  Future<void> Function()? _interruption;
+
+  /// Runs [interruption] once, after the next read.
+  ///
+  /// In the zone this is called from rather than the reader's, so that a
+  /// transaction the reader is inside is not the interruption's too.
+  void afterNextRead(Future<void> Function() interruption) =>
+      _interruption = Zone.current.bindCallback(interruption);
+
+  @override
+  Future<HeldNoteVersion?> heldFor(String noteId) async {
+    final held = await super.heldFor(noteId);
+    final interruption = _interruption;
+    _interruption = null;
+    if (interruption != null) await interruption();
+    return held;
+  }
 }
 
 void main() {
@@ -329,14 +390,17 @@ void main() {
   group('a version arriving under a live editor', () {
     /// A note the account already has, with nothing outstanding on it -- the
     /// state a session opens into when the user is only reading.
-    Future<EditorSession> aSettledNote(String title) async {
-      final note = await noteService.createNote();
-      await noteService.updateTitle(note.id, title);
-      await noteService.flushPending(note.id);
+    ///
+    /// Opened [on] the services given, or on the ones every test here shares.
+    Future<EditorSession> aSettledNote(String title, {TestServices? on}) async {
+      final notes = on?.notes ?? noteService;
+      final note = await notes.createNote();
+      await notes.updateTitle(note.id, title);
+      await notes.flushPending(note.id);
       return EditorSession.open(
         noteId: note.id,
-        noteService: noteService,
-        labelService: labelService,
+        noteService: notes,
+        labelService: on?.labels ?? labelService,
       );
     }
 
@@ -363,6 +427,36 @@ void main() {
               ..where((t) => t.title.equals(title))
               ..where((t) => t.copyCause.isNotNull()))
             .get();
+
+    /// A note titled "shared" whose editor took a version while it still
+    /// owed a snapshot of "my text" -- and was never closed, which is what a
+    /// process killed with the editor open leaves.
+    Future<String> aNoteHoldingAVersion({String? supersedes}) async {
+      final session = await aSettledNote('shared');
+      addTearDown(session.dispose);
+      await type(session, 'my text');
+      await gateway.receive(
+        session.note.id,
+        arrivingVersion('from the laptop', 'their text'),
+        supersedes: supersedes,
+      );
+      return session.note.id;
+    }
+
+    /// A second stack over the same database, which is what a relaunch is.
+    TestServices relaunch({
+      Transactor? transactor,
+      HeldNoteVersionRepository? heldVersions,
+    }) {
+      final queue = SnapshotQueue(database, debounce: const Duration(hours: 1));
+      addTearDown(queue.dispose);
+      return TestServices(
+        database,
+        queue,
+        transactor: transactor,
+        heldVersions: heldVersions,
+      );
+    }
 
     test('is shown when the editor has nothing outstanding', () async {
       // A note you are reading stays live, as it does in Keep. Nothing of
@@ -516,5 +610,172 @@ void main() {
         check(await copiesTitled('shared')).length.equals(1);
       },
     );
+
+    test('still waits after a relaunch, while the note holds one', () async {
+      // Nothing waits for the launch release, so sync can pull first. With
+      // no editor open, applying would put the newer version in the tables
+      // the release copies the user's text out of.
+      final noteId = await aNoteHoldingAVersion();
+      final relaunched = relaunch();
+
+      await relaunched.gateway.receive(
+        noteId,
+        arrivingVersion('second', 'their second'),
+      );
+
+      final stored = await relaunched.notes.getNote(noteId);
+      check(stored).isNotNull().has((n) => n.title, 'title').equals('shared');
+      check(
+        await relaunched.notes.loadDocumentJson(noteId),
+      ).isNotNull().contains('my text');
+      check(await relaunched.notes.isHolding(noteId)).isTrue();
+    });
+
+    test('is kept by the launch release when sync pulls it first', () async {
+      final noteId = await aNoteHoldingAVersion();
+      final relaunched = relaunch();
+      await relaunched.gateway.receive(
+        noteId,
+        arrivingVersion('second', 'their second'),
+      );
+
+      await relaunched.notes.releaseHeldVersions();
+
+      final settled = await relaunched.notes.getNote(noteId);
+      check(settled).isNotNull().has((n) => n.title, 'title').equals('second');
+      check(
+        await relaunched.notes.loadDocumentJson(noteId),
+      ).isNotNull().contains('their second');
+      final copies = await copiesTitled('shared');
+      check(copies).length.equals(1);
+      check(
+        await relaunched.notes.loadDocumentJson(copies.single.id),
+      ).isNotNull().contains('my text');
+      check(await relaunched.notes.isHolding(noteId)).isFalse();
+    });
+
+    test(
+      'keeps what the local text forked off when it replaces a held one',
+      () async {
+        // The newer version says more about the account, and nothing more
+        // about where the user's text came from.
+        final noteId = await aNoteHoldingAVersion(supersedes: 'change-opened');
+        final relaunched = relaunch();
+
+        await relaunched.gateway.receive(
+          noteId,
+          arrivingVersion('second', 'their second'),
+          supersedes: 'change-from-the-laptop',
+        );
+
+        final held = await database
+            .select(database.heldNoteVersions)
+            .getSingle();
+        check(held.contentJson).contains('their second');
+        check(held.supersedes).equals('change-opened');
+      },
+    );
+
+    test(
+      'is kept by a launch release that had already decided to run',
+      () async {
+        // The release is decided from one read of the table and acts in a
+        // transaction after it. A version held in between replaces the row,
+        // so a release acting on what it read first would write the older
+        // version and delete the newer one.
+        final noteId = await aNoteHoldingAVersion();
+        final transactor = _InterleavingTransactor(database);
+        final relaunched = relaunch(transactor: transactor);
+        transactor.beforeNextTransaction(() async {
+          await relaunched.gateway.receive(
+            noteId,
+            arrivingVersion('second', 'their second'),
+          );
+        });
+
+        await relaunched.notes.releaseHeldVersions();
+
+        final settled = await relaunched.notes.getNote(noteId);
+        check(
+          settled,
+        ).isNotNull().has((n) => n.title, 'title').equals('second');
+        final copies = await copiesTitled('shared');
+        check(copies).length.equals(1);
+        check(
+          await relaunched.notes.loadDocumentJson(copies.single.id),
+        ).isNotNull().contains('my text');
+        check(await relaunched.notes.isHolding(noteId)).isFalse();
+      },
+    );
+
+    test(
+      'is kept by a closing editor that had already decided to release',
+      () async {
+        // The same moment in the other release: the session is over, so the
+        // note is no longer open, and its release has not run yet.
+        final queue = SnapshotQueue(
+          database,
+          debounce: const Duration(hours: 1),
+        );
+        addTearDown(queue.dispose);
+        final transactor = _InterleavingTransactor(database);
+        final services = TestServices(database, queue, transactor: transactor);
+        final session = await aSettledNote('shared', on: services);
+        await type(session, 'my text');
+        final noteId = session.note.id;
+        await services.gateway.receive(
+          noteId,
+          arrivingVersion('from the laptop', 'their text'),
+        );
+        transactor.beforeNextTransaction(() async {
+          await services.gateway.receive(
+            noteId,
+            arrivingVersion('second', 'their second'),
+          );
+        });
+
+        session.dispose();
+        await pumpEventQueue();
+
+        final settled = await services.notes.getNote(noteId);
+        check(
+          settled,
+        ).isNotNull().has((n) => n.title, 'title').equals('second');
+        final copies = await copiesTitled('shared');
+        check(copies).length.equals(1);
+        check(
+          await services.notes.loadDocumentJson(copies.single.id),
+        ).isNotNull().contains('my text');
+        check(await services.notes.isHolding(noteId)).isFalse();
+      },
+    );
+
+    test('is never left held on a note whose release has committed', () async {
+      // Deciding to hold and writing the hold commit together. Apart, a
+      // release committing between them would find the older version, and
+      // the newer one would be held on a note with nothing left to release:
+      // frozen until the next launch, which would then copy the account's
+      // own version and say it kept the user's text.
+      final noteId = await aNoteHoldingAVersion();
+      final heldVersions = _InterruptedHeldVersions(database);
+      final relaunched = relaunch(heldVersions: heldVersions);
+      late Future<void> release;
+      heldVersions.afterNextRead(() {
+        release = relaunched.notes.releaseHeldVersions();
+        // As far as it can get: all the way, unless something holds it back.
+        return pumpEventQueue();
+      });
+
+      await relaunched.gateway.receive(
+        noteId,
+        arrivingVersion('second', 'their second'),
+      );
+      await release;
+
+      check(await relaunched.notes.isHolding(noteId)).isFalse();
+      final settled = await relaunched.notes.getNote(noteId);
+      check(settled).isNotNull().has((n) => n.title, 'title').equals('second');
+      check(await copiesTitled('shared')).length.equals(1);
+    });
   });
 }

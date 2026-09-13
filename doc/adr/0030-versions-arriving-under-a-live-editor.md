@@ -149,6 +149,11 @@ screen is doing:
 notion of dirtiness beside it. Two notions would eventually disagree, and
 the disagreement would be a lost edit.
 
+**A note already holding a version holds the next one too**, whether or not
+it is still open: decision 3 keeps one row per note, and a version applied
+beside a hold would be written over by the older one when that hold is
+released.
+
 **3. The hold is durable, and it holds the payload.** The pull cursor
 advances as each page is applied, so a hold that lives only in memory is a
 permanent loss the moment the process dies — the version would never be

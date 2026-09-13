@@ -14,7 +14,6 @@ import '../data/held_note_version_repository.dart';
 import '../data/note_repository.dart';
 import 'fork_lineage.dart';
 import 'fork_origin.dart';
-import 'held_note_version.dart';
 import 'note.dart';
 import 'note_attachment.dart';
 import 'note_content.dart';
@@ -105,9 +104,10 @@ class NoteService {
   /// The notes this process has held a version for.
   ///
   /// A shortcut, not the record: the table is. Closing an editor happens on
-  /// every screen pop and asks this question every time, and a hold can only
-  /// have been created by a session in *this* process — so anything the
-  /// table holds and this set does not was left by a previous one, and
+  /// every screen pop and asks this question every time, and only a hold
+  /// made in *this* process adds to it, including one for a note a previous
+  /// process left holding. So anything the table holds and this set does not
+  /// was left by a previous process and not held again since, and
   /// [releaseHeldVersions] takes those at launch.
   final Set<String> _heldNotes = {};
 
@@ -488,6 +488,11 @@ class NoteService {
   ///
   /// [discardIfEmpty] is the caller saying the note is a new one, not that it
   /// is empty: whether it holds anything is read here, from the database.
+  ///
+  /// **The note stops being open before its release runs, and it does not
+  /// stop holding.** A version arriving in between is held rather than
+  /// applied, and the release reads what is held inside its own transaction
+  /// ([_release]), so the newest version is the one that becomes the note.
   Future<void> endSession(String noteId, {bool discardIfEmpty = false}) async {
     _openNotes.remove(noteId);
     if (discardIfEmpty) await _discardIfEmpty(noteId);
@@ -495,8 +500,7 @@ class NoteService {
       await flushPending(noteId);
       return;
     }
-    final held = await _held.heldFor(noteId);
-    if (held != null) await _release(held);
+    await _release(noteId);
   }
 
   /// Throws away a note nobody ever wrote in.
@@ -537,32 +541,52 @@ class NoteService {
   Stream<String> get discardedNotes => _discards.stream;
 
   /// Takes an arriving version rather than letting it be applied, when the
-  /// note is one somebody is typing into. Says whether it did.
+  /// note is one somebody is typing into or one already holding a version.
+  /// Says whether it did.
   ///
-  /// Both halves of the test matter. A session with nothing outstanding is
-  /// not a writer — what it shows is what was already committed — so the
-  /// version applies and the editor reloads, and a note being read stays
-  /// live. A session that owes a snapshot *is* a writer, and applying
-  /// underneath it would be undone by the next keystroke
+  /// Both halves of the editor test matter. A session with nothing
+  /// outstanding is not a writer — what it shows is what was already
+  /// committed — so the version applies and the editor reloads, and a note
+  /// being read stays live. A session that owes a snapshot *is* a writer, and
+  /// applying underneath it would be undone by the next keystroke
   /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  ///
+  /// **A note already holding a version holds the next one too, open or
+  /// not.** The hold outlives its session: the release comes when the
+  /// session ends or at the next launch, and nothing waits for either. A
+  /// version applied in between would sit in the tables the release copies
+  /// the user's text out of, and the release would write the older version
+  /// over it. The table answers, not [_heldNotes], which a new process
+  /// starts with empty.
+  ///
+  /// **Deciding and holding commit together.** Apart, a release committing
+  /// between them would leave this version held on a note with nothing left
+  /// to release it.
   Future<bool> holdIfEditing(
     String noteId,
     Map<String, Object?> payload, {
     String? supersedes,
-  }) async {
+  }) {
+    return _transactor.run(() async {
+      if (!await _mustWait(noteId)) return false;
+      await _held.hold(
+        noteId,
+        contentJson: jsonEncode(payload),
+        supersedes: supersedes,
+      );
+      // Before the commit, not after it: an editor closing in between then
+      // waits on this transaction rather than missing the hold.
+      _heldNotes.add(noteId);
+      return true;
+    });
+  }
+
+  /// Whether a version arriving for [noteId] has to wait: the note holds one
+  /// already, or an editor is open on it and owes a snapshot.
+  Future<bool> _mustWait(String noteId) async {
+    if (await _held.heldFor(noteId) != null) return true;
     if (!_openNotes.contains(noteId)) return false;
-    final owes = await _gateway.hasPendingSnapshot(
-      RecordKind.note,
-      subject: noteId,
-    );
-    if (!owes) return false;
-    await _held.hold(
-      noteId,
-      contentJson: jsonEncode(payload),
-      supersedes: supersedes,
-    );
-    _heldNotes.add(noteId);
-    return true;
+    return _gateway.hasPendingSnapshot(RecordKind.note, subject: noteId);
   }
 
   /// Whether a version is waiting on this note.
@@ -602,10 +626,15 @@ class NoteService {
   /// A process killed with an editor open leaves exactly that: the version
   /// is durable, the session is not. Called once per launch, beside the
   /// snapshots the last process never took.
+  ///
+  /// **Nothing waits for it**, so sync may pull before it runs, or between
+  /// two of its releases. A version arriving for one of these notes is held
+  /// too, because the note already holds one ([holdIfEditing]), and what is
+  /// released is whatever is held when the release's transaction reads it.
   Future<void> releaseHeldVersions() async {
     for (final held in await _held.all()) {
       if (_openNotes.contains(held.noteId)) continue;
-      await _release(held);
+      await _release(held.noteId);
     }
   }
 
@@ -619,13 +648,20 @@ class NoteService {
   /// in the middle either loses that text or leaves a hold that would make a
   /// second copy at the next launch.
   ///
+  /// **The held version is read inside that transaction**, never handed in.
+  /// A newer version held between a caller's read and this transaction
+  /// replaces the row, and a release acting on the older read would write
+  /// that older version and then delete the newer one. A note with nothing
+  /// held by then is left alone: no copy, no write, no notice.
+  ///
   /// The note's queued rows leave with the copy. They hold the same local
   /// branch, and pushing one would put it straight back over the version the
   /// account settled on.
-  Future<void> _release(HeldNoteVersion held) async {
-    final noteId = held.noteId;
+  Future<void> _release(String noteId) async {
     String? copyId;
-    await _transactor.run(() async {
+    final released = await _transactor.run(() async {
+      final held = await _held.heldFor(noteId);
+      if (held == null) return false;
       final local = await snapshot(noteId);
       await _gateway.withdraw(RecordKind.note, subject: noteId);
       if (local != null) {
@@ -638,8 +674,10 @@ class NoteService {
       }
       await _writeWholeNote(noteId, NoteSnapshot.fromJson(held.payload));
       await _held.release(noteId);
+      return true;
     });
     _heldNotes.remove(noteId);
+    if (!released) return;
     final announced = copyId;
     if (announced != null) {
       _announce(_copyNotices, NoteCopyNotice.editedInTwoPlaces(announced));

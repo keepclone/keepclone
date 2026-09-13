@@ -56,7 +56,8 @@ record with one of six reasons or with nothing
 - `frozen-by-owning-domain`, from the domain that owns the kind
   (`RecordGateway.isFrozen` → `RecordHandler.isFrozen`, a virtual
   defaulting to false): it is holding a version it read perfectly well.
-  Today that is a note with a live editor and an unassembled edit
+  Today that is a note whose editor had an unassembled edit when a version
+  arrived, until that hold is released
   ([ADR-0030](../../../doc/adr/0030-versions-arriving-under-a-live-editor.md)).
 - `needs-a-newer-writer`, from `applied_record_formats`: the record's newest
   version asked for a writer this build is not

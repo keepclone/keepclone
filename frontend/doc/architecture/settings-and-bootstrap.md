@@ -11,7 +11,8 @@ settings record as a wire object is
 last-write-wins per entry, so two devices creating labels offline both keep
 theirs. A note whose editor is open with an unsaved edit is the one case
 where the overwrite does not happen at all — the version is held until the
-session ends ([`editor.md`](editor.md)).
+session ends, and so is every version of that note arriving before the hold
+is released ([`editor.md`](editor.md)).
 
 There are exactly two places `applyRemote` is not a blind overwrite, which
 makes them exactly the places someone will "fix" to match the pattern

@@ -81,7 +81,8 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   @override
   Future<String?> knownAddress() async => null;
 
-  /// Holds a version arriving for a note somebody is typing into.
+  /// Holds a version arriving for a note somebody is typing into, and every
+  /// later version of that note until the hold is released.
   ///
   /// The one kind that does, and the reason is that it is the one kind with
   /// a live writer: `EditorSession` keeps writing the note's rows for as
