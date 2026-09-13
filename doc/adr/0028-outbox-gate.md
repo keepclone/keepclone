@@ -4,7 +4,13 @@ kind: decision
 title: The outbox is gated; a held row carries a typed reason
 area: system
 status: accepted
-built: full
+built: partial
+built_note: >-
+  The gate and the five reasons are built. The code still has a sixth
+  reason, `blobsNotYetStored`, which F085 removes. The code also still
+  handles a full account the way decision 3 no longer describes: a push
+  refused `account_full` is held permanently, and a 507 is retried as a 5xx
+  (F077).
 decided: 2026-08-09
 rationale:
   - id: r1
@@ -103,14 +109,19 @@ rejected-permanently     (the server said never; see classification)
 frozen-by-quarantine     (ADR-0024: the record is quarantined on pull)
 frozen-by-owning-domain  (ADR-0030: its domain is holding a version)
 needs-a-newer-writer     (ADR-0026: the record's read-only rung)
-blobs-not-yet-stored     (ADR-0014: an attachment the server has not got)
 ```
 
 The catch never widens beyond these. A reason is a fact about the row,
 recorded on the row. The fourth was added when the ladder was built and the
 fifth when the surface was; see the 2026-08-12 and 2026-08-13 revisions
 below for why each is its own reason rather than another cause of an
-existing one, and the 2026-09-10 and 2026-09-11 revisions for the sixth.
+existing one.
+
+**An attachment is not a reason.** A note is pushed whether or not the
+server has its attachments' bytes yet, which move on a loop of their own
+([ADR-0014](0014-attachments-as-content-addressed-blobs.md)). Holding the
+note until they were stored would turn every attachment problem into a note
+that does not sync.
 
 **2. The outbox is one table with a row status.** `queued` rows are what
 U002 decided — deleted on ack, no row outlives delivery. A `held(reason)`
@@ -120,12 +131,22 @@ into the same table as a third status with no payload; that is an
 implementation choice for the task, not part of this decision.
 
 **3. Failures classify as permanent or temporary.** The scheduler's
-classifier gains the axis it lacks. Temporary — unreachable, 5xx, 429,
-quota — leaves rows queued for the next tick, as today. Permanent — the
+classifier gains the axis it lacks. Temporary — unreachable, 5xx, a 429
+rate limit — leaves rows queued for the next tick, as today. Permanent — the
 4xx class that says *this content* will never be accepted — holds the
 offending row instead of replaying it. A 426 is neither: it is "this
 client must update" ([ADR-0029](0029-api-version-negotiation.md)) and
 stops sync entirely rather than blaming a row.
+
+**A full account is neither, and it is not a failure of a row at all.**
+`account_full` ([ADR-0035](0035-an-accounts-storage-is-bounded.md)) says
+something about the account: the same bytes are accepted the moment there
+is room, and waiting alone never makes room. So it is one state of the
+account rather than a hold on each refused row. While it stands, nothing
+that adds bytes is sent. Everything that frees space still goes out, and
+the user is told the account is full and how to free space. The client
+learns there is room again from the account's storage figures, not by
+sending the refused writes again.
 
 **4. A rejected record does not take the batch with it.** Push becomes
 **atomic per record** rather than per request: the server groups a batch by
@@ -221,60 +242,6 @@ and [ADR-0012](0012-blind-append-only-log.md), whose push contract decision
 4 changes from per-request to per-record atomicity.
 
 ## Revisions
-
-- **2026-09-11** — The sixth reason is built (task `F078`), with the
-  `attachments` field it was waiting on. The gate reads the pending-upload
-  set once per pass and asks the record's own domain which hashes its
-  queued payload names, through a `RecordHandler.blobsIn` hook that
-  defaults to none — so a kind with nothing to say answers without knowing
-  the question was about attachments
-  ([ADR-0023](0023-records-route-to-their-domain.md)).
-
-  **It is last in the precedence**, after the fork check. Every reason
-  above it is something this device cannot resolve on its own; this one
-  resolves itself on the next flush that finishes the upload. A record
-  that is both forked and waiting on bytes reports the fork, because that
-  is the one somebody has to act on.
-
-  **It is filtered out of what the shell reports**, beside
-  `frozen-by-owning-domain` and for the same reason: nothing has gone
-  wrong. The row stays inside the pending count, so the edit still reads
-  as undelivered.
-
-- **2026-09-10** — The catch has a sixth reason, for attachments (task
-  `D011`). **It is not built yet.** `F069` built the pipeline underneath
-  it — sealing an attachment, keeping it, delivering it — while the hold is
-  a fact about a note *referencing* a hash, and no note can name one until
-  the note record carries an `attachments` field
-  ([ADR-0034](0034-attachments-are-a-list-on-the-note-record.md)). The gate
-  asks the domain that owns the record rather than reading a note's field
-  itself ([ADR-0023](0023-records-route-to-their-domain.md)), so the hold
-  lands with that field and not before it.
-
-  **`blobs-not-yet-stored`.** A note naming a blob the server has not got
-  is a note no sibling can render, and
-  [ADR-0014](0014-attachments-as-content-addressed-blobs.md) addresses a
-  blob by content hash rather than by anything a fetch could resolve
-  another way. So the row waits for its bytes.
-
-  It is its own reason rather than a cause of an existing one for the
-  argument decision 1 already makes: the reason is a fact about the row,
-  and the two surfaces that read it want different words. It is not a
-  conflict, nothing is quarantined, no domain is holding a version, and no
-  writer is too old — it is the one hold that resolves without anyone
-  deciding anything, as soon as an upload finishes.
-
-  The alternatives were to push the note anyway and let siblings show a
-  broken image until the uploading device returns, or to upload
-  synchronously before the edit commits — which would make attaching
-  something you cannot do offline, against
-  [ADR-0021](0021-foreground-sync-and-best-effort-delivery.md).
-
-  **Decision 3's classification is untouched here.** Its temporary list
-  names "quota", which is right for a rate limit and wrong for an account
-  that is full — that one does not free itself by waiting. Correcting it
-  belongs with the task that owns the behaviour (`F077`), not with this
-  one.
 
 - **2026-08-13** — The third reason was two facts under one word, and the
   catch has a fifth (task `F046`).

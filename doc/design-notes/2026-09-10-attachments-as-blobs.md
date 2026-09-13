@@ -1,5 +1,12 @@
 # Attachments, from a one-line inventory row to ten tasks
 
+> **Outdated in part — read
+> [`2026-09-13-attachments-simplified.md`](2026-09-13-attachments-simplified.md)
+> first.** No longer true: deduplication, collecting orphans by a sweep
+> and its rails, a note held until its blobs are stored, and fetching
+> blobs only when drawn. Still true: where a note's reference lives, and
+> what the server may count. ADR-0014 is the current record.
+
 - **Area**: system
 - **Date**: 2026-09-10
 - **Occasion**: preparing `F015`, the last task in v2, whose own

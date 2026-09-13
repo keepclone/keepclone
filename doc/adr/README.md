@@ -62,7 +62,7 @@ record's `## Revisions` section and in git.
 | [0011](0011-one-snapshot-per-note.md) | One snapshot per note — no note/document split on the wire | System | Accepted, built |
 | [0012](0012-blind-append-only-log.md) | The change log records only what the server must know | System | Accepted, built |
 | [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | System | Accepted, built |
-| [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, not inlined content | System | Accepted, built |
+| [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, each belonging to one note | System | Accepted, partly built |
 | [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | System | Accepted, partly built; minting, the manual order and the drag that writes it all ship; the rebalance in "Rebalancing" is not built and no task exists for it |
 | [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | System | Accepted, partly built; the retention policy is deferred, deliberately and by name |
 | [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | System | Superseded by [0018](0018-records-on-the-wire.md) |
@@ -76,12 +76,12 @@ record's `## Revisions` section and in git.
 | [0025](0025-backend-slices-own-their-tables.md) | A backend slice owns its tables and is reached by a named call | Backend | Accepted, built |
 | [0026](0026-payload-format-versioning.md) | Payload formats are versioned; readers degrade deliberately | System | Accepted, built |
 | [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | System | Accepted, built |
-| [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | System | Accepted, built |
+| [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | System | Accepted, partly built |
 | [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | System | Accepted, built |
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | System | Accepted, built |
 | [0031](0031-the-notes-list-computes-its-own-layout.md) | The notes list computes its own layout | Client | Accepted, built |
 | [0032](0032-what-the-app-says-about-sync.md) | Sync is reported on two axes — what it is doing, and whether it can | Client | Accepted, built |
 | [0033](0033-note-colour-is-a-hex-rendered-per-brightness.md) | A note's colour is a hex on the record, rendered per brightness | System | Accepted, built |
-| [0034](0034-attachments-are-a-list-on-the-note-record.md) | A note's attachments are a list on its record, not nodes in its document | System | Accepted, not built |
-| [0035](0035-an-accounts-storage-is-bounded.md) | An account's storage is bounded per deployment, and the ceiling never refuses a way out | System | Accepted, built |
+| [0034](0034-attachments-are-a-list-on-the-note-record.md) | A note's attachments are a list on its record, not nodes in its document | System | Accepted, built |
+| [0035](0035-an-accounts-storage-is-bounded.md) | An account's storage is bounded per deployment, and the ceiling never refuses a way out | System | Accepted, partly built |
 | [0036](0036-a-hosted-plan-is-a-blind-signed-entitlement.md) | A hosted plan reaches the server as a blind-signed entitlement, so the control plane never learns an account | Auth | Accepted, not built |

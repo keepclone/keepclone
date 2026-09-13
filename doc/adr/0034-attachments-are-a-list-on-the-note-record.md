@@ -4,10 +4,7 @@ kind: decision
 title: A note's attachments are a list on its record, not nodes in its document
 area: system
 status: accepted
-built: partial
-built_note: >-
-  the field, its refusals, the outbox hold and the grid that draws one are
-  built; nothing produces an attachment from a screen yet
+built: full
 decided: 2026-09-10
 rationale:
   - id: r1
@@ -27,9 +24,10 @@ rationale:
   - id: r3
     kind: logical
     claim: >-
-      Orphan collection asks "which hashes does this note reference" of
-      every note in the account. Against a field that is one read; against
-      a document it is a tree walk per note, on the device, every sweep.
+      Deleting a note deletes the blobs it names, copying one seals them
+      again, and a device keeping every attachment walks every note's
+      list. Against a field each is one read; against a document it is a
+      tree walk per note, on the device.
   - id: r4
     kind: logical
     claim: >-
@@ -48,7 +46,8 @@ alternatives:
     rejected_because: >-
       It buys placement Keep does not offer, and costs a custom node
       builder, a second meaning for `holdsContent` and the card preview,
-      and a document walk per note in every orphan sweep.
+      and a document walk per note wherever a note's attachments are
+      listed.
   - name: A separate attachments record, keyed to the note
     rejected_because: >-
       ADR-0011 has one snapshot per note precisely so that two halves
@@ -95,10 +94,10 @@ generation bump, and under
 address that is not 64 lowercase hex, no `mime`, or an image missing either
 dimension holds the whole record under
 [ADR-0024](0024-unapplicable-records-are-quarantined.md). Dropping the
-entry instead would make it a reference that vanished — and ADR-0014's
-collection sweep deletes the blob nothing references, so a silently dropped
-entry costs the account a live attachment. A held record is reversible; a
-collected blob is not.
+entry instead would make it a reference that vanished: the next edit written
+from this device would take the picture off the note for every device,
+without anybody having removed it. A held record is reversible; a picture
+gone from a note is not visibly so.
 
 The blobs themselves are stored and addressed by
 [ADR-0014](0014-attachments-as-content-addressed-blobs.md). This record
@@ -127,10 +126,10 @@ everything, is the tidier shape and it was rejected on a concrete cost.
 height a declared function of its content, predicted before the card is
 built, and its test asserts the prediction matches the laid-out height
 *exactly* — a tolerance there was considered and refused. A device lays out
-the grid before fetching any blob bytes, because fetching them lazily is
-the point. Dimensions inside the blob would be unreachable until after the
-download that laziness exists to avoid, and the list would have nothing to
-reserve space with.
+the grid before the bytes are there — on a sibling that has a note and not
+yet its pictures, on a first sync, and on the web, which fetches on demand.
+Dimensions inside the blob would be unreachable until the download, and the
+list would have nothing to reserve space with.
 
 What that costs is a single source of truth: the note could disagree with
 the blob. Only a buggy client can cause that — the host cannot, per the
@@ -155,11 +154,12 @@ is split or merged. A field needs none of that.
 replacing it is expensive; the corollary is not to grow custom node types
 without cause.
 
-**Orphan collection reads this field on every note.** ADR-0014 leaves the
-client to identify which blobs nothing references, which means enumerating
-the reference set across the whole account. As a field that is one read per
-note. Inside the document it is a tree walk per note, every sweep, on a
-phone. The collection design ADR-0014 now carries assumes the cheap form.
+**The client reads this field on every note.** Deleting a note deletes the
+blobs it names, a copy seals them again, and a device keeping every
+attachment of the account walks every note's list
+([ADR-0014](0014-attachments-as-content-addressed-blobs.md)). As a field
+that is one read per note. Inside the document it is a tree walk per note,
+on a phone.
 
 ## Why not its own record
 
@@ -183,17 +183,14 @@ card decides what to draw, and wherever a preview is derived.
 
 It refines [ADR-0011](0011-one-snapshot-per-note.md), whose one-payload
 decision is the reason a separate attachments record was rejected, and
-[ADR-0014](0014-attachments-as-content-addressed-blobs.md), whose
-collection design rests on this field being cheap to read.
+[ADR-0014](0014-attachments-as-content-addressed-blobs.md), whose deletion,
+copying and full copy all read this field on every note.
 
-The field, its refusals and the outbox hold are built (`F078`), and so is
-the reading end: a note's pictures are a collage above its title on the card
-and in the editor, laid out from the dimensions on the record and never from
-a byte, and a tile in the editor opens a viewer that can take one off
-(`F070`,
-[`frontend/doc/architecture/attachment-grid.md`](../../frontend/doc/architecture/attachment-grid.md)).
-What is still missing is the producing end: nothing on a screen puts an
-entry on a note.
+The field and its refusals are built (`F078`). A note's pictures are a
+collage above its title on the card and in the editor, laid out from the
+dimensions on the record and never from a byte
+([`frontend/doc/architecture/attachment-grid.md`](../../frontend/doc/architecture/attachment-grid.md)),
+and a picture reaches a note from the editor's add sheet.
 
 **It grew inside payload generation 1, and nothing was bumped.** The
 question this record left open — whether an older reader seeing the field

@@ -16,10 +16,15 @@ produced and what stayed open.
   CRDT would buy over keep-both, why it needs no fork-tolerant wire, the
   block identity AppFlowy does not persist, and why the answer is still no.
 - [`2026-09-10-attachments-as-blobs.md`](2026-09-10-attachments-as-blobs.md)
-  — where a note's attachment reference lives, what the server may count
-  and what it may not, the four rails orphan collection stands on and the
-  race a blob upload leaves open because it consumes no `seq`.
+  — where a note's attachment reference lives and what the server may
+  count. **Outdated in part**: its dedupe, orphan collection and note hold
+  are replaced by the 2026-09-13 note.
 - [`2026-09-12-blind-signed-entitlements.md`](2026-09-12-blind-signed-entitlements.md)
   — how a hosted plan reaches a server that must not know who paid: the
   three integrations weighed, the payment and renewal cycle, and why the
   join between plane and account is removed rather than guarded.
+- [`2026-09-13-attachments-simplified.md`](2026-09-13-attachments-simplified.md)
+  — why a refused attachment turned into five forks, the three couplings
+  behind it, and what replaced them: one note per attachment, explicit
+  deletes, a note that never waits for its bytes, and a full copy on every
+  device.

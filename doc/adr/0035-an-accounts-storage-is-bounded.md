@@ -4,7 +4,12 @@ kind: decision
 title: An account's storage is bounded per deployment, and the ceiling never refuses a way out
 area: system
 status: accepted
-built: full
+built: partial
+built_note: >-
+  The check, both refusals and the storage fields are built. Deleting a
+  blob, which §4 names as never refused, does not exist yet (F084); until it
+  does, the call that is never refused is `blobs:collect`, which F084
+  removes.
 decided: 2026-09-12
 rationale:
   - id: r1
@@ -19,7 +24,7 @@ rationale:
     claim: >-
       A full account does not free itself by waiting. It frees when the
       user frees it, and the calls that do that — purging records and
-      snapshots, collecting blobs — add no bytes. Refusing any of them
+      snapshots, deleting blobs — add no bytes. Refusing any of them
       would turn the ceiling into a trap with no exit; so would refusing
       the key material an account cannot open without.
   - id: r3
@@ -103,7 +108,7 @@ so two pushes racing each other cannot both find room. It counts the
 group's bytes minus any snapshot whose `client_change_id` is already
 stored (r4). On upload it runs after the body has been read and before
 the row is written, and a blob the account already holds is not counted —
-a dedup hit adds nothing. Both sums are over `content_bytes` and
+a replayed upload adds nothing. Both sums are over `content_bytes` and
 `size_bytes`; no statement names `content_json` or `bytes`
 ([ADR-0001](0001-server-never-reads-note-content.md)).
 
@@ -122,11 +127,10 @@ GET  /account/storage    gains limit_bytes and limit_until, both absent
 `blob_too_large` because it says something about the account and nothing
 about the content: the same bytes are accepted the moment space is freed.
 What the client does with it is [ADR-0028](0028-outbox-gate.md) §3's
-question, whose "quota" under *temporary* was written about a rate limit
-and is corrected by `F077`, not here.
+answer: a full account is a state of the account, not a failure of a row.
 
 **4. Four calls are never refused by the ceiling.** `records:purge`,
-`snapshots:purge` and `blobs:collect`, because they are how an account
+`snapshots:purge` and deleting a blob, because they are how an account
 gets back under; and `PUT /account/key-material`, because an account
 without its keyring is not an account and 16 KiB is not a quota (r2). A
 ceiling that could refuse any of these would have no exit.
@@ -157,7 +161,7 @@ shape the refusal takes. It refines
 and said enforcement was not there yet — this is the enforcement. The
 attachment half of the figure is
 [ADR-0014](0014-attachments-as-content-addressed-blobs.md)'s, whose
-rejection of "never collect orphans" rested on a ceiling one day existing.
+explicit deletion is how an account at its ceiling gets room back.
 
 Built by `F035`. `StorageCeiling` in `account/` is the check, and
 `backend/doc/architecture/api.md` describes both refusals and the fields
