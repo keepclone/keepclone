@@ -300,8 +300,21 @@ abstract class RecordHandler<P> {
   /// (`doc/adr/0027-fork-detection-and-resolution.md`).
   ///
   /// Runs inside the transaction that drops the row, so anything written
-  /// here commits with that drop or not at all.
+  /// here commits with that drop or not at all. [json] is what [prepareFork]
+  /// returned for it, and is written as it is.
   Future<ForkOutcome> resolveFork(String recordId, Map<String, Object?> json);
+
+  /// Runs before the transaction [resolveFork] runs in; what it returns is
+  /// what [resolveFork] is handed. Default: unchanged.
+  ///
+  /// For work a resolution needs that must not hold the database: a note
+  /// seals the pictures its conflict copy keeps beside the note, which is up
+  /// to 10 MiB each (`doc/adr/0014-attachments-as-content-addressed-blobs.md`
+  /// §4). What it decides is not checked again inside the transaction.
+  Future<Map<String, Object?>> prepareFork(
+    String recordId,
+    Map<String, Object?> json,
+  ) async => json;
 
   /// What this kind makes of the records the account has deleted, and which
   /// of them it is finished with.
@@ -326,9 +339,20 @@ abstract class RecordHandler<P> {
   /// what makes the default safe: it keeps nothing and agrees to nothing.
   ///
   /// Runs inside the transaction that drops those records, so anything
-  /// written here commits with the drop or not at all.
+  /// written here commits with the drop or not at all. [deleted] is what
+  /// [prepareDeleted] returned, and is acted on as it is.
   Future<List<String>> resolveDeleted(List<DeletedRecord> deleted) async =>
       const [];
+
+  /// Runs before the transaction [resolveDeleted] runs in; what it returns is
+  /// what [resolveDeleted] is handed. Default: unchanged.
+  ///
+  /// The counterpart of [prepareFork] for the rejoin pass, and for the same
+  /// reason: a note seals the pictures of every copy it will restore, and the
+  /// pass is one transaction over every deleted record.
+  Future<List<DeletedRecord>> prepareDeleted(
+    List<DeletedRecord> deleted,
+  ) async => deleted;
 
   /// Records of this kind the account may now drop entirely, if any.
   ///

@@ -23,14 +23,8 @@ class BlobStore {
   /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
   Future<void> storeAttached({
     required String ciphertextHash,
-    required String plaintextHash,
     required List<int> bytes,
-  }) => _store(
-    ciphertextHash: ciphertextHash,
-    plaintextHash: plaintextHash,
-    bytes: bytes,
-    uploadedAt: null,
-  );
+  }) => _store(ciphertextHash: ciphertextHash, bytes: bytes, uploadedAt: null);
 
   /// Keeps a blob the server just handed back, already confirmed.
   ///
@@ -38,22 +32,15 @@ class BlobStore {
   /// the pending set.
   Future<void> storeFetched({
     required String ciphertextHash,
-    required String plaintextHash,
     required List<int> bytes,
   }) => _store(
     ciphertextHash: ciphertextHash,
-    plaintextHash: plaintextHash,
     bytes: bytes,
     uploadedAt: DateTime.now(),
   );
 
   Future<List<int>?> bytesOf(String ciphertextHash) =>
       _bytes.read(ciphertextHash);
-
-  /// The address this device already holds for these plaintext bytes, or null
-  /// when it holds none.
-  Future<String?> addressForPlaintext(String plaintextHash) =>
-      _repository.addressForPlaintext(plaintextHash);
 
   /// Every blob the server has not confirmed, oldest first.
   Future<List<String>> pendingUploads() => _repository.pendingUploads();
@@ -86,14 +73,12 @@ class BlobStore {
   /// reader downstream trusts the row.
   Future<void> _store({
     required String ciphertextHash,
-    required String plaintextHash,
     required List<int> bytes,
     required DateTime? uploadedAt,
   }) async {
     await _bytes.write(ciphertextHash, bytes);
     await _repository.upsert(
       ciphertextHash: ciphertextHash,
-      plaintextHash: plaintextHash,
       sizeBytes: bytes.length,
       storedAt: DateTime.now(),
       uploadedAt: uploadedAt,

@@ -11,8 +11,8 @@ import 'blob_image.dart';
 /// wants from it that the note cannot offer is taking it off again.
 ///
 /// **It never removes a blob.** The bar drops the note's *reference*; the
-/// bytes stay, because another note may hold the same content-addressed blob
-/// and deciding that nothing references one is an account-wide sweep
+/// bytes stay, because reclaiming a blob is the collection sweep's, once no
+/// note in the account names it
 /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
 ///
 /// It is handed the list rather than watching one, and the caller rebuilds it

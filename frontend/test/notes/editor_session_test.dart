@@ -10,16 +10,25 @@ import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/domain/held_note_version.dart';
 import 'package:keepclone/notes/domain/label_hashtag.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/blob_envelope.dart';
+import 'package:keepclone/sync/domain/blob_service.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/notes/domain/editor_session.dart';
+import '../support/test_blobs.dart';
+import '../support/test_keys.dart';
 import '../support/test_services.dart';
 
 /// A version as another device would have pushed it.
-String arrivingVersion(String title, String text) {
+String arrivingVersion(
+  String title,
+  String text, {
+  List<NoteAttachment> attachments = const [],
+}) {
   final now = DateTime.now();
   final document = Document.blank()..insert([0], [paragraphNode(text: text)]);
   return NoteSnapshot(
@@ -30,8 +39,38 @@ String arrivingVersion(String title, String text) {
     labelIds: const [],
     createdAt: now,
     updatedAt: now,
+    attachments: attachments,
     document: document.toJson(),
   ).encode();
+}
+
+/// The account's attachment pipeline over one stack's blob store, with one
+/// thing allowed to happen just before it next seals a picture again.
+///
+/// It reaches the moment a closing editor is sealing its copy's pictures,
+/// which lasts as long as the pictures are large and which no sequence of
+/// awaited calls lands in.
+class _InterruptedBlobService extends BlobService {
+  _InterruptedBlobService(TestServices services)
+    : super(
+        envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+        store: services.blobStore,
+        transport: UnreachableBlobServer(),
+      );
+
+  Future<void> Function()? _interruption;
+
+  /// Runs [interruption] once, before the next picture is sealed again.
+  void beforeNextCopy(Future<void> Function() interruption) =>
+      _interruption = interruption;
+
+  @override
+  Future<String?> copyHeld(String ciphertextHash) async {
+    final interruption = _interruption;
+    _interruption = null;
+    if (interruption != null) await interruption();
+    return super.copyHeld(ciphertextHash);
+  }
 }
 
 /// The real transactor, with one thing allowed to happen just before the
@@ -93,6 +132,7 @@ class _InterruptedHeldVersions extends HeldNoteVersionRepository {
 void main() {
   late AppDatabase database;
   late SnapshotQueue snapshotQueue;
+  late TestServices services;
   late RecordGateway gateway;
   late NoteService noteService;
   late LabelService labelService;
@@ -103,7 +143,7 @@ void main() {
     // snapshot is the condition these tests turn on, so a timer deciding it
     // between two lines would make them mean nothing.
     snapshotQueue = SnapshotQueue(database, debounce: const Duration(hours: 1));
-    final services = TestServices(database, snapshotQueue);
+    services = TestServices(database, snapshotQueue);
     gateway = services.gateway;
     noteService = services.notes;
     labelService = services.labels;
@@ -447,6 +487,7 @@ void main() {
     TestServices relaunch({
       Transactor? transactor,
       HeldNoteVersionRepository? heldVersions,
+      BlobService? Function()? blobService,
     }) {
       final queue = SnapshotQueue(database, debounce: const Duration(hours: 1));
       addTearDown(queue.dispose);
@@ -455,6 +496,7 @@ void main() {
         queue,
         transactor: transactor,
         heldVersions: heldVersions,
+        blobService: blobService,
       );
     }
 
@@ -776,6 +818,169 @@ void main() {
       final settled = await relaunched.notes.getNote(noteId);
       check(settled).isNotNull().has((n) => n.title, 'title').equals('second');
       check(await copiesTitled('shared')).length.equals(1);
+    });
+
+    group('with pictures on the note', () {
+      List<int> pictureBytes(int seed) =>
+          List<int>.generate(256, (i) => (i * 7 + seed) % 256);
+
+      /// A picture sealed on the device [on] runs, so its bytes are there.
+      Future<NoteAttachment> aPictureHeldHere(
+        int seed, {
+        TestServices? on,
+      }) async => NoteAttachment(
+        ciphertextHash: await (on ?? services).blobService.attach(
+          pictureBytes(seed),
+        ),
+        mime: 'image/png',
+        width: 40 + seed,
+        height: 30,
+      );
+
+      /// A note titled "shared" that already names [kept], opened, typed
+      /// into, given [added], and holding a version that names [kept] too.
+      Future<EditorSession> aSessionHoldingAVersion({
+        required NoteAttachment kept,
+        required NoteAttachment added,
+        TestServices? on,
+      }) async {
+        final stack = on ?? services;
+        final session = await aSettledNote('shared', on: stack);
+        await stack.notes.attach(session.note.id, kept);
+        await stack.notes.flushPending(session.note.id);
+        await type(session, 'my text');
+        await stack.notes.attach(session.note.id, added);
+        await stack.gateway.receive(
+          session.note.id,
+          arrivingVersion('from the laptop', 'their text', attachments: [kept]),
+        );
+        return session;
+      }
+
+      Future<List<NoteAttachment>> attachmentsOf(String noteId) async =>
+          (await noteService.snapshot(noteId))!.attachments;
+
+      test('a closing editor gives the copy its own blob for what the held '
+          'version names, and hands it the rest', () async {
+        final kept = await aPictureHeldHere(1);
+        final added = await aPictureHeldHere(2);
+        final session = await aSessionHoldingAVersion(kept: kept, added: added);
+        final noteId = session.note.id;
+
+        session.dispose();
+        await pumpEventQueue();
+
+        check(await attachmentsOf(noteId)).deepEquals([kept]);
+        final copy = await attachmentsOf(
+          (await copiesTitled('shared')).single.id,
+        );
+        check(copy).length.equals(2);
+        check(
+          copy.first.ciphertextHash,
+        ).not((it) => it.equals(kept.ciphertextHash));
+        check(
+          await services.blobService.open(copy.first.ciphertextHash),
+        ).deepEquals(pictureBytes(1));
+        check(copy.last).equals(added);
+        check(await addressesNamedByTwoNotes(database)).isEmpty();
+      });
+
+      test('the launch release does the same', () async {
+        final kept = await aPictureHeldHere(1);
+        final added = await aPictureHeldHere(2);
+        final session = await aSessionHoldingAVersion(kept: kept, added: added);
+        addTearDown(session.dispose);
+        final noteId = session.note.id;
+        // The same blob files as the process that died, as a relaunch has.
+        final relaunched = relaunch(blobService: () => services.blobService);
+
+        await relaunched.notes.releaseHeldVersions();
+
+        check(await attachmentsOf(noteId)).deepEquals([kept]);
+        final copy = await attachmentsOf(
+          (await copiesTitled('shared')).single.id,
+        );
+        check(copy).length.equals(2);
+        check(
+          copy.first.ciphertextHash,
+        ).not((it) => it.equals(kept.ciphertextHash));
+        check(copy.last).equals(added);
+        check(await addressesNamedByTwoNotes(database)).isEmpty();
+      });
+
+      test('with nobody signed in, the copy keeps only what the held version '
+          'does not name', () async {
+        final queue = SnapshotQueue(
+          database,
+          debounce: const Duration(hours: 1),
+        );
+        addTearDown(queue.dispose);
+        final signedOut = TestServices(
+          database,
+          queue,
+          blobService: () => null,
+        );
+        final kept = await aPictureHeldHere(1, on: signedOut);
+        final added = await aPictureHeldHere(2, on: signedOut);
+        final session = await aSessionHoldingAVersion(
+          kept: kept,
+          added: added,
+          on: signedOut,
+        );
+        final noteId = session.note.id;
+
+        session.dispose();
+        await pumpEventQueue();
+
+        check(await attachmentsOf(noteId)).deepEquals([kept]);
+        check(
+          await attachmentsOf((await copiesTitled('shared')).single.id),
+        ).deepEquals([added]);
+      });
+
+      test('a version arriving while a closing editor seals is held, and is '
+          'the one released', () async {
+        final queue = SnapshotQueue(
+          database,
+          debounce: const Duration(hours: 1),
+        );
+        addTearDown(queue.dispose);
+        late final _InterruptedBlobService blobs;
+        final stack = TestServices(database, queue, blobService: () => blobs);
+        blobs = _InterruptedBlobService(stack);
+        final kept = await aPictureHeldHere(1, on: stack);
+        final added = await aPictureHeldHere(2, on: stack);
+        final session = await aSessionHoldingAVersion(
+          kept: kept,
+          added: added,
+          on: stack,
+        );
+        final noteId = session.note.id;
+        String? titleWhileSealing;
+        blobs.beforeNextCopy(() async {
+          await stack.gateway.receive(
+            noteId,
+            arrivingVersion('second', 'their second', attachments: [kept]),
+          );
+          titleWhileSealing = (await stack.notes.getNote(noteId))?.title;
+        });
+
+        session.dispose();
+        await pumpEventQueue();
+
+        check(titleWhileSealing).equals('shared');
+        final settled = await stack.notes.getNote(noteId);
+        check(
+          settled,
+        ).isNotNull().has((n) => n.title, 'title').equals('second');
+        final copies = await copiesTitled('shared');
+        check(copies).length.equals(1);
+        check(
+          await stack.notes.loadDocumentJson(copies.single.id),
+        ).isNotNull().contains('my text');
+        check(await stack.notes.isHolding(noteId)).isFalse();
+        check(await addressesNamedByTwoNotes(database)).isEmpty();
+      });
     });
   });
 }

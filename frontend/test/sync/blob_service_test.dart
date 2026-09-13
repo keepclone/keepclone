@@ -22,6 +22,7 @@ import '../support/test_keys.dart';
 class _FakeBlobTransport implements BlobTransport {
   final Map<String, List<int>> stored = {};
   final List<String> attempts = [];
+  final List<String> downloads = [];
 
   /// What every call throws while it is set. Null is a server that works.
   ApiException? refuseWith;
@@ -36,6 +37,7 @@ class _FakeBlobTransport implements BlobTransport {
 
   @override
   Future<Uint8List?> download(String ciphertextHash) async {
+    downloads.add(ciphertextHash);
     final refusal = refuseWith;
     if (refusal != null) throw refusal;
     final bytes = stored[ciphertextHash];
@@ -109,23 +111,27 @@ void main() {
         check(await store.pendingUploads()).deepEquals([address]);
       });
 
-      test('makes the same bytes attached twice one blob and one '
-          'upload', () async {
+      test('seals the same bytes attached twice as two blobs at two '
+          'addresses', () async {
+        // One attachment, one note: the same picture on two notes is two
+        // blobs, so removing it from one never reaches the other.
         final first = await service.attach(_bytes(1));
         final second = await service.attach(_bytes(1));
 
-        check(second).equals(first);
-        check(await store.pendingUploads()).deepEquals([first]);
+        check(second).not((it) => it.equals(first));
+        check(await store.pendingUploads()).unorderedEquals([first, second]);
+        check(await service.open(first)).deepEquals(_bytes(1));
+        check(await service.open(second)).deepEquals(_bytes(1));
       });
 
-      test('still knows those bytes after a restart', () async {
+      test('and again across a restart', () async {
         final first = await service.attach(_bytes(1));
 
         final restarted = buildService();
         final second = await restarted.attach(_bytes(1));
 
-        check(second).equals(first);
-        check(await store.pendingUploads()).deepEquals([first]);
+        check(second).not((it) => it.equals(first));
+        check(await store.pendingUploads()).unorderedEquals([first, second]);
       });
 
       test('gives different bytes different addresses', () async {
@@ -258,19 +264,18 @@ void main() {
         check(await store.pendingUploads()).isEmpty();
       });
 
-      test('reuses a downloaded blob when the same bytes are attached '
-          'here', () async {
-        // The plaintext index is written on the way in too, so an image a
-        // sibling attached and this device later picks from a gallery is
-        // one blob rather than a second one beside it.
+      test('makes a downloaded picture attached here a blob of its '
+          'own', () async {
+        // A picture a sibling attached and this device later picks from a
+        // gallery belongs to the note it is picked for.
         final elsewhere = await _sealedElsewhere(_bytes(1));
         transport.stored[elsewhere.ciphertextHash] = elsewhere.bytes;
         await service.open(elsewhere.ciphertextHash);
 
         final address = await service.attach(_bytes(1));
 
-        check(address).equals(elsewhere.ciphertextHash);
-        check(await store.pendingUploads()).isEmpty();
+        check(address).not((it) => it.equals(elsewhere.ciphertextHash));
+        check(await store.pendingUploads()).deepEquals([address]);
       });
 
       test('says a blob the account no longer holds is unavailable', () async {
@@ -309,6 +314,61 @@ void main() {
         ).throws<DecryptionFailure>();
 
         check(await store.bytesOf(sealed.ciphertextHash)).isNull();
+      });
+    });
+
+    group('copying a blob this device holds', () {
+      test('keeps the same picture at another address', () async {
+        final original = await service.attach(_bytes(1));
+
+        final copy = await service.copyHeld(original);
+
+        check(copy).isNotNull().not((it) => it.equals(original));
+        check(await service.open(copy!)).deepEquals(_bytes(1));
+        check(await service.open(original)).deepEquals(_bytes(1));
+        // The copy is this device's only one until it is delivered.
+        check(await store.pendingUploads()).unorderedEquals([original, copy]);
+      });
+
+      test('answers nothing for bytes this device does not hold, and asks '
+          'the server nothing', () async {
+        // The account has them, and a copy still does not go and get them:
+        // a copy is made inside the record flush.
+        final elsewhere = await _sealedElsewhere(_bytes(1));
+        transport.stored[elsewhere.ciphertextHash] = elsewhere.bytes;
+
+        final copy = await service.copyHeld(elsewhere.ciphertextHash);
+
+        check(copy).isNull();
+        check(transport.downloads).isEmpty();
+        check(bytes.written).isEmpty();
+      });
+
+      test('answers nothing for bytes no key on this device opens', () async {
+        final stranger = BlobEnvelope(
+          suite: testSuite(),
+          keyring: testKeyring(epochKeyByte: 0x99),
+        );
+        final sealed = await stranger.seal(_bytes(1));
+        await store.storeFetched(
+          ciphertextHash: sealed.ciphertextHash,
+          bytes: sealed.bytes,
+        );
+
+        final copy = await service.copyHeld(sealed.ciphertextHash);
+
+        check(copy).isNull();
+        check(bytes.written.keys).deepEquals([sealed.ciphertextHash]);
+        check(transport.downloads).isEmpty();
+      });
+
+      test('answers nothing for bytes that are not a blob at all', () async {
+        const address =
+            'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+        await store.storeFetched(ciphertextHash: address, bytes: _bytes(9, 8));
+
+        check(await service.copyHeld(address)).isNull();
+        check(await store.pendingUploads()).isEmpty();
       });
     });
   });

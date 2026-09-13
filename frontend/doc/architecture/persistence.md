@@ -108,11 +108,10 @@ bug.
 
 **`blobs` names bytes it does not hold.** An attachment is up to 10 MiB and
 immutable, so it sits in a file behind the `BlobBytes` port and this row is
-the index over it — the address, a device-local hash of the plaintext, the
-size, and when the server confirmed it. Two orderings hold that pair
-together, and the index on the plaintext hash is deliberately not unique;
-both are on [`attachments.md`](attachments.md), with the rest of the
-pipeline. Nothing evicts a row.
+the index over it — the address, the size, and when the server confirmed
+it. Two orderings hold that pair together; they are on
+[`attachments.md`](attachments.md), with the rest of the pipeline. Nothing
+evicts a row.
 
 `record_heads` is one row per record — the `seq` and change id of the newest
 version this device knows the server holds, and the record's kind — written

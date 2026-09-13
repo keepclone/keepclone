@@ -259,13 +259,11 @@ such address to be moved to: its name *is* the hash of these bytes, and the
 note that names it is sealed under its own record id
 ([ADR-0034](adr/0034-attachments-are-a-list-on-the-note-record.md)).
 
-**The address is the hash of the ciphertext**, so two accounts holding one
-image produce two addresses and share nothing
-([ADR-0014](adr/0014-attachments-as-content-addressed-blobs.md)). A device
-also keeps a hash of the *plaintext*, so that attaching the same bytes twice
-is one blob and one upload — that one is **device-local and never on the
-wire**, because sending it would hand the server the confirmation-of-file
-oracle convergent encryption was rejected to avoid.
+**The address is the hash of the ciphertext**, and every blob is sealed
+under a content key of its own. So two accounts holding one image produce
+two addresses and share nothing, and the same image attached to two notes,
+or twice to one, is two blobs as well: an attachment belongs to exactly one
+note ([ADR-0014](adr/0014-attachments-as-content-addressed-blobs.md)).
 
 `blob_envelope.dart` is the reference implementation.
 

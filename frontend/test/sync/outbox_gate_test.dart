@@ -7,10 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/sync/domain/blob_envelope.dart';
+import 'package:keepclone/sync/domain/blob_service.dart';
 import 'package:keepclone/sync/domain/fork_outcome.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_fetch.dart';
@@ -22,7 +25,10 @@ import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_severity.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
+import 'package:logging/logging.dart';
 
+import '../support/test_blobs.dart';
+import '../support/test_keys.dart';
 import '../support/test_services.dart';
 
 const noteRecord = '1b4e28ba-2fa1-4d3b-a3f5-cc2b7f9e1a01';
@@ -218,6 +224,25 @@ class _FakeServer implements SyncTransport {
   }
 }
 
+/// The account's attachment pipeline, noting whether a transaction was open
+/// each time it was asked to seal a picture again.
+class _WatchedBlobService extends BlobService {
+  _WatchedBlobService(TestServices services)
+    : super(
+        envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+        store: services.blobStore,
+        transport: UnreachableBlobServer(),
+      );
+
+  final List<bool> sealedInsideATransaction = [];
+
+  @override
+  Future<String?> copyHeld(String ciphertextHash) {
+    sealedInsideATransaction.add(Transactor.inTransaction);
+    return super.copyHeld(ciphertextHash);
+  }
+}
+
 /// A domain that cannot resolve a fork right now, which is what a failing
 /// device looks like at the one point the gate hands a branch over.
 class _UnresolvableHandler extends RecordHandler<Map<String, Object?>> {
@@ -265,7 +290,11 @@ class _UnresolvableHandler extends RecordHandler<Map<String, Object?>> {
   Map<String, Object?> jsonToPayload(Map<String, Object?> json) => json;
 }
 
-String notePayload(String title, {String? parentChangeId}) {
+String notePayload(
+  String title, {
+  String? parentChangeId,
+  List<NoteAttachment> attachments = const [],
+}) {
   final now = DateTime.now();
   final payload = NoteSnapshot(
     rank: 'n',
@@ -275,6 +304,7 @@ String notePayload(String title, {String? parentChangeId}) {
     labelIds: const [],
     createdAt: now,
     updatedAt: now,
+    attachments: attachments,
     document: {'text': title},
   ).encode();
   if (parentChangeId == null) return payload;
@@ -339,6 +369,7 @@ void main() {
     String recordId, {
     String title = 'typed here',
     String? parentChangeId,
+    List<NoteAttachment> attachments = const [],
   }) async {
     final clientChangeId = 'local-change-${++changeCounter}';
     await database
@@ -348,7 +379,11 @@ void main() {
             clientChangeId: clientChangeId,
             recordId: recordId,
             kind: RecordKind.note,
-            contentJson: notePayload(title, parentChangeId: parentChangeId),
+            contentJson: notePayload(
+              title,
+              parentChangeId: parentChangeId,
+              attachments: attachments,
+            ),
             createdAt: DateTime.now(),
             parentChangeId: Value(parentChangeId),
           ),
@@ -692,6 +727,202 @@ void main() {
 
       check(await rowsFor(noteRecord)).isEmpty();
       check(server.pushed).length.equals(1);
+    });
+  });
+
+  group('a forked edit holding pictures', () {
+    List<int> pictureBytes(int seed) =>
+        List<int>.generate(256, (i) => (i * 7 + seed) % 256);
+
+    /// A picture sealed on this device, so its bytes are here.
+    Future<NoteAttachment> aPictureHeldHere(
+      int seed, {
+      TestServices? on,
+    }) async => NoteAttachment(
+      ciphertextHash: await (on ?? services).blobService.attach(
+        pictureBytes(seed),
+      ),
+      mime: 'image/png',
+      width: 40 + seed,
+      height: 30,
+    );
+
+    SyncEngine engineFor(TestServices over) => SyncEngine(
+      syncRepository: syncRepository,
+      quarantine: quarantine,
+      recordGateway: over.gateway,
+      beforeFirstPull: over.beforeFirstPull,
+      transport: server,
+      transactor: over.transactor,
+      appVersion: 'test-app-1',
+      deliverPendingBlobs: () async {},
+      collectOrphanedBlobs: ({required observedSeq, required drained}) async {},
+      pendingBlobUploads: () async => const <String>{},
+    );
+
+    /// The account's version naming [accountNames] reaches this device, and
+    /// then the gate finds the edit it queued offline, naming [editNames],
+    /// forked off an older one.
+    Future<void> aForkResolvedBy(
+      SyncEngine resolving, {
+      required List<NoteAttachment> accountNames,
+      required List<NoteAttachment> editNames,
+    }) async {
+      server.writeFromSibling(
+        noteRecord,
+        notePayload('from the laptop', attachments: accountNames),
+      );
+      await resolving.flush();
+      await queueEdit(
+        noteRecord,
+        title: 'typed here',
+        parentChangeId: 'a-version-nobody-has',
+        attachments: editNames,
+      );
+      await resolving.flush();
+    }
+
+    Future<List<NoteAttachment>> attachmentsOfTheCopy() async {
+      final copies = await (database.select(
+        database.notes,
+      )..where((t) => t.copyCause.isNotNull())).get();
+      check(copies).length.equals(1);
+      return (await services.notes.snapshot(copies.single.id))!.attachments;
+    }
+
+    Future<List<NoteAttachment>> attachmentsOfTheNote() async =>
+        (await services.notes.snapshot(noteRecord))!.attachments;
+
+    test('seals again for the copy what the note still names, and hands it '
+        'what only the edit named', () async {
+      final kept = await aPictureHeldHere(1);
+      final added = await aPictureHeldHere(2);
+
+      await aForkResolvedBy(
+        engine,
+        accountNames: [kept],
+        editNames: [kept, added],
+      );
+
+      final copy = await attachmentsOfTheCopy();
+      check(copy).length.equals(2);
+      check(
+        copy.first.ciphertextHash,
+      ).not((it) => it.equals(kept.ciphertextHash));
+      check(copy.first.width).equals(kept.width);
+      check(copy.last).equals(added);
+      check(
+        await services.blobService.open(copy.first.ciphertextHash),
+      ).deepEquals(pictureBytes(1));
+      // The copy was resolved from what the hook prepared, not from the row
+      // as it was frozen: this is the only place that difference shows.
+      check(await attachmentsOfTheNote()).deepEquals([kept]);
+      check(await addressesNamedByTwoNotes(database)).isEmpty();
+    });
+
+    test('leaves off a picture it cannot seal again here, still makes the '
+        'copy, and asks no server for it', () async {
+      // Sealed somewhere else under the account's keys: the account has it,
+      // this device does not, and the copy does not go and get it.
+      final elsewhere = await BlobEnvelope(
+        suite: testSuite(),
+        keyring: testKeyring(),
+      ).seal(pictureBytes(1));
+      final keptElsewhere = NoteAttachment(
+        ciphertextHash: elsewhere.ciphertextHash,
+        mime: 'image/png',
+        width: 40,
+        height: 30,
+      );
+      // Here, and sealed under a key this device does not have.
+      final stranger = await BlobEnvelope(
+        suite: testSuite(),
+        keyring: testKeyring(epochKeyByte: 0x99),
+      ).seal(pictureBytes(3));
+      await services.blobStore.storeFetched(
+        ciphertextHash: stranger.ciphertextHash,
+        bytes: stranger.bytes,
+      );
+      final unopenable = NoteAttachment(
+        ciphertextHash: stranger.ciphertextHash,
+        mime: 'image/png',
+        width: 43,
+        height: 30,
+      );
+      final added = await aPictureHeldHere(2);
+
+      await aForkResolvedBy(
+        engine,
+        accountNames: [keptElsewhere, unopenable],
+        editNames: [keptElsewhere, unopenable, added],
+      );
+
+      check(await attachmentsOfTheCopy()).deepEquals([added]);
+      check(
+        await attachmentsOfTheNote(),
+      ).deepEquals([keptElsewhere, unopenable]);
+      check(await rowsFor(noteRecord)).isEmpty();
+    });
+
+    test('with nobody signed in, still hands the copy what only the edit '
+        'named', () async {
+      final signedOutQueue = SnapshotQueue(
+        database,
+        debounce: const Duration(hours: 1),
+      );
+      addTearDown(signedOutQueue.dispose);
+      final logged = <LogRecord>[];
+      final signedOut = TestServices(
+        database,
+        signedOutQueue,
+        blobService: () => null,
+        noteLogger: Logger.detached('test.NoteService')
+          ..level = Level.ALL
+          ..onRecord.listen(logged.add),
+      );
+      final kept = await aPictureHeldHere(1, on: signedOut);
+      final added = await aPictureHeldHere(2, on: signedOut);
+
+      await aForkResolvedBy(
+        engineFor(signedOut),
+        accountNames: [kept],
+        editNames: [kept, added],
+      );
+
+      check(await attachmentsOfTheCopy()).deepEquals([added]);
+      check(await attachmentsOfTheNote()).deepEquals([kept]);
+      // Going without a picture is said, once for the one it went without.
+      check(
+        logged.where(
+          (record) => record.message.contains('nobody is signed in'),
+        ),
+      ).single.has((record) => record.level, 'level').equals(Level.INFO);
+    });
+
+    test('seals nothing while the transaction that writes the copy is '
+        'open', () async {
+      final watchedQueue = SnapshotQueue(
+        database,
+        debounce: const Duration(hours: 1),
+      );
+      addTearDown(watchedQueue.dispose);
+      late final _WatchedBlobService watched;
+      final watchedServices = TestServices(
+        database,
+        watchedQueue,
+        blobService: () => watched,
+      );
+      watched = _WatchedBlobService(watchedServices);
+      final kept = await aPictureHeldHere(1, on: watchedServices);
+
+      await aForkResolvedBy(
+        engineFor(watchedServices),
+        accountNames: [kept],
+        editNames: [kept],
+      );
+
+      check(watched.sealedInsideATransaction).deepEquals([false]);
+      check(await attachmentsOfTheCopy()).length.equals(1);
     });
   });
 }

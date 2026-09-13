@@ -1103,14 +1103,21 @@ class SyncEngine {
   /// The resolution and the drop are one transaction. A process ending
   /// between them would either lose a branch nothing had taken over, or
   /// leave a copy behind and push the branch as well.
+  ///
+  /// **The domain prepares the branch before that transaction** and the
+  /// transaction resolves what it prepared, never the row as it was frozen.
+  /// A note seals its copy's pictures there, and a seal inside would hold
+  /// the database for as long as the pictures are large
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §4).
   Future<bool> _resolveFork(
     String recordId,
     List<QueuedSnapshot> branch,
   ) async {
     final newest = branch.last;
     _logger.info('record $recordId forked; resolving ${branch.length} row(s)');
+    final prepared = await _gateway.prepareFork(recordId, newest.contentJson);
     return _transactor.run(() async {
-      final outcome = await _gateway.resolveFork(recordId, newest.contentJson);
+      final outcome = await _gateway.resolveFork(recordId, prepared);
       if (outcome == ForkOutcome.pushAnyway) return false;
       await _syncRepository.discardQueued(
         branch.map((snapshot) => snapshot.localId),

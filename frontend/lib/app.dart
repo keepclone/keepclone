@@ -151,6 +151,8 @@ class _AppState extends State<App> {
       recordGateway: recordGateway,
       transactor: transactor,
       settingsService: _settingsModule.settingsService,
+      // Read when a copy is made, by which time the sync module exists.
+      blobService: () => _syncModule.blobService,
     );
     _authModule = AuthModule(
       authService: widget.authService,

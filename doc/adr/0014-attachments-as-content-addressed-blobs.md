@@ -6,13 +6,13 @@ area: system
 status: accepted
 built: partial
 built_note: >-
-  The store, sealing, upload and download are built, and so is the reference
-  on the note. Not yet built: explicit deletion and the deleted marker
-  (F084), one note per attachment and copying with a copy (F083), attachment
+  The store, sealing, upload and download are built, and so are the
+  reference on the note and one note per attachment, a copy included. Not
+  yet built: explicit deletion and the deleted marker (F084), attachment
   transfers outside the record flush (F085), and the full copy on every
-  device (F086). Until those land, the code still dedupes, still sweeps for
-  orphans, still holds a note until its blobs are stored, and still fetches
-  only on demand.
+  device (F086). Until those land, the code still sweeps for orphans, still
+  holds a note until its blobs are stored, and still fetches only on
+  demand.
 decided: 2026-08-01
 revised: [2026-09-13]
 rationale:
@@ -156,6 +156,26 @@ alternatives:
       No transfer, but the address is the hash of the bytes, so a copy needs
       a re-wrapped header the server cannot write — a new call, and a header
       fetch before it, for a case as rare as a conflict.
+  - name: Sealing every picture of a copy again
+    rejected_because: >-
+      The blob of a picture only the local edit named — often uploaded by
+      the time the fork is found — would be named by no note, and once
+      deleting is explicit nothing finds it (r11). It also costs a second
+      seal and upload of up to 10 MiB for a picture nothing else holds.
+  - name: Sealing the kept version again in conflict review
+    rejected_because: >-
+      A device without the bytes would take the pictures off the note the
+      user kept, and the trashed copy's blobs would go when its time in the
+      trash ran out. Moving the addresses needs neither bytes nor a session.
+  - name: Downloading a picture the copy has no bytes for
+    rejected_because: >-
+      A copy is made inside the record flush, so the download is a transfer
+      every queued edit waits behind (r15); one that fails either holds up
+      the user's text or loses the picture anyway.
+  - name: A copy that waits for its bytes
+    rejected_because: >-
+      It hides the user's text behind the pictures, which is the coupling
+      r14 removes from notes.
   - name: Showing an attachment as removed
     rejected_because: >-
       A device that has not pulled the edit shows what it holds, and one
@@ -221,19 +241,32 @@ mount, a second thing to back up, and a delete no longer atomic with the
 row.
 
 **4. One attachment, one note** (r10). The same picture attached to two
-notes is two blobs, sealed separately under two content keys. A note that
-takes another note's content — a conflict copy, a version chosen in
-conflict review, a note restored after the account deleted it while this
-device was signed out — seals that content's pictures again and names the
-new blobs:
+notes is two blobs, sealed separately under two content keys. A note made
+out of another note's content never names an address a note that stays
+still names:
 
 ```text
-copy an attachment   bytes = open(original)     local first, else download
-                     new   = attach(bytes)      fresh key, fresh address
+a conflict copy, or the copy a released held version makes
+  a picture the note that stays names    sealed again: both notes keep it
+  a picture only this device's edit      the copy takes the address: nothing
+  named                                  else names it
+a note restored after the account deleted it
+  every picture                          sealed again: the deleted note's
+                                         blobs go with it
+a version kept from conflict review
+  every picture                          moves to the kept note, and the
+                                         trashed copy names none; nothing is
+                                         sealed, and a copy taken back out of
+                                         the trash has no pictures
 ```
 
-A picture whose bytes neither this device nor the account holds any more is
-left off the copy.
+**Sealed again from bytes this device already holds, and nowhere else.** A
+copy is made inside the record flush, and a download there is the transfer
+r15 takes out of it. A picture this device cannot seal — no bytes, bytes it
+cannot open, nobody signed in — is left off the copy, and the copy is still
+made: the picture is still on the note that stays.
+
+A copy's pictures are decided before the copy is written.
 
 **5. Deleting is explicit** (r4, r11). Two acts delete blobs, and nothing
 else does:
@@ -310,7 +343,8 @@ costs, and the notes together add up to what the account stores.
 
 - **The same picture twice is stored twice.** Accepted as rare; storage can
   be optimised the day it is measured to matter.
-- **A copy costs a download and an upload** of each picture it carries.
+- **A copy costs a seal and an upload** of each picture the note that stays
+  still names, and goes without one this device holds no bytes for.
 - **Deletion is final.** An older version of a note that named a deleted
   picture comes back without it.
 - **Every phone holds the whole account's attachments.** A per-device

@@ -190,9 +190,8 @@ void main() {
 
     testWithHarness('and removing there drops the note\'s reference while '
         'the blob stays', (tester, harness) async {
-      // The bytes are not this screen's to delete: another note may hold the
-      // same content-addressed blob, and deciding that nothing references one
-      // is an account-wide sweep
+      // The bytes are not this screen's to delete: reclaiming a blob is the
+      // collection sweep's, once no note in the account names it
       // (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
       final note = await harness.noteService.createNote();
       await harness.noteService.attach(note.id, _picture(1));
@@ -201,7 +200,6 @@ void main() {
           .insert(
             BlobsCompanion.insert(
               ciphertextHash: _picture(1).ciphertextHash,
-              plaintextHash: 'plaintext-1',
               sizeBytes: 4,
               storedAt: DateTime.utc(2026, 9, 11),
             ),

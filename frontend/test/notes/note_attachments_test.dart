@@ -9,9 +9,12 @@ import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
+import 'package:keepclone/notes/presentation/conflict_review/conflict_review_cubit.dart';
+import 'package:keepclone/notes/presentation/conflict_review/conflict_review_state.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 
+import '../support/test_blobs.dart';
 import '../support/test_services.dart';
 
 const _photo = NoteAttachment(
@@ -70,17 +73,6 @@ void main() {
       check(
         await service.referencedBlobs(),
       ).deepEquals({_photo.ciphertextHash, _drawing.ciphertextHash});
-    });
-
-    test('names one address once when two notes hold it', () async {
-      final one = await service.createNote();
-      final two = await service.createNote();
-      await service.attach(one.id, _photo);
-      await service.attach(two.id, _photo);
-
-      check(
-        await service.referencedBlobs(),
-      ).deepEquals({_photo.ciphertextHash});
     });
 
     test(
@@ -193,7 +185,6 @@ void main() {
       final note = await service.createNote();
       await services.blobStore.storeAttached(
         ciphertextHash: _photo.ciphertextHash,
-        plaintextHash: 'plain',
         bytes: const [1, 2, 3],
       );
       await service.attach(note.id, _photo);
@@ -321,45 +312,122 @@ void main() {
       );
     }
 
-    test(
-      'copy keeps the attachments of the version it was made from',
-      () async {
-        final note = await service.createNote();
-
-        await service.keepBoth(
-          note.id,
-          forkedEdit(attachments: const [_photo]),
-          basedOn: 'change-1',
-        );
-
-        final copies = (await service.watchNotes(archived: false).first)
-            .where((item) => item.note.copyCause != null)
-            .toList();
-        check(copies).single
-            .has((i) => i.note.copyCause, 'cause')
-            .equals(NoteCopyCause.editedInTwoPlaces);
-        check(
-          (await snapshotOf(copies.single.note.id)).attachments,
-        ).deepEquals([_photo]);
-      },
-    );
-
-    test('resolved back over its original takes them with it', () async {
-      final original = await service.createNote();
-      await service.attach(original.id, _drawing);
-      await service.keepBoth(
+    /// A note naming [_drawing], and the copy of an edit of it naming
+    /// [_photo], as the outbox gate leaves them.
+    Future<({String originalId, String copyId})> aConflict(
+      NoteService notes,
+    ) async {
+      final original = await notes.createNote();
+      await notes.attach(original.id, _drawing);
+      await notes.keepBoth(
         original.id,
         forkedEdit(attachments: const [_photo]),
         basedOn: 'change-1',
       );
-      final marks = await service.watchCopyMarks().first;
-      final copyId = marks[original.id]!.copyId;
+      final marks = await notes.watchCopyMarks().first;
+      return (originalId: original.id, copyId: marks[original.id]!.copyId);
+    }
 
-      await service.keepMineOf(copyId, originalId: original.id);
+    /// The review of [copyId], once it shows both sides.
+    Future<ConflictReviewCubit> aReviewOf(
+      String copyId,
+      NoteService notes,
+    ) async {
+      final review = ConflictReviewCubit(noteService: notes, copyId: copyId);
+      addTearDown(review.close);
+      if (review.state.status != ConflictReviewStatus.comparing) {
+        await review.stream.firstWhere(
+          (state) => state.status == ConflictReviewStatus.comparing,
+        );
+      }
+      return review;
+    }
+
+    test('keep both writes the copy naming the attachments it is '
+        'handed', () async {
+      // Which pictures those are was decided before the transaction, by the
+      // record handler's prepare hook.
+      final note = await service.createNote();
+
+      await service.keepBoth(
+        note.id,
+        forkedEdit(attachments: const [_photo]),
+        basedOn: 'change-1',
+      );
+
+      final copies = (await service.watchNotes(archived: false).first)
+          .where((item) => item.note.copyCause != null)
+          .toList();
+      check(copies).single
+          .has((i) => i.note.copyCause, 'cause')
+          .equals(NoteCopyCause.editedInTwoPlaces);
+      check(
+        (await snapshotOf(copies.single.note.id)).attachments,
+      ).deepEquals([_photo]);
+    });
+
+    test('keep mine moves the pictures onto the kept note, and the copy '
+        'goes to the trash naming none', () async {
+      final conflict = await aConflict(service);
+      final review = await aReviewOf(conflict.copyId, service);
+
+      await review.keepMine();
+      await pumpEventQueue();
 
       // The user chose the copy's content, and its photographs are part of
       // what they chose.
-      check((await snapshotOf(original.id)).attachments).deepEquals([_photo]);
+      check(
+        (await snapshotOf(conflict.originalId)).attachments,
+      ).deepEquals([_photo]);
+      final copy = await snapshotOf(conflict.copyId);
+      check(copy.trashedAt).isNotNull();
+      check(copy.attachments).isEmpty();
+      check(await addressesNamedByTwoNotes(database)).isEmpty();
+      // And the account hears it: the copy's version names nothing either.
+      final queued = await database.select(database.recordSnapshots).get();
+      final copyVersion = queued.lastWhere(
+        (row) => row.recordId == conflict.copyId,
+      );
+      check(
+        NoteSnapshot.fromJson(
+          RecordPayload.decode(copyVersion.contentJson).json,
+        ).attachments,
+      ).isEmpty();
+      // Nothing was sealed: the addresses moved.
+      check(await services.blobStore.pendingUploads()).isEmpty();
+    });
+
+    test('keep mine needs nobody signed in and none of the bytes', () async {
+      final signedOutQueue = SnapshotQueue(database, debounce: Duration.zero);
+      addTearDown(signedOutQueue.dispose);
+      final signedOut = TestServices(
+        database,
+        signedOutQueue,
+        blobService: () => null,
+      ).notes;
+      final conflict = await aConflict(signedOut);
+      final review = await aReviewOf(conflict.copyId, signedOut);
+
+      await review.keepMine();
+
+      check(
+        (await snapshotOf(conflict.originalId)).attachments,
+      ).deepEquals([_photo]);
+      check((await snapshotOf(conflict.copyId)).attachments).isEmpty();
+    });
+
+    test('a copy taken back out of the trash after keep mine has no '
+        'pictures, because they are on the kept note', () async {
+      final conflict = await aConflict(service);
+      final review = await aReviewOf(conflict.copyId, service);
+      await review.keepMine();
+
+      await service.restore(conflict.copyId);
+
+      check((await snapshotOf(conflict.copyId)).attachments).isEmpty();
+      check(
+        (await snapshotOf(conflict.originalId)).attachments,
+      ).deepEquals([_photo]);
     });
   });
 

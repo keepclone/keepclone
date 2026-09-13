@@ -40,7 +40,7 @@ covers only what is local to the client.
 | [When sync runs, and what happens when it fails](architecture/sync-scheduler.md) | The scheduler, the module's per-session stack, the activation value, failure classification, and the API floor |
 | [The record gateway](architecture/record-gateway.md) | The sealed envelope at the transport boundary, one handler per slice in both directions, addressing, and deletion routing |
 | [Settings, device preferences, and bootstrap](architecture/settings-and-bootstrap.md) | Where applying a record is not an overwrite, what the settings row carries, what stays on the device, and the fetch before the first pull |
-| [Attachments on the client](architecture/attachments.md) | The three seams a blob goes through, the framing, why dedup is local, the two orderings, what nothing evicts, where the upload runs, and where a picked picture comes in |
+| [Attachments on the client](architecture/attachments.md) | The three seams a blob goes through, the framing, why every attach is a blob of its own, the two orderings, what nothing evicts, where the upload runs, how a copy gets pictures of its own, and where a picked picture comes in |
 | [What sync says about itself](architecture/sync-status.md) | One `SyncStatus` behind every surface: the two axes, how loud each cell is, the activity floor, and the screens that read it |
 
 ## Account

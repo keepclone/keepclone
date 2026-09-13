@@ -18,9 +18,12 @@ import 'package:keepclone/sync/data/blob_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/account_bootstrap.dart';
 import 'package:keepclone/sync/domain/before_first_pull.dart';
+import 'package:keepclone/sync/domain/blob_envelope.dart';
+import 'package:keepclone/sync/domain/blob_service.dart';
 import 'package:keepclone/sync/domain/blob_store.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_ids.dart';
+import 'package:logging/logging.dart';
 
 import 'test_blobs.dart';
 import 'test_keys.dart';
@@ -48,6 +51,14 @@ class TestServices {
   /// shares and the note service's held-version table, for a test that has
   /// to make something happen between a decision and the write acting on it.
   /// Left unset, they are the ones `app.dart` and `NotesModule` build.
+  ///
+  /// [blobService] is what the note service asks for when a copy needs a
+  /// picture sealed again, which `app.dart` answers from the sync module.
+  /// Left unset, it answers [TestServices.blobService]: a signed-in device's
+  /// pipeline over [blobStore], whose server fails any call made to it.
+  ///
+  /// [noteLogger] is where the note service logs, for a test about what it
+  /// says. Left unset, it is the service's own named logger.
   factory TestServices(
     AppDatabase database,
     SnapshotQueue snapshots, {
@@ -55,9 +66,20 @@ class TestServices {
     Duration? trashWindow,
     Transactor? transactor,
     HeldNoteVersionRepository? heldVersions,
+    BlobService? Function()? blobService,
+    Logger? noteLogger,
   }) {
     final shared = transactor ?? DatabaseTransactor(database);
     final gateway = RecordGateway(snapshots, transactor: shared);
+    final blobStore = BlobStore(
+      repository: BlobRepository(database),
+      bytes: InMemoryBlobBytes(),
+    );
+    final signedInBlobs = BlobService(
+      envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+      store: blobStore,
+      transport: UnreachableBlobServer(),
+    );
 
     final settings = SettingsService(
       repository: SettingsRepository(database),
@@ -71,6 +93,8 @@ class TestServices {
       gateway: gateway,
       transactor: shared,
       trashWindow: () => trashWindow ?? settings.current.trashWindow,
+      blobService: blobService ?? () => signedInBlobs,
+      logger: noteLogger,
     );
     final labels = LabelService(
       repository: LabelRepository(database),
@@ -109,10 +133,8 @@ class TestServices {
 
     return TestServices._(
       transactor: shared,
-      blobStore: BlobStore(
-        repository: BlobRepository(database),
-        bytes: InMemoryBlobBytes(),
-      ),
+      blobStore: blobStore,
+      blobService: signedInBlobs,
       gateway: gateway,
       beforeFirstPull: AccountBootstrap(gateway),
       settings: settings,
@@ -125,6 +147,7 @@ class TestServices {
   TestServices._({
     required this.transactor,
     required this.blobStore,
+    required this.blobService,
     required this.gateway,
     required this.beforeFirstPull,
     required this.settings,
@@ -138,6 +161,12 @@ class TestServices {
   /// The attachment cache, over bytes that never reach a filesystem. The
   /// sync module needs one whether or not the test is about attachments.
   final BlobStore blobStore;
+
+  /// The attachment pipeline over [blobStore], with the account's test keys.
+  ///
+  /// Its server fails every call: nothing these services do with an
+  /// attachment may reach one.
+  final BlobService blobService;
 
   final RecordGateway gateway;
   final BeforeFirstPull beforeFirstPull;

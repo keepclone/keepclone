@@ -138,7 +138,8 @@ void main() {
       }
     });
 
-    test('reads a dedup hit as delivered, not as a failure', () async {
+    test('reads bytes the server already held as delivered, not as a '
+        'failure', () async {
       final server = _Server()..uploadStatus = 200;
 
       await _transport(server).upload(_address, const [1, 2, 3]);

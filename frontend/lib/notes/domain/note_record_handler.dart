@@ -6,6 +6,7 @@ import '../../sync/domain/record_fetch.dart';
 import '../../sync/domain/record_kind.dart';
 import '../../sync/domain/record_payload.dart';
 import '../../sync/domain/sync_severity.dart';
+import 'note_attachment.dart';
 import 'note_service.dart';
 import 'note_snapshot.dart';
 
@@ -156,6 +157,24 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
     return ForkOutcome.resolved;
   }
 
+  /// The forked edit naming attachments of its own, before the transaction
+  /// [resolveFork] runs in.
+  ///
+  /// The copy must not name an address the note it forked off still names
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §4), and
+  /// sealing a picture again is the slow part of that, so it is done here.
+  /// [NoteService.attachmentsForForkCopy] says which pictures.
+  @override
+  Future<Map<String, Object?>> prepareFork(
+    String recordId,
+    Map<String, Object?> json,
+  ) async {
+    final forked = NoteAttachment.listFromJson(json['attachments']);
+    if (forked.isEmpty) return json;
+    final own = await _notes.attachmentsForForkCopy(recordId, forked);
+    return _naming(json, own);
+  }
+
   /// Lets go of the notes the account deleted while this device was signed
   /// out, keeping what it never delivered for them as notes of their own.
   ///
@@ -166,6 +185,48 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   @override
   Future<List<String>> resolveDeleted(List<DeletedRecord> deleted) =>
       _notes.resolveDeleted(deleted);
+
+  /// The deleted notes as [resolveDeleted] should keep them, before the
+  /// transaction it runs in.
+  ///
+  /// **An edit that is itself a trashing loses its branch**, so no copy is
+  /// made of it: the account deleted the note and the edit agrees, and a copy
+  /// would be a note in the trash nobody asked to see again. Every other
+  /// branch names attachments of its own
+  /// ([NoteService.attachmentsForRestoredCopy]).
+  @override
+  Future<List<DeletedRecord>> prepareDeleted(
+    List<DeletedRecord> deleted,
+  ) async => [for (final record in deleted) await _preparedRestore(record)];
+
+  Future<DeletedRecord> _preparedRestore(DeletedRecord record) async {
+    final branch = record.branch;
+    if (branch == null) return record;
+    if (jsonToPayload(branch).trashedAt != null) {
+      return DeletedRecord(recordId: record.recordId, basedOn: record.basedOn);
+    }
+    final edit = NoteAttachment.listFromJson(branch['attachments']);
+    if (edit.isEmpty) return record;
+    return DeletedRecord(
+      recordId: record.recordId,
+      basedOn: record.basedOn,
+      branch: _naming(branch, await _notes.attachmentsForRestoredCopy(edit)),
+    );
+  }
+
+  /// [json] naming [attachments] instead of what it named, and otherwise as
+  /// it was, envelope included.
+  ///
+  /// An empty list leaves no key, the way [NoteSnapshot.toJson] writes one.
+  Map<String, Object?> _naming(
+    Map<String, Object?> json,
+    List<NoteAttachment> attachments,
+  ) => {
+    for (final field in json.entries)
+      if (field.key != 'attachments') field.key: field.value,
+    if (attachments.isNotEmpty)
+      'attachments': [for (final each in attachments) each.toJson()],
+  };
 
   /// The only kind with records that outlive their usefulness: a note whose
   /// time in the trash has run out. What "run out" means is the notes

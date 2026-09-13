@@ -203,7 +203,6 @@ void main() {
   /// A blob this device holds the bytes for, confirmed by the server.
   Future<void> deviceHolds(String ciphertextHash) => blobStore.storeFetched(
     ciphertextHash: ciphertextHash,
-    plaintextHash: 'plain-$ciphertextHash',
     bytes: const [1, 2, 3],
   );
 

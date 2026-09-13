@@ -24,7 +24,6 @@ class BlobRepository {
   /// already did.
   Future<void> upsert({
     required String ciphertextHash,
-    required String plaintextHash,
     required int sizeBytes,
     required DateTime storedAt,
     DateTime? uploadedAt,
@@ -34,33 +33,11 @@ class BlobRepository {
         .insertOnConflictUpdate(
           BlobsCompanion.insert(
             ciphertextHash: ciphertextHash,
-            plaintextHash: plaintextHash,
             sizeBytes: sizeBytes,
             storedAt: storedAt,
             uploadedAt: Value(uploadedAt),
           ),
         );
-  }
-
-  /// The address this device already holds for these plaintext bytes, oldest
-  /// first, or null when it holds none.
-  ///
-  /// Oldest rather than newest because the index is deliberately not unique:
-  /// with two addresses for one plaintext, the one that has been here longest
-  /// is the one siblings are most likely to have too.
-  Future<String?> addressForPlaintext(String plaintextHash) async {
-    final row =
-        await (_db.select(_db.blobs)
-              ..where((t) => t.plaintextHash.equals(plaintextHash))
-              ..orderBy([
-                (t) => OrderingTerm.asc(t.storedAt),
-                // A tiebreak, so two rows stored in the same millisecond
-                // still answer the same way on every call.
-                (t) => OrderingTerm.asc(t.ciphertextHash),
-              ])
-              ..limit(1))
-            .getSingleOrNull();
-    return row?.ciphertextHash;
   }
 
   Future<BlobRow?> find(String ciphertextHash) => (_db.select(

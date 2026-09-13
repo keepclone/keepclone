@@ -26,6 +26,14 @@ new record, a root, carrying `forkedFrom` and a `copy_cause` of
 re-assemble instead — their apply already merged the account's entries in, so
 a fresh payload *is* the resolution — and settings pushes as it stands.
 
+**The domain prepares that payload before the transaction, and the
+transaction resolves what it prepared.** `RecordGateway.prepareFork` is asked
+first, outside the transaction that resolves the branch and drops its rows;
+a note seals there the pictures its copy keeps beside the note, up to 10 MiB
+each, which that transaction must not wait for. Every other kind hands the
+payload back unchanged
+([`attachments.md`](attachments.md#a-copy-gets-pictures-of-its-own)).
+
 **The copy keeps the title the user wrote.** It used to be rewritten to
 `Conflicted copy: …`, which was the only marking there was; the marking is a
 field on the record now, so the app never edits words the user typed and the

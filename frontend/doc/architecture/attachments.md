@@ -20,8 +20,9 @@ BlobEnvelope   plaintext ⇄ the uploaded byte string. Knows the keyring and
                the framing; knows nothing about storage or the network.
 BlobStore      the bytes and the row about them. Knows the `blobs` table and
                the BlobBytes port; knows nothing about crypto or the wire.
-BlobService    attach, open, uploadPending. The only thing holding all
-               three, and the only one the rest of the app calls.
+BlobService    attach, open, copyHeld, uploadPending. The only thing
+               holding all three, and the only one the rest of the app
+               calls.
 BlobCollector  the sweep: what the account stores minus what its records
                name, and the reverse. Knows the transport, the store and
                the record gateway; knows nothing about crypto, and never
@@ -41,20 +42,15 @@ content address. What they share is the key hierarchy, which is `CryptoSuite`
 and already shared — a common abstraction would have to be generic in its
 encoding, which is the whole of what differs.
 
-## Dedup is local, and the index is not unique
+## Every attach is a blob of its own
 
-`attach` hashes the plaintext and looks for an address this device already
-holds, so the same image attached to two notes is one blob and one upload
-while every content key stays fresh and random. **That hash never leaves the
-device**: sending it would hand the server the confirmation-of-file oracle
-ADR-0014 rejects convergent encryption to avoid. It is written on the
-download path too, so an image a sibling attached and this device later picks
-from a gallery is the blob that is already here.
-
-The index deliberately carries no unique constraint. Two devices sealing one
-image produce two addresses for one plaintext and both can legitimately end
-up on one device; a constraint that looked right would throw at exactly that
-moment. The lookup answers with the oldest row instead.
+`attach` seals every time, under a fresh content key, so the same image
+attached to two notes — or twice to one — is two blobs at two addresses. An
+attachment belongs to exactly one note
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+§4): removing it from one note, or deleting that note, can never reach a
+picture the user still sees on another. The `blobs` table holds nothing but
+the address, the size and the two instants.
 
 ## Two orderings
 
@@ -215,9 +211,8 @@ a format this client cannot draw still leaves the other four on the note.
 A note names the blobs it holds in an `attachments` list on its own record,
 and `NoteService.attach` / `detach` are what put an entry on a note and take
 one off — references only, never bytes: a detach leaves the blob exactly
-where it is, because another note may name the same address and deciding
-that nothing does is an account-wide sweep. The shape of an entry and what
-makes one refusable are
+where it is, because reclaiming a blob is the sweep's, once no note in the
+account names it. The shape of an entry and what makes one refusable are
 [`records.md`](../../../doc/architecture/records.md#attachments).
 
 **A note does not go out ahead of its bytes.** The outbox gate holds a
@@ -227,6 +222,102 @@ itself ([`outbox-gate.md`](outbox-gate.md)). Because `uploadPending` runs
 between the pull and the push, an online pass delivers the bytes and
 releases the row in the same flush; what leaves the hold standing is being
 offline.
+
+## A copy gets pictures of its own
+
+Four paths make a note out of another note's content, and none of them may
+leave an address named by two notes (ADR-0014 §4):
+
+```yaml
+fork: >-
+  the outbox gate's conflict copy. The note keeps the account's version; a
+  picture that version names is sealed again for the copy, and a picture
+  only the local edit named moves to it
+held_release: >-
+  the copy a closing editor, or the launch, makes when a held version is
+  released. The same, with the held version as the note that stays
+restore: >-
+  the rejoin pass keeping an edit of a note the account deleted. Every
+  picture is sealed again, and a branch that is itself a trashing is given
+  no copy at all
+keep_mine: >-
+  conflict review. The kept note takes the copy's addresses as they are and
+  the trashed copy names none: nothing is sealed, and neither bytes nor a
+  session are needed
+```
+
+`BlobService.copyHeld` is the seal: it opens the bytes this device holds at
+an address and attaches them as a new blob. It **never reaches the
+transport** — a copy is made inside the record flush, and a download there
+would hold every queued edit behind it — so no bytes, bytes that will not
+open, or nobody signed in all answer null, and `NoteService._ownAttachments`
+leaves that picture off. The copy is still made; the picture is still on the
+note that stays.
+
+### A copy's pictures are decided before the transaction that writes it, and the resolution writes what it is handed
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/domain/note_service.dart
+    - frontend/lib/notes/domain/note_record_handler.dart
+    - frontend/lib/sync/domain/record_handler.dart
+    - frontend/lib/sync/domain/sync_engine.dart
+    - frontend/lib/sync/domain/rejoin_reconciler.dart
+```
+
+Every copy is written inside a transaction that has to stay whole — the
+gate's resolve and discard, the rejoin pass's resolve, forget and mark — and
+sealing a picture is up to 10 MiB of work. Inside that transaction the
+database waits for all of it; after it, the rejoin pass has already
+forgotten the note whose bytes the seal needed. So each path is split in
+two:
+
+```text
+path          prepared, outside any transaction     then written, as handed
+fork          RecordHandler.prepareFork             SyncEngine._resolveFork
+                (NoteRecordHandler, by gateway)       -> resolveFork -> keepBoth
+restore       RecordHandler.prepareDeleted          RejoinReconciler.run
+                (NoteRecordHandler: the trashing      -> resolveDeleted
+                 rule, then every picture)
+held_release  NoteService.endSession, before the    NoteService._release
+              note stops being open;
+              releaseHeldVersions
+```
+
+Two ways to get it wrong, and neither shows in a test that calls the
+service directly. **Sealing from inside a resolution** — `keepBoth`,
+`resolveDeleted`, `_writeConflictCopy`, `_release`'s body — holds the
+database, and `_ownAttachments` refuses with a `StateError` when a
+transaction is open. **Resolving the row as it was frozen** rather than the
+payload `prepareFork` returned gives the copy the original's addresses, and
+every test that hands `keepBoth` a snapshot still passes; only a test
+through the gate that compares the two notes' addresses sees it
+(`outbox_gate_test.dart`, "a forked edit holding pictures").
+
+Nothing is checked again inside the transaction, and nothing needs to be.
+The flush is serial, and a local edit only adds addresses it sealed itself,
+so nothing in the gap can make the note that stays name an address the copy
+took over. A newer version arriving while a release seals is held, because
+the note already holds one
+([`editor.md`](editor.md#a-hold-outlives-its-session-so-whether-a-note-is-open-does-not-decide-whether-a-version-applies)),
+and it cannot name one either: a version is written over the one before it.
+
+**Three other places to seal were weighed, and each lost:**
+
+```yaml
+inside_the_transaction_that_writes_the_copy: >-
+  the database would wait for every seal, up to 10 MiB a picture
+after_the_transaction_that_writes_the_copy: >-
+  a restore forgets the deleted note in that same transaction, and
+  forgetting a note deletes the blobs it names (ADR-0014 §5), so the bytes
+  the seal needs would be gone
+later_on_the_attachment_loop: >-
+  a durable list of what each copy is owed, a second version of the copy
+  once the seal is done, and an order against the deletes that loop also
+  runs (ADR-0014 r11), all for a picture that is still on the note that
+  stays
+```
 
 ## The sweep
 

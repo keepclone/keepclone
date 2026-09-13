@@ -49,9 +49,8 @@ class AttachmentApiClient {
   ///
   /// **201 and 200 are both success**, and the difference is not this
   /// caller's: the second is the account already holding these bytes, which
-  /// is what the same image on a second note looks like and what a replayed
-  /// upload after a lost ack looks like. Either way the server holds them
-  /// afterwards, which is the whole question being asked.
+  /// is what a replayed upload after a lost ack looks like. Either way the
+  /// server holds them afterwards, which is the whole question being asked.
   Future<void> upload(String ciphertextHash, List<int> bytes) =>
       _api.putBytes('/attachment/blobs/$ciphertextHash', bytes);
 

@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
 import '../../core/util/rank_between.dart';
 import '../../settings/domain/client_settings.dart';
+import '../../sync/domain/blob_service.dart';
 import '../../sync/domain/deleted_record.dart';
 import '../../sync/domain/record_gateway.dart';
 import '../../sync/domain/record_kind.dart';
@@ -31,6 +33,10 @@ import 'note_sort_order.dart';
 /// changed the setting, named once so the two cannot drift apart. A function
 /// rather than a value because what it stands in for is a reader.
 Duration _shippedTrashWindow() => ClientSettings.defaultTrashWindow;
+
+/// The default [NoteService] pipeline: nobody signed in, so nothing to seal
+/// with.
+BlobService? _noBlobService() => null;
 
 /// The single funnel that mutates note-domain state.
 ///
@@ -58,14 +64,18 @@ class NoteService {
     required RecordGateway gateway,
     required Transactor transactor,
     Duration Function() trashWindow = _shippedTrashWindow,
+    BlobService? Function() blobService = _noBlobService,
     Uuid? uuid,
+    Logger? logger,
   }) : _notes = notes,
        _documents = documents,
        _held = heldVersions,
        _gateway = gateway,
        _transactor = transactor,
        _trashWindow = trashWindow,
-       _uuid = uuid ?? const Uuid();
+       _blobService = blobService,
+       _uuid = uuid ?? const Uuid(),
+       _logger = logger ?? Logger('NoteService');
 
   final NoteRepository _notes;
   final DocumentRepository _documents;
@@ -82,7 +92,16 @@ class NoteService {
   /// before it has heard otherwise.
   final Duration Function() _trashWindow;
 
+  /// The account's attachment pipeline, asked for at the moment a copy needs
+  /// a picture sealed again, or null with nobody signed in.
+  ///
+  /// Asked rather than held, because it belongs to one session and this
+  /// service outlives every one of them (`SyncModule.blobService`).
+  final BlobService? Function() _blobService;
+
   final Uuid _uuid;
+
+  final Logger _logger;
 
   final StreamController<NoteCopyNotice> _copyNotices =
       StreamController<NoteCopyNotice>.broadcast();
@@ -425,10 +444,9 @@ class NoteService {
 
   /// Takes a blob off a note.
   ///
-  /// **The bytes stay.** Another note may hold the same blob -- they are
-  /// addressed by content -- and deciding that nothing references one any
-  /// more is an account-wide sweep rather than something one detach can
-  /// conclude (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  /// **The bytes stay.** A detach removes a reference and nothing else:
+  /// reclaiming a blob is the collection sweep's, once no note in the account
+  /// names it (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
   Future<void> detach(String noteId, String ciphertextHash) {
     return _transactor.run(() async {
       if (await _notes.removeAttachment(noteId, ciphertextHash)) {
@@ -493,14 +511,27 @@ class NoteService {
   /// stop holding.** A version arriving in between is held rather than
   /// applied, and the release reads what is held inside its own transaction
   /// ([_release]), so the newest version is the one that becomes the note.
+  ///
+  /// **The copy's pictures are sealed before any of that**, while the note is
+  /// still open ([_attachmentsForReleaseCopy]). Sealing lasts as long as the
+  /// pictures are large, and a version arriving meanwhile is held like any
+  /// other.
   Future<void> endSession(String noteId, {bool discardIfEmpty = false}) async {
+    final sealedWhileOpen = _heldNotes.contains(noteId)
+        ? await _attachmentsForReleaseCopy(noteId)
+        : null;
     _openNotes.remove(noteId);
     if (discardIfEmpty) await _discardIfEmpty(noteId);
     if (!_heldNotes.contains(noteId)) {
       await flushPending(noteId);
       return;
     }
-    await _release(noteId);
+    // Asked again when nothing was held at the first look, because a version
+    // may have been held since. Nothing held now stays so, and the release
+    // then has nothing to copy.
+    final copyAttachments =
+        sealedWhileOpen ?? await _attachmentsForReleaseCopy(noteId);
+    await _release(noteId, copyAttachments: copyAttachments ?? const []);
   }
 
   /// Throws away a note nobody ever wrote in.
@@ -634,8 +665,38 @@ class NoteService {
   Future<void> releaseHeldVersions() async {
     for (final held in await _held.all()) {
       if (_openNotes.contains(held.noteId)) continue;
-      await _release(held.noteId);
+      final copyAttachments = await _attachmentsForReleaseCopy(held.noteId);
+      if (copyAttachments == null) continue;
+      await _release(held.noteId, copyAttachments: copyAttachments);
     }
+  }
+
+  /// The attachments the copy a release makes will carry, or null when the
+  /// note holds no version any more.
+  ///
+  /// The held version is the note that stays, so a picture it names is
+  /// sealed again for the copy and a picture only the local text named moves
+  /// to it ([_ownAttachments]).
+  ///
+  /// **Before the release's transaction, never inside it**, and still right
+  /// when a newer version is held in between. A version is written over the
+  /// one before it, so a picture the older one did not name can only come
+  /// back in a newer one as a blob sealed anew, never at the address the
+  /// copy took over.
+  ///
+  /// **Null means nothing is held now, not that nothing will be** while the
+  /// note is open. Once it is not, a note holding nothing cannot come to
+  /// hold anything ([_mustWait]).
+  Future<List<NoteAttachment>?> _attachmentsForReleaseCopy(
+    String noteId,
+  ) async {
+    final held = await _held.heldFor(noteId);
+    if (held == null) return null;
+    final staying = NoteSnapshot.fromJson(held.payload).attachments;
+    return _ownAttachments(
+      await _notes.attachmentsOf(noteId),
+      stillNamed: _addressesOf(staying),
+    );
   }
 
   /// Settles a note the account moved on without: the held version becomes
@@ -657,7 +718,13 @@ class NoteService {
   /// The note's queued rows leave with the copy. They hold the same local
   /// branch, and pushing one would put it straight back over the version the
   /// account settled on.
-  Future<void> _release(String noteId) async {
+  ///
+  /// The copy carries [copyAttachments], which the caller sealed before this
+  /// transaction; the text still comes out of the tables inside it.
+  Future<void> _release(
+    String noteId, {
+    required List<NoteAttachment> copyAttachments,
+  }) async {
     String? copyId;
     final released = await _transactor.run(() async {
       final held = await _held.heldFor(noteId);
@@ -668,6 +735,7 @@ class NoteService {
         copyId = await _writeConflictCopy(
           noteId,
           local,
+          attachments: copyAttachments,
           basedOn: held.supersedes,
           cause: NoteCopyCause.editedInTwoPlaces,
         );
@@ -699,6 +767,10 @@ class NoteService {
   /// a version of itself. What says it is a copy is the cause on its record,
   /// which is also what leads to the review of the two sides
   /// (`presentation/conflict_review/`).
+  ///
+  /// [forked]'s attachments are written as they are handed over: which
+  /// pictures the copy takes over and which it has sealed again was decided
+  /// before this transaction, by [attachmentsForForkCopy].
   Future<void> keepBoth(
     String noteId,
     NoteSnapshot forked, {
@@ -708,6 +780,7 @@ class NoteService {
       () => _writeConflictCopy(
         noteId,
         forked,
+        attachments: forked.attachments,
         basedOn: basedOn,
         cause: NoteCopyCause.editedInTwoPlaces,
       ),
@@ -725,10 +798,11 @@ class NoteService {
   ///
   /// **What does not go is an edit this device never delivered.** Pushing one
   /// under its old id would undo the delete, and dropping it would destroy
-  /// the only copy of something the user wrote, so it becomes a note of its
-  /// own. The exception is an edit that is itself a trashing: the account
-  /// deleted the note and the edit agrees with it, and a copy would be a note
-  /// in the trash nobody asked to see again.
+  /// the only copy of something the user wrote, so every branch handed over
+  /// becomes a note of its own, as it is handed over. Which branches are
+  /// worth a copy, and the pictures each one carries, were decided before
+  /// this transaction (`NoteRecordHandler.prepareDeleted`,
+  /// [attachmentsForRestoredCopy]).
   ///
   /// Returns every note it is finished with, which is all of them — the
   /// caller drops what is left. Runs in the caller's transaction for that
@@ -740,10 +814,10 @@ class NoteService {
       final branch = record.branch;
       if (branch == null) continue;
       final edit = NoteSnapshot.fromJson(branch);
-      if (edit.trashedAt != null) continue;
       final copyId = await _writeConflictCopy(
         record.recordId,
         edit,
+        attachments: edit.attachments,
         basedOn: record.basedOn,
         cause: NoteCopyCause.deletedElsewhere,
       );
@@ -755,6 +829,109 @@ class NoteService {
     return deleted.map((record) => record.recordId).toList(growable: false);
   }
 
+  /// The attachments a copy of [forked] carries beside [noteId], decided
+  /// before the transaction [keepBoth] writes it in.
+  ///
+  /// [noteId]'s own tables are the note that stays: the pull applied the
+  /// account's version over them before the outbox gate found the fork. So a
+  /// picture that version names is sealed again for the copy, and a picture
+  /// only the forked edit named moves to it ([_ownAttachments]).
+  Future<List<NoteAttachment>> attachmentsForForkCopy(
+    String noteId,
+    List<NoteAttachment> forked,
+  ) async => _ownAttachments(
+    forked,
+    stillNamed: _addressesOf(await _notes.attachmentsOf(noteId)),
+  );
+
+  /// The attachments a note restored from [edit] carries, decided before the
+  /// transaction [resolveDeleted] writes it in: every one sealed again.
+  ///
+  /// There is no note to take one over from. The note the account deleted
+  /// leaves this device in the transaction that writes the copy, and what it
+  /// names goes with it.
+  Future<List<NoteAttachment>> attachmentsForRestoredCopy(
+    List<NoteAttachment> edit,
+  ) => _ownAttachments(edit, stillNamed: _addressesOf(edit));
+
+  /// [copied] as a note made out of another note's content carries them: a
+  /// blob of its own for each picture a note that stays still names, and
+  /// every other picture as it is.
+  ///
+  /// **One attachment, one note.** A picture in [stillNamed] is sealed again
+  /// from the bytes this device holds, so no address is named by two notes
+  /// and deleting one picture cannot reach the other. A picture nothing else
+  /// names moves to the copy: sealing that one again would leave its blob
+  /// named by no note, and cost a second seal and upload
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §4).
+  ///
+  /// **A picture that cannot be sealed again is left off**, and the copy is
+  /// still made: nobody signed in, no bytes on this device, or bytes that do
+  /// not open here. The picture is still on the note that stays, and a copy
+  /// never waits for a download.
+  ///
+  /// **Never inside a transaction** ([_requireNoTransaction]). The transaction
+  /// that writes the copy writes this list as it is and decides nothing
+  /// again.
+  Future<List<NoteAttachment>> _ownAttachments(
+    List<NoteAttachment> copied, {
+    required Set<String> stillNamed,
+  }) async {
+    _requireNoTransaction();
+    final own = <NoteAttachment>[];
+    for (final attachment in copied) {
+      if (!stillNamed.contains(attachment.ciphertextHash)) {
+        own.add(attachment);
+        continue;
+      }
+      final sealed = await _sealedAgain(attachment);
+      if (sealed != null) own.add(sealed);
+    }
+    return own;
+  }
+
+  /// [attachment] at an address of its own, or null when this device cannot
+  /// seal it again.
+  ///
+  /// Every null is logged, because a copy going without a picture is worth
+  /// finding afterwards: [BlobService.copyHeld] says why it could not, and
+  /// nobody being signed in is said here.
+  Future<NoteAttachment?> _sealedAgain(NoteAttachment attachment) async {
+    final blobs = _blobService();
+    if (blobs == null) {
+      _logger.info(
+        'nobody is signed in to copy an attachment with; the copy goes '
+        'without it',
+      );
+      return null;
+    }
+    final address = await blobs.copyHeld(attachment.ciphertextHash);
+    return address == null ? null : _sameAttachmentAt(attachment, address);
+  }
+
+  /// Refuses to seal a picture while a transaction is open: a seal is up to
+  /// 10 MiB of work, and the database would wait for all of it.
+  void _requireNoTransaction() {
+    if (!Transactor.inTransaction) return;
+    throw StateError(
+      "a copy's attachments were prepared inside a transaction; prepare them "
+      'before the transaction that writes the copy '
+      '(doc/adr/0014-attachments-as-content-addressed-blobs.md)',
+    );
+  }
+
+  Set<String> _addressesOf(List<NoteAttachment> attachments) => {
+    for (final attachment in attachments) attachment.ciphertextHash,
+  };
+
+  NoteAttachment _sameAttachmentAt(NoteAttachment attachment, String address) =>
+      NoteAttachment(
+        ciphertextHash: address,
+        mime: attachment.mime,
+        width: attachment.width,
+        height: attachment.height,
+      );
+
   /// Writes the copy and queues it, inside the caller's transaction.
   ///
   /// Separate from [keepBoth] because the two callers differ in where the
@@ -762,9 +939,13 @@ class NoteService {
   /// nothing else, while a closing session has to copy the local text out
   /// *before* the held version overwrites the tables it lives in
   /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  ///
+  /// [attachments] are what the copy names, and the caller decided them
+  /// before its transaction ([_ownAttachments]).
   Future<String> _writeConflictCopy(
     String noteId,
     NoteSnapshot forked, {
+    required List<NoteAttachment> attachments,
     required String? basedOn,
     required NoteCopyCause cause,
   }) async {
@@ -797,11 +978,7 @@ class NoteService {
           ? null
           : ForkOrigin(recordId: noteId, changeId: basedOn),
       copyCause: cause,
-      // The copy holds what the forked version held. A reference is not
-      // bytes: both notes name the same blobs, which is what content
-      // addressing is for, and dropping them here would lose the user's
-      // photographs on a fork nobody asked for.
-      attachments: forked.attachments,
+      attachments: attachments,
       document: forked.document,
     );
     await _writeWholeNote(copyId, copy);
@@ -907,6 +1084,13 @@ class NoteService {
   /// on this device keeps the original's. That is the conservative direction:
   /// the alternative discards text over a field that was never written.
   ///
+  /// **The pictures move, and nothing is sealed.** The original takes the
+  /// copy's attachments as they are and the copy goes to the trash naming
+  /// none, so no address is named by two notes
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §4). That
+  /// needs no bytes and nobody signed in, and a copy restored from the trash
+  /// comes back without pictures, which are on the note that was kept.
+  ///
   /// Does nothing when either note is gone, which is the same reading the
   /// review's degraded case makes: there is nothing to keep it onto.
   Future<void> keepMineOf(String copyId, {required String originalId}) async {
@@ -916,8 +1100,26 @@ class NoteService {
       if (copy == null || original == null) return;
       await _writeWholeNote(originalId, _chosen(copy, over: original));
       await _gateway.markDirty(RecordKind.note, subject: originalId);
-      await trash(copyId);
+      await _writeThenQueue(
+        copyId,
+        () => _emptyAndTrash(copyId, copy.attachments),
+      );
     });
+  }
+
+  /// Takes every picture off the copy and puts it in the trash, and says
+  /// whether either changed it. One version of the copy for both.
+  Future<bool> _emptyAndTrash(
+    String copyId,
+    List<NoteAttachment> attachments,
+  ) async {
+    var changed = false;
+    for (final attachment in attachments) {
+      if (await _notes.removeAttachment(copyId, attachment.ciphertextHash)) {
+        changed = true;
+      }
+    }
+    return await _notes.trash(copyId) || changed;
   }
 
   /// The original wearing the copy's content: the user's text on the record
@@ -929,7 +1131,8 @@ class NoteService {
       archived: copy.archived,
       labelIds: copy.labelIds,
       // The copy's, with the rest of its content: this is the version the
-      // user chose, and its attachments are part of what they chose.
+      // user chose, and its attachments are part of what they chose. They
+      // move rather than being shared, which is why the copy lets go of them.
       attachments: copy.attachments,
       document: copy.document,
       createdAt: over.createdAt,

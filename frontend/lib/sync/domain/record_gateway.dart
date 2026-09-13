@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../../core/transactor.dart';
 import '../data/snapshot_queue.dart';
 import 'deleted_record.dart';
@@ -256,6 +258,22 @@ class RecordGateway {
     return _handlerFor(payload.kind).resolveFork(recordId, payload.json);
   }
 
+  /// The forked [contentJson] as the feature that owns its kind wants
+  /// [resolveFork] to be handed it.
+  ///
+  /// Asked before the transaction that resolves the fork, never inside it:
+  /// what a domain does here may take long enough to hold the database
+  /// (`RecordHandler.prepareFork`). A kind with nothing to prepare gets its
+  /// payload back unchanged, byte for byte.
+  Future<String> prepareFork(String recordId, String contentJson) async {
+    final payload = RecordPayload.decode(contentJson);
+    final prepared = await _handlerFor(
+      payload.kind,
+    ).prepareFork(recordId, payload.json);
+    if (identical(prepared, payload.json)) return contentJson;
+    return jsonEncode(prepared);
+  }
+
   /// Hands the [kind] records the account has deleted to the feature that
   /// owns them, and says which of them may now go.
   ///
@@ -273,6 +291,16 @@ class RecordGateway {
     RecordKind kind,
     List<DeletedRecord> deleted,
   ) => _handlerFor(kind).resolveDeleted(deleted);
+
+  /// The [kind] records the account has deleted, as the feature that owns
+  /// them wants [resolveDeleted] to be handed them.
+  ///
+  /// Asked before the transaction that resolves them, for the reason
+  /// [prepareFork] is (`RecordHandler.prepareDeleted`).
+  Future<List<DeletedRecord>> prepareDeleted(
+    RecordKind kind,
+    List<DeletedRecord> deleted,
+  ) => _handlerFor(kind).prepareDeleted(deleted);
 
   /// Says the record [kind] holds for [subject] has changed and is owed to
   /// the account.

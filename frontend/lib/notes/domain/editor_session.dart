@@ -228,9 +228,8 @@ class EditorSession extends ChangeNotifier {
 
   /// Takes a blob off the note.
   ///
-  /// **The reference goes and the bytes stay.** Another note may hold the
-  /// same blob -- they are addressed by content -- and deciding that nothing
-  /// references one any more is an account-wide sweep
+  /// **The reference goes and the bytes stay.** Reclaiming a blob is the
+  /// collection sweep's, once no note in the account names it
   /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`). Nothing is
   /// mirrored here either: the shorter list arrives back through the
   /// attachment watch, like every other field.

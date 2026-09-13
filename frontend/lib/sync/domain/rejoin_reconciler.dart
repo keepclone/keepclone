@@ -80,10 +80,17 @@ class RejoinReconciler {
   /// leaving a copy behind whose original was never dropped, or an original
   /// dropped with nothing holding its edit.
   ///
+  /// **Each domain prepares its records before that transaction**, and the
+  /// transaction resolves what was prepared. A note seals the pictures of the
+  /// copies it restores, which inside would hold the database for as long as
+  /// they are large, and after would be too late: forgetting the record is
+  /// part of the transaction
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §4).
+  ///
   /// [delivered] must come from a log that drained. Reconciling against a
   /// partial read would call every record the reader had not reached deleted.
   Future<void> run(Set<String> delivered) async {
-    final dead = await _deadRecords(delivered);
+    final dead = await _prepared(await _deadRecords(delivered));
     await _transactor.run(() async {
       for (final entry in dead.entries) {
         final finished = await _gateway.resolveDeleted(entry.key, entry.value);
@@ -99,6 +106,15 @@ class RejoinReconciler {
       await _syncRepository.forgetRejoinReconciliation();
     });
   }
+
+  /// [dead] as each owning domain wants it resolved, asked outside any
+  /// transaction.
+  Future<Map<RecordKind, List<DeletedRecord>>> _prepared(
+    Map<RecordKind, List<DeletedRecord>> dead,
+  ) async => {
+    for (final entry in dead.entries)
+      entry.key: await _gateway.prepareDeleted(entry.key, entry.value),
+  };
 
   /// The records the account no longer has, grouped by the kind that owns
   /// them, each carrying whatever this device still owed for it.

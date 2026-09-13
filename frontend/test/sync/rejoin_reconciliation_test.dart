@@ -6,6 +6,7 @@ import 'package:keepclone/core/app_version.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/domain/label_entry.dart';
 import 'package:keepclone/notes/domain/labels_snapshot.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_copy_cause.dart';
 import 'package:keepclone/notes/domain/note_copy_notice.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
@@ -17,6 +18,7 @@ import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 
+import '../support/test_blobs.dart';
 import '../support/test_services.dart';
 
 /// A device the server signed out, coming back with work it never delivered
@@ -77,6 +79,14 @@ void main() {
     notes.dispose();
     await database.close();
   });
+
+  /// A picture sealed on this device, so its bytes are here.
+  Future<NoteAttachment> aPictureHeldHere(int seed) async => NoteAttachment(
+    ciphertextHash: await services.blobService.attach(_pictureBytes(seed)),
+    mime: 'image/png',
+    width: 40 + seed,
+    height: 30,
+  );
 
   /// A note the account has and this device has pulled, so it knows where the
   /// account keeps it.
@@ -248,6 +258,63 @@ void main() {
 
       check(await database.select(database.notes).get()).isEmpty();
       check(server.pushed).isEmpty();
+    });
+
+    test('comes back with a blob of its own for every picture, each '
+        'opening', () async {
+      // Nothing stays to take a picture over from: the note the account
+      // deleted leaves this device in the same pass.
+      final kept = await aPictureHeldHere(1);
+      server.writeFromSibling(
+        noteId,
+        _snapshotOf('shopping', attachments: [kept]),
+      );
+      await engine.flush();
+      final added = await aPictureHeldHere(2);
+      await notes.attach(noteId, added);
+      await queue.flush(noteId);
+      purgedWhileAway(noteId);
+      await rejoined();
+
+      await engine.flush();
+
+      final copyId = (await copiesTitled('shopping')).single.id;
+      final restored = (await notes.snapshot(copyId))!.attachments;
+      check(restored).length.equals(2);
+      check(
+        restored.map((each) => each.ciphertextHash).toSet().intersection({
+          kept.ciphertextHash,
+          added.ciphertextHash,
+        }),
+      ).isEmpty();
+      check(
+        await services.blobService.open(restored.first.ciphertextHash),
+      ).deepEquals(_pictureBytes(1));
+      check(
+        await services.blobService.open(restored.last.ciphertextHash),
+      ).deepEquals(_pictureBytes(2));
+      check(await addressesNamedByTwoNotes(database)).isEmpty();
+    });
+
+    test('seals nothing for an edit that was a trash', () async {
+      final kept = await aPictureHeldHere(1);
+      server.writeFromSibling(
+        noteId,
+        _snapshotOf('shopping', attachments: [kept]),
+      );
+      await engine.flush();
+      await notes.trash(noteId);
+      await queue.flush(noteId);
+      purgedWhileAway(noteId);
+      await rejoined();
+      final pendingBefore = await services.blobStore.pendingUploads();
+
+      await engine.flush();
+
+      check(await database.select(database.notes).get()).isEmpty();
+      check(
+        await services.blobStore.pendingUploads(),
+      ).deepEquals(pendingBefore);
     });
 
     test('takes an edit that never became an outbox row with it', () async {
@@ -460,7 +527,11 @@ void main() {
   });
 }
 
-NoteSnapshot _snapshotOf(String title, {DateTime? trashedAt}) {
+NoteSnapshot _snapshotOf(
+  String title, {
+  DateTime? trashedAt,
+  List<NoteAttachment> attachments = const [],
+}) {
   final now = DateTime.now();
   return NoteSnapshot(
     rank: 'n',
@@ -471,9 +542,13 @@ NoteSnapshot _snapshotOf(String title, {DateTime? trashedAt}) {
     createdAt: now,
     updatedAt: now,
     trashedAt: trashedAt,
+    attachments: attachments,
     document: {'text': title},
   );
 }
+
+List<int> _pictureBytes(int seed) =>
+    List<int>.generate(256, (i) => (i * 7 + seed) % 256);
 
 /// A label set as a sibling would have published it.
 LabelsSnapshot _labelsFrom(Set<String> names) {

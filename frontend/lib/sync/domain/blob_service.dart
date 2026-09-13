@@ -1,5 +1,6 @@
 import 'package:logging/logging.dart';
 
+import '../../core/crypto/crypto_suite.dart';
 import '../../core/network/api_client.dart';
 import '../data/attachment_api_client.dart';
 import 'blob_envelope.dart';
@@ -100,10 +101,11 @@ class BlobService {
   /// Reaches nothing: a device with no network attaches exactly as one with
   /// it, and the delivery happens in the next flush.
   ///
-  /// **The same bytes attached twice are one blob and one upload.** The
-  /// lookup is a device-local hash of the plaintext, which never leaves this
-  /// device — sending it would hand the server the confirmation-of-file
-  /// oracle ADR-0014 rejects convergent encryption to avoid.
+  /// **Every call is a blob of its own.** The same bytes attached twice are
+  /// sealed twice, under two content keys, at two addresses: an attachment
+  /// belongs to exactly one note, so removing it from that note can never
+  /// take a picture off another one
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
   ///
   /// Throws [AttachmentTooLarge] before anything is sealed or written.
   Future<String> attach(List<int> plaintext) async {
@@ -114,14 +116,9 @@ class BlobService {
       );
     }
 
-    final plaintextHash = sha256Hex(plaintext);
-    final held = await _store.addressForPlaintext(plaintextHash);
-    if (held != null) return held;
-
     final sealed = await _envelope.seal(plaintext);
     await _store.storeAttached(
       ciphertextHash: sealed.ciphertextHash,
-      plaintextHash: plaintextHash,
       bytes: sealed.bytes,
     );
     return sealed.ciphertextHash;
@@ -153,12 +150,42 @@ class BlobService {
     }
 
     final plaintext = await _envelope.open(fetched);
-    await _store.storeFetched(
-      ciphertextHash: ciphertextHash,
-      plaintextHash: sha256Hex(plaintext),
-      bytes: fetched,
-    );
+    await _store.storeFetched(ciphertextHash: ciphertextHash, bytes: fetched);
     return plaintext;
+  }
+
+  /// A blob of its own holding what the blob at [ciphertextHash] holds, and
+  /// its address; or null when this device cannot make one.
+  ///
+  /// What a note made out of another note's content needs for a picture the
+  /// other note keeps: one attachment belongs to one note, so the copy names
+  /// a blob sealed again under a fresh content key rather than the same one
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  ///
+  /// **Only bytes this device already holds, and never the server.** A copy
+  /// is made while the record flush runs, and a download there is a transfer
+  /// every queued edit would wait behind. So null is an answer rather than a
+  /// failure: no bytes here, or bytes no key on this device opens, and the
+  /// caller leaves that picture off the copy.
+  ///
+  /// Throws what [attach] throws for writing the new blob.
+  Future<String?> copyHeld(String ciphertextHash) async {
+    final held = await _store.bytesOf(ciphertextHash);
+    if (held == null) {
+      _logger.info('no bytes on this device to copy an attachment from');
+      return null;
+    }
+    final List<int> plaintext;
+    try {
+      plaintext = await _envelope.open(held);
+    } on BlobEnvelopeException {
+      _logger.warning('an attachment to copy is not a blob this build reads');
+      return null;
+    } on DecryptionFailure {
+      _logger.warning('no key on this device opens an attachment to copy');
+      return null;
+    }
+    return attach(plaintext);
   }
 
   /// Delivers every blob the server has not confirmed.

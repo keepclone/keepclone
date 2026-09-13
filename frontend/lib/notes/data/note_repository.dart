@@ -270,8 +270,9 @@ class NoteRepository {
   /// **One entry per address.** The list is the user's order rather than a
   /// set, but a second entry naming a blob the note already holds would draw
   /// the same picture twice and leave [removeAttachment] with no way to say
-  /// which of the two it meant. Attaching the same bytes again is therefore
-  /// a no-op, which is also what content addressing already says about them.
+  /// which of the two it meant. Naming an address the note already names is
+  /// therefore a no-op; the same picture attached again arrives sealed anew,
+  /// at an address of its own.
   Future<bool> addAttachment(String noteId, NoteAttachment attachment) async {
     final held = await attachmentsOf(noteId);
     final already = held.any(

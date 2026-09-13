@@ -150,7 +150,10 @@ void main() {
     ).deepEquals([held.single.ciphertextHash]);
   });
 
-  test('the same picture attached twice is one blob and one entry', () async {
+  test('the same picture attached twice is two blobs and two '
+      'entries', () async {
+    // Each entry is an attachment of its own, so removing one of them
+    // leaves the other on the note.
     final note = await noteService.createNote();
     final session = await anOpenEditor(note.id);
     addTearDown(session.dispose);
@@ -159,8 +162,12 @@ void main() {
     await session.attachImage(picture);
     await session.attachImage(picture);
 
-    check(await attachmentsOf(note.id)).length.equals(1);
-    check(blobBytes.written).length.equals(1);
+    final held = await attachmentsOf(note.id);
+    check(held).length.equals(2);
+    check(
+      held.first.ciphertextHash,
+    ).not((it) => it.equals(held.last.ciphertextHash));
+    check(blobBytes.written).length.equals(2);
   });
 
   test('a picture this client will not take is refused, and nothing is '

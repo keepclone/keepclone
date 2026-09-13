@@ -1,4 +1,24 @@
+import 'dart:typed_data';
+
+import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/sync/domain/blob_bytes.dart';
+import 'package:keepclone/sync/domain/blob_transport.dart';
+
+/// Every blob address more than one note on this device names, with the
+/// notes that name it. Empty is the rule: an attachment belongs to exactly one
+/// note (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+Future<Map<String, Set<String>>> addressesNamedByTwoNotes(
+  AppDatabase database,
+) async {
+  final notesByAddress = <String, Set<String>>{};
+  for (final row in await database.select(database.noteAttachments).get()) {
+    notesByAddress.putIfAbsent(row.ciphertextHash, () => {}).add(row.noteId);
+  }
+  return {
+    for (final entry in notesByAddress.entries)
+      if (entry.value.length > 1) entry.key: entry.value,
+  };
+}
 
 /// Attachment bytes in a map, which is what the port exists for: a test can
 /// hold a blob without a directory, and can make a write fail on demand.
@@ -38,4 +58,27 @@ class FileSystemFailure implements Exception {
 
   @override
   String toString() => 'FileSystemFailure: $message';
+}
+
+/// A blob server that fails whatever it is asked, so a test that reaches it
+/// fails loudly instead of waiting on a transfer nothing under test should
+/// start.
+class UnreachableBlobServer implements BlobTransport {
+  @override
+  Future<void> upload(String ciphertextHash, List<int> bytes) =>
+      throw StateError('nothing here reaches a blob server');
+
+  @override
+  Future<Uint8List?> download(String ciphertextHash) =>
+      throw StateError('nothing here reaches a blob server');
+
+  @override
+  Future<List<StoredBlob>> storedSet() =>
+      throw StateError('nothing here reaches a blob server');
+
+  @override
+  Future<CollectionOutcome> collect({
+    required int observedSeq,
+    required List<String> ciphertextHashes,
+  }) => throw StateError('nothing here reaches a blob server');
 }

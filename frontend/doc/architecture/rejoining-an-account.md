@@ -46,7 +46,12 @@ read — and the ones that carry a branch are the edits it never delivered.
 
 What that costs is the domain's to say. `RecordHandler.resolveDeleted` is
 handed the record and its branch, if any, and returns the records it is
-finished with; sync drops exactly those and leaves the rest alone. Its
+finished with; sync drops exactly those and leaves the rest alone.
+`RecordHandler.prepareDeleted` is asked first, outside the pass's one
+transaction, and what it returns is what `resolveDeleted` is handed: a note
+takes the branch away from an edit that is itself a trashing, and seals the
+pictures of every copy it will restore
+([`attachments.md`](attachments.md#a-copy-gets-pictures-of-its-own)). Its
 default keeps nothing and names nothing, which is why a labels record missing
 from the log is not deleted — only a note is ever dropped outright, and a
 merged set the account has moved past is republished

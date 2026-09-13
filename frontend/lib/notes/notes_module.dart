@@ -5,6 +5,7 @@ import '../core/module.dart';
 import '../core/transactor.dart';
 import '../database/app_database.dart';
 import '../settings/domain/settings_service.dart';
+import '../sync/domain/blob_service.dart';
 import '../sync/domain/record_gateway.dart';
 import 'data/device_image_source.dart';
 import 'data/document_repository.dart';
@@ -30,11 +31,15 @@ import 'domain/note_service.dart';
 /// the only module that registers more than one
 /// (`doc/adr/0023-records-route-to-their-domain.md`).
 class NotesModule implements Module {
+  /// [blobService] is asked for the account's attachment pipeline when a copy
+  /// needs a picture sealed again. Asked, because the pipeline belongs to one
+  /// session and is built after this module, by the sync module.
   NotesModule({
     required AppDatabase database,
     required RecordGateway recordGateway,
     required Transactor transactor,
     required SettingsService settingsService,
+    required BlobService? Function() blobService,
   }) : noteService = NoteService(
          notes: NoteRepository(database),
          documents: DocumentRepository(database),
@@ -45,6 +50,7 @@ class NotesModule implements Module {
          // this device or another one takes effect without rebuilding
          // anything.
          trashWindow: () => settingsService.current.trashWindow,
+         blobService: blobService,
        ) {
     // In the body rather than beside `noteService`: purging a label reaches
     // notes through the note service, so one has to exist before the other.

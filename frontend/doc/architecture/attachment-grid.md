@@ -163,13 +163,13 @@ A picture that opens a screen is a control however it is drawn, so a tappable
 tile publishes `Semantics(button: true, label: 'Open image')` and
 `button_names_test.dart` walks the viewer like every other screen.
 
-**Removing drops the reference and leaves the blob.** Another note may hold
-the same content-addressed blob, and deciding that nothing references one any
-more is an account-wide sweep. The viewer calls `NoteService.detach` and
-nothing else; the shorter list arrives back through the editor's attachment
-watch, which is what empties the grid underneath and closes the viewer when
-the last picture goes. **A note that refuses edits offers no removal** — the
-trash, and a record the account cannot take.
+**Removing drops the reference and leaves the blob.** Reclaiming a blob is
+the collection sweep's, once no note in the account names it. The viewer
+calls `NoteService.detach` and nothing else; the shorter list arrives back
+through the editor's attachment watch, which is what empties the grid
+underneath and closes the viewer when the last picture goes. **A note that
+refuses edits offers no removal** — the trash, and a record the account
+cannot take.
 
 ## How the list gets the pictures to a card
 
