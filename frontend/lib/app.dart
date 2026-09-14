@@ -24,6 +24,7 @@ import 'sync/domain/record_gateway.dart';
 import 'sync/domain/record_ids.dart';
 import 'sync/domain/unnamed_blob_drop.dart';
 import 'sync/sync_module.dart';
+import 'auth/domain/account_data_writer.dart';
 import 'auth/domain/auth_service.dart';
 import 'auth/domain/keyring_vault.dart';
 import 'auth/presentation/login_screen.dart';
@@ -108,6 +109,9 @@ class _AppState extends State<App> {
   late final NotesModule _notesModule;
   late final AuthModule _authModule;
   late final SyncModule _syncModule;
+
+  /// What takes each writer off `AuthService` again.
+  late final List<void Function()> _removeWriters;
 
   /// Opened once rather than in `build`, because a `StreamBuilder` handed a
   /// fresh stream on every rebuild re-runs the query behind it every time.
@@ -206,6 +210,15 @@ class _AppState extends State<App> {
       unnamedBlobsDropped: unnamedBlobsDropped,
       createApiClient: _authModule.authenticatedClient,
     );
+    // Notes before sync, and the order is what signing out settles and
+    // stops them in: a closed editor settling queues its snapshot, and sync
+    // then makes the buffer durable, so the warning counts both
+    // (`frontend/doc/architecture/auth.md`). Through an adapter here, so
+    // notes takes no dependency on auth.
+    _removeWriters = [
+      widget.authService.addAccountDataWriter(_NotesWriter(_notesModule)),
+      widget.authService.addAccountDataWriter(_syncModule),
+    ];
     // After the first frame, never before it: recovering a snapshot the last
     // process never took is bookkeeping nothing on screen waits for, and how
     // fast the app opens is the thing a user actually notices
@@ -225,6 +238,9 @@ class _AppState extends State<App> {
 
   @override
   void dispose() {
+    for (final remove in _removeWriters) {
+      remove();
+    }
     _syncModule.dispose();
     _authModule.dispose();
     _notesModule.dispose();
@@ -297,6 +313,27 @@ class _AppState extends State<App> {
       ),
     );
   }
+}
+
+/// What the notes feature writes after the user stopped writing, as
+/// signing out sees it: closed editors still settling, and the launch's
+/// release of held versions.
+///
+/// Over the module rather than the service, because the composition root
+/// reaches notes through its module.
+class _NotesWriter implements AccountDataWriter {
+  const _NotesWriter(this._notes);
+
+  final NotesModule _notes;
+
+  @override
+  Future<void> settle() => _notes.noteService.settleSessions();
+
+  @override
+  Future<void> stop() => _notes.noteService.stopWriting();
+
+  @override
+  Future<void> resume() async => _notes.noteService.resumeWriting();
 }
 
 /// The app as it exists once there is a session.

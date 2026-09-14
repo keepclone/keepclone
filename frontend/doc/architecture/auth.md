@@ -82,3 +82,124 @@ What becomes of unsynced edits after re-login is settled: enrolment marks
 them, and the pass in
 [`rejoining-an-account.md`](rejoining-an-account.md) filters them against a
 fresh reading of the log.
+
+## Signing out
+
+**Signing out stops every writer, empties the device, and only then drops
+the session** (`AuthService.signOut`). The clear is a moment and a writer is
+not: a flush still applying a pulled page, a transfer pass storing a blob or
+a debounce firing, left running, writes the account back into a database
+that has just been emptied and unbound — and a session going null, which is
+what suspends sync, can only come after the clear. The next account to enrol
+would find those rows, and its first pull would start from a cursor in
+someone else's log. Dropping the session first instead would leave a process
+killed in between signed out with a readable copy.
+
+```text
+SD  signing out
+AccountScreen      NoteService / SyncModule   AuthService              database
+ tap sign out ─────────────────────────────▶ settleAccountDataWriters
+                    notes settle ◀──────────  (registration order)
+                     closed editors' settles finish; their snapshots queue
+                    sync settle ◀───────────
+                     the debounce buffer ────────────────────────────▶ rows
+ counts, dialog (a settling edit or picture and a buffered one are counted)
+ confirm ──────────────────────────────────▶ signOut
+                    notes stop ◀────────────
+                     waits for settles and a launch release under way
+                    sync stop ◀─────────────
+                     queue: drop the buffer, wait for a snapshot being taken
+                     scheduler: close the client and the blob service,
+                                wait for flush, pass and a blob being kept
+                                               clear ──────────────────▶ empty
+                                               keyring and session stores
+                                               session = null
+ gate swaps to the login screen
+
+ a stop or a clear throws:  bind the database to the session's account if
+                            the clear unbound it, resume every stopped writer
+                            in reverse, each on its own, rethrow — the device
+                            stays signed in; a failed rebind or resume is
+                            logged and does not replace that error
+```
+
+**What writes is a registration, not an import.** `auth/domain` declares
+`AccountDataWriter` — `settle`, `stop`, `resume` — and `app.dart` registers
+two with `AuthService.addAccountDataWriter`: an adapter over `NoteService`
+first, then `SyncModule`. Auth imports neither, and notes imports nothing of
+auth; the adapter is the composition root's. Not a constructor argument,
+because `AuthService` is built and restored in `main.dart` before any module
+exists; not an order written into the account screen, because the next
+caller of `signOut` would not know it.
+
+**Notes is a writer** for two reasons that outlive their screens: a closed
+editor's settle (the trap below), and the launch's release of held versions,
+which seals a copy's pictures with nobody waiting. Stopping notes refuses no
+edit — none can start while the account screen covers the list every editor
+is opened from — it waits. **Notes goes first** so a settle finishing while
+sync still runs queues its snapshot normally, and sync's settle then makes
+that buffer durable; the other way round the dialog would count before the
+edit reached the buffer.
+
+**Sync stops by cutting off, not by releasing.** A release waits for the
+flush and then closes the client; signing out closes the client first and
+waits for the flush and the transfer pass to unwind, so it takes as long as
+local work and never as long as the server
+([`sync-scheduler.md`](sync-scheduler.md)). A picture a drawing is still
+fetching is neither, so the cut-off closes the session's `BlobService` too,
+and a download answered after it is not kept
+([`attachments.md`](attachments.md)). The queue drops what it buffers
+rather than flushing it: the dialog already made it durable and counted it,
+and a stop that wrote would be a writer the clear races. A session change
+afterwards reopens the queue, which is how the next sign-in syncs and takes
+edits again.
+
+**The dialog settles before it counts, and opens either way.** Nothing
+settling costs nothing; a seal costs its second or two of local work, which
+the tap already waited for in reading three counts. A settle that throws —
+the buffer cannot be written, typically on a full disk, which is when
+someone may most want to leave — is logged, and the dialog adds that some
+recent changes could not be saved and will be lost. A sign-out that throws
+is logged and said in a snackbar; the device is still signed in and syncing.
+Every stopped writer is resumed on its own: one whose resume throws is logged
+and the rest still resume, so a single failure neither leaves the others
+stopped nor stands in for the error that made the sign-out fail.
+
+A kill during the stop leaves everything as it was. A kill after the clear
+restarts signed in over an empty, unbound database, which `restore` binds to
+the session's account before it syncs
+([`rejoining-an-account.md`](rejoining-an-account.md)). What stays open is a
+secure-storage clear that fails after the database clear: the device is then
+signed in over an empty database, and if the keyring store had already gone,
+the next launch lands on the recovery gate. Visible rather than silent, and
+accepted.
+
+### A closed editor still writes, so signing out has to wait for it
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/auth/domain/auth_service.dart
+    - frontend/lib/sync/sync_module.dart
+    - frontend/lib/notes/domain/note_service.dart
+    - frontend/lib/notes/domain/editor_session.dart
+```
+
+"No editor can be open under the account screen" is true and does not mean
+nothing of an editor is running. `EditorSession.dispose` starts its settle
+without awaiting it, because nothing may delay a screen closing, and the
+settle waits for every write the session still had going — a photograph
+being sealed takes seconds — before it ends the session. So back, the
+account screen and "Sign out and delete" all fit inside one settle.
+
+What lands late is not harmless. `DocumentRepository.store` is an upsert, so
+a late keystroke re-creates a plaintext document row for a note the clear
+removed; a late attach writes a blob row and its bytes; ending the session
+seals a copy's pictures before it releases a held version. Each of those is
+one account's content left readable on a device that was just signed out,
+and the next account to enrol would find it.
+
+So the settle is handed to `NoteService.trackSettle`, which holds it until it
+ends, and `stopWriting` waits for every one still running. Anything else that
+goes on writing after its screen is gone has to be reachable the same way:
+registered as an `AccountDataWriter`, or waited for by one.

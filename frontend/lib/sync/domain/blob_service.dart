@@ -112,6 +112,13 @@ class BlobService {
   final BlobTransport _transport;
   final Logger _logger;
 
+  /// Whether [close] has been called.
+  bool _closed = false;
+
+  /// Every download [open] is keeping right now, past its check of
+  /// [_closed].
+  final Set<Future<void>> _keepsUnderWay = {};
+
   /// Seals [plaintext], keeps it on this device, and answers with the address
   /// a note would name it by.
   ///
@@ -159,6 +166,11 @@ class BlobService {
   /// ([fetchWanted]). A failed image load is never retried by the framework
   /// on its own.
   ///
+  /// **Once [close]d, a download is handed back and not kept.** A drawing
+  /// fetches outside the flush and the transfer pass, so nothing signing out
+  /// stops or waits for would stop it, and a download already answered when
+  /// the client closed would land in a database that has just been emptied.
+  ///
   /// Throws [BlobDeleted] when a device deleted it, [BlobNotYetStored] when
   /// the account holds nothing there yet, [BlobAddressMismatch] when the
   /// bytes are not the ones asked for, [BlobEnvelopeException] when they are
@@ -183,8 +195,45 @@ class BlobService {
     }
 
     final plaintext = await _envelope.open(fetched);
-    await _store.storeFetched(ciphertextHash: ciphertextHash, bytes: fetched);
+    await _keepFetched(ciphertextHash, fetched);
     return plaintext;
+  }
+
+  /// Keeps what [open] fetched, unless this service is closed.
+  ///
+  /// Held from the check on, synchronously, so [close] cannot miss a store
+  /// that has already begun.
+  Future<void> _keepFetched(String ciphertextHash, List<int> bytes) async {
+    if (_closed) return;
+    final keeping = _store.storeFetched(
+      ciphertextHash: ciphertextHash,
+      bytes: bytes,
+    );
+    _keepsUnderWay.add(keeping);
+    try {
+      await keeping;
+    } finally {
+      _keepsUnderWay.remove(keeping);
+    }
+  }
+
+  /// Keeps nothing more that [open] downloads, and completes once a download
+  /// already being kept has been kept or has failed.
+  ///
+  /// For signing out, through the scheduler's cut-off, which empties the
+  /// database once this completes. Irreversible: a sign-out that does not
+  /// finish assembles a new stack, and a new service with it. Never throws;
+  /// a store that fails is its [open]'s caller's.
+  Future<void> close() async {
+    _closed = true;
+    final underWay = List.of(_keepsUnderWay);
+    // Never awaited when there is nothing to wait for: a pre-completed
+    // future's continuation belongs to the root zone and never runs under a
+    // widget test's clock (`frontend/doc/architecture/testing.md`).
+    if (underWay.isEmpty) return;
+    await Future.wait(
+      underWay.map((keeping) => keeping.then((_) {}, onError: (Object _) {})),
+    );
   }
 
   /// A blob of its own holding what the blob at [ciphertextHash] holds, and

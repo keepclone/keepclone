@@ -35,6 +35,10 @@ import 'sync_outcome.dart';
 /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7). A pass
 /// publishes no outcome — what it did is not what the shell reports as
 /// sync's health — and a release cancels it rather than waiting for it.
+///
+/// **Signing out is not a release** ([cutOff]): it closes the client first
+/// and then waits for both to unwind, where a release waits for the flush
+/// and closes the client after.
 class SyncScheduler {
   SyncScheduler({
     required Stream<SyncActivation> activation,
@@ -219,6 +223,50 @@ class SyncScheduler {
       case SyncSuspended():
         break;
     }
+  }
+
+  /// Stops the loop, closes the current stack's client, and completes once
+  /// neither the flush nor the transfer pass that were running is running
+  /// any more.
+  ///
+  /// **For signing out, and the order is the difference from a release.**
+  /// A release waits for the flush and then closes the client, so against a
+  /// slow server it waits for as long as the server takes. Closing first
+  /// aborts what the flush and the pass are waiting on, and both unwind
+  /// without the network: what this waits for is local work — a page being
+  /// applied, its position saved, a blob being stored — which then lands
+  /// before the caller empties the database. The pass is waited for here,
+  /// where a release forgets it, because a blob it is storing is exactly
+  /// such a write. So is a blob a drawing fetched, which no pass carries:
+  /// the stack's blobs are closed ([SyncActive.closeBlobs]), and a store
+  /// already under way is waited for with the rest.
+  ///
+  /// Serialised with the activations, after every one already received.
+  /// No stack runs again until the next [SyncActive] arrives; the caller is
+  /// the one that decides when that is.
+  Future<void> cutOff() => _pending = _pending.then((_) => _cutOff());
+
+  Future<void> _cutOff() async {
+    _timer?.cancel();
+    _timer = null;
+    _tickedAt = null;
+    final stopped = _active;
+    _active = null;
+    stopped?.transfers.cancel();
+    final blobsClosed = stopped?.closeBlobs();
+    final pass = _transfersInFlight;
+    _transfersInFlight = null;
+    if (stopped != null) await stopped.release();
+    final flush = _inFlight;
+    final unwinding = <Future<Object?>>[
+      if (flush != null) flush,
+      if (pass != null) pass,
+      if (blobsClosed != null) blobsClosed,
+    ];
+    // Never awaited when there is nothing to wait for: a pre-completed
+    // future's continuation belongs to the root zone and never runs under a
+    // fake clock (`frontend/doc/architecture/testing.md`).
+    if (unwinding.isNotEmpty) await Future.wait(unwinding);
   }
 
   /// Stops the loop and hands the current stack back, once no flush is

@@ -3,8 +3,13 @@
 /// Signing out is not what keeps one account's notes away from the next: a
 /// crash, a reinstall over old data or a restored backup all leave a database
 /// behind that sign-out never got to touch. So enrolment checks this binding
-/// and wipes when it does not match, which holds regardless of how the app
-/// last exited.
+/// and wipes when it does not name the account enrolling — including when it
+/// names none — which holds regardless of how the app last exited.
+///
+/// **Every path that leaves the device signed in writes it**: enrolment,
+/// restoring a session over an unbound database, and a sign-out that failed
+/// after the clear removed it. That is what makes an unbound database mean
+/// "nobody's", and a wipe of one safe (`AuthService`).
 abstract class LocalAccountData {
   /// The account this database holds data for, or null when it is empty.
   Future<String?> accountId();

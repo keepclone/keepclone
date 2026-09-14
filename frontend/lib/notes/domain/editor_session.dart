@@ -448,6 +448,9 @@ class EditorSession extends ChangeNotifier {
   /// The discard is asked for here rather than by the screen, so that a
   /// session the screen never took ownership of -- popped before `open`
   /// finished -- settles the same way as one that was on screen.
+  ///
+  /// The settle is handed to [NoteService.trackSettle], so that signing out
+  /// can wait for what a closed editor is still writing.
   @override
   void dispose() {
     unawaited(_subscription.cancel());
@@ -456,17 +459,17 @@ class EditorSession extends ChangeNotifier {
     unawaited(_copyMarks.cancel());
     unawaited(_attachmentChanges.cancel());
     unawaited(_remoteApplies.cancel());
-    unawaited(_settle());
+    unawaited(_noteService.trackSettle(_settle()));
     super.dispose();
   }
 
   /// Ends the session once the last thing typed into it has landed
   /// ([_track]).
   ///
-  /// Nothing waits on this, so a failure is logged rather than thrown into a
-  /// zone with nobody to catch it — and nothing is lost by one either: a
-  /// snapshot this does not take is still owed by `scheduled_snapshots` and
-  /// taken at the next launch
+  /// Nothing but a sign-out waits on this, so a failure is logged rather
+  /// than thrown into a zone with nobody to catch it — and nothing is lost
+  /// by one either: a snapshot this does not take is still owed by
+  /// `scheduled_snapshots` and taken at the next launch
   /// (`doc/adr/0016-snapshot-cadence-and-retention.md`), and a discard it
   /// does not make leaves a note that was never on the wire.
   Future<void> _settle() async {

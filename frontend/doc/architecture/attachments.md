@@ -177,6 +177,14 @@ it), `BlobNotYetStored` (the account holds nothing there yet),
 an epoch, or an epoch this keyring does not hold yet — which a keyring
 arriving later would fix).
 
+**A closed service keeps nothing it downloads.** A drawing fetches outside
+the flush and the transfer pass, so signing out can neither cancel it nor
+wait for it, and bytes that arrived just before the client closed would be
+stored after the database was emptied. Signing out's cut-off calls
+`BlobService.close`, which waits for a store already under way and makes
+every later `open` hand its picture back without keeping it
+([`auth.md`](auth.md#signing-out)).
+
 **A 404 is "not yet", never "gone".** A note reaches a sibling before its
 bytes reach the account, so `open` makes the address **wanted**
 (`BlobStore.want`) and the tile draws the reserved space. Each transfer pass

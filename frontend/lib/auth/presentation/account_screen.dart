@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/network/api_client.dart';
@@ -8,6 +9,8 @@ import '../domain/account_keys_service.dart';
 import '../domain/auth_service.dart';
 import 'devices_screen.dart';
 import 'passphrase_screen.dart';
+
+final _logger = Logger('AccountScreen');
 
 /// Where the account lives: which server this device talks to, the other
 /// devices on the account, and how to sign out.
@@ -95,10 +98,19 @@ class AccountScreen extends StatelessWidget {
   /// the opposite of what they asked for. Because that is destructive, the
   /// confirmation names the cost -- and names unsynced work specifically,
   /// since that is the only part with no copy anywhere else.
+  ///
+  /// **What is still being written is settled before anything is counted**
+  /// (`AuthService.settleAccountDataWriters`): an editor closed a moment ago
+  /// may still be sealing a picture, and an edit may still be inside the
+  /// debounce window. Counted first, both would be missing from the warning
+  /// and gone after it. Which writers there are, and in what order, is
+  /// auth's registration, not this screen's.
   Future<void> _signOut(BuildContext context) async {
     final auth = context.read<AuthService>();
     final sync = context.read<SyncModule>();
     final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final settled = await _settleWriters(auth);
     // Read now rather than trusting the last periodic attempt: this dialog is
     // where the count decides whether the user loses work.
     await sync.refreshStatus();
@@ -116,44 +128,49 @@ class AccountScreen extends StatelessWidget {
     final unsynced = sync.status.value.pendingChanges + undeleted + unuploaded;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Every note on this device is removed. They stay on the server '
-              'and come back when you sign in again.',
-            ),
-            if (unsynced > 0) ...[
-              const SizedBox(height: 12),
-              Text(
-                '$unsynced change(s) have not reached the server yet. '
-                'Signing out now loses them for good.',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Sign out and delete'),
-          ),
-        ],
-      ),
+      builder: (context) =>
+          _SignOutDialog(unsynced: unsynced, settled: settled),
     );
     if (confirmed != true) return;
 
-    await auth.signOut();
+    try {
+      await auth.signOut();
+    } on Object catch (error, stackTrace) {
+      // Still signed in, and syncing again (`AuthService.signOut`), so the
+      // page stays where it is and says so.
+      _logger.severe('signing out failed', error, stackTrace);
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Signing out did not finish, so this device is still signed in.',
+          ),
+        ),
+      );
+      return;
+    }
     // The auth gate in app.dart swaps the tree once the session clears, so
     // this only has to leave the page.
     navigator.popUntil((route) => route.isFirst);
+  }
+
+  /// Settles what is still being written, and says whether it all was.
+  ///
+  /// A settle that fails still lets the user leave: it fails when the buffer
+  /// cannot be written, typically on a full disk, which is when someone may
+  /// most want to leave the device — and the clear is a delete, which may
+  /// still succeed. The dialog says what that costs.
+  static Future<bool> _settleWriters(AuthService auth) async {
+    try {
+      await auth.settleAccountDataWriters();
+      return true;
+    } on Object catch (error, stackTrace) {
+      _logger.severe(
+        'settling what is being written before signing out failed',
+        error,
+        stackTrace,
+      );
+      return false;
+    }
   }
 
   @override
@@ -236,6 +253,61 @@ class AccountScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The confirmation before signing out, naming what it costs.
+class _SignOutDialog extends StatelessWidget {
+  const _SignOutDialog({required this.unsynced, required this.settled});
+
+  /// Changes, deletes and uploads that have not reached the server.
+  final int unsynced;
+
+  /// Whether everything being written was written before [unsynced] was
+  /// counted.
+  final bool settled;
+
+  @override
+  Widget build(BuildContext context) {
+    final warning = TextStyle(color: Theme.of(context).colorScheme.error);
+    return AlertDialog(
+      title: const Text('Sign out?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Every note on this device is removed. They stay on the server '
+            'and come back when you sign in again.',
+          ),
+          if (unsynced > 0) ...[
+            const SizedBox(height: 12),
+            Text(
+              '$unsynced change(s) have not reached the server yet. '
+              'Signing out now loses them for good.',
+              style: warning,
+            ),
+          ],
+          if (!settled) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Some recent changes could not be saved and will be lost.',
+              style: warning,
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Sign out and delete'),
+        ),
+      ],
     );
   }
 }

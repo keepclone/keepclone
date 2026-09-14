@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
+import 'package:logging/logging.dart';
 
 import '../../core/network/api_client.dart';
 import '../data/auth_api_client.dart';
 import '../data/dto/auth_dtos.dart';
 import '../data/keyring_store.dart';
 import '../data/session_store.dart';
+import 'account_data_writer.dart';
 import 'key_material.dart';
 import 'keyring.dart';
 import 'keyring_vault.dart';
@@ -37,11 +39,13 @@ class AuthService {
     AuthApiClient Function(Uri serverUrl)? authApiClientFactory,
     AccountApiClient Function(Uri serverUrl, String token)?
     accountApiClientFactory,
+    Logger? logger,
   }) : _sessionStore = sessionStore,
        _keyringStore = keyringStore,
        _keyringVault = keyringVault,
        _localAccountData = localAccountData,
        _deviceId = deviceId,
+       _logger = logger ?? Logger('AuthService'),
        _authApiClientFactory =
            authApiClientFactory ??
            ((serverUrl) =>
@@ -61,11 +65,15 @@ class AuthService {
   final KeyringVault _keyringVault;
   final LocalAccountData _localAccountData;
   final String _deviceId;
+  final Logger _logger;
   final AuthApiClient Function(Uri serverUrl) _authApiClientFactory;
   final AccountApiClient Function(Uri serverUrl, String token)
   _accountApiClientFactory;
 
   final ValueNotifier<Session?> _session = ValueNotifier<Session?>(null);
+
+  /// What writes the account's data, in the order it was registered.
+  final List<AccountDataWriter> _writers = [];
 
   Keyring? _keyring;
 
@@ -98,14 +106,48 @@ class AuthService {
   /// session, and will have to make this a [ValueListenable] then.
   Keyring? get keyring => _keyring;
 
+  /// Registers [writer] to be settled and stopped by signing out, after
+  /// every writer registered before it. Returns what removes it again.
+  ///
+  /// A registration rather than a constructor argument, because this
+  /// service is built and restored in `main.dart` before any feature that
+  /// writes exists.
+  void Function() addAccountDataWriter(AccountDataWriter writer) {
+    _writers.add(writer);
+    return () => _writers.remove(writer);
+  }
+
+  /// Settles every registered writer, in registration order, and stops,
+  /// clears and signs out nothing.
+  ///
+  /// For the caller about to count what signing out would lose: once this
+  /// completes, what was under way is written and is in that count. Throws
+  /// what a writer's settle threw, and the writers after it are not
+  /// settled.
+  Future<void> settleAccountDataWriters() async {
+    for (final writer in List.of(_writers)) {
+      await writer.settle();
+    }
+  }
+
   /// Restores a session persisted by a previous launch.
   ///
   /// The two are read separately because they are stored separately, so
   /// either can come back without the other. Deciding what a half-restored
   /// device may do is the gate's job in `app.dart`, not this method's.
+  ///
+  /// **A database bound to no account is bound to the restored session's**
+  /// before anything can sync into it. A process killed after a sign-out
+  /// emptied the database and before it dropped the session comes back
+  /// exactly so, and pulls the account again; left unbound, a later
+  /// revocation and enrolment into the same account would read as a first
+  /// enrolment and wipe the work [signOutAfterRevocation] keeps on purpose.
+  /// A database bound to another account is left alone: reconciling that is
+  /// enrolment's, and a restart does not enrol.
   Future<Session?> restore() async {
     final restored = await _sessionStore.read();
     _keyring = await _keyringStore.read();
+    if (restored != null) await _bindIfUnbound(restored.accountId);
     _session.value = restored;
     return restored;
   }
@@ -179,11 +221,17 @@ class AuthService {
   /// Settles what the data already in this database means for the account
   /// just enrolled into, and binds it to that account.
   ///
-  /// Three cases, and they differ. A database bound to nobody is a first
-  /// enrolment with nothing to reconcile. One bound to *another* account is
+  /// Two cases. A database bound to *this* account is kept; anything else is
   /// wiped, which is what keeps one account's notes from surfacing under
-  /// another; it runs here rather than at sign-out because sign-out is the
+  /// another. It runs here rather than at sign-out because sign-out is the
   /// path that does not always happen.
+  ///
+  /// **Bound to nobody is wiped too**, although a first enrolment has
+  /// nothing to wipe. An unbound database holding rows is one something
+  /// wrote into after it was emptied — a writer that outran a sign-out, or
+  /// anything else that left rows with no binding — and nothing says whose
+  /// they are. Every path that leaves a device signed in binds it: enrolment
+  /// here, a restart in [restore], and a sign-out that failed.
   ///
   /// One bound to *this* account means the device is rejoining an account it
   /// was signed out of, and only [enrol] can observe that — a restart goes
@@ -198,9 +246,15 @@ class AuthService {
     final localAccount = await _localAccountData.accountId();
     if (localAccount == accountId) {
       await _rejoinAfterSignOut();
-    } else if (localAccount != null) {
+    } else {
       await _localAccountData.clear();
     }
+    await _localAccountData.bindTo(accountId);
+  }
+
+  /// Binds the database to [accountId] unless it is already bound.
+  Future<void> _bindIfUnbound(String accountId) async {
+    if (await _localAccountData.accountId() != null) return;
     await _localAccountData.bindTo(accountId);
   }
 
@@ -226,13 +280,93 @@ class AuthService {
   /// The data goes because leaving a readable replica behind on a device the
   /// user has just disconnected is the opposite of what they asked for. The
   /// caller is responsible for warning about unsynced changes first -- this
-  /// deletes without asking.
+  /// deletes without asking. [settleAccountDataWriters] is what makes that
+  /// warning complete.
+  ///
+  /// **Stop every writer, clear, then drop the session**, and the order is
+  /// the point. A writer still running when the database empties writes the
+  /// account back into it, and a change of session — what suspends sync —
+  /// can only come after the clear. Dropping the session first instead would
+  /// leave a process killed in between signed out with a readable copy; this
+  /// way a kill during the stop leaves everything as it was, and a kill after
+  /// the clear restarts signed in over an empty database that pulls again.
+  ///
+  /// Throws what a writer's stop or a clear threw, and then the device is
+  /// still signed in: the session stays, every writer that was stopped is
+  /// resumed, and the database is bound to the session's account again if
+  /// the clear got as far as removing the binding. A clear that failed after
+  /// the database was emptied leaves an empty database that pulls again.
   Future<void> signOut() async {
-    await _localAccountData.clear();
-    await _keyringStore.clear();
-    await _sessionStore.clear();
+    final stopped = await _stopWriters();
+    try {
+      await _localAccountData.clear();
+      await _keyringStore.clear();
+      await _sessionStore.clear();
+    } on Object {
+      await _stayBehindFailedSignOut(stopped);
+      rethrow;
+    }
     _keyring = null;
     _session.value = null;
+  }
+
+  /// Stops every writer in registration order, and answers with them.
+  ///
+  /// A stop that throws resumes the writers stopped before it, and itself,
+  /// and rethrows: a signed-in device never stays with a writer stopped.
+  Future<List<AccountDataWriter>> _stopWriters() async {
+    final stopped = <AccountDataWriter>[];
+    try {
+      for (final writer in List.of(_writers)) {
+        stopped.add(writer);
+        await writer.stop();
+      }
+    } on Object {
+      await _resume(stopped);
+      rethrow;
+    }
+    return stopped;
+  }
+
+  /// Leaves the device signed in after a clear failed: bound to the
+  /// session's account, and writing again.
+  ///
+  /// Never throws. What the caller rethrows is the clear's failure, which is
+  /// the one that says why the device is still signed in; a failure here is
+  /// logged beside it and does not replace it.
+  Future<void> _stayBehindFailedSignOut(List<AccountDataWriter> stopped) async {
+    try {
+      final session = _session.value;
+      if (session != null) await _bindIfUnbound(session.accountId);
+    } on Object catch (error, stackTrace) {
+      _logger.severe(
+        'a sign-out that did not finish could not bind the database to the '
+        'account it stays signed in to',
+        error,
+        stackTrace,
+      );
+    }
+    await _resume(stopped);
+  }
+
+  /// Resumes [writers] in the reverse of the order they were stopped in.
+  ///
+  /// **Each on its own, and never throws.** A resume that fails is logged
+  /// and the rest are resumed anyway: one writer left stopped is a signed-in
+  /// device that no longer syncs or saves, and its failure must not stand in
+  /// for the one that made the sign-out fail.
+  Future<void> _resume(List<AccountDataWriter> writers) async {
+    for (final writer in writers.reversed) {
+      try {
+        await writer.resume();
+      } on Object catch (error, stackTrace) {
+        _logger.severe(
+          'a writer could not resume after a sign-out that did not finish',
+          error,
+          stackTrace,
+        );
+      }
+    }
   }
 
   /// Drops the session after the server rejected this device's token.

@@ -95,6 +95,7 @@ class _Harness {
   late final StreamSubscription<LogRecord> _records;
 
   int releases = 0;
+  int blobsClosed = 0;
 
   Iterable<LogRecord> get severe =>
       logged.where((record) => record.level == Level.SEVERE);
@@ -105,6 +106,7 @@ class _Harness {
           engine: engine,
           transfers: transfers ?? _FakeTransfers(),
           release: () async => releases++,
+          closeBlobs: () async => blobsClosed++,
         ),
       );
 
@@ -681,6 +683,128 @@ void main() {
 
         check(disposed).isTrue();
         check(transfers.cancels).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+  });
+
+  group('the cut-off a sign-out asks for', () {
+    test('releases the stack before the flush and the pass in flight have '
+        'finished, and completes once both have', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        harness.activate(
+          _FakeEngine(duration: const Duration(seconds: 10)),
+          transfers: _FakeTransfers(duration: const Duration(seconds: 12)),
+        );
+        async.flushMicrotasks();
+        // The tick at 5 s starts a flush until 15 s and a pass until 17 s.
+        async.elapse(const Duration(seconds: 5));
+
+        var cutOff = false;
+        unawaited(harness.scheduler.cutOff().then((_) => cutOff = true));
+        async.flushMicrotasks();
+
+        // Released first: in the app that closes the client, which is what
+        // lets both unwind without the server.
+        check(harness.releases).equals(1);
+        check(harness.blobsClosed).equals(1);
+        check(cutOff).isFalse();
+
+        async.elapse(const Duration(seconds: 11));
+        check(cutOff).isFalse();
+
+        async.elapse(const Duration(seconds: 2));
+        check(cutOff).isTrue();
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('closes the stack\'s blobs, which a release does not', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        harness.activate(_FakeEngine());
+        async.flushMicrotasks();
+        harness.suspend();
+        async.flushMicrotasks();
+        check(harness.blobsClosed).equals(0);
+
+        harness.activate(_FakeEngine());
+        async.flushMicrotasks();
+        unawaited(harness.scheduler.cutOff());
+        async.flushMicrotasks();
+
+        check(harness.blobsClosed).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('with nothing running, completes at once', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        harness.activate(_FakeEngine());
+        async.flushMicrotasks();
+
+        var cutOff = false;
+        unawaited(harness.scheduler.cutOff().then((_) => cutOff = true));
+        async.flushMicrotasks();
+
+        check(cutOff).isTrue();
+        check(harness.releases).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('leaves no loop, and a requested sync reports the '
+        'precondition', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final engine = _FakeEngine();
+        final transfers = _FakeTransfers();
+        harness.activate(engine, transfers: transfers);
+        async.flushMicrotasks();
+
+        unawaited(harness.scheduler.cutOff());
+        async.elapse(const Duration(seconds: 30));
+        SyncOutcome? requested;
+        unawaited(harness.scheduler.syncNow().then((it) => requested = it));
+        async.flushMicrotasks();
+
+        check(engine.flushes).equals(0);
+        check(transfers.runs).equals(0);
+        check(harness.scheduler.nextAttemptAt).isNull();
+        check(requested)
+            .isA<SyncSkipped>()
+            .has((it) => it.reason, 'reason')
+            .equals(SyncSkipReason.suspended);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('and the suspension that follows releases nothing twice, while the '
+        'next activation runs', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        harness.activate(_FakeEngine());
+        async.flushMicrotasks();
+        unawaited(harness.scheduler.cutOff());
+        async.flushMicrotasks();
+
+        harness.suspend();
+        async.flushMicrotasks();
+        check(harness.releases).equals(1);
+
+        final next = _FakeEngine();
+        harness.activate(next);
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 5));
+
+        check(next.flushes).equals(1);
 
         harness.disposeWith(async);
       });

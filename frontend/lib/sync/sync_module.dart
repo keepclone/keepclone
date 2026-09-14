@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 
 import '../auth/data/session_store.dart';
+import '../auth/domain/account_data_writer.dart';
 import '../auth/domain/keyring.dart';
 import '../core/app_version.dart';
 import '../core/crypto/crypto_suite.dart';
@@ -52,7 +53,13 @@ import 'domain/sync_status_tracker.dart';
 /// deliberately does not go on the provider context: a caller reaching it
 /// directly walks around the scheduler's in-flight guard, which is what made
 /// the guard worth owning in the first place.
-class SyncModule implements Module {
+///
+/// **It is one of the things signing out stops before it empties the
+/// device** ([AccountDataWriter]): a flush applying a page, a transfer pass
+/// storing a blob and a debounce firing all write the account's data, and
+/// a change of session, which is what suspends sync, can only come after
+/// the clear. `app.dart` registers it with `AuthService`, after notes.
+class SyncModule implements Module, AccountDataWriter {
   SyncModule({
     required ValueListenable<Session?> session,
     required Keyring? Function() keyring,
@@ -126,6 +133,7 @@ class SyncModule implements Module {
   /// drop has run.
   void _followSessions() {
     if (_teardown != null) return;
+    _followingSessions = true;
     _session.addListener(_onSessionChanged);
     // With whatever it already holds: `main.dart` restores a session before
     // `runApp`, so a returning user must not wait for a transition that
@@ -152,9 +160,10 @@ class SyncModule implements Module {
   final BlobStore _blobStore;
 
   /// Not part of the per-session stack: the queue outlives every session,
-  /// because what it holds has to survive signing out and back in. It is
-  /// here only so that leaving the foreground can make the buffer durable
-  /// before asking for the push that carries it out.
+  /// because what it holds has to survive a session ending — a revocation
+  /// keeps it — and the next one beginning. It is here so that leaving the
+  /// foreground can make the buffer durable before asking for the push that
+  /// carries it out, and so that signing out can settle and stop it.
   final SnapshotQueue _snapshotQueue;
 
   /// How long the app is willing to wait for the exit push, on the one path
@@ -189,6 +198,15 @@ class SyncModule implements Module {
   BlobService? _blobService;
 
   Future<void>? _teardown;
+
+  /// Whether the launch drop has finished and the module follows the
+  /// session. Nothing is assembled before it does.
+  bool _followingSessions = false;
+
+  /// Whether signing out has stopped sync, and under which session. See
+  /// [stop].
+  bool _stopped = false;
+  Session? _stoppedUnder;
 
   @override
   late final List<SingleChildWidget> providers = [
@@ -407,11 +425,58 @@ class SyncModule implements Module {
   /// on: `flushAll` is a no-op with an empty buffer, and the flush joins one
   /// already in flight rather than starting a second.
   Future<void> deliverOnTheWayOut() async {
-    await _snapshotQueue.flushAll();
+    await makeBufferedEditsDurable();
     await _scheduler.flushNow().timeout(
       _exitPushTimeout,
       onTimeout: () => const SyncSkipped(SyncSkipReason.timedOut),
     );
+  }
+
+  /// Turns every edit still inside the debounce window into a queue row,
+  /// whether or not anybody is signed in.
+  ///
+  /// The first half of [deliverOnTheWayOut], and the whole of what signing
+  /// out asks before it counts what is undelivered: an edit still buffered
+  /// is not in [pendingChangeCount] until it is a row. Throws when a row
+  /// cannot be written — typically a full disk — and the records after it
+  /// stay buffered.
+  Future<void> makeBufferedEditsDurable() => _snapshotQueue.flushAll();
+
+  @override
+  Future<void> settle() => makeBufferedEditsDurable();
+
+  /// Stops sync for a sign-out: the queue writes nothing more and drops what
+  /// it buffers, and the current stack is cut off (`SyncScheduler.cutOff`).
+  ///
+  /// Completes once no flush, transfer pass or snapshot is still writing,
+  /// and never waits on the server: the stack's client is closed first, so
+  /// what is left is local work. A change of session afterwards reopens the
+  /// queue and follows the new session as ever, which is how the sign-out
+  /// that stopped it ends. Until then nothing is assembled, not even when
+  /// the launch drop finishes meanwhile.
+  @override
+  Future<void> stop() async {
+    _stopped = true;
+    _stoppedUnder = _session.value;
+    await _snapshotQueue.stop();
+    await _scheduler.cutOff();
+  }
+
+  /// Undoes [stop] for a sign-out that did not finish: the queue takes edits
+  /// again, and a fresh stack is assembled for the session in hand, with a
+  /// client of its own — the stopped stack's is closed.
+  @override
+  Future<void> resume() async {
+    _reopen();
+    if (!_followingSessions || _teardown != null) return;
+    _activeToken = null;
+    _onSessionChanged();
+  }
+
+  void _reopen() {
+    _stopped = false;
+    _stoppedUnder = null;
+    _snapshotQueue.reopen();
   }
 
   /// Completes once the scheduler has stopped and the last stack is
@@ -447,8 +512,17 @@ class SyncModule implements Module {
 
   /// Rebuilds the stack when the session this device is signed in as
   /// changes, and only then.
+  ///
+  /// While [stop]ped, the session sync was stopped under changes nothing.
+  /// Any other value ends the stop first, whatever it is: the sign-out that
+  /// dropped the session is over, and the next sign-in has to sync and take
+  /// edits as before.
   void _onSessionChanged() {
     final session = _session.value;
+    if (_stopped) {
+      if (identical(session, _stoppedUnder)) return;
+      _reopen();
+    }
     final keyring = _keyring();
     // Both, because a device holding one without the other can neither read
     // what it pulls nor seal what it writes
@@ -514,6 +588,7 @@ class SyncModule implements Module {
         if (identical(_blobService, blobs)) _blobService = null;
         apiClient.close();
       },
+      closeBlobs: blobs.close,
     );
   }
 }

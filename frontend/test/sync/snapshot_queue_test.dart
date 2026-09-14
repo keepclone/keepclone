@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
@@ -363,6 +364,112 @@ void main() {
       check(
         (await queuedNote()).title,
       ).equals('edited while nothing was watching');
+    });
+  });
+
+  group('stopped for a sign-out', () {
+    // Signing out empties the database once every writer has stopped, so a
+    // stopped queue must write nothing of its own until it is reopened --
+    // and must not complete its stop while a row is still on its way.
+
+    test('a buffered edit is dropped, and its debounce writes '
+        'nothing', () async {
+      await givenNote(noteOne);
+      await queue.markDirty(noteOne, RecordKind.note);
+
+      await queue.stop();
+      await Future<void>.delayed(debounce * 3);
+      await queue.flush(noteOne);
+      await queue.flushAll();
+
+      check(await queued()).isEmpty();
+      check(queue.isScheduled(noteOne)).isFalse();
+    });
+
+    test('an edit marked while stopped keeps its promise and buffers '
+        'nothing', () async {
+      // A domain's write and its promise commit together, so the row lands
+      // in the same transaction and the clear removes both.
+      await givenNote(noteOne);
+      await queue.stop();
+
+      await queue.markDirty(noteOne, RecordKind.note);
+      await Future<void>.delayed(debounce * 3);
+
+      check(queue.isScheduled(noteOne)).isFalse();
+      check(await queued()).isEmpty();
+      check(
+        await database.select(database.scheduledSnapshots).get(),
+      ).length.equals(1);
+    });
+
+    test('resuming what a process left behind writes nothing', () async {
+      await givenNote(noteOne);
+      await queue.markDirty(noteOne, RecordKind.note);
+      queue.dispose();
+      queue = SnapshotQueue(database, debounce: debounce);
+      TestServices(database, queue);
+
+      await queue.stop();
+      await queue.resumeScheduled();
+
+      check(await queued()).isEmpty();
+    });
+
+    test('the stop waits for a snapshot already being taken', () async {
+      await givenNote(noteOne);
+      final assembling = Completer<void>();
+      final assembled = Completer<void>();
+      queue.assembleWith((recordId, kind) async {
+        assembled.complete();
+        await assembling.future;
+        return {'kind': kind.wireName};
+      });
+      await queue.markDirty(noteOne, RecordKind.note);
+      final taking = queue.flush(noteOne);
+      await assembled.future;
+
+      var stopped = false;
+      final stopping = queue.stop().then((_) => stopped = true);
+      await pumpEventQueue();
+      check(stopped).isFalse();
+
+      assembling.complete();
+      await stopping;
+
+      // Written before the stop completed, which is before a sign-out
+      // clears.
+      check(await queued()).length.equals(1);
+      await taking;
+    });
+
+    test('a snapshot that fails while the stop waits does not fail the '
+        'stop', () async {
+      final assembling = Completer<void>();
+      queue.assembleWith((recordId, kind) async {
+        await assembling.future;
+        throw StateError('no handler could assemble it');
+      });
+      await queue.markDirty(noteOne, RecordKind.note);
+      // The failure is the flush's caller's, and it is listened for there.
+      final failing = check(queue.flush(noteOne)).throws<StateError>();
+      final stopping = queue.stop();
+
+      assembling.complete();
+
+      await stopping;
+      await failing;
+    });
+
+    test('reopened, it buffers and writes again', () async {
+      await givenNote(noteOne);
+      await queue.stop();
+
+      queue.reopen();
+      await queue.markDirty(noteOne, RecordKind.note);
+      await Future<void>.delayed(debounce * 3);
+
+      check(await queued()).length.equals(1);
     });
   });
 }

@@ -90,6 +90,13 @@ class SnapshotQueue {
 
   final Map<String, _DirtyRecord> _dirty = {};
 
+  /// Whether signing out has stopped this queue. See [stop].
+  bool _stopped = false;
+
+  /// Every snapshot being taken right now, past the point where [stop]
+  /// could still refuse it.
+  final Set<Future<void>> _snapshotsUnderWay = {};
+
   RecordAssembler? _assemble;
 
   void Function()? _onQueued;
@@ -136,6 +143,9 @@ class SnapshotQueue {
   /// to change, which is what [debounceWith] carries. The domain tables still
   /// update on every keystroke; what this awaits is the promise, not the
   /// snapshot.
+  ///
+  /// While [stop]ped the row is still written, in the caller's transaction
+  /// beside the write it belongs to, and nothing is buffered.
   Future<void> markDirty(String recordId, RecordKind kind) async {
     requireRecordIdShape(recordId);
     // Written down only for a record that was not already dirty: a repeat
@@ -145,6 +155,7 @@ class SnapshotQueue {
     if (!_dirty.containsKey(recordId)) {
       await _recordDirty(recordId, kind);
     }
+    if (_stopped) return;
     final dirty = _dirty.putIfAbsent(recordId, () => _DirtyRecord(kind));
     dirty.timer?.cancel();
     dirty.timer = _ownZone.createTimer(
@@ -162,12 +173,32 @@ class SnapshotQueue {
   ///
   /// A no-op when the record has nothing outstanding. That matters: opening a
   /// note and closing it again must not deposit a version identical to the
-  /// last one, or history fills with edits nobody made.
+  /// last one, or history fills with edits nobody made. A no-op while
+  /// [stop]ped, too.
   Future<void> flush(String recordId) async {
+    if (_stopped) return;
     final dirty = _dirty.remove(recordId);
     if (dirty == null) return;
     dirty.timer?.cancel();
 
+    // Held from here, synchronously after the check: a record taken out of
+    // the buffer is one [stop] can no longer drop, so it waits for this.
+    await _heldByStop(_take(recordId, dirty));
+  }
+
+  /// Runs [work] as something [stop] waits for.
+  Future<void> _heldByStop(Future<void> work) async {
+    _snapshotsUnderWay.add(work);
+    try {
+      await work;
+    } finally {
+      _snapshotsUnderWay.remove(work);
+    }
+  }
+
+  /// Assembles [dirty] and writes the row it becomes, in one transaction
+  /// with dropping its promise.
+  Future<void> _take(String recordId, _DirtyRecord dirty) async {
     final payload = await _assembler(recordId, dirty.kind);
 
     var queued = false;
@@ -285,11 +316,51 @@ class SnapshotQueue {
   }
 
   /// Flushes every record with work outstanding, e.g. as the app backgrounds.
+  ///
+  /// Throws what the first flush that failed threw, and the records after
+  /// it stay buffered.
   Future<void> flushAll() async {
     for (final recordId in _dirty.keys.toList()) {
       await flush(recordId);
     }
   }
+
+  /// Makes this queue write nothing of its own until [reopen]: what is
+  /// buffered is dropped, no debounce fires, and [flush], [flushAll] and
+  /// [resumeScheduled] do nothing.
+  ///
+  /// For signing out, which empties the database once every writer has
+  /// stopped. The buffer is dropped rather than flushed because the
+  /// sign-out already made it durable and counted it, and a stop that wrote
+  /// would be a writer the clear races.
+  ///
+  /// **Completes only once a snapshot already being taken has committed or
+  /// given up.** [flush] takes a record out of the buffer before it
+  /// assembles, so dropping the buffer alone would miss one assembling right
+  /// now, and its row would land after the clear. A failure of that
+  /// snapshot is its own caller's, and this completes either way.
+  Future<void> stop() async {
+    _stopped = true;
+    for (final dirty in _dirty.values) {
+      dirty.timer?.cancel();
+    }
+    _dirty.clear();
+    final underWay = List.of(_snapshotsUnderWay);
+    // Never awaited when there is nothing to wait for: a pre-completed
+    // future's continuation belongs to the root zone and never runs under a
+    // widget test's clock (`frontend/doc/architecture/testing.md`).
+    if (underWay.isEmpty) return;
+    await Future.wait(
+      underWay.map((taking) => taking.then((_) {}, onError: (Object _) {})),
+    );
+  }
+
+  /// Lets this queue buffer and write again after [stop].
+  ///
+  /// What the stop dropped stays dropped. A record it dropped still has its
+  /// row in `scheduled_snapshots`, unless the database was emptied, and
+  /// [resumeScheduled] takes it at the next launch.
+  void reopen() => _stopped = false;
 
   /// Takes the snapshots a process that ended never got to take.
   ///
@@ -313,7 +384,12 @@ class SnapshotQueue {
   /// stay where they are and the next launch tries again. Loud rather than
   /// swallowed, matching how the sync loop reports what it cannot fix
   /// (`frontend/doc/architecture/sync-scheduler.md`).
+  ///
+  /// While [stop]ped it takes nothing. A stop landing part-way waits for the
+  /// row being taken and ends the rest: each is a write of its own, outside
+  /// any transaction, and a sign-out's clear would race it.
   Future<void> resumeScheduled() async {
+    if (_stopped) return;
     final List<ScheduledSnapshotRow> rows;
     try {
       rows = await _db.select(_db.scheduledSnapshots).get();
@@ -327,9 +403,11 @@ class SnapshotQueue {
     }
 
     for (final row in rows) {
+      if (_stopped) return;
       try {
-        await markDirty(row.recordId, row.kind);
-        await flush(row.recordId);
+        // Held by a stop as one piece: its promise is a write of its own,
+        // outside any transaction.
+        await _heldByStop(_resumeOne(row));
       } catch (error, stackTrace) {
         _logger.severe(
           'resuming the scheduled snapshot for ${row.recordId} failed',
@@ -338,6 +416,11 @@ class SnapshotQueue {
         );
       }
     }
+  }
+
+  Future<void> _resumeOne(ScheduledSnapshotRow row) async {
+    await markDirty(row.recordId, row.kind);
+    await flush(row.recordId);
   }
 
   /// Writes the promise down, so it survives the process that made it.

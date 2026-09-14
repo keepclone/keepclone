@@ -18,6 +18,7 @@ import 'package:keepclone/sync/domain/blob_envelope.dart';
 import 'package:keepclone/sync/domain/blob_service.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
+import 'package:logging/logging.dart';
 import 'package:keepclone/notes/domain/editor_session.dart';
 import '../support/test_blobs.dart';
 import '../support/test_keys.dart';
@@ -427,6 +428,83 @@ void main() {
     check(queued).isNotEmpty();
   });
 
+  group('a closed editor still settling, as signing out waits for it', () {
+    /// A note the account already has, open, with a write still running that
+    /// the close waits for, and closed.
+    Future<(String, Completer<void>)> aClosedEditorStillWriting() async {
+      final note = await noteService.createNote();
+      await noteService.flushPending(note.id);
+      await database.delete(database.recordSnapshots).go();
+      final session = await EditorSession.open(
+        noteId: note.id,
+        noteService: noteService,
+        labelService: labelService,
+      );
+      final writing = Completer<void>();
+      session.settleBehind(
+        writing.future.then((_) => noteService.updateTitle(note.id, 'late')),
+      );
+      session.dispose();
+      return (note.id, writing);
+    }
+
+    test('settling does not complete before the writes it waits for and the '
+        'end of the session have, and then the snapshot is queued', () async {
+      final (noteId, writing) = await aClosedEditorStillWriting();
+      var settled = false;
+      final settling = noteService.settleSessions().then((_) => settled = true);
+      await pumpEventQueue();
+      check(settled).isFalse();
+
+      writing.complete();
+      await settling;
+
+      final queued = await database.select(database.recordSnapshots).get();
+      check(queued.map((row) => row.recordId)).deepEquals([noteId]);
+      check(
+        await noteService.getNote(noteId),
+      ).isNotNull().has((it) => it.title, 'title').equals('late');
+    });
+
+    test('stopping waits for it the same way', () async {
+      final (noteId, writing) = await aClosedEditorStillWriting();
+      var stopped = false;
+      final stopping = noteService.stopWriting().then((_) => stopped = true);
+      await pumpEventQueue();
+      check(stopped).isFalse();
+
+      writing.complete();
+      await stopping;
+
+      check(
+        await noteService.getNote(noteId),
+      ).isNotNull().has((it) => it.title, 'title').equals('late');
+      noteService.resumeWriting();
+    });
+
+    test('with nothing settling, both complete at once', () async {
+      await noteService.settleSessions();
+      await noteService.stopWriting();
+      noteService.resumeWriting();
+    });
+
+    test('a settle that fails is logged, and fails nobody waiting for '
+        'it', () async {
+      final logged = <LogRecord>[];
+      final records = Logger.root.onRecord
+          .where((record) => record.level == Level.SEVERE)
+          .listen(logged.add);
+      addTearDown(records.cancel);
+
+      unawaited(
+        noteService.trackSettle(Future<void>.error(StateError('no handler'))),
+      );
+      await noteService.settleSessions();
+
+      check(logged).length.equals(1);
+    });
+  });
+
   group('a version arriving under a live editor', () {
     /// A note the account already has, with nothing outstanding on it -- the
     /// state a session opens into when the user is only reading.
@@ -717,6 +795,54 @@ void main() {
         check(held.supersedes).equals('change-opened');
       },
     );
+
+    test('is not released while signing out has stopped the service, and is '
+        'again once it resumes', () async {
+      final noteId = await aNoteHoldingAVersion();
+      final relaunched = relaunch();
+
+      await relaunched.notes.stopWriting();
+      await relaunched.notes.releaseHeldVersions();
+      check(await relaunched.notes.isHolding(noteId)).isTrue();
+
+      relaunched.notes.resumeWriting();
+      await relaunched.notes.releaseHeldVersions();
+      check(await relaunched.notes.isHolding(noteId)).isFalse();
+    });
+
+    test('is still released after closed editors were only settled', () async {
+      final noteId = await aNoteHoldingAVersion();
+      final relaunched = relaunch();
+
+      await relaunched.notes.settleSessions();
+      await relaunched.notes.releaseHeldVersions();
+
+      check(await relaunched.notes.isHolding(noteId)).isFalse();
+    });
+
+    test('a launch release under way when writing stops releases the note it '
+        'is on and no other, and the stop waits for it', () async {
+      final first = await aNoteHoldingAVersion();
+      final second = await aNoteHoldingAVersion();
+      final transactor = _InterleavingTransactor(database);
+      final relaunched = relaunch(transactor: transactor);
+      late Future<void> stopping;
+      var stopped = false;
+      transactor.beforeNextTransaction(() async {
+        stopping = relaunched.notes.stopWriting().then((_) => stopped = true);
+        await pumpEventQueue();
+        check(stopped).isFalse();
+      });
+
+      await relaunched.notes.releaseHeldVersions();
+      await stopping;
+
+      final holding = [
+        await relaunched.notes.isHolding(first),
+        await relaunched.notes.isHolding(second),
+      ];
+      check(holding.where((it) => it)).length.equals(1);
+    });
 
     test(
       'is kept by a launch release that had already decided to run',

@@ -65,8 +65,24 @@ the activation handling, the suspension and the teardown for nothing.
 pass to stop and forgets it at once, then waits for a flush in flight as it
 always did, then closes the client. The pass writes nothing once it has seen
 the cancel, the closing client aborts its request, and the next stack starts
-a pass of its own without waiting for that request to end. Signing out
+a pass of its own without waiting for that request to end. A session change
 therefore never waits for a ten-megabyte upload; the blob stays pending.
+
+**Signing out cuts off instead, and the order is the difference.**
+`cutOff` stops the timer, forgets the stack, cancels the pass while keeping
+hold of it, closes the client — and only then waits for the flush in flight
+and the pass to finish. With the client closed both unwind without the
+network, so what is waited for is local work: a page being applied and its
+position saved, a fetched blob being stored. A download a drawing started
+belongs to neither, so the cut-off also closes the stack's `BlobService`
+(`SyncActive.closeBlobs`): it keeps nothing more, and a store already under
+way is waited for with the rest. That work lands before
+`AuthService` empties the database rather than after it, which a release
+cannot promise — it forgets the pass, and it waits for the flush with the
+client still open, so as long as the server takes
+([`auth.md`](auth.md#signing-out)). It runs in the activation chain, after
+every activation already received. A suspension — a revocation among them —
+a re-enrolment and `dispose` keep the release.
 
 **The preconditions arrive as a value, not a poll.** The module derives a
 `SyncActivation` from `AuthService.session`: a session *and* a keyring
@@ -223,9 +239,10 @@ module starts that without blocking the widget tree.
 The exit push lives here too, as another caller of `syncNow()`
 (`deliverOnTheWayOut`, above), and `SyncStatusTracker` as a listener on
 `outcomes` ([`sync-status.md`](sync-status.md)). The module holds the
-`SnapshotQueue` for the first of those, and it is the one dependency it has
-that is not per-session: the queue outlives every session, because what it
-holds has to survive signing out and back in.
+`SnapshotQueue` for the first of those and for signing out, which settles
+and then stops it, and it is the one dependency it has that is not
+per-session: the queue outlives every session, because what it holds has to
+survive a session ending — a revocation keeps it — and one beginning.
 
 `HttpSyncTransport` talks to the real backend; `MockSyncTransport` remains
 for tests. Swapping the real one in required no change to `SyncEngine` or

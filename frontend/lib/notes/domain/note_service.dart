@@ -145,6 +145,15 @@ class NoteService {
   /// [releaseHeldVersions] takes those at launch.
   final Set<String> _heldNotes = {};
 
+  /// Every closed editor's settle still running ([trackSettle]).
+  final Set<Future<void>> _settles = {};
+
+  /// The launch's release of held versions, while it runs.
+  Future<void>? _releasing;
+
+  /// Whether signing out has stopped this service writing ([stopWriting]).
+  bool _writingStopped = false;
+
   /// Says something happened, unless there is nothing left to say it to.
   ///
   /// A session settles after its screen is gone, and the app can be torn down
@@ -601,6 +610,67 @@ class NoteService {
   /// written under a live cursor.
   void beginSession(String noteId) => _openNotes.add(noteId);
 
+  /// Holds on to [settle], a closed editor's settle, until it ends.
+  ///
+  /// **A settle outlives its screen**: it waits for the writes the session
+  /// still had running — a keystroke, a picture being sealed, which takes
+  /// seconds — and then ends the session, which commits or releases the
+  /// note. Nothing may make the screen wait for that, so nothing does, and
+  /// this is what lets signing out wait for it instead ([settleSessions]).
+  /// The session decides what the settle waits for; this only holds it.
+  ///
+  /// [settle] is meant not to throw, and a failure that escapes it anyway is
+  /// logged here, so that nothing waiting on it fails for it. Returns the
+  /// held future.
+  Future<void> trackSettle(Future<void> settle) {
+    final held = settle.then(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) =>
+          _logger.severe('a closed editor failed to settle', error, stackTrace),
+    );
+    _settles.add(held);
+    unawaited(held.whenComplete(() => _settles.remove(held)));
+    return held;
+  }
+
+  /// Completes once no closed editor is still settling, which is at once
+  /// when none is.
+  ///
+  /// Stops nothing: what a settle writes is written, and a snapshot it takes
+  /// is queued. For signing out, which counts what it would lose after this.
+  Future<void> settleSessions() async {
+    while (_settles.isNotEmpty) {
+      await Future.wait(List.of(_settles));
+    }
+  }
+
+  /// Completes once no closed editor is settling and no release of held
+  /// versions is running, and releases none until [resumeWriting].
+  ///
+  /// For signing out, which empties the database after this. **A settle is
+  /// waited for, never refused**: one that began before the sign-out is
+  /// exactly what would write after the clear, and none can begin while the
+  /// account screen covers the list every editor is opened from. A release
+  /// under way ends before its next note, and one that starts while stopped
+  /// releases nothing; the held rows are cleared with everything else, or
+  /// taken at the next launch.
+  Future<void> stopWriting() async {
+    _writingStopped = true;
+    await settleSessions();
+    final releasing = _releasing;
+    if (releasing != null) await releasing.then((_) {}, onError: _ignore);
+  }
+
+  /// Undoes [stopWriting] for a sign-out that did not finish.
+  ///
+  /// Nothing is released again in this process: the launch's release runs
+  /// once, and what it left is taken at the next launch.
+  void resumeWriting() => _writingStopped = false;
+
+  /// A failure that belongs to whoever started the work, not to the one
+  /// waiting for it to end.
+  static void _ignore(Object _) {}
+
   /// Says the editor has closed, and settles what happened while it was open.
   ///
   /// A note the session was opened on at its creation and that never got any
@@ -755,8 +825,20 @@ class NoteService {
   /// two of its releases. A version arriving for one of these notes is held
   /// too, because the note already holds one ([holdIfEditing]), and what is
   /// released is whatever is held when the release's transaction reads it.
-  Future<void> releaseHeldVersions() async {
+  ///
+  /// While [stopWriting] holds, nothing is released: see there.
+  Future<void> releaseHeldVersions() {
+    final release = _releaseHeldVersions();
+    _releasing = release;
+    return release.whenComplete(() {
+      if (identical(_releasing, release)) _releasing = null;
+    });
+  }
+
+  Future<void> _releaseHeldVersions() async {
+    if (_writingStopped) return;
     for (final held in await _held.all()) {
+      if (_writingStopped) return;
       if (_openNotes.contains(held.noteId)) continue;
       final copyAttachments = await _attachmentsForReleaseCopy(held.noteId);
       if (copyAttachments == null) continue;

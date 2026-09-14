@@ -25,6 +25,7 @@ final class SyncActive extends SyncActivation {
     required this.engine,
     required this.transfers,
     required this.release,
+    required this.closeBlobs,
   });
 
   final SyncEngine engine;
@@ -44,6 +45,16 @@ final class SyncActive extends SyncActivation {
   /// A transfer pass is not waited for: the scheduler cancels it first, and
   /// closing the client is what aborts the request it may still be making.
   final Future<void> Function() release;
+
+  /// Makes the stack's `BlobService` keep nothing more that a drawing
+  /// fetches, and completes once a store already under way has finished
+  /// (`BlobService.close`).
+  ///
+  /// For a cut-off only. A drawing fetches outside the flush and the pass,
+  /// so neither cancelling nor waiting for those stops it, and a download
+  /// already answered when the client closes would otherwise be stored after
+  /// signing out has emptied the database.
+  final Future<void> Function() closeBlobs;
 }
 
 /// No session, or no keyring: nothing may run.

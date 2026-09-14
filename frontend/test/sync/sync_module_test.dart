@@ -49,9 +49,15 @@ class _FakeServer extends http.BaseClient {
   /// When set, every call waits on it before answering: a server that has
   /// accepted the connection and then says nothing. It stalls the phase
   /// before the response headers, which is the one `ApiClient`'s aggressive
-  /// bound governs — so a test either releases it or hands the client a
-  /// bound short enough to give up on it.
+  /// bound governs — so a test either releases it, hands the client a bound
+  /// short enough to give up on it, or closes the client.
+  ///
+  /// **Closing the client fails a call still waiting**, as `IOClient.close`
+  /// does to a request in flight. A stop that only proves anything because
+  /// closing aborts would pass here without cutting anything off otherwise.
   final Future<void>? gate;
+
+  final Completer<void> _closed = Completer<void>();
 
   final List<Uri> requests = [];
   final List<String?> authorizations = [];
@@ -82,7 +88,13 @@ class _FakeServer extends http.BaseClient {
       ack = _ackFor(snapshots);
     }
 
-    await gate;
+    final waiting = gate;
+    if (waiting != null) {
+      await Future.any([waiting, _closed.future]);
+      if (_closed.isCompleted) {
+        throw http.ClientException('the client was closed', request.url);
+      }
+    }
 
     final code = isPush
         ? (pushStatusCode ?? statusCode)
@@ -133,6 +145,7 @@ class _FakeServer extends http.BaseClient {
   @override
   void close() {
     closed = true;
+    if (!_closed.isCompleted) _closed.complete();
     super.close();
   }
 }
@@ -627,5 +640,119 @@ void main() {
         await fixture.close();
       },
     );
+  });
+
+  group('stopped for a sign-out', () {
+    test('settling makes an edit still in the debounce buffer a queue row, '
+        'which is what the warning counts', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      await fixture.notes.createNote();
+      check(await fixture.module.pendingChangeCount()).equals(0);
+
+      await fixture.module.settle();
+
+      check(await fixture.module.pendingChangeCount()).equals(1);
+      check(fixture.servers.single.requests).isEmpty();
+
+      await fixture.close();
+    });
+
+    test('a stopped module drops what is buffered, closes its client, and '
+        'writes nothing on the way out', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      await fixture.notes.createNote();
+
+      await fixture.module.stop();
+      await fixture.module.deliverOnTheWayOut();
+
+      check(fixture.servers.single.closed).isTrue();
+      check(await fixture.syncRepository.queuedSnapshots()).isEmpty();
+      check(fixture.servers.single.pushed).isEmpty();
+      check(await fixture.module.syncNow())
+          .isA<SyncSkipped>()
+          .has((it) => it.reason, 'reason')
+          .equals(SyncSkipReason.suspended);
+
+      await fixture.close();
+    });
+
+    test('a stop does not wait on a server that never answers', () async {
+      final fixture = _Fixture(
+        session: _session(),
+        gate: Completer<void>().future,
+      );
+      await fixture.settle();
+      final flush = fixture.module.syncNow();
+      await pumpEventQueue();
+
+      // The assertion is that this returns at all.
+      await fixture.module.stop();
+
+      check(fixture.servers.single.closed).isTrue();
+      check(await flush).isA<SyncSkipped>();
+
+      await fixture.close();
+    });
+
+    test('resumed after a sign-out that failed, it syncs the same session '
+        'again on a client of its own', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      await fixture.module.stop();
+
+      await fixture.module.resume();
+      await fixture.settle();
+      final note = await fixture.notes.createNote();
+      await fixture.module.deliverOnTheWayOut();
+
+      check(fixture.servers.length).equals(2);
+      check(fixture.servers.first.closed).isTrue();
+      check(fixture.servers.last.closed).isFalse();
+      check(
+        fixture.servers.last.authorizations,
+      ).every((it) => it.equals('Bearer token-1'));
+      check(fixture.servers.last.pushed).deepEquals([note.id]);
+
+      await fixture.close();
+    });
+
+    test('the session ending after a stop leaves the next sign-in syncing '
+        'and taking edits as before', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      await fixture.module.stop();
+      fixture.sessions.value = null;
+      await fixture.settle();
+
+      fixture.sessions.value = _session(token: 'token-2');
+      await fixture.settle();
+      final note = await fixture.notes.createNote();
+      await fixture.module.deliverOnTheWayOut();
+
+      check(fixture.servers.length).equals(2);
+      check(fixture.servers.last.pushed).deepEquals([note.id]);
+
+      await fixture.close();
+    });
+
+    test('stopped before the launch drop has finished, it assembles nothing '
+        'once the drop does', () async {
+      final dropped = Completer<void>();
+      final fixture = _Fixture(
+        session: _session(),
+        unnamedBlobsDropped: dropped.future,
+      );
+      await fixture.module.stop();
+
+      dropped.complete();
+      await fixture.settle();
+
+      check(fixture.servers).isEmpty();
+      check(fixture.module.blobService).isNull();
+
+      await fixture.close();
+    });
   });
 }

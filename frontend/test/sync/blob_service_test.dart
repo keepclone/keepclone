@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
@@ -9,6 +10,7 @@ import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/sync/data/attachment_api_client.dart';
 import 'package:keepclone/sync/data/blob_repository.dart';
+import 'package:keepclone/sync/domain/blob_bytes.dart';
 import 'package:keepclone/sync/domain/blob_envelope.dart';
 import 'package:keepclone/sync/domain/blob_service.dart';
 import 'package:keepclone/sync/domain/blob_store.dart';
@@ -65,6 +67,36 @@ class _FakeBlobTransport implements BlobTransport {
     stored.remove(ciphertextHash);
     deleted.add(ciphertextHash);
   }
+}
+
+/// Blob bytes whose next write waits until the test lets it through.
+class _HeldBytes implements BlobBytes {
+  final InMemoryBlobBytes _bytes = InMemoryBlobBytes();
+  Completer<void>? _held;
+  final Completer<void> _arrived = Completer<void>();
+
+  /// Completes once a held write has reached the hold.
+  Future<void> get arrived => _arrived.future;
+
+  void holdNextWrite() => _held = Completer<void>();
+
+  void release() => _held?.complete();
+
+  @override
+  Future<void> write(String ciphertextHash, List<int> bytes) async {
+    final held = _held;
+    if (held != null && !held.isCompleted) {
+      _arrived.complete();
+      await held.future;
+    }
+    await _bytes.write(ciphertextHash, bytes);
+  }
+
+  @override
+  Future<List<int>?> read(String ciphertextHash) => _bytes.read(ciphertextHash);
+
+  @override
+  Future<void> remove(String ciphertextHash) => _bytes.remove(ciphertextHash);
 }
 
 const _unreachable = ApiException(message: 'could not reach the server');
@@ -583,6 +615,50 @@ void main() {
         ).throws<BlobAddressMismatch>();
 
         check(await store.bytesOf(elsewhere.ciphertextHash)).isNull();
+      });
+
+      test('keeps nothing of a download answered after it was closed, and '
+          'still hands the picture back', () async {
+        // Signing out closed it while the drawing's request was out: the
+        // bytes arrive after the client closed, into a database that is
+        // being emptied.
+        final elsewhere = await _sealedElsewhere(_bytes(1));
+        transport.stored[elsewhere.ciphertextHash] = elsewhere.bytes;
+        transport.duringRequest = () => unawaited(service.close());
+
+        final opened = await service.open(elsewhere.ciphertextHash);
+
+        check(opened).deepEquals(_bytes(1));
+        check(await store.bytesOf(elsewhere.ciphertextHash)).isNull();
+        check(await database.select(database.blobs).get()).isEmpty();
+      });
+
+      test('closing waits for a download already being kept', () async {
+        final held = _HeldBytes();
+        store = BlobStore(repository: BlobRepository(database), bytes: held);
+        service = BlobService(
+          envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+          store: store,
+          transport: transport,
+        );
+        final elsewhere = await _sealedElsewhere(_bytes(1));
+        transport.stored[elsewhere.ciphertextHash] = elsewhere.bytes;
+        held.holdNextWrite();
+        final opening = service.open(elsewhere.ciphertextHash);
+        await held.arrived;
+
+        var closed = false;
+        final closing = service.close().then((_) => closed = true);
+        await pumpEventQueue();
+        check(closed).isFalse();
+
+        held.release();
+        await closing;
+
+        // Kept before the close completed, which is before a sign-out
+        // clears.
+        check(await store.bytesOf(elsewhere.ciphertextHash)).isNotNull();
+        await opening;
       });
 
       test('fails as a decryption failure when no key opens it, and caches '

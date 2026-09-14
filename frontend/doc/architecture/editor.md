@@ -299,9 +299,12 @@ two of them there is a moment when nothing at all is outstanding, and a close
 landing in that moment finds an empty note and discards it while the rest of
 the pick is still coming. So the caller that knows the pick is one gesture
 hands the whole of it to `settleBehind`, once
-(`notes/presentation/note_editor/attach_pictures.dart`). Nothing waits on the
-settle itself: a failure is logged, and costs nothing, because the schedule
-in `scheduled_snapshots` still owes whatever snapshot it missed.
+(`notes/presentation/note_editor/attach_pictures.dart`). Closing never waits
+on the settle itself; signing out does, through `NoteService.trackSettle`,
+because a settle still running at the clear would write the note back
+([`auth.md`](auth.md#a-closed-editor-still-writes-so-signing-out-has-to-wait-for-it)).
+A failure is logged, and costs nothing, because the schedule in
+`scheduled_snapshots` still owes whatever snapshot it missed.
 
 ### The document is owned; everything else is watched
 

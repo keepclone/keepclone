@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:keepclone/auth/data/auth_api_client.dart';
 import 'package:keepclone/auth/data/keyring_store.dart';
 import 'package:keepclone/auth/data/session_store.dart';
+import 'package:keepclone/auth/domain/account_data_writer.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/auth/domain/key_material.dart';
 import 'package:keepclone/auth/domain/keyring.dart';
@@ -14,6 +15,7 @@ import 'package:keepclone/auth/domain/keyring_vault.dart';
 import 'package:keepclone/auth/domain/local_account_data.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/core/network/api_client.dart';
+import 'package:logging/logging.dart';
 
 /// In-memory [SessionStore], standing in for the platform keychain.
 class _FakeSessionStore implements SessionStore {
@@ -59,16 +61,33 @@ class _FakeLocalAccountData implements LocalAccountData {
   int rejoinReconciliationCount = 0;
   bool undeliveredChanges = false;
 
+  /// Set to make a clear remove the binding and then throw: the harder case
+  /// for a sign-out that has to leave the device bound again.
+  Object? clearFailure;
+
+  /// Set to make binding throw.
+  Object? bindFailure;
+
+  /// Every clear, in order among whatever else a test writes here.
+  List<String>? events;
+
   @override
   Future<String?> accountId() async => boundAccountId;
 
   @override
-  Future<void> bindTo(String accountId) async => boundAccountId = accountId;
+  Future<void> bindTo(String accountId) async {
+    final failure = bindFailure;
+    if (failure != null) throw failure;
+    boundAccountId = accountId;
+  }
 
   @override
   Future<void> clear() async {
     clearCount++;
+    events?.add('clear');
     boundAccountId = null;
+    final failure = clearFailure;
+    if (failure != null) throw failure;
   }
 
   @override
@@ -79,6 +98,38 @@ class _FakeLocalAccountData implements LocalAccountData {
 
   @override
   Future<void> markRejoinReconciliation() async => rejoinReconciliationCount++;
+}
+
+/// A writer that says what was asked of it, and fails where the test says.
+class _RecordingWriter implements AccountDataWriter {
+  _RecordingWriter(
+    this.name,
+    this.events, {
+    this.stopFailure,
+    this.resumeFailure,
+  });
+
+  final String name;
+  final List<String> events;
+  final Object? stopFailure;
+  final Object? resumeFailure;
+
+  @override
+  Future<void> settle() async => events.add('settle $name');
+
+  @override
+  Future<void> stop() async {
+    events.add('stop $name');
+    final failure = stopFailure;
+    if (failure != null) throw failure;
+  }
+
+  @override
+  Future<void> resume() async {
+    events.add('resume $name');
+    final failure = resumeFailure;
+    if (failure != null) throw failure;
+  }
 }
 
 class _FakeServer {
@@ -187,6 +238,20 @@ class _FakeServer {
     status,
     headers: {'content-type': 'application/json'},
   );
+}
+
+/// The severe records logged while [body] runs.
+Future<List<LogRecord>> severeLoggedDuring(Future<void> Function() body) async {
+  final logged = <LogRecord>[];
+  final records = Logger.root.onRecord
+      .where((record) => record.level == Level.SEVERE)
+      .listen(logged.add);
+  try {
+    await body();
+  } finally {
+    await records.cancel();
+  }
+  return logged;
 }
 
 void main() {
@@ -469,11 +534,15 @@ void main() {
     check(authService.token).isNull();
   });
 
-  test('enrolling binds the local database to the account', () async {
+  test('enrolling with a database bound to no account wipes it, then binds '
+      'it', () async {
+    // An unbound database holding rows is one something wrote into after it
+    // was emptied, and nothing says whose they are. A first enrolment has
+    // nothing to wipe, so it costs nothing there.
     await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
 
+    check(localData.clearCount).equals(1);
     check(localData.boundAccountId).equals('acc-1');
-    check(localData.clearCount).equals(0);
   });
 
   test('enrolling into a different account wipes the local data', () async {
@@ -613,12 +682,13 @@ void main() {
 
   test('signing out clears the session, the keyring and the data', () async {
     await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+    final clearsBefore = localData.clearCount;
 
     await authService.signOut();
 
     check(store.clearCount).equals(1);
     check(keyringStore.clearCount).equals(1);
-    check(localData.clearCount).equals(1);
+    check(localData.clearCount).equals(clearsBefore + 1);
     check(authService.token).isNull();
     check(authService.keyring).isNull();
     check(authService.session.value).isNull();
@@ -626,6 +696,7 @@ void main() {
 
   test('being signed out remotely keeps the local data', () async {
     await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+    final clearsBefore = localData.clearCount;
 
     await authService.signOutAfterRevocation();
 
@@ -633,10 +704,214 @@ void main() {
     // Unsynced work exists only here, so a revocation the user did not ask
     // for must not destroy it -- nor the keys that are the only way to read
     // it back.
-    check(localData.clearCount).equals(0);
+    check(localData.clearCount).equals(clearsBefore);
     check(keyringStore.clearCount).equals(0);
     check(keyringStore.keyring).isNotNull();
     check(localData.boundAccountId).equals('acc-1');
     check(authService.token).isNull();
+  });
+
+  test('being signed out remotely stops no writer', () async {
+    await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+    final events = <String>[];
+    authService.addAccountDataWriter(_RecordingWriter('sync', events));
+
+    await authService.signOutAfterRevocation();
+
+    // It reaches sync through the session going null, as it always did.
+    check(events).isEmpty();
+  });
+
+  group('restoring a session', () {
+    Session stored() => Session(
+      serverUrl: serverUrl,
+      token: 'stored-token',
+      accountId: 'acc-1',
+    );
+
+    test('binds a database bound to no account to the session\'s', () async {
+      // A process killed after a sign-out emptied the database and before it
+      // dropped the session comes back exactly so.
+      store.session = stored();
+
+      await authService.restore();
+
+      check(localData.boundAccountId).equals('acc-1');
+      check(localData.clearCount).equals(0);
+    });
+
+    test('leaves a database that is already bound as it is', () async {
+      store.session = stored();
+      localData.boundAccountId = 'someone-else';
+
+      await authService.restore();
+
+      // Reconciling another account's data is enrolment's; a restart does not
+      // enrol.
+      check(localData.boundAccountId).equals('someone-else');
+      check(localData.clearCount).equals(0);
+    });
+
+    test('binds nothing when there is no session to restore', () async {
+      await authService.restore();
+
+      check(localData.boundAccountId).isNull();
+    });
+
+    test('keeps undelivered work through a revocation and an enrolment '
+        'into the same account', () async {
+      // Without the binding a restore writes, that enrolment would read as a
+      // first one and wipe the work a revocation keeps on purpose.
+      store.session = stored();
+      keyringStore.keyring = (await vault.create()).keyring;
+      localData.undeliveredChanges = true;
+      await authService.restore();
+      await authService.signOutAfterRevocation();
+
+      await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+
+      check(localData.clearCount).equals(0);
+      check(localData.rejoinReconciliationCount).equals(1);
+      check(localData.boundAccountId).equals('acc-1');
+    });
+  });
+
+  group('what writes the account\'s data', () {
+    late List<String> events;
+
+    setUp(() async {
+      await authService.enrol(serverUrl: serverUrl, apiKey: 'kc_key');
+      events = [];
+      localData.events = events;
+      authService.session.addListener(() {
+        if (authService.session.value == null) events.add('session null');
+      });
+    });
+
+    test('is stopped before the clear, in the order it was registered, and '
+        'the session goes only after the clear', () async {
+      authService.addAccountDataWriter(_RecordingWriter('notes', events));
+      authService.addAccountDataWriter(_RecordingWriter('sync', events));
+
+      await authService.signOut();
+
+      check(
+        events,
+      ).deepEquals(['stop notes', 'stop sync', 'clear', 'session null']);
+    });
+
+    test('is settled in the order it was registered, with nothing stopped, '
+        'cleared or signed out', () async {
+      authService.addAccountDataWriter(_RecordingWriter('notes', events));
+      authService.addAccountDataWriter(_RecordingWriter('sync', events));
+
+      await authService.settleAccountDataWriters();
+
+      check(events).deepEquals(['settle notes', 'settle sync']);
+      check(authService.session.value).isNotNull();
+      check(localData.boundAccountId).equals('acc-1');
+    });
+
+    test('is not stopped once it has been removed', () async {
+      final remove = authService.addAccountDataWriter(
+        _RecordingWriter('notes', events),
+      );
+      authService.addAccountDataWriter(_RecordingWriter('sync', events));
+
+      remove();
+      await authService.signOut();
+
+      check(events).deepEquals(['stop sync', 'clear', 'session null']);
+    });
+
+    test('is resumed when the clear fails, and the device stays signed in to '
+        'a database bound to its account', () async {
+      authService.addAccountDataWriter(_RecordingWriter('notes', events));
+      authService.addAccountDataWriter(_RecordingWriter('sync', events));
+      localData.clearFailure = StateError('the disk is full');
+
+      await check(authService.signOut()).throws<StateError>();
+
+      check(events).deepEquals([
+        'stop notes',
+        'stop sync',
+        'clear',
+        'resume sync',
+        'resume notes',
+      ]);
+      check(authService.session.value).isNotNull();
+      check(authService.keyring).isNotNull();
+      check(store.session).isNotNull();
+      check(localData.boundAccountId).equals('acc-1');
+    });
+
+    test('is resumed each on its own when a resume fails, which is logged '
+        'and does not replace the clear\'s failure', () async {
+      final logged = await severeLoggedDuring(() async {
+        authService.addAccountDataWriter(_RecordingWriter('notes', events));
+        authService.addAccountDataWriter(
+          _RecordingWriter(
+            'sync',
+            events,
+            resumeFailure: StateError('the stack would not assemble'),
+          ),
+        );
+        localData.clearFailure = StateError('the disk is full');
+
+        await check(authService.signOut()).throws<StateError>(
+          (it) => it
+              .has((error) => error.message, 'message')
+              .equals('the disk is full'),
+        );
+      });
+
+      check(events).deepEquals([
+        'stop notes',
+        'stop sync',
+        'clear',
+        'resume sync',
+        'resume notes',
+      ]);
+      check(logged).length.equals(1);
+    });
+
+    test('is resumed when binding the database again fails, which is logged '
+        'and does not replace the clear\'s failure', () async {
+      final logged = await severeLoggedDuring(() async {
+        authService.addAccountDataWriter(_RecordingWriter('sync', events));
+        localData.clearFailure = StateError('the disk is full');
+        localData.bindFailure = StateError('the database is locked');
+
+        await check(authService.signOut()).throws<StateError>(
+          (it) => it
+              .has((error) => error.message, 'message')
+              .equals('the disk is full'),
+        );
+      });
+
+      check(events).deepEquals(['stop sync', 'clear', 'resume sync']);
+      check(logged).length.equals(1);
+    });
+
+    test('is resumed when a stop fails, and nothing is cleared', () async {
+      authService.addAccountDataWriter(_RecordingWriter('notes', events));
+      authService.addAccountDataWriter(
+        _RecordingWriter(
+          'sync',
+          events,
+          stopFailure: StateError('the queue could not stop'),
+        ),
+      );
+      authService.addAccountDataWriter(_RecordingWriter('late', events));
+
+      await check(authService.signOut()).throws<StateError>();
+
+      // The one whose stop threw is resumed too: it may have stopped halfway,
+      // and a signed-in device never stays with a writer stopped.
+      check(
+        events,
+      ).deepEquals(['stop notes', 'stop sync', 'resume sync', 'resume notes']);
+      check(authService.session.value).isNotNull();
+    });
   });
 }

@@ -21,6 +21,24 @@ and is ignored — enrolment elsewhere empties every table first, but this pass
 re-creates notes and hands them to the push, which is not a thing to do on a
 probability.
 
+**The binding is the signal, so every path that leaves a device signed in
+writes it.** Enrolment reads `account_id` in `key_value` and does one of two
+things: bound to the account enrolling, it rejoins as above; anything else —
+another account, or **no account at all** — it wipes before binding. An
+unbound database holding rows is one something wrote into after it was
+emptied, and nothing says whose they are
+([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md),
+2026-09-14). That is safe only because nothing signed in is ever left
+unbound: `restore()` binds an unbound database to the restored session's
+account before sync starts — the state a process killed between a sign-out's
+clear and its session drop comes back in — and a sign-out that fails after
+the clear binds it again ([`auth.md`](auth.md#signing-out)). Without the
+restore's binding, that device would fill from the pull unbound, and a later
+revocation followed by enrolling into the same account would read as a
+first enrolment and wipe the undelivered work a revocation keeps on purpose.
+A database bound to *another* account is left alone by `restore()`:
+reconciling is enrolment's, and a restart does not enrol.
+
 **`RejoinReconciler` is the pass, and `SyncEngine` runs it between the pull
 and the push.** Three things around it are load-bearing and none of them is
 in the reconciler:

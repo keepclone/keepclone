@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-13, 2026-08-19]
+revised: [2026-08-13, 2026-08-19, 2026-09-14]
 rationale:
   - id: r1
     kind: logical
@@ -352,3 +352,33 @@ cost of a permanent trail. That trade was rejected.
   threshold is described in [ADR-0003](0003-opaque-per-device-tokens.md) as
   the ceiling on how long a tombstone can survive; before this it was not one
   for an account that ran out of devices.
+
+- **2026-09-14** — Enrolment **wipes a database bound to nobody**, as it
+  wipes one bound to another account (task `B033`). The 2026-08-19 entry
+  above says "a database bound to nobody has nothing to reconcile", and that
+  sentence stops being true on purpose; it is left as written, because it
+  described the client when it was written.
+
+  It rested on unbound meaning empty. Signing out showed it did not: the
+  clear emptied the database and removed the binding while a flush could
+  still be applying a pulled page, so rows of the old account landed in an
+  unbound database, and enrolling into another account read that as a first
+  enrolment and kept them. Signing out now stops every writer before it
+  clears, which closes that path — and the wipe is the defence for whatever
+  else leaves rows with no binding, since nothing can say whose they are. A
+  first enrolment has nothing to wipe, so it costs nothing.
+
+  **It holds only because nothing signed in is left unbound.** A restart
+  that restores a session over an unbound database binds it to that
+  session's account — the state a process killed after a sign-out's clear
+  and before its session drop comes back in — and a sign-out that fails
+  after the clear binds it again. Without that, such a device would fill
+  from the pull unbound, and a revocation followed by enrolling into the same
+  account would wipe the undelivered work
+  [ADR-0003](0003-opaque-per-device-tokens.md) keeps through a revocation.
+
+  What the 2026-08-19 entry says of the other two cases stands: a database
+  bound to another account is wiped, one bound to *this* account rejoins,
+  forgets its cursor and re-reads the log, and the tombstone is still never
+  the evidence for that device
+  (`frontend/doc/architecture/rejoining-an-account.md`).
