@@ -88,6 +88,19 @@ fvm flutter test test_live/ \
     --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8091
 ```
 
+What a full account does needs a stack that bounds every account, and a
+second run told the same figure; that run checks the full account and
+nothing else, and each run fails against the other kind of stack
+([`doc/toolbox.md`](../doc/toolbox.md#cd-frontend--fvm-flutter-test-test_live)):
+
+```bash
+cd ../backend && KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=4096 BACKEND_PORT=8092 \
+    docker compose -p keepclone-bounded up --build -d
+cd ../frontend && fvm flutter test test_live/ \
+    --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8092 \
+    --dart-define=KEEPCLONE_STORAGE_LIMIT_BYTES=4096
+```
+
 For a real on-device check, see `tool/golden_path_check.py`. It drives the
 whole golden path on a connected device or emulator — enrol on a real
 server, create a note, edit it, format it, label it, delete it to the trash,

@@ -183,9 +183,26 @@ On the device that attached a picture, its tile wears a small cloud with an
 arrow on a dark translucent circle in the bottom-right corner, **for as long
 as the server has not confirmed the bytes, and nothing once it has** — on the
 card, in the editor's grid and in the viewer, where the page's own corner is
-the tile's. An upload goes in one piece, so there is no progress to show, and
-later marks for an account that is full or a picture too large for it take
-the same corner.
+the tile's. An upload goes in one piece, so there is no progress to show.
+
+**A full account changes what the cloud says, not how it looks**: its name
+becomes "Not uploaded yet, waiting for space". The account's state is the
+sync icon's to say loudly, and a grid of pictures all turning red would shout
+what one icon already says. **A picture the server refused as too large wears
+a red "!" instead**, in the same corner and at the same size, named "Too
+large to upload" — in the theme's error colours, because it is an error
+before it is an overlay ([`attachments.md`](attachments.md#a-full-account-and-a-picture-too-large)).
+Too large wins over a full account: a picture refused whatever the account
+holds is not waiting for space. `UploadStateBuilder` derives the one state
+from the three values a tile watches, nesting their builders rather than
+merging them in `build`, where a new merged listenable per frame would start
+each value's query over.
+
+**The viewer says in words what the mark says in a glyph**, in a caption at
+the foot of the page that leaves the corner to the mark: "Waiting for space
+on your account." while full, and "Too large for this server. Delete it from
+the note." for a refused picture, whose remedy is the viewer's own Delete. A
+picture merely on its way says nothing more than its mark.
 
 **It is an overlay and never a size.** It sits in a `Stack` inside the box the
 plan gave the tile, and a tile whose shorter side is under 32 pixels wears
@@ -193,14 +210,15 @@ none, since a row of panoramas is a few pixels tall and the mark would cover
 the picture it describes. Its colours are not the theme's: it stands on a
 photograph, whatever the brightness.
 
-It reads `SyncModule.pendingUploads`, a value that follows the `blobs` rows
-with no `uploadedAt` **only while something listens**: every tile reads one
+It reads `SyncModule.pendingUploads`, `tooLargeUploads` and `accountFull`,
+the first two values that follow the `blobs` rows **only while something
+listens**: every tile reads one
 query's answer, and the query ends with the last tile that drew it. A drift
 stream kept for the module's lifetime would outlive the pump every widget
 test's teardown fires the stream's cleanup timer with, and closing the
-database waits for that timer. The mark carries the accessible name "Not
-uploaded yet" as a node of its own, so a tile that opens the viewer keeps
-"Open image" as its name.
+database waits for that timer. The mark carries its accessible name as a
+node of its own, so a tile that opens the viewer keeps "Open image" as its
+name.
 
 An entry that is not a picture is drawn in the collage **not at all**. What a
 card says instead is one round play icon at the head of its label strip — one

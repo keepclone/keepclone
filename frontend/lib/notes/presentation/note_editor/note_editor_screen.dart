@@ -831,6 +831,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               blobService: () => syncModule.blobService,
               watch: AttachmentWatch(
                 pendingUploads: syncModule.pendingUploads,
+                tooLarge: syncModule.tooLargeUploads,
+                accountFull: syncModule.accountFull,
                 arrivals: syncModule.blobArrivals,
               ),
               onRemove: readOnly
@@ -1476,6 +1478,8 @@ class _AttachmentGrid extends StatelessWidget {
             ),
             watch: AttachmentWatch(
               pendingUploads: syncModule.pendingUploads,
+              tooLarge: syncModule.tooLargeUploads,
+              accountFull: syncModule.accountFull,
               arrivals: syncModule.blobArrivals,
             ),
             onOpen: onOpen,

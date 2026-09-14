@@ -126,6 +126,64 @@ void main() {
     check(find.textContaining('more').evaluate()).isEmpty();
   });
 
+  group('the one marker slot', () {
+    const waiting = 'Not synced: your account is out of storage.';
+
+    testWithHarness('an edit waiting for room wears a grey mark that says '
+        'so', (tester, harness) async {
+      await tester.pumpWidget(
+        harness.wrap(_measured(_card(labelNames: [], waitingMessage: waiting))),
+      );
+
+      final mark = tester.widget<Icon>(find.byIcon(Icons.cloud_off_outlined));
+      check(mark.semanticLabel).equals(waiting);
+      check(mark.color).equals(
+        Theme.of(
+          tester.element(find.byType(NoteCard)),
+        ).colorScheme.onSurfaceVariant,
+      );
+    });
+
+    testWithHarness('a held record keeps its own marker over it', (
+      tester,
+      harness,
+    ) async {
+      await tester.pumpWidget(
+        harness.wrap(
+          _measured(
+            _card(
+              labelNames: [],
+              attentionMessage: 'This device cannot read it',
+              copyMessage: 'A copy is waiting to be looked at',
+              waitingMessage: waiting,
+            ),
+          ),
+        ),
+      );
+
+      check(find.byIcon(Icons.sync_problem).evaluate()).length.equals(1);
+      check(find.byIcon(Icons.cloud_off_outlined).evaluate()).isEmpty();
+      check(find.byIcon(Icons.difference_outlined).evaluate()).isEmpty();
+    });
+
+    testWithHarness('and so does an unreviewed copy', (tester, harness) async {
+      await tester.pumpWidget(
+        harness.wrap(
+          _measured(
+            _card(
+              labelNames: [],
+              copyMessage: 'A copy is waiting to be looked at',
+              waitingMessage: waiting,
+            ),
+          ),
+        ),
+      );
+
+      check(find.byIcon(Icons.difference_outlined).evaluate()).length.equals(1);
+      check(find.byIcon(Icons.cloud_off_outlined).evaluate()).isEmpty();
+    });
+  });
+
   testWithHarness('a card offers nothing to press but the note itself', (
     tester,
     harness,
@@ -432,6 +490,8 @@ _Card _card({
   String preview = 'milk, bread and coffee',
   NotePreview? richPreview,
   String? attentionMessage,
+  String? copyMessage,
+  String? waitingMessage,
   String? colour,
   List<NoteAttachment> attachments = const [],
   bool selected = false,
@@ -455,6 +515,8 @@ _Card _card({
   ),
   labelIndex: _labelIndex(labelNames),
   attentionMessage: attentionMessage,
+  copyMessage: copyMessage,
+  waitingMessage: waitingMessage,
   selected: selected,
   onTap: onTap ?? () {},
   onLongPress: onLongPress,
@@ -489,6 +551,8 @@ class _Card extends StatelessWidget {
     required this.labelIndex,
     required this.onTap,
     this.attentionMessage,
+    this.copyMessage,
+    this.waitingMessage,
     this.selected = false,
     this.onLongPress,
   });
@@ -497,6 +561,8 @@ class _Card extends StatelessWidget {
   final LabelIndex labelIndex;
   final VoidCallback onTap;
   final String? attentionMessage;
+  final String? copyMessage;
+  final String? waitingMessage;
   final bool selected;
   final VoidCallback? onLongPress;
 
@@ -511,6 +577,8 @@ class _Card extends StatelessWidget {
       attachments: metrics.attachmentsFor(item),
       labelIndex: labelIndex,
       attentionMessage: attentionMessage,
+      copyMessage: copyMessage,
+      waitingMessage: waitingMessage,
       selected: selected,
       onTap: onTap,
       onLongPress: onLongPress,

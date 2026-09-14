@@ -151,6 +151,18 @@ void main() {
     });
   });
 
+  group('pictures too large for the server', () {
+    test('are counted in the sentence, and the remedy is on the note', () {
+      check(tooLargeSentenceFor(1)).equals(
+        '1 picture is too large for this server. Delete it from its note.',
+      );
+      check(tooLargeSentenceFor(3)).equals(
+        '3 pictures are too large for this server. Delete them from their '
+        'note.',
+      );
+    });
+  });
+
   group('the report', () {
     test('names the record, the build and every reason', () {
       final record = RecordAttention(

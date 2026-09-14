@@ -201,3 +201,27 @@ class PullResponseDto {
 
   Map<String, dynamic> toJson() => _$PullResponseDtoToJson(this);
 }
+
+/// What `GET /account/storage` answers: what the account holds, and the
+/// limit it is held to.
+///
+/// Only the two figures the client compares are read. The per-half counts
+/// the server also sends are for a surface that splits history from
+/// attachments, which nothing here does yet, and `limit_until` is a plan's
+/// renewal, which is not this client's to show (`F082`).
+///
+/// [limitBytes] is **absent, not null, when nothing bounds the account**
+/// (`doc/adr/0035-an-accounts-storage-is-bounded.md` §3), which is why it is
+/// optional rather than required.
+@JsonSerializable(fieldRename: FieldRename.snake)
+class AccountStorageDto {
+  const AccountStorageDto({required this.totalBytes, this.limitBytes});
+
+  factory AccountStorageDto.fromJson(Map<String, dynamic> json) =>
+      _$AccountStorageDtoFromJson(json);
+
+  final int totalBytes;
+  final int? limitBytes;
+
+  Map<String, dynamic> toJson() => _$AccountStorageDtoToJson(this);
+}

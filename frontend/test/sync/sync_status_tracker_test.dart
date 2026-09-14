@@ -8,6 +8,7 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/sync_activity_latch.dart';
 import 'package:keepclone/sync/domain/sync_outcome.dart';
@@ -28,6 +29,7 @@ void main() {
   late QuarantineRepository quarantine;
   late StreamController<SyncOutcome> outcomes;
   late ValueNotifier<bool> updateRequired;
+  late ValueNotifier<bool> accountFull;
   late DateTime clock;
   late _FakeFloor floor;
 
@@ -44,6 +46,7 @@ void main() {
     // stream refuses the second listener.
     outcomes = StreamController<SyncOutcome>.broadcast();
     updateRequired = ValueNotifier<bool>(false);
+    accountFull = ValueNotifier<bool>(false);
     clock = startedAt;
     floor = _FakeFloor();
   });
@@ -51,6 +54,7 @@ void main() {
   tearDown(() async {
     await outcomes.close();
     updateRequired.dispose();
+    accountFull.dispose();
     queue.dispose();
     await database.close();
   });
@@ -59,6 +63,7 @@ void main() {
     final tracker = SyncStatusTracker(
       outcomes: outcomes.stream,
       updateRequired: updateRequired,
+      accountFull: accountFull,
       syncRepository: syncRepository,
       quarantine: quarantine,
       recordGateway: services.gateway,
@@ -212,6 +217,42 @@ void main() {
     check(status.health).equals(SyncHealth.broken);
     check(status.severity).equals(SyncSeverity.systemic);
     check(status.remedy).equals(SyncRemedy.updateTheApp);
+  });
+
+  test('a full account carries the records waiting for room, and not the '
+      'held ones', () async {
+    final tracker = buildTracker();
+    final waiting = await services.notes.createNote();
+    final held = await services.notes.createNote();
+    await queue.flushAll();
+    final heldRow = (await syncRepository.outboxRows()).firstWhere(
+      (row) => row.recordId == held.id,
+    );
+    await syncRepository.holdRows([heldRow.localId], OutboxHold.conflict);
+
+    accountFull.value = true;
+    final status = await settle(tracker);
+
+    check(status.health).equals(SyncHealth.broken);
+    check(status.remedy).equals(SyncRemedy.freeSpace);
+    check(status.severity).equals(SyncSeverity.local);
+    check(status.waitingRecordIds).deepEquals([waiting.id]);
+  });
+
+  test('an account with room carries none, so an edit republishes nothing '
+      'it did not already', () async {
+    final tracker = buildTracker();
+    await services.notes.createNote();
+    await queue.flushAll();
+
+    final status = await settle(tracker);
+
+    check(status.waitingRecordIds).isEmpty();
+
+    accountFull.value = true;
+    check((await settle(tracker)).waitingRecordIds).length.equals(1);
+    accountFull.value = false;
+    check((await settle(tracker)).waitingRecordIds).isEmpty();
   });
 
   test('a quarantined version is counted and coloured by its kind', () async {

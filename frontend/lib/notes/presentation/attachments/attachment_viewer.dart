@@ -234,18 +234,92 @@ class _Picture extends StatelessWidget {
             ),
           ),
         ),
-        if (watch != null)
+        if (watch != null) ...[
+          Positioned(
+            left: _badgeInset,
+            // Clear of the mark in the corner, which says the same thing in
+            // a glyph and must stay readable beside the sentence.
+            right: _badgeInset * 2 + _badgeRoom,
+            bottom: _badgeInset,
+            child: SafeArea(
+              child: _UploadCaption(
+                ciphertextHash: attachment.ciphertextHash,
+                watch: watch,
+              ),
+            ),
+          ),
           Positioned(
             right: _badgeInset,
             bottom: _badgeInset,
             child: SafeArea(
               child: UploadBadge(
                 ciphertextHash: attachment.ciphertextHash,
-                pendingUploads: watch.pendingUploads,
+                watch: watch,
               ),
             ),
           ),
+        ],
       ],
+    );
+  }
+
+  /// What the mark in the corner takes across, which the caption leaves it.
+  static const double _badgeRoom = 24;
+}
+
+/// Why a picture has not gone up, where there is room to say it: a full
+/// account, or a server that refused it as too large.
+///
+/// The sentence the tile's mark has no room for. Too large names its remedy,
+/// Delete, which is this screen's own app-bar action; a full account names
+/// none, because what frees space is not this picture's to do and the sync
+/// screen says it. A picture merely on its way says nothing: the mark is
+/// enough, and it is gone a moment later.
+class _UploadCaption extends StatelessWidget {
+  const _UploadCaption({required this.ciphertextHash, required this.watch});
+
+  final String ciphertextHash;
+  final AttachmentWatch watch;
+
+  @override
+  Widget build(BuildContext context) {
+    return UploadStateBuilder(
+      ciphertextHash: ciphertextHash,
+      watch: watch,
+      builder: (context, state) => switch (state) {
+        UploadState.delivered || UploadState.pending => const SizedBox.shrink(),
+        UploadState.waitingForSpace => const _Caption(
+          'Waiting for space on your account.',
+        ),
+        UploadState.tooLarge => const _Caption(
+          'Too large for this server. Delete it from the note.',
+        ),
+      },
+    );
+  }
+}
+
+class _Caption extends StatelessWidget {
+  const _Caption(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.bottomLeft,
+      child: DecoratedBox(
+        // The picture may run under the foot of the page, so the sentence
+        // gets a ground of its own to be read against.
+        decoration: BoxDecoration(
+          color: Colors.black54,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Text(text, style: const TextStyle(color: Colors.white)),
+        ),
+      ),
     );
   }
 }

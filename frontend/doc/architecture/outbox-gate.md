@@ -84,8 +84,21 @@ record with one of five reasons or with nothing
 - `rejected-permanently`, from the server: the rows a push's `rejected` list
   named, or — from a server that refuses the whole request rather than
   answering per record — the batch that provoked it. Every server reason but
-  `record_version_moved` lands here; that one names where the record is
-  rather than anything about the bytes, and the next pass clears it.
+  two lands here. `record_version_moved` names where the record is rather
+  than anything about the bytes, and the next pass clears it;
+  `account_full` is below.
+
+**A full account is not a reason either**
+([ADR-0028](../../../doc/adr/0028-outbox-gate.md) §3). A row refused
+`account_full` holds nothing: it stays queued, and the push that met the
+refusal makes the session's `AccountStorage` full instead. The gate still
+runs on every flush while the account is full — holds stay honest and forks
+resolve — and only the delivery waits, until storage finds room
+([`sync-engine.md`](sync-engine.md#a-full-account-pauses-the-push-and-nothing-else)).
+A row an older build held as `rejected-permanently` with that code is the
+one permanent hold the gate releases, so it waits for room like any queued
+row rather than asking to be reported.
+
 **An attachment is not a reason.** A note naming a picture whose bytes the
 server has not confirmed goes out like any other record: its bytes follow on
 the transfer pass beside the flush, and a sibling that receives the note

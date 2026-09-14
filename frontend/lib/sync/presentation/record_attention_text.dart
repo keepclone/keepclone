@@ -148,6 +148,35 @@ Map<String, String> attentionMessagesFor(SyncStatus status) {
   return {for (final record in records) record.recordId: _headlineFor(record)};
 }
 
+/// One sentence per record with an edit a full account has no room for,
+/// keyed by record id, or none while the account has room.
+///
+/// **A quieter mark than [attentionMessagesFor]'s, and it yields to it.**
+/// Nothing is wrong with the record, and a card has one marker slot: a
+/// record that is also held keeps the held marker, which says more.
+Map<String, String> waitingMessagesFor(SyncStatus status) {
+  if (status.waitingRecordIds.isEmpty) return const {};
+  final attention = attentionMessagesFor(status);
+  return {
+    for (final recordId in status.waitingRecordIds)
+      if (!attention.containsKey(recordId)) recordId: waitingForSpaceSentence,
+  };
+}
+
+/// What a card waiting on a full account says.
+const String waitingForSpaceSentence =
+    'Not synced: your account is out of storage.';
+
+/// What the sync screen says of a record holding [count] pictures the server
+/// refused as too large.
+///
+/// The remedy is on the record, where Delete is: the server's per-blob limit
+/// is its administrator's, and nothing on this device changes it.
+String tooLargeSentenceFor(int count) => count == 1
+    ? '1 picture is too large for this server. Delete it from its note.'
+    : '$count pictures are too large for this server. Delete them from '
+          'their note.';
+
 /// What is on screen when a record may not be written from here.
 const String seeingThisDevicesVersion =
     "You are seeing this device's own last version of this note.";

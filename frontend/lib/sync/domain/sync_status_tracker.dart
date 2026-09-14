@@ -38,6 +38,7 @@ class SyncStatusTracker {
   SyncStatusTracker({
     required Stream<SyncOutcome> outcomes,
     required ValueListenable<bool> updateRequired,
+    required ValueListenable<bool> accountFull,
     required SyncRepository syncRepository,
     required QuarantineRepository quarantine,
     required RecordGateway recordGateway,
@@ -47,6 +48,7 @@ class SyncStatusTracker {
     SyncActivityLatch Function(void Function() onChanged)? activityLatch,
     Logger? logger,
   }) : _updateRequired = updateRequired,
+       _accountFull = accountFull,
        _syncRepository = syncRepository,
        _quarantine = quarantine,
        _recordGateway = recordGateway,
@@ -57,7 +59,8 @@ class SyncStatusTracker {
     _watchingSince = now();
     _activity = (activityLatch ?? _defaultLatch)(_republish);
     _outcomes = outcomes.listen(_onOutcome);
-    _updateRequired.addListener(_onUpdateRequired);
+    _updateRequired.addListener(_onStandingStateChanged);
+    _accountFull.addListener(_onStandingStateChanged);
     // Started here rather than on the first frame: this is built with the
     // modules, so a device that already holds a timestamp reports it before
     // anything renders.
@@ -65,6 +68,11 @@ class SyncStatusTracker {
   }
 
   final ValueListenable<bool> _updateRequired;
+
+  /// Whether the session's account is full, which the module publishes and
+  /// this listens to the way it listens to [_updateRequired]: a standing
+  /// state rather than an outcome.
+  final ValueListenable<bool> _accountFull;
   final SyncRepository _syncRepository;
   final QuarantineRepository _quarantine;
   final RecordGateway _recordGateway;
@@ -151,9 +159,10 @@ class SyncStatusTracker {
   /// Stops listening and releases the notifier, once nothing is still
   /// reading.
   ///
-  /// **Call this before the scheduler is disposed.** The scheduler owns the
-  /// `updateRequired` notifier this listens to, and disposing a notifier that
-  /// still has listeners surfaces as a flake in some other test.
+  /// **Call this before the scheduler is disposed**, and before the
+  /// `accountFull` notifier is. The scheduler owns the `updateRequired`
+  /// notifier this listens to, and disposing a notifier that still has
+  /// listeners surfaces as a flake in some other test.
   Future<void> dispose() => _teardown ??= _tearDown();
 
   Future<void> _tearDown() async {
@@ -165,12 +174,13 @@ class SyncStatusTracker {
     // `cancel()` unlinks synchronously but returns a root-zone future that
     // never resumes under a fake clock.
     unawaited(_outcomes.cancel());
-    _updateRequired.removeListener(_onUpdateRequired);
+    _updateRequired.removeListener(_onStandingStateChanged);
+    _accountFull.removeListener(_onStandingStateChanged);
     await _pending;
     _status.dispose();
   }
 
-  void _onUpdateRequired() => unawaited(refresh());
+  void _onStandingStateChanged() => unawaited(refresh());
 
   /// What an attempt changes, beside the facts in the database.
   ///
@@ -227,6 +237,12 @@ class SyncStatusTracker {
     final pendingChanges = await _syncRepository.pendingChangeCount();
     final held = await _syncRepository.heldRowDetails();
     final quarantined = await _quarantine.details();
+    // Only while full: on an account with room a queued edit is on its way,
+    // and carrying the ids anyway would republish the status, and rebuild
+    // the notes grid, on every edit for nothing.
+    final waiting = _accountFull.value
+        ? await _syncRepository.unheldRecordIds()
+        : const <String>[];
     // The depths are these lists' lengths rather than counts of their own:
     // two queries for one number is how the count this task removes came to
     // disagree with the other one.
@@ -236,6 +252,7 @@ class SyncStatusTracker {
       pendingChanges: pendingChanges,
       held: held,
       quarantined: quarantined,
+      waitingRecordIds: waiting,
     );
     _republish();
   }
@@ -261,6 +278,8 @@ class SyncStatusTracker {
       held: facts.held,
       quarantined: facts.quarantined,
       updateRequired: _updateRequired.value,
+      accountFull: _accountFull.value,
+      waitingRecordIds: facts.waitingRecordIds,
       lastAttemptFailed: _failed,
       lastAttemptUnreachable: _offline,
       severityOf: _recordGateway.severityOf,
@@ -279,10 +298,12 @@ class _Facts {
     required this.pendingChanges,
     required this.held,
     required this.quarantined,
+    required this.waitingRecordIds,
   });
 
   final DateTime? lastSuccessfulSync;
   final int pendingChanges;
   final List<OutboxHoldDetail> held;
   final List<QuarantineDetail> quarantined;
+  final List<String> waitingRecordIds;
 }

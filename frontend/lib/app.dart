@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
 
 import 'account_bootstrap.dart';
@@ -23,12 +24,14 @@ import 'sync/domain/blob_bytes.dart';
 import 'sync/domain/blob_store.dart';
 import 'sync/domain/record_gateway.dart';
 import 'sync/domain/record_ids.dart';
+import 'sync/domain/record_kind.dart';
 import 'sync/domain/unnamed_blob_drop.dart';
 import 'sync/sync_module.dart';
 import 'auth/domain/account_data_writer.dart';
 import 'auth/domain/auth_service.dart';
 import 'auth/domain/keyring_vault.dart';
 import 'auth/presentation/login_screen.dart';
+import 'notes/presentation/note_editor/note_editor_screen.dart';
 import 'notes/presentation/notes_list/notes_list_cubit.dart';
 import 'notes/presentation/notes_list/notes_list_screen.dart';
 import 'core/theme/app_theme.dart';
@@ -106,6 +109,8 @@ class App extends StatefulWidget {
 }
 
 class _AppState extends State<App> {
+  static final Logger _logger = Logger('App');
+
   late final SettingsModule _settingsModule;
   late final NotesModule _notesModule;
   late final AuthModule _authModule;
@@ -215,6 +220,7 @@ class _AppState extends State<App> {
       // (`doc/adr/0014-attachments-as-content-addressed-blobs.md` r13).
       keepsEveryAttachment: !kIsWeb,
       createApiClient: _authModule.authenticatedClient,
+      openRecord: _openRecord,
     );
     // Notes before sync, and the order is what signing out settles and
     // stops them in: a closed editor settling queues its snapshot, and sync
@@ -240,6 +246,29 @@ class _AppState extends State<App> {
             .then((_) => widget.snapshotQueue.resumeScheduled()),
       );
     });
+  }
+
+  /// Opens a record sync points at, which only the root may do: sync does
+  /// not import the features that own records.
+  ///
+  /// A note is the only kind that names a picture, and so the only kind a
+  /// surface of sync's opens. Any other is a wiring mistake, said rather than
+  /// thrown, because the cost is one button that does nothing.
+  void _openRecord(BuildContext context, RecordKind kind, String recordId) {
+    if (kind != RecordKind.note) {
+      _logger.warning(
+        'asked to open a ${kind.wireName} record, which has no '
+        'screen of its own',
+      );
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => NoteEditorScreen(noteId: recordId),
+        ),
+      ),
+    );
   }
 
   @override

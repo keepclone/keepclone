@@ -182,6 +182,28 @@ class SyncRepository {
         .toList(growable: false);
   }
 
+  /// Every record with a row in the outbox that no hold claims, each once,
+  /// in the order its oldest such row was queued.
+  ///
+  /// What a full account marks as waiting: an edit the gate would release
+  /// and the account has no room for. A held row says something of its own
+  /// and is left to what reports holds.
+  Future<List<String>> unheldRecordIds() async {
+    final recordId = _db.recordSnapshots.recordId;
+    final oldest = _db.recordSnapshots.id.min();
+    final rows =
+        await (_db.selectOnly(_db.recordSnapshots)
+              ..addColumns([recordId, oldest])
+              ..where(_db.recordSnapshots.holdReason.isNull())
+              ..groupBy([recordId])
+              ..orderBy([OrderingTerm.asc(oldest)]))
+            .get();
+    return [
+      for (final row in rows)
+        if (row.read(recordId) case final String id) id,
+    ];
+  }
+
   QueuedSnapshot _toQueuedSnapshot(RecordSnapshotRow row) => QueuedSnapshot(
     localId: row.id,
     clientChangeId: row.clientChangeId,

@@ -30,6 +30,7 @@ import 'package:logging/logging.dart';
 import '../support/test_blobs.dart';
 import '../support/test_keys.dart';
 import '../support/test_services.dart';
+import '../support/test_storage.dart';
 
 const noteRecord = '1b4e28ba-2fa1-4d3b-a3f5-cc2b7f9e1a01';
 const otherRecord = '3d6a4adc-4ac3-4f5d-8b57-ee4d9b1a3c03';
@@ -342,7 +343,8 @@ void main() {
         appVersion: 'test-app-1',
         // Nothing here attaches anything, and a default nobody read is
         // exactly what this callback exists to prevent.
-        deliverBlobDeletes: () async {},
+        deliverBlobDeletes: () async => 0,
+        accountStorage: storageWithRoom(),
       );
 
   setUp(() {
@@ -752,7 +754,8 @@ void main() {
       transport: server,
       transactor: over.transactor,
       appVersion: 'test-app-1',
-      deliverBlobDeletes: () async {},
+      deliverBlobDeletes: () async => 0,
+      accountStorage: storageWithRoom(),
     );
 
     /// The account's version naming [accountNames] reaches this device, and

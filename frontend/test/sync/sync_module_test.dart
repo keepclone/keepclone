@@ -14,7 +14,9 @@ import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/sync/domain/account_storage.dart';
 import 'package:keepclone/sync/domain/blob_store.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/sync_outcome.dart';
 import 'package:keepclone/sync/domain/sync_status.dart';
 import 'package:keepclone/sync/sync_module.dart';
@@ -34,9 +36,17 @@ class _FakeServer extends http.BaseClient {
     this.pushStatusCode,
     this.blobStatusCode,
     this.gate,
+    this.noRoom = false,
   });
 
   final int statusCode;
+
+  /// Whether the account has no room: every push names each snapshot as
+  /// refused `account_full`, and the storage figure is at its limit.
+  final bool noRoom;
+
+  /// What `GET /account/storage` answers.
+  static const storageFigure = {'total_bytes': 1024, 'limit_bytes': 1024};
 
   /// What the `/attachment` routes answer, when that has to differ from the
   /// rest — a server that syncs records and fails every transfer.
@@ -79,13 +89,14 @@ class _FakeServer extends http.BaseClient {
     final path = request.url.path;
     final isPush = path == '/sync/push';
     final isBlob = path.startsWith('/attachment/');
+    final isStorage = path == '/account/storage';
     var ack = '{"seq_by_client_change_id":{}}';
     if (isPush) {
       final snapshots = await _snapshotsOf(request);
       pushed.addAll([
         for (final snapshot in snapshots) snapshot['record_id'] as String,
       ]);
-      ack = _ackFor(snapshots);
+      ack = noRoom ? _noRoomFor(snapshots) : _ackFor(snapshots);
     }
 
     final waiting = gate;
@@ -106,6 +117,8 @@ class _FakeServer extends http.BaseClient {
       body = '{"error":"invalid_token"}';
     } else if (isPush) {
       body = ack;
+    } else if (isStorage) {
+      body = jsonEncode(storageFigure);
     } else {
       body = _emptyPull;
     }
@@ -142,6 +155,18 @@ class _FakeServer extends http.BaseClient {
     },
   });
 
+  /// Every snapshot refused for want of room, and none stored.
+  String _noRoomFor(List<Map<String, dynamic>> snapshots) => jsonEncode({
+    'seq_by_client_change_id': <String, int>{},
+    'rejected': [
+      for (final snapshot in snapshots)
+        {
+          'client_change_id': snapshot['client_change_id'],
+          'reason': 'account_full',
+        },
+    ],
+  });
+
   @override
   void close() {
     closed = true;
@@ -164,6 +189,7 @@ class _Fixture {
     Duration headersTimeout = const Duration(seconds: 10),
     Future<void>? unnamedBlobsDropped,
     bool keepsEveryAttachment = true,
+    bool noRoom = false,
   }) : sessions = ValueNotifier<Session?>(session) {
     // A debounce long enough never to fire on its own: a test that wants the
     // buffer taken calls the thing that takes it, rather than racing a timer.
@@ -194,6 +220,7 @@ class _Fixture {
           pushStatusCode: pushStatusCode,
           blobStatusCode: blobStatusCode,
           gate: gate,
+          noRoom: noRoom,
         );
         servers.add(server);
         return ApiClient.authenticated(
@@ -207,6 +234,8 @@ class _Fixture {
           headersTimeout: headersTimeout,
         );
       },
+      openRecord: (context, kind, recordId) =>
+          throw StateError('nothing here opens a record'),
       // Long enough never to fire: these tests drive `syncNow`, and what
       // the timer does is the scheduler's test.
       interval: const Duration(hours: 1),
@@ -468,6 +497,91 @@ void main() {
     check(fixture.servers.single.requests).isEmpty();
 
     await fixture.close();
+  });
+
+  group('the account\'s storage', () {
+    test('is read when asked, and the figure goes with the session', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      check(fixture.module.accountStorage.value).isNull();
+
+      await fixture.module.readAccountStorage();
+
+      check(
+        fixture.module.accountStorage.value,
+      ).equals(const AccountStorageFigure(totalBytes: 1024, limitBytes: 1024));
+
+      fixture.sessions.value = null;
+      await fixture.settle();
+      check(fixture.module.accountStorage.value).isNull();
+
+      await fixture.close();
+    });
+
+    test('is not read with nobody signed in', () async {
+      final fixture = _Fixture();
+      await fixture.settle();
+
+      await fixture.module.readAccountStorage();
+
+      check(fixture.module.accountStorage.value).isNull();
+      check(fixture.servers).isEmpty();
+
+      await fixture.close();
+    });
+
+    test('a push the account had no room for makes it full on the status, '
+        'with the note waiting, and a release clears it', () async {
+      final fixture = _Fixture(session: _session(), noRoom: true);
+      await fixture.settle();
+      final note = await fixture.notes.createNote();
+      await fixture.notes.updateTitle(note.id, 'Groceries');
+      await fixture.module.makeBufferedEditsDurable();
+
+      await fixture.module.syncNow();
+      await pumpEventQueue();
+
+      check(fixture.module.accountFull.value).isTrue();
+      final status = fixture.module.status.value;
+      check(status.remedy).equals(SyncRemedy.freeSpace);
+      check(status.waitingRecordIds).contains(note.id);
+      check(status.held).isEmpty();
+
+      fixture.sessions.value = null;
+      await fixture.settle();
+      await pumpEventQueue();
+
+      check(fixture.module.accountFull.value).isFalse();
+      check(fixture.module.status.value.accountFull).isFalse();
+
+      await fixture.close();
+    });
+
+    test(
+      'answers which note holds a picture too large for the server',
+      () async {
+        final fixture = _Fixture(session: _session());
+        await fixture.settle();
+        final address = await fixture.attachPicture();
+        await fixture.attachPicture();
+        await fixture.blobStore.markTooLarge(address);
+
+        final holding = await fixture.module.recordsHoldingTooLargeUploads();
+
+        final entries = await fixture.database
+            .select(fixture.database.noteAttachments)
+            .get();
+        final noteId = entries
+            .firstWhere((entry) => entry.ciphertextHash == address)
+            .noteId;
+        check(holding).length.equals(1);
+        check(holding.single.kind).equals(RecordKind.note);
+        check(holding.single.recordId).equals(noteId);
+        check(holding.single.addresses).deepEquals({address});
+
+        await fixture.close();
+      },
+    );
   });
 
   group('attachments', () {

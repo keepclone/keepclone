@@ -252,7 +252,7 @@ make every surface rebuild on somebody else's timer.
 | healthy | downloading | cloud with a down arrow, pulsing | Downloading new data from the server |
 | healthy | uploading | cloud with an up arrow, pulsing | Uploading your changes to the server |
 | blocked | any | crossed-out cloud | Offline …, the last sync failed …, not synced since … |
-| broken | any | sync-problem | update the app, report it, or try again |
+| broken | any | sync-problem | update the app, free space, report it, or try again |
 
 Colour is never the only carrier: every cell's sentence is on the tooltip
 and on the button's semantics value, beside the stable name `Sync status`
@@ -303,6 +303,36 @@ running attempt is indistinguishable from a finished one.
   and a transfer that fails never changes health, because being offline is
   already said, a picture too large is the tile's to say, and a full account
   is its own state.
+
+- **2026-09-14** — A full account is broken, loud, and has a remedy of its
+  own: free space (task `F077`).
+
+  [ADR-0028](0028-outbox-gate.md) §3 makes a full account a state of the
+  account rather than a hold on a row, so it reaches the status as a fact of
+  its own beside `updateRequired`, and §1's cut needed a third thing on the
+  broken side: nothing retrying clears it, and the user is the one who can.
+  `SyncRemedy` gains `freeSpace`, ranked after "update the app" and before
+  "report it" — a build too old to write is worth saying first, and freeing
+  space moves everything that waits where a report moves one record.
+
+  **Loud, and not systemic.** §2's ladder takes the colour from severity
+  inside a broken state; a full account is `alarm` whatever severity says,
+  because it is the account's own state and every edit waits on it. Severity
+  itself does not move, since nothing is set aside, so the banner a systemic
+  hold raises stays down: the icon and this record's sync screen say it,
+  and nothing shouts over the notes.
+
+  **What else the user sees.** The screen says how to free space under the
+  headline, and what the account stores — used of its limit over a bar, or
+  used alone — read when it opens and never carried on the status, for the
+  reason §7 keeps the countdown off it. The inbound sentence stays quiet when
+  a full account is the only thing wrong, because pulls go on. A note with
+  an edit waiting for room wears a grey mark in the card's one marker slot,
+  yielding to a held record's; the ids ride on the status only while the
+  account is full, so an edit on an account with room republishes nothing it
+  did not already. A picture too large for the server stays off this axis
+  altogether, as the revision above says: its note synced, so it is said on
+  the picture, in its viewer and on the sync screen.
 
 ## Relations
 

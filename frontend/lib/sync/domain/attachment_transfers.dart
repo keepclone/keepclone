@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'package:logging/logging.dart';
 
 import '../../core/network/api_client.dart';
+import 'account_storage.dart';
 import 'blob_service.dart';
 import 'record_gateway.dart';
 import 'sync_activity.dart';
@@ -47,6 +48,7 @@ class AttachmentTransfers {
     required BlobService blobs,
     required RecordGateway recordGateway,
     required UnnamedBlobFree free,
+    required AccountStorage accountStorage,
     required bool keepsEveryAttachment,
     required bool Function() notesPulled,
     void Function(SyncActivity activity) onActivity = _saysNothing,
@@ -56,6 +58,7 @@ class AttachmentTransfers {
   }) : _blobs = blobs,
        _gateway = recordGateway,
        _free = free,
+       _storage = accountStorage,
        _keepsEveryAttachment = keepsEveryAttachment,
        _notesPulled = notesPulled,
        _onActivity = onActivity,
@@ -74,6 +77,11 @@ class AttachmentTransfers {
   final BlobService _blobs;
   final RecordGateway _gateway;
   final UnnamedBlobFree _free;
+
+  /// Whether the account has room for an upload, shared with the session's
+  /// engine: a full account found by either pauses both.
+  final AccountStorage _storage;
+
   final bool _keepsEveryAttachment;
   final bool Function() _notesPulled;
 
@@ -95,6 +103,9 @@ class AttachmentTransfers {
 
   bool _cancelled = false;
   bool _uploading = false;
+
+  /// Set by [retryTooLargeOnce] and taken by the next pass to start.
+  bool _retryTooLarge = false;
 
   /// Runs one pass: the free, then one blob at a time, picking again before
   /// each, until nothing is due or the backlog's slice is spent.
@@ -124,9 +135,14 @@ class AttachmentTransfers {
   /// transaction that names its pictures, so a blob unnamed now is usually
   /// one about to be named, and a later pass sends it. One whose process died
   /// first is dropped at the next launch (`UnnamedBlobDrop`).
+  ///
+  /// **Neither is one the server refused as too large**, which waits for
+  /// [retryTooLargeOnce], nor anything while the account is full
+  /// ([AccountStorage.mayAddBytes]). Downloads carry on regardless.
   Future<void> run() async {
     if (_cancelled) return;
     try {
+      await _takeTheRetry();
       await _free.run(cancelled: () => _cancelled);
       final pass = await _startPass();
       while (!_cancelled && await _transferNext(pass)) {}
@@ -154,6 +170,21 @@ class AttachmentTransfers {
   /// Makes every wanted address due on the next pass, for "Sync now".
   void askForEveryWantedNow() => _blobs.askForEveryWantedNow();
 
+  /// Lets the next pass to start send every picture the server refused as
+  /// too large once more, for "Sync now".
+  ///
+  /// **Once per call, and never on a pass's own account.** A server whose
+  /// per-blob limit an admin raised takes the picture; one that still refuses
+  /// marks it again, and no tick's pass and no launch sends it after that.
+  /// One refused upload per tap, never a loop.
+  void retryTooLargeOnce() => _retryTooLarge = true;
+
+  Future<void> _takeTheRetry() async {
+    if (!_retryTooLarge) return;
+    _retryTooLarge = false;
+    await _blobs.retryTooLarge();
+  }
+
   /// What this pass may download unasked, read once, and the count it
   /// publishes; nothing of either where this build does not keep every
   /// attachment.
@@ -176,27 +207,41 @@ class AttachmentTransfers {
     return _fetch(download, pass);
   }
 
-  /// The oldest pending blob a record names that this pass has not tried.
+  /// The oldest pending blob a record names that this pass has not tried and
+  /// the server did not refuse as too large, or null while the account has
+  /// no room.
+  ///
+  /// A full account ends this pass's uploads, as a server that did not take
+  /// one does; the next tick's pass asks again.
   Future<String?> _nextUpload(_Pass pass) async {
     if (pass.uploadsStopped) return null;
+    final tooLarge = await _blobs.tooLargeUploads();
     final pending = [
       for (final ciphertextHash in await _blobs.pendingUploads())
-        if (!pass.tried.contains(ciphertextHash)) ciphertextHash,
+        if (!pass.tried.contains(ciphertextHash) &&
+            !tooLarge.contains(ciphertextHash))
+          ciphertextHash,
     ];
     if (pending.isEmpty) return null;
     final named = await _gateway.addressesNamedAmong(pending.toSet());
-    return pending.where(named.contains).firstOrNull;
+    final next = pending.where(named.contains).firstOrNull;
+    if (next == null) return null;
+    if (await _storage.mayAddBytes()) return next;
+    pass.uploadsStopped = true;
+    return null;
   }
 
   /// Sends one blob. A server that did not take it ends this pass's uploads
   /// and leaves the downloads their turn, as a pass of uploads and then
-  /// downloads did.
+  /// downloads did; a full account is told to the storage both passes share.
   Future<bool> _upload(String ciphertextHash, _Pass pass) async {
     pass.tried.add(ciphertextHash);
     _report(SyncActivity.uploading);
-    final delivered = await _blobs.upload([
-      ciphertextHash,
-    ], cancelled: () => _cancelled);
+    final delivered = await _blobs.upload(
+      [ciphertextHash],
+      cancelled: () => _cancelled,
+      onAccountFull: _storage.refused,
+    );
     if (!delivered) pass.uploadsStopped = true;
     return !_cancelled;
   }

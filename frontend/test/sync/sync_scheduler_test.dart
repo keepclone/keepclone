@@ -4,6 +4,7 @@ import 'package:checks/checks.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/network/api_client.dart';
+import 'package:keepclone/sync/domain/account_storage.dart';
 import 'package:keepclone/sync/domain/attachment_transfers.dart';
 import 'package:keepclone/sync/domain/sync_activation.dart';
 import 'package:keepclone/sync/domain/sync_codec.dart';
@@ -52,6 +53,7 @@ class _FakeTransfers implements AttachmentTransfers {
 
   @override
   Future<void> run() async {
+    if (runs == 0) retriedBeforeRunning = retriedTooLargeOnce > 0;
     runs++;
     if (endless) return Completer<void>().future;
     if (duration > Duration.zero) await Future<void>.delayed(duration);
@@ -62,6 +64,43 @@ class _FakeTransfers implements AttachmentTransfers {
 
   @override
   void askForEveryWantedNow() => askedForEveryWantedNow++;
+
+  @override
+  void retryTooLargeOnce() => retriedTooLargeOnce++;
+
+  int retriedTooLargeOnce = 0;
+
+  /// Whether the first run had been asked to retry too-large pictures by the
+  /// time it started.
+  bool retriedBeforeRunning = false;
+}
+
+/// An account's storage that counts what the scheduler asked of it and reads
+/// nothing.
+class _FakeStorage implements AccountStorage {
+  int tries = 0;
+  int reads = 0;
+
+  @override
+  bool get isFull => false;
+
+  @override
+  AccountStorageFigure? get figure => null;
+
+  @override
+  void tryOnce() => tries++;
+
+  @override
+  Future<void> refused() async {}
+
+  @override
+  Future<bool> mayAddBytes() async => true;
+
+  @override
+  Future<void> freed() async {}
+
+  @override
+  Future<void> read() async => reads++;
 }
 
 /// A scheduler with its activation stream, its outcomes and its log records
@@ -103,15 +142,19 @@ class _Harness {
   Iterable<LogRecord> get severe =>
       logged.where((record) => record.level == Level.SEVERE);
 
-  void activate(SyncEngine engine, {AttachmentTransfers? transfers}) =>
-      activations.add(
-        SyncActive(
-          engine: engine,
-          transfers: transfers ?? _FakeTransfers(),
-          release: () async => releases++,
-          closeBlobs: () async => blobsClosed++,
-        ),
-      );
+  void activate(
+    SyncEngine engine, {
+    AttachmentTransfers? transfers,
+    AccountStorage? storage,
+  }) => activations.add(
+    SyncActive(
+      engine: engine,
+      transfers: transfers ?? _FakeTransfers(),
+      storage: storage ?? _FakeStorage(),
+      release: () async => releases++,
+      closeBlobs: () async => blobsClosed++,
+    ),
+  );
 
   void suspend() => activations.add(const SyncSuspended());
 
@@ -583,6 +626,74 @@ void main() {
 
         check(transfers.askedForEveryWantedNow).equals(1);
         check(transfers.runs).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('a requested sync leaves a full account for its attempt and lets '
+        'too-large pictures go once, before the pass runs', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final transfers = _FakeTransfers();
+        final storage = _FakeStorage();
+        harness.activate(
+          _FakeEngine(duration: const Duration(seconds: 1)),
+          transfers: transfers,
+          storage: storage,
+        );
+        async.flushMicrotasks();
+
+        unawaited(harness.scheduler.syncNow());
+        async.flushMicrotasks();
+
+        check(storage.tries).equals(1);
+        check(transfers.retriedTooLargeOnce).equals(1);
+        check(transfers.retriedBeforeRunning).isTrue();
+        // Not while the flush is out: only once it is over.
+        check(storage.reads).equals(0);
+
+        async.elapse(const Duration(seconds: 1));
+        check(storage.reads).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('a tick neither tries once nor reads storage', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final transfers = _FakeTransfers();
+        final storage = _FakeStorage();
+        harness.activate(_FakeEngine(), transfers: transfers, storage: storage);
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(seconds: 16));
+
+        check(transfers.runs).equals(3);
+        check(storage.tries).equals(0);
+        check(storage.reads).equals(0);
+        check(transfers.retriedTooLargeOnce).equals(0);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('a requested sync that met a refused session reads nothing '
+        'after it', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final storage = _FakeStorage();
+        harness.activate(
+          _FakeEngine(throws: const SessionRejected(message: 'revoked')),
+          storage: storage,
+        );
+        async.flushMicrotasks();
+
+        unawaited(harness.scheduler.syncNow());
+        async.flushMicrotasks();
+
+        check(storage.reads).equals(0);
 
         harness.disposeWith(async);
       });

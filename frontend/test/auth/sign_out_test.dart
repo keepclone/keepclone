@@ -434,6 +434,8 @@ class _Device {
       token: token,
       httpClient: servers[_sessions++],
     ),
+    openRecord: (context, kind, recordId) =>
+        throw StateError('nothing here opens a record'),
     interval: const Duration(hours: 1),
   );
 

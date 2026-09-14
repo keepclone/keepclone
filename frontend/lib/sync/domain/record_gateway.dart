@@ -12,6 +12,14 @@ import 'record_payload.dart';
 import 'sync_severity.dart';
 import 'unreadable_record.dart';
 
+/// One record naming blobs: which it is, of what kind, and which of the
+/// addresses asked about it names ([RecordGateway.recordsNamingAmong]).
+typedef RecordNamingBlobs = ({
+  RecordKind kind,
+  String recordId,
+  Set<String> addresses,
+});
+
 /// The one crossing between every feature and the wire
 /// (`doc/adr/0023-records-route-to-their-domain.md`).
 ///
@@ -349,6 +357,35 @@ class RecordGateway {
       named.addAll(await handler.addressesNamedAmong(ciphertextHashes));
     }
     return named.intersection(ciphertextHashes);
+  }
+
+  /// Which record on this device names each of [ciphertextHashes], and of
+  /// what kind, with the addresses each names among them.
+  ///
+  /// Asked of every kind for the reason [addressesNamedAmong] is; a kind
+  /// with nothing to say answers none. The kind comes from the handler that
+  /// answered, so a caller can hand the record back to its own domain
+  /// without deciding which feature owns it
+  /// (`doc/adr/0023-records-route-to-their-domain.md`). An empty question
+  /// asks nobody.
+  Future<List<RecordNamingBlobs>> recordsNamingAmong(
+    Set<String> ciphertextHashes,
+  ) async {
+    if (ciphertextHashes.isEmpty) return const [];
+    final naming = <RecordNamingBlobs>[];
+    for (final handler in _handlers.values) {
+      final byRecord = await handler.recordsNamingAmong(ciphertextHashes);
+      for (final MapEntry(key: recordId, value: named) in byRecord.entries) {
+        final addresses = named.intersection(ciphertextHashes);
+        if (addresses.isEmpty) continue;
+        naming.add((
+          kind: handler.kind,
+          recordId: recordId,
+          addresses: addresses,
+        ));
+      }
+    }
+    return naming;
   }
 
   /// Every blob address some record on this device names, each once, in the

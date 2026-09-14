@@ -203,9 +203,18 @@ stays 200 while every record that fits is stored. On an upload it is a
 **507** `{"error": "account_full"}`. A fresh code rather than
 `content_too_large` or `blob_too_large`, because it says nothing about the
 bytes: the same record or blob is accepted the moment the account frees
-room, where the other two never will be. Teaching the client that is
-`F077`'s. Until it lands, today's client holds a record refused this way as
-it holds any permanent refusal, and retries a 507 as it retries any 5xx.
+room, where the other two never will be.
+
+**The client treats it as a state of the account, not a refusal of a row**
+([ADR-0028](../adr/0028-outbox-gate.md) §3). Either answer makes the
+account full: the refused rows stay queued and hold nothing, and until
+there is room no push and no upload goes out, while deletes, both purges,
+pulls and downloads carry on. It reads `GET /account/storage` right after
+the refusal and takes that figure as the baseline; room is a later read with
+less stored, a higher limit or no limit, and what waited then goes out on
+its own. A picture refused `blob_too_large` is marked on the device and not
+sent again until the user asks for a sync
+([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md#a-full-account-and-a-picture-too-large)).
 
 Only what adds bytes can be refused. A replayed snapshot is not counted —
 it is stored already — and neither is an upload of a blob the account

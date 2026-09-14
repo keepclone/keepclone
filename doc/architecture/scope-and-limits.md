@@ -37,14 +37,13 @@ it closes quietly.
   orders by it — but the rank strings grow, and the rewrite that shortens
   them again is designed and unbuilt
   ([ADR-0015](../adr/0015-ordering-via-rank-strings.md)).
-- **Saying what storage costs, and answering a full account, on the
-  client.** The server half is built: `GET /account/storage` and the
-  per-record figures on `records:fetch` answer blindly, and an account can
-  be held to a limit ([ADR-0035](../adr/0035-an-accounts-storage-is-bounded.md)).
-  No screen reads the figures yet, so the label maintenance list can offer
-  restore and delete but cannot say what anything costs (`F041`); and the
-  client does not tell a full account from content refused for good
-  (`F077`).
+- **Saying what storage costs, on the client.** The server half is built:
+  `GET /account/storage` and the per-record figures on `records:fetch`
+  answer blindly, and an account can be held to a limit
+  ([ADR-0035](../adr/0035-an-accounts-storage-is-bounded.md)). The client
+  answers a full account and shows the account's total on the sync screen,
+  but nothing reads the per-record figures, so the label maintenance list
+  can offer restore and delete and cannot say what anything costs (`F041`).
 - **Key rotation.** The format keeps epochs so it stays possible, and
   [ADR-0020](../adr/0020-key-management.md) records why re-encrypting an account
   is not built: rotation cannot un-expose ciphertext someone already holds.

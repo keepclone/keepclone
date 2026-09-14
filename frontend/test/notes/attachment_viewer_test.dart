@@ -475,6 +475,77 @@ void main() {
       check(mark().evaluate()).isEmpty();
     });
 
+    testWithHarness('a picture too large for the server says why in the '
+        'viewer, and its Delete takes it off the note', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.attach(note.id, _picture(1));
+      await harness.services.blobStore.storeAttached(
+        ciphertextHash: _picture(1).ciphertextHash,
+        bytes: const [1, 2, 3],
+      );
+      await harness.services.blobStore.markTooLarge(_picture(1).ciphertextHash);
+      await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
+      await tester.pumpAndSettle();
+
+      check(
+        find.bySemanticsLabel('Too large to upload').evaluate(),
+      ).length.equals(1);
+      await tester.tap(find.byType(AttachmentTile).first);
+      await tester.pumpAndSettle();
+      check(
+        find
+            .text('Too large for this server. Delete it from the note.')
+            .evaluate(),
+      ).isNotEmpty();
+      check(
+        find.bySemanticsLabel('Too large to upload').evaluate(),
+      ).length.equals(1);
+
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      check(
+        await harness.database.select(harness.database.noteAttachments).get(),
+      ).isEmpty();
+      check(
+        await harness.database.select(harness.database.blobs).get(),
+      ).isEmpty();
+    });
+
+    testWithHarness('a picture waiting for space says so in the viewer, and '
+        'nothing once there is room', (tester, harness) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.attach(note.id, _picture(1));
+      await harness.services.blobStore.storeAttached(
+        ciphertextHash: _picture(1).ciphertextHash,
+        bytes: const [1, 2, 3],
+      );
+      harness.syncModule.reportAccountStorage(full: true, figure: null);
+      await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
+      await tester.pumpAndSettle();
+      const caption = 'Waiting for space on your account.';
+
+      check(
+        find.bySemanticsLabel('Not uploaded yet, waiting for space').evaluate(),
+      ).length.equals(1);
+      await tester.tap(find.byType(AttachmentTile).first);
+      await tester.pumpAndSettle();
+      check(find.text(caption).evaluate()).isNotEmpty();
+
+      harness.syncModule.reportAccountStorage(full: false, figure: null);
+      await tester.pumpAndSettle();
+
+      check(find.text(caption).evaluate()).isEmpty();
+      check(
+        find.bySemanticsLabel('Not uploaded yet').evaluate(),
+      ).length.equals(1);
+    });
+
     testWithHarness('a trashed note offers no deletion', (
       tester,
       harness,

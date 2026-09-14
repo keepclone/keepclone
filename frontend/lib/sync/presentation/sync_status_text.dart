@@ -1,4 +1,5 @@
 import '../../core/util/relative_time.dart';
+import '../domain/account_storage.dart';
 import '../domain/sync_status.dart';
 
 /// What the sync status says, in one sentence.
@@ -69,8 +70,12 @@ String? picturesNotOnDevice(int? count) => switch (count) {
 /// `lastSuccessfulSync` already answers "when did this device last hear from
 /// the server", because a flush is pull-then-push — so the fact is old and
 /// only the sentence is new.
+///
+/// Null too when a full account is the only thing wrong: it still pulls, so
+/// saying nothing has come in would be false.
 String? inboundImpact(SyncStatus status, DateTime now) {
   if (status.health == SyncHealth.healthy) return null;
+  if (status.isOnlyTheAccountFull) return null;
   final last = status.lastSuccessfulSync;
   if (last == null) {
     return 'Nothing has come in from the server yet, so notes from your '
@@ -78,6 +83,62 @@ String? inboundImpact(SyncStatus status, DateTime now) {
   }
   return 'Nothing has come in since ${relativeTime(last, now)}, so this '
       'device may not be showing the latest.';
+}
+
+/// What a full account costs and how to free space.
+///
+/// The sync screen's sentence under the headline while the account is full,
+/// where the icon's tooltip has room only for the headline. Every act it
+/// names frees space the server never refuses to give back
+/// (`doc/adr/0035-an-accounts-storage-is-bounded.md` §4).
+const String accountFullExplanation =
+    'Changes wait on this device until there is room. Free space: delete '
+    'notes or pictures you no longer need, and empty the trash.';
+
+/// What the account stores, and against what, for the sync screen.
+///
+/// "412 MB of 1 GB used" when a limit applies, "412 MB used" when nothing
+/// bounds the account.
+String storageUsedFor(AccountStorageFigure figure) {
+  final used = bytesFor(figure.totalBytes);
+  final limit = figure.limitBytes;
+  if (limit == null) return '$used used';
+  return '$used of ${bytesFor(limit)} used';
+}
+
+/// How far along its limit the account is, from 0 to 1, or null when
+/// nothing bounds it and there is nothing to draw a bar against.
+///
+/// A limit of zero bounds the account at nothing, which is as full as it
+/// gets.
+double? storageFractionFor(AccountStorageFigure figure) {
+  final limit = figure.limitBytes;
+  if (limit == null) return null;
+  if (limit <= 0) return 1;
+  return (figure.totalBytes / limit).clamp(0, 1).toDouble();
+}
+
+/// [bytes] in the largest unit it reaches, 1024 to the next: "512 B",
+/// "4.5 KB", "412 MB", "1 GB".
+///
+/// Whole numbers from 100 up and one decimal below that, without a trailing
+/// ".0": precise enough to watch a figure move as space is freed, short
+/// enough for a line under a headline.
+String bytesFor(int bytes) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var value = bytes.toDouble();
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  if (unit == 0) return '$bytes B';
+  final digits = value >= 100 ? 0 : 1;
+  final shown = value.toStringAsFixed(digits);
+  final trimmed = shown.endsWith('.0')
+      ? shown.substring(0, shown.length - 2)
+      : shown;
+  return '$trimmed ${units[unit]}';
 }
 
 /// What is set aside in either direction, or null when nothing is.
@@ -134,12 +195,14 @@ String _staleSentence(SyncStatus status, DateTime now) {
       'and sync again.';
 }
 
-/// Sync cannot continue on its own: a record is set aside, or this build is
-/// below the server's floor. One remedy, worst first.
+/// Sync cannot continue on its own: a record is set aside, this build is
+/// below the server's floor, or the account is full. One remedy, worst
+/// first.
 String _brokenSentence(SyncStatus status, DateTime now) =>
     switch (status.remedy) {
       SyncRemedy.updateTheApp =>
         'This app is too old to sync some records. Update it.',
+      SyncRemedy.freeSpace => 'Your account is out of storage.',
       SyncRemedy.report => 'Some records could not be read or were refused.',
       // `none` is unreachable from a derived broken status — it is what a
       // healthy one carries — and it belongs here rather than in its own

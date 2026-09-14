@@ -24,6 +24,7 @@ import 'package:keepclone/sync/domain/sync_transport.dart';
 import '../support/test_blobs.dart';
 import '../support/test_keys.dart';
 import '../support/test_services.dart';
+import '../support/test_storage.dart';
 
 /// A device the server signed out, coming back with work it never delivered
 /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`,
@@ -71,7 +72,8 @@ void main() {
       appVersion: appVersion,
       // Nothing here attaches anything, and a default nobody read is
       // exactly what this callback exists to prevent.
-      deliverBlobDeletes: () async {},
+      deliverBlobDeletes: () async => 0,
+      accountStorage: storageWithRoom(),
     );
     await localAccount.bindTo(accountId);
   });

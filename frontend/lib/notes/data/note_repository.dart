@@ -263,6 +263,44 @@ class NoteRepository {
   /// addresses.
   static const int _addressesPerQuery = 10000;
 
+  /// Which note on this device names each of [ciphertextHashes], trashed
+  /// notes included, as the addresses each note names among them.
+  ///
+  /// Exact, because an attachment belongs to one note
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`). Asked
+  /// [_addressesPerQuery] at a time, for the reason [namedAmong] is.
+  Future<Map<String, Set<String>>> notesNamingAmong(
+    Iterable<String> ciphertextHashes,
+  ) async {
+    final asked = ciphertextHashes.toSet().toList(growable: false);
+    final byNote = <String, Set<String>>{};
+    for (var start = 0; start < asked.length; start += _addressesPerQuery) {
+      final end = math.min(start + _addressesPerQuery, asked.length);
+      for (final row in await _entriesNaming(asked.sublist(start, end))) {
+        byNote.putIfAbsent(row.noteId, () => {}).add(row.ciphertextHash);
+      }
+    }
+    return byNote;
+  }
+
+  Future<List<({String noteId, String ciphertextHash})>> _entriesNaming(
+    List<String> asked,
+  ) async {
+    final attachments = _db.noteAttachments;
+    final rows =
+        await (_db.selectOnly(attachments)
+              ..addColumns([attachments.noteId, attachments.ciphertextHash])
+              ..where(attachments.ciphertextHash.isIn(asked)))
+            .get();
+    return [
+      for (final row in rows)
+        (
+          noteId: row.read(attachments.noteId)!,
+          ciphertextHash: row.read(attachments.ciphertextHash)!,
+        ),
+    ];
+  }
+
   Future<Set<String>> _namedIn(List<String> asked) async {
     final hash = _db.noteAttachments.ciphertextHash;
     final rows =

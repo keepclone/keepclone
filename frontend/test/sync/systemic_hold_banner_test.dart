@@ -75,6 +75,8 @@ class _BelowTheFloor {
           ),
         ),
       ),
+      openRecord: (context, kind, recordId) =>
+          throw StateError('nothing here opens a record'),
     );
   }
 
@@ -139,6 +141,17 @@ void main() {
     await tester.pumpWidget(harness.wrap(const SystemicHoldBanner()));
     await tester.pumpAndSettle();
 
+    expect(find.byType(MaterialBanner), findsNothing);
+  });
+
+  testWithHarness('a full account raises nothing: the icon and the sync '
+      'screen say it', (tester, harness) async {
+    harness.syncModule.reportAccountStorage(full: true, figure: null);
+
+    await tester.pumpWidget(harness.wrap(const SystemicHoldBanner()));
+    await tester.pumpAndSettle();
+
+    check(harness.syncModule.status.value.accountFull).isTrue();
     expect(find.byType(MaterialBanner), findsNothing);
   });
 

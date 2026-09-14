@@ -24,6 +24,7 @@ import 'package:keepclone/sync/domain/unnamed_blob_free.dart';
 
 import '../support/test_keys.dart';
 import '../support/test_services.dart';
+import '../support/test_storage.dart';
 
 /// The account's log, recording every request into the [calls] it shares
 /// with the blob store, so a test can read the order of a whole flush.
@@ -204,6 +205,7 @@ void main() {
       store: store,
       transport: blobServer,
     );
+    final storage = storageWithRoom();
     engine = SyncEngine(
       syncRepository: SyncRepository(database),
       quarantine: QuarantineRepository(database),
@@ -213,6 +215,7 @@ void main() {
       transactor: services.transactor,
       appVersion: 'test-app-1',
       deliverBlobDeletes: blobs.deletePending,
+      accountStorage: storage,
     );
     transfers = AttachmentTransfers(
       blobs: blobs,
@@ -222,6 +225,7 @@ void main() {
         recordGateway: services.gateway,
         transactor: services.transactor,
       ),
+      accountStorage: storage,
       keepsEveryAttachment: true,
       notesPulled: () => engine.reachedEndOfLog,
     );

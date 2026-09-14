@@ -135,15 +135,38 @@ class SyncScheduler {
   /// because a grey box five minutes from its next asking is the one they
   /// are looking at.
   ///
+  /// **What waits is tried once whatever the account said.** A full account
+  /// is left for this attempt ([AccountStorage.tryOnce]), and every picture
+  /// the server refused as too large goes up once more
+  /// ([AttachmentTransfers.retryTooLargeOnce]): one refusal per tap, and
+  /// whatever is refused again waits as it did.
+  ///
   /// Returns what the flush did, as [flushNow] does; the pass reports
   /// nothing.
   Future<SyncOutcome> syncNow() {
     final active = _active;
-    if (!_disposed && active != null && !_updateRequired.value) {
-      active.transfers.askForEveryWantedNow();
-      _startTransfers(active);
+    if (_disposed || active == null || _updateRequired.value) {
+      return flushNow();
     }
-    return flushNow();
+    active.transfers.askForEveryWantedNow();
+    active.transfers.retryTooLargeOnce();
+    active.storage.tryOnce();
+    _startTransfers(active);
+    final flushed = flushNow();
+    unawaited(flushed.then((outcome) => _readStorageAfter(outcome, active)));
+    return flushed;
+  }
+
+  /// Reads the account's storage once "Sync now"'s flush is over, to freshen
+  /// the figure on screen.
+  ///
+  /// After the flush rather than beside it, so a refused session is met by
+  /// the flush first, which is what tells the user why nothing happened; and
+  /// not at all once the session is refused or the stack is gone, where the
+  /// request could only be refused again.
+  Future<void> _readStorageAfter(SyncOutcome outcome, SyncActive active) async {
+    if (outcome is SyncSessionRejected || !identical(_active, active)) return;
+    await active.storage.read();
   }
 
   /// Flushes now, joining a flush already in flight rather than starting a

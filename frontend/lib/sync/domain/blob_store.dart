@@ -114,6 +114,29 @@ class BlobStore {
   Stream<Set<String>> watchPendingUploads() =>
       _repository.watchPendingUploads();
 
+  /// Records that the server refused [ciphertextHash] as past its per-blob
+  /// limit.
+  ///
+  /// **The blob stays pending**: this device still holds the only copy. The
+  /// mark only keeps the transfer pass from sending it again on its own --
+  /// on every pass, and after every launch, which is what makes it durable
+  /// rather than a set in memory.
+  Future<void> markTooLarge(String ciphertextHash) =>
+      _repository.setRefusedTooLargeAt(ciphertextHash, _now());
+
+  /// Forgets every refusal as too large, so the next upload of each is tried.
+  ///
+  /// What "Sync now" does, once per tap: a server whose limit an admin raised
+  /// takes the picture, and one that still refuses marks it again.
+  Future<void> clearTooLarge() => _repository.clearRefusedTooLarge();
+
+  /// Every pending blob the server refused as too large.
+  Future<Set<String>> tooLargeAddresses() => _repository.tooLargeAddresses();
+
+  /// Every pending blob the server refused as too large, and again each time
+  /// that changes: what a picture's "too large" mark is drawn from.
+  Stream<Set<String>> watchTooLarge() => _repository.watchTooLarge();
+
   /// Every blob this device holds that is not pending: the ones a free may
   /// take once no record names them (`UnnamedBlobFree`).
   Future<Set<String>> confirmedAddresses() => _repository.confirmedAddresses();

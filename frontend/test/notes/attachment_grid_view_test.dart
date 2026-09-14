@@ -346,6 +346,8 @@ void main() {
     AttachmentWatch watching(ValueListenable<Set<String>> pending) =>
         AttachmentWatch(
           pendingUploads: pending,
+          tooLarge: ValueNotifier(const {}),
+          accountFull: ValueNotifier(false),
           arrivals: const Stream<String>.empty(),
         );
 
@@ -406,6 +408,64 @@ void main() {
         for (final tile in find.byType(AttachmentTile).evaluate())
           tester.getSize(find.byWidget(tile.widget)),
       ]).deepEquals(bare);
+    });
+
+    testWidgets('says it is waiting for space while the account is full, and '
+        'looks no different', (tester) async {
+      final picture = _picture(1);
+      final pending = ValueNotifier({picture.ciphertextHash});
+      final full = ValueNotifier(false);
+      addTearDown(pending.dispose);
+      addTearDown(full.dispose);
+      await tester.pumpWidget(
+        _grid(
+          _planOf([picture]),
+          imageFor: (_) => _OnItsWay(),
+          watch: AttachmentWatch(
+            pendingUploads: pending,
+            tooLarge: ValueNotifier(const {}),
+            accountFull: full,
+            arrivals: const Stream<String>.empty(),
+          ),
+        ),
+      );
+
+      full.value = true;
+      await tester.pump();
+
+      check(
+        find.bySemanticsLabel('Not uploaded yet, waiting for space').evaluate(),
+      ).length.equals(1);
+      check(
+        find.byIcon(Icons.cloud_upload_outlined).evaluate(),
+      ).length.equals(1);
+    });
+
+    testWidgets('is a red mark instead on a picture too large for the server, '
+        'full account or not', (tester) async {
+      final picture = _picture(1);
+      await tester.pumpWidget(
+        _grid(
+          _planOf([picture]),
+          imageFor: (_) => _OnItsWay(),
+          watch: AttachmentWatch(
+            pendingUploads: ValueNotifier({picture.ciphertextHash}),
+            tooLarge: ValueNotifier({picture.ciphertextHash}),
+            accountFull: ValueNotifier(true),
+            arrivals: const Stream<String>.empty(),
+          ),
+        ),
+      );
+
+      check(
+        find.bySemanticsLabel('Too large to upload').evaluate(),
+      ).length.equals(1);
+      check(find.bySemanticsLabel(RegExp('Not uploaded')).evaluate()).isEmpty();
+      final glyph = tester.widget<Icon>(find.byIcon(Icons.priority_high));
+      final colours = Theme.of(
+        tester.element(find.byType(AttachmentTile)),
+      ).colorScheme;
+      check(glyph.color).equals(colours.onError);
     });
 
     testWidgets('is worn nowhere a screen watches nothing', (tester) async {
@@ -596,6 +656,8 @@ void main() {
                 BlobImage(sealed.ciphertextHash, blobService: () => pipeline),
             watch: AttachmentWatch(
               pendingUploads: ValueNotifier(const {}),
+              tooLarge: ValueNotifier(const {}),
+              accountFull: ValueNotifier(false),
               arrivals: store.arrivals,
             ),
           ),

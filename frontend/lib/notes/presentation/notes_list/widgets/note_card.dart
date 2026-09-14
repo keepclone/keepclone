@@ -213,6 +213,7 @@ class NoteCard extends StatelessWidget {
     this.attentionMessage,
     this.copyMessage,
     this.onReviewCopy,
+    this.waitingMessage,
   });
 
   final NoteListItem item;
@@ -273,6 +274,15 @@ class NoteCard extends StatelessWidget {
   /// Opening the review from the marker. The rest of the card still opens the
   /// editor, which is what a card is for.
   final VoidCallback? onReviewCopy;
+
+  /// Why an edit of this note has not gone out while nothing is wrong with
+  /// it, or null: the account is full and the edit waits for room.
+  ///
+  /// A plain sentence for [attentionMessage]'s reason. **The quietest of the
+  /// three and the last to claim the slot**: a held record or an unreviewed
+  /// copy says something about this note, where this says something about
+  /// the account that the sync icon already says louder.
+  final String? waitingMessage;
 
   /// Resolves the note's raw label ids to names, already in display order. A
   /// card shows nothing for an id that no longer names anything, which is how
@@ -435,13 +445,17 @@ class NoteCard extends StatelessWidget {
   /// The one marker this card may wear, or nothing.
   ///
   /// Sync first, deliberately: a record the account will not take is worse
-  /// news than a copy waiting to be looked at, and there is room for one.
+  /// news than a copy waiting to be looked at, and there is room for one. An
+  /// edit waiting for room on the account comes last, because nothing about
+  /// this note is wrong.
   Widget? get _marker {
     final message = attentionMessage;
     if (message != null) return _AttentionMarker(message: message);
     final copy = copyMessage;
-    if (copy == null) return null;
-    return _CopyMarker(message: copy, onTap: onReviewCopy);
+    if (copy != null) return _CopyMarker(message: copy, onTap: onReviewCopy);
+    final waiting = waitingMessage;
+    if (waiting != null) return _WaitingMarker(message: waiting);
+    return null;
   }
 
   /// Says where the finger is and where this card is, in one call.
@@ -613,6 +627,33 @@ class _CopyMarker extends StatelessWidget {
           color: Theme.of(context).colorScheme.primary,
           semanticLabel: message,
         ),
+      ),
+    );
+  }
+}
+
+/// Says this note has an edit that has not reached the server, because the
+/// account has no room for it.
+///
+/// **Grey, and not a control.** It is a fact about the account the note is
+/// in, not a fault of the note's, and the sync icon is where the account's
+/// state is said loudly and where freeing space is explained. It takes
+/// [_AttentionMarker]'s slot at the same size and gap, for the reason
+/// [_CopyMarker] does.
+class _WaitingMarker extends StatelessWidget {
+  const _WaitingMarker({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: message,
+      child: Icon(
+        Icons.cloud_off_outlined,
+        size: NoteCardGeometry.markerSize,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        semanticLabel: message,
       ),
     );
   }

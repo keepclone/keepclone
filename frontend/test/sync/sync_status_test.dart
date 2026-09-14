@@ -1,5 +1,6 @@
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/sync/domain/account_storage.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/quarantined_record.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
@@ -42,6 +43,8 @@ SyncStatus statusOf({
   List<OutboxHoldDetail> held = const [],
   List<QuarantineDetail> quarantined = const [],
   bool updateRequired = false,
+  bool accountFull = false,
+  List<String> waitingRecordIds = const [],
   bool lastAttemptFailed = false,
   bool lastAttemptUnreachable = false,
 }) => SyncStatus.from(
@@ -55,6 +58,8 @@ SyncStatus statusOf({
   held: held,
   quarantined: quarantined,
   updateRequired: updateRequired,
+  accountFull: accountFull,
+  waitingRecordIds: waitingRecordIds,
   lastAttemptFailed: lastAttemptFailed,
   lastAttemptUnreachable: lastAttemptUnreachable,
   severityOf: severityOfKind,
@@ -717,6 +722,123 @@ void main() {
         'Nothing has come in from the server yet, so notes from your other '
         'devices may be missing.',
       );
+    });
+  });
+
+  group('a full account', () {
+    SyncStatus full({
+      List<OutboxHoldDetail> held = const [],
+      List<String> waiting = const [],
+      bool updateRequired = false,
+    }) => statusOf(
+      lastSuccessfulSync: now,
+      pendingChanges: 1,
+      accountFull: true,
+      waitingRecordIds: waiting,
+      held: held,
+      updateRequired: updateRequired,
+    );
+
+    test('is broken, loud, and names free space', () {
+      final status = full();
+
+      check(status.health).equals(SyncHealth.broken);
+      check(status.loudness).equals(SyncLoudness.alarm);
+      check(status.remedy).equals(SyncRemedy.freeSpace);
+    });
+
+    test('moves no severity, so nothing systemic is claimed', () {
+      check(full().severity).equals(SyncSeverity.local);
+    });
+
+    test('outranks a record to report, and yields to a newer app', () {
+      check(
+        full(held: [heldRow(OutboxHold.rejectedPermanently)]).remedy,
+      ).equals(SyncRemedy.freeSpace);
+      check(
+        full(held: [heldRow(OutboxHold.needsANewerWriter)]).remedy,
+      ).equals(SyncRemedy.updateTheApp);
+      check(full(updateRequired: true).remedy).equals(SyncRemedy.updateTheApp);
+    });
+
+    test('says the account is out of storage', () {
+      check(sentenceFor(full(), now)).equals('Your account is out of storage.');
+    });
+
+    test('says nothing about what came in when it is the only thing wrong, '
+        'because pulls go on', () {
+      check(inboundImpact(full(), now)).isNull();
+      check(
+        inboundImpact(
+          statusOf(
+            lastSuccessfulSync: now.subtract(const Duration(hours: 2)),
+            accountFull: true,
+            lastAttemptUnreachable: true,
+          ),
+          now,
+        ),
+      ).isNotNull();
+    });
+
+    test('carries the records waiting for room, and none once there is '
+        'room', () {
+      check(full(waiting: ['note-1']).waitingRecordIds).deepEquals(['note-1']);
+      check(
+        statusOf(
+          lastSuccessfulSync: now,
+          waitingRecordIds: ['note-1'],
+        ).waitingRecordIds,
+      ).isEmpty();
+    });
+
+    test('is part of the value', () {
+      check(full(waiting: ['note-1'])).equals(full(waiting: ['note-1']));
+      check(
+        full(waiting: ['note-1']),
+      ).not((it) => it.equals(full(waiting: ['note-2'])));
+      check(full()).not((it) => it.equals(statusOf(lastSuccessfulSync: now)));
+    });
+  });
+
+  group('the storage figure', () {
+    test('says used of its limit, or used alone', () {
+      check(
+        storageUsedFor(
+          const AccountStorageFigure(
+            totalBytes: 412 * 1024 * 1024,
+            limitBytes: 1024 * 1024 * 1024,
+          ),
+        ),
+      ).equals('412 MB of 1 GB used');
+      check(
+        storageUsedFor(
+          const AccountStorageFigure(totalBytes: 412 * 1024 * 1024),
+        ),
+      ).equals('412 MB used');
+    });
+
+    test('in the largest unit it reaches, 1024 to the next', () {
+      check(bytesFor(0)).equals('0 B');
+      check(bytesFor(1023)).equals('1023 B');
+      check(bytesFor(1024)).equals('1 KB');
+      check(bytesFor(4608)).equals('4.5 KB');
+      check(bytesFor(1536 * 1024 * 1024)).equals('1.5 GB');
+    });
+
+    test('draws a bar only against a limit', () {
+      check(
+        storageFractionFor(
+          const AccountStorageFigure(totalBytes: 256, limitBytes: 1024),
+        ),
+      ).equals(0.25);
+      check(
+        storageFractionFor(
+          const AccountStorageFigure(totalBytes: 2048, limitBytes: 1024),
+        ),
+      ).equals(1);
+      check(
+        storageFractionFor(const AccountStorageFigure(totalBytes: 2048)),
+      ).isNull();
     });
   });
 }

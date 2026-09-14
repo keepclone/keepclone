@@ -21,6 +21,8 @@ import 'package:keepclone/settings/domain/device_preferences_service.dart';
 import 'package:keepclone/sync/data/blob_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/domain/blob_store.dart';
+import 'package:keepclone/sync/presentation/sync_status_icon.dart';
+import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/app.dart';
 import 'support/test_blobs.dart';
@@ -92,7 +94,9 @@ class _FakeServer extends http.BaseClient {
     }
 
     final String response;
-    if (request.url.path == '/sync/push') {
+    if (request.url.path == '/account/storage') {
+      response = jsonEncode({'total_bytes': 1024});
+    } else if (request.url.path == '/sync/push') {
       final snapshots =
           (jsonDecode(body) as Map<String, dynamic>)['snapshots']
               as List<Object?>;
@@ -342,6 +346,57 @@ void main() {
 
     check(await store.pendingUploads()).deepEquals([named]);
     check(bytes.written.keys).deepEquals([named]);
+
+    await tearDownApp(tester);
+  });
+
+  testWidgets('the sync screen reads what the account stores when it opens, '
+      'and a note holding a picture too large for the server opens from '
+      'it', (tester) async {
+    // A session is live here, so the screen counts down to the next attempt
+    // once a second and nothing ever settles: fixed pumps only.
+    await pumpApp(tester, debounce: const Duration(minutes: 5));
+    final address = 'c' * 64;
+    final store = BlobStore(
+      repository: BlobRepository(database),
+      bytes: InMemoryBlobBytes(),
+    );
+    await store.storeAttached(ciphertextHash: address, bytes: [1, 2, 3]);
+    final note = await noteService.createNote();
+    await noteService.attach(
+      note.id,
+      NoteAttachment(
+        ciphertextHash: address,
+        mime: 'image/png',
+        width: 40,
+        height: 30,
+      ),
+    );
+    await store.markTooLarge(address);
+    await tester.pumpAndSettle();
+    server.requestedPaths.clear();
+
+    await tester.tap(find.byType(SyncStatusIcon));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    check(server.requestedPaths).contains('/account/storage');
+    check(find.text('1 KB used').evaluate()).isNotEmpty();
+    check(
+      find
+          .text(
+            '1 picture is too large for this server. Delete it from its note.',
+          )
+          .evaluate(),
+    ).isNotEmpty();
+
+    await tester.tap(find.text('Open note'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    check(
+      tester.widget<NoteEditorScreen>(find.byType(NoteEditorScreen)).noteId,
+    ).equals(note.id);
 
     await tearDownApp(tester);
   });

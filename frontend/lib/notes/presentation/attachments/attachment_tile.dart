@@ -79,7 +79,7 @@ class AttachmentTile extends StatelessWidget {
                   bottom: UploadBadge.inset,
                   child: UploadBadge(
                     ciphertextHash: plan.attachment.ciphertextHash,
-                    pendingUploads: watch.pendingUploads,
+                    watch: watch,
                   ),
                 ),
             ],

@@ -90,6 +90,42 @@ class BlobRepository {
     );
   }
 
+  /// Every pending blob the server refused as too large, and again each time
+  /// that changes.
+  Stream<Set<String>> watchTooLarge() {
+    final query = _db.select(_db.blobs)..where(_isTooLarge);
+    return query.watch().map(
+      (rows) => {for (final row in rows) row.ciphertextHash},
+    );
+  }
+
+  /// Every pending blob the server refused as too large.
+  Future<Set<String>> tooLargeAddresses() => _addressesOf(
+    _db.selectOnly(_db.blobs)
+      ..addColumns([_db.blobs.ciphertextHash])
+      ..where(_isTooLarge(_db.blobs)),
+  );
+
+  /// Pending, and refused as too large: a confirmed row's refusal is history.
+  Expression<bool> _isTooLarge($BlobsTable t) =>
+      t.refusedTooLargeAt.isNotNull() & t.uploadedAt.isNull();
+
+  /// Writes when the server refused a blob as past its per-blob limit.
+  Future<void> setRefusedTooLargeAt(
+    String ciphertextHash,
+    DateTime when,
+  ) async {
+    await (_db.update(_db.blobs)
+          ..where((t) => t.ciphertextHash.equals(ciphertextHash)))
+        .write(BlobsCompanion(refusedTooLargeAt: Value(when)));
+  }
+
+  /// Forgets every refusal as too large, so each such blob is tried again.
+  Future<void> clearRefusedTooLarge() async {
+    await (_db.update(_db.blobs)..where((t) => t.refusedTooLargeAt.isNotNull()))
+        .write(const BlobsCompanion(refusedTooLargeAt: Value(null)));
+  }
+
   /// Writes when the server confirmed it holds a blob.
   Future<void> setUploadedAt(String ciphertextHash, DateTime when) async {
     await (_db.update(_db.blobs)

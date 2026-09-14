@@ -61,6 +61,35 @@ pass publishes no outcome, because what a transfer did is not what the shell
 reports as sync's health. A second timer was not added: it would duplicate
 the activation handling, the suspension and the teardown for nothing.
 
+**"Sync now" tries once what waits on its own.** Before the flush and the
+pass start it leaves a full account for this attempt
+(`AccountStorage.tryOnce`) and lets the next pass to start send every picture
+the server refused as too large once more
+(`AttachmentTransfers.retryTooLargeOnce`). Whatever is refused again waits
+as it did — a full account takes a new baseline, a picture is marked again —
+so it is one refusal per tap and never a loop, and a tick does neither. Once
+the flush is over it reads the account's storage, so the figure on the sync
+screen is fresh.
+
+### A request sent beside the flush can sign the device out before the flush says why
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/sync/domain/sync_scheduler.dart
+    - frontend/lib/sync/domain/account_storage.dart
+```
+
+A refused token is reported by the `ApiClient` that met it, whichever call
+that was, and the sign-out it starts suspends sync and releases the stack.
+When "Sync now" read the account's storage beside its flush, a 401 on the
+read released the stack while the flush was still out, the flush's own 401
+then belonged to a stack that was gone, and the tap answered `SyncSkipped`
+instead of `SyncSessionRejected` — the outcome that tells the user why
+nothing happened. So the read goes after the flush, and not at all when the
+flush met a refused session or the stack is no longer the one it read for.
+Anything else "Sync now" adds belongs in the same place.
+
 **A pass is short even when the work is not.** The pass that keeps every
 picture on the device downloads its backlog for a slice
 (`AttachmentTransfers.backlogSlice`) and ends, and the next tick's pass reads

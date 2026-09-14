@@ -6,12 +6,17 @@ The protocol, the cursor rules and the conflict model are in the root
 ```
 SyncEngine.flush()
   -> BlobService.deletePending     the blobs this device's acts deleted
+     (AccountStorage.freed         read now, if any delete was answered)
   -> replay quarantined_records    retry what earlier passes could not apply
   -> SyncTransport.pull(cursor)    drain first, then
+  -> AccountStorage.mayAddBytes    no push while the account is full
   -> gate the outbox               release a record's rows, or hold them
   -> SyncTransport.push(snapshots, naming what each record supersedes)
                                    the ack says what it stored and refused
   -> advance and persist the cursor
+     (AccountStorage.refused       read, if the push met account_full)
+  -> purge superseded versions, then finished records
+     (AccountStorage.freed         read now, if either purged anything)
 ```
 
 **The one blob step sits first, and uploads are not here at all.** Deletes
@@ -25,6 +30,46 @@ which the scheduler starts beside each flush: a note is pushed as soon as it
 is written, and an upload of ten megabytes holds no edit back
 ([`attachments.md`](attachments.md#transfers-beside-the-flush),
 [`sync-scheduler.md`](sync-scheduler.md)).
+
+## A full account pauses the push and nothing else
+
+**One state of the session's account, which the engine and the transfer
+pass share** (`AccountStorage`, `sync/domain/account_storage.dart`;
+[ADR-0028](../../../doc/adr/0028-outbox-gate.md) §3). A push whose `rejected`
+list names `account_full` holds nothing: the row stays queued, and once the
+push's bookkeeping is written the storage is refused — full, and read for a
+baseline. An upload answered 507 `account_full` does the same from the
+transfer pass. While full, nothing that adds bytes goes out: no push and no
+upload. The deletes, the pull, the gate and both purges run as ever, because
+the server never refuses what frees
+([ADR-0035](../../../doc/adr/0035-an-accounts-storage-is-bounded.md) §4).
+
+**Storage is read at these moments and no others:**
+
+```yaml
+while_full:
+  - right after the refusal          the baseline, never counted as room
+  - right after this device frees    a delete answered, or a purge sent,
+                                     so the same flush's push sees the room
+  - once a minute otherwise          asked at every flush's push step,
+                                     whatever is queued, so space freed on
+                                     another device is noticed all the same
+  - on "Sync now", and when the sync screen opens
+while_not_full:
+  - on "Sync now", and when the sync screen opens
+```
+
+**Room is less stored than the baseline, a higher limit, or no limit.** Any
+room below the limit would not do: a write that does not fit would go out
+and be refused again at every check. A read that does not come back —
+unreachable, a timeout, a 5xx, an answer in another shape — changes nothing
+and throws nothing, so it cannot fail the flush for a reason that is not
+its; a refused session is rethrown as everywhere else. The state is in
+memory and per session, so a launch finds out on its first refused write.
+
+**The read after a refusal waits for the push's bookkeeping.** It reaches the
+server, and a session refused there must not leave a delivered row forgotten
+with its version unremembered.
 
 **The domain tables are primary, and the client keeps no local change log.**
 `notes`, `documents`, `labels` and `settings` are written through their

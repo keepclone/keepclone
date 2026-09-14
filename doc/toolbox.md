@@ -190,10 +190,24 @@ including a stack that answers but predates the branch. Where the stack on
 `:8080` is not built from your branch, give it one of its own rather than
 rebuilding the shared one.
 
+**A full account needs a second run, against a bounded stack.** Every other
+case would meet the ceiling first, so the run that is told a limit checks
+what a full account does and nothing else, and the ordinary run checks the
+rest. Each asserts the stack it was pointed at is the kind it was told, so
+a run against the wrong one fails instead of passing on nothing. The limit
+goes in twice — the stack's own variable, and the define that tells the
+check — and has to be the same figure.
+
 ```sh
 cd frontend && fvm flutter test test_live/
 cd frontend && fvm flutter test test_live/ \
     --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8091
+
+cd backend && KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=4096 BACKEND_PORT=8092 \
+    docker compose -p keepclone-bounded up --build -d
+cd frontend && fvm flutter test test_live/ \
+    --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8092 \
+    --dart-define=KEEPCLONE_STORAGE_LIMIT_BYTES=4096
 ```
 
 ### `cd backend && BACKEND_PORT=<port> docker compose -p <project> up --build -d`

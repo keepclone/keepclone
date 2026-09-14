@@ -10,6 +10,7 @@ import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/sync/data/attachment_api_client.dart';
 import 'package:keepclone/sync/data/blob_repository.dart';
+import 'package:keepclone/sync/domain/account_storage.dart';
 import 'package:keepclone/sync/domain/blob_bytes.dart';
 import 'package:keepclone/sync/domain/blob_envelope.dart';
 import 'package:keepclone/sync/domain/blob_service.dart';
@@ -105,6 +106,16 @@ const _refused = ApiException(
   statusCode: 400,
   error: blobHashMismatch,
 );
+const _noRoom = ApiException(
+  message: 'account full',
+  statusCode: 507,
+  error: accountFull,
+);
+const _pastTheServersLimit = ApiException(
+  message: 'blob too large',
+  statusCode: 413,
+  error: blobTooLarge,
+);
 const _deletedOnAccount = ApiException(
   message: 'blob deleted',
   statusCode: 410,
@@ -125,6 +136,9 @@ void main() {
     late _FakeBlobTransport transport;
     late DateTime now;
     late BlobService service;
+
+    /// How many times an upload told its caller the account is full.
+    late int accountFullTold;
 
     /// A service over the device's existing blobs, as a restarted app would
     /// build one: the same database and the same bytes, everything above
@@ -147,6 +161,7 @@ void main() {
       bytes = InMemoryBlobBytes();
       transport = _FakeBlobTransport();
       now = _epoch;
+      accountFullTold = 0;
       service = buildService();
     });
 
@@ -156,6 +171,7 @@ void main() {
         service.upload(
           await service.pendingUploads(),
           cancelled: cancelled ?? () => false,
+          onAccountFull: () async => accountFullTold++,
         );
 
     tearDown(() => database.close());
@@ -237,7 +253,11 @@ void main() {
         final handed = await service.attach(_bytes(1));
         final left = await service.attach(_bytes(2));
 
-        await service.upload([handed], cancelled: () => false);
+        await service.upload(
+          [handed],
+          cancelled: () => false,
+          onAccountFull: () async => accountFullTold++,
+        );
 
         check(transport.attempts).deepEquals([handed]);
         check(await store.pendingUploads()).deepEquals([left]);
@@ -278,6 +298,65 @@ void main() {
 
         check(transport.attempts).length.equals(2);
         check(await store.pendingUploads()).length.equals(2);
+      });
+
+      test('a full account keeps the blob pending, is told once, and stops '
+          'the pass', () async {
+        final first = await service.attach(_bytes(1));
+        final second = await service.attach(_bytes(2));
+        transport.refuseWith = _noRoom;
+
+        check(
+          await service.upload(
+            [first, second],
+            cancelled: () => false,
+            onAccountFull: () async => accountFullTold++,
+          ),
+        ).isFalse();
+
+        check(transport.attempts).deepEquals([first]);
+        check(accountFullTold).equals(1);
+        check(await store.pendingUploads()).deepEquals([first, second]);
+        check(await store.tooLargeAddresses()).isEmpty();
+      });
+
+      test("a blob past the server's limit is marked, stays pending, and the "
+          'pass goes on to the next', () async {
+        final tooLarge = await service.attach(_bytes(1));
+        final next = await service.attach(_bytes(2));
+        transport.refuseWith = _pastTheServersLimit;
+
+        check(
+          await service.upload(
+            [tooLarge],
+            cancelled: () => false,
+            onAccountFull: () async => accountFullTold++,
+          ),
+        ).isTrue();
+        transport.refuseWith = null;
+        await service.upload(
+          [next],
+          cancelled: () => false,
+          onAccountFull: () async => accountFullTold++,
+        );
+
+        check(await service.tooLargeUploads()).deepEquals({tooLarge});
+        check(await store.pendingUploads()).deepEquals([tooLarge]);
+        check(accountFullTold).equals(0);
+      });
+
+      test('and is still marked for a service built over the same store '
+          'after a restart, until retrying clears it', () async {
+        final tooLarge = await service.attach(_bytes(1));
+        transport.refuseWith = _pastTheServersLimit;
+        await uploadPending();
+
+        final restarted = buildService();
+        check(await restarted.tooLargeUploads()).deepEquals({tooLarge});
+
+        await restarted.retryTooLarge();
+        check(await restarted.tooLargeUploads()).isEmpty();
+        check(await store.pendingUploads()).deepEquals([tooLarge]);
       });
 
       test('stops owing a blob the account says is deleted, remembers it, '
@@ -749,9 +828,22 @@ void main() {
       test('sends nothing when nothing is queued', () async {
         await service.attach(_bytes(1));
 
-        await service.deletePending();
+        check(await service.deletePending()).equals(0);
 
         check(transport.deletes).isEmpty();
+      });
+
+      test('answers how many deletes the server answered', () async {
+        final first = await service.attach(_bytes(1));
+        final second = await service.attach(_bytes(2));
+        await store.queueDelete(first);
+        await store.queueDelete(second);
+
+        check(await service.deletePending()).equals(2);
+
+        await store.queueDelete(await service.attach(_bytes(3)));
+        transport.refuseWith = _unreachable;
+        check(await service.deletePending()).equals(0);
       });
 
       test('keeps a delete it could not send queued, and sends it on the '

@@ -163,6 +163,23 @@ void main() {
     ).equals(AppTheme.light().colorScheme.error);
   });
 
+  testWithHarness('a full account is an error that says so', (
+    tester,
+    harness,
+  ) async {
+    harness.syncModule.reportAccountStorage(full: true, figure: null);
+    await harness.syncModule.refreshStatus();
+
+    await show(tester, harness);
+
+    check(
+      colourOf(tester, Icons.sync_problem),
+    ).equals(AppTheme.light().colorScheme.error);
+    await announced(tester, (button) {
+      check(button.value).equals('Your account is out of storage.');
+    });
+  });
+
   testWithHarness('the state is on the icon for a screen reader too', (
     tester,
     harness,

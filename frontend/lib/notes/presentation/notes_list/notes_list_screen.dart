@@ -481,6 +481,7 @@ class _NotesBody extends StatelessWidget {
       valueListenable: context.read<SyncModule>().status,
       builder: (context, status, _) {
         final messages = attentionMessagesFor(status);
+        final waiting = waitingMessagesFor(status);
         return LayoutBuilder(
           builder: (context, constraints) => CustomScrollView(
             slivers: [
@@ -497,6 +498,9 @@ class _NotesBody extends StatelessWidget {
                   // note whose only hold is its own editor's, which is not
                   // a fault.
                   attentionMessages: messages,
+                  // Empty unless the account is full, so an account with
+                  // room re-lays nothing out on an edit.
+                  waitingMessages: waiting,
                   copyMarks: state.copyMarks,
                   onReviewCopy: (mark) => _openReview(context, mark),
                   width: constraints.maxWidth,
@@ -612,6 +616,7 @@ class _NotesMasonry extends StatefulWidget {
     required this.labelIndex,
     required this.columnCount,
     required this.attentionMessages,
+    required this.waitingMessages,
     required this.copyMarks,
     required this.onReviewCopy,
     required this.width,
@@ -633,6 +638,10 @@ class _NotesMasonry extends StatefulWidget {
   final LabelIndex labelIndex;
   final int columnCount;
   final Map<String, String> attentionMessages;
+
+  /// What each note with an edit a full account has no room for says, keyed
+  /// by note; a marker too, so it moves a card's title the way the others do.
+  final Map<String, String> waitingMessages;
 
   /// Every unreviewed copy in the account, keyed by each note it marks. A
   /// card's marker comes from this, and so does the height its title row
@@ -746,6 +755,7 @@ class _NotesMasonryState extends State<_NotesMasonry> {
       identical(old.labelIndex, widget.labelIndex) &&
       listEquals(old.items, widget.items) &&
       mapEquals(old.attentionMessages, widget.attentionMessages) &&
+      mapEquals(old.waitingMessages, widget.waitingMessages) &&
       mapEquals(old.copyMarks, widget.copyMarks);
 
   void _recompute() {
@@ -784,11 +794,12 @@ class _NotesMasonryState extends State<_NotesMasonry> {
   double _heightOf(NoteListItem item, NoteCardMetrics metrics) {
     final note = item.note;
     final labels = widget.labelIndex.activeOf(note.labelIds);
-    // Either marker takes the same slot at the same size, so the prediction
+    // Every marker takes the same slot at the same size, so the prediction
     // only has to know that there is one (`widgets/note_card.dart`).
     final marked =
         widget.attentionMessages.containsKey(note.id) ||
-        widget.copyMarks.containsKey(note.id);
+        widget.copyMarks.containsKey(note.id) ||
+        widget.waitingMessages.containsKey(note.id);
     return metrics.heightOf(item, labels: labels, marked: marked);
   }
 
@@ -853,10 +864,13 @@ class _NotesMasonryState extends State<_NotesMasonry> {
       blobService: () => syncModule.blobService,
       attachmentWatch: AttachmentWatch(
         pendingUploads: syncModule.pendingUploads,
+        tooLarge: syncModule.tooLargeUploads,
+        accountFull: syncModule.accountFull,
         arrivals: syncModule.blobArrivals,
       ),
       labelIndex: widget.labelIndex,
       attentionMessage: widget.attentionMessages[item.note.id],
+      waitingMessage: widget.waitingMessages[item.note.id],
       copyMessage: mark == null ? null : copyMarkSentenceFor(mark),
       // Nothing to tap on the card under the finger: it is a painting of a
       // card on the overlay, and the list is mid-drag.

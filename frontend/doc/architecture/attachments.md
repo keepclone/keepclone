@@ -116,7 +116,9 @@ tick ─┬▶ SyncEngine.flush          (unless one is in flight)
            read:   what the notes name and this device does not hold, newest
                    note first, once; publish how many
            loop, picking again before each blob, until nothing is due:
-             1. upload    a pending blob a record names, oldest first
+             1. upload    a pending blob a record names, oldest first, not
+                          refused as too large; none while the account is
+                          full
              2. wanted    an address whose wait is over         -> GET
              3. backlog   the read, less what is deleted, refused
                           or waiting   -> GET   (not on web; only once this
@@ -165,19 +167,23 @@ A blob stays in the pending set until the server confirms it — until that
 moment this device holds the only copy.
 
 ```yaml
-unreachable / 5xx / timeout: >-
+unreachable / 5xx / 429 / timeout: >-
   The row stays pending and this pass sends no more: nothing else in the set
   will get through either. Its downloads still get their turn, as they did
   when a pass uploaded first and downloaded after. Being offline is an
   expected state here, not an error to surface, and a transfer never changes
   what the shell says about sync's health.
+account_full (507): >-
+  The row stays pending, the account becomes full, and this pass sends no
+  more -- nor does any pass or flush until there is room (below).
 hash_mismatch: >-
   This build sealed or hashed wrongly. Logged severe, row left pending and
   the pass goes on: a fixed build heals it, where dropping the row would
   lose the only copy.
-blob_too_large: >-
-  A deployment whose ceiling is below what `attach` refuses against. Handled
-  the same way, and for the same reason.
+blob_too_large (413): >-
+  A deployment whose per-blob limit is below what `attach` refuses against.
+  The row stays pending and is marked, the pass goes on to the next blob, and
+  no pass sends it again on its own (below).
 blob_deleted: >-
   Another device removed the picture while this device still owed its bytes,
   which a note pushed before them makes possible. The debt goes, the address
@@ -215,6 +221,48 @@ is not logged as a failure. An upload cut off either way stays pending and
 goes again later. Signing out warns about pending uploads a note names
 (`SyncModule.pendingUploadCount`), because every other device already holds
 that note and only this one holds the picture.
+
+## A full account and a picture too large
+
+**A full account pauses what adds, and a picture too large waits for the
+user.** Neither is a failure of the note: the note naming the picture went
+out as soon as it was written, and neither changes the health the shell
+reports for a transfer
+([ADR-0028](../../../doc/adr/0028-outbox-gate.md) §3,
+[ADR-0035](../../../doc/adr/0035-an-accounts-storage-is-bounded.md)).
+
+**A full account is one state, shared with the flush.** `AttachmentTransfers`
+and `SyncEngine` are handed the session's one `AccountStorage`. A 507
+`account_full` on an upload makes it full, exactly as a push refused the same
+way does ([`sync-engine.md`](sync-engine.md#a-full-account-pauses-the-push-and-nothing-else)),
+and while it is full the pass picks no upload — its downloads carry on. When
+storage finds room, what waited goes up on the next pass without anybody
+asking. `BlobService.upload` holds no account state: it tells the pass, which
+tells the storage.
+
+**Too large is a column, not a set in memory.** `blobs.refused_too_large_at`
+is written by `BlobStore.markTooLarge` when the server answers
+`blob_too_large`, and the transfer pass skips every row that carries it. The
+row stays pending, so **the pending set keeps its meaning**: the launch drop
+still drops it when no note names it, signing out still counts it, and
+removing the picture still takes the row with it. Only the pass's choice of
+upload looks at the column — a tick's pass and a launch never send the
+picture again, where a set in memory would send up to ten megabytes once per
+launch.
+
+**"Sync now" clears every mark once** (`AttachmentTransfers.retryTooLargeOnce`,
+through `BlobStore.clearTooLarge`), taken by the next pass to start before
+it picks its first upload. A server whose per-blob limit an admin raised takes
+the picture; one that still refuses marks it again. One refused upload per
+tap, and the only way back other than deleting the picture.
+
+**What the user sees** is on the picture and on the sync screen, never on the
+sync icon: the tile's mark says the picture is waiting for space or is too
+large ([`attachment-grid.md`](attachment-grid.md#the-mark-while-a-picture-is-not-on-the-server)),
+the viewer says why beside its Delete, and the sync screen lists each note
+holding a picture too large and opens it (`SyncModule.recordsHoldingTooLargeUploads`,
+answered through `RecordHandler.recordsNamingAmong`, and `SyncModule.openRecord`,
+which the composition root answers by pushing the note's editor).
 
 ## Fetching one back
 

@@ -76,7 +76,7 @@ record's `## Revisions` section and in git.
 | [0025](0025-backend-slices-own-their-tables.md) | A backend slice owns its tables and is reached by a named call | Backend | Accepted, built |
 | [0026](0026-payload-format-versioning.md) | Payload formats are versioned; readers degrade deliberately | System | Accepted, built |
 | [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | System | Accepted, built |
-| [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | System | Accepted, partly built |
+| [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | System | Accepted, built |
 | [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | System | Accepted, built |
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | System | Accepted, built |
 | [0031](0031-the-notes-list-computes-its-own-layout.md) | The notes list computes its own layout | Client | Accepted, built |

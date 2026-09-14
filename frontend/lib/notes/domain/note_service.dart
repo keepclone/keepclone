@@ -596,6 +596,20 @@ class NoteService {
     return {...named, ...held.where(ciphertextHashes.contains)};
   }
 
+  /// Which note on this device names each of [ciphertextHashes], trashed
+  /// notes included, as the addresses each names among them.
+  ///
+  /// Put by sync through the record gateway, to point at the note a picture
+  /// the server refused is on. **Narrower than [namedAmong]**: a held
+  /// version is the account's, and a picture sync has something to say about
+  /// was sealed on this device and is on one of its own note rows.
+  Future<Map<String, Set<String>>> notesNamingAmong(
+    Set<String> ciphertextHashes,
+  ) async {
+    if (ciphertextHashes.isEmpty) return const {};
+    return _notes.notesNamingAmong(ciphertextHashes);
+  }
+
   /// Every blob address a note on this device names, trashed notes and held
   /// versions included: the most recently updated note's first.
   ///

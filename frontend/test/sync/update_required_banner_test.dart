@@ -70,6 +70,8 @@ class _Harness {
           ),
         ),
       ),
+      openRecord: (context, kind, recordId) =>
+          throw StateError('nothing here opens a record'),
     );
   }
 

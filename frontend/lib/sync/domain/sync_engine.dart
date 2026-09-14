@@ -3,6 +3,7 @@ import 'package:logging/logging.dart';
 import '../../core/transactor.dart';
 import '../data/quarantine_repository.dart';
 import '../data/sync_repository.dart';
+import 'account_storage.dart';
 import 'before_first_pull.dart';
 import 'fork_outcome.dart';
 import 'outbox_hold.dart';
@@ -43,15 +44,16 @@ class _PulledLog {
 void _saysNothing(SyncActivity activity) {}
 
 /// Sends the blob deletes this device owes the server
-/// (`BlobService.deletePending`).
+/// (`BlobService.deletePending`), and answers how many the server answered.
 ///
 /// A callback rather than a dependency, for the reason `onActivity` is one:
 /// the engine drives the order of a flush and owns none of what runs in it.
 /// What was deleted was decided when a picture came off a note or a note
 /// left this device, so the flush has nothing to hand it: it only decides
 /// when the deletes go
-/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
-typedef DeliverBlobDeletes = Future<void> Function();
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5). The count
+/// is what tells a full account that room may have been freed.
+typedef DeliverBlobDeletes = Future<int> Function();
 
 /// Drains the local queue through a [SyncTransport] and applies what comes
 /// back.
@@ -67,6 +69,10 @@ typedef DeliverBlobDeletes = Future<void> Function();
 /// all.** A note goes out as soon as it is written and its bytes follow on
 /// their own pass (`AttachmentTransfers`), so no attachment can hold an edit
 /// back (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7).
+///
+/// **A full account pauses the push and nothing else.** The deletes, the
+/// pull and both purges run as ever -- the server never refuses what frees
+/// -- and the rows wait queued rather than held ([AccountStorage]).
 class SyncEngine {
   SyncEngine({
     required SyncRepository syncRepository,
@@ -77,9 +83,11 @@ class SyncEngine {
     required Transactor transactor,
     required String appVersion,
     required DeliverBlobDeletes deliverBlobDeletes,
+    required AccountStorage accountStorage,
     void Function(SyncActivity activity) onActivity = _saysNothing,
     Logger? logger,
   }) : _deliverBlobDeletes = deliverBlobDeletes,
+       _storage = accountStorage,
        _onActivity = onActivity,
        _syncRepository = syncRepository,
        _quarantine = quarantine,
@@ -96,6 +104,14 @@ class SyncEngine {
   final BeforeFirstPull _beforeFirstPull;
   final SyncTransport _transport;
   final Transactor _transactor;
+
+  /// Whether the account has room for a push, shared with the session's
+  /// transfer pass.
+  ///
+  /// **Required, for the reason [_deliverBlobDeletes] is**: an engine that
+  /// did not ask would push into a full account on every tick and read the
+  /// refusals as nothing.
+  final AccountStorage _storage;
 
   /// Runs first, before anything is replayed, pulled or pushed.
   ///
@@ -176,7 +192,9 @@ class SyncEngine {
   }
 
   Future<void> _flush() async {
-    await _deliverBlobDeletes();
+    // Read now rather than at the next flush, so this flush's push sees the
+    // room the deletes just made.
+    if (await _deliverBlobDeletes() > 0) await _storage.freed();
     await _replayHeld();
     await _fetchFirst();
 
@@ -204,8 +222,9 @@ class SyncEngine {
     }
 
     await _pushQueued(pull.cursor);
-    await _purgeSuperseded();
-    await _purgeFinishedRecords();
+    final purgedVersions = await _purgeSuperseded();
+    final purgedRecords = await _purgeFinishedRecords();
+    if (purgedVersions || purgedRecords) await _storage.freed();
   }
 
   /// Runs the account's prioritised fetch, once, before anything is pulled.
@@ -688,9 +707,17 @@ class SyncEngine {
     );
   }
 
+  /// Pushes what the gate releases, unless the account has no room.
+  ///
+  /// **The account is asked first, on every flush, whatever is queued**, so
+  /// the once-a-minute read of a full account does not wait for this device
+  /// to owe anything: space freed on another device is noticed all the same.
+  /// **The gate runs either way**, so holds stay honest and a fork resolves
+  /// while the account is full; only the delivery waits.
   Future<void> _pushQueued(SyncCursor cursor) async {
+    final mayAddBytes = await _storage.mayAddBytes();
     final queued = await _gate();
-    if (queued.isEmpty) return;
+    if (queued.isEmpty || !mayAddBytes) return;
 
     _onActivity(SyncActivity.uploading);
     final ack = await _deliver(queued, await _expectationsFor(queued));
@@ -703,7 +730,7 @@ class SyncEngine {
     // answer did not mention would lose the change it holds
     // (`doc/adr/0028-outbox-gate.md`).
     await _syncRepository.forgetDelivered(delivered.map((s) => s.localId));
-    await _holdRejected(queued, ack.rejected);
+    final full = await _holdRejected(queued, ack.rejected);
     _logger.info('flushed ${delivered.length} record(s)');
 
     for (final snapshot in delivered) {
@@ -722,7 +749,17 @@ class SyncEngine {
         upTo: snapshot.localId,
       );
     }
+    await _skipOwnWrites(ack, cursor);
 
+    // Last, once what was stored is written down: the read reaches the
+    // server, and a session refused there must not leave a delivered row
+    // forgotten with its version unremembered.
+    if (full) await _storage.refused();
+  }
+
+  /// Keeps this device's own writes from coming back as news: the cursor
+  /// skips them when nothing interleaved, and the pull drops them otherwise.
+  Future<void> _skipOwnWrites(PushAck ack, SyncCursor cursor) async {
     final firstSeq = ack.firstSeq;
     final lastSeq = ack.lastSeq;
     if (firstSeq == null || lastSeq == null) {
@@ -801,22 +838,32 @@ class SyncEngine {
   /// its prose and never anything derived from the payload
   /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §9).
   ///
-  /// **Which hold it becomes is the reason's to decide.** All but one name
+  /// **Which hold it becomes is the reason's to decide.** Most name
   /// something about the bytes that no later pass will change, so their rows
   /// are held permanently. [recordVersionMoved] names where the record now
   /// is instead: it is the fork this device's own gate would have found had
   /// it read the head a moment later, so it is held as [OutboxHold.conflict]
   /// and the next pass resolves it against the version that won
   /// (`doc/adr/0027-fork-detection-and-resolution.md`).
-  Future<void> _holdRejected(
+  ///
+  /// **[accountFull] holds nothing.** It says the account has no room, not
+  /// that the row is wrong: the row stays queued, and this answers true so
+  /// the account becomes full once for the whole push, however many records
+  /// it named (`doc/adr/0028-outbox-gate.md` §3).
+  Future<bool> _holdRejected(
     List<QueuedSnapshot> pushed,
     List<RejectedSnapshot> rejected,
   ) async {
-    if (rejected.isEmpty) return;
+    if (rejected.isEmpty) return false;
     final byChangeId = {for (final row in pushed) row.clientChangeId: row};
+    var full = false;
     for (final refusal in rejected) {
       final row = byChangeId[refusal.clientChangeId];
       if (row == null) continue;
+      if (refusal.reason == accountFull) {
+        full = true;
+        continue;
+      }
       final raced = refusal.reason == recordVersionMoved;
       await _syncRepository.holdRows(
         [row.localId],
@@ -837,6 +884,7 @@ class SyncEngine {
         '${refusal.reason}',
       );
     }
+    return full;
   }
 
   /// The gate every row passes before a push
@@ -855,6 +903,11 @@ class SyncEngine {
   /// server refused: no fact this device can observe will change that
   /// answer, so it stays held until a newer version supersedes it or a retry
   /// re-assembles the record.
+  ///
+  /// **A row held permanently as [accountFull] is released like the rest.**
+  /// Only a build older than the full state wrote one, on a device that met
+  /// a limit before this client knew what one was; released, it waits for
+  /// room as queued rows do instead of asking to be reported.
   Future<List<QueuedSnapshot>> _gate() async {
     final rows = await _syncRepository.outboxRows();
     if (rows.isEmpty) return const [];
@@ -868,7 +921,7 @@ class SyncEngine {
     final released = <QueuedSnapshot>[];
     for (final entry in _byRecord(rows).entries) {
       final branch = entry.value
-          .where((row) => row.hold != OutboxHold.rejectedPermanently)
+          .where((row) => !_staysRefused(row))
           .toList(growable: false);
       if (branch.isEmpty) continue;
       released.addAll(
@@ -883,6 +936,12 @@ class SyncEngine {
     }
     return released;
   }
+
+  /// Whether the server refused this row for something about its bytes, which
+  /// no pass of the gate will change.
+  bool _staysRefused(QueuedSnapshot row) =>
+      row.hold == OutboxHold.rejectedPermanently &&
+      row.errorType != accountFull;
 
   /// One record's rows through the gate: what of them may go out.
   ///
@@ -1045,12 +1104,16 @@ class SyncEngine {
   /// predecessor goes, and the server refuses to delete a record's newest
   /// version anyway. A failure here leaves the versions remembered, so the
   /// next flush tries again.
-  Future<void> _purgeSuperseded() async {
+  ///
+  /// Answers whether it purged anything, which is room freed on a full
+  /// account.
+  Future<bool> _purgeSuperseded() async {
     final seqs = await _syncRepository.purgeableSeqs();
-    if (seqs.isEmpty) return;
+    if (seqs.isEmpty) return false;
     await _transport.purgeSnapshots(seqs);
     await _syncRepository.forgetPurgedSeqs(seqs);
     _logger.info('purged ${seqs.length} superseded version(s)');
+    return true;
   }
 
   /// Asks the server to drop the records their own domains have finished
@@ -1065,13 +1128,17 @@ class SyncEngine {
   ///
   /// Purged one at a time, each paired with its local forget, so a failure
   /// part-way leaves what did go consistent and the rest for the next flush.
-  Future<void> _purgeFinishedRecords() async {
+  ///
+  /// Answers whether it purged anything, which is room freed on a full
+  /// account.
+  Future<bool> _purgeFinishedRecords() async {
     final finished = await _gateway.purgeableRecords();
     for (final recordId in finished) {
       await _transport.purgeRecord(recordId);
       await _forget(recordId);
       _logger.info('purged $recordId');
     }
+    return finished.isNotEmpty;
   }
 
   /// Drops every local trace of a record the account has deleted: each

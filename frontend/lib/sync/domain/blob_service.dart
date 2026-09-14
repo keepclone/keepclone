@@ -3,6 +3,7 @@ import 'package:logging/logging.dart';
 import '../../core/crypto/crypto_suite.dart';
 import '../../core/network/api_client.dart';
 import '../data/attachment_api_client.dart';
+import 'account_storage.dart';
 import 'blob_envelope.dart';
 import 'blob_store.dart';
 import 'blob_transport.dart';
@@ -296,6 +297,15 @@ class BlobService {
   /// first.
   Future<List<String>> pendingUploads() => _store.pendingUploads();
 
+  /// Every pending blob the server refused as past its per-blob limit, which
+  /// the transfer pass does not send again on its own
+  /// ([BlobStore.markTooLarge]).
+  Future<Set<String>> tooLargeUploads() => _store.tooLargeAddresses();
+
+  /// Lets every blob refused as too large be tried once more
+  /// ([BlobStore.clearTooLarge]).
+  Future<void> retryTooLarge() => _store.clearTooLarge();
+
   /// Delivers [ciphertextHashes], in order, each one leaving the pending set
   /// once the server confirms it, and answers whether a pass may go on.
   ///
@@ -308,6 +318,10 @@ class BlobService {
   /// expected state here, so the pass stops, the rest wait, and this answers
   /// false. A refused *session* is not that, and is rethrown.
   ///
+  /// **A full account is told to [onAccountFull]**, awaited, and the pass
+  /// stops: the account is what refused, so no other blob fits either. This
+  /// holds no account state of its own; the pass that drives it does.
+  ///
   /// **Once [cancelled] answers true, nothing more is written**, whatever
   /// comes back, and this answers false. A stack released mid-upload closes
   /// its client, which aborts the request -- and that abort is a stop, not a
@@ -315,6 +329,7 @@ class BlobService {
   Future<bool> upload(
     Iterable<String> ciphertextHashes, {
     required bool Function() cancelled,
+    required Future<void> Function() onAccountFull,
   }) async {
     for (final ciphertextHash in ciphertextHashes) {
       if (cancelled()) return false;
@@ -327,7 +342,13 @@ class BlobService {
         _logger.severe('a blob row names bytes this device cannot find');
         continue;
       }
-      if (!await _uploadOne(ciphertextHash, bytes, cancelled)) return false;
+      final goOn = await _uploadOne(
+        ciphertextHash,
+        bytes,
+        cancelled: cancelled,
+        onAccountFull: onAccountFull,
+      );
+      if (!goOn) return false;
     }
     return true;
   }
@@ -336,15 +357,21 @@ class BlobService {
   /// the rest are worth trying.
   Future<bool> _uploadOne(
     String ciphertextHash,
-    List<int> bytes,
-    bool Function() cancelled,
-  ) async {
+    List<int> bytes, {
+    required bool Function() cancelled,
+    required Future<void> Function() onAccountFull,
+  }) async {
     try {
       await _transport.upload(ciphertextHash, bytes);
     } on SessionRejected {
       rethrow;
     } on ApiException catch (error) {
       if (cancelled()) return false;
+      if (error.error == accountFull) {
+        _logger.info('the account is full; the blob stays pending');
+        await onAccountFull();
+        return false;
+      }
       return _answerRefusedUpload(ciphertextHash, error);
     }
     if (cancelled()) return false;
@@ -363,24 +390,38 @@ class BlobService {
   /// transfer pass frees what no note names
   /// ([BlobStore.settleDeletedUpload]).
   ///
-  /// The other refusals are about one blob and leave it pending, logged
-  /// severe: this build sealed or hashed wrongly, or the server's ceiling is
-  /// below what [attach] refuses against. A fixed build or a raised ceiling
-  /// heals either, where dropping the row would lose the only copy there
-  /// is. Everything else -- unreachable, a timeout, a 5xx -- is about the
-  /// server, so the pass stops.
+  /// **Too large is marked, and not sent again on its own.** The server's
+  /// per-blob limit is below what [attach] refuses against, so the same
+  /// bytes are refused on every pass -- up to ten megabytes each time. The
+  /// blob stays pending, because this device holds the only copy; "Sync
+  /// now" is what tries it again ([retryTooLarge]).
+  ///
+  /// A hash mismatch leaves the blob pending too, logged severe: this build
+  /// sealed or hashed wrongly, and a fixed build heals it, where dropping the
+  /// row would lose the only copy there is. Everything else -- unreachable, a
+  /// timeout, a 5xx, a 429 -- is about the server, so the pass stops.
   Future<bool> _answerRefusedUpload(
     String ciphertextHash,
     ApiException error,
   ) async {
-    if (error.error == blobDeleted) {
-      await _store.settleDeletedUpload(ciphertextHash);
-      _logger.info('a blob was deleted on the account before it was uploaded');
-      return true;
-    }
-    if (_isRefusal(error)) {
-      _logger.severe('the server refused a blob: ${error.error}');
-      return true;
+    switch (error.error) {
+      case blobDeleted:
+        await _store.settleDeletedUpload(ciphertextHash);
+        _logger.info(
+          'a blob was deleted on the account before it was '
+          'uploaded',
+        );
+        return true;
+      case blobTooLarge:
+        await _store.markTooLarge(ciphertextHash);
+        _logger.info(
+          'the server refused a blob as too large; it is not '
+          'sent again until sync is asked for',
+        );
+        return true;
+      case blobHashMismatch:
+        _logger.severe('the server refused a blob: ${error.error}');
+        return true;
     }
     _logger.info(
       'could not deliver a blob (${error.message}); it stays pending',
@@ -548,7 +589,11 @@ class BlobService {
   ///
   /// It reports no activity. A delete carries no body and is over in one
   /// round trip, so saying so would strobe the icon for nothing.
-  Future<void> deletePending() async {
+  ///
+  /// Answers how many deletes the server answered, which is how the flush
+  /// knows it freed room on a full account (`AccountStorage.freed`).
+  Future<int> deletePending() async {
+    var answered = 0;
     for (final ciphertextHash in await _store.queuedDeletes()) {
       await _store.removeHeld(ciphertextHash);
       try {
@@ -559,10 +604,12 @@ class BlobService {
         _logger.info(
           'could not delete a blob (${error.message}); it stays queued',
         );
-        return;
+        return answered;
       }
       await _store.settleDelete(ciphertextHash);
+      answered++;
     }
+    return answered;
   }
 
   /// What [open] throws for an address the account says is deleted, having
@@ -578,9 +625,4 @@ class BlobService {
     _store.want(ciphertextHash);
     return BlobNotYetStored(ciphertextHash);
   }
-
-  /// Whether the server refused this blob rather than failing to take it,
-  /// leaving it pending.
-  bool _isRefusal(ApiException error) =>
-      error.error == blobHashMismatch || error.error == blobTooLarge;
 }

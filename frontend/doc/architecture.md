@@ -34,14 +34,14 @@ covers only what is local to the client.
 
 | Page | What you will find there |
 |---|---|
-| [The sync engine](architecture/sync-engine.md) | What one flush does: the quarantine replay, the payload format rungs, and what a degraded rung costs on the way out |
-| [The outbox gate](architecture/outbox-gate.md) | The five reasons a queued row is held, how a fork is resolved per record, and the conflict copy that follows |
+| [The sync engine](architecture/sync-engine.md) | What one flush does: the pause a full account puts on the push and the moments storage is read, the quarantine replay, the payload format rungs, and what a degraded rung costs on the way out |
+| [The outbox gate](architecture/outbox-gate.md) | The five reasons a queued row is held and why a full account is not one, how a fork is resolved per record, and the conflict copy that follows |
 | [Rejoining an account](architecture/rejoining-an-account.md) | The dropped cursor, the mark enrolment leaves, and the pass that works out what the account deleted |
 | [When sync runs, and what happens when it fails](architecture/sync-scheduler.md) | The scheduler and its two passes, the module's per-session stack, the activation value, failure classification, and the API floor |
 | [The record gateway](architecture/record-gateway.md) | The sealed envelope at the transport boundary, one handler per slice in both directions, addressing, and deletion routing |
 | [Settings, device preferences, and bootstrap](architecture/settings-and-bootstrap.md) | Where applying a record is not an overwrite, what the settings row carries, what stays on the device, and the fetch before the first pull |
-| [Attachments on the client](architecture/attachments.md) | The three seams a blob goes through and the pass that drives them, the framing, why every attach is a blob of its own, the two orderings, the full copy — every picture a note names on the device, and nothing else — the pass beside the flush in the order it runs, notes first, and what a failure does, a 404 as "not yet" and the one wanted set, what is kept once it hashes, the free that lets go of what no note names and the lock that keeps a store out of its way, the launch drop and the two meanings of "named", how a copy gets pictures of its own, where a picked picture comes in, and deleting as an act — which writes delete, the queue the flush sends first, and why a drawn list is not the note's |
-| [What sync says about itself](architecture/sync-status.md) | One `SyncStatus` behind every surface: the two axes, how loud each cell is, the activity floor, and the screens that read it |
+| [Attachments on the client](architecture/attachments.md) | The three seams a blob goes through and the pass that drives them, the framing, why every attach is a blob of its own, the two orderings, the full copy — every picture a note names on the device, and nothing else — the pass beside the flush in the order it runs, notes first, and what a failure does, a 404 as "not yet" and the one wanted set, what is kept once it hashes, a full account and a picture too large for the server, the free that lets go of what no note names and the lock that keeps a store out of its way, the launch drop and the two meanings of "named", how a copy gets pictures of its own, where a picked picture comes in, and deleting as an act — which writes delete, the queue the flush sends first, and why a drawn list is not the note's |
+| [What sync says about itself](architecture/sync-status.md) | One `SyncStatus` behind every surface: the two axes, how loud each cell is, the activity floor, a full account as a state, and the screens that read it |
 
 ## Account
 

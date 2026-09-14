@@ -246,6 +246,21 @@ abstract class RecordHandler<P> {
   Future<Set<String>> addressesNamedAmong(Set<String> ciphertextHashes) async =>
       const {};
 
+  /// Which record of this kind on this device names each of
+  /// [ciphertextHashes], as the addresses each record names among them,
+  /// keyed by record id; a record naming none is absent.
+  ///
+  /// What a surface needs to point at the record a blob is on, when sync has
+  /// something to say about the blob -- the server refused it as too large --
+  /// and the remedy is on that record. Read from the domain's own rows, not
+  /// from versions it holds back: a blob this device sealed is on a record
+  /// this device wrote.
+  ///
+  /// Defaults to none, for the reason [addressesNamedAmong] does.
+  Future<Map<String, Set<String>>> recordsNamingAmong(
+    Set<String> ciphertextHashes,
+  ) async => const {};
+
   /// Every blob address a record of this kind on this device names, with
   /// the ones worth having soonest first.
   ///

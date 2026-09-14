@@ -21,6 +21,10 @@ import 'record_kind.dart';
 /// and its bytes follow on a pass of their own, so a sibling can hold the
 /// note before the picture and draws the space it reserves
 /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7).
+///
+/// **None is a full account either.** That is a state of the account, not
+/// of a row: a row refused for want of room stays queued and waits for it
+/// (`AccountStorage`, `doc/adr/0028-outbox-gate.md` §3).
 enum OutboxHold {
   /// The row's parent is no longer the record's head, so pushing it would
   /// overwrite content this device has already seen
@@ -38,6 +42,10 @@ enum OutboxHold {
   /// past a limit or malformed on the wire. Cleared only by a newer version
   /// of the same record superseding it, or by a retry that re-assembles the
   /// record from the domain tables.
+  ///
+  /// Not written for a full account, which refuses the same bytes only until
+  /// there is room. A row an older build held under that code is released
+  /// by the gate.
   rejectedPermanently,
 
   /// The record has a version this device could not apply, so a snapshot
@@ -78,13 +86,14 @@ const String refusedWholeRequest = 'refused-whole-request';
 /// The server's code for a record another writer moved on while this push
 /// was in flight (`doc/adr/0027-fork-detection-and-resolution.md`).
 ///
-/// **The one server refusal that is not permanent.** Every other code the
-/// server sends names something about the bytes that will not change, so its
-/// row is held as [OutboxHold.rejectedPermanently]. This one names where the
-/// record now is, and the next flush pulls the winning version, finds the
-/// fork against it and resolves it — so the row is held as
-/// [OutboxHold.conflict] instead. Kept spelled as the server spells it: it
-/// is a wire constant, matched on rather than read.
+/// **One of the two server refusals that are not permanent.** The codes
+/// that name something about the bytes that will not change hold their row
+/// as [OutboxHold.rejectedPermanently]. This one names where the record now
+/// is, and the next flush pulls the winning version, finds the fork against
+/// it and resolves it — so the row is held as [OutboxHold.conflict] instead.
+/// The other is `accountFull`, which names the account rather than the row
+/// and holds nothing. Kept spelled as the server spells it: it is a wire
+/// constant, matched on rather than read.
 const String recordVersionMoved = 'record_version_moved';
 
 /// What a held row may be *said* about.

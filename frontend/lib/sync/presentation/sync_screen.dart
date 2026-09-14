@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../domain/account_storage.dart';
 import '../domain/record_attention.dart';
+import '../domain/record_gateway.dart';
 import '../domain/record_kind.dart';
 import '../domain/sync_status.dart';
 import '../sync_module.dart';
@@ -25,20 +27,27 @@ import 'sync_status_text.dart';
 /// whole story: an empty outbox with no way to pull looks settled and is
 /// not, and a full outbox on a healthy connection is merely busy.
 ///
-/// **It reads the status and loads nothing.** The rows ride on `SyncStatus`,
-/// so this screen and the icon are one fact rendered twice rather than two
-/// reads that can disagree — which is the defect `F001` removed one layer
-/// down. Two things it reads elsewhere, for one reason: each moves too often
-/// to be a field on a value compared by value. The next attempt moves with
-/// the clock (`SyncModule.nextAttemptAt`), and how many pictures are not on
-/// this device yet falls once per picture a transfer pass keeps
-/// (`SyncModule.attachmentsNotOnDevice`,
-/// `doc/adr/0014-attachments-as-content-addressed-blobs.md` §8).
+/// **It reads the status for everything the icon also says.** The rows ride
+/// on `SyncStatus`, so this screen and the icon are one fact rendered twice
+/// rather than two reads that can disagree — which is the defect `F001`
+/// removed one layer down. Three things it reads elsewhere, for one reason:
+/// each moves too often to be a field on a value compared by value. The next
+/// attempt moves with the clock (`SyncModule.nextAttemptAt`), how many
+/// pictures are not on this device yet falls once per picture a transfer
+/// pass keeps (`SyncModule.attachmentsNotOnDevice`,
+/// `doc/adr/0014-attachments-as-content-addressed-blobs.md` §8), and what the
+/// account stores moves with every write on it.
 ///
 /// **It shows records, never note content.** A record is named by its kind
 /// and the head of its id; which note that is, is answered by the marker on
 /// the note's own card. Neither reportable type has a field that could
 /// carry a payload, and that is what makes the detail safe to copy.
+///
+/// **What the account stores is read when it opens**, and shown under the
+/// state: used of its limit over a bar, or used alone when nothing bounds
+/// it (`SyncModule.accountStorage`). A record holding a picture the server
+/// refused as too large gets a card beside the held ones, which opens the
+/// record: the picture's remedy is Delete, and Delete is there.
 class SyncScreen extends StatelessWidget {
   const SyncScreen({super.key});
 
@@ -49,7 +58,6 @@ class SyncScreen extends StatelessWidget {
       body: ValueListenableBuilder<SyncStatus>(
         valueListenable: context.read<SyncModule>().status,
         builder: (context, status, _) {
-          final records = recordsNeedingAttention(status);
           return CustomScrollView(
             slivers: [
               SliverPadding(
@@ -58,13 +66,7 @@ class SyncScreen extends StatelessWidget {
               ),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                sliver: records.isEmpty
-                    ? const SliverToBoxAdapter(child: _NothingIsSetAside())
-                    : SliverList.builder(
-                        itemCount: records.length,
-                        itemBuilder: (context, index) =>
-                            _RecordCard(record: records[index]),
-                      ),
+                sliver: _SetAside(records: recordsNeedingAttention(status)),
               ),
             ],
           );
@@ -90,8 +92,13 @@ class _Summary extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(sentenceFor(status, now), style: theme.textTheme.titleMedium),
+        if (status.accountFull) ...[
+          const SizedBox(height: 4),
+          const Text(accountFullExplanation),
+        ],
         const SizedBox(height: 4),
         Text(lastSyncedFor(status, now), style: theme.textTheme.bodySmall),
+        _StorageUsed(full: status.accountFull),
         const SizedBox(height: 16),
         Text(outboundImpact(status)),
         if (inbound != null) ...[const SizedBox(height: 8), Text(inbound)],
@@ -108,6 +115,71 @@ class _Summary extends StatelessWidget {
         Text('What is set aside', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
       ],
+    );
+  }
+}
+
+/// What the account stores, against its limit when it has one, read once
+/// when the screen opens.
+///
+/// A bar only when there is a limit to measure against, in the error colour
+/// while the account is full. Nothing before the first read comes back, and
+/// nothing with no session: a figure this device has not read is not one
+/// to show.
+class _StorageUsed extends StatefulWidget {
+  const _StorageUsed({required this.full});
+
+  final bool full;
+
+  @override
+  State<_StorageUsed> createState() => _StorageUsedState();
+}
+
+class _StorageUsedState extends State<_StorageUsed> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(context.read<SyncModule>().readAccountStorage());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<AccountStorageFigure?>(
+      valueListenable: context.read<SyncModule>().accountStorage,
+      builder: (context, figure, _) {
+        if (figure == null) return const SizedBox.shrink();
+        return _StorageFigure(figure: figure, full: widget.full);
+      },
+    );
+  }
+}
+
+class _StorageFigure extends StatelessWidget {
+  const _StorageFigure({required this.figure, required this.full});
+
+  final AccountStorageFigure figure;
+  final bool full;
+
+  @override
+  Widget build(BuildContext context) {
+    final colours = Theme.of(context).colorScheme;
+    final fraction = storageFractionFor(figure);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(storageUsedFor(figure)),
+          if (fraction != null) ...[
+            const SizedBox(height: 4),
+            LinearProgressIndicator(
+              value: fraction,
+              color: full ? colours.error : colours.primary,
+              semanticsLabel: 'Storage used',
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -237,6 +309,67 @@ class _SyncNowButtonState extends State<_SyncNowButton> {
   }
 }
 
+/// The last section: every record held or unreadable, then every record
+/// holding a picture the server refused as too large.
+///
+/// **The second list is read, not carried on the status.** A refusal is
+/// about a blob, and a transfer never changes what the status says
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7), so it is
+/// read again whenever the set of refused pictures changes.
+class _SetAside extends StatefulWidget {
+  const _SetAside({required this.records});
+
+  final List<RecordAttention> records;
+
+  @override
+  State<_SetAside> createState() => _SetAsideState();
+}
+
+class _SetAsideState extends State<_SetAside> {
+  late final SyncModule _sync;
+  List<RecordNamingBlobs> _tooLarge = const [];
+
+  /// Which read is the newest, so an older one answering last is dropped.
+  int _reads = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _sync = context.read<SyncModule>();
+    _sync.tooLargeUploads.addListener(_readTooLarge);
+    _readTooLarge();
+  }
+
+  @override
+  void dispose() {
+    _sync.tooLargeUploads.removeListener(_readTooLarge);
+    super.dispose();
+  }
+
+  void _readTooLarge() => unawaited(_reread(++_reads));
+
+  Future<void> _reread(int read) async {
+    final tooLarge = await _sync.recordsHoldingTooLargeUploads();
+    if (!mounted || read != _reads) return;
+    setState(() => _tooLarge = tooLarge);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final records = widget.records;
+    final tooLarge = _tooLarge;
+    if (records.isEmpty && tooLarge.isEmpty) {
+      return const SliverToBoxAdapter(child: _NothingIsSetAside());
+    }
+    return SliverList.builder(
+      itemCount: records.length + tooLarge.length,
+      itemBuilder: (context, index) => index < records.length
+          ? _RecordCard(record: records[index])
+          : _TooLargeCard(naming: tooLarge[index - records.length]),
+    );
+  }
+}
+
 /// The settled state of the last section, said in full rather than as an
 /// empty list.
 ///
@@ -273,7 +406,10 @@ class _RecordCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(_titleFor(record), style: theme.textTheme.titleMedium),
+            Text(
+              _titleFor(record.kind, record.recordId),
+              style: theme.textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             for (final row in record.held) Text(reasonForRow(row)),
             for (final version in record.quarantined)
@@ -293,16 +429,63 @@ class _RecordCard extends StatelessWidget {
       ),
     );
   }
+}
 
-  /// The kind and the head of the record's id.
-  ///
-  /// Enough to tell two held records apart and to match one against a
-  /// report, and never a title: a record id is not content, and a note's
-  /// own card is where "which note is this" is answered.
-  String _titleFor(RecordAttention record) {
-    final id = record.recordId;
-    final head = id.length <= 8 ? id : id.substring(0, 8);
-    return '${kindLabelFor(record.kind)} · $head';
+/// The kind and the head of the record's id.
+///
+/// Enough to tell two held records apart and to match one against a report,
+/// and never a title: a record id is not content, and a note's own card is
+/// where "which note is this" is answered.
+String _titleFor(RecordKind? kind, String recordId) {
+  final head = recordId.length <= 8 ? recordId : recordId.substring(0, 8);
+  return '${kindLabelFor(kind)} · $head';
+}
+
+/// One record holding pictures the server refused as too large, and the way
+/// to it.
+///
+/// Opening the record rather than deleting from here: which picture it is
+/// is seen on the record, where the tile wears the mark and its viewer asks
+/// before it deletes.
+class _TooLargeCard extends StatelessWidget {
+  const _TooLargeCard({required this.naming});
+
+  final RecordNamingBlobs naming;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final label = kindLabelFor(naming.kind);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _titleFor(naming.kind, naming.recordId),
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(tooLargeSentenceFor(naming.addresses.length)),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => context.read<SyncModule>().openRecord(
+                    context,
+                    naming.kind,
+                    naming.recordId,
+                  ),
+                  child: Text('Open ${label.toLowerCase()}'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

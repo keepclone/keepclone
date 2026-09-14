@@ -7,6 +7,7 @@ import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/sync_severity.dart';
 import 'package:keepclone/sync/domain/sync_status.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
+import 'package:keepclone/sync/presentation/record_attention_text.dart';
 
 final now = DateTime.utc(2026, 8, 13, 12);
 
@@ -43,6 +44,7 @@ QuarantineDetail quarantinedVersion(
 SyncStatus statusOf({
   List<OutboxHoldDetail> held = const [],
   List<QuarantineDetail> quarantined = const [],
+  List<String>? waitingForRoom,
 }) => SyncStatus.from(
   now: now,
   watchingSince: now,
@@ -54,6 +56,8 @@ SyncStatus statusOf({
   held: held,
   quarantined: quarantined,
   updateRequired: false,
+  accountFull: waitingForRoom != null,
+  waitingRecordIds: waitingForRoom ?? const [],
   lastAttemptFailed: false,
   lastAttemptUnreachable: false,
   severityOf: severityOfKind,
@@ -224,6 +228,31 @@ void main() {
       check(
         only(statusOf(held: [heldRow(OutboxHold.conflict)])).isSuperseded,
       ).isFalse();
+    });
+  });
+
+  group('a record waiting for room on a full account', () {
+    test('is marked quietly, with a sentence of its own', () {
+      final status = statusOf(waitingForRoom: ['note-1', 'note-2']);
+
+      check(waitingMessagesFor(status)).deepEquals({
+        'note-1': 'Not synced: your account is out of storage.',
+        'note-2': 'Not synced: your account is out of storage.',
+      });
+    });
+
+    test('keeps the held marker where a record has one', () {
+      final status = statusOf(
+        held: [heldRow(OutboxHold.conflict, recordId: 'note-1')],
+        waitingForRoom: ['note-1', 'note-2'],
+      );
+
+      check(waitingMessagesFor(status).keys).deepEquals(['note-2']);
+      check(attentionMessagesFor(status).keys).deepEquals(['note-1']);
+    });
+
+    test('is not marked at all on an account with room', () {
+      check(waitingMessagesFor(statusOf())).isEmpty();
     });
   });
 }

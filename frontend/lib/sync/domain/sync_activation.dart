@@ -1,3 +1,4 @@
+import 'account_storage.dart';
 import 'attachment_transfers.dart';
 import 'sync_engine.dart';
 
@@ -24,6 +25,7 @@ final class SyncActive extends SyncActivation {
   const SyncActive({
     required this.engine,
     required this.transfers,
+    required this.storage,
     required this.release,
     required this.closeBlobs,
   });
@@ -33,6 +35,10 @@ final class SyncActive extends SyncActivation {
   /// The session's attachment transfers, run beside [engine]'s flush rather
   /// than inside it.
   final AttachmentTransfers transfers;
+
+  /// Whether the session's account is full, which [engine] and [transfers]
+  /// both ask before they add bytes. Here so "Sync now" can try once.
+  final AccountStorage storage;
 
   /// Releases the stack behind [engine] — closing its `ApiClient`.
   ///

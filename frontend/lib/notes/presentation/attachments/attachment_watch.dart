@@ -4,7 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 /// What a drawn picture watches about its blob, beside its bytes: whether it
-/// is still on its way to the server, and when its bytes turn up.
+/// is still on its way to the server, whether the server refused it, whether
+/// the account has room for it, and when its bytes turn up.
 ///
 /// Handed down by the screen rather than read from the context by each tile,
 /// for the reason a tile takes its image provider: a tile is a drawing of a
@@ -12,11 +13,24 @@ import 'package:flutter/widgets.dart';
 /// is none, a picture wears no mark and waits for nothing
 /// (`frontend/doc/architecture/attachment-grid.md`).
 class AttachmentWatch {
-  const AttachmentWatch({required this.pendingUploads, required this.arrivals});
+  const AttachmentWatch({
+    required this.pendingUploads,
+    required this.tooLarge,
+    required this.accountFull,
+    required this.arrivals,
+  });
 
   /// The blobs this device sealed that the server has not confirmed
   /// (`SyncModule.pendingUploads`).
   final ValueListenable<Set<String>> pendingUploads;
+
+  /// The pending blobs the server refused as past its per-blob limit, which
+  /// are not sent again on their own (`SyncModule.tooLargeUploads`).
+  final ValueListenable<Set<String>> tooLarge;
+
+  /// Whether the account is full, so a pending blob waits for space rather
+  /// than for its turn (`SyncModule.accountFull`).
+  final ValueListenable<bool> accountFull;
 
   /// Each address whose bytes arrived after something drew it as not there
   /// yet (`SyncModule.blobArrivals`).

@@ -259,7 +259,7 @@ The layout is rebuilt when any of these move, and reused otherwise:
 - **the markers.** A marker takes 22 pixels off the title's width, which is
   enough to wrap it onto another line. They are an input for that reason and
   not for their own sake — and it is *whether* a card is marked that the
-  prediction needs, never which of the two markers it is.
+  prediction needs, never which of the three markers it is.
 
 `NoteCardMetrics` memoizes per card, so an edit to one note re-measures that
 note rather than the account. A recompute keeps the existing instance when a
@@ -276,16 +276,22 @@ since added. The key is now the `NoteListItem` itself — a value, so it
 compares by content and costs a reference rather than a copy of the text —
 with the strip's entries and the marker beside it.
 
-## One marker slot, and two things that want it
+## One marker slot, and three things that want it
 
-A card's title row has room for exactly one marker, and two facts compete for
-it: sync's, that this note's record has something outstanding
-([`sync-status.md`](sync-status.md)), and the notes domain's, that this note
-is one side of a copy nobody has reviewed
-([`conflict-review.md`](conflict-review.md)). **Sync wins**, because a record
-the account will not take is the more urgent thing to say.
+A card's title row has room for exactly one marker, and three facts compete
+for it: sync's, that this note's record has something outstanding
+([`sync-status.md`](sync-status.md)); the notes domain's, that this note is
+one side of a copy nobody has reviewed
+([`conflict-review.md`](conflict-review.md)); and sync's again, quieter, that
+an edit of this note waits for room on a full account. **The held record
+wins, then the copy, then the waiting edit**, because a record the account
+will not take is the more urgent thing to say, and a waiting edit says
+nothing about this note that the sync icon does not already say about the
+account. The last is a grey `cloud_off` in `onSurfaceVariant`, and it is
+there only while the account is full: `waitingMessagesFor` answers nothing
+otherwise, so an account with room re-lays nothing out on an edit.
 
-Both draw at `NoteCardGeometry.markerSize` in the same slot, so
+All three draw at `NoteCardGeometry.markerSize` in the same slot, so
 `note_card_metrics.dart` takes one boolean and never learns which marker it
 measured. A second marker beside the first would make the prediction wrong by
 22 pixels on every card wearing both, and the symptom is cards overlapping.

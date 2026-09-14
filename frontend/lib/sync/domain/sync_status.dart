@@ -27,8 +27,8 @@ enum SyncHealth {
   blocked,
 
   /// Sync is not happening and retrying is not the answer: a record is set
-  /// aside in one direction or the other, or this build is below the
-  /// server's API floor.
+  /// aside in one direction or the other, this build is below the server's
+  /// API floor, or the account is full.
   broken,
 }
 
@@ -45,8 +45,8 @@ enum SyncLoudness {
   /// Worth noticing: something is set aside, or nothing has synced in a day.
   warn,
 
-  /// Worth interrupting for: the account's own state is affected, or
-  /// nothing has synced in a week.
+  /// Worth interrupting for: the account's own state is affected, the
+  /// account is full, or nothing has synced in a week.
   alarm,
 }
 
@@ -68,6 +68,15 @@ enum SyncRemedy {
   /// (`doc/adr/0029-api-version-negotiation.md`,
   /// `doc/adr/0026-payload-format-versioning.md`).
   updateTheApp,
+
+  /// Free space on the account: the account is full, and nothing that adds
+  /// bytes goes out until there is room
+  /// (`doc/adr/0035-an-accounts-storage-is-bounded.md`).
+  ///
+  /// About the account and never about a record: a picture too large for the
+  /// server is not a remedy here, because its note synced; it is said on the
+  /// picture, in its viewer and on the sync screen.
+  freeSpace,
 
   /// Report it. Nothing this build or a newer one can do makes the record
   /// readable or acceptable, so the sanitized detail is the remedy
@@ -96,7 +105,9 @@ enum SyncRemedy {
 /// the clock, and this value is compared by value precisely so that
 /// republishing it every five seconds does not rebuild the tree. The
 /// scheduler exposes it and the one screen that counts down reads it there
-/// (`SyncModule.nextAttemptAt`).
+/// (`SyncModule.nextAttemptAt`). Nor what the account stores: that figure
+/// moves with every write anywhere on the account, and the one screen that
+/// shows it reads it beside this (`SyncModule.accountStorage`).
 class SyncStatus {
   const SyncStatus({
     required this.activity,
@@ -113,6 +124,8 @@ class SyncStatus {
     required this.isStuck,
     required this.lastAttemptFailed,
     required this.isOffline,
+    required this.accountFull,
+    required this.waitingRecordIds,
     this.observed = true,
   });
 
@@ -131,6 +144,9 @@ class SyncStatus {
   /// a function rather than a map because the answer belongs to the domain
   /// that owns the kind, and this asks the registry
   /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §6).
+  ///
+  /// [waitingRecordIds] is kept only while [accountFull]: on an account with
+  /// room, a queued edit is on its way and says nothing on its card.
   factory SyncStatus.from({
     required DateTime now,
     required DateTime watchingSince,
@@ -142,6 +158,8 @@ class SyncStatus {
     required List<OutboxHoldDetail> held,
     required List<QuarantineDetail> quarantined,
     required bool updateRequired,
+    required bool accountFull,
+    required List<String> waitingRecordIds,
     required bool lastAttemptFailed,
     required bool lastAttemptUnreachable,
     required SyncSeverity Function(RecordKind kind) severityOf,
@@ -156,6 +174,7 @@ class SyncStatus {
     final needingAttention = _needingAttention(held);
     final health = _healthOf(
       updateRequired: updateRequired,
+      accountFull: accountFull,
       held: needingAttention,
       quarantined: quarantined,
       lastAttemptFailed: lastAttemptFailed,
@@ -171,17 +190,20 @@ class SyncStatus {
     return SyncStatus(
       activity: activity,
       health: health,
-      loudness: _loudnessOf(
-        health: health,
-        severity: severity,
-        stale: stale,
-        stuck: stuck,
-      ),
+      loudness: accountFull
+          ? SyncLoudness.alarm
+          : _loudnessOf(
+              health: health,
+              severity: severity,
+              stale: stale,
+              stuck: stuck,
+            ),
       severity: severity,
       remedy: health == SyncHealth.healthy
           ? SyncRemedy.none
           : _remedyOf(
               updateRequired: updateRequired,
+              accountFull: accountFull,
               held: needingAttention,
               quarantined: quarantined,
             ),
@@ -190,6 +212,8 @@ class SyncStatus {
       held: held,
       quarantined: quarantined,
       updateRequired: updateRequired,
+      accountFull: accountFull,
+      waitingRecordIds: accountFull ? waitingRecordIds : const [],
       isStale: stale,
       isStuck: stuck,
       lastAttemptFailed: lastAttemptFailed,
@@ -216,6 +240,8 @@ class SyncStatus {
     held: [],
     quarantined: [],
     updateRequired: false,
+    accountFull: false,
+    waitingRecordIds: [],
     isStale: false,
     isStuck: false,
     lastAttemptFailed: false,
@@ -259,6 +285,22 @@ class SyncStatus {
   final List<QuarantineDetail> quarantined;
 
   final bool updateRequired;
+
+  /// The account has no room, so nothing that adds bytes goes out until it
+  /// has (`AccountStorage`). Pulls and everything that frees space go on.
+  ///
+  /// **Broken and loud, and still not systemic.** It is the account's own
+  /// state and the user is the one who can free space, so the icon says so
+  /// in the error colour; but it is not a record set aside, so [severity]
+  /// does not move and no banner is raised over the list.
+  final bool accountFull;
+
+  /// Every record with an edit the account has had no room for, while
+  /// [accountFull], in queue order; empty otherwise.
+  ///
+  /// Held records are not among them: a hold already says what is wrong with
+  /// its record. What a note's card marks as "not synced".
+  final List<String> waitingRecordIds;
 
   /// Nothing has synced for longer than the staleness window — measured from
   /// the last success, or from when this device started watching if it has
@@ -305,6 +347,21 @@ class SyncStatus {
   /// How many rows are held for a reason worth reporting.
   int get heldRows => needingAttention.length;
 
+  /// Whether a full account is the only thing wrong: nothing is set aside,
+  /// the build is new enough, and the last attempt reached the server and
+  /// has not been stale for long.
+  ///
+  /// A full account still pulls, so a surface that would otherwise say
+  /// nothing has come in has nothing of the kind to say.
+  bool get isOnlyTheAccountFull =>
+      accountFull &&
+      !updateRequired &&
+      needingAttention.isEmpty &&
+      quarantined.isEmpty &&
+      !lastAttemptFailed &&
+      !isOffline &&
+      !isStale;
+
   int get quarantinedVersions => quarantined.length;
 
   static List<OutboxHoldDetail> _needingAttention(
@@ -317,19 +374,24 @@ class SyncStatus {
   ///
   /// A record set aside in either direction is [SyncHealth.broken] whatever
   /// its remedy turns out to be: the account is provably missing something,
-  /// and how bad that is is [severity]'s answer rather than this one.
+  /// and how bad that is is [severity]'s answer rather than this one. So is
+  /// a full account, which no later attempt clears on its own either.
   /// Everything a later attempt may clear on its own is
   /// [SyncHealth.blocked], and queued work on a working connection is
   /// neither.
   static SyncHealth _healthOf({
     required bool updateRequired,
+    required bool accountFull,
     required List<OutboxHoldDetail> held,
     required List<QuarantineDetail> quarantined,
     required bool lastAttemptFailed,
     required bool lastAttemptUnreachable,
     required bool stale,
   }) {
-    if (updateRequired || held.isNotEmpty || quarantined.isNotEmpty) {
+    if (updateRequired ||
+        accountFull ||
+        held.isNotEmpty ||
+        quarantined.isNotEmpty) {
       return SyncHealth.broken;
     }
     if (lastAttemptFailed || lastAttemptUnreachable || stale) {
@@ -339,7 +401,8 @@ class SyncStatus {
   }
 
   /// The ladder, and the only place colour is decided
-  /// (`doc/adr/0032-what-the-app-says-about-sync.md` §2).
+  /// (`doc/adr/0032-what-the-app-says-about-sync.md` §2) — past a full
+  /// account, which is loud whatever this says.
   ///
   /// Being offline is calm while it is recent, because it is the normal
   /// state of an offline-first app and a warning that is usually correct is
@@ -389,10 +452,13 @@ class SyncStatus {
   }
 
   /// First match wins, worst first: a build that cannot write some records
-  /// is worth saying before a record nobody can read, and both before "try
-  /// again", which is what everything else comes down to.
+  /// is worth saying before a full account, a full account before a record
+  /// nobody can read -- freeing space moves everything that waits, a report
+  /// moves one record -- and all of them before "try again", which is what
+  /// everything else comes down to.
   static SyncRemedy _remedyOf({
     required bool updateRequired,
+    required bool accountFull,
     required List<OutboxHoldDetail> held,
     required List<QuarantineDetail> quarantined,
   }) {
@@ -404,6 +470,7 @@ class SyncStatus {
         errors.contains(unknownKind)) {
       return SyncRemedy.updateTheApp;
     }
+    if (accountFull) return SyncRemedy.freeSpace;
     if (holds.contains(OutboxHold.rejectedPermanently) ||
         errors.contains(malformedEnvelope) ||
         errors.contains(malformedPayload) ||
@@ -441,6 +508,8 @@ class SyncStatus {
           listEquals(other.held, held) &&
           listEquals(other.quarantined, quarantined) &&
           other.updateRequired == updateRequired &&
+          other.accountFull == accountFull &&
+          listEquals(other.waitingRecordIds, waitingRecordIds) &&
           other.isStale == isStale &&
           other.isStuck == isStuck &&
           other.lastAttemptFailed == lastAttemptFailed &&
@@ -458,7 +527,7 @@ class SyncStatus {
     pendingChanges,
     Object.hashAll(held),
     Object.hashAll(quarantined),
-    updateRequired,
+    Object.hash(updateRequired, accountFull, Object.hashAll(waitingRecordIds)),
     Object.hash(isStale, isStuck),
     lastAttemptFailed,
     isOffline,
@@ -471,5 +540,6 @@ class SyncStatus {
       '${severity.name}, ${remedy.name}, last $lastSuccessfulSync, '
       '$pendingChanges pending, $heldRows held, '
       '$quarantinedVersions quarantined'
-      '${updateRequired ? ', update required' : ''})';
+      '${updateRequired ? ', update required' : ''}'
+      '${accountFull ? ', account full' : ''})';
 }

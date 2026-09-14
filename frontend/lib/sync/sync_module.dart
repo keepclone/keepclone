@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
@@ -13,11 +14,14 @@ import '../core/crypto/crypto_suite.dart';
 import '../core/module.dart';
 import '../core/network/api_client.dart';
 import '../core/transactor.dart';
+import 'data/account_storage_api_client.dart';
 import 'data/attachment_api_client.dart';
 import 'data/quarantine_repository.dart';
 import 'data/snapshot_queue.dart';
 import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
+import 'domain/account_storage.dart';
+import 'domain/account_storage_transport.dart';
 import 'domain/attachment_transfers.dart';
 import 'domain/before_first_pull.dart';
 import 'domain/blob_envelope.dart';
@@ -37,6 +41,13 @@ import 'domain/sync_scheduler.dart';
 import 'domain/sync_status.dart';
 import 'domain/sync_status_tracker.dart';
 import 'domain/unnamed_blob_free.dart';
+
+/// Opens the screen of the record [recordId], of [kind], from [context].
+///
+/// What the composition root hands sync so a surface of sync's can point at
+/// a record without sync importing the feature that owns it.
+typedef OpenRecord =
+    void Function(BuildContext context, RecordKind kind, String recordId);
 
 /// The sync feature, as one thing (`doc/adr/0022-features-are-modules.md`).
 ///
@@ -75,6 +86,7 @@ class SyncModule implements Module, AccountDataWriter {
     required Future<void> unnamedBlobsDropped,
     required bool keepsEveryAttachment,
     required ApiClient Function(Uri baseUrl, String token) createApiClient,
+    required OpenRecord openRecord,
     Duration interval = const Duration(seconds: 5),
     Duration exitPushTimeout = const Duration(seconds: 2),
     Logger? logger,
@@ -90,6 +102,7 @@ class SyncModule implements Module, AccountDataWriter {
        _blobStore = blobStore,
        _keepsEveryAttachment = keepsEveryAttachment,
        _createApiClient = createApiClient,
+       _openRecord = openRecord,
        _exitPushTimeout = exitPushTimeout,
        _logger = logger ?? Logger('SyncModule') {
     _scheduler = SyncScheduler(
@@ -101,6 +114,7 @@ class SyncModule implements Module, AccountDataWriter {
     _tracker = SyncStatusTracker(
       outcomes: _scheduler.outcomes,
       updateRequired: _scheduler.updateRequired,
+      accountFull: _accountFull,
       syncRepository: _syncRepository,
       quarantine: _quarantine,
       recordGateway: _recordGateway,
@@ -191,6 +205,15 @@ class SyncModule implements Module, AccountDataWriter {
   /// assemble an authenticated stack that silently does neither.
   final ApiClient Function(Uri baseUrl, String token) _createApiClient;
 
+  /// Opens a record's own screen, for a surface here that names a record
+  /// whose remedy is on it.
+  ///
+  /// **Required, and the composition root's**: sync does not import the
+  /// features that own records (`frontend/doc/slices/sync/sync.md`), so it
+  /// cannot push their screens, and a default that opened nothing would be a
+  /// button that did nothing.
+  final OpenRecord _openRecord;
+
   /// Single-subscription on purpose. The scheduler is its only subscriber
   /// and subscribes in its own constructor, so an activation emitted before
   /// then is buffered rather than dropped — which a broadcast stream would
@@ -204,13 +227,24 @@ class SyncModule implements Module, AccountDataWriter {
   late final _WatchedWhileListened<Set<String>> _pendingUploads =
       _WatchedWhileListened(_blobStore.watchPendingUploads, const {});
 
+  late final _WatchedWhileListened<Set<String>> _tooLargeUploads =
+      _WatchedWhileListened(_blobStore.watchTooLarge, const {});
+
   final ValueNotifier<int?> _attachmentsNotOnDevice = ValueNotifier(null);
+
+  final ValueNotifier<bool> _accountFull = ValueNotifier(false);
+
+  final ValueNotifier<AccountStorageFigure?> _accountStorageFigure =
+      ValueNotifier(null);
 
   /// The token the current stack was built for, or null while suspended.
   /// The same identity the sign-in gate keys its widget on.
   String? _activeToken;
 
   BlobService? _blobService;
+
+  /// The current stack's account storage, or null while suspended.
+  AccountStorage? _accountStorage;
 
   Future<void>? _teardown;
 
@@ -345,6 +379,62 @@ class SyncModule implements Module, AccountDataWriter {
   @visibleForTesting
   void reportAttachmentsNotOnDevice(int? count) =>
       _attachmentsNotOnDevice.value = count;
+
+  /// Whether the signed-in account is full, so nothing that adds bytes goes
+  /// out until there is room (`AccountStorage`); false with no session.
+  ///
+  /// On [status] as well, where it decides health and the remedy. Here too
+  /// for the surfaces that only need the one fact: a picture that has not
+  /// gone up says it is waiting for space.
+  ValueListenable<bool> get accountFull => _accountFull;
+
+  /// What the account stores and is held to, as this session last read it;
+  /// null with no session and before the first read.
+  ///
+  /// **Not on [status]**, for the reason [nextAttemptAt] is not: it moves
+  /// with every write anywhere on the account, and the status is compared by
+  /// value so that a republish rebuilds nothing.
+  ValueListenable<AccountStorageFigure?> get accountStorage =>
+      _accountStorageFigure;
+
+  /// Reads the account's storage now, for the sync screen opening. Does
+  /// nothing with no session, and never throws: a read that does not come
+  /// back leaves the last figure where it was.
+  Future<void> readAccountStorage() async {
+    await _accountStorage?.read();
+  }
+
+  /// Puts a full account and a figure on [accountFull] and [accountStorage]
+  /// without a session to read them, for the reason [reportActivity] exists.
+  @visibleForTesting
+  void reportAccountStorage({
+    required bool full,
+    required AccountStorageFigure? figure,
+  }) {
+    _accountFull.value = full;
+    _accountStorageFigure.value = figure;
+  }
+
+  /// The pending blobs the server refused as past its per-blob limit, kept
+  /// current while something listens, for the reason [pendingUploads] is.
+  ///
+  /// What a picture's "too large" mark is drawn from. It answers with no
+  /// session too: the refusal is remembered on the device's own row.
+  ValueListenable<Set<String>> get tooLargeUploads => _tooLargeUploads;
+
+  /// Which records name the pictures in [tooLargeUploads], and how many of
+  /// them each names.
+  ///
+  /// A point read for the sync screen, which names each such record and opens
+  /// it ([openRecord]): its picture's remedy, Delete, is on the record.
+  Future<List<RecordNamingBlobs>> recordsHoldingTooLargeUploads() async {
+    final tooLarge = await _blobStore.tooLargeAddresses();
+    return _recordGateway.recordsNamingAmong(tooLarge);
+  }
+
+  /// Opens [recordId]'s own screen, through the composition root.
+  void openRecord(BuildContext context, RecordKind kind, String recordId) =>
+      _openRecord(context, kind, recordId);
 
   /// Each address whose bytes a transfer pass fetched after something drew
   /// it as not there yet (`BlobStore.arrivals`).
@@ -533,6 +623,7 @@ class SyncModule implements Module, AccountDataWriter {
 
   Future<void> _tearDown() async {
     _pendingUploads.dispose();
+    _tooLargeUploads.dispose();
     // Before the scheduler, which owns the `updateRequired` notifier the
     // tracker listens to. Disposing a notifier that still has listeners is
     // the kind of thing that surfaces as a flake three tests later.
@@ -545,9 +636,12 @@ class SyncModule implements Module, AccountDataWriter {
     // stay open with nothing left holding a reference to it.
     await _activations.close();
     await _scheduler.dispose();
-    // Last, because releasing the stack is what sets it back to null, and
-    // the scheduler's dispose is what releases it.
+    // Last, because releasing the stack is what sets them back, and the
+    // scheduler's dispose is what releases it. After the tracker, which
+    // listens to whether the account is full.
     _attachmentsNotOnDevice.dispose();
+    _accountFull.dispose();
+    _accountStorageFigure.dispose();
   }
 
   /// Rebuilds the stack when the session this device is signed in as
@@ -599,6 +693,7 @@ class SyncModule implements Module, AccountDataWriter {
       transport: blobTransport,
     );
     _blobService = blobs;
+    final storage = _storageFor(apiClient);
     final engine = SyncEngine(
       syncRepository: _syncRepository,
       quarantine: _quarantine,
@@ -611,41 +706,69 @@ class SyncModule implements Module, AccountDataWriter {
       // so it would have to re-find whichever engine is current.
       onActivity: _tracker.reportActivity,
       deliverBlobDeletes: blobs.deletePending,
+      accountStorage: storage,
       transport: HttpSyncTransport(
         apiClient: SyncApiClient(apiClient),
         codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),
       ),
     );
     return SyncActive(
-      transfers: _transfers(blobs, engine),
+      transfers: _transfers(blobs, engine, storage),
       engine: engine,
+      storage: storage,
       release: () async {
         if (identical(_blobService, blobs)) _blobService = null;
+        if (identical(_accountStorage, storage)) _accountStorage = null;
         _attachmentsNotOnDevice.value = null;
+        _accountFull.value = false;
+        _accountStorageFigure.value = null;
         apiClient.close();
       },
       closeBlobs: blobs.close,
     );
   }
 
+  /// The session's account storage, which the engine and the transfer pass
+  /// share and which publishes here for as long as it is the current one: a
+  /// read answered after a release says nothing about the next session.
+  AccountStorage _storageFor(ApiClient apiClient) {
+    late final AccountStorage storage;
+    storage = AccountStorage(
+      transport: HttpAccountStorageTransport(
+        apiClient: AccountStorageApiClient(apiClient),
+      ),
+      onChanged: (changed) {
+        if (!identical(_accountStorage, storage)) return;
+        _accountFull.value = changed.isFull;
+        _accountStorageFigure.value = changed.figure;
+      },
+    );
+    _accountStorage = storage;
+    return storage;
+  }
+
   /// The session's transfer pass, whose downloads nobody asked for wait for
   /// [engine]'s pull to reach the end of the log: the notes come first.
-  AttachmentTransfers _transfers(BlobService blobs, SyncEngine engine) =>
-      AttachmentTransfers(
-        blobs: blobs,
-        recordGateway: _recordGateway,
-        free: UnnamedBlobFree(
-          blobStore: _blobStore,
-          recordGateway: _recordGateway,
-          transactor: _transactor,
-        ),
-        keepsEveryAttachment: _keepsEveryAttachment,
-        notesPulled: () => engine.reachedEndOfLog,
-        // A source of its own on the tracker, because a flush ending during
-        // an upload would otherwise settle the icon over bytes still going.
-        onActivity: _tracker.reportTransferActivity,
-        onNotOnDevice: (count) => _attachmentsNotOnDevice.value = count,
-      );
+  AttachmentTransfers _transfers(
+    BlobService blobs,
+    SyncEngine engine,
+    AccountStorage storage,
+  ) => AttachmentTransfers(
+    blobs: blobs,
+    recordGateway: _recordGateway,
+    free: UnnamedBlobFree(
+      blobStore: _blobStore,
+      recordGateway: _recordGateway,
+      transactor: _transactor,
+    ),
+    accountStorage: storage,
+    keepsEveryAttachment: _keepsEveryAttachment,
+    notesPulled: () => engine.reachedEndOfLog,
+    // A source of its own on the tracker, because a flush ending during
+    // an upload would otherwise settle the icon over bytes still going.
+    onActivity: _tracker.reportTransferActivity,
+    onNotOnDevice: (count) => _attachmentsNotOnDevice.value = count,
+  );
 }
 
 /// A value that follows a database query only while something listens to it.

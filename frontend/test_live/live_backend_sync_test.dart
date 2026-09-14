@@ -15,6 +15,15 @@
 /// [_defaultServerUrl] -- at a stack of your own, which is what to bring up
 /// when the shared one is not built from this branch (`backend/README.md`).
 ///
+/// **Two runs, one per kind of stack.** Without
+/// `--dart-define=KEEPCLONE_STORAGE_LIMIT_BYTES=<n>` the stack must bound no
+/// account, and everything but a full account is checked. With it, the stack
+/// must have been started with `KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=<n>`,
+/// and only what a full account does is checked: every other case here would
+/// meet the ceiling first. Each run's first case asserts the stack it was
+/// given, so a run pointed at the wrong kind fails rather than checking the
+/// other kind's cases against nothing (`doc/toolbox.md`).
+///
 /// **This directory is not `test/`, and that is the whole mechanism.**
 /// `flutter test` with no path scans `test/` and only `test/`, so nothing
 /// here can join the default suite by being named the ordinary way. Two
@@ -50,6 +59,7 @@ import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/core/network/api_version.dart';
+import 'package:keepclone/sync/data/account_storage_api_client.dart';
 import 'package:keepclone/sync/data/attachment_api_client.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
@@ -63,6 +73,8 @@ import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/auth/data/database_local_account_data.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
+import 'package:keepclone/sync/domain/account_storage.dart';
+import 'package:keepclone/sync/domain/account_storage_transport.dart';
 import 'package:keepclone/sync/domain/blob_envelope.dart';
 import 'package:keepclone/sync/domain/blob_transport.dart';
 import 'package:keepclone/sync/domain/http_sync_transport.dart';
@@ -78,6 +90,13 @@ const _defaultServerUrl = String.fromEnvironment(
   'KEEPCLONE_SERVER_URL',
   defaultValue: 'http://localhost:8080',
 );
+
+/// The storage limit the stack under test bounds every account at, or null
+/// when this run was told the stack bounds none.
+const int? _storageLimitBytes =
+    bool.hasEnvironment('KEEPCLONE_STORAGE_LIMIT_BYTES')
+    ? int.fromEnvironment('KEEPCLONE_STORAGE_LIMIT_BYTES')
+    : null;
 
 class _InMemorySessionStore implements SessionStore {
   Session? _session;
@@ -200,6 +219,7 @@ class _Device {
   SyncEngine? _engine;
   _RacedTransport? _transport;
   BlobTransport? _blobs;
+  AccountStorage? _storage;
 
   /// This device's blob store over the real wire.
   ///
@@ -207,6 +227,10 @@ class _Device {
   /// can answer is how a deleted address and one never stored differ on the
   /// wire, so this is the port itself against one.
   BlobTransport get blobs => _blobs!;
+
+  /// Whether this device's account is full, as its engine asks, over the
+  /// real `GET /account/storage`.
+  AccountStorage get storage => _storage!;
 
   /// Lets another device land a version between this device's pull and its
   /// push, which is the one gap its own gate cannot see into.
@@ -245,6 +269,11 @@ class _Device {
       token: auth.token!,
     );
     _blobs = HttpBlobTransport(apiClient: AttachmentApiClient(_apiClient!));
+    _storage = AccountStorage(
+      transport: HttpAccountStorageTransport(
+        apiClient: AccountStorageApiClient(_apiClient!),
+      ),
+    );
     _transport = _RacedTransport(
       HttpSyncTransport(
         apiClient: SyncApiClient(_apiClient!),
@@ -267,7 +296,8 @@ class _Device {
       appVersion: appVersion,
       // Nothing here attaches anything, and a default nobody read is
       // exactly what this callback exists to prevent.
-      deliverBlobDeletes: () async {},
+      deliverBlobDeletes: () async => 0,
+      accountStorage: _storage!,
     );
   }
 
@@ -397,6 +427,25 @@ void main() {
     await deviceA.dispose();
     await deviceB.dispose();
   });
+
+  test('the stack bounds an account exactly as this run was told', () async {
+    await deviceA.createAccount(serverUrl);
+
+    await deviceA.storage.read();
+
+    // Parsed from the real answer: absent limit fields are an unbounded
+    // account, not a limit of zero.
+    check(deviceA.storage.figure)
+        .isNotNull()
+        .has((figure) => figure.limitBytes, 'limit_bytes')
+        .equals(_storageLimitBytes);
+  });
+
+  const limit = _storageLimitBytes;
+  if (limit != null) {
+    _aFullAccount(serverUrl, limit, () => deviceA);
+    return;
+  }
 
   test(
     'a note edited on one device reaches another through the backend',
@@ -935,3 +984,72 @@ void main() {
     check(await deviceA.sync.pendingChangeCount()).equals(0);
   });
 }
+
+/// What a full account does over the real wire, against a stack that bounds
+/// every account at [limit] bytes.
+///
+/// The account is filled to within a few bytes of its limit with a note
+/// that can be purged and a blob whose size is exact, so what does not fit
+/// next is known rather than guessed from the size of a ciphertext.
+void _aFullAccount(Uri serverUrl, int limit, _Device Function() device) {
+  test('a push the account has no room for waits queued, an upload is '
+      'refused, and a purge lets what waited out', () async {
+    final deviceA = device();
+    await deviceA.createAccount(serverUrl);
+    await deviceA.flush();
+
+    // Room enough for the filler, and a note bigger than the one that waits.
+    final filler = await deviceA.notes.createNote();
+    await deviceA.notes.updateTitle(filler.id, 'filler ${'x' * 400}');
+    await deviceA.snapshots.flush(filler.id);
+    await deviceA.flush();
+    check(await deviceA.sync.pendingChangeCount()).equals(0);
+    await deviceA.storage.read();
+    final used = deviceA.storage.figure!.totalBytes;
+    check(
+      used,
+      because:
+          'the limit leaves no room for the filler; raise it in both '
+          'the compose variable and the dart-define',
+    ).isLessThan(limit - _slackBytes);
+
+    final fill = List<int>.generate(limit - used - _slackBytes, (i) => i % 251);
+    await deviceA.blobs.upload(sha256Hex(fill), fill);
+
+    final waiting = await deviceA.notes.createNote();
+    await deviceA.notes.updateTitle(waiting.id, 'waits for room');
+    await deviceA.snapshots.flush(waiting.id);
+    await deviceA.flush();
+
+    check(deviceA.storage.isFull).isTrue();
+    check(await deviceA.sync.heldRowDetails()).isEmpty();
+    check(
+      (await deviceA.sync.outboxRows()).map((row) => row.recordId),
+    ).deepEquals([waiting.id]);
+
+    final more = List<int>.generate(64, (i) => 255 - i);
+    await check(
+      deviceA.blobs.upload(sha256Hex(more), more),
+    ).throws<ApiException>(
+      (it) => it
+        ..has((failure) => failure.statusCode, 'status').equals(507)
+        ..has((failure) => failure.error, 'error').equals(accountFull),
+    );
+
+    // What the trash screen does; the purge frees what the filler held.
+    await deviceA.notes.trash(filler.id);
+    await deviceA.notes.deleteForever(filler.id);
+    await deviceA.flush();
+    check(deviceA.storage.isFull).isFalse();
+
+    await deviceA.flush();
+    check(await deviceA.sync.outboxRows()).isEmpty();
+    final log = await deviceA.pull();
+    check(
+      log.snapshots.where((snapshot) => snapshot.recordId == waiting.id),
+    ).isNotEmpty();
+  });
+}
+
+/// How much room the fill leaves: less than any note's snapshot takes.
+const _slackBytes = 16;

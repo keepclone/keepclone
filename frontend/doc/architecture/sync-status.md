@@ -14,8 +14,9 @@ broken for a week.
 **The tracker only keeps it true; the derivation is a pure function.**
 `SyncStatus.from` takes the facts read together — the persisted last
 success, the pending count, the held rows, the quarantined versions,
-whether the build is below the API floor, whether the last attempt was
-unreachable or failed, and what sync is doing right now — and returns the
+whether the build is below the API floor, whether the account is full and
+which records wait for room, whether the last attempt was unreachable or
+failed, and what sync is doing right now — and returns the
 activity, the health, the loudness, the severity and the remedy. It can
 therefore be tested exhaustively without a clock, a database or a stream,
 and the tracker is left with subscribing, persisting and re-reading.
@@ -42,10 +43,10 @@ need their product and then double again on the next fact.
 changes queued on a working connection are `healthy` — what says they are
 waiting is the activity and the count on the badge. `blocked` is the server
 not reached, an attempt failed, or nothing synced for longer than the
-staleness window. `broken` is a record set aside in either direction, or a
-build below the API floor. That last cut is the one `SyncRemedy` already
-drew between "try again" and "update the app" or "report", which is why the
-health axis cost almost nothing to add.
+staleness window. `broken` is a record set aside in either direction, a
+build below the API floor, or a full account. That last cut is the one
+`SyncRemedy` already drew between "try again" and "update the app" or
+"report", which is why the health axis cost almost nothing to add.
 
 ## How loud, and the two windows
 
@@ -59,6 +60,7 @@ blocked, past 24 hours   (isStale)         -> warn
 blocked, past 7 days     (isStuck)         -> alarm
 broken, severity local                     -> warn
 broken, severity systemic                  -> alarm
+broken, the account full                   -> alarm  (whatever severity says)
 ```
 
 Being offline is quiet while it is recent, because it is the expected state
@@ -244,10 +246,41 @@ does not move and so the half a lookup by name can ask for. Both are
 annotated inside the button's `icon` slot: a `Semantics` wrapped *around* an
 `IconButton` becomes a node of its own and leaves the button nameless.
 
-**Every broken state names exactly one remedy** — sync now, update the app,
-or report — derived from the typed hold and quarantine reasons, worst first.
+**Every broken state names exactly one remedy** — update the app, free
+space, report, or sync now, in that order — derived from the typed hold and
+quarantine reasons and the account's state, worst first.
 `undecryptableEnvelope` sits under "sync now" deliberately: a key that has
 not arrived yet does arrive, and the retry is what applies the record then.
+
+## A full account is a state of the account, and says so
+
+[ADR-0028](../../../doc/adr/0028-outbox-gate.md) §3,
+[ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md)
+2026-09-14. A write refused `account_full` holds no row
+([`outbox-gate.md`](outbox-gate.md)); the session's `AccountStorage` is
+full instead, and `SyncModule.accountFull` publishes it. The tracker listens
+to that notifier the way it listens to `updateRequired` — a standing state
+rather than an outcome — and the status carries `accountFull` beside it.
+
+- **Broken, alarm, `SyncRemedy.freeSpace`.** Nothing retrying clears it and
+  the user is the one who can, so it is broken and loud whatever severity
+  says. Severity does not move, because nothing is set aside: the systemic
+  banner stays down, and the icon and the sync screen are where it is said.
+  The remedy ranks after "update the app" and before "report", because
+  freeing space moves everything that waits.
+- **`waitingRecordIds` only while full.** The records with a queued row no
+  hold claims (`SyncRepository.unheldRecordIds`) are read and carried while
+  the account is full, and the value derives none otherwise. On an account
+  with room a queued edit is on its way, and carrying the ids anyway would
+  republish the status, and rebuild the notes grid, on every edit.
+- **The inbound sentence stays quiet** when a full account is the only thing
+  wrong (`SyncStatus.isOnlyTheAccountFull`): pulls go on, so "nothing has
+  come in since" would be false.
+- **What the account stores is not on the status.** It moves with every
+  write anywhere on the account, for the reason the next attempt moves with
+  the clock, so it is `SyncModule.accountStorage`, read when the sync screen
+  opens (and at the moments `sync-engine.md` lists) and never republished
+  with the status.
 
 ## What each surface says
 
@@ -267,7 +300,15 @@ not arrived yet does arrive, and the retry is what applies the record then.
   pair of sentences — which is the case an empty outbox used to hide. Each
   record card names its kind, the head of its id, the reason in the user's
   terms and, where the server named one, its code; it offers `Retry` where
-  `canRetry` says one can work and `Copy detail` always.
+  `canRetry` says one can work and `Copy detail` always. While the account
+  is full it says how to free space under the headline, and under the last
+  sync it shows what the account stores — "412 MB of 1 GB used" over a bar
+  in the error colour while full, or "412 MB used" and no bar when nothing
+  bounds the account, and nothing before a read has come back. A record
+  holding a picture the server refused as too large gets a card beside the
+  held ones, which opens the record through `SyncModule.openRecord`: the
+  composition root pushes the note's editor, because sync imports no
+  feature ([`attachments.md`](attachments.md#a-full-account-and-a-picture-too-large)).
 - **`SystemicHoldBanner`** is the escalation ADR-0026's "Escalation, not
   lockdown" asks for: a held note is a marker on one note, a held settings
   record is systemic and raises an app-level banner. It sits between
@@ -285,7 +326,10 @@ not arrived yet does arrive, and the retry is what applies the record then.
 - **The note itself.** `NoteCard` takes an `attentionMessage` — a plain
   sentence, resolved by the list from `attentionMessagesFor`, so notes'
   presentation never imports sync's domain types — and marks the card with
-  the reason on the marker rather than only in its colour. The editor
+  the reason on the marker rather than only in its colour. It takes a
+  `waitingMessage` too, from `waitingMessagesFor`, while the account is
+  full: a grey mark in the same slot, yielding to a held record's and to an
+  unreviewed copy's ([`notes-list.md`](notes-list.md)). The editor
   resolves `attentionFor` once and, for a record this device may not write,
   refuses the edit everywhere at once: title, body, labels, pin and
   archive. They all assemble the same snapshot, so a pin that quietly
@@ -354,7 +398,9 @@ as a leak the moment the body returns.
 
 **Teardown order: tracker first, then scheduler.** The scheduler owns the
 `updateRequired` notifier the tracker listens to, and disposing a notifier
-that still has listeners surfaces as a flake somewhere else entirely.
+that still has listeners surfaces as a flake somewhere else entirely. The
+module's `accountFull` notifier is disposed last of all, after the release
+that resets it.
 
 ### A live countdown and a pulsing icon both defeat `pumpAndSettle`
 

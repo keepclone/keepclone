@@ -111,6 +111,13 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   Future<Set<String>> addressesNamedAmong(Set<String> ciphertextHashes) =>
       _notes.namedAmong(ciphertextHashes);
 
+  /// Which note names each of [ciphertextHashes], exactly, because an
+  /// attachment belongs to one note ([NoteService.notesNamingAmong]).
+  @override
+  Future<Map<String, Set<String>>> recordsNamingAmong(
+    Set<String> ciphertextHashes,
+  ) => _notes.notesNamingAmong(ciphertextHashes);
+
   /// Every address a note on this device names, the most recently updated
   /// note's first ([NoteService.addressesNamed]).
   @override

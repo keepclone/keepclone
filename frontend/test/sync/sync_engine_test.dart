@@ -29,6 +29,7 @@ import 'package:keepclone/sync/domain/sync_transport.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
 import '../support/test_keys.dart';
 import '../support/test_services.dart';
+import '../support/test_storage.dart';
 
 /// A server that allocates sequences the way the real one does: one
 /// contiguous counter per account, and a pull that hands back everything
@@ -372,7 +373,11 @@ void main() {
       appVersion: appVersion,
       // Recorded beside the wire calls, because what they have to prove is
       // where in the flush they run and not what they did.
-      deliverBlobDeletes: () async => server.calls.add('blob deletes'),
+      deliverBlobDeletes: () async {
+        server.calls.add('blob deletes');
+        return 0;
+      },
+      accountStorage: storageWithRoom(),
       onActivity: reported.add,
       logger: logger,
     );
@@ -587,7 +592,8 @@ void main() {
         transport: server,
         transactor: transactor,
         appVersion: appVersion,
-        deliverBlobDeletes: () async {},
+        deliverBlobDeletes: () async => 0,
+        accountStorage: storageWithRoom(),
       );
       server.failNextPull = true;
       await check(restarted.flush()).throws<StateError>();
@@ -632,7 +638,8 @@ void main() {
       transport: server,
       transactor: transactor,
       appVersion: appVersion,
-      deliverBlobDeletes: () async {},
+      deliverBlobDeletes: () async => 0,
+      accountStorage: storageWithRoom(),
     );
     server.calls.clear();
     await restarted.flush();
@@ -1143,7 +1150,8 @@ void main() {
         transport: server,
         transactor: patient.transactor,
         appVersion: appVersion,
-        deliverBlobDeletes: () async {},
+        deliverBlobDeletes: () async => 0,
+        accountStorage: storageWithRoom(),
       );
 
       server.writeFromSibling(sharedNoteId, snapshotOf('shared'));

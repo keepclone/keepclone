@@ -36,6 +36,17 @@ class Blobs extends Table {
   /// once no note names it.
   DateTimeColumn get uploadedAt => dateTime().nullable()();
 
+  /// When the server last refused these bytes as past its per-blob limit,
+  /// and null while nothing has.
+  ///
+  /// **Beside the pending set, never instead of it.** A refused blob stays
+  /// pending -- this device still holds the only copy -- so the launch, the
+  /// free and signing out go on treating it as pending, and only the
+  /// transfer pass's choice of upload skips it. Nothing clears it on its own:
+  /// "Sync now" clears every one once, and removing the picture takes the
+  /// row with it.
+  DateTimeColumn get refusedTooLargeAt => dateTime().nullable()();
+
   @override
   Set<Column> get primaryKey => {ciphertextHash};
 }

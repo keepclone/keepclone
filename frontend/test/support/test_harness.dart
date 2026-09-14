@@ -25,6 +25,7 @@ import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/core/transactor.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
+import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/sync_module.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/notes_list_cubit.dart';
@@ -186,6 +187,7 @@ class TestHarness {
     final services = TestServices(database, snapshotQueue);
     final syncRepository = SyncRepository(database);
     final quarantine = QuarantineRepository(database);
+    final openedRecords = <({RecordKind kind, String recordId})>[];
     // Suspended, and deliberately: with no session it assembles no stack
     // and starts no timer, which is all a presentation test needs from it.
     // Anything asserting about syncing belongs in test/sync/, against the
@@ -209,6 +211,10 @@ class TestHarness {
       // network is a wiring mistake, not a slow test.
       createApiClient: (baseUrl, token) =>
           throw StateError('the test harness signs nobody in'),
+      // Written down rather than pushed: which screen a record opens is the
+      // composition root's, and `app_test.dart` is where that is checked.
+      openRecord: (context, kind, recordId) =>
+          openedRecords.add((kind: kind, recordId: recordId)),
     );
     final auth = authService ?? signedOutAuthService();
     final authQueue = SnapshotQueue(
@@ -223,6 +229,7 @@ class TestHarness {
       syncRepository: syncRepository,
       quarantine: quarantine,
       syncModule: syncModule,
+      openedRecords: openedRecords,
       authService: auth,
       authModule: AuthModule(
         authService: auth,
@@ -271,6 +278,7 @@ class TestHarness {
     required this.syncRepository,
     required this.quarantine,
     required this.syncModule,
+    required this.openedRecords,
     required this.authService,
     required this.authModule,
   });
@@ -289,6 +297,9 @@ class TestHarness {
   final QuarantineRepository quarantine;
 
   final SyncModule syncModule;
+
+  /// Every record a surface asked the sync module to open, in order.
+  final List<({RecordKind kind, String recordId})> openedRecords;
 
   /// This installation's own preferences, over the same database. The app
   /// builds one in `main.dart`; a screen that reads the theme or the list's

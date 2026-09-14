@@ -322,6 +322,64 @@ void main() {
     check(tester.getSize(card).height).equals(height);
   });
 
+  testWithHarness('a card\'s picture the server refused as too large wears '
+      'the red mark, at the same height', (tester, harness) async {
+    final picture = NoteAttachment(
+      ciphertextHash: '2'.padLeft(64, 'c'),
+      mime: 'image/jpeg',
+      width: 400,
+      height: 300,
+    );
+    final note = await harness.noteService.createNote();
+    await harness.noteService.attach(note.id, picture);
+    await harness.services.blobStore.storeAttached(
+      ciphertextHash: picture.ciphertextHash,
+      bytes: const [1, 2, 3],
+    );
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+    final height = tester.getSize(find.byType(NoteCard)).height;
+
+    await harness.services.blobStore.markTooLarge(picture.ciphertextHash);
+    await tester.pumpAndSettle();
+
+    check(
+      find.bySemanticsLabel('Too large to upload').evaluate(),
+    ).length.equals(1);
+    check(tester.getSize(find.byType(NoteCard)).height).equals(height);
+  });
+
+  testWithHarness('a note with an edit a full account has no room for wears '
+      'the grey mark, and loses it when there is room', (
+    tester,
+    harness,
+  ) async {
+    final note = await harness.noteService.createNote();
+    await harness.noteService.updateTitle(note.id, 'Groceries');
+    await harness.snapshotQueue.flushAll();
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+    const sentence = 'Not synced: your account is out of storage.';
+
+    harness.syncModule.reportAccountStorage(full: true, figure: null);
+    await harness.syncModule.refreshStatus();
+    await tester.pumpAndSettle();
+
+    check(
+      harness.syncModule.status.value.waitingRecordIds,
+    ).deepEquals([note.id]);
+    final mark = find.byIcon(Icons.cloud_off_outlined);
+    check(mark.evaluate()).length.equals(1);
+    // The reason is on the mark rather than only in its colour.
+    check(tester.widget<Icon>(mark).semanticLabel).equals(sentence);
+
+    harness.syncModule.reportAccountStorage(full: false, figure: null);
+    await harness.syncModule.refreshStatus();
+    await tester.pumpAndSettle();
+
+    check(find.byIcon(Icons.cloud_off_outlined).evaluate()).isEmpty();
+  });
+
   testWithHarness('pinning a note puts no pin icon on its card', (
     tester,
     harness,

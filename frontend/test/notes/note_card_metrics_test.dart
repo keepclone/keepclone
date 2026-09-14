@@ -213,6 +213,14 @@ final _cases = <_CardCase>[
     labels: ['Books', 'Errands', 'Home', 'Ideas', 'Work'],
   ),
   _CardCase('the marker beside a one-line title', preview: _milk, marked: true),
+  _CardCase(
+    'the mark of an edit waiting for room, beside a title that wraps, with '
+    'three labels',
+    title: 'A title far longer than one line of this card can hold, and more',
+    preview: _text([_lorem]),
+    labels: ['Groceries', 'Household', 'Weekends'],
+    waiting: true,
+  ),
   _CardCase('a coloured note', preview: _milk, coloured: true),
   _CardCase(
     'a coloured note with three labels',
@@ -352,6 +360,8 @@ void main() {
         onPredict: predictions.add,
         attachmentWatch: AttachmentWatch(
           pendingUploads: pending,
+          tooLarge: ValueNotifier(const {}),
+          accountFull: ValueNotifier(false),
           arrivals: arrivals.stream,
         ),
       ),
@@ -611,7 +621,7 @@ Widget _underTest({
     textScale: textScale,
     builder: (context) {
       final metrics = NoteCardMetrics.of(context, columnWidth: columnWidth);
-      final marked = testCase.marked;
+      final marked = testCase.marked || testCase.waiting;
       onPredict(metrics.heightOf(item, labels: labels, marked: marked));
       // Unbounded on the vertical axis, so what is measured is the height
       // the card asks for rather than the height a screen would give it.
@@ -626,7 +636,12 @@ Widget _underTest({
               attachments: metrics.attachmentsFor(item),
               attachmentWatch: attachmentWatch,
               labelIndex: _labelIndex(testCase.labels),
-              attentionMessage: marked ? 'This device cannot read it' : null,
+              attentionMessage: testCase.marked
+                  ? 'This device cannot read it'
+                  : null,
+              waitingMessage: testCase.waiting
+                  ? 'Not synced: your account is out of storage.'
+                  : null,
               onTap: () {},
             ),
           ),
@@ -689,6 +704,7 @@ class _CardCase {
     this.labels = const [],
     this.attachments = const [],
     this.marked = false,
+    this.waiting = false,
     this.coloured = false,
   });
 
@@ -702,6 +718,10 @@ class _CardCase {
   final List<NoteAttachment> attachments;
 
   final bool marked;
+
+  /// Whether the note wears the quiet mark of an edit a full account has no
+  /// room for, which takes the same slot as [marked]'s.
+  final bool waiting;
 
   /// Whether the note wears one of the eleven. It must not move a single
   /// number, which is why it is in the matrix rather than only in a case of

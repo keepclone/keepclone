@@ -11,8 +11,10 @@ import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
+import 'package:keepclone/sync/data/attachment_api_client.dart';
 import 'package:keepclone/sync/data/blob_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/account_storage.dart';
 import 'package:keepclone/sync/domain/attachment_transfers.dart';
 import 'package:keepclone/sync/domain/blob_envelope.dart';
 import 'package:keepclone/sync/domain/blob_service.dart';
@@ -25,6 +27,7 @@ import 'package:logging/logging.dart';
 import '../support/test_blobs.dart';
 import '../support/test_keys.dart';
 import '../support/test_services.dart';
+import '../support/test_storage.dart';
 
 /// The account's blob store, without the wire, writing down every request in
 /// the order it arrived.
@@ -41,6 +44,9 @@ class _FakeBlobServer implements BlobTransport {
 
   /// What every upload throws while it is set. Null is a server that works.
   ApiException? refuseUploadsWith;
+
+  /// What an upload of each address throws, while it is set.
+  final Map<String, ApiException> refuseUploadOf = {};
 
   /// When set, every upload waits on it before answering.
   Completer<void>? holdUploads;
@@ -65,7 +71,7 @@ class _FakeBlobServer implements BlobTransport {
   Future<void> upload(String ciphertextHash, List<int> bytes) async {
     calls.add('up $ciphertextHash');
     await holdUploads?.future;
-    final refusal = refuseUploadsWith;
+    final refusal = refuseUploadsWith ?? refuseUploadOf[ciphertextHash];
     if (refusal != null) throw refusal;
     stored[ciphertextHash] = List<int>.of(bytes);
   }
@@ -91,6 +97,23 @@ class _FakeBlobServer implements BlobTransport {
 }
 
 const _serverError = ApiException(message: 'server error', statusCode: 500);
+
+const _noRoom = ApiException(
+  message: 'account full',
+  statusCode: 507,
+  error: accountFull,
+);
+
+const _pastTheServersLimit = ApiException(
+  message: 'blob too large',
+  statusCode: 413,
+  error: blobTooLarge,
+);
+
+const _rateLimited = ApiException(
+  message: 'too many requests',
+  statusCode: 429,
+);
 
 List<int> _pictureBytes(int seed) =>
     List<int>.generate(256, (i) => (i * 13 + seed) % 256);
@@ -119,6 +142,8 @@ void main() {
   late List<SyncActivity> reported;
   late List<int> counted;
   late bool notesPulled;
+  late FakeAccountStorageServer storageServer;
+  late AccountStorage storage;
 
   /// The bytes each sibling picture was sealed to, uploaded or not.
   late Map<String, List<int>> sealedElsewhere;
@@ -132,6 +157,7 @@ void main() {
           recordGateway: services.gateway,
           transactor: services.transactor,
         ),
+        accountStorage: storage,
         keepsEveryAttachment: everyAttachment,
         notesPulled: () => notesPulled,
         onActivity: reported.add,
@@ -161,6 +187,8 @@ void main() {
     reported = [];
     counted = [];
     notesPulled = true;
+    storageServer = FakeAccountStorageServer();
+    storage = AccountStorage(transport: storageServer, now: () => now);
     sealedElsewhere = {};
     transfers = transfersKeeping(everyAttachment: true);
   });
@@ -286,6 +314,135 @@ void main() {
 
       check(server.uploads).length.equals(1);
       check(server.downloads).deepEquals([elsewhere]);
+    });
+  });
+
+  group('a full account', () {
+    test('a 507 leaves the picture pending, makes the account full, and ends '
+        'the uploads while the downloads carry on', () async {
+      final first = await sealed(1);
+      await name(first);
+      await name(await sealed(2));
+      final elsewhere = await siblingPicture(3);
+      await siblingNote(1, [elsewhere]);
+      server.refuseUploadsWith = _noRoom;
+
+      await transfers.run();
+
+      check(server.uploads).deepEquals([first]);
+      check(server.downloads).deepEquals([elsewhere]);
+      check(await store.pendingUploads()).length.equals(2);
+      check(storage.isFull).isTrue();
+      check(storageServer.reads).equals(1);
+    });
+
+    test('uploads nothing while it lasts, and what waited goes up once a '
+        'read finds room', () async {
+      storageServer.figure = const AccountStorageFigure(
+        totalBytes: 4096,
+        limitBytes: 4096,
+      );
+      final address = await sealed(1);
+      await name(address);
+      server.refuseUploadsWith = _noRoom;
+      await transfers.run();
+      server
+        ..refuseUploadsWith = null
+        ..calls.clear();
+
+      await transfers.run();
+      check(server.uploads).isEmpty();
+
+      storageServer.figure = const AccountStorageFigure(
+        totalBytes: 1024,
+        limitBytes: 4096,
+      );
+      now = now.add(AccountStorage.readWhileFullEvery);
+      await transfers.run();
+
+      check(server.uploads).deepEquals([address]);
+      check(await store.pendingUploads()).isEmpty();
+    });
+
+    test('a rate-limited upload does not make it full', () async {
+      await name(await sealed(1));
+      server.refuseUploadsWith = _rateLimited;
+
+      await transfers.run();
+
+      check(storage.isFull).isFalse();
+      check(storageServer.reads).equals(0);
+      check(await store.pendingUploads()).length.equals(1);
+    });
+  });
+
+  group('a picture too large for the server', () {
+    test(
+      'is marked, stays pending, and the pass goes on to the next',
+      () async {
+        final tooLarge = await sealed(1);
+        await name(tooLarge);
+        final next = await sealed(2);
+        await name(next);
+        server.refuseUploadOf[tooLarge] = _pastTheServersLimit;
+
+        await transfers.run();
+
+        check(server.uploads).deepEquals([tooLarge, next]);
+        check(await store.tooLargeAddresses()).deepEquals({tooLarge});
+        check(await store.pendingUploads()).deepEquals([tooLarge]);
+        check(storage.isFull).isFalse();
+      },
+    );
+
+    test('is never sent again on its own, not by a later pass and not after '
+        'a restart', () async {
+      final tooLarge = await sealed(1);
+      await name(tooLarge);
+      server.refuseUploadOf[tooLarge] = _pastTheServersLimit;
+      await transfers.run();
+
+      await transfers.run();
+      blobs = BlobService(
+        envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+        store: store,
+        transport: server,
+      );
+      await transfersKeeping(everyAttachment: true).run();
+
+      check(server.uploads).deepEquals([tooLarge]);
+    });
+
+    test('"Sync now" sends it once, and accepted it is confirmed and '
+        'unmarked', () async {
+      final tooLarge = await sealed(1);
+      await name(tooLarge);
+      server.refuseUploadOf[tooLarge] = _pastTheServersLimit;
+      await transfers.run();
+      server.refuseUploadOf.clear();
+
+      transfers.retryTooLargeOnce();
+      await transfers.run();
+
+      check(server.uploads).deepEquals([tooLarge, tooLarge]);
+      check(await store.pendingUploads()).isEmpty();
+      check(await store.tooLargeAddresses()).isEmpty();
+    });
+
+    test('refused again, it is marked again, and the passes after send '
+        'nothing', () async {
+      final tooLarge = await sealed(1);
+      await name(tooLarge);
+      server.refuseUploadOf[tooLarge] = _pastTheServersLimit;
+      await transfers.run();
+
+      transfers.retryTooLargeOnce();
+      await transfers.run();
+      await transfers.run();
+      await transfers.run();
+
+      check(server.uploads).deepEquals([tooLarge, tooLarge]);
+      check(await store.tooLargeAddresses()).deepEquals({tooLarge});
     });
   });
 
