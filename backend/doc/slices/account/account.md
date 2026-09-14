@@ -7,7 +7,6 @@ Account, AccountRepository            identity, and the seq counter
 KeyMaterial, KeyMaterialService       the wrapped keys, stored and returned
 RegistrationService                   creating an account, and its first key
 RegistrationProperties                whether registration is open at all
-AccountSequence                       has this account moved past a `seq`
 AccountStorage.kt                     the two storage ports, declared here
 AccountStorageService, …Controller    what the account holds, added up
 StorageCeiling                        whether a write fits the account's limit
@@ -72,45 +71,14 @@ empty slot on an account with records, and only the client knows which
 keyring it is holding — so the two have separate routes and the claim rides
 the route. `restore` still creates and never replaces.
 
-## The port this slice publishes about `last_seq`, and what it locks
-
-`AccountSequence.hasAdvancedSince(accountId, observedSeq)` is the whole of
-what another slice may ask about the counter: one account the caller already
-named, one boolean back, and no way to walk it into a number.
-
-**Answering it takes a lock, and that is the point of it.** It reads the
-account row `for no key update` and holds it until the caller's transaction
-ends, so no sequence can be allocated between the answer and whatever the
-caller does on the strength of it. `attachment/` uses it as a
-compare-and-swap over the account as a whole before deleting blobs a device
-has decided are unreferenced
-([ADR-0014](../../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
-rail 3); an unlocked read would answer truthfully and let a push commit in
-the gap, which closes that race *nearly*.
-
-`for no key update` and not `for update` deliberately. It is the mode
-`push`'s own `update accounts set last_seq = …` takes, so the two conflict
-and a sequence cannot be handed out while it is held; and it leaves `for key
-share` alone, which is what any insert referencing this account acquires, so
-an insert is not queued behind a caller of this method. That is why it is a
-native query rather than JPA's `PESSIMISTIC_WRITE`, which can only render
-`for update`. An upload of a *new* blob is queued behind it all the same,
-on purpose: it asks the ceiling below for room first, and that takes the
-same lock.
-
-A caller that reads it outside a transaction gets an honest answer and no
-lock at all, because the lock is released with the statement. That is the
-one way to use it that quietly means nothing, which is why it is written
-down here as well as on the method.
-
 ## The ceiling, and what it locks
 
 `StorageCeiling` answers whether a write fits the account's storage limit
 ([ADR-0035](../../../../doc/adr/0035-an-accounts-storage-is-bounded.md)).
 `sync/` asks it for each record a push would store and `attachment/` for
-each blob an upload would add, and nothing else asks: the two purges, blob
-collection and key material never do, because they are how an account gets
-back under, and a ceiling that could refuse them would have no exit.
+each blob an upload would add, and nothing else asks: the two purges, a
+blob's delete and key material never do, because they are how an account
+gets back under, and a ceiling that could refuse them would have no exit.
 
 **The limit is two columns on the account row**, `storage_limit_bytes` and
 `storage_limit_until`, both nullable and written by nothing in this
@@ -122,21 +90,28 @@ does, which is the default. The figure it is compared with is the one
 `GET /account/storage` answers, asked of the two ports below, so a refusal
 reads nothing the server did not already hold.
 
-**Answering it takes the row lock `AccountSequence` takes**, `for no key
-update`, and holds it until the caller's transaction ends. Two writers
-racing for the last of the room each read the figure without the other's
-uncommitted row, so an unlocked check would tell both of them yes; with the
-lock the second waits until the first has stored what it was told fits, and
-then finds the room spent. Push already holds its advisory lock and takes
-the same row lock again a moment later to allocate a sequence, so it waits
-on nothing new; an upload of a new blob now waits behind another one, and
-behind a collection.
+**Answering it takes a row lock**, `for no key update`, and holds it until
+the caller's transaction ends. Two writers racing for the last of the room
+each read the figure without the other's uncommitted row, so an unlocked
+check would tell both of them yes; with the lock the second waits until the
+first has stored what it was told fits, and then finds the room spent. Push
+already holds its advisory lock and takes the same row lock again a moment
+later to allocate a sequence, so it waits on nothing new; an upload of a new
+blob waits behind another one.
+
+`for no key update` and not `for update` deliberately. It is the mode
+`push`'s own `update accounts set last_seq = …` takes, so a check conflicts
+with a sequence being handed out; and it leaves `for key share` alone, which
+is what any insert referencing this account acquires, so an insert that asks
+nothing — a blob's delete writing its marker — is not queued behind a writer
+asking for room. That is why it is a native query rather than JPA's
+`PESSIMISTIC_WRITE`, which can only render `for update`.
 
 That makes the transaction part of the contract, and `roomFor` is
-`Propagation.MANDATORY` rather than `AccountSequence`'s plain
-`@Transactional`: a caller outside one would be answered and released in
-the same statement, and would store on the strength of a lock it no longer
-held. Here that fails loudly instead.
+`Propagation.MANDATORY` rather than a plain `@Transactional`: a caller
+outside one would be answered and released in the same statement, and would
+store on the strength of a lock it no longer held. Here that fails loudly
+instead.
 
 **Nothing added always fits.** A write that adds no bytes — a push whose
 snapshots are all already stored, an upload of a blob the account already
@@ -149,7 +124,7 @@ writers exclude those bytes before they ask.
 `SnapshotStorage` and `BlobStorage` are in `AccountStorage.kt`, and their
 implementations are in `sync/` and `attachment/`. **That is the reverse of
 every other port on this side**, where the provider publishes the class and
-the reacher imports it — `AccountSequence` above is the ordinary shape.
+the reacher imports it — `StorageCeiling` above is the ordinary shape.
 
 The question is this slice's: a quota is a fact about an account, so what an
 account holds belongs where the account is. Neither answer is. And the

@@ -5,8 +5,8 @@ import '../../sync/domain/blob_envelope.dart';
 ///
 /// A reference, never the content. The bytes are a content-addressed blob
 /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`) and this names
-/// one of them; the list of these on a note is what a grid draws and what an
-/// orphan sweep subtracts
+/// one of them; the list of these on a note is what a grid draws, and what a
+/// write that takes one off compares to decide the blob is deleted
 /// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
 ///
 /// **All of it is the payload's plaintext.** [mime] and the dimensions are
@@ -88,8 +88,10 @@ class NoteAttachment {
   /// Reads one entry, or refuses it.
   ///
   /// **Refused, never skipped.** A dropped entry is a reference that
-  /// vanishes, and the orphan sweep deletes the blob nothing references --
-  /// so a silently dropped entry costs the account a live attachment. A
+  /// vanishes: the next save on this device pushes the note without the
+  /// picture, every device loses it, and nothing ever deletes its blob,
+  /// because deleting is an act and nothing looks for a blob no note names
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5). A
   /// malformed one holds the whole record instead, which is ADR-0024's
   /// reading and reversible.
   static NoteAttachment fromJson(Object? json) {

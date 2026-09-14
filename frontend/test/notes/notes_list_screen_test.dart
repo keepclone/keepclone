@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
 import 'package:keepclone/core/theme/note_palette.dart';
 import 'package:keepclone/notes/domain/note.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/notes/domain/note_sort_direction.dart';
 import 'package:keepclone/notes/domain/note_sort_order.dart';
@@ -237,6 +238,57 @@ void main() {
     await tester.pumpAndSettle();
 
     check(find.byIcon(Icons.sync_problem).evaluate()).isEmpty();
+  });
+
+  testWithHarness('a card whose picture the account says is deleted lays out '
+      'without it, and the card under it follows exactly', (
+    tester,
+    harness,
+  ) async {
+    // Panoramas, so the card stays short enough for the one under it to be
+    // on screen whichever way the collage packs.
+    NoteAttachment picture(int number) => NoteAttachment(
+      ciphertextHash: '$number'.padLeft(64, 'c'),
+      mime: 'image/jpeg',
+      width: 1000,
+      height: 150,
+    );
+    await harness.devicePreferencesService.setNotesListColumnCount(1);
+    final below = await harness.noteService.createNote();
+    await harness.noteService.updateTitle(below.id, 'Below');
+    final above = await harness.noteService.createNote();
+    await harness.noteService.updateTitle(above.id, 'Above');
+    await harness.noteService.attach(above.id, picture(1));
+    await harness.noteService.attach(above.id, picture(2));
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+    Rect cardTitled(String title) => tester.getRect(
+      find.ancestor(of: find.text(title), matching: find.byType(NoteCard)),
+    );
+    final gap = cardTitled('Below').top - cardTitled('Above').bottom;
+    final height = cardTitled('Above').height;
+
+    harness.services.blobStore.rememberDeletedOnAccount(
+      picture(1).ciphertextHash,
+    );
+    await tester.pumpAndSettle();
+
+    // The list packs from predicted heights, so a prediction left at the old
+    // collage would open a gap under the card or lay the next one over it.
+    check(cardTitled('Above').height).not((it) => it.equals(height));
+    check(cardTitled('Below').top - cardTitled('Above').bottom).equals(gap);
+    check(
+      tester
+          .widget<NoteCard>(
+            find.ancestor(
+              of: find.text('Above'),
+              matching: find.byType(NoteCard),
+            ),
+          )
+          .item
+          .attachments,
+    ).deepEquals([picture(2)]);
+    check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
   });
 
   testWithHarness('pinning a note puts no pin icon on its card', (

@@ -108,7 +108,8 @@ void main() {
     });
 
     // Refused rather than skipped: a dropped entry is a reference that
-    // vanishes, and the orphan sweep deletes the blob nothing references.
+    // vanishes. The next save pushes the note without the picture, and
+    // nothing ever deletes its blob.
     test('and refusing one refuses the list it was in', () {
       check(
         () => NoteAttachment.listFromJson([

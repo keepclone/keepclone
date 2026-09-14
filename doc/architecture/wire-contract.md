@@ -137,32 +137,39 @@ every size in the system
 ([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md)). They are
 stored as `bytea` in `attachment_blobs`; a note points at one through the
 `attachments` list on its own record
-([ADR-0034](../adr/0034-attachments-are-a-list-on-the-note-record.md)), which
-is what makes the account's reference set cheap enough to enumerate.
+([ADR-0034](../adr/0034-attachments-are-a-list-on-the-note-record.md)). An
+attachment belongs to exactly one note.
 
-**The server half is built.** Four calls under `/attachment/blobs`: a `PUT`
-to the address the client names, taking a raw octet-stream body and refusing
-it with `hash_mismatch` when the bytes hash to something else; a `GET` that
-returns those bytes unchanged and answers `blob_not_found` for an address
-this account does not hold; a keyset-paged listing of `(hash, size)`, which
-is the stored set a collecting device subtracts its reference set from; and
-`:collect`, which proposes hashes against the account `seq` the device
-observed. A fifth, on the account rather than the store —
-`GET /account/storage` — adds an account's blob bytes to its snapshot bytes
-and answers the total. Uploading the same bytes twice leaves one row and answers 200
-rather than 201 — and makes the blob young again, which the grace window
-below depends on. One blob is capped at 10 MiB, enforced by the read rather
-than by `Content-Length`.
+**The server half is built.** Three calls under
+`/attachment/blobs/{hash}`: a `PUT` to the address the client names, taking a
+raw octet-stream body and refusing it with `hash_mismatch` when the bytes hash
+to something else; a `GET` that returns those bytes unchanged; and a `DELETE`.
+A fourth, on the account rather than the store — `GET /account/storage` —
+adds an account's blob bytes to its snapshot bytes and answers the total.
+Uploading the same bytes twice leaves one row and answers 200 rather than
+201, writing nothing. One blob is capped at 10 MiB, enforced by the read
+rather than by `Content-Length`.
 
-Reclaiming a blob nothing references runs on five rails, and the two the
-server holds are in `:collect`: the whole proposal is refused with
-`account_seq_moved` if `accounts.last_seq` has moved since the device
-computed its reference set, and a blob younger than the grace window survives
-and comes back in `kept` with reason `too_young`. The server sums an
-account's stored bytes without reading any of them, and can never say which
-note a blob belongs to — both in ADR-0014. Which is why the size of a note
-*including* its attachments is a client-side join and per-note figures do
-not sum to the account total.
+**Deleting is an act, and a deleted address stays refused**
+([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md) §5). The
+device that removes a picture, or forgets a note, says which addresses go;
+nothing lists an account's blobs or works out which no note names. `DELETE`
+answers **204** for a stored blob, a deleted one and an address never stored
+alike, and leaves a marker holding no bytes and counting nothing:
+
+```text
+                     stored            deleted             never stored
+GET                  200, the bytes    410 blob_deleted    404 blob_not_found
+PUT                  200, nothing new  410 blob_deleted    201, stored
+DELETE               204               204                 204, and a marker
+```
+
+410 and not 404, because the two send a device opposite ways: an address never
+stored may still receive its bytes, and a deleted one never will. The server
+sums an account's stored bytes without reading any of them, and can never say
+which note a blob belongs to — both in ADR-0014. Which is why the size of a
+note *including* its attachments is a client-side join; since an attachment
+belongs to one note, the join is exact.
 
 **Sealing, storing, uploading and fetching are built on the client too.** A
 device seals an attachment under a fresh content key, keeps the bytes in
@@ -173,15 +180,14 @@ came from before any key is tried
 ([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md),
 and the framing in [`doc/encryption.md`](../encryption.md)).
 
-**The sweep is built on the client too, and the other three rails are
-there.** A device lists the stored set, subtracts the reference set its own
-records carry, and proposes the difference — but only when its pull drained,
-nothing is quarantined or held, and its outbox is empty. It runs once per app
-run and then at most daily, inside a flush between the blob upload and the
-push, which is the one point where the position it proposes against is the
-account's own. The same sweep runs the other subtraction unconditionally: a
-blob a record names and the account has lost is uploaded again from the
-device that still holds it.
+**Deleting is built on the client too.** Taking a picture off a note, keep
+mine dropping a picture only the original had, and a note leaving the device
+each queue the blobs' deletes in the transaction that drops them, and the
+next flush sends them first, before it pulls or pushes: on a full account the
+room has to be free before the edit's version asks for it. Applying a version
+from the account deletes nothing. A device told `blob_deleted` remembers it
+and draws the note without the picture
+([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md#deleting-is-an-act)).
 
 ## A full account refuses what adds, never what frees
 
@@ -201,7 +207,7 @@ it holds any permanent refusal, and retries a 507 as it retries any 5xx.
 Only what adds bytes can be refused. A replayed snapshot is not counted —
 it is stored already — and neither is an upload of a blob the account
 holds, so a retry after a lost ack is answered exactly as it would have been.
-The two purges, blob collection and replacing key material never ask at
+The two purges, deleting a blob and replacing key material never ask at
 all: they are how a full account gets back under.
 
 `GET /account/storage` says what the account is held to, beside what it

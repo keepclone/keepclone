@@ -98,6 +98,53 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  // A delete that never went out is never sent again, and the bytes it would
+  // have freed go on counting against the account, so it is work to lose
+  // like an edit is.
+  testWithHarness('signing out counts a queued delete, with no edit '
+      'waiting', (tester, harness) async {
+    await harness.services.transactor.run(
+      () => harness.services.blobStore.queueDelete('a'.padLeft(64, 'a')),
+    );
+
+    await tester.pumpWidget(accountScreen(harness));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+
+    check(
+      find
+          .text(
+            '1 change(s) have not reached the server yet. Signing out now '
+            'loses them for good.',
+          )
+          .evaluate(),
+    ).isNotEmpty();
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWithHarness('and with nothing waiting at all, warns of nothing', (
+    tester,
+    harness,
+  ) async {
+    await tester.pumpWidget(accountScreen(harness));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+
+    check(find.text('Sign out?').evaluate()).isNotEmpty();
+    check(
+      find.textContaining('have not reached the server yet').evaluate(),
+    ).isEmpty();
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
   testWithHarness(
     'a signed-in device is offered a passphrase, and reaches it',
     (tester, harness) async {

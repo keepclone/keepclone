@@ -4,10 +4,12 @@ import 'package:drift/drift.dart';
 ///
 /// The wire carries these as an array inside the note's snapshot, because a
 /// record is one opaque blob. Locally they are a real relation, for the same
-/// reason `note_labels` is: the question the orphan sweep asks -- which
-/// hashes does this account still reference -- is a query here rather than a
-/// scan that decodes a payload per note
-/// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
+/// reason `note_labels` is: the question the drop rule asks when a write
+/// takes a picture off a note -- does any note still name this hash --
+/// is a query here (`NoteRepository.namedAmong`) rather than a scan that
+/// decodes a payload per note
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5,
+/// `doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
 ///
 /// [position] is the note's own order, and it is a column because the order
 /// is the user's: this is what a grid draws in. `note_labels` deliberately

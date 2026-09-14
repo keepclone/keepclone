@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:keepclone/database/app_database.dart';
 import 'package:keepclone/sync/domain/blob_bytes.dart';
 import 'package:keepclone/sync/domain/blob_transport.dart';
@@ -69,16 +67,10 @@ class UnreachableBlobServer implements BlobTransport {
       throw StateError('nothing here reaches a blob server');
 
   @override
-  Future<Uint8List?> download(String ciphertextHash) =>
+  Future<BlobDownload> download(String ciphertextHash) =>
       throw StateError('nothing here reaches a blob server');
 
   @override
-  Future<List<StoredBlob>> storedSet() =>
+  Future<void> delete(String ciphertextHash) =>
       throw StateError('nothing here reaches a blob server');
-
-  @override
-  Future<CollectionOutcome> collect({
-    required int observedSeq,
-    required List<String> ciphertextHashes,
-  }) => throw StateError('nothing here reaches a blob server');
 }

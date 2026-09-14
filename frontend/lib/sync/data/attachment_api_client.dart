@@ -1,14 +1,20 @@
 import 'dart:typed_data';
 
 import '../../core/network/api_client.dart';
-import 'dto/attachment_dtos.dart';
 
-/// The address this account holds no blob at.
+/// The address this account never stored anything at.
 ///
-/// The server's own code, matched rather than parsed: it is what tells an
-/// uploading device to upload again rather than to retry, so it is a value
-/// here and not a sentence (`attachment/dto/AttachmentDtos.kt`).
+/// The server's own code, matched rather than parsed
+/// (`attachment/dto/AttachmentDtos.kt`). It is an answer about bytes that may
+/// still be on their way, and a device asks again later.
 const String blobNotFound = 'blob_not_found';
+
+/// An address a device deleted.
+///
+/// Answered to a download and to an upload alike, and the opposite answer to
+/// [blobNotFound]: nothing will ever be stored there again, so a device stops
+/// asking (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+const String blobDeleted = 'blob_deleted';
 
 /// Bytes that hash to something other than the address they were sent to.
 const String blobHashMismatch = 'hash_mismatch';
@@ -16,29 +22,14 @@ const String blobHashMismatch = 'hash_mismatch';
 /// An upload past the server's per-blob ceiling.
 const String blobTooLarge = 'blob_too_large';
 
-/// A collection proposal computed from an account position the account has
-/// since left behind.
-///
-/// Rail 3 of ADR-0014 refusing: the whole proposal goes rather than part of
-/// it, because a note written in the gap carries references the proposing
-/// device never saw.
-const String accountSeqMoved = 'account_seq_moved';
-
-/// Why the server kept a proposed blob: it is younger than the collection
-/// grace window.
-///
-/// Not an [ApiException] code. It arrives in a **200** inside `kept`, because
-/// a blob rail 4 spared is not a failed request.
-const String blobTooYoung = 'too_young';
-
 /// The `/attachment` half of the backend API.
 ///
 /// It names endpoints and nothing else, the way `SyncApiClient` does. Which
 /// session these calls belong to is fixed when [_api] is built.
 ///
-/// All four calls the server offers: a blob goes up and comes back by
-/// address, and the stored set can be listed and proposed against — which is
-/// the pair the collection sweep is built on
+/// All three calls the server offers: a blob goes up, comes back by address,
+/// and is deleted. There is no listing: a device that removes a picture says
+/// which address goes, and nothing has to find out later what no note names
 /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
 class AttachmentApiClient {
   const AttachmentApiClient(this._api);
@@ -51,43 +42,24 @@ class AttachmentApiClient {
   /// caller's: the second is the account already holding these bytes, which
   /// is what a replayed upload after a lost ack looks like. Either way the
   /// server holds them afterwards, which is the whole question being asked.
+  ///
+  /// Throws [ApiException] with [blobDeleted] when a device deleted the
+  /// address, which stores nothing.
   Future<void> upload(String ciphertextHash, List<int> bytes) =>
       _api.putBytes('/attachment/blobs/$ciphertextHash', bytes);
 
   /// The bytes stored at [ciphertextHash], exactly as they were uploaded.
   ///
-  /// Throws [ApiException] with [blobNotFound] when this account holds no
-  /// such address.
+  /// Throws [ApiException] with [blobNotFound] when this account never stored
+  /// anything at the address, and with [blobDeleted] when a device deleted it.
   Future<Uint8List> download(String ciphertextHash) =>
       _api.getBytes('/attachment/blobs/$ciphertextHash');
 
-  /// One page of the account's stored set, resumed strictly after [after].
+  /// Deletes the blob at [ciphertextHash].
   ///
-  /// [after] is null for the first page and otherwise the `nextAfter` the
-  /// previous page carried. Who walks the pages is the transport's decision,
-  /// not this class's — it names an endpoint.
-  Future<BlobPageDto> list({String? after}) async {
-    final path = Uri(
-      path: '/attachment/blobs',
-      queryParameters: after == null ? null : {'after': after},
-    ).toString();
-    return BlobPageDto.fromJson(await _api.getJson(path));
-  }
-
-  /// Proposes blobs for collection against the account position the caller
-  /// observed.
-  ///
-  /// A **200** carrying `kept` is the ordinary answer: part of a proposal
-  /// succeeding is not a failure. Throws [ApiException] with
-  /// [accountSeqMoved] when the account moved on, which refuses every named
-  /// blob rather than the ones a fresher view would have spared.
-  Future<CollectBlobsResponseDto> collect(
-    CollectBlobsRequestDto request,
-  ) async {
-    final response = await _api.postJson(
-      '/attachment/blobs:collect',
-      request.toJson(),
-    );
-    return CollectBlobsResponseDto.fromJson(response);
-  }
+  /// **204 whatever the account held there**: a stored blob, an address
+  /// already deleted, or one never stored. So a delete that returns has done
+  /// all a delete can, and a repeat after a lost ack is harmless.
+  Future<void> delete(String ciphertextHash) =>
+      _api.delete('/attachment/blobs/$ciphertextHash');
 }

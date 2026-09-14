@@ -39,8 +39,8 @@ data class StorageLimit(val bytes: Long, val until: Instant?)
  * account's own while it is set and has not lapsed, otherwise the
  * deployment's default, otherwise none.
  *
- * **Only the writers ask it.** Push and upload add bytes; the purges, blob
- * collection and key material do not ask at all, because they are how an
+ * **Only the writers ask it.** Push and upload add bytes; the purges, a
+ * blob's delete and key material do not ask at all, because they are how an
  * account gets back under and a ceiling that could refuse them would have
  * no exit (ADR-0035 §4).
  */
@@ -58,18 +58,26 @@ class StorageCeiling(
      *
      * The lock is what makes the answer worth acting on. Two writers racing
      * for the last of the room each read the figure without the other's
-     * uncommitted row, so without it both would be told yes. The row is read
-     * `for no key update`, the mode `AccountSequence` argues: it conflicts
-     * with another caller of this method and with push's allocation of a
-     * sequence, and leaves alone the `for key share` an insert referencing
-     * the account takes. So the caller has to store what it was told fits
-     * inside the same transaction -- which is why this refuses to run
-     * outside one rather than answering with a lock already released.
+     * uncommitted row, so without it both would be told yes.
+     *
+     * The row is read `for no key update` rather than `for update`, and the
+     * mode is chosen from both sides. It is the mode push's own
+     * `update accounts set last_seq = ...` takes, so it conflicts with
+     * another caller of this method and with push's allocation of a
+     * sequence. It leaves alone the `for key share` that any insert
+     * referencing the account acquires, so a row written without asking --
+     * a blob's delete, which writes its marker -- is never queued behind a
+     * writer asking for room. `for update` would conflict with that too.
+     *
+     * The lock is released with the caller's transaction, so the caller has
+     * to store what it was told fits inside the same one -- which is why
+     * this refuses to run outside a transaction rather than answering with
+     * a lock already released.
      *
      * [bytes] is what the write adds, measured as the figure will count it:
      * the UTF-8 octets of an envelope, the length of a blob. Nothing added
-     * always fits, so a replay or a dedup hit is never refused however full
-     * the account is, and costs no lock.
+     * always fits, so a replayed push or upload is never refused however
+     * full the account is, and costs no lock.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     fun roomFor(accountId: UUID, bytes: Long): Boolean {

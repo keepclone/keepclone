@@ -1,16 +1,15 @@
-# attachment — the blob store, and the two rails over it
+# attachment — the blob store, and the markers deleted blobs leave
 
-Uploading, fetching, listing and collecting an account's encrypted
-attachments. It owns `attachment_blobs`, and `BlobsRepository` is the only
-way to it.
+Uploading, fetching and deleting an account's encrypted attachments. It owns
+`attachment_blobs`, and `BlobsRepository` is the only way to it.
 
 ```text
-AttachmentController      PUT/GET/list/collect under /attachment/blobs
+AttachmentController      PUT/GET/DELETE under /attachment/blobs/{hash}
 AttachmentService         the cap, the hash check, the storage limit, the
-                          two server-side rails
+                          marker
 BlobsRepository           attachment_blobs, JdbcClient and plain SQL
-AttachmentProperties      the cap, the grace window, the page size
-dto/                      the hash pattern, the wire shapes, the codes
+AttachmentProperties      the cap
+dto/                      the hash pattern, the wire shape, the codes
 ```
 
 ## Why this is not a second table in `sync/`
@@ -25,10 +24,9 @@ page hundreds of megabytes
 [ADR-0025](../../../../doc/adr/0025-backend-slices-own-their-tables.md)).
 
 Nothing here imports `sync/`, and nothing in `sync/` knows this slice
-exists. The two things this slice needs from elsewhere are
-`accounts.last_seq` and the account's storage limit, and they arrive
-through `account/`'s `AccountSequence` and `StorageCeiling` rather than by
-reaching into a table.
+exists. The one thing this slice needs from elsewhere is the account's
+storage limit, and it arrives through `account/`'s `StorageCeiling` rather
+than by reaching into a table.
 
 ## The rules that live here
 
@@ -47,11 +45,13 @@ before it uploads either way — it is what the note record points at
 — and a PUT to a known URL is idempotent by construction, which is what a
 lost ack needs.
 
-**A dedup hit is not a no-op.** Re-uploading bytes the account already holds
-answers 200 rather than 201 and refreshes `created_at`, so the grace window
-protects that blob again. Attaching an image the account already has is
-exactly the case that window exists for, and leaving the timestamp alone
-would be a hole in it.
+**A replayed upload writes nothing.** Re-uploading bytes the account already
+holds answers 200 rather than 201 and leaves the row as it found it. An
+attachment belongs to one note and is sealed under a key of its own, so the
+same address arriving twice is the same upload after a lost ack, never a
+second picture
+([ADR-0014](../../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+§4).
 
 **A new blob has to fit the account's storage limit.** After the body is
 read and its hash checked, a blob the account does not hold yet is checked
@@ -59,11 +59,11 @@ against the limit and written in one short transaction, and refused with
 **507** `account_full` when it does not fit
 ([ADR-0035](../../../../doc/adr/0035-an-accounts-storage-is-bounded.md)).
 The check holds the account row until the insert commits, so two uploads
-racing for the last of the room cannot both be stored. A dedup hit is never
-refused and stays the one unlocked statement it was: it adds nothing, and
-refusing it would hold back a note whose attachment is already here. The
-read stays outside the transaction, for the reason `upload` is not
-`@Transactional` at all.
+racing for the last of the room cannot both be stored. A replay is never
+refused and never takes the lock: it adds nothing. An address a device
+deleted is refused before the ceiling is asked, since no amount of room lets
+those bytes in. The read stays outside the transaction, for the reason
+`upload` is not `@Transactional` at all.
 
 **The cap is enforced by the read.** The body is read one byte past the
 ceiling and refused there. `Content-Length` is the cheap first refusal for
@@ -71,42 +71,48 @@ an honest client; a client that sends a wrong length or a chunked body with
 none must still be refused with nothing stored, which only the bounded read
 guarantees.
 
-**The listing never names `bytes`.** It is what a collecting device
-subtracts its reference set from, so it walks every blob the account has;
-`size_bytes` is stored precisely so that answering costs no bytes.
+## Deleting, and the marker it leaves
 
-## The two rails that live on this side
+**Which blobs go is the device's to say.** A device that removes a picture,
+or forgets a note, sends `DELETE /attachment/blobs/{hash}` for each address
+that goes; only a client can read which blobs a note names, so nothing here
+works out that a blob is unreferenced
+([ADR-0014](../../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+§5). There is no listing and no proposal to guard.
 
-Collection has four rails and this slice holds the last two
-([ADR-0014](../../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)).
-The first two are the device's and belong to the client.
+**A delete answers 204 whatever it finds.** A stored blob is blanked into a
+marker, a marker is left alone, and an address never stored gets a marker
+too — it is the picture removed while its upload was still out. Every device
+that forgets the same note may send the same deletes, and none of them has
+anything to be told the first one was not.
 
-**Rail 3 — the account has not moved.** `POST /attachment/blobs:collect`
-carries the `seq` the proposing device had pulled up to. The whole proposal
-is refused with **409** `account_seq_moved` if the account has allocated
-anything since, because a note written in that gap carries references this
-device never saw. The check is a *locking* read of the account row and
-holds it for the rest of the transaction, so a push cannot allocate a
-sequence between the answer and the delete — without that it closes the gap
-*nearly*, which is a different claim from the one on file.
+**A marker refuses the address.** A download answers **410** `blob_deleted`
+rather than the 404 an address never stored gets, and an upload answers the
+same 410 and stores nothing. The only bytes that can arrive at a deleted
+address are the deleted ones, from a device that has not heard of the delete
+yet; accepting them would bring back storage the user freed (ADR-0014 r12).
+The 404 and the 410 tell a device opposite things — ask again later, or stop
+asking — which is why they are two codes.
 
-**Rail 4 — the blob is old enough.** The grace window is a predicate inside
-the delete statement, so no blob's timestamp is read out and the refusal is
-atomic with the removal. It exists because an upload consumes no `seq` and
-rail 3 therefore cannot see a sibling that has stored a blob and not yet
-pushed the note referencing it.
+**A delete never asks the ceiling, and takes no lock on the account.** It is
+how a full account gets room back
+([ADR-0035](../../../../doc/adr/0035-an-accounts-storage-is-bounded.md) §4).
+Its one statement is an upsert over the primary key, and that key is what
+orders it against an upload of the same address —
+[`../../architecture/persistence.md`](../../architecture/persistence.md) has
+the trap about keeping it that way.
 
-Beyond the window the race is not prevented and heals instead: a device
-pins what it attached until the server confirms it, and re-uploads a blob
-the server no longer has — which is what the 404's `blob_not_found` code is
-for.
+**The storage figure counts live rows.** A marker holds no bytes and a
+`size_bytes` of 0, and the check constraint on the table keeps it that way;
+the count leaves it out, since a marker is a fact about an address rather
+than a blob.
 
 ## A second port, in the other direction
 
 `AttachmentBlobStorage` implements `account.BlobStorage`: what an account's
 blobs come to, summed over `size_bytes` and never over `bytes`, for
 `GET /account/storage`. The edge to `account/` is the one already here for
-`AccountSequence` — what is unusual is that the class being implemented
+`StorageCeiling` — what is unusual is that the class being implemented
 lives on the other side of it.
 
 The port is declared in `account/` because the ordinary direction would
@@ -126,8 +132,12 @@ sums this table supports — per account, and per record over the snapshot log
 — are blind and exact, and both are now answered: `GET /account/storage`
 sums this table and the log, and `records:fetch` says what one record's
 history costs. Neither can be joined into "what does this note hold, blobs
-included", which is permanently a client-side join and why per-note figures
-do not sum to the account total.
+included", which is permanently a client-side join. Because an attachment
+belongs to one note, that join is exact, and the notes add up to the account
+total.
+
+A marker changes none of this. It is an address and a flag, and names no
+note, no record, no device and no time.
 
 ## What a change here obliges
 

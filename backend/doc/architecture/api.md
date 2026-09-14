@@ -25,8 +25,7 @@ bridges them via one property in `application.yml`).
 | `POST /sync/snapshots:purge` | purge specific versions by `seq` |
 | `PUT /attachment/blobs/{hash}` | store an encrypted blob at the address its ciphertext hashes to |
 | `GET /attachment/blobs/{hash}` | get those bytes back, unchanged |
-| `GET /attachment/blobs` | the account's stored set as `(hash, size)`, a page at a time |
-| `POST /attachment/blobs:collect` | propose blobs for removal against the account position you observed |
+| `DELETE /attachment/blobs/{hash}` | delete a blob, and keep its address refused |
 
 `push` and `pull` mirror the client's `SyncTransport` exactly — that
 interface is the specification this was built to satisfy.
@@ -196,14 +195,14 @@ moment the account frees room.
 **What adds nothing is never refused.** A snapshot whose `client_change_id`
 is already stored is not counted, so a replay after a lost ack is
 acknowledged however full the account is — its bytes are in the figure
-already. An upload of a blob the account holds is a dedup hit and answers
-as it always did. A new blob is checked and inserted in one short
+already. An upload of a blob the account holds answers 200 and writes
+nothing. A new blob is checked and inserted in one short
 transaction after its body has been read, and the check holds the account
 row until the insert commits, so two uploads racing for the last of the
 room cannot both be stored ([`persistence.md`](persistence.md)).
 
 **Four calls never ask.** `DELETE /sync/records/{recordId}`,
-`POST /sync/snapshots:purge` and `POST /attachment/blobs:collect` are how an
+`POST /sync/snapshots:purge` and `DELETE /attachment/blobs/{hash}` are how an
 account gets back under, and `PUT /account/key-material` is a keyring an
 account cannot be opened without. A ceiling that could refuse any of them
 would have no exit.
@@ -226,12 +225,11 @@ read of them: nothing sniffs a content type, compresses, thumbnails, indexes
 or logs a body, and the `Content-Type` on the way out is a constant
 ([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md)).
 
-**201 stored, 200 already there** — and the second is not a no-op. A dedup
-hit refreshes the blob's age, because attaching an image the account already
-holds is exactly the case the grace window below exists for, and leaving the
-timestamp alone would be the hole in it. **404 carries `blob_not_found`**,
-which is what tells an uploading device to send the bytes again rather than
-to retry the fetch.
+**201 stored, 200 already there.** The second is a replayed upload after a
+lost ack, and it writes nothing: the row it finds is left as it is. **404
+carries `blob_not_found`** on a download of an address this account never
+stored anything at, which a device reads as bytes that may still be on their
+way.
 
 **The blob cap is enforced by the read, not by `Content-Length`.** The body
 is read one byte past **10 MiB** and refused there with **413**
@@ -243,25 +241,42 @@ rather than swallowing a body the application declined to read, and a refusal
 that reaches the client as a reset looks like a network failure and is
 retried forever.
 
-**Collection is a proposal, and the server holds two of its four rails.**
-`POST /attachment/blobs:collect` carries `observed_seq` — the account
-position the proposing device computed its reference set at — and the
-hashes. The whole proposal is refused with **409** `account_seq_moved` if the
-account has allocated anything since, because a note written in that gap
-carries references that device never saw; and a blob younger than the
-configured grace window (**1h**) survives, named in `kept` with reason
-`too_young`. The answer is a **200** carrying both lists, for the reason a
-partially refused push is: part of it succeeded. Which blobs are unreferenced
-is decided entirely on the device — only a client can read the documents that
-reference them — and the other two rails run there
-([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)).
+**Deleting is an act, and the server carries it out blind.**
+`DELETE /attachment/blobs/{hash}` answers **204** every time: for a stored
+blob, for an address already deleted, and for one never stored. Which blobs
+go is decided on the device that removes a picture or forgets a note — only a
+client can read which blobs a note names — so every device that forgets the
+same note may send the same deletes, and a repeat has nothing new to be told
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+§5). There is no listing and no proposal: nothing on either side infers that a
+blob is unreferenced.
 
-**The listing answers `(hash, size)` and never bytes.** It is the stored set
-a collecting device subtracts its reference set from, so it walks everything
-the account has; a byte count is not a read, and `size_bytes` is a stored
-column precisely so that answering costs no blob bytes. What it will never
-answer is which note a blob belongs to — that needs the reference set, which
-only the client can see.
+**A delete leaves a marker, and the marker refuses the address.** The bytes go
+at once and the row stays, in an explicit deleted state with no bytes and a
+size of 0 ([`persistence.md`](persistence.md)). A download of it answers
+**410** `blob_deleted`, and so does an upload, which stores nothing and asks
+the ceiling nothing:
+
+```text
+                        stored blob     marker             never stored
+GET    /blobs/{hash}    200, the bytes  410 blob_deleted   404 blob_not_found
+PUT    /blobs/{hash}    200, nothing    410 blob_deleted   the ceiling, then
+                        written                            201 stored
+DELETE /blobs/{hash}    204, a marker   204, unchanged     204, a marker
+```
+
+410 and not 404, because the two tell a device opposite things. An address
+never stored may still receive its bytes, so the device asks again later; the
+only bytes that can arrive at a deleted one are the deleted ones, from a device
+that has not heard of the delete yet, and accepting them would bring back
+storage the user freed. An address never stored gets a marker on a delete for
+that reason: it is the picture removed before its upload finished.
+
+A delete is one statement over the primary key, and that key is what orders it
+against an upload of the same address — whichever inserts second conflicts with
+the first, so once a delete has answered no upload stores bytes there. It never
+asks the ceiling and never takes the account row, so it does not wait behind an
+upload asking for room.
 
 **`GET /account/storage` says what an account holds, blindly.** Two figures
 and their sum:
@@ -321,12 +336,11 @@ mattered most would be the one that went stale.
 **What no endpoint will answer is the size of a note including its
 attachments.** That needs to know which blobs a record references, which is
 readable only from an encrypted document, so it is permanently a client-side
-join: the client takes the per-record figures from `records:fetch` and the
-sizes from `GET /attachment/blobs`, and charges a deduplicated blob to every
-note that references it. Per-note figures therefore do not sum to
-`total_bytes`, deliberately, and the surface rendering them says so
+join: the client takes the per-record figures from `records:fetch` and adds
+the size of each blob the note names. An attachment belongs to exactly one
+note, so the join is exact and the notes together add up to `total_bytes`
 ([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
-r4, r8).
+r4, r8, r10).
 
 **The purge endpoints are atomic server-side**, so a client crash cannot
 leave a half-deleted note, and `snapshots:purge` refuses to delete the

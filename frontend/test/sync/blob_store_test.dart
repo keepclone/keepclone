@@ -70,14 +70,64 @@ void main() {
       check(await store.pendingUploads()).isEmpty();
     });
 
-    test('takes a confirmed blob back into the pending set', () async {
+    test('queuing a delete owes it and forgets the row, and leaves the '
+        'bytes for the delete pass', () async {
       await store.storeAttached(ciphertextHash: _first, bytes: const [1, 2, 3]);
-      await store.confirmUploaded(_first);
 
-      await store.returnToPending(_first);
+      await store.queueDelete(_first);
 
-      check(await store.pendingUploads()).deepEquals([_first]);
+      check(await store.queuedDeletes()).deepEquals([_first]);
+      check(await repository.find(_first)).isNull();
+      check(await store.pendingUploads()).isEmpty();
       check(await store.bytesOf(_first)).isNotNull();
+    });
+
+    test('queuing the same delete twice owes it once', () async {
+      await store.queueDelete(_first);
+      await store.queueDelete(_first);
+      await store.queueDelete(_second);
+
+      check(await store.queuedDeleteCount()).equals(2);
+    });
+
+    test('a queued delete stays until it is settled', () async {
+      await store.queueDelete(_first);
+      await store.removeHeld(_first);
+
+      check(await store.queuedDeletes()).deepEquals([_first]);
+
+      await store.settleDelete(_first);
+
+      check(await store.queuedDeletes()).isEmpty();
+    });
+
+    test('a delete queued in a transaction that fails is not owed', () async {
+      await store.storeAttached(ciphertextHash: _first, bytes: const [1, 2, 3]);
+
+      await check(
+        database.transaction(() async {
+          await store.queueDelete(_first);
+          throw StateError('the write that dropped the picture failed');
+        }),
+      ).throws<StateError>();
+
+      check(await store.queuedDeletes()).isEmpty();
+      check(await store.pendingUploads()).deepEquals([_first]);
+    });
+
+    test('remembers what the account said is deleted, and says so once per '
+        'address', () async {
+      final heard = <void>[];
+      final subscription = store.deletedOnAccountGrew.listen(heard.add);
+      addTearDown(subscription.cancel);
+
+      store.rememberDeletedOnAccount(_first);
+      store.rememberDeletedOnAccount(_first);
+      await pumpEventQueue();
+
+      check(store.isDeletedOnAccount(_first)).isTrue();
+      check(store.isDeletedOnAccount(_second)).isFalse();
+      check(heard).length.equals(1);
     });
   });
 

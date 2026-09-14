@@ -90,28 +90,6 @@ const syncCursorKey = 'sync_cursor';
 /// this device got to with the account.
 const lastSuccessfulSyncKey = 'last_successful_sync';
 
-/// When this device last swept the account's blob store, as an ISO-8601 UTC
-/// string, and how many bytes that sweep freed.
-///
-/// Two rows because they answer two questions and the sync screen asks both:
-/// a device that swept and found nothing is in a different state from one that
-/// has never swept, and only the first of those has a date to show. Storing
-/// them as one value would mean parsing before either could be read, which is
-/// the reason the notes-list preferences are three rows and not one.
-///
-/// Durable for the reason [lastSuccessfulSyncKey] is: what they describe is
-/// "this device has not tidied up in a week", and a figure that reset at every
-/// launch could only ever say "not since this app opened". They do **not** gate
-/// the cadence — `BlobCollector` sweeps once per app run and then daily within
-/// that run, off an instant it holds in memory — so these two rows are read
-/// only by what shows them.
-///
-/// **Not device-scoped**, like the trash banner: the store they describe
-/// belongs to the account, and the next account on this device has never been
-/// swept by it.
-const lastBlobSweepKey = 'last_blob_sweep';
-const blobSweepFreedBytesKey = 'blob_sweep_freed_bytes';
-
 /// That this device rejoined its account still owing it work, so the next
 /// sync has a reconciliation to run
 /// (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).

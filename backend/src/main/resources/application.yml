@@ -94,15 +94,6 @@ keepclone:
     # keepclone.account.storage.default-bytes, a different refusal with a
     # status of its own.
     max-blob-size: 10MB
-    # How long a newly stored blob is protected from collection. A blob upload
-    # consumes no seq, so the account-sequence rail cannot see one; this window
-    # is what covers a sibling that has uploaded a blob and not yet pushed the
-    # note referencing it. Raise it where devices here go offline for longer
-    # between the two.
-    collection-grace-period: 1h
-    # Upper bound on how many blobs one listing page names; the caller pages
-    # through the rest with the hash the answer ends on.
-    list-page-size: 500
   auth:
     device:
       # How stale a device's last_seen_at may get before a sync call refreshes

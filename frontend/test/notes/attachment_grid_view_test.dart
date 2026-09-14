@@ -219,12 +219,19 @@ void main() {
 
     Finder brokenGlyph() => find.byIcon(Icons.broken_image_outlined);
 
-    testWidgets('a blob the account no longer holds draws broken', (
-      tester,
-    ) async {
-      await pumpFailure(tester, const BlobUnavailable('gone'));
+    testWidgets('a blob the account never stored draws broken', (tester) async {
+      await pumpFailure(tester, const BlobUnavailable('never stored'));
 
       check(brokenGlyph().evaluate()).isNotEmpty();
+    });
+
+    testWidgets('while a blob a device deleted never does', (tester) async {
+      // The note is drawn again without it a moment later; a broken tile in
+      // between would tell the user about something they did not do here.
+      await pumpFailure(tester, const BlobDeleted('deleted elsewhere'));
+
+      check(brokenGlyph().evaluate()).isEmpty();
+      check(find.byType(AttachmentTile).evaluate()).isNotEmpty();
     });
 
     testWidgets('and so do bytes that are not the ones the note named', (
@@ -368,6 +375,42 @@ void main() {
       check(tester.takeException()).isNull();
     });
 
+    testWidgets('a picture the account says is deleted draws no glyph, and '
+        'a redraw does not ask the account again', (tester) async {
+      final transport = _AnswersDeleted();
+      final store = BlobStore(
+        repository: BlobRepository(database),
+        bytes: bytes,
+      );
+      final pipeline = BlobService(
+        envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+        store: store,
+        transport: transport,
+      );
+      final address = 'f' * 64;
+      Widget drawn() => _grid(
+        _planOf([_picture(1)]),
+        imageFor: (_) => BlobImage(address, blobService: () => pipeline),
+      );
+
+      for (var draw = 0; draw < 2; draw++) {
+        // A fresh cache each time, so the second draw is a second load and
+        // only the pipeline's memory can spare it the download.
+        imageCache.clear();
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() async {
+          await tester.pumpWidget(drawn());
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        });
+        await tester.pump();
+
+        check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
+      }
+
+      check(transport.downloads).equals(1);
+      check(store.isDeletedOnAccount(address)).isTrue();
+    });
+
     testWidgets('a provider for one address equals another for the same one', (
       tester,
     ) async {
@@ -386,7 +429,7 @@ void main() {
 /// attached on this device, so nothing is ever downloaded.
 class _ReachesNoServer implements BlobTransport {
   @override
-  Future<Uint8List?> download(String ciphertextHash) async =>
+  Future<BlobDownload> download(String ciphertextHash) async =>
       throw StateError('this test reaches no server');
 
   @override
@@ -394,14 +437,27 @@ class _ReachesNoServer implements BlobTransport {
       throw StateError('this test reaches no server');
 
   @override
-  Future<List<StoredBlob>> storedSet() async =>
+  Future<void> delete(String ciphertextHash) async =>
       throw StateError('this test reaches no server');
+}
+
+/// An account that has deleted every blob it is asked for.
+class _AnswersDeleted implements BlobTransport {
+  int downloads = 0;
 
   @override
-  Future<CollectionOutcome> collect({
-    required int observedSeq,
-    required List<String> ciphertextHashes,
-  }) async => throw StateError('this test reaches no server');
+  Future<BlobDownload> download(String ciphertextHash) async {
+    downloads++;
+    return const BlobDeletedOnAccount();
+  }
+
+  @override
+  Future<void> upload(String ciphertextHash, List<int> bytes) async =>
+      throw StateError('this test uploads nothing');
+
+  @override
+  Future<void> delete(String ciphertextHash) async =>
+      throw StateError('this test deletes nothing');
 }
 
 /// A one-pixel PNG, so a decode is a real decode of real bytes.

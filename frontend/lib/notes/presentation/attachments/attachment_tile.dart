@@ -15,8 +15,8 @@ import 'blob_image.dart';
 /// (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`).
 ///
 /// **It fetches only what is about to be drawn**, which is what the
-/// placeholder exists for: a device holds the account's whole reference set
-/// and almost none of the bytes
+/// placeholder exists for: a device holds every note's list of pictures and
+/// only some of the bytes
 /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
 class AttachmentTile extends StatelessWidget {
   const AttachmentTile({
@@ -123,7 +123,7 @@ class _Placeholder extends StatelessWidget {
   }
 }
 
-/// What a tile shows for a blob the account no longer holds.
+/// What a tile shows for a blob the account does not hold and never deleted.
 ///
 /// A glyph rather than a gap or a sentence: the note still names the
 /// picture, so drawing nothing would read as a note that never had one, and

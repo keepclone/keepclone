@@ -11,8 +11,9 @@ import java.util.UUID
  *
  * The port it implements is declared in `account/`; [BlobStorage] says why
  * that direction is inverted. This slice already imports `account/` for
- * `AccountSequence`, so the edge itself is not new -- only the shape of it,
- * where the class being implemented lives on the other side.
+ * `StorageCeiling`, which an upload asks for room, so the edge itself is not
+ * new -- only the shape of it, where the class being implemented lives on
+ * the other side.
  *
  * It answers bytes and never says which note holds them: that needs the
  * reference set only a client can read

@@ -14,11 +14,15 @@ import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/sync/domain/blob_envelope.dart';
+import 'package:keepclone/sync/domain/blob_service.dart';
+import 'package:keepclone/sync/domain/blob_transport.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
 
 import '../support/test_blobs.dart';
+import '../support/test_keys.dart';
 import '../support/test_services.dart';
 
 /// A device the server signed out, coming back with work it never delivered
@@ -67,8 +71,8 @@ void main() {
       appVersion: appVersion,
       // Nothing here attaches anything, and a default nobody read is
       // exactly what this callback exists to prevent.
+      deliverBlobDeletes: () async {},
       deliverPendingBlobs: () async {},
-      collectOrphanedBlobs: ({required observedSeq, required drained}) async {},
       pendingBlobUploads: () async => const <String>{},
     );
     await localAccount.bindTo(accountId);
@@ -296,6 +300,44 @@ void main() {
       check(await addressesNamedByTwoNotes(database)).isEmpty();
     });
 
+    test('deletes the pictures of the note the account deleted, and every '
+        'picture on the restored copy still opens', () async {
+      final kept = await aPictureHeldHere(1);
+      server.writeFromSibling(
+        noteId,
+        _snapshotOf('shopping', attachments: [kept]),
+      );
+      await engine.flush();
+      final added = await aPictureHeldHere(2);
+      await notes.attach(noteId, added);
+      await queue.flush(noteId);
+      purgedWhileAway(noteId);
+      await rejoined();
+
+      await engine.flush();
+
+      // Forgetting the original queued its pictures' deletes; the copy was
+      // sealed from their bytes before that, so the delete pass that follows
+      // takes nothing the copy needs.
+      check(
+        await services.blobStore.queuedDeletes(),
+      ).unorderedEquals([kept.ciphertextHash, added.ciphertextHash]);
+      await BlobService(
+        envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+        store: services.blobStore,
+        transport: _AcceptsDeletes(),
+      ).deletePending();
+
+      check(await services.blobStore.bytesOf(kept.ciphertextHash)).isNull();
+      check(await services.blobStore.bytesOf(added.ciphertextHash)).isNull();
+      final copyId = (await copiesTitled('shopping')).single.id;
+      for (final picture in (await notes.snapshot(copyId))!.attachments) {
+        check(
+          await services.blobService.open(picture.ciphertextHash),
+        ).isNotEmpty();
+      }
+    });
+
     test('seals nothing for an edit that was a trash', () async {
       final kept = await aPictureHeldHere(1);
       server.writeFromSibling(
@@ -312,9 +354,16 @@ void main() {
       await engine.flush();
 
       check(await database.select(database.notes).get()).isEmpty();
+      // Nothing new owes an upload. The note's own picture leaves the pending
+      // set, because the note left the device and took it along.
       check(
-        await services.blobStore.pendingUploads(),
-      ).deepEquals(pendingBefore);
+        (await services.blobStore.pendingUploads()).toSet().difference(
+          pendingBefore.toSet(),
+        ),
+      ).isEmpty();
+      check(
+        await services.blobStore.queuedDeletes(),
+      ).deepEquals([kept.ciphertextHash]);
     });
 
     test('takes an edit that never became an outbox row with it', () async {
@@ -687,4 +736,18 @@ class _FakeServer implements SyncTransport {
   @override
   Future<void> purgeSnapshots(List<int> seqs) async =>
       log.removeWhere((snapshot) => seqs.contains(snapshot.seq));
+}
+
+/// An account's blob store that takes every delete and is asked nothing else.
+class _AcceptsDeletes implements BlobTransport {
+  @override
+  Future<void> delete(String ciphertextHash) async {}
+
+  @override
+  Future<BlobDownload> download(String ciphertextHash) =>
+      throw StateError('a restored copy opens from the bytes on this device');
+
+  @override
+  Future<void> upload(String ciphertextHash, List<int> bytes) =>
+      throw StateError('this test uploads nothing');
 }

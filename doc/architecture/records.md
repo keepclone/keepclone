@@ -110,8 +110,8 @@ field is only the reference.
 
 It is a field rather than a node because Keep draws attachments as a grid
 above the title and never in the text flow, because it leaves AppFlowy's
-model alone, and because orphan collection reads the reference set of every
-note in the account — one field access per note, against a tree walk.
+model alone, and because deleting a picture compares a note's list before and
+after the write that took it off — one field access, against a tree walk.
 
 **A note holding an attachment and nothing else is not empty.** "Content"
 stops meaning "a title or text in the body" the day this field exists,
@@ -124,9 +124,13 @@ and a `height` as whole pixels; a `width` and `height` are optional for an
 entry of any other kind, because only something drawn to a size needs its
 space reserved before the bytes arrive. An entry failing any of that holds
 the record ([ADR-0024](../adr/0024-unapplicable-records-are-quarantined.md))
-rather than being skipped: a dropped entry is a reference that vanished, and
-the orphan sweep deletes the blob nothing references — so the record is held,
-which is reversible, instead of an attachment being collected, which is not.
+rather than being skipped: a dropped entry is a reference that vanished. The
+next edit on that device pushes the note without it, every device loses the
+picture, and its blob is left counting against the account with nothing that
+will ever delete it, because deleting is an act and nothing finds an orphan
+([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md) §5) — so
+the record is held, which is reversible, instead of a picture being lost,
+which is not.
 
 **Built** as of `F078`: the field, its refusals, the local relation under it
 and the outbox hold that keeps a note from going out while the account

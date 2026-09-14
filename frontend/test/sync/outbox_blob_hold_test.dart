@@ -245,9 +245,8 @@ void main() {
         transport: server,
         transactor: transactor,
         appVersion: 'test-app-1',
+        deliverBlobDeletes: () async {},
         deliverPendingBlobs: () async {},
-        collectOrphanedBlobs:
-            ({required observedSeq, required drained}) async {},
         pendingBlobUploads: () async => pending,
       );
 

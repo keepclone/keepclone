@@ -83,5 +83,5 @@ record's `## Revisions` section and in git.
 | [0032](0032-what-the-app-says-about-sync.md) | Sync is reported on two axes — what it is doing, and whether it can | Client | Accepted, built |
 | [0033](0033-note-colour-is-a-hex-rendered-per-brightness.md) | A note's colour is a hex on the record, rendered per brightness | System | Accepted, built |
 | [0034](0034-attachments-are-a-list-on-the-note-record.md) | A note's attachments are a list on its record, not nodes in its document | System | Accepted, built |
-| [0035](0035-an-accounts-storage-is-bounded.md) | An account's storage is bounded per deployment, and the ceiling never refuses a way out | System | Accepted, partly built |
+| [0035](0035-an-accounts-storage-is-bounded.md) | An account's storage is bounded per deployment, and the ceiling never refuses a way out | System | Accepted, built |
 | [0036](0036-a-hosted-plan-is-a-blind-signed-entitlement.md) | A hosted plan reaches the server as a blind-signed entitlement, so the control plane never learns an account | Auth | Accepted, not built |

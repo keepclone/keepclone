@@ -366,14 +366,10 @@ void main() {
       transport: server,
       transactor: services.transactor,
       appVersion: appVersion,
-      // Recorded beside the wire calls, because what it has to prove is
-      // where in the flush it runs and not what it did. The sweep is recorded
-      // the same way, and carries the two facts it was handed, because where
-      // it sits relative to the upload and the push is its whole contract.
+      // Recorded beside the wire calls, because what they have to prove is
+      // where in the flush they run and not what they did.
+      deliverBlobDeletes: () async => server.calls.add('blob deletes'),
       deliverPendingBlobs: () async => server.calls.add('blobs'),
-      collectOrphanedBlobs: ({required observedSeq, required drained}) async {
-        server.calls.add('collect($observedSeq, drained: $drained)');
-      },
       pendingBlobUploads: () async => const <String>{},
       onActivity: reported.add,
       logger: logger,
@@ -427,7 +423,9 @@ void main() {
 
     // Pushing first would ship a body assembled before the sibling's edits
     // were known, reverting them under last-write-wins.
-    final syncCalls = server.calls.where((call) => call != 'fetch');
+    final syncCalls = server.calls.where(
+      (call) => call != 'fetch' && call != 'blob deletes',
+    );
     check(syncCalls.first).equals('pull');
     check(syncCalls).contains('push');
   });
@@ -444,35 +442,21 @@ void main() {
     check(syncCalls.indexOf('blobs')).isLessThan(syncCalls.indexOf('push'));
   });
 
-  test('flush sweeps orphaned blobs after the delivery and before the '
-      'push', () async {
-    await queueLocalSnapshot('note-1', 'local');
+  test(
+    'flush sends blob deletes before anything is pulled or pushed',
+    () async {
+      await queueLocalSnapshot('note-1', 'local');
+      server.writeFromSibling('note-2', snapshotOf('from the laptop'));
 
-    await syncEngine.flush();
+      await syncEngine.flush();
 
-    // After the delivery, so a blob this device has just handed over is in
-    // the stored set and in the reference set rather than straddling them;
-    // before the push, because a push moves the account past the position the
-    // proposal names.
-    final syncCalls = server.calls.where((call) => call != 'fetch').toList();
-    final sweep = syncCalls.indexWhere((call) => call.startsWith('collect('));
-    check(sweep).isGreaterThan(syncCalls.indexOf('blobs'));
-    check(sweep).isLessThan(syncCalls.indexOf('push'));
-  });
-
-  test('the sweep is handed the drained pull and the position it left the '
-      'cursor at', () async {
-    server.writeFromSibling('note-1', snapshotOf('from the laptop'));
-
-    await syncEngine.flush();
-
-    // Rails 1 and 3 of ADR-0014, and the whole of what the engine owes the
-    // sweep: a drained log with its high-water mark, which is the account's
-    // `last_seq`.
-    check(
-      server.calls.where((call) => call.startsWith('collect(')),
-    ).single.equals('collect(1, drained: true)');
-  });
+      // On a full account the push of an edit adds a version, so the room a
+      // removed picture frees has to be free before that push asks for it.
+      check(server.calls).first.equals('blob deletes');
+      check(server.calls).contains('pull');
+      check(server.calls).contains('push');
+    },
+  );
 
   test('a queued snapshot leaves the outbox once the push is acked', () async {
     await queueLocalSnapshot('note-1', 'local');
@@ -613,9 +597,8 @@ void main() {
         transport: server,
         transactor: transactor,
         appVersion: appVersion,
+        deliverBlobDeletes: () async {},
         deliverPendingBlobs: () async {},
-        collectOrphanedBlobs:
-            ({required observedSeq, required drained}) async {},
         pendingBlobUploads: () async => const <String>{},
       );
       server.failNextPull = true;
@@ -661,8 +644,8 @@ void main() {
       transport: server,
       transactor: transactor,
       appVersion: appVersion,
+      deliverBlobDeletes: () async {},
       deliverPendingBlobs: () async {},
-      collectOrphanedBlobs: ({required observedSeq, required drained}) async {},
       pendingBlobUploads: () async => const <String>{},
     );
     server.calls.clear();
@@ -949,7 +932,10 @@ void main() {
 
     await syncEngine.flush();
 
-    check(server.calls.take(2)).deepEquals(['fetch', 'fetch']);
+    // Blob deletes go ahead of the bootstrap: they read nothing the log says.
+    check(
+      server.calls.where((call) => call != 'blob deletes').take(2),
+    ).deepEquals(['fetch', 'fetch']);
     check(await settingsService.knownLabelsRecordId()).equals(labelsRecordId);
   });
 
@@ -1171,9 +1157,8 @@ void main() {
         transport: server,
         transactor: patient.transactor,
         appVersion: appVersion,
+        deliverBlobDeletes: () async {},
         deliverPendingBlobs: () async {},
-        collectOrphanedBlobs:
-            ({required observedSeq, required drained}) async {},
         pendingBlobUploads: () async => const <String>{},
       );
 

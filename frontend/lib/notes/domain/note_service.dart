@@ -5,9 +5,11 @@ import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/transactor.dart';
+import '../../core/util/latest_again_on.dart';
 import '../../core/util/rank_between.dart';
 import '../../settings/domain/client_settings.dart';
 import '../../sync/domain/blob_service.dart';
+import '../../sync/domain/blob_store.dart';
 import '../../sync/domain/deleted_record.dart';
 import '../../sync/domain/record_gateway.dart';
 import '../../sync/domain/record_kind.dart';
@@ -63,6 +65,7 @@ class NoteService {
     required HeldNoteVersionRepository heldVersions,
     required RecordGateway gateway,
     required Transactor transactor,
+    required BlobStore blobStore,
     Duration Function() trashWindow = _shippedTrashWindow,
     BlobService? Function() blobService = _noBlobService,
     Uuid? uuid,
@@ -72,6 +75,7 @@ class NoteService {
        _held = heldVersions,
        _gateway = gateway,
        _transactor = transactor,
+       _blobStore = blobStore,
        _trashWindow = trashWindow,
        _blobService = blobService,
        _uuid = uuid ?? const Uuid(),
@@ -82,6 +86,17 @@ class NoteService {
   final HeldNoteVersionRepository _held;
   final RecordGateway _gateway;
   final Transactor _transactor;
+
+  /// Where the deletes this domain's acts decide on are queued, and what the
+  /// account has said about deleted pictures.
+  ///
+  /// **Required, and deliberately**, for the reason `SyncEngine` requires the
+  /// callback that delivers uploads: a composition that queued nothing would
+  /// free no storage when a picture is removed, with nothing on screen saying
+  /// so. One store for the whole app and not the per-session pipeline, so a
+  /// picture removed with nobody signed in still owes its delete
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+  final BlobStore _blobStore;
 
   /// How long a trashed note is kept before the account may drop it.
   ///
@@ -149,14 +164,25 @@ class NoteService {
     unawaited(_discards.close());
   }
 
+  /// The notes list, as its cards draw it.
+  ///
+  /// **Without the pictures the account has said are deleted**, and again
+  /// each time it says so of another one: a card lays out without such a
+  /// picture rather than drawing a tile that will never fill
+  /// ([_drawnWithoutDeleted]).
   Stream<List<NoteListItem>> watchNotes({
     required bool archived,
     NoteSortOrder order = NoteSortOrder.lastEdited,
     NoteSortDirection? direction,
-  }) =>
-      _notes.watchNotes(archived: archived, order: order, direction: direction);
+  }) => _drawnWithoutDeleted(
+    _notes.watchNotes(archived: archived, order: order, direction: direction),
+    _itemsWithoutDeleted,
+  );
 
-  Stream<List<NoteListItem>> watchTrash() => _notes.watchTrash();
+  /// The trash, as its cards draw it, without deleted pictures for the
+  /// reason [watchNotes] leaves them out.
+  Stream<List<NoteListItem>> watchTrash() =>
+      _drawnWithoutDeleted(_notes.watchTrash(), _itemsWithoutDeleted);
 
   Future<Note?> getNote(String id) => _notes.getNote(id);
 
@@ -164,8 +190,12 @@ class NoteService {
   ///
   /// What the conflict review compares the two sides with: the same read
   /// model the lists are built from, so the review shows what a card shows
-  /// and there is no second description of a note to keep in step.
-  Future<NoteListItem?> listItem(String id) => _notes.listItem(id);
+  /// and there is no second description of a note to keep in step. Deleted
+  /// pictures are left out as they are from the lists.
+  Future<NoteListItem?> listItem(String id) async {
+    final item = await _notes.listItem(id);
+    return item == null ? null : _itemWithoutDeleted(item);
+  }
 
   /// One note, and every later state of it. Null once the row is gone.
   ///
@@ -442,27 +472,98 @@ class NoteService {
     });
   }
 
-  /// Takes a blob off a note.
+  /// Takes a blob off a note, and deletes it.
   ///
-  /// **The bytes stay.** A detach removes a reference and nothing else:
-  /// reclaiming a blob is the collection sweep's, once no note in the account
-  /// names it (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  /// **Removing a picture deletes it.** An attachment belongs to one note, so
+  /// the entry this drops is the last one naming the blob, and the delete is
+  /// queued in the same transaction ([_deleteDropped]). The bytes go and the
+  /// server hears at the next flush
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5). Asking
+  /// the user first is the viewer's.
+  ///
+  /// **What is dropped is read from the table, never from what was drawn.**
+  /// A picture left out of the editor's grid because the account said it is
+  /// deleted is still on the note, and detaching another one keeps it there.
   Future<void> detach(String noteId, String ciphertextHash) {
     return _transactor.run(() async {
       if (await _notes.removeAttachment(noteId, ciphertextHash)) {
         await touch(noteId);
+        await _deleteDropped({ciphertextHash});
       }
     });
   }
 
-  /// The blobs a note holds, and every later set of them.
+  /// The blobs a note holds, and every later set of them, as the editor
+  /// draws them.
   ///
-  /// What an open editor draws its grid from. The lists read theirs off the
-  /// card's own value instead ([NoteListItem.attachments]), because a card
-  /// has to be measurable before it is built and a stream per card is not
-  /// that (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`).
+  /// What an open editor draws its grid from, and what the viewer it opens
+  /// swipes across. The lists read theirs off the card's own value instead
+  /// ([NoteListItem.attachments]), because a card has to be measurable before
+  /// it is built and a stream per card is not that
+  /// (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`).
+  ///
+  /// Without the pictures the account has said are deleted, for the reason
+  /// [watchNotes] leaves them out -- and for drawing only. Every write reads
+  /// the note's list from the table.
   Stream<List<NoteAttachment>> watchAttachments(String noteId) =>
-      _notes.watchAttachments(noteId);
+      _drawnWithoutDeleted(
+        _notes.watchAttachments(noteId),
+        _attachmentsWithoutDeleted,
+      );
+
+  /// [rows] with deleted pictures left out by [leaveOut], and again each time
+  /// the account says another address is deleted.
+  ///
+  /// **The one place the notes domain filters by what the account said, and
+  /// it filters only what is drawn.** No write builds an attachment list from
+  /// a stream this returns: an entry filtered out of one is still on the
+  /// note, is still pushed, and is never queued for a delete. This device did
+  /// not remove that picture, and the device that did owes the delete
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+  Stream<T> _drawnWithoutDeleted<T>(Stream<T> rows, T Function(T) leaveOut) =>
+      latestAgainOn(rows, _blobStore.deletedOnAccountGrew).map(leaveOut);
+
+  List<NoteListItem> _itemsWithoutDeleted(List<NoteListItem> items) => [
+    for (final item in items) _itemWithoutDeleted(item),
+  ];
+
+  /// [item] itself when none of its pictures is deleted, so a card measured
+  /// once is not measured again for nothing.
+  NoteListItem _itemWithoutDeleted(NoteListItem item) {
+    final drawn = _attachmentsWithoutDeleted(item.attachments);
+    if (drawn.length == item.attachments.length) return item;
+    return item.copyWith(attachments: drawn);
+  }
+
+  List<NoteAttachment> _attachmentsWithoutDeleted(
+    List<NoteAttachment> attachments,
+  ) => [
+    for (final attachment in attachments)
+      if (!_blobStore.isDeletedOnAccount(attachment.ciphertextHash)) attachment,
+  ];
+
+  /// Queues a delete for every address in [dropped] that no note names now.
+  ///
+  /// **The one rule for which writes delete a blob**: a local write drops an
+  /// entry from a note's list and the same write did not move it to another
+  /// note (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+  /// "Moved" needs no bookkeeping of its own. It is read off the tables at
+  /// the end of the write, inside its transaction, so an address another
+  /// note names by then went to that note.
+  ///
+  /// Called by this device's own acts, and by nothing that applies a version
+  /// from the account: detaching a picture, keep mine, and a note leaving the
+  /// device. It takes no flag saying whose act it is, because a caller that
+  /// seems to need one is applying a version, and applying deletes nothing.
+  ///
+  /// **Inside the caller's transaction, and rows only**
+  /// ([BlobStore.queueDelete]).
+  Future<void> _deleteDropped(Set<String> dropped) async {
+    final named = await _notes.namedAmong(dropped);
+    for (final address in dropped.difference(named)) {
+      await _blobStore.queueDelete(address);
+    }
+  }
 
   /// Records that something about the note changed even though no column of
   /// its own did -- a label came or went, which lives in another table.
@@ -626,24 +727,6 @@ class NoteService {
   /// deliberately not applied must not push one assembled without it.
   Future<bool> isHolding(String noteId) async =>
       await _held.heldFor(noteId) != null;
-
-  /// Every blob address the notes on this device still name.
-  ///
-  /// What the collection sweep's reference set is made of, for this domain.
-  /// It is the whole of what notes contribute: a document holds no attachment
-  /// nodes, so there is nowhere else a hash could be hiding
-  /// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
-  Future<Set<String>> referencedBlobs() => _notes.referencedBlobHashes();
-
-  /// Whether any note is holding a version this device pulled and did not
-  /// apply.
-  ///
-  /// Rail 2 of that sweep, asked of the domain rather than of a record. A held
-  /// version's references live in its payload and not in the notes tables, so
-  /// while one is held the reference set is incomplete and this device
-  /// proposes nothing
-  /// (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
-  Future<bool> isHoldingAnyVersion() async => (await _held.all()).isNotEmpty;
 
   /// Notes that changed underneath an open editor.
   ///
@@ -1091,6 +1174,12 @@ class NoteService {
   /// needs no bytes and nobody signed in, and a copy restored from the trash
   /// comes back without pictures, which are on the note that was kept.
   ///
+  /// **A picture only the original had is deleted.** The copy's content
+  /// replaces the original's, so such a picture drops off the original and
+  /// goes nowhere. Which ones those are is asked once both notes are written,
+  /// over both notes' addresses ([_deleteDropped]): by then a picture that
+  /// moved is on the original, and one only the original had is on neither.
+  ///
   /// Does nothing when either note is gone, which is the same reading the
   /// review's degraded case makes: there is nothing to keep it onto.
   Future<void> keepMineOf(String copyId, {required String originalId}) async {
@@ -1104,6 +1193,10 @@ class NoteService {
         copyId,
         () => _emptyAndTrash(copyId, copy.attachments),
       );
+      await _deleteDropped({
+        ..._addressesOf(original.attachments),
+        ..._addressesOf(copy.attachments),
+      });
     });
   }
 
@@ -1225,15 +1318,30 @@ class NoteService {
     return _notes.trashedBefore(cutoff);
   }
 
-  /// Drops every local trace of a note the account has deleted.
+  /// Drops every local trace of a note the account has deleted, and deletes
+  /// the pictures it named.
   ///
   /// One transaction, so a note cannot lose its row and keep its content.
   /// Nothing is marked dirty: the account has already decided, and a snapshot
   /// of a purged note would resurrect it on the next device to see it.
+  ///
+  /// **A note leaving the device deletes its blobs**, whichever way it
+  /// leaves: a tombstone pulled from another device, a purge this device sent
+  /// (delete forever, the trash window), or the rejoin pass. Every device
+  /// that forgets the note may queue the same deletes, and a repeat is
+  /// harmless (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+  /// The addresses are read before the rows go, and a picture another note
+  /// names by then -- one a copy took over -- is not deleted.
+  ///
+  /// Only queued here. The rejoin pass seals a restored copy's pictures from
+  /// these bytes before its transaction opens, and the flush that sends the
+  /// deletes comes after it.
   Future<void> forget(String noteId) {
     return _transactor.run(() async {
+      final named = _addressesOf(await _notes.attachmentsOf(noteId));
       await _notes.forget(noteId);
       await _documents.forget(noteId);
+      await _deleteDropped(named);
     });
   }
 

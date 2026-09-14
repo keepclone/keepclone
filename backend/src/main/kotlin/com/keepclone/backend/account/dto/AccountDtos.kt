@@ -78,10 +78,9 @@ data class StorageFiguresDto(val count: Long, val bytes: Long)
  * is readable only from an encrypted document
  * (`doc/adr/0014-attachments-as-content-addressed-blobs.md` r4,
  * `doc/adr/0001-server-never-reads-note-content.md`). A client joins the
- * per-record figures on `POST /sync/records:fetch` with the blob sizes it
- * gets from `GET /attachment/blobs`, charging a deduplicated blob to every
- * note that references it -- so per-note figures deliberately do not sum to
- * [totalBytes], and the surface rendering them says so.
+ * per-record figures on `POST /sync/records:fetch` with the size of each
+ * blob a note names, and because an attachment belongs to one note, the
+ * notes add up to [totalBytes].
  */
 data class AccountStorageResponse(
     val snapshots: StorageFiguresDto,

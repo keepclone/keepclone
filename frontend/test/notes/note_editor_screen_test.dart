@@ -21,6 +21,8 @@ import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/notes/domain/note_image_source.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
+import 'package:keepclone/sync/data/blob_repository.dart';
+import 'package:keepclone/sync/domain/blob_store.dart';
 import 'package:keepclone/sync/domain/outbox_hold.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
@@ -44,6 +46,7 @@ import 'package:keepclone/notes/presentation/notes_list/notes_list_screen.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 import 'package:provider/provider.dart';
 
+import '../support/test_blobs.dart';
 import '../support/test_harness.dart';
 
 /// The device's camera and gallery, as a test decides they behave.
@@ -99,6 +102,10 @@ class PendingNoteService extends NoteService {
         heldVersions: HeldNoteVersionRepository(database),
         gateway: gateway,
         transactor: DatabaseTransactor(database),
+        blobStore: BlobStore(
+          repository: BlobRepository(database),
+          bytes: InMemoryBlobBytes(),
+        ),
       );
 
   final Completer<Note?> _load = Completer<Note?>();
@@ -134,6 +141,10 @@ class ArrivingVersionNoteService extends NoteService {
         heldVersions: HeldNoteVersionRepository(database),
         gateway: gateway,
         transactor: DatabaseTransactor(database),
+        blobStore: BlobStore(
+          repository: BlobRepository(database),
+          bytes: InMemoryBlobBytes(),
+        ),
       );
 
   final StreamController<String> _arrivals =

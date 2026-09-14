@@ -1,13 +1,20 @@
+import 'dart:async';
+
 import '../data/blob_repository.dart';
 import 'blob_bytes.dart';
 
-/// What this device holds: an attachment's bytes, and the row that says the
-/// device holds them.
+/// What this device holds: an attachment's bytes, the row that says the
+/// device holds them, and the deletes it owes the server.
 ///
 /// It is the only writer of the pair, which is what lets the ordering between
 /// them be a property rather than a convention. It knows nothing about
 /// sealing and nothing about the server: what arrives here is already a byte
 /// string at an address.
+///
+/// **One for the whole app, never one per session.** A picture removed on
+/// this device queues its delete here whether or not anybody is signed in,
+/// and the notes domain and the sync stack have to be talking about the same
+/// queue and the same remembered answers.
 class BlobStore {
   BlobStore({required BlobRepository repository, required BlobBytes bytes})
     : _repository = repository,
@@ -15,6 +22,17 @@ class BlobStore {
 
   final BlobRepository _repository;
   final BlobBytes _bytes;
+
+  /// Addresses the account has said are deleted, since this process started.
+  ///
+  /// **In memory, and it never shrinks.** A deleted address stays refused on
+  /// the server, so an answer once given is never wrong later, and a durable
+  /// table would need a rule for when a row may go. A restart asks once more
+  /// per picture and is told again.
+  final Set<String> _deletedOnAccount = {};
+
+  final StreamController<void> _deletedOnAccountGrew =
+      StreamController<void>.broadcast();
 
   /// Keeps a blob this device sealed, pending upload.
   ///
@@ -45,27 +63,64 @@ class BlobStore {
   /// Every blob the server has not confirmed, oldest first.
   Future<List<String>> pendingUploads() => _repository.pendingUploads();
 
-  /// Which of [ciphertextHashes] this device holds bytes for.
-  ///
-  /// What the collection sweep's self-heal narrows itself to: a blob the
-  /// account has lost can be put back only by the device that still has it,
-  /// and asking here costs one query rather than a read per address.
-  Future<Set<String>> heldAmong(Iterable<String> ciphertextHashes) =>
-      _repository.heldAmong(ciphertextHashes);
-
   /// Records that the server holds a blob, taking it out of the pending set.
   Future<void> confirmUploaded(String ciphertextHash) =>
       _repository.setUploadedAt(ciphertextHash, DateTime.now());
 
-  /// Puts a confirmed blob back into the pending set, so the next flush
-  /// uploads it again.
+  /// Owes the server a delete of [ciphertextHash], and stops holding it.
   ///
-  /// What a device does when it learns the account no longer holds a blob it
-  /// attached: the bytes are still here, so the answer is a round trip rather
-  /// than a lost image -- the residual race of ADR-0014 healing rather than
-  /// being prevented. The collection sweep is what will call it.
-  Future<void> returnToPending(String ciphertextHash) =>
-      _repository.setUploadedAt(ciphertextHash, null);
+  /// **Runs in the caller's transaction**, which is the one that took the
+  /// last entry naming the address off its note: the drop and the debt it
+  /// creates commit together, or neither does. It writes rows and nothing
+  /// else. The bytes and the network belong to the flush's delete pass
+  /// ([removeHeld]), because neither is something a database transaction
+  /// should wait on.
+  ///
+  /// The row goes now. A picture removed before it was delivered therefore
+  /// leaves the pending set in the same commit, so its bytes are never
+  /// uploaded and the outbox gate stops holding a note for them.
+  Future<void> queueDelete(String ciphertextHash) async {
+    await _repository.queueDelete(ciphertextHash);
+    await _repository.forget(ciphertextHash);
+  }
+
+  /// Every address this device owes the server a delete of.
+  Future<List<String>> queuedDeletes() => _repository.queuedDeletes();
+
+  /// How many deletes this device owes the server.
+  Future<int> queuedDeleteCount() => _repository.queuedDeleteCount();
+
+  /// Removes what this device holds at [ciphertextHash]: the row, then the
+  /// bytes.
+  ///
+  /// **The row goes before the bytes**, the mirror of [_store]: a row whose
+  /// bytes are absent is an index that lies, and an orphaned byte string is
+  /// harmless. The row is normally gone already ([queueDelete]); forgetting
+  /// it again covers a download that stored the picture after it was
+  /// removed.
+  Future<void> removeHeld(String ciphertextHash) async {
+    await _repository.forget(ciphertextHash);
+    await _bytes.remove(ciphertextHash);
+  }
+
+  /// Settles a queued delete, once the server has answered for it.
+  Future<void> settleDelete(String ciphertextHash) =>
+      _repository.forgetQueuedDelete(ciphertextHash);
+
+  /// Remembers that the account said [ciphertextHash] is deleted.
+  void rememberDeletedOnAccount(String ciphertextHash) {
+    if (!_deletedOnAccount.add(ciphertextHash)) return;
+    _deletedOnAccountGrew.add(null);
+  }
+
+  /// Whether the account has said [ciphertextHash] is deleted.
+  bool isDeletedOnAccount(String ciphertextHash) =>
+      _deletedOnAccount.contains(ciphertextHash);
+
+  /// Fires each time the account says another address is deleted, and
+  /// carries nothing: a listener asks [isDeletedOnAccount] when it hears,
+  /// which is never older than the news that woke it.
+  Stream<void> get deletedOnAccountGrew => _deletedOnAccountGrew.stream;
 
   /// **The bytes go in before the row.** An orphaned byte string is harmless
   /// -- nothing reads it and the next store at that address overwrites it --

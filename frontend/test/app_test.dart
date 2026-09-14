@@ -103,11 +103,6 @@ class _FakeServer extends http.BaseClient {
         seqByClientChangeId[row['client_change_id'] as String] = ++_nextSeq;
       }
       response = jsonEncode({'seq_by_client_change_id': seqByClientChangeId});
-    } else if (request.url.path == '/attachment/blobs') {
-      // The flush lists the account's blobs once per run, looking for
-      // orphans (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
-      // An empty store is nothing to sweep, and no proposal follows.
-      response = '{"blobs":[]}';
     } else {
       response = '{"snapshots":[],"next_cursor":{"value":null}}';
     }

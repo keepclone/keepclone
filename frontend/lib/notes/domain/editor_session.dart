@@ -226,13 +226,14 @@ class EditorSession extends ChangeNotifier {
   Future<void> removeLabel(String labelId) =>
       _noteService.removeLabel(noteId: _note.id, labelId: labelId);
 
-  /// Takes a blob off the note.
+  /// Takes a blob off the note, and deletes it.
   ///
-  /// **The reference goes and the bytes stay.** Reclaiming a blob is the
-  /// collection sweep's, once no note in the account names it
-  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`). Nothing is
-  /// mirrored here either: the shorter list arrives back through the
-  /// attachment watch, like every other field.
+  /// **Deleting is final**: the blob goes on this device and on the server
+  /// at the next flush, and no undo brings it back
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5) -- which
+  /// is why the viewer asks first. Nothing is mirrored here either: the
+  /// shorter list arrives back through the attachment watch, like every
+  /// other field.
   Future<void> detachBlob(String ciphertextHash) =>
       _noteService.detach(_note.id, ciphertextHash);
 

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../domain/blob_reclaim.dart';
 import '../domain/record_attention.dart';
 import '../domain/record_kind.dart';
 import '../domain/sync_status.dart';
@@ -29,10 +28,9 @@ import 'sync_status_text.dart';
 /// **It reads the status and loads nothing.** The rows ride on `SyncStatus`,
 /// so this screen and the icon are one fact rendered twice rather than two
 /// reads that can disagree — which is the defect `F001` removed one layer
-/// down. Two things it reads elsewhere, and each for its own reason: the next
-/// attempt moves with the clock and therefore cannot be a field on a value
-/// compared by value (`SyncModule.nextAttemptAt`), and the last reclaim is not
-/// one of the two axes ADR-0032 fixes (`SyncModule.lastReclaim`).
+/// down. One thing it reads elsewhere, for its own reason: the next attempt
+/// moves with the clock and therefore cannot be a field on a value compared
+/// by value (`SyncModule.nextAttemptAt`).
 ///
 /// **It shows records, never note content.** A record is named by its kind
 /// and the head of its id; which note that is, is answered by the marker on
@@ -102,8 +100,6 @@ class _Summary extends StatelessWidget {
             _SyncNowButton(),
           ],
         ),
-        const Divider(height: 24),
-        const _Reclaim(),
         const Divider(height: 24),
         Text('What is set aside', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
@@ -209,75 +205,6 @@ class _SyncNowButtonState extends State<_SyncNowButton> {
       );
     }
     return TextButton(onPressed: _syncNow, child: const Text('Sync now'));
-  }
-}
-
-/// What this device last freed from the account's blob store, and a control
-/// that does it now.
-///
-/// **Not derived from `SyncStatus`**, which everything else on this screen is:
-/// ADR-0032 fixes that value as the two axes plus what falls out of them, and
-/// when this device last tidied up is neither. So this is the one row with a
-/// listenable of its own (`SyncModule.lastReclaim`).
-class _Reclaim extends StatelessWidget {
-  const _Reclaim();
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<BlobReclaim?>(
-      valueListenable: context.read<SyncModule>().lastReclaim,
-      builder: (context, reclaim, _) => Row(
-        children: [
-          Expanded(
-            child: Text(
-              reclaimedFor(reclaim, DateTime.now()),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-          const SizedBox(width: 8),
-          const _ReclaimNowButton(),
-        ],
-      ),
-    );
-  }
-}
-
-/// Asks for a sweep now, and says nothing about the answer.
-///
-/// What it achieved lands on the line beside it, for the reason `Sync now`
-/// reports nothing either. It arms the sweep and asks for a flush — the rails
-/// it has to satisfy are facts of a flush, so this is the press getting a
-/// sweep that can actually propose something
-/// (`SyncModule.reclaimNow`).
-class _ReclaimNowButton extends StatefulWidget {
-  const _ReclaimNowButton();
-
-  @override
-  State<_ReclaimNowButton> createState() => _ReclaimNowButtonState();
-}
-
-class _ReclaimNowButtonState extends State<_ReclaimNowButton> {
-  bool _reclaiming = false;
-
-  Future<void> _reclaimNow() async {
-    final sync = context.read<SyncModule>();
-    setState(() => _reclaiming = true);
-    await sync.reclaimNow();
-    if (!mounted) return;
-    setState(() => _reclaiming = false);
-    await sync.refreshStatus();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_reclaiming) {
-      return const SizedBox(
-        width: 20,
-        height: 20,
-        child: CircularProgressIndicator(strokeWidth: 2),
-      );
-    }
-    return TextButton(onPressed: _reclaimNow, child: const Text('Reclaim now'));
   }
 }
 

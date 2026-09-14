@@ -141,25 +141,11 @@ class ApiTestClient(
             header("Authorization", "Bearer $token")
         }.andReturn()
 
-    fun listBlobs(token: String, after: String? = null): MvcResult =
-        mockMvc.get("/attachment/blobs") {
+    fun deleteBlob(token: String, ciphertextHash: String): MvcResult =
+        mockMvc.delete("/attachment/blobs/{ciphertextHash}", ciphertextHash) {
             declareApiVersion()
-            after?.let { param("after", it) }
             header("Authorization", "Bearer $token")
         }.andReturn()
-
-    fun collectBlobs(
-        token: String,
-        observedSeq: Long,
-        ciphertextHashes: List<String>,
-    ): MvcResult = postJson(
-        "/attachment/blobs:collect",
-        mapOf(
-            "observed_seq" to observedSeq,
-            "ciphertext_hashes" to ciphertextHashes,
-        ),
-        token,
-    )
 
     fun putJson(path: String, body: Map<String, Any?>, token: String? = null): MvcResult =
         mockMvc.put(path) {

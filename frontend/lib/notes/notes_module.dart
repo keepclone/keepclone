@@ -6,6 +6,7 @@ import '../core/transactor.dart';
 import '../database/app_database.dart';
 import '../settings/domain/settings_service.dart';
 import '../sync/domain/blob_service.dart';
+import '../sync/domain/blob_store.dart';
 import '../sync/domain/record_gateway.dart';
 import 'data/device_image_source.dart';
 import 'data/document_repository.dart';
@@ -34,11 +35,16 @@ class NotesModule implements Module {
   /// [blobService] is asked for the account's attachment pipeline when a copy
   /// needs a picture sealed again. Asked, because the pipeline belongs to one
   /// session and is built after this module, by the sync module.
+  ///
+  /// [blobStore] is handed over, because it is not per-session: it is the
+  /// one the sync module sends the deletes from, so a picture removed here
+  /// is a delete that module owes.
   NotesModule({
     required AppDatabase database,
     required RecordGateway recordGateway,
     required Transactor transactor,
     required SettingsService settingsService,
+    required BlobStore blobStore,
     required BlobService? Function() blobService,
   }) : noteService = NoteService(
          notes: NoteRepository(database),
@@ -46,6 +52,7 @@ class NotesModule implements Module {
          heldVersions: HeldNoteVersionRepository(database),
          gateway: recordGateway,
          transactor: transactor,
+         blobStore: blobStore,
          // Read at each purge rather than captured, so a window changed on
          // this device or another one takes effect without rebuilding
          // anything.

@@ -102,9 +102,14 @@ class AccountScreen extends StatelessWidget {
     // Read now rather than trusting the last periodic attempt: this dialog is
     // where the count decides whether the user loses work.
     await sync.refreshStatus();
+    // A delete that has not gone out is work too, and a costlier one to lose
+    // than an edit: nothing sends it again, and the bytes it would have
+    // freed go on counting against the account
+    // (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+    final undeleted = await sync.queuedBlobDeleteCount();
     if (!context.mounted) return;
 
-    final unsynced = sync.status.value.pendingChanges;
+    final unsynced = sync.status.value.pendingChanges + undeleted;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(

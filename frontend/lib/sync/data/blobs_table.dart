@@ -7,9 +7,11 @@ import 'package:drift/drift.dart';
 /// column. A blob is up to 10 MiB and immutable, so putting it in SQLite
 /// would put it in every query plan that touches this table for no gain.
 ///
-/// **Nothing evicts a row.** The account's reference set caps how many there
-/// can be, so the cache cannot grow past what the account holds, and a budget
-/// can be added later without changing anything here.
+/// **Nothing evicts a row a note still names.** A row goes when this device
+/// deletes the blob -- a picture taken off its note, or a note leaving the
+/// device (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+/// The bytes of a picture deleted on another device stay until something
+/// frees what no note names, which is later work.
 @DataClassName('BlobRow')
 class Blobs extends Table {
   /// SHA-256 of the sealed byte string, which is this blob's address on the
@@ -26,9 +28,9 @@ class Blobs extends Table {
   ///
   /// Null is the pending set: a blob this device attached and has not
   /// delivered is one this device holds the only copy of, so it is uploaded
-  /// again on every flush until this is written. A blob put *back* to null is
-  /// uploaded again rather than treated as lost, which is how the collection
-  /// sweep acts on a blob the account turns out no longer to hold.
+  /// again on every flush until this is written. A picture removed before it
+  /// was delivered takes its row with it, which is what takes it out of the
+  /// pending set: its bytes are owed a delete, never an upload.
   DateTimeColumn get uploadedAt => dateTime().nullable()();
 
   @override

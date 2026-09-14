@@ -25,7 +25,7 @@ class AttachmentTooLarge implements Exception {
       'AttachmentTooLarge: $sizeBytes bytes, and the limit is $limit';
 }
 
-/// A blob neither this device nor the account holds any more.
+/// A blob this device does not hold and the account never stored.
 class BlobUnavailable implements Exception {
   const BlobUnavailable(this.ciphertextHash);
 
@@ -33,6 +33,21 @@ class BlobUnavailable implements Exception {
 
   @override
   String toString() => 'BlobUnavailable: nothing holds $ciphertextHash';
+}
+
+/// A blob a device deleted, which this device does not hold.
+///
+/// Not a failure to show. The picture was taken off its note somewhere, and
+/// this device simply has not received that edit yet; the note is drawn
+/// without it until the edit arrives
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+class BlobDeleted implements Exception {
+  const BlobDeleted(this.ciphertextHash);
+
+  final String ciphertextHash;
+
+  @override
+  String toString() => 'BlobDeleted: the account deleted $ciphertextHash';
 }
 
 /// Bytes that arrived from the server and are not the bytes that address
@@ -56,8 +71,8 @@ class BlobAddressMismatch implements Exception {
 /// The default [BlobService.onActivity]: a pipeline nobody is watching.
 void _saysNothing(SyncActivity activity) {}
 
-/// The attachment pipeline: seal bytes, keep them, deliver them, and fetch
-/// one back on demand.
+/// The attachment pipeline: seal bytes, keep them, deliver them, delete them,
+/// and fetch one back on demand.
 ///
 /// The only thing that holds the envelope, the store and the transport at
 /// once, and the only one of the three the rest of the app calls. Nothing
@@ -127,22 +142,32 @@ class BlobService {
   /// The attachment at [ciphertextHash], opened.
   ///
   /// Local bytes first, and a download only for what something is about to
-  /// draw: a device holds the account's whole reference set while caching
-  /// almost none of the bytes, which is what keeps the reference set free to
-  /// compute.
+  /// draw.
   ///
   /// A blob that arrives is checked against its own address before any key is
   /// tried, and nothing is kept until it has both hashed and opened.
   ///
-  /// Throws [BlobUnavailable] when the account no longer holds it,
-  /// [BlobAddressMismatch] when the bytes are not the ones asked for, and
-  /// [DecryptionFailure] when no key on this device opens them.
+  /// **"Deleted" is asked once per address per process.** The answer is
+  /// remembered in the store ([BlobStore.rememberDeletedOnAccount]), so a
+  /// redraw of the same picture is told again without a download -- and the
+  /// notes read models leave the address out once it is remembered.
+  ///
+  /// Throws [BlobDeleted] when a device deleted it, [BlobUnavailable] when the
+  /// account never stored it, [BlobAddressMismatch] when the bytes are not the
+  /// ones asked for, and [DecryptionFailure] when no key on this device opens
+  /// them.
   Future<List<int>> open(String ciphertextHash) async {
     final held = await _store.bytesOf(ciphertextHash);
     if (held != null) return _envelope.open(held);
+    if (_store.isDeletedOnAccount(ciphertextHash)) {
+      throw BlobDeleted(ciphertextHash);
+    }
 
-    final fetched = await _transport.download(ciphertextHash);
-    if (fetched == null) throw BlobUnavailable(ciphertextHash);
+    final fetched = switch (await _transport.download(ciphertextHash)) {
+      BlobArrived(:final bytes) => bytes,
+      BlobNeverStored() => throw BlobUnavailable(ciphertextHash),
+      BlobDeletedOnAccount() => throw _deletedOnAccount(ciphertextHash),
+    };
 
     final actual = sha256Hex(fetched);
     if (actual != ciphertextHash) {
@@ -224,10 +249,12 @@ class BlobService {
         rethrow;
       } on ApiException catch (error) {
         if (_isRefusal(error)) {
-          // This build sealed or hashed wrongly, or the server's ceiling is
-          // below what `attach` refuses against. Severe and still pending: a
-          // fixed build or a raised ceiling heals it, where dropping the row
-          // would lose the only copy there is.
+          // This build sealed or hashed wrongly, the server's ceiling is
+          // below what `attach` refuses against, or the address was deleted
+          // while this device still owed its upload -- which nothing here
+          // lets happen, since a removal takes the row. Severe and still
+          // pending: a fixed build or a raised ceiling heals the first two,
+          // where dropping the row would lose the only copy there is.
           _logger.severe('the server refused a blob: ${error.error}');
           continue;
         }
@@ -239,11 +266,58 @@ class BlobService {
     }
   }
 
+  /// Sends every delete this device owes the server, and removes what the
+  /// device holds at each address.
+  ///
+  /// **The first step of the flush, before the pull and the push.** On a
+  /// full account the push of an edit adds a version, so the room a delete
+  /// frees has to be free before that version asks for it
+  /// (`SyncEngine`, `doc/adr/0014-attachments-as-content-addressed-blobs.md`
+  /// §7).
+  ///
+  /// For each queued address, in this order: the local bytes go, the server
+  /// is told, and the debt is settled. A delete the server answered has no
+  /// failure of its own -- it answers the same for every address -- so a row
+  /// is forgotten exactly when a request for it came back.
+  ///
+  /// It does not throw for a server it cannot reach: being offline is an
+  /// expected state here, so the pass stops and the rest stay queued for a
+  /// later flush. A refused *session* is not that, and goes on to end the
+  /// flush.
+  ///
+  /// It reports no activity. A delete carries no body and is over in one
+  /// round trip, so saying so would strobe the icon for nothing.
+  Future<void> deletePending() async {
+    for (final ciphertextHash in await _store.queuedDeletes()) {
+      await _store.removeHeld(ciphertextHash);
+      try {
+        await _transport.delete(ciphertextHash);
+      } on SessionRejected {
+        rethrow;
+      } on ApiException catch (error) {
+        _logger.info(
+          'could not delete a blob (${error.message}); it stays queued',
+        );
+        return;
+      }
+      await _store.settleDelete(ciphertextHash);
+    }
+  }
+
+  /// What [open] throws for an address the account says is deleted, having
+  /// remembered the answer.
+  BlobDeleted _deletedOnAccount(String ciphertextHash) {
+    _store.rememberDeletedOnAccount(ciphertextHash);
+    return BlobDeleted(ciphertextHash);
+  }
+
   /// Whether the server refused this blob rather than failing to take it.
   ///
   /// The difference decides whether the rest of the pending set is worth
   /// trying: a refusal is about one blob, and everything else — unreachable,
   /// a timeout, a 5xx — is about the server, so the pass stops.
   bool _isRefusal(ApiException error) =>
-      error.error == blobHashMismatch || error.error == blobTooLarge;
+      error.error == blobHashMismatch ||
+      error.error == blobTooLarge ||
+      error.error == blobDeleted;
 }

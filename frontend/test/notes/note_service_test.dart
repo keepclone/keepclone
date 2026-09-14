@@ -19,11 +19,14 @@ import 'package:keepclone/notes/domain/note_list_item.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/notes/domain/note_sort_direction.dart';
 import 'package:keepclone/notes/domain/note_sort_order.dart';
+import 'package:keepclone/sync/data/blob_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/blob_store.dart';
 import 'package:keepclone/sync/domain/record_gateway.dart';
 import 'package:keepclone/sync/domain/deleted_record.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 
+import '../support/test_blobs.dart';
 import '../support/test_services.dart';
 
 /// A gateway whose promise cannot be written, which is the failure the
@@ -1140,6 +1143,7 @@ void main() {
       heldVersions: HeldNoteVersionRepository(database),
       gateway: _FailingGateway(database),
       transactor: DatabaseTransactor(database),
+      blobStore: _blobStoreOver(database),
     );
 
     await check(failing.updateTitle(note.id, 'typed')).throws<StateError>();
@@ -1255,6 +1259,7 @@ void main() {
         heldVersions: HeldNoteVersionRepository(database),
         gateway: _FailingGateway(database),
         transactor: DatabaseTransactor(database),
+        blobStore: _blobStoreOver(database),
       );
 
       await check(
@@ -1350,6 +1355,7 @@ void main() {
       heldVersions: HeldNoteVersionRepository(database),
       gateway: services.gateway,
       transactor: _RefusingTransactor(),
+      blobStore: _blobStoreOver(database),
     );
 
     await check(unguarded.createNote()).throws<StateError>();
@@ -1874,3 +1880,7 @@ NoteSnapshot remoteSnapshot({
     document: document,
   );
 }
+
+/// A blob store over [database] whose bytes never reach a filesystem.
+BlobStore _blobStoreOver(AppDatabase database) =>
+    BlobStore(repository: BlobRepository(database), bytes: InMemoryBlobBytes());

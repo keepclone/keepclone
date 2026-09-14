@@ -30,6 +30,8 @@ there from the camera or the gallery
 ([`attachments.md`](attachments.md),
 [ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
 [ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)).
-A drawing and a voice recording are not, and nothing sweeps the blobs no note
-references any more.
+Removing a picture deletes its blob on the device and on the account, and so
+does a note leaving the device. A drawing and a voice recording are not
+built, a picture another device deleted keeps its bytes here, and nothing
+downloads a picture before something draws it.
 See [`doc/prototype.md`](../../../doc/prototype.md) for the fuller picture.

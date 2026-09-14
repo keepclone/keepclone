@@ -6,12 +6,12 @@ import com.keepclone.backend.account.AccountHasRecordsException
 import com.keepclone.backend.account.KeyMaterialExistsException
 import com.keepclone.backend.account.KeyMaterialMissingException
 import com.keepclone.backend.account.RegistrationClosedException
-import com.keepclone.backend.attachment.AccountSeqMovedException
+import com.keepclone.backend.attachment.BlobDeletedException
 import com.keepclone.backend.attachment.BlobHashMalformedException
 import com.keepclone.backend.attachment.BlobHashMismatchException
 import com.keepclone.backend.attachment.BlobNotFoundException
 import com.keepclone.backend.attachment.BlobTooLargeException
-import com.keepclone.backend.attachment.dto.ACCOUNT_SEQ_MOVED
+import com.keepclone.backend.attachment.dto.BLOB_DELETED
 import com.keepclone.backend.attachment.dto.BLOB_HASH_MALFORMED
 import com.keepclone.backend.attachment.dto.BLOB_HASH_MISMATCH
 import com.keepclone.backend.attachment.dto.BLOB_NOT_FOUND
@@ -122,23 +122,28 @@ class ApiExceptionHandler {
         error(HttpStatus.INSUFFICIENT_STORAGE, ACCOUNT_FULL)
 
     /**
-     * A 404 that means "this account holds no such blob", which a client has
-     * to tell apart from a wrong URL -- it is what says re-upload rather than
-     * retry, so it carries the code rather than an empty body.
+     * A 404 that means "this account never stored anything here", which a
+     * client has to tell apart from a wrong URL -- and from a deleted blob --
+     * so it carries the code rather than an empty body.
      */
     @ExceptionHandler(BlobNotFoundException::class)
     fun handleBlobNotFound(exception: BlobNotFoundException) =
         error(HttpStatus.NOT_FOUND, BLOB_NOT_FOUND)
 
     /**
-     * A 409 that means "the account moved while you were deciding". The
-     * caller has to tell it apart from a refused blob: nothing was deleted,
-     * and the way on is to pull, recompute the reference set and propose
-     * again -- never to retry the same proposal.
+     * A 410 that means "a device deleted this blob", on a download and on an
+     * upload alike.
+     *
+     * Not a 404, because the two tell a device opposite things. An address
+     * never stored may still receive its bytes -- a sibling's upload can be
+     * on its way -- so the device asks again later. A deleted address never
+     * will, since the marker refuses the bytes, so the device stops asking
+     * and draws the note without the picture
+     * (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
      */
-    @ExceptionHandler(AccountSeqMovedException::class)
-    fun handleAccountSeqMoved(exception: AccountSeqMovedException) =
-        error(HttpStatus.CONFLICT, ACCOUNT_SEQ_MOVED)
+    @ExceptionHandler(BlobDeletedException::class)
+    fun handleBlobDeleted(exception: BlobDeletedException) =
+        error(HttpStatus.GONE, BLOB_DELETED)
 
     @ExceptionHandler(MethodArgumentNotValidException::class)
     fun handleValidation(exception: MethodArgumentNotValidException): ResponseEntity<Map<String, String>> {

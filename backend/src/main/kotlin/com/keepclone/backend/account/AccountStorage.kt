@@ -23,10 +23,11 @@ data class StorageFigures(val count: Long, val bytes: Long)
  * the consumer imports it
  * (`doc/adr/0025-backend-slices-own-their-tables.md`). The ordinary
  * direction is not available: `attachment/` already imports `account/` for
- * [AccountSequence], so an `account -> attachment` edge would close the
- * package cycle that decision exists to prevent, and an `account -> sync`
- * edge would be the first arrow ever pointing into `sync/`. Inverting both
- * ports leaves every arrow pointing at `account/`.
+ * [StorageCeiling] and [AccountFullException], because an upload asks for
+ * room and is refused with them, so an `account -> attachment` edge would
+ * close the package cycle that decision exists to prevent, and an
+ * `account -> sync` edge would be the first arrow ever pointing into
+ * `sync/`. Inverting both ports leaves every arrow pointing at `account/`.
  *
  * So this is not a class waiting to be tidied into `sync/`. Moving it there
  * restores the cycle, and only `cairn arch check` would say so.

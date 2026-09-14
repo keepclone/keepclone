@@ -15,27 +15,21 @@ may_depend_on:
       another account's token even when that account names its hash exactly.
   - slice: account
     via:
-      - com.keepclone.backend.account.AccountSequence
       - com.keepclone.backend.account.BlobStorage
       - com.keepclone.backend.account.StorageFigures
       - com.keepclone.backend.account.StorageCeiling
       - com.keepclone.backend.account.AccountFullException
     why: >-
-      Collection refuses a proposal computed from an account position the
-      account has since left behind, and the position is `accounts.last_seq` —
-      `account/`'s column. It is asked through a class that states the one
-      question and holds the row against allocation while the answer is acted
-      on, rather than by reading the table from here.
+      Whether a new blob fits the account's storage limit is `account/`'s
+      question, because the limit is on the account row: it is asked through
+      `StorageCeiling`, which reads the limit and holds the row while the
+      upload stores what it was told fits, and a refusal is
+      `AccountFullException`.
 
       And what an account's blobs cost is asked of this slice rather than
       answered by it: `account/` declares `BlobStorage` and this slice
       implements it, which keeps the one arrow between them pointing the way
       it already pointed.
-
-      Whether a new blob fits the account's storage limit is asked the same
-      way rail 3 is: through `StorageCeiling`, which reads the limit off the
-      account row and holds it while the upload stores what it was told
-      fits.
 
 approved_exceptions: []
 

@@ -1,17 +1,9 @@
 package com.keepclone.backend.attachment
 
 import com.keepclone.backend.account.AccountFullException
-import com.keepclone.backend.account.AccountSequence
 import com.keepclone.backend.account.StorageCeiling
-import com.keepclone.backend.attachment.dto.ACCOUNT_SEQ_MOVED
-import com.keepclone.backend.attachment.dto.BLOB_TOO_YOUNG
-import com.keepclone.backend.attachment.dto.BlobPageDto
-import com.keepclone.backend.attachment.dto.BlobSummaryDto
 import com.keepclone.backend.attachment.dto.CIPHERTEXT_HASH_ALGORITHM
 import com.keepclone.backend.attachment.dto.CIPHERTEXT_HASH_PATTERN
-import com.keepclone.backend.attachment.dto.CollectBlobsRequest
-import com.keepclone.backend.attachment.dto.CollectBlobsResponse
-import com.keepclone.backend.attachment.dto.KeptBlobDto
 import com.keepclone.backend.attachment.dto.StoredBlobDto
 import com.keepclone.backend.auth.AuthenticatedDevice
 import org.springframework.stereotype.Service
@@ -30,46 +22,42 @@ class BlobHashMismatchException : RuntimeException("hash mismatch")
 /** An upload past the per-blob ceiling, refused before anything is stored. */
 class BlobTooLargeException : RuntimeException("blob too large")
 
-/** An address this account does not hold. */
+/** An address this account never stored anything at. */
 class BlobNotFoundException : RuntimeException("blob not found")
 
-/**
- * A collection proposal computed from an account position the account has
- * since left behind.
- */
-class AccountSeqMovedException : RuntimeException("account seq moved")
+/** An address a device deleted, which takes no bytes and gives none back. */
+class BlobDeletedException : RuntimeException("blob deleted")
 
 /** Where an upload ended up, and whether this call is what put it there. */
 data class UploadOutcome(val blob: StoredBlobDto, val wasStored: Boolean)
 
 /**
  * Stores an account's encrypted attachments, hands them back by address, and
- * removes the ones a device has shown are unreferenced.
+ * deletes the ones a device says go.
  *
  * It never looks inside a blob. The only thing computed over the bytes is the
  * digest that checks the address they were sent to, which reads a checksum
  * rather than content -- nothing here parses, sniffs, transforms, compresses,
  * thumbnails, indexes or logs them
- * (`doc/adr/0001-server-never-reads-note-content.md`). Deciding which blobs
- * are still referenced is the client's, because only a client can read the
- * documents that reference them; this side executes and understands nothing
- * (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+ * (`doc/adr/0001-server-never-reads-note-content.md`). Which blobs go is the
+ * client's to say, because only a client can read the documents that name
+ * them; this side executes the delete and understands nothing
+ * (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
  */
 @Service
 class AttachmentService(
     private val blobs: BlobsRepository,
-    private val accountSequence: AccountSequence,
     private val ceiling: StorageCeiling,
     private val transactions: TransactionOperations,
-    private val properties: AttachmentProperties,
+    properties: AttachmentProperties,
 ) {
 
     private val maxBlobBytes = properties.maxBlobSize.toBytes()
     private val hashShape = Regex(CIPHERTEXT_HASH_PATTERN)
 
     /**
-     * Stores [body] under [ciphertextHash], or refreshes the blob already
-     * there.
+     * Stores [body] under [ciphertextHash], or answers that the account
+     * already holds it.
      *
      * The client names the address and this verifies it, which is what makes
      * the call idempotent by construction: a PUT to a known URL can be
@@ -94,6 +82,7 @@ class AttachmentService(
      * @throws BlobHashMalformedException when the address is not a hash
      * @throws BlobTooLargeException when the body exceeds the per-blob cap
      * @throws BlobHashMismatchException when the bytes hash to something else
+     * @throws BlobDeletedException when a device deleted this address
      * @throws AccountFullException when the blob is new to the account and
      *   the account has no room for it
      */
@@ -124,97 +113,55 @@ class AttachmentService(
     /**
      * The bytes stored under [ciphertextHash], exactly as they arrived.
      *
-     * @throws BlobNotFoundException when this account holds no such address,
-     *   which is what tells an uploading device to re-upload rather than to
-     *   retry -- the residual race of
-     *   `doc/adr/0014-attachments-as-content-addressed-blobs.md` heals through
-     *   precisely this answer.
+     * @throws BlobNotFoundException when this account never stored anything
+     *   at the address, which tells a device the bytes may still be on their
+     *   way
+     * @throws BlobDeletedException when a device deleted the address, which
+     *   tells a device to stop asking
      */
     @Transactional(readOnly = true)
     fun download(caller: AuthenticatedDevice, ciphertextHash: String): ByteArray {
         requireWellFormed(ciphertextHash)
-        return blobs.findBytes(caller.accountId, ciphertextHash)
-            ?: throw BlobNotFoundException()
+        return when (val found = blobs.find(caller.accountId, ciphertextHash)) {
+            null -> throw BlobNotFoundException()
+            FoundBlob.Deleted -> throw BlobDeletedException()
+            is FoundBlob.Stored -> found.bytes
+        }
     }
 
     /**
-     * A page of what the account is storing, as `(hash, size)` and never as
-     * bytes.
+     * Deletes the blob at [ciphertextHash], leaving a marker that refuses it
+     * from now on.
      *
-     * This is the stored set a collecting device subtracts its reference set
-     * from, so it is walked in full by anything that collects -- which is why
-     * neither this nor the statement under it ever names the `bytes` column.
+     * Answers the same for a stored blob, a marker and an address never
+     * stored, so every device that forgets a note may send the same deletes
+     * and a repeat after a lost ack is harmless. An address never stored gets
+     * a marker too: the bytes of a picture removed while its upload was
+     * still out are exactly what must not land there afterwards.
+     *
+     * **It never asks [StorageCeiling].** A delete adds no bytes, and it is
+     * how a full account gets room back; a ceiling that could refuse it
+     * would leave that account no exit
+     * (`doc/adr/0035-an-accounts-storage-is-bounded.md` §4). It takes no
+     * lock on the account row either, so it never waits behind an upload
+     * asking for room.
+     *
+     * @throws BlobHashMalformedException when the address is not a hash
      */
-    @Transactional(readOnly = true)
-    fun list(caller: AuthenticatedDevice, after: String?): BlobPageDto {
-        after?.let(::requireWellFormed)
-        val pageSize = properties.listPageSize
-        val page = blobs.page(caller.accountId, after, pageSize)
-        return BlobPageDto(
-            blobs = page.map { BlobSummaryDto(it.ciphertextHash, it.sizeBytes) },
-            // A full page may have more behind it; a short one is the end.
-            nextAfter = page.lastOrNull()
-                ?.takeIf { page.size == pageSize }
-                ?.ciphertextHash,
-        )
-    }
-
-    /**
-     * Removes the proposed blobs the two server-side rails allow, and names
-     * what it kept.
-     *
-     * The order inside the transaction is the mechanism:
-     *
-     * 1. **Rail 3** asks whether the account has allocated a sequence since
-     *    the proposing device computed its reference set, *and holds the
-     *    account against allocating one for the rest of this transaction*. A
-     *    push landing in that gap carries references this proposal never saw,
-     *    so the whole proposal goes rather than part of it.
-     * 2. **Rail 4** is the age predicate inside the delete itself. A blob
-     *    younger than the grace window survives, because an upload consumes
-     *    no `seq` and rail 3 therefore cannot see a sibling that has stored a
-     *    blob and not yet pushed the note referencing it.
-     * 3. What is still there afterwards is what rail 4 kept, and it is read
-     *    back rather than predicted -- so no timestamp is ever read out of the
-     *    table and the two answers cannot disagree.
-     *
-     * @throws AccountSeqMovedException when the account moved, refusing every
-     *   named blob rather than the ones a fresher view would have spared
-     */
-    @Transactional
-    fun collect(
-        caller: AuthenticatedDevice,
-        request: CollectBlobsRequest,
-    ): CollectBlobsResponse {
-        request.ciphertextHashes.forEach(::requireWellFormed)
-        val moved =
-            accountSequence.hasAdvancedSince(caller.accountId, request.observedSeq)
-        if (moved) throw AccountSeqMovedException()
-
-        val proposed = request.ciphertextHashes.distinct()
-        val collected = blobs.deleteOlderThan(
-            accountId = caller.accountId,
-            ciphertextHashes = proposed,
-            graceSeconds = properties.collectionGracePeriod.toSeconds(),
-        )
-        val kept = blobs.existing(caller.accountId, proposed)
-
-        return CollectBlobsResponse(
-            collected = collected,
-            kept = kept.map { KeptBlobDto(it, BLOB_TOO_YOUNG) },
-        )
+    fun delete(caller: AuthenticatedDevice, ciphertextHash: String) {
+        requireWellFormed(ciphertextHash)
+        blobs.markDeleted(caller.accountId, ciphertextHash)
     }
 
     /**
      * Writes [bytes] under [ciphertextHash], asking for room only when the
-     * account does not hold them already; true when this call inserted the
-     * row.
+     * address is free; true when this call inserted the row.
      *
-     * **A dedup hit is never refused.** It adds nothing to the figure, and
-     * it is the upload a device repeats after a lost ack or when it attaches
-     * an image the account already has -- refusing it on a full account
-     * would hold a note back for bytes that are stored. It stays the one
-     * statement it always was, unlocked.
+     * **A blob the account holds is never refused, and never written.** It
+     * adds nothing to the figure, and it is the upload a device repeats after
+     * a lost ack -- refusing it on a full account would hold back bytes that
+     * are stored. **A marker is refused before the ceiling is asked**, since
+     * no amount of room would let those bytes in.
      *
      * A new blob is checked and written in one short transaction, because the
      * check holds the account row until the row it allowed is committed: a
@@ -223,30 +170,33 @@ class AttachmentService(
      * so the connection is held for a lock, two sums and an insert, never for
      * the network.
      *
-     * Whether the account holds the blob is read before the lock, which
-     * leaves two narrow edges, both accepted. Two devices uploading the same
-     * new blob at the last of the room can see the second refused though the
-     * first stored it; its retry is a dedup hit. And a blob collected between
-     * the hit and the upsert comes back uncounted -- it has to have aged past
-     * the grace window and been proposed in that instant, and it re-adds the
-     * bytes collection just freed, so the overshoot is at most one blob
-     * another upload fitted into the same gap.
+     * Where the address stands is read before the lock, which leaves three
+     * narrow edges, all accepted. Two devices uploading the same new blob at
+     * the last of the room can see the second refused though the first
+     * stored it; its retry finds the blob held. A delete landing between that
+     * read and the insert makes the insert conflict, and the upload is
+     * refused as deleted all the same. And a delete landing after a read
+     * that found the blob held answers the upload with a 200 for bytes that
+     * are already gone -- which only a device that has not heard of the
+     * delete can be sending, and its next download says so.
      */
     private fun store(
         accountId: UUID,
         ciphertextHash: String,
         bytes: ByteArray,
     ): Boolean {
-        val held = blobs.existing(accountId, listOf(ciphertextHash))
-        if (held.isNotEmpty()) {
-            return blobs.upsert(accountId, ciphertextHash, bytes)
+        val written = when (blobs.stateOf(accountId, ciphertextHash)) {
+            BlobState.STORED -> BlobInsert.ALREADY_STORED
+            BlobState.DELETED -> BlobInsert.DELETED
+            null -> checkNotNull(
+                transactions.execute {
+                    ceiling.requireRoom(accountId, bytes.size.toLong())
+                    blobs.insert(accountId, ciphertextHash, bytes)
+                },
+            )
         }
-        return checkNotNull(
-            transactions.execute {
-                ceiling.requireRoom(accountId, bytes.size.toLong())
-                blobs.upsert(accountId, ciphertextHash, bytes)
-            },
-        )
+        if (written == BlobInsert.DELETED) throw BlobDeletedException()
+        return written == BlobInsert.INSERTED
     }
 
     private fun requireWellFormed(ciphertextHash: String) {

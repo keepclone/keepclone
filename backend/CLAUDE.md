@@ -50,12 +50,15 @@ enough to launch Gradle — do not add a system JDK requirement.
 - **`snapshots:purge` must refuse to delete the highest `seq` for a note.**
   The purge list comes from client-side logic; this rail is what stops a
   buggy client from deleting a note's only remaining content.
-- **The same division of labour governs attachments, with two rails here.**
-  Which blobs are unreferenced is decided on the device -- only a client can
-  read the documents that reference them -- and this side refuses a proposal
-  whose `observed_seq` the account has moved past, and any blob younger than
-  the grace window. The first is a *locking* read of the account row, not a
-  comparison; `backend/doc/architecture/persistence.md` says why (ADR-0014).
+- **The same division of labour governs attachments: the device decides,
+  this side executes.** Which blobs go is said by the device that removes a
+  picture or forgets a note -- only a client can read which blobs a note
+  names -- and `DELETE /attachment/blobs/{hash}` carries it out blind,
+  answering 204 whatever it finds. Nothing here lists an account's blobs or
+  works out which are unreferenced. A delete leaves a marker, and the marker
+  refuses the address: 410 `blob_deleted` on a download and on an upload.
+  An upload must never write the row it conflicts with;
+  `backend/doc/architecture/persistence.md` says why (ADR-0014).
 - **Never add a column that attributes a blob to a note.** Not a record id,
   not a reference count, not a device id. The server may sum bytes per
   account and per record, and may never say what a note holds *including* its
@@ -74,10 +77,10 @@ enough to launch Gradle — do not add a system JDK requirement.
   either interface into the slice that implements it (ADR-0025).
 - **The storage ceiling never refuses a way out.** `StorageCeiling` is asked
   by push and by an upload of a new blob, and by nothing else:
-  `records:purge`, `snapshots:purge`, `blobs:collect` and
+  `records:purge`, `snapshots:purge`, `DELETE /attachment/blobs/{hash}` and
   `PUT /account/key-material` must never ask it, or a full account has no
   exit. A write is charged only what it adds, measured on the request as the
-  size caps are — a replay or a dedup hit is never refused — and the check
+  size caps are — a replayed push or upload is never refused — and the check
   holds the account row until the write commits (ADR-0035).
 - **`seq` comes from the account's counter under the advisory lock** — never
   from a Postgres sequence (it does not roll back) and never from
@@ -119,10 +122,9 @@ enough to launch Gradle — do not add a system JDK requirement.
   and `attachment_blobs`**, which need `insert ... on conflict do nothing
   returning`, `greatest(...)` upserts, keyset scans and a `returning` delete
   that JPA cannot express. Do not "unify" these; each is used where it fits.
-  The two native queries outside them are on `AccountRepository` —
-  `lockAndReadLastSeq` and `lockAndReadStorageLimit` — because JPA's
-  `PESSIMISTIC_WRITE` can only render `for update` and the lock mode there is
-  the point.
+  The one native query outside them is `AccountRepository`'s
+  `lockAndReadStorageLimit`, because JPA's `PESSIMISTIC_WRITE` can only
+  render `for update` and the lock mode there is the point.
 - **DTOs are Kotlin data classes with camelCase properties.** The wire
   format is snake_case, handled globally by
   `spring.jackson.property-naming-strategy` — do not annotate per field.

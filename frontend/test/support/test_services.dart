@@ -92,6 +92,7 @@ class TestServices {
       heldVersions: heldVersions ?? HeldNoteVersionRepository(database),
       gateway: gateway,
       transactor: shared,
+      blobStore: blobStore,
       trashWindow: () => trashWindow ?? settings.current.trashWindow,
       blobService: blobService ?? () => signedInBlobs,
       logger: noteLogger,
@@ -158,8 +159,10 @@ class TestServices {
 
   final Transactor transactor;
 
-  /// The attachment cache, over bytes that never reach a filesystem. The
-  /// sync module needs one whether or not the test is about attachments.
+  /// The attachment cache, over bytes that never reach a filesystem, and the
+  /// one the note service queues its deletes in -- as `app.dart` hands one
+  /// store to both modules. The sync module needs one whether or not the
+  /// test is about attachments.
   final BlobStore blobStore;
 
   /// The attachment pipeline over [blobStore], with the account's test keys.

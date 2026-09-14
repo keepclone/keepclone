@@ -16,10 +16,10 @@ tombstone reaches the sibling -> fetch a record by id -> purge an old
 version and confirm the newest is refused -> confirm a push naming a version
 another device has replaced is refused by name and lands once it names the
 one that won -> store an attachment under the address its ciphertext hashes to,
-read it back byte for byte, and confirm the two server-side collection rails
-refuse a stale proposal and spare a blob that is still young -> ask what the
-account is storing and confirm each figure moves by exactly what was pushed,
-uploaded and purged -> confirm a fresh account is told the limit this stack
+read it back byte for byte, delete it, and confirm the address it leaves
+refuses a download and an upload alike -> ask what the account is storing and
+confirm each figure moves by exactly what was pushed, uploaded, purged and
+deleted -> confirm a fresh account is told the limit this stack
 holds it to, and, on a stack started with a default, that a push and an
 upload one byte past it are refused -> confirm a second
 account sees none of it and that unauthenticated calls are rejected.
@@ -639,9 +639,8 @@ def run(api: Api, storage_default_bytes: int | None) -> Checks:
     )
     status, again = api.put_bytes(f"/attachment/blobs/{address}", blob, token_a)
     again = again or {}
-    # 200 rather than 201: the account already held these bytes. It is not a
-    # no-op all the same -- it makes the blob young again, so the grace window
-    # protects it from collection once more.
+    # 200 rather than 201: the account already held these bytes, which is the
+    # upload a device repeats after a lost ack. It writes nothing.
     check(
         "the same bytes uploaded twice are stored once",
         status == 200 and again.get("ciphertext_hash") == address,
@@ -676,72 +675,68 @@ def run(api: Api, storage_default_bytes: int | None) -> Checks:
     absent = blob_address(ciphertext("never uploaded"))
     status, missing = api.get_bytes(f"/attachment/blobs/{absent}", token_a)
     missing = missing if isinstance(missing, dict) else {}
-    # The code, not an empty body: it is what tells an uploading device to
-    # send the bytes again rather than to retry the fetch.
+    # The code, not an empty body: a device has to tell an address nobody
+    # stored anything at -- the bytes may still be on their way -- apart from
+    # one a device deleted, which it stops asking for.
     check(
-        "a hash the account does not hold answers the re-upload code",
+        "a hash the account never stored answers not found",
         status == 404 and missing.get("error") == "blob_not_found",
         f"status={status} body={json.dumps(missing)}",
     )
 
-    status, listing = api.get("/attachment/blobs", token_a)
-    listing = listing if isinstance(listing, dict) else {}
-    listed = {b["ciphertext_hash"]: b["size_bytes"] for b in listing.get("blobs", [])}
+    # Deleting is the device's act: it removes a picture or forgets a note and
+    # says which addresses go. The server deletes the bytes and keeps a marker
+    # (doc/adr/0014-attachments-as-content-addressed-blobs.md §5).
+    status, _ = api.delete(f"/attachment/blobs/{address}", token_a)
+    check("a device deletes a blob", status == 204, f"status={status}")
+    status, gone = api.get_bytes(f"/attachment/blobs/{address}", token_b)
+    gone = gone if isinstance(gone, dict) else {}
     check(
-        "the listing names each blob's size, and never its bytes",
-        status == 200 and listed.get(address) == len(blob),
-        f"status={status} body={json.dumps(listing)}",
+        "and a sibling is told it is deleted, not that it was never there",
+        status == 410 and gone.get("error") == "blob_deleted",
+        f"status={status} body={json.dumps(gone)}",
     )
-
-    # Rail 3: the proposal names the account position it was computed from,
-    # and the whole of it is refused if the account has moved since -- a note
-    # written in that gap carries references the proposing device never saw.
-    _, drained = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
-    observed = int(drained["next_cursor"]["value"])
-    api.post(
-        "/sync/push",
-        push_payload(str(uuid.uuid4()), str(uuid.uuid4()), json.dumps({"v": "x"})),
-        token_b,
-    )
-    status, stale = api.post(
-        "/attachment/blobs:collect",
-        {"observed_seq": observed, "ciphertext_hashes": [address]},
-        token_a,
-    )
-    stale = stale or {}
+    # The only bytes that can arrive at a deleted address are the deleted ones,
+    # from a device that has not heard of the delete yet.
+    status, refused = api.put_bytes(f"/attachment/blobs/{address}", blob, token_b)
+    refused = refused or {}
     check(
-        "a proposal computed before another device wrote is refused whole",
-        status == 409 and stale.get("error") == "account_seq_moved",
-        f"status={status} body={json.dumps(stale)}",
+        "the deleted bytes uploaded again are refused",
+        status == 410 and refused.get("error") == "blob_deleted",
+        f"status={status} body={json.dumps(refused)}",
     )
-
-    # Rail 4: an upload consumes no seq, so rail 3 cannot see one. This blob
-    # was uploaded a moment ago, which is exactly the sibling that has stored
-    # a blob and not yet pushed the note referencing it.
-    _, drained = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
-    status, kept = api.post(
-        "/attachment/blobs:collect",
-        {
-            "observed_seq": int(drained["next_cursor"]["value"]),
-            "ciphertext_hashes": [address],
-        },
-        token_a,
-    )
-    kept = kept or {}
+    status, _ = api.get_bytes(f"/attachment/blobs/{address}", token_a)
+    check("and nothing was stored", status == 410, f"status={status}")
+    status, _ = api.delete(f"/attachment/blobs/{address}", token_b)
     check(
-        "a blob younger than the grace window survives, and is named as kept",
-        status == 200
-        and kept.get("collected") == []
-        and [k["ciphertext_hash"] for k in kept.get("kept", [])] == [address]
-        and kept["kept"][0]["reason"] == "too_young",
-        f"status={status} body={json.dumps(kept)}",
-    )
-    status, still_there = api.get_bytes(f"/attachment/blobs/{address}", token_a)
-    check(
-        "and is still there afterwards",
-        status == 200 and still_there == blob,
+        "a second device forgetting the same note deletes again, harmlessly",
+        status == 204,
         f"status={status}",
     )
+
+    removed_early = ciphertext("a picture removed before its upload went out")
+    early_address = blob_address(removed_early)
+    status, _ = api.delete(f"/attachment/blobs/{early_address}", token_a)
+    check(
+        "an address never stored accepts a delete",
+        status == 204,
+        f"status={status}",
+    )
+    status, _ = api.put_bytes(
+        f"/attachment/blobs/{early_address}", removed_early, token_a
+    )
+    check(
+        "and refuses the upload that arrives after it",
+        status == 410,
+        f"status={status}",
+    )
+
+    # Nothing infers that a blob is unreferenced any more, so there is nothing
+    # to enumerate. Not a 404 on a real server: an unmapped path is answered
+    # through the error dispatch, which carries no session, so it comes back
+    # 401 -- what matters is that no listing answers.
+    status, _ = api.get("/attachment/blobs", token_a)
+    check("no route lists an account's blobs", status != 200, f"status={status}")
 
     print("9d. storage figures")
     # Asserted as a delta rather than against a constant: everything above has
@@ -773,7 +768,8 @@ def run(api: Api, storage_default_bytes: int | None) -> Checks:
     )
 
     sized_blob = ciphertext("an attachment of a known size")
-    api.put_bytes(f"/attachment/blobs/{blob_address(sized_blob)}", sized_blob, token_a)
+    sized_address = blob_address(sized_blob)
+    api.put_bytes(f"/attachment/blobs/{sized_address}", sized_blob, token_a)
     _, after_upload = api.get("/account/storage", token_a)
     check(
         "an upload moves the blob figures by exactly its own size",
@@ -781,6 +777,14 @@ def run(api: Api, storage_default_bytes: int | None) -> Checks:
         and after_upload["blobs"]["bytes"]
         == after_push["blobs"]["bytes"] + len(sized_blob),
         f"before={json.dumps(after_push)} after={json.dumps(after_upload)}",
+    )
+
+    api.delete(f"/attachment/blobs/{sized_address}", token_a)
+    _, after_delete = api.get("/account/storage", token_a)
+    check(
+        "a delete takes the blob figures back down, and its marker counts nothing",
+        after_delete["blobs"] == after_push["blobs"],
+        f"expected={json.dumps(after_push)} after={json.dumps(after_delete)}",
     )
 
     api.request("DELETE", f"/sync/records/{sized_note}", None, token_a)
@@ -805,12 +809,6 @@ def run(api: Api, storage_default_bytes: int | None) -> Checks:
         "another account cannot reach a blob by naming its hash",
         reached == 404,
         f"status={reached}",
-    )
-    _, their_blobs = api.get("/attachment/blobs", x["token"])
-    check(
-        "and sees an empty blob listing of its own",
-        their_blobs["blobs"] == [],
-        json.dumps(their_blobs),
     )
     _, their_storage = api.get("/account/storage", x["token"])
     check(

@@ -228,8 +228,8 @@ data class RemoteSnapshotDto(
  * will put them there -- which blobs a record references is readable only
  * from its encrypted document, so the join belongs to the client
  * (`doc/adr/0014-attachments-as-content-addressed-blobs.md` r4). A client
- * charging a deduplicated blob to every note that references it is why
- * per-record figures do not sum to the account total on
+ * adds the size of each blob a note names, and because an attachment
+ * belongs to one note, the notes then add up to the account total on
  * `GET /account/storage`.
  */
 data class RecordStorageDto(

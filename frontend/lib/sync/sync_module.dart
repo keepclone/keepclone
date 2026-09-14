@@ -18,9 +18,7 @@ import 'data/snapshot_queue.dart';
 import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
 import 'domain/before_first_pull.dart';
-import 'domain/blob_collector.dart';
 import 'domain/blob_envelope.dart';
-import 'domain/blob_reclaim.dart';
 import 'domain/blob_service.dart';
 import 'domain/blob_store.dart';
 import 'domain/blob_transport.dart';
@@ -98,10 +96,6 @@ class SyncModule implements Module {
     // debounce window *plus* the rest of the tick — up to ten seconds of a
     // checkmark over an undelivered change.
     _snapshotQueue.onQueuedWith(refreshStatus);
-    // Here rather than on the first frame, for the reason the tracker reads
-    // its own facts here: a device that has swept before must say so before
-    // anything renders, and the row outlives the process that wrote it.
-    unawaited(_readLastReclaim());
     _session.addListener(_onSessionChanged);
     // With whatever it already holds: `main.dart` restores a session before
     // `runApp`, so a returning user must not wait for a transition that
@@ -122,6 +116,9 @@ class SyncModule implements Module {
   /// belongs to the device, and signing out no more discards it than it
   /// discards a note. What *is* per-session is the [BlobService] built over
   /// it, which needs the account's keys and a client carrying its token.
+  ///
+  /// It is also the one the notes domain queues deletes in, which is why
+  /// `app.dart` builds it and hands it to both modules.
   final BlobStore _blobStore;
 
   /// Not part of the per-session stack: the queue outlives every session,
@@ -149,21 +146,6 @@ class SyncModule implements Module {
 
   late final SyncScheduler _scheduler;
   late final SyncStatusTracker _tracker;
-
-  /// What this device's last collection sweep achieved, or null while it has
-  /// never swept.
-  ///
-  /// On the module and not in the per-session stack, for the reason the
-  /// tracker is not in it either: the fact outlives a session swap, and a
-  /// screen bound to a notifier the swap replaced would stop updating. It is
-  /// not on `SyncStatus` because ADR-0032 fixes what that carries — what sync
-  /// is doing and whether it can — and when this device last tidied up is
-  /// neither.
-  final ValueNotifier<BlobReclaim?> _lastReclaim = ValueNotifier(null);
-
-  /// The sweep for the current session, or null while suspended. It carries
-  /// the account's token, so it cannot outlive the session.
-  BlobCollector? _collector;
 
   /// The token the current stack was built for, or null while suspended.
   /// The same identity the sign-in gate keys its widget on.
@@ -217,14 +199,6 @@ class SyncModule implements Module {
   void reportActivity(SyncActivity activity) =>
       _tracker.reportActivity(activity);
 
-  /// Puts a reclaim on the notifier without a sweep to produce one.
-  ///
-  /// The collector belongs to a session and a widget test has none — so this
-  /// is the only way to see what the sync screen draws for a device that has
-  /// swept. In the app the only writer is [BlobCollector.onSwept].
-  @visibleForTesting
-  void reportReclaim(BlobReclaim reclaim) => _lastReclaim.value = reclaim;
-
   /// Re-reads the status now, for a caller that just changed something.
   ///
   /// The periodic attempts republish it anyway; this is what makes a screen
@@ -243,6 +217,16 @@ class SyncModule implements Module {
   /// A point read, for a caller that needs the number and not the state that
   /// carries it; a screen showing what is outstanding reads [status].
   Future<int> pendingChangeCount() => _syncRepository.pendingChangeCount();
+
+  /// How many blob deletes this device still owes the server.
+  ///
+  /// Not part of [pendingChangeCount], and not on [status]: ADR-0032 fixes
+  /// what the status carries, and a removed picture is not an edit waiting
+  /// to be seen elsewhere. It is read by the one place that has to add it
+  /// in, signing out, where a delete that never went out is lost for good —
+  /// nothing finds its bytes afterwards, and they count against the account
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  Future<int> queuedBlobDeleteCount() => _blobStore.queuedDeleteCount();
 
   /// How many versions this device pulled and could not apply
   /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §8).
@@ -292,31 +276,6 @@ class SyncModule implements Module {
       await _syncRepository.discardHeldRows(recordId);
       await _recordGateway.markDirty(kind, subject: recordId);
     });
-  }
-
-  /// What this device's last collection sweep achieved, for the one surface
-  /// that says so.
-  ///
-  /// Read live and beside [status] rather than on it, the way
-  /// [nextAttemptAt] is: a reclaim is neither of the two axes ADR-0032 fixes,
-  /// and a field on a value compared by value would republish the notes grid
-  /// every time this moved.
-  ValueListenable<BlobReclaim?> get lastReclaim => _lastReclaim;
-
-  /// Reclaims the account's unreferenced storage now.
-  ///
-  /// It arms the sweep and asks for a flush rather than sweeping here,
-  /// because the two rails a sweep cannot answer for itself — did the pull
-  /// drain, and at what position — are facts of a flush
-  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`). So the
-  /// button gets a sweep with the facts instead of one that would have to
-  /// abstain.
-  ///
-  /// Returns what that flush did. With nobody signed in there is no sweep to
-  /// arm and the flush comes back skipped, which is a state and not a failure.
-  Future<SyncOutcome> reclaimNow() {
-    _collector?.reclaimOnNextSweep();
-    return syncNow();
   }
 
   /// The account's attachment pipeline, or null with nobody signed in.
@@ -407,14 +366,6 @@ class SyncModule implements Module {
     // stay open with nothing left holding a reference to it.
     await _activations.close();
     await _scheduler.dispose();
-    _lastReclaim.dispose();
-  }
-
-  /// Puts the durable sweep fact on the notifier, if there is one.
-  Future<void> _readLastReclaim() async {
-    final reclaim = await _syncRepository.loadLastBlobSweep();
-    if (reclaim == null) return;
-    _lastReclaim.value = reclaim;
   }
 
   /// Rebuilds the stack when the session this device is signed in as
@@ -461,17 +412,6 @@ class SyncModule implements Module {
       onActivity: _tracker.reportActivity,
     );
     _blobService = blobs;
-    final collector = BlobCollector(
-      transport: blobTransport,
-      store: _blobStore,
-      recordGateway: _recordGateway,
-      quarantine: _quarantine,
-      syncRepository: _syncRepository,
-      // Published onto the module's notifier and not the stack's, so the
-      // screen keeps reading the same one across a session swap.
-      onSwept: (reclaim) => _lastReclaim.value = reclaim,
-    );
-    _collector = collector;
     return SyncActive(
       engine: SyncEngine(
         syncRepository: _syncRepository,
@@ -484,8 +424,8 @@ class SyncModule implements Module {
         // belongs to one session and the tracker outlives every one of them,
         // so it would have to re-find whichever engine is current.
         onActivity: _tracker.reportActivity,
+        deliverBlobDeletes: blobs.deletePending,
         deliverPendingBlobs: blobs.uploadPending,
-        collectOrphanedBlobs: collector.sweep,
         // The store rather than the service: this is a read of what is
         // outstanding, and the service's job is the uploading.
         pendingBlobUploads: () async =>
@@ -497,7 +437,6 @@ class SyncModule implements Module {
       ),
       release: () async {
         if (identical(_blobService, blobs)) _blobService = null;
-        if (identical(_collector, collector)) _collector = null;
         apiClient.close();
       },
     );

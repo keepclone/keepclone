@@ -50,16 +50,14 @@ void _saysNothing(SyncActivity activity) {}
 /// and a blob has nothing to do with the record log it is otherwise moving.
 typedef DeliverPendingBlobs = Future<void> Function();
 
-/// Removes the blobs no record references any more, and re-pins the ones a
-/// record references and the account has lost (`BlobCollector.sweep`).
+/// Sends the blob deletes this device owes the server
+/// (`BlobService.deletePending`).
 ///
-/// A callback for the reason [DeliverPendingBlobs] is one. What it is handed
-/// are two facts only a flush has: the position the pull left the cursor at,
-/// and whether the log drained. They are rails 3 and 1 of ADR-0014 — a device
-/// that is behind has an incomplete reference set, and a proposal computed
-/// from a stale position is refused whole.
-typedef CollectOrphanedBlobs =
-    Future<void> Function({required int observedSeq, required bool drained});
+/// A callback for the reason [DeliverPendingBlobs] is one. What was deleted
+/// was decided when a picture came off a note or a note left this device, so
+/// the flush has nothing to hand it: it only decides when the deletes go
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+typedef DeliverBlobDeletes = Future<void> Function();
 
 /// The blobs this device has sealed and the server has not confirmed
 /// (`BlobStore.pendingUploads`).
@@ -79,9 +77,11 @@ typedef PendingBlobUploads = Future<Set<String>> Function();
 /// someone else's typing. Draining first means the snapshot it builds is
 /// based on everything the account knows.
 ///
-/// **Attachments go between the two.** A record that names a blob is only
-/// worth pushing once the account has the bytes, so the delivery runs in the
-/// same pass rather than a tick later ([DeliverPendingBlobs]).
+/// **Blob deletes go before both**, so the room they free is free before a
+/// push asks for any ([DeliverBlobDeletes]). **Uploads go between the two.**
+/// A record that names a blob is only worth pushing once the account has the
+/// bytes, so the delivery runs in the same pass rather than a tick later
+/// ([DeliverPendingBlobs]).
 class SyncEngine {
   SyncEngine({
     required SyncRepository syncRepository,
@@ -91,13 +91,13 @@ class SyncEngine {
     required SyncTransport transport,
     required Transactor transactor,
     required String appVersion,
+    required DeliverBlobDeletes deliverBlobDeletes,
     required DeliverPendingBlobs deliverPendingBlobs,
-    required CollectOrphanedBlobs collectOrphanedBlobs,
     required PendingBlobUploads pendingBlobUploads,
     void Function(SyncActivity activity) onActivity = _saysNothing,
     Logger? logger,
-  }) : _deliverPendingBlobs = deliverPendingBlobs,
-       _collectOrphanedBlobs = collectOrphanedBlobs,
+  }) : _deliverBlobDeletes = deliverBlobDeletes,
+       _deliverPendingBlobs = deliverPendingBlobs,
        _pendingBlobUploads = pendingBlobUploads,
        _onActivity = onActivity,
        _syncRepository = syncRepository,
@@ -116,6 +116,20 @@ class SyncEngine {
   final SyncTransport _transport;
   final Transactor _transactor;
 
+  /// Runs first, before anything is replayed, pulled or pushed.
+  ///
+  /// **First, and deliberately.** On an account at its storage limit, pushing
+  /// an edit adds a version, and that version is refused until room is free.
+  /// A picture removed on this device is room already given back as far as
+  /// the user can tell, so it is given back on the server before the push
+  /// that carries the edit asks for any. It also needs nothing the pull
+  /// learns: every delete was decided on this device, by an act.
+  ///
+  /// **Required, for the reason [_deliverPendingBlobs] is.** A composition
+  /// that deleted nothing would leave every removed picture counting against
+  /// the account, with nothing on screen saying so.
+  final DeliverBlobDeletes _deliverBlobDeletes;
+
   /// Runs between the pull and the push, so a note's bytes are on the server
   /// in the same pass that would carry the note rather than a tick later.
   ///
@@ -124,19 +138,6 @@ class SyncEngine {
   /// nothing on screen saying so — so every construction site is edited when
   /// this arrives rather than inheriting a default nobody read.
   final DeliverPendingBlobs _deliverPendingBlobs;
-
-  /// Runs after the upload and before the push, which is the one window where
-  /// both of its facts are true of the account.
-  ///
-  /// After the upload, so a blob this device has just delivered is in the
-  /// stored set and in the reference set rather than straddling them. Before
-  /// the push, because a push allocates sequences and would leave the observed
-  /// position stale against an account this device itself moved.
-  ///
-  /// **Required, for the reason [_deliverPendingBlobs] is.** A composition
-  /// that swept nothing would leave an account unable to get back under a
-  /// quota it had reached, with nothing on screen saying why.
-  final CollectOrphanedBlobs _collectOrphanedBlobs;
 
   /// What the gate compares a record's references against.
   ///
@@ -197,6 +198,7 @@ class SyncEngine {
   }
 
   Future<void> _flush() async {
+    await _deliverBlobDeletes();
     await _replayHeld();
     await _fetchFirst();
 
@@ -227,14 +229,6 @@ class SyncEngine {
       }
       await _rejoin.run(pull.delivered);
     }
-
-    // After the rejoin pass rather than before it: that pass re-creates notes
-    // from work this device never delivered, so a reference set read ahead of
-    // it would be one the pass is about to add to.
-    await _collectOrphanedBlobs(
-      observedSeq: pull.cursor.position,
-      drained: pull.drained,
-    );
 
     await _pushQueued(pull.cursor);
     await _purgeSuperseded();

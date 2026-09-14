@@ -9,7 +9,7 @@
 | `sync_snapshots`       | `sync/` | the append-only log: one row per record version, each carrying its own size |
 | `sync_device_cursors`  | `sync/` | how far each device has pulled |
 | `sync_maintenance`     | `sync/` | one row: where the daily pass last looked for new devices |
-| `attachment_blobs`     | `attachment/` | one row per encrypted attachment, keyed by the hash of its own ciphertext — no note id, no reference count, ever |
+| `attachment_blobs`     | `attachment/` | one row per encrypted attachment, or the marker a deleted one leaves, keyed by the hash of its own ciphertext — no note id, no reference count, ever |
 
 Migrations are immutable and a change is a new `V<n>__<name>.sql`.
 
@@ -60,11 +60,12 @@ Ciphertext does not compress, so `attachment_blobs.bytes` on the default
 `extended` storage would spend a compression pass on every insert that cannot
 win; `set storage external` keeps it out of line and skips the attempt.
 
-`size_bytes` is denormalised for a different reason. Collection lists an
-account's whole stored set and a quota sums it, and both want byte counts
-rather than bytes — so the listing statement never names `bytes` at all. That
-is a property the next reader can check by eye, where `octet_length(bytes)`
-is a claim about when Postgres detoasts.
+`size_bytes` is denormalised for a different reason. The storage figure sums
+an account's whole stored set, and it wants byte counts rather than bytes — so
+that statement never names `bytes` at all, and neither does the read an upload
+makes to find out whether the address is taken. That is a property the next
+reader can check by eye, where `octet_length(bytes)` is a claim about when
+Postgres detoasts.
 
 ### A snapshot's size is generated, not written
 
@@ -99,36 +100,36 @@ this should know the `alter` **rewrites the table** and the index is rebuilt:
 free today, because nothing is deployed and no instance holds data, and not
 a metadata-only step.
 
-### The collection rail is a lock, not a comparison
+### An upload never writes the row it conflicts with
 
 ```yaml
 trap:
   binds:
     - backend/src/main/kotlin/com/keepclone/backend/attachment/**
-    - backend/src/main/kotlin/com/keepclone/backend/account/AccountSequence.kt
 ```
 
-A device proposes blobs for collection against the `seq` it observed, and the
-server refuses the whole proposal if `accounts.last_seq` has moved
-([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
-rail 3). Reading the counter and comparing it is not enough: a push committing
-between the answer and the delete lands a note whose references this proposal
-never saw, and the blob goes anyway. The read is therefore `select last_seq …
-for no key update`, which holds the account row until the collecting
-transaction ends.
+A deleted blob is not a missing row. `V5__attachment_blob_deleted.sql` gave
+the table an explicit `deleted` state: a delete blanks the row in place —
+`bytes` null, `size_bytes` 0 — and a check constraint ties the three columns
+together, so a marker is a state someone wrote down and never a zero length
+someone has to recognise. The figure counts only rows that are not deleted.
 
-**`for no key update` and not `for update`, deliberately.** It is the mode
-`push`'s own `update accounts set last_seq = …` takes, so the two conflict and
-no sequence can be handed out while it is held — and it leaves `for key share`
-alone, which is what any insert referencing the account acquires, so an
-insert is not queued behind a collection. It is a native query for exactly
-this reason: JPA's `PESSIMISTIC_WRITE` can only render `for update`. An
-upload of a new blob *does* wait behind a collection, because its storage
-check below takes the same lock before the insert.
+What keeps the address refused is the insert's `on conflict do nothing`.
+Written as `do update set bytes = excluded.bytes` — the obvious way to make a
+replay "refresh" its row — it would turn a marker back into a blob, and bring
+back storage the user freed, for exactly the device that has not heard of the
+delete ([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+r12). What the conflict was is then read in a statement of its own: under read
+committed it sees a row a concurrent writer has just committed, where the
+insert's snapshot does not.
 
-Nothing fails if someone simplifies it into a plain read. What notices is
-`BlobCollectionTest`'s "a push cannot commit while a proposal holds the
-account", which is the only test in this repository that would.
+The primary key is also what orders a delete against an upload of the same
+address, with no lock of its own. The delete is an upsert of the marker, so
+whichever of the two inserts second waits for the first to commit and then
+conflicts — an upload that finds the marker is refused, and a delete that
+finds the bytes blanks them. A marker stays a row rather than moving to a table
+of its own for that reason: two tables would need a lock to order the same
+race, and every upload and download would look in both.
 
 ### The storage limit is two columns, and checking it takes the row
 
@@ -144,22 +145,28 @@ by hand, and a hosted plan will
 job to lapse it. A negative limit is refused by a check constraint rather
 than read as "unlimited", which is what null already says.
 
-`StorageCeiling` reads the two columns with `select … for no key update` —
-the lock the collection rail above argues, for a different race. Two writers
-checking the same account each sum the figure without the other's
-uncommitted row, so an unlocked check would let both spend the last of the
-room; holding the row makes the second wait for the first to commit and then
-read a figure that includes it. The figure itself is the two sums
+`StorageCeiling` reads the two columns with `select … for no key update`.
+Two writers checking the same account each sum the figure without the
+other's uncommitted row, so an unlocked check would let both spend the last
+of the room; holding the row makes the second wait for the first to commit
+and then read a figure that includes it. The figure itself is the two sums
 `GET /account/storage` answers, so the check still names neither
 `content_json` nor `bytes`.
 
+**`for no key update` and not `for update`, deliberately.** It is the mode
+`push`'s own `update accounts set last_seq = …` takes, so a check conflicts
+with another check and with a sequence being handed out — and it leaves
+`for key share` alone, which is what any insert referencing the account
+acquires. A blob's delete writes its marker with such an insert, so it is
+never queued behind an upload asking for room. It is a native query for
+exactly this reason: JPA's `PESSIMISTIC_WRITE` can only render `for update`.
+
 The lock order stays acyclic. Push holds its advisory lock and takes the row
-lock in the check, then again in `nextSeq`; an upload and a collection take
-only the row lock. Every path takes the row lock last, and nothing that
-holds it waits for the advisory lock. What changed is that a new blob's
-upload now waits behind another one and behind a collection — for a lock,
-two sums and one insert, since the body has been read before the
-transaction opens.
+lock in the check, then again in `nextSeq`; an upload takes only the row
+lock, and a delete takes neither. Every path takes the row lock last, and
+nothing that holds it waits for the advisory lock. A new blob's upload waits
+behind another one — for a lock, two sums and one insert, since the body has
+been read before the transaction opens.
 
 ### Idempotency
 

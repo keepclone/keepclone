@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
-import '../domain/blob_reclaim.dart';
 import '../domain/outbox_hold.dart';
 import '../domain/record_head.dart';
 import '../domain/record_kind.dart';
@@ -262,47 +261,6 @@ class SyncRepository {
           KeyValueEntriesCompanion.insert(
             key: lastSuccessfulSyncKey,
             value: when.toUtc().toIso8601String(),
-          ),
-        );
-  }
-
-  /// What this device's last collection sweep achieved, or null if it has
-  /// never swept.
-  ///
-  /// A timestamp that will not parse reads as "never" rather than throwing,
-  /// for the reason [loadLastSuccessfulSync] gives. A missing or unreadable
-  /// byte count beside a good timestamp reads as zero: the sweep did happen,
-  /// and "nothing was freed" is the honest thing to say about a figure that is
-  /// not there.
-  Future<BlobReclaim?> loadLastBlobSweep() async {
-    final stored = await _valueOf(lastBlobSweepKey);
-    if (stored == null) return null;
-    final at = DateTime.tryParse(stored);
-    if (at == null) return null;
-    final freed = int.tryParse(await _valueOf(blobSweepFreedBytesKey) ?? '');
-    return BlobReclaim(at: at.toUtc(), freedBytes: freed ?? 0);
-  }
-
-  /// Remembers that a sweep ran, and what it freed.
-  ///
-  /// Stored in UTC for the reason [saveLastSuccessfulSync] is. Both rows are
-  /// written together, because a figure left behind from an earlier sweep
-  /// beside a fresh timestamp would claim this one freed what that one did.
-  Future<void> saveLastBlobSweep(BlobReclaim reclaim) async {
-    await _db
-        .into(_db.keyValueEntries)
-        .insertOnConflictUpdate(
-          KeyValueEntriesCompanion.insert(
-            key: lastBlobSweepKey,
-            value: reclaim.at.toUtc().toIso8601String(),
-          ),
-        );
-    await _db
-        .into(_db.keyValueEntries)
-        .insertOnConflictUpdate(
-          KeyValueEntriesCompanion.insert(
-            key: blobSweepFreedBytesKey,
-            value: '${reclaim.freedBytes}',
           ),
         );
   }

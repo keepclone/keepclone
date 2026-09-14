@@ -56,70 +56,14 @@ void main() {
   Future<NoteSnapshot> snapshotOf(String noteId) async =>
       (await service.snapshot(noteId))!;
 
+  Future<List<String>> queuedDeletes() => services.blobStore.queuedDeletes();
+
   Future<NoteSnapshot> latestQueued() async {
     final rows = await database.select(database.recordSnapshots).get();
     return NoteSnapshot.fromJson(
       RecordPayload.decode(rows.last.contentJson).json,
     );
   }
-
-  group('the reference set the collection sweep asks for', () {
-    test('names every address any note holds', () async {
-      final one = await service.createNote();
-      final two = await service.createNote();
-      await service.attach(one.id, _photo);
-      await service.attach(two.id, _drawing);
-
-      check(
-        await service.referencedBlobs(),
-      ).deepEquals({_photo.ciphertextHash, _drawing.ciphertextHash});
-    });
-
-    test(
-      'keeps a trashed note in it, because the note is restorable',
-      () async {
-        final note = await service.createNote();
-        await service.attach(note.id, _photo);
-
-        await service.trash(note.id);
-
-        check(
-          await service.referencedBlobs(),
-        ).deepEquals({_photo.ciphertextHash});
-      },
-    );
-
-    test(
-      'drops a purged note from it, which is what releases the blob',
-      () async {
-        final note = await service.createNote();
-        await service.attach(note.id, _photo);
-        await service.trash(note.id);
-
-        await service.forget(note.id);
-
-        check(await service.referencedBlobs()).isEmpty();
-      },
-    );
-
-    test('drops a detached address, and keeps the rest', () async {
-      final note = await service.createNote();
-      await service.attach(note.id, _photo);
-      await service.attach(note.id, _drawing);
-
-      await service.detach(note.id, _photo.ciphertextHash);
-
-      check(
-        await service.referencedBlobs(),
-      ).deepEquals({_drawing.ciphertextHash});
-    });
-
-    test('is empty on a device with no attachments at all', () async {
-      await service.createNote();
-
-      check(await service.referencedBlobs()).isEmpty();
-    });
-  });
 
   group('attaching and detaching', () {
     test('a note holds what was attached to it', () async {
@@ -180,8 +124,8 @@ void main() {
       ).deepEquals([_drawing, _photo]);
     });
 
-    test('detaching leaves the blob alone', () async {
-      // F071 reclaims bytes; a detach is a reference and nothing else.
+    test('detaching deletes the blob: its delete is owed and its row is '
+        'gone, and the bytes wait for the flush', () async {
       final note = await service.createNote();
       await services.blobStore.storeAttached(
         ciphertextHash: _photo.ciphertextHash,
@@ -191,6 +135,9 @@ void main() {
 
       await service.detach(note.id, _photo.ciphertextHash);
 
+      check(await queuedDeletes()).deepEquals([_photo.ciphertextHash]);
+      check(await services.blobStore.pendingUploads()).isEmpty();
+      // Nothing is removed or sent inside the transaction.
       check(
         await services.blobStore.bytesOf(_photo.ciphertextHash),
       ).isNotNull().deepEquals(const [1, 2, 3]);
@@ -207,6 +154,7 @@ void main() {
 
       check((await snapshotOf(note.id)).attachments).deepEquals([_photo]);
       check(await database.select(database.recordSnapshots).get()).isEmpty();
+      check(await queuedDeletes()).isEmpty();
     });
 
     test('attaching owes the account a version of the note', () async {
@@ -285,14 +233,64 @@ void main() {
       },
     );
 
-    test('forgetting a note takes its references with it', () async {
+    test('forgetting a note takes its references with it, and deletes '
+        'every blob it named', () async {
       final note = await service.createNote();
       await service.attach(note.id, _photo);
+      await service.attach(note.id, _drawing);
 
       await service.forget(note.id);
 
       final rows = await database.select(database.noteAttachments).get();
       check(rows).isEmpty();
+      check(
+        await queuedDeletes(),
+      ).unorderedEquals([_photo.ciphertextHash, _drawing.ciphertextHash]);
+    });
+
+    test('forgetting a note deletes no picture another note still '
+        'names', () async {
+      // Never two notes for long -- an attachment belongs to one -- but the
+      // rule reads what the tables say at the end of the write rather than
+      // trusting that.
+      final leaving = await service.createNote();
+      final staying = await service.createNote();
+      await service.attach(leaving.id, _photo);
+      await service.attach(leaving.id, _drawing);
+      await service.attach(staying.id, _drawing);
+
+      await service.forget(leaving.id);
+
+      check(await queuedDeletes()).deepEquals([_photo.ciphertextHash]);
+    });
+
+    test('an arriving version that drops a picture deletes nothing', () async {
+      // Applying a version is not an act of this device: the device that
+      // removed the picture owes its delete.
+      final note = await service.createNote();
+      await services.blobStore.storeAttached(
+        ciphertextHash: _photo.ciphertextHash,
+        bytes: const [1, 2, 3],
+      );
+      await service.attach(note.id, _photo);
+      final json = (await snapshotOf(note.id)).toJson()..remove('attachments');
+
+      await service.applyRemote(note.id, NoteSnapshot.fromJson(json));
+
+      check(await queuedDeletes()).isEmpty();
+      check(
+        await services.blobStore.bytesOf(_photo.ciphertextHash),
+      ).isNotNull();
+    });
+
+    test('trashing and restoring a note delete nothing', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+
+      await service.trash(note.id);
+      await service.restore(note.id);
+
+      check(await queuedDeletes()).isEmpty();
     });
   });
 
@@ -397,6 +395,19 @@ void main() {
       check(await services.blobStore.pendingUploads()).isEmpty();
     });
 
+    test('keep mine deletes a picture only the original had, and none it '
+        'moved from the copy', () async {
+      final conflict = await aConflict(service);
+      final review = await aReviewOf(conflict.copyId, service);
+
+      await review.keepMine();
+      await pumpEventQueue();
+
+      // The original named the drawing and the copy the photo: the photo
+      // moved, and the drawing went nowhere.
+      check(await queuedDeletes()).deepEquals([_drawing.ciphertextHash]);
+    });
+
     test('keep mine needs nobody signed in and none of the bytes', () async {
       final signedOutQueue = SnapshotQueue(database, debounce: Duration.zero);
       addTearDown(signedOutQueue.dispose);
@@ -495,6 +506,70 @@ void main() {
       await service.createNote();
 
       check((await onlyItem()).attachments).isEmpty();
+    });
+  });
+
+  group('a picture the account says is deleted', () {
+    Future<NoteListItem> onlyItem() async =>
+        (await service.watchNotes(archived: false).first).single;
+
+    test('is left out of what a card and the editor draw', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      await service.attach(note.id, _drawing);
+
+      services.blobStore.rememberDeletedOnAccount(_photo.ciphertextHash);
+
+      check((await onlyItem()).attachments).deepEquals([_drawing]);
+      check(
+        await service.watchAttachments(note.id).first,
+      ).deepEquals([_drawing]);
+    });
+
+    test('and a list already being drawn is drawn again without it', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      final drawn = <List<NoteAttachment>>[];
+      final watching = service.watchAttachments(note.id).listen(drawn.add);
+      addTearDown(watching.cancel);
+      await pumpEventQueue();
+
+      services.blobStore.rememberDeletedOnAccount(_photo.ciphertextHash);
+      await pumpEventQueue();
+
+      check(drawn).length.equals(2);
+      check(drawn.first).deepEquals([_photo]);
+      check(drawn.last).isEmpty();
+    });
+
+    test('stays on the note: saving it pushes the entry and deletes '
+        'nothing', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      services.blobStore.rememberDeletedOnAccount(_photo.ciphertextHash);
+      await pumpEventQueue();
+      await database.delete(database.recordSnapshots).go();
+
+      await service.updateTitle(note.id, 'typed after the answer');
+      await pumpEventQueue();
+
+      check((await latestQueued()).attachments).deepEquals([_photo]);
+      check(await queuedDeletes()).isEmpty();
+    });
+
+    test('stays on the note when another picture is taken off it', () async {
+      final note = await service.createNote();
+      await service.attach(note.id, _photo);
+      await service.attach(note.id, _drawing);
+      services.blobStore.rememberDeletedOnAccount(_photo.ciphertextHash);
+      await pumpEventQueue();
+      await database.delete(database.recordSnapshots).go();
+
+      await service.detach(note.id, _drawing.ciphertextHash);
+      await pumpEventQueue();
+
+      check((await latestQueued()).attachments).deepEquals([_photo]);
+      check(await queuedDeletes()).deepEquals([_drawing.ciphertextHash]);
     });
   });
 

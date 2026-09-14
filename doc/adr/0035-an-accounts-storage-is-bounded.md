@@ -4,12 +4,7 @@ kind: decision
 title: An account's storage is bounded per deployment, and the ceiling never refuses a way out
 area: system
 status: accepted
-built: partial
-built_note: >-
-  The check, both refusals and the storage fields are built. Deleting a
-  blob, which §4 names as never refused, does not exist yet (F084); until it
-  does, the call that is never refused is `blobs:collect`, which F084
-  removes.
+built: full
 decided: 2026-09-12
 rationale:
   - id: r1
@@ -163,6 +158,7 @@ attachment half of the figure is
 [ADR-0014](0014-attachments-as-content-addressed-blobs.md)'s, whose
 explicit deletion is how an account at its ceiling gets room back.
 
-Built by `F035`. `StorageCeiling` in `account/` is the check, and
-`backend/doc/architecture/api.md` describes both refusals and the fields
-`GET /account/storage` gained.
+Built by `F035`, and the delete §4 names by `F084`. `StorageCeiling` in
+`account/` is the check, and `backend/doc/architecture/api.md` describes both
+refusals, the calls that never ask, and the fields `GET /account/storage`
+gained.

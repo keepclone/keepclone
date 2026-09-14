@@ -21,8 +21,13 @@ import '../support/test_keys.dart';
 /// to take and answers with whatever a test put in it.
 class _FakeBlobTransport implements BlobTransport {
   final Map<String, List<int>> stored = {};
+
+  /// Addresses a device deleted, which answer "deleted" and take nothing.
+  final Set<String> deleted = {};
+
   final List<String> attempts = [];
   final List<String> downloads = [];
+  final List<String> deletes = [];
 
   /// What every call throws while it is set. Null is a server that works.
   ApiException? refuseWith;
@@ -36,26 +41,24 @@ class _FakeBlobTransport implements BlobTransport {
   }
 
   @override
-  Future<Uint8List?> download(String ciphertextHash) async {
+  Future<BlobDownload> download(String ciphertextHash) async {
     downloads.add(ciphertextHash);
     final refusal = refuseWith;
     if (refusal != null) throw refusal;
+    if (deleted.contains(ciphertextHash)) return const BlobDeletedOnAccount();
     final bytes = stored[ciphertextHash];
-    return bytes == null ? null : Uint8List.fromList(bytes);
+    if (bytes == null) return const BlobNeverStored();
+    return BlobArrived(Uint8List.fromList(bytes));
   }
 
-  /// Neither call is the pipeline's: the sweep drives them, and it has its
-  /// own tests over its own fake.
   @override
-  Future<List<StoredBlob>> storedSet() async =>
-      throw StateError('the attachment pipeline never lists the store');
-
-  @override
-  Future<CollectionOutcome> collect({
-    required int observedSeq,
-    required List<String> ciphertextHashes,
-  }) async =>
-      throw StateError('the attachment pipeline never proposes a collection');
+  Future<void> delete(String ciphertextHash) async {
+    deletes.add(ciphertextHash);
+    final refusal = refuseWith;
+    if (refusal != null) throw refusal;
+    stored.remove(ciphertextHash);
+    deleted.add(ciphertextHash);
+  }
 }
 
 const _unreachable = ApiException(message: 'could not reach the server');
@@ -220,16 +223,29 @@ void main() {
         check(await store.pendingUploads()).length.equals(2);
       });
 
-      test('uploads a blob put back into the pending set again', () async {
+      test('keeps a blob the account refuses as deleted pending, and goes '
+          'on to the next', () async {
+        await service.attach(_bytes(1));
+        await service.attach(_bytes(2));
+        transport.refuseWith = const ApiException(
+          message: 'blob deleted',
+          statusCode: 410,
+          error: blobDeleted,
+        );
+
+        await service.uploadPending();
+
+        // One such row must not stop the pass for every other blob.
+        check(transport.attempts).length.equals(2);
+      });
+
+      test('never uploads a picture removed before it went out', () async {
         final address = await service.attach(_bytes(1));
+
+        await store.queueDelete(address);
         await service.uploadPending();
 
-        // What a device does when it learns the account no longer holds a
-        // blob it attached.
-        await store.returnToPending(address);
-        await service.uploadPending();
-
-        check(transport.attempts).deepEquals([address, address]);
+        check(transport.attempts).isEmpty();
         check(await store.pendingUploads()).isEmpty();
       });
 
@@ -278,12 +294,39 @@ void main() {
         check(await store.pendingUploads()).deepEquals([address]);
       });
 
-      test('says a blob the account no longer holds is unavailable', () async {
+      test('says a blob the account never stored is unavailable', () async {
         final elsewhere = await _sealedElsewhere(_bytes(1));
 
         await check(
           service.open(elsewhere.ciphertextHash),
         ).throws<BlobUnavailable>();
+        check(store.isDeletedOnAccount(elsewhere.ciphertextHash)).isFalse();
+      });
+
+      test('says a blob a device deleted is deleted, and does not ask '
+          'again', () async {
+        final elsewhere = await _sealedElsewhere(_bytes(1));
+        transport.deleted.add(elsewhere.ciphertextHash);
+
+        await check(
+          service.open(elsewhere.ciphertextHash),
+        ).throws<BlobDeleted>();
+        await check(
+          service.open(elsewhere.ciphertextHash),
+        ).throws<BlobDeleted>();
+
+        check(transport.downloads).deepEquals([elsewhere.ciphertextHash]);
+        check(store.isDeletedOnAccount(elsewhere.ciphertextHash)).isTrue();
+      });
+
+      test('still opens a deleted picture this device holds the bytes '
+          'of', () async {
+        // A device that has not pulled the edit shows what it holds.
+        final address = await service.attach(_bytes(1));
+        transport.deleted.add(address);
+
+        check(await service.open(address)).deepEquals(_bytes(1));
+        check(transport.downloads).isEmpty();
       });
 
       test('refuses bytes that do not hash to the address they came '
@@ -314,6 +357,74 @@ void main() {
         ).throws<DecryptionFailure>();
 
         check(await store.bytesOf(sealed.ciphertextHash)).isNull();
+      });
+    });
+
+    group('deleting', () {
+      test('sends each queued delete, and holds nothing of it '
+          'afterwards', () async {
+        final first = await service.attach(_bytes(1));
+        final second = await service.attach(_bytes(2));
+        await service.uploadPending();
+        await store.queueDelete(first);
+        await store.queueDelete(second);
+
+        await service.deletePending();
+
+        check(transport.deletes).unorderedEquals([first, second]);
+        check(transport.stored).isEmpty();
+        check(await store.bytesOf(first)).isNull();
+        check(await store.bytesOf(second)).isNull();
+        check(await store.queuedDeletes()).isEmpty();
+        check(await database.select(database.blobs).get()).isEmpty();
+      });
+
+      test('sends nothing when nothing is queued', () async {
+        await service.attach(_bytes(1));
+
+        await service.deletePending();
+
+        check(transport.deletes).isEmpty();
+      });
+
+      test('keeps a delete it could not send queued, and sends it on the '
+          'next pass', () async {
+        final address = await service.attach(_bytes(1));
+        await store.queueDelete(address);
+        transport.refuseWith = _unreachable;
+
+        await service.deletePending();
+        check(await store.queuedDeletes()).deepEquals([address]);
+
+        transport.refuseWith = null;
+        await service.deletePending();
+
+        check(transport.deletes).deepEquals([address, address]);
+        check(await store.queuedDeletes()).isEmpty();
+      });
+
+      test('removes the bytes of a picture that came back from a download '
+          'after it was removed', () async {
+        final elsewhere = await _sealedElsewhere(_bytes(1));
+        await store.queueDelete(elsewhere.ciphertextHash);
+        transport.stored[elsewhere.ciphertextHash] = elsewhere.bytes;
+        await service.open(elsewhere.ciphertextHash);
+
+        await service.deletePending();
+
+        check(await store.bytesOf(elsewhere.ciphertextHash)).isNull();
+        check(await database.select(database.blobs).get()).isEmpty();
+      });
+
+      test('lets a refused session end the flush, and keeps the delete '
+          'queued', () async {
+        final address = await service.attach(_bytes(1));
+        await store.queueDelete(address);
+        transport.refuseWith = const SessionRejected(message: 'gone');
+
+        await check(service.deletePending()).throws<SessionRejected>();
+
+        check(await store.queuedDeletes()).deepEquals([address]);
       });
     });
 

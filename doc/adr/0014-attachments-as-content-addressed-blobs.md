@@ -7,14 +7,15 @@ status: accepted
 built: partial
 built_note: >-
   The store, sealing, upload and download are built, and so are the
-  reference on the note and one note per attachment, a copy included. Not
-  yet built: explicit deletion and the deleted marker (F084), attachment
-  transfers outside the record flush (F085), and the full copy on every
-  device (F086). Until those land, the code still sweeps for orphans, still
-  holds a note until its blobs are stored, and still fetches only on
-  demand.
+  reference on the note, one note per attachment (a copy included), and
+  explicit deletion with the deleted marker. Not yet built: attachment
+  transfers outside the record flush (F085) and the full copy on every
+  device (F086). Until those land, deletes are the first step of the record
+  flush, a note is still held until its blobs are stored, pictures are still
+  fetched only on demand, and a picture another device deleted keeps its
+  bytes on a device that fetched them.
 decided: 2026-08-01
-revised: [2026-09-13]
+revised: [2026-09-13, 2026-09-14]
 rationale:
   - id: r1
     kind: empirical
@@ -272,12 +273,21 @@ A copy's pictures are decided before the copy is written.
 else does:
 
 ```text
-removing a picture       asks first ("Delete this image?"), no undo; the blob
-                         goes on the server and on this device
+a local write drops an   the write takes an entry off a note's list and does
+entry                    not move it to another note. Removing a picture is
+                         one: it asks first ("Delete this image?"), with no
+                         undo. Keep mine is another: a picture only the
+                         original had drops off it and goes nowhere
 a note leaving a device  delete forever, the trash window expiring, a
-                         tombstone pulled: the blobs the note names go, on
-                         the server and on this device
+                         tombstone pulled: the blobs the note names go
 ```
+
+Either way the blob goes on the server and on this device. **Applying a
+version from the account deletes nothing on the server**, releasing a held
+one included: the device whose act removed the picture owes its delete.
+Freeing bytes on a device that no note names belongs to the full copy (§8,
+F086). An address is moved rather than dropped when another note names it at
+the end of the same write.
 
 A delete is idempotent, so every device that forgets a note may send the
 same deletes. The server deletes the bytes and keeps a **marker of no size**
@@ -285,6 +295,18 @@ at the address: an upload to it is refused (r12), a download answers
 "deleted" rather than "not found", and it counts nothing towards the
 account's storage. A delete is never refused by the storage ceiling
 ([ADR-0035](0035-an-accounts-storage-is-bounded.md)).
+
+```text
+DELETE /attachment/blobs/{hash}   204 for a stored blob, a marker, or an
+                                  address never stored, which gets a marker
+GET    on a marker                410 blob_deleted   (never stored: 404)
+PUT    on a marker                410 blob_deleted, nothing stored
+```
+
+**Deletes go before anything else that is sent.** On an account at its
+limit, pushing the edit that removed a picture adds a version, and that
+version is refused until the room is free — so a device that has queued a
+delete sends it before it pushes.
 
 **6. A note does not wait for its attachments** (r14). A note is pushed as
 soon as it is written, and a sibling that receives it before the bytes
@@ -353,8 +375,9 @@ costs, and the notes together add up to what the account stores.
 - **The server sees timing.** A delete arriving beside a note's purge ties
   the two together in time, as an upload arriving beside the push that names
   it always has. What the server stores still attributes no blob to a note.
-- **A card can grow shorter once**: on a device that never fetched a
-  picture's bytes and learns they are deleted before the edit arrives.
+- **A card can change its height once**: on a device that never fetched a
+  picture's bytes and learns they are deleted before the edit arrives, the
+  collage is packed again without the picture.
 - **A deleted address keeps its marker.** Nothing bounds how many markers
   an account can accumulate except the reverse proxy's request rate.
 - **Nothing finds an orphan.** A blob that no note names — which only a bug

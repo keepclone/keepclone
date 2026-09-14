@@ -40,14 +40,14 @@ auth       ──▶ nothing
 | Edge | Port |
 |---|---|
 | `config → account` | `KeyMaterialMissingException`, `RegistrationClosedException`, `AccountFullException`, `ACCOUNT_FULL` |
-| `config → attachment` | `BlobNotFoundException`, `AccountSeqMovedException`, `dto` codes |
+| `config → attachment` | `BlobNotFoundException`, `BlobDeletedException`, `dto` codes |
 | `config → auth` | `DeviceTokenAuthFilter`, `InvalidApiKeyException` |
 | `config → server` | `ApiVersionFilter`, `ApiVersionTooOldException`, `dto.ApiVersionErrorResponse` |
 | `server → account` | `RegistrationPolicy` |
 | `account → auth` | `AccountKeyService`, `AuthenticatedDevice` |
 | `sync → account` | `SnapshotStorage`, `StorageFigures`, `StorageCeiling`, `ACCOUNT_FULL` |
 | `sync → auth` | `DeviceDirectory`, `AuthenticatedDevice` |
-| `attachment → account` | `AccountSequence`, `BlobStorage`, `StorageFigures`, `StorageCeiling`, `AccountFullException` |
+| `attachment → account` | `BlobStorage`, `StorageFigures`, `StorageCeiling`, `AccountFullException` |
 | `attachment → auth` | `AuthenticatedDevice` |
 
 `auth/` imports no other slice, and nothing points into `sync/` — including
@@ -79,19 +79,18 @@ keeps them honest.
 
 `cairn arch check` reads every `import` under `src/main` and compares
 it against the edges above, so a crossing written as an import cannot drift
-unnoticed. Three things are outside what that can see:
+unnoticed. Four things are outside what that can see:
 
 - **`sync` writes `accounts.last_seq`** in plain SQL, under the account's
   advisory lock, to allocate a sequence inside push's transaction. It is
   documented on both sides and the reasoning is in
   [`sync/sync.md`](sync/sync.md).
-- **`attachment → account` is an edge whose point is a lock**, not a value.
-  `AccountSequence.hasAdvancedSince` answers a boolean *and* holds the
-  account row against sequence allocation until the caller's transaction
-  ends. The import is visible here; that it must stay inside a transaction,
-  and that "simplifying" it into a plain read would break a collection rail
-  without failing anything, is not. It is on both pages for that reason —
-  [`attachment/attachment.md`](attachment/attachment.md) and
+- **`StorageCeiling` is a port whose point is a lock**, not a value.
+  `roomFor` answers a boolean *and* holds the account row until the
+  caller's transaction ends, so the writer has to store what it was told
+  fits inside that same transaction. The import is visible here; that
+  requirement is not, beyond the `Propagation.MANDATORY` that makes a
+  caller outside a transaction fail. It is written up on
   [`account/account.md`](account/account.md).
 - **A fully qualified name in a KDoc comment.** The scan reads a line only
   when it begins `import`, so the reference to `…sync.Snapshot` in

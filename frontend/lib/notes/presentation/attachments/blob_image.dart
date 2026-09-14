@@ -92,16 +92,15 @@ class NobodyIsSignedIn implements Exception {
   String toString() => 'NobodyIsSignedIn: no session holds the account keys';
 }
 
-/// Whether [error] is a picture that may still turn up, or one that never
-/// will.
+/// Whether [error] draws the flat placeholder or the broken glyph.
 ///
-/// The split is what a tile draws: a flat placeholder for the first and a
-/// broken glyph for the second, both in exactly the box the picture would
-/// have filled.
+/// Both fill exactly the box the picture would have filled. The placeholder
+/// is for a picture that may still turn up, and the glyph for one that never
+/// will and that the note still names.
 ///
 /// ```yaml
-/// may still arrive: [in flight, no session, DecryptionFailure]
-/// never will:       [BlobUnavailable, BlobAddressMismatch]
+/// placeholder:  [in flight, no session, DecryptionFailure, BlobDeleted]
+/// broken glyph: [BlobUnavailable, BlobAddressMismatch]
 /// ```
 ///
 /// [DecryptionFailure] is on the hopeful side because a keyring arriving
@@ -111,9 +110,18 @@ class NobodyIsSignedIn implements Exception {
 /// nothing about waiting changes that — it is logged severe where it is
 /// drawn, because it is a server or a build being wrong rather than an
 /// account missing something.
+///
+/// **[BlobDeleted] never draws the glyph**, though it will never arrive
+/// either. The answer is remembered, and the notes read models leave the
+/// picture out from then on, so the card, the grid and the viewer lay out
+/// without it a moment later. A broken tile or a "removed" mark in between
+/// would tell the user about something they did not do here and cannot act
+/// on (`doc/adr/0014-attachments-as-content-addressed-blobs.md`, "What a
+/// device draws").
 bool blobCanStillArrive(Object error) => switch (error) {
   NobodyIsSignedIn() => true,
   DecryptionFailure() => true,
+  BlobDeleted() => true,
   _ => false,
 };
 

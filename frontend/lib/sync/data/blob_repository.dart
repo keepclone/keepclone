@@ -57,27 +57,8 @@ class BlobRepository {
     return rows.map((row) => row.ciphertextHash).toList(growable: false);
   }
 
-  /// Which of [ciphertextHashes] this device has a row for.
-  ///
-  /// Asked by the collection sweep's self-heal, which re-pins a blob the
-  /// account has lost and this device still holds. It answers in rows rather
-  /// than in bytes on purpose: the row is what makes a blob pending, and
-  /// reading the byte strings to count them would spend the whole cache to
-  /// answer a question about addresses.
-  ///
-  /// An empty argument asks nothing and reads nothing.
-  Future<Set<String>> heldAmong(Iterable<String> ciphertextHashes) async {
-    final asked = ciphertextHashes.toList(growable: false);
-    if (asked.isEmpty) return const {};
-    final rows = await (_db.select(
-      _db.blobs,
-    )..where((t) => t.ciphertextHash.isIn(asked))).get();
-    return {for (final row in rows) row.ciphertextHash};
-  }
-
-  /// Writes when the server confirmed it holds a blob, or clears that back to
-  /// null to put the blob into the pending set again.
-  Future<void> setUploadedAt(String ciphertextHash, DateTime? when) async {
+  /// Writes when the server confirmed it holds a blob.
+  Future<void> setUploadedAt(String ciphertextHash, DateTime when) async {
     await (_db.update(_db.blobs)
           ..where((t) => t.ciphertextHash.equals(ciphertextHash)))
         .write(BlobsCompanion(uploadedAt: Value(when)));
@@ -87,6 +68,38 @@ class BlobRepository {
   Future<void> forget(String ciphertextHash) async {
     await (_db.delete(
       _db.blobs,
+    )..where((t) => t.ciphertextHash.equals(ciphertextHash))).go();
+  }
+
+  /// Owes the server a delete of [ciphertextHash]. Queuing an address that is
+  /// already queued changes nothing.
+  Future<void> queueDelete(String ciphertextHash) async {
+    await _db
+        .into(_db.pendingBlobDeletes)
+        .insert(
+          PendingBlobDeletesCompanion.insert(ciphertextHash: ciphertextHash),
+          mode: InsertMode.insertOrIgnore,
+        );
+  }
+
+  /// Every address this device owes the server a delete of.
+  Future<List<String>> queuedDeletes() async {
+    final rows = await _db.select(_db.pendingBlobDeletes).get();
+    return rows.map((row) => row.ciphertextHash).toList(growable: false);
+  }
+
+  /// How many deletes this device owes the server.
+  Future<int> queuedDeleteCount() async {
+    final count = _db.pendingBlobDeletes.ciphertextHash.count();
+    return (_db.selectOnly(
+      _db.pendingBlobDeletes,
+    )..addColumns([count])).map((row) => row.read(count) ?? 0).getSingle();
+  }
+
+  /// Settles a queued delete, once the server has answered for it.
+  Future<void> forgetQueuedDelete(String ciphertextHash) async {
+    await (_db.delete(
+      _db.pendingBlobDeletes,
     )..where((t) => t.ciphertextHash.equals(ciphertextHash))).go();
   }
 }

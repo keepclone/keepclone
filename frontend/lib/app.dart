@@ -146,11 +146,20 @@ class _AppState extends State<App> {
       () => _settingsModule.settingsService.current.snapshotCadence,
     );
     _themeMode = widget.devicePreferencesService.watchThemeMode();
+    // One for both modules. The notes domain queues a delete here when a
+    // picture comes off a note, and the sync module sends it from here, so
+    // two stores would be a delete nobody ever sends
+    // (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+    final blobStore = BlobStore(
+      repository: BlobRepository(widget.database),
+      bytes: widget.blobBytes,
+    );
     _notesModule = NotesModule(
       database: widget.database,
       recordGateway: recordGateway,
       transactor: transactor,
       settingsService: _settingsModule.settingsService,
+      blobStore: blobStore,
       // Read when a copy is made, by which time the sync module exists.
       blobService: () => _syncModule.blobService,
     );
@@ -173,10 +182,7 @@ class _AppState extends State<App> {
       beforeFirstPull: AccountBootstrap(recordGateway),
       transactor: transactor,
       snapshotQueue: widget.snapshotQueue,
-      blobStore: BlobStore(
-        repository: BlobRepository(widget.database),
-        bytes: widget.blobBytes,
-      ),
+      blobStore: blobStore,
       createApiClient: _authModule.authenticatedClient,
     );
     // Every kind has an owner and every owner has a binding, asserted here

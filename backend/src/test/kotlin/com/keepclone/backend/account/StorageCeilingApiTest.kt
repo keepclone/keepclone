@@ -1,5 +1,6 @@
 package com.keepclone.backend.account
 
+import com.keepclone.backend.attachment.BlobInsert
 import com.keepclone.backend.attachment.BlobsRepository
 import com.keepclone.backend.support.ApiTestClient
 import com.keepclone.backend.support.PostgresTest
@@ -197,9 +198,9 @@ class StorageCeilingApiTest @Autowired constructor(
         api.uploadBlob(deviceA, sha256(bytes), bytes)
         limitTo(0)
 
-        // The dedup hit adds nothing. Refusing it would hold back a note
-        // whose attachment is already stored.
-        val result = api.uploadBlob(deviceB, sha256(bytes), bytes)
+        // The replay adds nothing. Refusing it would hold back a device
+        // whose ack was lost for bytes that are already stored.
+        val result = api.uploadBlob(deviceA, sha256(bytes), bytes)
 
         assertThat(result.response.status).isEqualTo(HttpStatus.OK.value())
     }
@@ -224,12 +225,13 @@ class StorageCeilingApiTest @Autowired constructor(
     }
 
     @Test
-    fun `an account at its limit can still purge, collect and rewrap, and then write again`() {
+    fun `an account at its limit can still purge, delete and rewrap, and then write again`() {
         api.createKeyMaterial(deviceA, """{"wrapped":"keyring"}""")
         val recordId = newRecordId()
         val older = seqOf(pushed(snapshotOf(payload(10), recordId)))
         pushed(snapshotOf(payload(10), recordId))
-        val hash = uploadAged(blob(16))
+        val bytes = blob(16)
+        api.uploadBlob(deviceA, sha256(bytes), bytes)
         limitTo(totalBytes())
         assertThat(refusals(pushed(oneMoreByte()))).hasSize(1)
 
@@ -238,17 +240,33 @@ class StorageCeilingApiTest @Autowired constructor(
         val versionsPurged =
             api.readJson(api.purgeSnapshots(deviceA, listOf(older)))
         val recordPurged = api.readJson(api.purgeRecord(deviceA, recordId))
-        val collected = api.readJson(
-            api.collectBlobs(deviceA, observedSeq(deviceA), listOf(hash)),
-        )
+        val deleted = api.deleteBlob(deviceA, sha256(bytes))
 
         assertThat(rewrapped.response.status)
             .isEqualTo(HttpStatus.NO_CONTENT.value())
         assertThat(versionsPurged["purged_count"].asInt()).isEqualTo(1)
         assertThat(recordPurged["purged_count"].asInt()).isEqualTo(1)
-        assertThat(collected["collected"].values().map { it.asString() })
-            .containsExactly(hash)
+        assertThat(deleted.response.status)
+            .isEqualTo(HttpStatus.NO_CONTENT.value())
         assertThat(pushed(oneMoreByte())["rejected"]).isEmpty()
+    }
+
+    @Test
+    fun `deleting a blob on a full account gives its room back`() {
+        val bytes = blob(16)
+        api.uploadBlob(deviceA, sha256(bytes), bytes)
+        limitTo(16)
+        val next = blob(16, marker = 'n')
+        assertThat(api.uploadBlob(deviceA, sha256(next), next).response.status)
+            .isEqualTo(HttpStatus.INSUFFICIENT_STORAGE.value())
+
+        val deleted = api.deleteBlob(deviceA, sha256(bytes))
+
+        assertThat(deleted.response.status)
+            .isEqualTo(HttpStatus.NO_CONTENT.value())
+        assertThat(totalBytes()).isZero()
+        assertThat(api.uploadBlob(deviceA, sha256(next), next).response.status)
+            .isEqualTo(HttpStatus.CREATED.value())
     }
 
     @Test
@@ -371,28 +389,6 @@ class StorageCeilingApiTest @Autowired constructor(
     private fun blob(size: Int, marker: Char = 'b') =
         ByteArray(size) { marker.code.toByte() }
 
-    /** Stores a blob and backdates it clear of the collection grace window. */
-    private fun uploadAged(bytes: ByteArray): String {
-        val hash = sha256(bytes)
-        api.uploadBlob(deviceA, hash, bytes)
-        jdbc.sql(
-            """
-            update attachment_blobs
-            set created_at = now() - make_interval(secs => :secs)
-            where ciphertext_hash = :hash
-            """.trimIndent(),
-        )
-            .param("secs", Duration.ofDays(1).toSeconds())
-            .param("hash", hash)
-            .update()
-        return hash
-    }
-
-    private fun observedSeq(token: String): Long =
-        api.readJson(api.pull(token))["next_cursor"]["value"]
-            .asString()
-            .toLong()
-
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256")
             .digest(bytes)
@@ -404,13 +400,13 @@ class StorageCeilingApiTest @Autowired constructor(
      * is written.
      *
      * On a thread of its own and *awaited with a timeout* rather than
-     * joined, for the reason `BlobCollectionTest` gives: under the lock it
-     * cannot finish until the first upload commits, so joining here would
-     * wait for a transaction that is waiting for this.
+     * joined: under the lock it cannot finish until the first upload
+     * commits, so joining here would wait for a transaction that is waiting
+     * for this.
      */
     private fun uploadDuringNextStore(bytes: ByteArray): RacingUpload {
         val upload = RacingUpload()
-        blobs.onceBeforeUpsert {
+        blobs.onceBeforeInsert {
             upload.start { api.uploadBlob(deviceB, sha256(bytes), bytes) }
         }
         return upload
@@ -463,16 +459,16 @@ class StorageCeilingApiTest @Autowired constructor(
 
         private val pending = AtomicReference<(() -> Unit)?>(null)
 
-        /** Runs [action] once, just before the next upsert. */
-        fun onceBeforeUpsert(action: () -> Unit) = pending.set(action)
+        /** Runs [action] once, just before the next insert. */
+        fun onceBeforeInsert(action: () -> Unit) = pending.set(action)
 
-        override fun upsert(
+        override fun insert(
             accountId: UUID,
             ciphertextHash: String,
             bytes: ByteArray,
-        ): Boolean {
+        ): BlobInsert {
             pending.getAndSet(null)?.invoke()
-            return super.upsert(accountId, ciphertextHash, bytes)
+            return super.insert(accountId, ciphertextHash, bytes)
         }
     }
 }

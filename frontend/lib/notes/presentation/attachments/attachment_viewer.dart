@@ -6,18 +6,21 @@ import 'blob_image.dart';
 
 /// One note's pictures, full screen, in the order the collage drew them.
 ///
-/// **Look and remove, and nothing else.** No zoom, no share, no save: the
+/// **Look and delete, and nothing else.** No zoom, no share, no save: the
 /// tile that opened this was a picture on a note, and the one thing a person
-/// wants from it that the note cannot offer is taking it off again.
+/// wants from it that the note cannot offer is getting rid of it.
 ///
-/// **It never removes a blob.** The bar drops the note's *reference*; the
-/// bytes stay, because reclaiming a blob is the collection sweep's, once no
-/// note in the account names it
-/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+/// **Deleting asks first, and cannot be undone.** A picture belongs to one
+/// note, so taking it off deletes the blob, on this device and on the
+/// account (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+/// Keep asks the same question at the same moment, "Delete this image?",
+/// and offers no undo either.
 ///
 /// It is handed the list rather than watching one, and the caller rebuilds it
-/// from the note's own watch — so removing the picture on screen shortens
-/// what is here, and removing the last one closes the screen.
+/// from the note's own watch — so deleting the picture on screen shortens
+/// what is here, and deleting the last one closes the screen. The same holds
+/// for a picture the account says was deleted elsewhere, which the watch
+/// leaves out.
 class AttachmentViewer extends StatefulWidget {
   const AttachmentViewer({
     super.key,
@@ -37,8 +40,9 @@ class AttachmentViewer extends StatefulWidget {
   /// The account's attachment pipeline, asked when a picture loads.
   final BlobService? Function() blobService;
 
-  /// Takes the picture on screen off the note, or null on a note that
-  /// refuses edits -- the trash, and a record the account cannot take.
+  /// Takes the picture on screen off the note, which deletes it, or null on a
+  /// note that refuses edits -- the trash, and a record the account cannot
+  /// take. Only called once the user has confirmed.
   final Future<void> Function(NoteAttachment attachment)? onRemove;
 
   @override
@@ -108,11 +112,11 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
         actions: [
           if (remove != null)
             IconButton(
-              tooltip: 'Remove',
+              tooltip: 'Delete',
               onPressed: () => _remove(remove),
               icon: const Icon(
                 Icons.delete_outline,
-                semanticLabel: 'Remove this image from the note',
+                semanticLabel: 'Delete this image',
               ),
             ),
         ],
@@ -129,15 +133,47 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
     );
   }
 
-  /// Drops the reference to the picture on screen.
+  /// Deletes the picture on screen, once the user says so.
+  ///
+  /// The picture is chosen before the question, so the answer is about the
+  /// one the user was looking at when they tapped, whatever the list does
+  /// while the dialog is up.
   ///
   /// What happens next arrives through the note's own watch rather than being
   /// applied here, which is what keeps this screen and the grid under it from
   /// disagreeing about what the note holds.
   Future<void> _remove(Future<void> Function(NoteAttachment) remove) async {
     if (_at >= widget.attachments.length) return;
-    await remove(widget.attachments[_at]);
+    final shown = widget.attachments[_at];
+    if (!await _confirmDeletion(context)) return;
+    await remove(shown);
   }
+}
+
+/// What deleting a picture asks first: "Delete this image?", as Keep asks
+/// it.
+///
+/// Two answers. Dismissing the dialog is "Cancel", so tapping outside it
+/// deletes nothing -- the one outcome that cannot be taken back is never the
+/// one a stray tap falls into.
+Future<bool> _confirmDeletion(BuildContext context) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Delete this image?'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  return confirmed ?? false;
 }
 
 /// One picture, as large as the screen will take it.
@@ -185,7 +221,8 @@ class _Waiting extends StatelessWidget {
   Widget build(BuildContext context) => const ColoredBox(color: Colors.black);
 }
 
-/// What the screen says for a blob the account no longer holds.
+/// What the screen says for a blob the account does not hold and never
+/// deleted.
 ///
 /// A sentence here and a glyph on the tile: there is room for one, and a
 /// person who opened a picture deliberately is owed the reason it is not

@@ -342,9 +342,8 @@ void main() {
         appVersion: 'test-app-1',
         // Nothing here attaches anything, and a default nobody read is
         // exactly what this callback exists to prevent.
+        deliverBlobDeletes: () async {},
         deliverPendingBlobs: () async {},
-        collectOrphanedBlobs:
-            ({required observedSeq, required drained}) async {},
         pendingBlobUploads: () async => const <String>{},
       );
 
@@ -755,8 +754,8 @@ void main() {
       transport: server,
       transactor: over.transactor,
       appVersion: 'test-app-1',
+      deliverBlobDeletes: () async {},
       deliverPendingBlobs: () async {},
-      collectOrphanedBlobs: ({required observedSeq, required drained}) async {},
       pendingBlobUploads: () async => const <String>{},
     );
 

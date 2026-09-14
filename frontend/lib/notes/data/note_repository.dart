@@ -225,33 +225,37 @@ class NoteRepository {
     return true;
   }
 
-  /// How many blobs a note holds.
+  /// Which of [ciphertextHashes] some note on this device names, trashed
+  /// notes included.
   ///
-  /// Every blob address any note on this device still names, trashed notes
-  /// included.
-  ///
-  /// The reference set the collection sweep subtracts the account's stored set
-  /// from (`doc/adr/0014-attachments-as-content-addressed-blobs.md`). One
-  /// `select distinct` over the index `note_attachments` already carries on
-  /// the hash, rather than a decode per note: locally the list is a real
-  /// relation precisely so that this question is a query
-  /// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
+  /// What decides whether a picture that came off a note is deleted or moved:
+  /// an address another note names at the end of the write went to that
+  /// note (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5). One
+  /// query over the index `note_attachments` already carries on the hash,
+  /// and asked inside the transaction that dropped the entries, so it sees
+  /// what that transaction wrote.
   ///
   /// **A trashed note counts**, because it is restorable and its picture has
-  /// to come back with it. Purging is what releases a blob, and it does so
-  /// without a line here: [forget] drops the attachment rows with the note.
-  Future<Set<String>> referencedBlobHashes() async {
+  /// to come back with it.
+  ///
+  /// An empty argument asks nothing and reads nothing.
+  Future<Set<String>> namedAmong(Iterable<String> ciphertextHashes) async {
+    final asked = ciphertextHashes.toSet().toList(growable: false);
+    if (asked.isEmpty) return const {};
     final hash = _db.noteAttachments.ciphertextHash;
-    final rows = await (_db.selectOnly(
-      _db.noteAttachments,
-      distinct: true,
-    )..addColumns([hash])).get();
+    final rows =
+        await (_db.selectOnly(_db.noteAttachments, distinct: true)
+              ..addColumns([hash])
+              ..where(hash.isIn(asked)))
+            .get();
     return {
       for (final row in rows)
-        if (row.read(hash) case final String held) held,
+        if (row.read(hash) case final String named) named,
     };
   }
 
+  /// How many blobs a note holds.
+  ///
   /// A count rather than [attachmentsOf], because the one caller only asks
   /// whether the note is empty and a note with photographs in it should not
   /// have to build them to answer.
@@ -287,9 +291,9 @@ class NoteRepository {
 
   /// Drops the entry naming [ciphertextHash], and says whether there was one.
   ///
-  /// The blob itself is left exactly where it is: this removes a reference,
-  /// and reclaiming bytes nothing references any more is a sweep of its own
-  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+  /// Rows only. Whether the blob is deleted with it is [NoteService]'s to
+  /// decide, since only the act that dropped it knows whether it moved
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
   Future<bool> removeAttachment(String noteId, String ciphertextHash) async {
     final held = await attachmentsOf(noteId);
     final kept = [
@@ -555,8 +559,8 @@ class NoteRepository {
       _db.noteLabels,
     )..where((t) => t.noteId.equals(noteId))).go();
     // The references go too, or they would go on naming blobs on behalf of
-    // a note nobody holds -- and the orphan sweep subtracts what is
-    // referenced, so those bytes would never be reclaimed.
+    // a note nobody holds, and [namedAmong] would keep answering that some
+    // note still needs them.
     await (_db.delete(
       _db.noteAttachments,
     )..where((t) => t.noteId.equals(noteId))).go();

@@ -21,14 +21,15 @@ may_depend_on:
   - slice: attachment
     via:
       - com.keepclone.backend.attachment.BlobNotFoundException
-      - com.keepclone.backend.attachment.AccountSeqMovedException
+      - com.keepclone.backend.attachment.BlobDeletedException
       - com.keepclone.backend.attachment.dto.BLOB_NOT_FOUND
-      - com.keepclone.backend.attachment.dto.ACCOUNT_SEQ_MOVED
+      - com.keepclone.backend.attachment.dto.BLOB_DELETED
     why: >-
       The same refusal-to-body mapping, plus the codes those bodies carry.
       The blob store is the one slice that defines its codes as constants
       rather than leaving them as literals here, because a client acts on
-      them — `blob_not_found` is what says re-upload rather than retry — and
+      them — `blob_not_found` says ask again later and `blob_deleted` says
+      stop asking — and
       one definition the handler imports cannot drift from the wire the way
       two copies would.
   - slice: auth

@@ -810,8 +810,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// Opens the viewer on the picture at [index] of the drawn order.
   ///
   /// The route is rebuilt from [session] rather than handed a snapshot of the
-  /// list: removing the picture on screen has to shorten what the viewer is
-  /// swiping across, and removing the last one has to close it.
+  /// list: deleting the picture on screen has to shorten what the viewer is
+  /// swiping across, and so does the account saying one is deleted
+  /// elsewhere; losing the last one has to close it.
   ///
   /// A note that refuses edits offers no removal -- the trash, and a record
   /// the account cannot take -- which is the same rule every other control on

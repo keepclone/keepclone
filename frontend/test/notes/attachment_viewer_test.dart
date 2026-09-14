@@ -106,8 +106,8 @@ void main() {
     });
   });
 
-  group('removing the one on screen', () {
-    testWidgets('takes it out of what the viewer is swiping across', (
+  group('deleting the one on screen', () {
+    testWidgets('asks first, and cancelling keeps every picture', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -120,13 +120,54 @@ void main() {
       );
       await tester.pump();
 
-      await tester.tap(find.byTooltip('Remove'));
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      check(find.text('Delete this image?').evaluate()).isNotEmpty();
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Delete this image?').evaluate()).isEmpty();
+      check(find.text('Image 1 of 3').evaluate()).isNotEmpty();
+    });
+
+    testWidgets('and dismissing the question deletes nothing either', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(_Host(attachments: [_picture(1), _picture(2)], initialIndex: 0)),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(4, 4));
       await tester.pumpAndSettle();
 
       check(find.text('Image 1 of 2').evaluate()).isNotEmpty();
     });
 
-    testWidgets('and removing the last one closes the screen', (tester) async {
+    testWidgets('confirming takes it out of what the viewer is swiping '
+        'across', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          _Host(
+            attachments: [for (var n = 1; n <= 3; n++) _picture(n)],
+            initialIndex: 0,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Image 1 of 2').evaluate()).isNotEmpty();
+    });
+
+    testWidgets('and deleting the last one closes the screen', (tester) async {
       await tester.pumpWidget(
         _wrap(
           Builder(
@@ -145,14 +186,16 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Remove'));
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
       await tester.pumpAndSettle();
 
       check(find.byType(AttachmentViewer).evaluate()).isEmpty();
       check(find.text('open').evaluate()).isNotEmpty();
     });
 
-    testWidgets('while a note that refuses edits offers no removal at all', (
+    testWidgets('while a note that refuses edits offers no deletion at all', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -166,7 +209,7 @@ void main() {
       );
       await tester.pump();
 
-      check(find.byTooltip('Remove').evaluate()).isEmpty();
+      check(find.byTooltip('Delete').evaluate()).isEmpty();
     });
   });
 
@@ -188,11 +231,11 @@ void main() {
       check(find.byType(AttachmentViewer).evaluate()).isNotEmpty();
     });
 
-    testWithHarness('and removing there drops the note\'s reference while '
-        'the blob stays', (tester, harness) async {
-      // The bytes are not this screen's to delete: reclaiming a blob is the
-      // collection sweep's, once no note in the account names it
-      // (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+    testWithHarness('and deleting there, once confirmed, takes the picture '
+        'off the note and owes the account its delete', (
+      tester,
+      harness,
+    ) async {
       final note = await harness.noteService.createNote();
       await harness.noteService.attach(note.id, _picture(1));
       await harness.database
@@ -210,7 +253,9 @@ void main() {
 
       await tester.tap(find.byType(AttachmentTile).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Remove'));
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
       await tester.pumpAndSettle();
 
       check(
@@ -218,10 +263,77 @@ void main() {
       ).isEmpty();
       check(
         await harness.database.select(harness.database.blobs).get(),
-      ).isNotEmpty();
+      ).isEmpty();
+      check(
+        (await harness.database
+                .select(harness.database.pendingBlobDeletes)
+                .get())
+            .map((row) => row.ciphertextHash),
+      ).deepEquals([_picture(1).ciphertextHash]);
     });
 
-    testWithHarness('a trashed note offers no removal', (
+    testWithHarness('and cancelling there leaves the note as it was', (
+      tester,
+      harness,
+    ) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.attach(note.id, _picture(1));
+      await harness.syncModule.refreshStatus();
+      await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(AttachmentTile).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      check(
+        await harness.database.select(harness.database.noteAttachments).get(),
+      ).length.equals(1);
+      check(
+        await harness.database
+            .select(harness.database.pendingBlobDeletes)
+            .get(),
+      ).isEmpty();
+      check(find.byType(AttachmentViewer).evaluate()).isNotEmpty();
+    });
+
+    testWithHarness('a picture the account says is deleted leaves the viewer '
+        'and the grid, and stays on the note', (tester, harness) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.attach(note.id, _picture(1));
+      await harness.noteService.attach(note.id, _picture(2));
+      await harness.syncModule.refreshStatus();
+      await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(AttachmentTile).first);
+      await tester.pumpAndSettle();
+      check(find.text('Image 1 of 2').evaluate()).isNotEmpty();
+
+      harness.services.blobStore.rememberDeletedOnAccount(
+        _picture(1).ciphertextHash,
+      );
+      await tester.pumpAndSettle();
+
+      check(find.text('Image').evaluate()).isNotEmpty();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      check(find.byType(AttachmentTile).evaluate()).length.equals(1);
+      check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
+      // Drawing is all it changed: the note still names both.
+      check(
+        await harness.database.select(harness.database.noteAttachments).get(),
+      ).length.equals(2);
+      check(
+        await harness.database
+            .select(harness.database.pendingBlobDeletes)
+            .get(),
+      ).isEmpty();
+    });
+
+    testWithHarness('a trashed note offers no deletion', (
       tester,
       harness,
     ) async {
@@ -236,7 +348,7 @@ void main() {
       await tester.pumpAndSettle();
 
       check(find.byType(AttachmentViewer).evaluate()).isNotEmpty();
-      check(find.byTooltip('Remove').evaluate()).isEmpty();
+      check(find.byTooltip('Delete').evaluate()).isEmpty();
     });
   });
 }

@@ -13,7 +13,7 @@ Everything here lives under `lib/notes/presentation/attachments/`.
 | `attachment_grid_view.dart` | those boxes, drawn — and nothing measured | `attachment_grid_view_test.dart` |
 | `attachment_tile.dart` | one picture, and the two things a tile shows when there is no picture | `attachment_grid_view_test.dart` |
 | `blob_image.dart` | an `ImageProvider` over `BlobService.open`, keyed on the blob's address | `attachment_grid_view_test.dart` |
-| `attachment_viewer.dart` | the full-screen route a tile in the editor opens, and the bar that removes one | `attachment_viewer_test.dart` |
+| `attachment_viewer.dart` | the full-screen route a tile in the editor opens, and the bar that deletes one | `attachment_viewer_test.dart` |
 
 ## The collage is Keep's rule, and it is one rule for both surfaces
 
@@ -104,14 +104,16 @@ decoded image only fills the box it was given, with `BoxFit.cover` so that a
 record whose dimensions disagree with its own bytes crops rather than
 distorts.
 
-## The four states of a tile
+## The states of a tile
 
 | State | What it draws |
 |---|---|
 | the bytes are here, or arrive | the picture, filling the box |
 | not fetched yet, in flight, or nobody is signed in | a flat placeholder, in the same box |
 | `DecryptionFailure` | the same placeholder |
+| `BlobDeleted`, until the list leaves it out | the same placeholder |
 | `BlobUnavailable`, `BlobAddressMismatch` | a broken glyph, in the same box |
+| the account has said it is deleted | no tile: the collage is packed without it |
 
 **`DecryptionFailure` is on the hopeful side** because a keyring arriving
 later opens bytes this device already holds, and the account is entitled to
@@ -120,9 +122,23 @@ bytes that are not the ones the note named; it is logged severe where it is
 drawn, since it is a server or a build being wrong rather than an account
 missing something.
 
-The box is the same in every row of that table, which is the property the
-whole page rests on: **a card is exactly as tall before the bytes arrive as
-after**, and the list's prediction never hears about a download.
+The box is the same in every row of that table but the last, which is the
+property the whole page rests on: **a card is exactly as tall before the bytes
+arrive as after**, and the list's prediction never hears about a download.
+
+**A deleted picture is left out, never measured and then hidden.** Once
+`BlobService.open` is told `blob_deleted`, the answer is remembered and the
+notes read models drop the entry and emit again
+([`attachments.md`](attachments.md#a-drawn-attachment-list-is-not-the-notes-list)),
+so the plan is packed from the shorter list and the prediction stays exact —
+the card is simply a different card now. That is the one way a card grows
+shorter without an edit arriving: on a device that never had the picture's
+bytes and asks for them after another device deleted it
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
+"What a device draws"). **No glyph and no "removed" mark** stands in: it would
+tell the user about something they did not do here, and the edit that removed
+the picture is on its way. A device that already holds the bytes draws the
+picture until that edit arrives.
 
 An entry that is not a picture is drawn in the collage **not at all**. What a
 card says instead is one round play icon at the head of its label strip — one
@@ -156,20 +172,23 @@ one opens the note, and a tile that opened a viewer instead would be a second
 destination on a surface that has one. The play icon answers no tap either.
 
 **In the editor, a tile opens the viewer** — full screen, swipeable across the
-note's pictures in the order the collage drew them, with a bar that removes
+note's pictures in the order the collage drew them, with a bar that deletes
 the one on screen. No zoom, no share, no save.
 
 A picture that opens a screen is a control however it is drawn, so a tappable
 tile publishes `Semantics(button: true, label: 'Open image')` and
 `button_names_test.dart` walks the viewer like every other screen.
 
-**Removing drops the reference and leaves the blob.** Reclaiming a blob is
-the collection sweep's, once no note in the account names it. The viewer
-calls `NoteService.detach` and nothing else; the shorter list arrives back
-through the editor's attachment watch, which is what empties the grid
-underneath and closes the viewer when the last picture goes. **A note that
-refuses edits offers no removal** — the trash, and a record the account
-cannot take.
+**Deleting asks first**: "Delete this image?", with Cancel and Delete, and no
+undo afterwards — what Keep asks, and for the reason Keep asks it, since the
+blob goes on this device and on the account
+([`attachments.md`](attachments.md#deleting-is-an-act)). Dismissing the
+dialog is Cancel. The picture the question is about is the one on screen when
+the bar was tapped. Once confirmed, the viewer calls `NoteService.detach` and
+nothing else; the shorter list arrives back through the editor's attachment
+watch, which is what empties the grid underneath and closes the viewer when
+the last picture goes. **A note that refuses edits offers no deletion** — the
+trash, and a record the account cannot take.
 
 ## How the list gets the pictures to a card
 

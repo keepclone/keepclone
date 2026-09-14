@@ -1,13 +1,15 @@
 # Attachments on the client
 
 What turns bytes into something a note can point at: sealing them, keeping
-them on the device, getting them to the server, and fetching one back when
-something is about to draw it. Nothing here knows what a note is — an
-attachment goes in as bytes and comes back as an address.
+them on the device, getting them to the server, fetching one back when
+something is about to draw it, and deleting one when a picture comes off a
+note. Nothing in the pipeline knows what a note is — an attachment goes in as
+bytes and comes back as an address; which addresses go is decided by the
+notes domain.
 
 The decisions are
 [ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
-(content-addressed blobs, lazy fetching, the pin) and
+(content-addressed blobs, one note per attachment, explicit deletion) and
 [ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)
 (where a note points at one). The framing is specified in
 [`doc/encryption.md`](../../../doc/encryption.md), because another client has
@@ -18,15 +20,13 @@ to reproduce it byte for byte.
 ```text
 BlobEnvelope   plaintext ⇄ the uploaded byte string. Knows the keyring and
                the framing; knows nothing about storage or the network.
-BlobStore      the bytes and the row about them. Knows the `blobs` table and
-               the BlobBytes port; knows nothing about crypto or the wire.
-BlobService    attach, open, copyHeld, uploadPending. The only thing
-               holding all three, and the only one the rest of the app
-               calls.
-BlobCollector  the sweep: what the account stores minus what its records
-               name, and the reverse. Knows the transport, the store and
-               the record gateway; knows nothing about crypto, and never
-               asks for a byte.
+BlobStore      the bytes and the row about them, the deletes owed, and what
+               the account has said is deleted. Knows the `blobs` and
+               `pending_blob_deletes` tables and the BlobBytes port; knows
+               nothing about crypto or the wire. One for the whole app.
+BlobService    attach, open, copyHeld, uploadPending, deletePending. The
+               only thing holding all three, and the only one the rest of
+               the app calls. One per session.
 ```
 
 **Sync's, and not a slice of its own.** It adds no edge to the registry: the
@@ -77,12 +77,12 @@ implementation is where it would go if the local database ever grew one.
 installation writes to is the composition root's answer, and a slice with an
 opinion about it would be a second one.
 
-**Nothing evicts a blob.** Every fetched one stays. The account's reference
-set caps how many there can be, so the cache cannot exceed what the account
-holds, and a budget can be added later without changing anything here. What
-that makes trivially true today is that a blob this device attached is never
-evicted; the retention rule the pin implies becomes load-bearing the day
-eviction exists.
+**Nothing evicts a blob a note names.** A blob leaves this device when this
+device deletes it ([below](#deleting-is-an-act)), and in no other way. The
+bytes of a picture another device deleted, which this device fetched before
+the edit arrived, stay after that edit is applied: freeing what no note names
+is the other half of keeping every attachment on the device, which is later
+work, and until then those bytes are a cost this unshipped client accepts.
 
 ## Delivery, and what a failure does
 
@@ -104,28 +104,36 @@ hash_mismatch: >-
 blob_too_large: >-
   A deployment whose ceiling is below what `attach` refuses against. Handled
   the same way, and for the same reason.
+blob_deleted: >-
+  The address was deleted while this device still owed its upload, which
+  nothing here lets happen: removing a picture takes its pending row in the
+  same commit. Handled like the two above, so that one such row cannot stop
+  the pass for every other blob.
 a refused session: >-
   Not about a blob at all. It ends the flush, having already been reported
   to whoever owns the session by `ApiClient`.
 ```
 
-A blob put **back** into the pending set is uploaded again rather than
-treated as lost. That is what a device does when it learns the account no
-longer holds a blob it attached, which is how ADR-0014's residual race costs
-a round trip instead of an image.
-
 ## Fetching one back
 
 `open` reads local bytes first and downloads only what something is about to
-draw, which is what lets a device hold the account's whole reference set
-while caching almost none of the bytes.
+draw.
 
 Arriving bytes are **hashed against the address they came from before any key
 is tried**, and nothing is kept until they have both hashed and opened. The
-three ways it can fail are distinct on purpose: `BlobUnavailable` (the
-account no longer holds it), `BlobAddressMismatch` (these are not the bytes
-that address names) and `DecryptionFailure` (no key on this device opens
-them, which a keyring arriving later would fix).
+four ways it can fail are distinct on purpose: `BlobDeleted` (a device
+deleted it), `BlobUnavailable` (the account never stored anything there),
+`BlobAddressMismatch` (these are not the bytes that address names) and
+`DecryptionFailure` (no key on this device opens them, which a keyring
+arriving later would fix).
+
+**"Deleted" is asked once per address per process.** The transport tells
+`blob_deleted` apart from `blob_not_found` and `open` remembers the first in
+`BlobStore`, so a redraw of the same picture is told again without a
+download, and the notes read models leave the picture out from then on
+([below](#a-drawn-attachment-list-is-not-the-notes-list)). A restart asks once
+more; a table would need a rule for when a row may go, and a deleted address
+never stops being one.
 
 ## The bound on a blob call
 
@@ -210,9 +218,9 @@ a format this client cannot draw still leaves the other four on the note.
 
 A note names the blobs it holds in an `attachments` list on its own record,
 and `NoteService.attach` / `detach` are what put an entry on a note and take
-one off — references only, never bytes: a detach leaves the blob exactly
-where it is, because reclaiming a blob is the sweep's, once no note in the
-account names it. The shape of an entry and what makes one refusable are
+one off. A detach deletes the blob: it is the last entry naming it, so the
+same transaction queues its delete ([below](#deleting-is-an-act)). The shape
+of an entry and what makes one refusable are
 [`records.md`](../../../doc/architecture/records.md#attachments).
 
 **A note does not go out ahead of its bytes.** The outbox gate holds a
@@ -319,96 +327,105 @@ later_on_the_attachment_loop: >-
   stays
 ```
 
-## The sweep
+## Deleting is an act
 
-`BlobCollector` gets the account's storage back. It runs inside the flush,
-after `uploadPending` and before the push, and does two subtractions over
-one pair of sets:
-
-```text
-stored set     the transport drains the account's listing -- (hash, size),
-               keyset-paged, and no blob bytes at all
-reference set  RecordGateway.referencedBlobs, the union over every domain
-               that names a hash. Only notes do, and there it is a
-               `select distinct` over `note_attachments`
-propose        stored - referenced  ->  POST /attachment/blobs:collect
-heal           referenced - stored, narrowed to what this device holds
-               bytes for  ->  BlobStore.returnToPending
-```
-
-**The reference set is asked of the domains, never read off a table.** Two
-defaulted hooks on `RecordHandler` — `referencedBlobs` and
-`holdsUnappliedVersion` — with a fan-out on `RecordGateway`, the same
-inversion `blobsIn` and `isFrozen` already use: sync must not import
-`notes/`, and a gate that read `attachments` itself would make one kind's
-field something sync understands generically (ADR-0023).
-
-A caught-up device's reference set is the **account's**, not merely its own:
-every device pulls every record and each record carries its own list, so the
-subtraction is sound having downloaded nothing.
-
-### Five rails, and only three of them are here
-
-Rails 3 and 4 are the server's and shipped with the store. What the client
-owns is the abstentions:
+Nothing works out afterwards that a blob is named by no note. Two acts delete
+blobs ([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+§5), both of them this device's own:
 
 ```yaml
-1 the pull drained:        a device that is behind has an incomplete
-                          reference set. The engine hands the sweep the
-                          `drained` flag from its own pull.
-2 nothing is set aside:    the quarantine ledger is empty and no domain
-                          holds an unapplied version. Such a version's
-                          hashes live in a payload, invisible to the
-                          reference set (ADR-0024, ADR-0030). A *trashed*
-                          note is fine -- it still carries its list.
-5 the outbox is empty:     a queued row is a payload frozen at flush time,
-                          so it can name a hash the domain tables no longer
-                          name. `pendingChangeCount`, every row, held or
-                          not.
+a_write_drops_an_entry: >-
+  a local write takes an entry off a note's list and does not move it to
+  another note. Detaching a picture -- the viewer's delete, after "Delete
+  this image?" -- and keep mine, which writes the copy's pictures over the
+  original's, so a picture only the original had drops and goes nowhere
+a_note_leaves_the_device: >-
+  NoteService.forget, whichever way it is reached: a tombstone pulled from
+  another device, a purge this device sent (delete forever, the trash
+  window), or the rejoin pass. Every device that forgets the note may queue
+  the same deletes; the server answers a repeat as it answered the first
+not_an_act: >-
+  applying a version from the account, releasing a held one, writing a copy
+  (fork, restore, keep both), trashing and restoring. The device that removed
+  a picture owes its delete; one that merely hears of it deletes nothing,
+  locally or on the server
 ```
 
-**They gate the proposal and nothing else.** The heal runs under every one
-of them, because putting a blob back can only ever add one and the device
-most likely to be missing one is the device in an odd state. A blob a record
-names and neither side holds is reported and left alone — pinning it would
-leave a pending upload that never drains.
+```text
+SD  a picture removed on this device
+viewer         EditorSession   NoteService (one transaction)      next flush: step one      server
+ Delete this ─▶ detachBlob ──▶ removeAttachment, markDirty
+ image? Delete                 _deleteDropped({h})
+                                 h named by any note? no
+                                 -> pending_blob_deletes += h
+                                 -> blobs row h forgotten
+                                                                  blobs row h, bytes h removed
+                                                                  DELETE h ─────────────────▶ 204
+                                                                  ledger row h forgotten
+                                                                  ... pull, gate, push the edit
+```
 
-`observedSeq` is the position the pull left the cursor at, and satisfying
-rail 3 costs nothing because of it: `pull` skips to the account's high-water
-mark on any page below the page size, and that mark is `accounts.last_seq` —
-the very column `:collect` compares against. Which is why the sweep goes
-*before* the push: a push allocates sequences and would leave the observed
-position stale against an account this device itself moved.
+**The rule is one helper, `NoteService._deleteDropped`.** An act reads the
+addresses it may drop before it writes, and hands them over inside the same
+transaction once it has written; the helper queues every one that no note
+names by then, trashed notes included (`NoteRepository.namedAmong`). "Moved"
+needs no bookkeeping: keep mine asks over both notes' addresses after both
+are written, when a picture that moved is on the original and one only the
+original had is on neither. The helper takes no flag saying whose act it is —
+a caller that seems to need one is applying a version.
 
-### The cadence, and what it writes down
+**Queued in the transaction, sent by the flush.** `BlobStore.queueDelete`
+writes `pending_blob_deletes` and forgets the `blobs` row, and nothing else —
+bytes and the network are not things a transaction waits on. Forgetting the
+row is what takes a picture removed before it was delivered out of the
+pending set in the same commit, so its bytes are never uploaded and the
+outbox gate stops holding the note for them. A table of its own rather than
+the purge ledger, which is keyed by record and `seq`; an address is neither.
 
-Once per app run, on the first flush whose preconditions hold, and then at
-most daily — never on the five-second tick, because the listing is the one
-part of this that grows with the account and an orphan costs storage and
-nothing else.
+**The flush sends them first** (`BlobService.deletePending`, wired as
+`SyncEngine`'s `deliverBlobDeletes`): on an account at its limit the push of
+the edit adds a version, so the room has to be free before it
+([`sync-engine.md`](sync-engine.md)). Each address in turn loses its row and
+its bytes, is sent, and is settled; the server answers 204 for every address,
+so a request that came back is a delete done. Unreachable, a timeout or a 5xx
+stop the pass with the rest queued; a refused session ends the flush.
 
-A listing that fails ends the sweep having written nothing, the cadence
-included, so the next flush tries again: being offline is an expected state.
-Anything past a listing that worked counts as a sweep, **including an
-abstention** — otherwise a device that can never satisfy rail 5 would list
-the account every five seconds.
+**A queued delete is the one piece of work nothing sends again once it is
+lost**, and its bytes count against the account for good. Signing out
+therefore warns about queued deletes as it warns about unsent edits
+(`SyncModule.queuedBlobDeleteCount`), while `SyncStatus` and its badge count
+edits only.
 
-Two key/value rows carry the result: when this device last swept, and what
-that sweep freed. They gate nothing — the cadence runs off an instant the
-collector holds in memory — and exist so the sync screen can say what
-happened before the process was restarted. The figure is taken from the
-sizes the *listing* named, not from this device's own `blobs` rows: an
-orphan is usually a blob this device never held.
+**The rejoin pass is not undone by this.** It seals a restored copy's
+pictures from the deleted note's bytes before its transaction, and the
+transaction that writes the copy forgets the note, which only queues the
+deletes — a later flush sends them, long after the seal had its bytes.
 
-A sweep that freed nothing and a sweep the rails stopped are one state from
-outside, and the sentence on screen says "nothing was freed" rather than
-"there was nothing to free" for exactly that reason. Which precondition
-failed is a log line.
+### A drawn attachment list is not the note's list
 
-`SyncModule.reclaimNow` is the control on the sync screen. It arms the
-collector and asks for a flush rather than sweeping directly, because the
-two facts a sweep cannot answer for itself are facts of a flush — so the
-press gets a sweep that can actually propose something.
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/domain/note_service.dart
+    - frontend/lib/notes/domain/editor_session.dart
+    - frontend/lib/notes/presentation/note_editor/**
+    - frontend/lib/notes/presentation/attachments/**
+```
+
+Once the account has said a picture is deleted, `NoteService.watchNotes`,
+`watchTrash`, `listItem` and `watchAttachments` leave it out, and emit again
+when another answer arrives — so a card, the editor's grid and the viewer lay
+out without it. The entry is still on the note: this device did not remove the
+picture, and the edit that did has not arrived yet.
+
+So **no write may build an attachment list from what is drawn**:
+`NoteListItem.attachments`, `EditorSession.attachments`, or anything read off
+those watches. A save assembled from them would drop the filtered entry, and
+the drop rule would then queue a delete nobody chose — harmless for an address
+already deleted, and exactly as silent for a picture a bug filtered out.
+Every write in `NoteService` reads the list from the table (`snapshot`,
+`attachmentsOf`, `removeAttachment`, `attachmentCount`), and a new one has to
+as well.
 
 ## What draws one
 
@@ -417,7 +434,7 @@ editor alike, laid out from the dimensions on the record and never from a
 byte — so a card reserves its space before anything is fetched, which is what
 this pipeline's laziness is for. `BlobImage` is the one door from a screen to
 `open`, keyed on the blob's address so Flutter's own `ImageCache` decodes each
-picture once for every surface showing it. The row rule, the four states of a
+picture once for every surface showing it. The row rule, the states of a
 tile and the viewer are
 [`attachment-grid.md`](attachment-grid.md).
 
