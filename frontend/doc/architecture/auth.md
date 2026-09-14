@@ -156,7 +156,11 @@ edits again.
 
 **The dialog settles before it counts, and opens either way.** Nothing
 settling costs nothing; a seal costs its second or two of local work, which
-the tap already waited for in reading three counts. A settle that throws —
+the tap already waited for in reading three counts. Settling and stopping
+both wait on closed editors' saves with no time limit, so a save that never
+finished would keep the dialog from opening and hold up the stop — on
+purpose, because a timeout on either alone would not help: the other would
+still wait on the same save. A settle that throws —
 the buffer cannot be written, typically on a full disk, which is when
 someone may most want to leave — is logged, and the dialog adds that some
 recent changes could not be saved and will be lost. A sign-out that throws
