@@ -25,14 +25,15 @@ which nothing calls.
 
 Attachments are built end to end for **pictures**: bytes are sealed, cached,
 delivered on a transfer pass beside the flush — a note goes out without
-waiting for them — and fetched back when something draws them, a note names
+waiting for them — and every picture a note names is downloaded after the
+notes, newest first (on the web, only what something draws), a note names
 them on its record, the editor and the card draw them, and the add sheet puts
 one there from the camera or the gallery
 ([`attachments.md`](attachments.md),
 [ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
 [ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)).
 Removing a picture deletes its blob on the device and on the account, and so
-does a note leaving the device. A drawing and a voice recording are not
-built, a picture another device deleted keeps its bytes here, and nothing
-downloads a picture before something draws it.
+does a note leaving the device; a picture another device removed leaves this
+device once that edit arrives. A drawing and a voice recording are not
+built, and neither is downloading only on Wi-Fi.
 See [`doc/prototype.md`](../../../doc/prototype.md) for the fuller picture.

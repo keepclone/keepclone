@@ -16,10 +16,11 @@ import 'upload_badge.dart';
 /// arrives as after and the list's prediction never hears about a download
 /// (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`).
 ///
-/// **It fetches only what is about to be drawn**, which is what the
-/// placeholder exists for: a device holds every note's list of pictures and
-/// only some of the bytes
-/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
+/// **It draws before the bytes are here**, which is what the placeholder
+/// exists for: a device holds every note's list of pictures before it holds
+/// their bytes -- on a first sync, while the transfer pass works through
+/// them, and on the web, which fetches only what a tile asks for
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §8).
 class AttachmentTile extends StatelessWidget {
   const AttachmentTile({
     super.key,

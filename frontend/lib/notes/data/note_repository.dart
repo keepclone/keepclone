@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 
@@ -230,7 +231,7 @@ class NoteRepository {
   ///
   /// What decides whether a picture that came off a note is deleted or moved:
   /// an address another note names at the end of the write went to that
-  /// note (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5). One
+  /// note (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5). A
   /// query over the index `note_attachments` already carries on the hash,
   /// and asked inside the transaction that dropped the entries, so it sees
   /// what that transaction wrote.
@@ -238,10 +239,31 @@ class NoteRepository {
   /// **A trashed note counts**, because it is restorable and its picture has
   /// to come back with it.
   ///
+  /// **Asked [_addressesPerQuery] at a time.** Each address is a bound
+  /// variable, and the SQLite this app ships binds at most 32766 to one
+  /// statement. A delete asks about a handful, but the transfer pass's free
+  /// asks about every confirmed blob on the device, which on a large account
+  /// is more than that, and one statement would fail on a phone while it
+  /// passed against the system SQLite `flutter test` loads.
+  ///
   /// An empty argument asks nothing and reads nothing.
   Future<Set<String>> namedAmong(Iterable<String> ciphertextHashes) async {
     final asked = ciphertextHashes.toSet().toList(growable: false);
-    if (asked.isEmpty) return const {};
+    final named = <String>{};
+    for (var start = 0; start < asked.length; start += _addressesPerQuery) {
+      final end = math.min(start + _addressesPerQuery, asked.length);
+      named.addAll(await _namedIn(asked.sublist(start, end)));
+    }
+    return named;
+  }
+
+  /// How many addresses [namedAmong] binds to one statement: well inside the
+  /// 32766 a standard SQLite build allows, with room for a statement that
+  /// gains a variable, and few enough statements for tens of thousands of
+  /// addresses.
+  static const int _addressesPerQuery = 10000;
+
+  Future<Set<String>> _namedIn(List<String> asked) async {
     final hash = _db.noteAttachments.ciphertextHash;
     final rows =
         await (_db.selectOnly(_db.noteAttachments, distinct: true)
@@ -252,6 +274,39 @@ class NoteRepository {
       for (final row in rows)
         if (row.read(hash) case final String named) named,
     };
+  }
+
+  /// Every blob some note on this device names, with the note naming it: the
+  /// most recently updated note's first, and each note's in its own order.
+  ///
+  /// Trashed notes are included, for the reason [namedAmong] gives. One row
+  /// per entry: an address two notes name, which only a bug leaves behind,
+  /// comes back twice. Closes on the note id, so two notes updated in the
+  /// same instant still come back in one order.
+  Future<List<({String noteId, String ciphertextHash})>>
+  attachmentsNewestFirst() async {
+    final attachments = _db.noteAttachments;
+    final rows =
+        await (_db.selectOnly(attachments).join([
+                innerJoin(
+                  _db.notes,
+                  _db.notes.id.equalsExp(attachments.noteId),
+                ),
+              ])
+              ..addColumns([attachments.noteId, attachments.ciphertextHash])
+              ..orderBy([
+                OrderingTerm.desc(_db.notes.updatedAt),
+                OrderingTerm.asc(attachments.noteId),
+                OrderingTerm.asc(attachments.position),
+              ]))
+            .get();
+    return [
+      for (final row in rows)
+        (
+          noteId: row.read(attachments.noteId)!,
+          ciphertextHash: row.read(attachments.ciphertextHash)!,
+        ),
+    ];
   }
 
   /// How many blobs a note holds.

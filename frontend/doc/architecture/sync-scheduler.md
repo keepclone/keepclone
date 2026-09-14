@@ -61,6 +61,16 @@ pass publishes no outcome, because what a transfer did is not what the shell
 reports as sync's health. A second timer was not added: it would duplicate
 the activation handling, the suspension and the teardown for nothing.
 
+**A pass is short even when the work is not.** The pass that keeps every
+picture on the device downloads its backlog for a slice
+(`AttachmentTransfers.backlogSlice`) and ends, and the next tick's pass reads
+what the notes name again; an hour-long first sync is many passes rather than
+one. So the transfer guard is free again every minute or so, and nothing
+about the loop has to know how much is left. The backlog also waits for this
+stack's engine to have pulled the log to its end (`SyncEngine.reachedEndOfLog`,
+handed to the pass by the module), which is the one thing the two passes of a
+tick share.
+
 **A release cancels the pass and waits for the flush.** `_release` tells the
 pass to stop and forgets it at once, then waits for a flush in flight as it
 always did, then closes the client. The pass writes nothing once it has seen
@@ -180,7 +190,11 @@ that the whole trap above is about.
 A bound that expires must arrive as an `ApiException` with a null status,
 like every other transport failure — that is what `classifySyncFailure` reads
 as unreachable. Given a type of its own it would classify as a defect and
-turn the app bar amber over an unplugged cable.
+turn the app bar amber over an unplugged cable. **Which bound it was rides
+beside the null status** (`ApiException.timedOutIn`), for the one caller that
+tells them apart: the transfer pass puts off a download whose body stalled —
+that server answered — and puts off nothing for one that never saw its
+headers ([`attachments.md`](attachments.md#fetching-one-back)).
 
 **What a failure *is* lives apart from what is reported about it.**
 `classifySyncFailure` answers the first — unreachable, temporary,

@@ -163,6 +163,7 @@ class _Fixture {
     Duration exitPushTimeout = const Duration(seconds: 2),
     Duration headersTimeout = const Duration(seconds: 10),
     Future<void>? unnamedBlobsDropped,
+    bool keepsEveryAttachment = true,
   }) : sessions = ValueNotifier<Session?>(session) {
     // A debounce long enough never to fire on its own: a test that wants the
     // buffer taken calls the thing that takes it, rather than racing a timer.
@@ -183,6 +184,7 @@ class _Fixture {
       snapshotQueue: snapshotQueue,
       blobStore: services.blobStore,
       unnamedBlobsDropped: unnamedBlobsDropped ?? Future<void>.value(),
+      keepsEveryAttachment: keepsEveryAttachment,
       // Standing in for `AuthModule.authenticatedClient`, which is what
       // `app.dart` passes: the module has no revocation policy of its own
       // any more, it only syncs through whatever client it is handed.
@@ -261,6 +263,15 @@ class _Fixture {
     await database.close();
   }
 }
+
+/// A picture a note can name that neither this device nor the fake server
+/// holds.
+final _pictureNothingHolds = NoteAttachment(
+  ciphertextHash: 'a' * 64,
+  mime: 'image/png',
+  width: 40,
+  height: 30,
+);
 
 Session _session({String token = 'token-1'}) => Session(
   serverUrl: Uri.parse('http://sync.test'),
@@ -512,6 +523,45 @@ void main() {
       check(heard.last).isEmpty();
 
       fixture.module.pendingUploads.removeListener(listener);
+      await fixture.close();
+    });
+
+    test('a transfer pass publishes how many pictures are not on this device, '
+        'and the count goes with the session', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      check(fixture.module.attachmentsNotOnDevice.value).isNull();
+      final note = await fixture.notes.createNote();
+      await fixture.notes.attach(note.id, _pictureNothingHolds);
+
+      await fixture.module.syncNow();
+      await pumpEventQueue();
+
+      check(fixture.module.attachmentsNotOnDevice.value).equals(1);
+
+      fixture.sessions.value = null;
+      await fixture.settle();
+
+      check(fixture.module.attachmentsNotOnDevice.value).isNull();
+
+      await fixture.close();
+    });
+
+    test('a build that keeps only what it draws publishes no count', () async {
+      final fixture = _Fixture(
+        session: _session(),
+        keepsEveryAttachment: false,
+      );
+      await fixture.settle();
+      final note = await fixture.notes.createNote();
+      await fixture.notes.attach(note.id, _pictureNothingHolds);
+
+      await fixture.module.syncNow();
+      await pumpEventQueue();
+
+      check(fixture.module.attachmentsNotOnDevice.value).isNull();
+      check(fixture.blobRequests).isEmpty();
+
       await fixture.close();
     });
 

@@ -110,8 +110,9 @@ bug.
 immutable, so it sits in a file behind the `BlobBytes` port and this row is
 the index over it — the address, the size, and when the server confirmed
 it. Two orderings hold that pair together; they are on
-[`attachments.md`](attachments.md), with the rest of the pipeline. Nothing
-evicts a row.
+[`attachments.md`](attachments.md), with the rest of the pipeline. A row a
+record names stays; one goes when this device deletes the blob, or when the
+transfer pass frees a confirmed one no record names any more.
 
 `record_heads` is one row per record — the `seq` and change id of the newest
 version this device knows the server holds, and the record's kind — written
@@ -246,3 +247,27 @@ still carried an id that resolved only to a marker, and nothing came back to
 strip it. Transactions nest, so the fix is one `Transactor.run` around the
 caller. The boundary belongs where the invariant is, and an invariant
 spanning two writes is never inside either one.
+
+## A statement `flutter test` binds can be too big for the SQLite a phone ships
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/*/data/**
+```
+
+`isIn` binds one variable per value, and SQLite refuses a statement with more
+variables than its build allows. The app ships `sqlite3_flutter_libs`' own
+SQLite, whose standard build allows 32766. `flutter test` does not use that
+library: `NativeDatabase` loads the machine's system SQLite, and Ubuntu builds
+that one with a far higher limit. So a query over tens of thousands of values
+passes every test and fails on the first phone with that many.
+
+It is not hypothetical here. The transfer pass's free asks which of every
+confirmed blob on the device a note still names
+(`NoteRepository.namedAmong`), so an account with more pictures than the
+limit would free nothing, every pass. That query asks in chunks of 10,000,
+and a list that can grow with the account has to be split the same way.
+`unnamed_blob_free_test.dart` runs over a database whose interceptor refuses
+any statement above 32766 variables, which is the only way a test here can
+see the phone's limit.

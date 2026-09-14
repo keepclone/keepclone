@@ -85,6 +85,24 @@ class NoteAttachment {
     return List.unmodifiable(json.map(fromJson));
   }
 
+  /// The blob addresses an `attachments` list names, in its order, read
+  /// without refusing anything.
+  ///
+  /// **Total, unlike [listFromJson].** It answers what a payload this device
+  /// has not applied names -- a queued version, a held one -- and runs where
+  /// a throw would stop work for records with nothing wrong with them. An
+  /// entry that makes no sense contributes nothing; refusing it is the
+  /// reader's job, where the cost is one held record
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+  static Set<String> addressesIn(Object? json) {
+    if (json is! List) return const {};
+    return {
+      for (final entry in json)
+        if (entry case {'hash': final String hash} when isBlobAddress(hash))
+          hash,
+    };
+  }
+
   /// Reads one entry, or refuses it.
   ///
   /// **Refused, never skipped.** A dropped entry is a reference that

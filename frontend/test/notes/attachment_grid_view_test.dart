@@ -115,6 +115,48 @@ Widget _grid(
 Future<ui.Image> decodedPicture(WidgetTester tester) async =>
     (await tester.runAsync(() => createTestImage(width: 40, height: 30)))!;
 
+/// Lets real work -- a download, a decrypt, a decode -- run on the real
+/// event loop and the frames catch up with it, a turn at a time, until [done]
+/// answers true; fails the test once [turns] have gone by without it.
+///
+/// Not a fixed wait: how long that work takes is a guess, and a machine
+/// running the whole suite at once guesses short.
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  bool Function() done, {
+  int turns = 500,
+}) async {
+  for (var turn = 0; turn < turns; turn++) {
+    if (done()) return;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+  if (!done()) fail('not done after $turns turns of the real event loop');
+}
+
+/// How many images on screen have a decoded picture in them.
+int _picturesDrawn(WidgetTester tester) => find
+    .byType(RawImage)
+    .evaluate()
+    .where((element) => (element.renderObject as RenderImage?)?.image != null)
+    .length;
+
+/// Pumps until [pipeline] has answered [opens] opens, thrown or not, and
+/// then once more, so what a tile did with the last answer is on screen.
+///
+/// For a check that something is absent: one made before the answer came
+/// back would pass whatever the tile does with it.
+Future<void> _answered(
+  WidgetTester tester,
+  _CountedPipeline pipeline, {
+  required int opens,
+}) async {
+  await _pumpUntil(tester, () => pipeline.opened == opens);
+  await tester.pump();
+}
+
 AttachmentGridPlan _planOf(List<NoteAttachment> attachments) =>
     AttachmentGridPlan.measure(attachments, width: _width);
 
@@ -454,11 +496,10 @@ void main() {
             ),
           ),
         );
-        // The decode is real work on a real event loop, which is what
-        // `runAsync` is for.
-        await Future<void>.delayed(const Duration(milliseconds: 50));
       });
-      await tester.pump();
+      // Until both have drawn: a second ask could only come from a load
+      // still under way, so the count is read once none is.
+      await _pumpUntil(tester, () => _picturesDrawn(tester) == 2);
 
       check(asked).equals(1);
       check(tester.takeException()).isNull();
@@ -477,9 +518,8 @@ void main() {
             ),
           ),
         );
-        await Future<void>.delayed(const Duration(milliseconds: 50));
       });
-      await tester.pump();
+      await _pumpUntil(tester, () => _picturesDrawn(tester) == 1);
 
       final rendered = tester.renderObject<RenderImage>(find.byType(RawImage));
       check(rendered.image).isNotNull();
@@ -493,7 +533,7 @@ void main() {
         repository: BlobRepository(database),
         bytes: bytes,
       );
-      final pipeline = BlobService(
+      final pipeline = _CountedPipeline(
         envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
         store: store,
         transport: transport,
@@ -509,11 +549,8 @@ void main() {
         // only the pipeline's memory can spare it the download.
         imageCache.clear();
         await tester.pumpWidget(const SizedBox());
-        await tester.runAsync(() async {
-          await tester.pumpWidget(drawn());
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        });
-        await tester.pump();
+        await tester.runAsync(() => tester.pumpWidget(drawn()));
+        await _answered(tester, pipeline, opens: draw + 1);
 
         check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
       }
@@ -563,9 +600,8 @@ void main() {
             ),
           ),
         );
-        await Future<void>.delayed(const Duration(milliseconds: 50));
       });
-      await tester.pump();
+      await _pumpUntil(tester, () => store.isWanted(sealed.ciphertextHash));
 
       check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
       check(find.byType(RawImage).evaluate()).isEmpty();
@@ -574,17 +610,12 @@ void main() {
       transport.stored[sealed.ciphertextHash] = sealed.bytes;
       now = now.add(BlobStore.firstAskAgain);
       await tester.runAsync(() async {
-        await pipeline.fetchWanted(cancelled: () => false);
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        for (final address in pipeline.wantedDue()) {
+          await pipeline.fetch(address, cancelled: () => false);
+        }
       });
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
+      await _pumpUntil(tester, () => _picturesDrawn(tester) == 1);
 
-      final rendered = tester.renderObject<RenderImage>(find.byType(RawImage));
-      check(rendered.image).isNotNull();
       check(tester.getSize(find.byType(AttachmentTile))).equals(waiting);
       check(tester.takeException()).isNull();
     });
@@ -597,7 +628,7 @@ void main() {
         repository: BlobRepository(database),
         bytes: bytes,
       );
-      final pipeline = BlobService(
+      final pipeline = _CountedPipeline(
         envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
         store: store,
         transport: _ReachesNoServer(),
@@ -623,9 +654,8 @@ void main() {
                 BlobImage(sealed.ciphertextHash, blobService: () => pipeline),
           ),
         );
-        await Future<void>.delayed(const Duration(milliseconds: 50));
       });
-      await tester.pump();
+      await _answered(tester, pipeline, opens: 1);
 
       check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
       check(find.byType(RawImage).evaluate()).isEmpty();
@@ -644,6 +674,26 @@ void main() {
       ).equals(BlobImage(address, blobService: () => null).hashCode);
     });
   });
+}
+
+/// The real pipeline, counting the opens it has answered, thrown or not.
+class _CountedPipeline extends BlobService {
+  _CountedPipeline({
+    required super.envelope,
+    required super.store,
+    required super.transport,
+  });
+
+  int opened = 0;
+
+  @override
+  Future<List<int>> open(String ciphertextHash) async {
+    try {
+      return await super.open(ciphertextHash);
+    } finally {
+      opened++;
+    }
+  }
 }
 
 /// A transport with nothing behind it: every blob this test draws was

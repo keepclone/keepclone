@@ -15,7 +15,9 @@ import 'blob_bytes.dart';
 /// **One for the whole app, never one per session.** A picture removed on
 /// this device queues its delete here whether or not anybody is signed in,
 /// and the notes domain and the sync stack have to be talking about the same
-/// queue and the same remembered answers.
+/// queue and the same remembered answers. It is also what lets it serialise
+/// a store and a removal of the same address, which come from a drawing, the
+/// transfer pass, the launch and the flush alike ([_exclusively]).
 class BlobStore {
   BlobStore({
     required BlobRepository repository,
@@ -48,8 +50,17 @@ class BlobStore {
   final StreamController<void> _deletedOnAccountGrew =
       StreamController<void>.broadcast();
 
-  /// Addresses something drew and the account held nothing at yet, each with
-  /// when to ask again.
+  /// Addresses whose bytes arrived and did not hash to them, since this
+  /// process started.
+  ///
+  /// **In memory, for the reason [_deletedOnAccount] is.** Whatever answered
+  /// with them -- a proxy, a broken server -- may be fixed by the next
+  /// launch, which asks once more.
+  final Set<String> _refused = {};
+
+  /// Addresses the account did not hand bytes back for yet, each with when
+  /// to ask again: something drew one and the account held nothing there,
+  /// or the transfer pass asked for one and did not get it.
   ///
   /// **In memory, deliberately.** An upload carries no sequence a device
   /// could wait for, so there is nothing to wait on but time, and a launch
@@ -61,6 +72,10 @@ class BlobStore {
   final StreamController<String> _arrivals =
       StreamController<String>.broadcast();
 
+  /// The store or removal of each address that is running now, which the
+  /// next one for that address waits for.
+  final Map<String, Completer<void>> _busy = {};
+
   /// Keeps a blob this device sealed, pending upload.
   ///
   /// Until the server confirms it, this device holds the only copy -- which
@@ -71,18 +86,22 @@ class BlobStore {
     required List<int> bytes,
   }) => _store(ciphertextHash: ciphertextHash, bytes: bytes, uploadedAt: null);
 
-  /// Keeps a blob the server just handed back, already confirmed.
+  /// Keeps a blob the server just handed back, already confirmed, and stops
+  /// wanting it.
   ///
   /// The server holding it is what the download proved, so it never enters
   /// the pending set.
   Future<void> storeFetched({
     required String ciphertextHash,
     required List<int> bytes,
-  }) => _store(
-    ciphertextHash: ciphertextHash,
-    bytes: bytes,
-    uploadedAt: DateTime.now(),
-  );
+  }) async {
+    await _store(
+      ciphertextHash: ciphertextHash,
+      bytes: bytes,
+      uploadedAt: DateTime.now(),
+    );
+    _wanted.remove(ciphertextHash);
+  }
 
   Future<List<int>?> bytesOf(String ciphertextHash) =>
       _bytes.read(ciphertextHash);
@@ -95,28 +114,63 @@ class BlobStore {
   Stream<Set<String>> watchPendingUploads() =>
       _repository.watchPendingUploads();
 
+  /// Every blob this device holds that is not pending: the ones a free may
+  /// take once no record names them (`UnnamedBlobFree`).
+  Future<Set<String>> confirmedAddresses() => _repository.confirmedAddresses();
+
+  /// Every blob this device holds a row for, pending or not: what the
+  /// transfer pass has no reason to download.
+  Future<Set<String>> heldAddresses() => _repository.heldAddresses();
+
   /// Records that the server holds a blob, taking it out of the pending set.
   Future<void> confirmUploaded(String ciphertextHash) =>
       _repository.setUploadedAt(ciphertextHash, DateTime.now());
 
+  /// Stops owing the server a blob it refused as deleted, and remembers the
+  /// answer.
+  ///
+  /// **The row stays, out of the pending set**, and so do the bytes: a note
+  /// on this device still names the picture until the edit that removed it
+  /// arrives, and then the transfer pass frees them as it frees any blob no
+  /// note names (`UnnamedBlobFree`). Forgetting the row instead would leave
+  /// bytes nothing ever finds again.
+  Future<void> settleDeletedUpload(String ciphertextHash) async {
+    await _repository.setUploadedAt(ciphertextHash, DateTime.now());
+    rememberDeletedOnAccount(ciphertextHash);
+  }
+
   /// Stops owing the server the upload of [ciphertextHash], and keeps its
   /// bytes.
   ///
-  /// Rows only, so it runs inside a caller's transaction. Two callers: an
-  /// upload the account refused because a device deleted the address, whose
-  /// bytes are a later task's to free; and the launch dropping a blob nothing
-  /// names, which removes the bytes itself once its transaction has
-  /// committed ([removeBytes]).
+  /// Rows only, so it runs inside a caller's transaction: the launch dropping
+  /// a blob nothing names, which removes the bytes itself once its
+  /// transaction has committed ([removeBytes]).
   Future<void> forgetPending(String ciphertextHash) =>
       _repository.forget(ciphertextHash);
 
+  /// Forgets the row of a blob the server holds, leaves a pending one alone,
+  /// and keeps the bytes.
+  ///
+  /// Rows only, so it runs inside a caller's transaction: the free, which
+  /// removes the bytes once its transaction has committed ([removeBytes]).
+  Future<void> forgetConfirmed(String ciphertextHash) =>
+      _repository.forgetConfirmed(ciphertextHash);
+
   /// Removes the bytes at [ciphertextHash], for a caller that has already
-  /// forgotten the row naming them.
+  /// forgotten the row naming them -- unless a row names them again by now.
   ///
   /// After the row, never before it: a row whose bytes are absent is an index
-  /// that lies ([_store]).
-  Future<void> removeBytes(String ciphertextHash) =>
-      _bytes.remove(ciphertextHash);
+  /// that lies ([_store]). **Serialised with every store of the address, and
+  /// checked under it.** A drawing can store the address between the
+  /// caller's commit and this call, and a store writes the bytes before the
+  /// row: removing on the caller's word alone would leave that row naming
+  /// nothing, which reads as held, is never downloaded again, and never opens
+  /// offline. Never call it inside a transaction, which a store waiting on
+  /// the lock may be waiting for.
+  Future<void> removeBytes(String ciphertextHash) => _exclusively(
+    ciphertextHash,
+    () => _removeBytesUnlessRowed(ciphertextHash),
+  );
 
   /// Owes the server a delete of [ciphertextHash], and stops holding it.
   ///
@@ -148,10 +202,11 @@ class BlobStore {
   /// bytes are absent is an index that lies, and an orphaned byte string is
   /// harmless. The row is normally gone already ([queueDelete]); forgetting
   /// it again covers a download that stored the picture after it was
-  /// removed.
+  /// removed. The bytes go as [removeBytes] removes them, so a download
+  /// storing the address between the two keeps both.
   Future<void> removeHeld(String ciphertextHash) async {
     await _repository.forget(ciphertextHash);
-    await _bytes.remove(ciphertextHash);
+    await removeBytes(ciphertextHash);
   }
 
   /// Settles a queued delete, once the server has answered for it.
@@ -177,6 +232,16 @@ class BlobStore {
   /// which is never older than the news that woke it.
   Stream<void> get deletedOnAccountGrew => _deletedOnAccountGrew.stream;
 
+  /// Remembers that bytes which arrived for [ciphertextHash] did not hash to
+  /// it, so the transfer pass does not ask for them again in this process.
+  void refuse(String ciphertextHash) {
+    _wanted.remove(ciphertextHash);
+    _refused.add(ciphertextHash);
+  }
+
+  /// Whether bytes that arrived for [ciphertextHash] did not hash to it.
+  bool isRefused(String ciphertextHash) => _refused.contains(ciphertextHash);
+
   /// Asks for [ciphertextHash] again later, because something drew it and
   /// the account held nothing there yet.
   ///
@@ -189,6 +254,9 @@ class BlobStore {
     );
   }
 
+  /// Whether [ciphertextHash] waits to be asked for again, due or not.
+  bool isWanted(String ciphertextHash) => _wanted.containsKey(ciphertextHash);
+
   /// The wanted addresses whose time to be asked for again has come.
   List<String> wantedDue() {
     final now = _now();
@@ -198,12 +266,18 @@ class BlobStore {
     ];
   }
 
-  /// Puts [ciphertextHash] off again, twice as long as last time and never
-  /// longer than [longestAskAgain], because the account still holds nothing
-  /// there.
+  /// Puts [ciphertextHash] off: twice as long as last time and never longer
+  /// than [longestAskAgain], or [firstAskAgain] when it was not wanted yet.
+  ///
+  /// For an asking that did not get the bytes -- the account still holds
+  /// nothing there, or answered with a failure about that blob -- whether
+  /// a drawing or the transfer pass put the address in the set.
   void askAgainLater(String ciphertextHash) {
     final wanted = _wanted[ciphertextHash];
-    if (wanted == null) return;
+    if (wanted == null) {
+      want(ciphertextHash);
+      return;
+    }
     final after = Duration(
       microseconds: math.min(
         wanted.after.inMicroseconds * 2,
@@ -225,13 +299,6 @@ class BlobStore {
     }
   }
 
-  /// Stops asking for [ciphertextHash], saying nothing to anybody.
-  ///
-  /// For bytes that arrived and no key on this device opens: the account has
-  /// them, so asking again changes nothing, and what is drawn is already
-  /// right.
-  void forgetWanted(String ciphertextHash) => _wanted.remove(ciphertextHash);
-
   /// Stops asking for [ciphertextHash] and tells whatever draws it to look
   /// again ([arrivals]).
   void announceArrival(String ciphertextHash) {
@@ -239,24 +306,25 @@ class BlobStore {
     _arrivals.add(ciphertextHash);
   }
 
-  /// Each address the account handed bytes back for after something drew it
-  /// as not there yet.
+  /// Each address the transfer pass fetched bytes for, kept or refused.
   ///
   /// A drawing that hears its own address looks again, and finds either the
-  /// picture or the reason it cannot be drawn: the bytes are stored only
-  /// once they have hashed and opened, so bytes that did not are fetched
-  /// again by the drawing and refused there.
+  /// picture or the reason it cannot be drawn: bytes that hash to their
+  /// address are kept whether or not a key here opens them, so it reads them
+  /// from this device, and bytes that did not are fetched again by the
+  /// drawing and refused there.
   Stream<String> get arrivals => _arrivals.stream;
 
   /// **The bytes go in before the row.** An orphaned byte string is harmless
   /// -- nothing reads it and the next store at that address overwrites it --
   /// where a row whose bytes are absent is an index that lies, and every
-  /// reader downstream trusts the row.
+  /// reader downstream trusts the row. Serialised with every removal of the
+  /// address ([removeBytes]), which could otherwise fall between the two.
   Future<void> _store({
     required String ciphertextHash,
     required List<int> bytes,
     required DateTime? uploadedAt,
-  }) async {
+  }) => _exclusively(ciphertextHash, () async {
     await _bytes.write(ciphertextHash, bytes);
     await _repository.upsert(
       ciphertextHash: ciphertextHash,
@@ -264,6 +332,34 @@ class BlobStore {
       storedAt: DateTime.now(),
       uploadedAt: uploadedAt,
     );
+  });
+
+  Future<void> _removeBytesUnlessRowed(String ciphertextHash) async {
+    if (await _repository.find(ciphertextHash) != null) return;
+    await _bytes.remove(ciphertextHash);
+  }
+
+  /// Runs [work] once no other store or removal of [ciphertextHash] is
+  /// running, and keeps the next one waiting until it ends, thrown or not.
+  ///
+  /// In memory, which is enough because this store is one for the whole app.
+  /// Never waits when nothing is running: a pre-completed future's
+  /// continuation belongs to the root zone and never runs under a widget
+  /// test's clock (`frontend/doc/architecture/testing.md`).
+  Future<void> _exclusively(
+    String ciphertextHash,
+    Future<void> Function() work,
+  ) async {
+    final before = _busy[ciphertextHash];
+    final mine = Completer<void>();
+    _busy[ciphertextHash] = mine;
+    try {
+      if (before != null) await before.future;
+      await work();
+    } finally {
+      if (identical(_busy[ciphertextHash], mine)) _busy.remove(ciphertextHash);
+      mine.complete();
+    }
   }
 }
 

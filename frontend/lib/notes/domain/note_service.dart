@@ -577,12 +577,60 @@ class NoteService {
   }
 
   /// Which of [ciphertextHashes] some note on this device names, trashed
-  /// notes included.
+  /// notes included, or a version held for one names.
   ///
-  /// The question the rule above asks, put by sync through the record
-  /// gateway: a blob no note names yet is not worth uploading.
-  Future<Set<String>> namedAmong(Set<String> ciphertextHashes) =>
-      _notes.namedAmong(ciphertextHashes);
+  /// Put by sync through the record gateway, and **wider than the rule
+  /// above**, which reads note rows only. Sync asks whether a blob is worth
+  /// uploading, which pending blobs the launch may drop, what signing out
+  /// warns about and which confirmed blobs may leave the device, and a held
+  /// version answers all four: it is a version from the account, and it is
+  /// what the note becomes once its editor closes. So a picture a sibling
+  /// added while this device typed into the note is downloaded before the
+  /// editor closes, and is not freed in between. The delete rule must not
+  /// hear it: applying a version deletes nothing, and a held one is not
+  /// even applied yet.
+  Future<Set<String>> namedAmong(Set<String> ciphertextHashes) async {
+    if (ciphertextHashes.isEmpty) return const {};
+    final named = await _notes.namedAmong(ciphertextHashes);
+    final held = (await _addressesHeld()).values.expand((each) => each);
+    return {...named, ...held.where(ciphertextHashes.contains)};
+  }
+
+  /// Every blob address a note on this device names, trashed notes and held
+  /// versions included: the most recently updated note's first.
+  ///
+  /// What a device keeping every attachment downloads, in the order it
+  /// downloads them (`doc/adr/0014-attachments-as-content-addressed-blobs.md`
+  /// §8). A held version's pictures come right after its note's own, since
+  /// it is that note's next version; a held version whose note names none
+  /// comes first, because a note holding a version is one somebody was just
+  /// typing into.
+  Future<List<String>> addressesNamed() async {
+    final held = await _addressesHeld();
+    final byNote = <String, List<String>>{};
+    for (final row in await _notes.attachmentsNewestFirst()) {
+      byNote.putIfAbsent(row.noteId, () => []).add(row.ciphertextHash);
+    }
+    final named = <String>{
+      for (final version in held.entries)
+        if (!byNote.containsKey(version.key)) ...version.value,
+    };
+    for (final MapEntry(key: noteId, value: own) in byNote.entries) {
+      named
+        ..addAll(own)
+        ..addAll(held[noteId] ?? const {});
+    }
+    return named.toList(growable: false);
+  }
+
+  /// What each held version names, by the note it is held for.
+  ///
+  /// Read defensively ([NoteAttachment.addressesIn]): a held version is the
+  /// arriving payload as it was received, which this build has not read yet.
+  Future<Map<String, Set<String>>> _addressesHeld() async => {
+    for (final held in await _held.all())
+      held.noteId: NoteAttachment.addressesIn(held.payload['attachments']),
+  };
 
   /// Records that something about the note changed even though no column of
   /// its own did -- a label came or went, which lives in another table.

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
@@ -208,6 +209,11 @@ class _AppState extends State<App> {
       snapshotQueue: widget.snapshotQueue,
       blobStore: blobStore,
       unnamedBlobsDropped: unnamedBlobsDropped,
+      // Every picture the notes name is kept on the device, except on the
+      // web, whose storage is bounded and can be evicted: there a picture is
+      // fetched when something draws it
+      // (`doc/adr/0014-attachments-as-content-addressed-blobs.md` r13).
+      keepsEveryAttachment: !kIsWeb,
       createApiClient: _authModule.authenticatedClient,
     );
     // Notes before sync, and the order is what signing out settles and

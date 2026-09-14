@@ -74,15 +74,30 @@ class BlobAddressMismatch implements Exception {
       '$actual';
 }
 
+/// What one download for the transfer pass came to ([BlobService.fetch]).
+enum FetchOutcome {
+  /// Nothing more to fetch: the bytes are on this device now, or the account
+  /// said the address is deleted. Another blob may be tried.
+  resolved,
+
+  /// Still not on this device, and another blob may be tried: the account
+  /// holds nothing there yet, or handed back bytes that are not the ones
+  /// asked for.
+  unresolved,
+
+  /// Still not on this device, and the pass ends.
+  stopped,
+}
+
 /// The attachment pipeline: seal bytes, keep them, deliver them, delete them,
-/// and fetch one back on demand or once it has turned up.
+/// and fetch one back when something draws it or the transfer pass asks.
 ///
 /// The only thing that holds the envelope, the store and the transport at
 /// once, and the only one of the three the rest of the app calls. Nothing
 /// here knows what a note is — an attachment goes in as bytes and comes back
 /// as an address (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
-/// Which pending blobs are worth uploading is asked of the records, by the
-/// pass that drives this (`AttachmentTransfers`).
+/// Which blobs are worth uploading or downloading, and in what order, is
+/// asked of the records by the pass that drives this (`AttachmentTransfers`).
 class BlobService {
   BlobService({
     required BlobEnvelope envelope,
@@ -150,11 +165,17 @@ class BlobService {
 
   /// The attachment at [ciphertextHash], opened.
   ///
-  /// Local bytes first, and a download only for what something is about to
-  /// draw.
+  /// Local bytes first, and a download for what this device does not hold
+  /// yet: what something is about to draw, where the transfer pass has not
+  /// got there first.
   ///
-  /// A blob that arrives is checked against its own address before any key is
-  /// tried, and nothing is kept until it has both hashed and opened.
+  /// **A blob that arrives is checked against its own address, and kept once
+  /// it hashes, before any key is tried.** Bytes that hash are the account's
+  /// picture whether or not a key here opens them or this build reads their
+  /// framing, so they are held -- never downloaded again, drawn from this
+  /// device as the reserved space or the glyph, and part of the full copy a
+  /// backup starts from. Bytes that do not hash are refused, kept nowhere,
+  /// and not asked for again by the transfer pass in this process.
   ///
   /// **"Deleted" is asked once per address per process.** The answer is
   /// remembered in the store ([BlobStore.rememberDeletedOnAccount]), so a
@@ -163,8 +184,8 @@ class BlobService {
   ///
   /// **"Not yet" makes the address wanted** ([BlobStore.want]), so a later
   /// transfer pass asks again and the drawing hears when the bytes arrive
-  /// ([fetchWanted]). A failed image load is never retried by the framework
-  /// on its own.
+  /// ([fetch]). A failed image load is never retried by the framework on its
+  /// own.
   ///
   /// **Once [close]d, a download is handed back and not kept.** A drawing
   /// fetches outside the flush and the transfer pass, so nothing signing out
@@ -191,12 +212,12 @@ class BlobService {
 
     final actual = sha256Hex(fetched);
     if (actual != ciphertextHash) {
+      _store.refuse(ciphertextHash);
       throw BlobAddressMismatch(expected: ciphertextHash, actual: actual);
     }
 
-    final plaintext = await _envelope.open(fetched);
     await _keepFetched(ciphertextHash, fetched);
-    return plaintext;
+    return _envelope.open(fetched);
   }
 
   /// Keeps what [open] fetched, unless this service is closed.
@@ -276,7 +297,7 @@ class BlobService {
   Future<List<String>> pendingUploads() => _store.pendingUploads();
 
   /// Delivers [ciphertextHashes], in order, each one leaving the pending set
-  /// once the server confirms it.
+  /// once the server confirms it, and answers whether a pass may go on.
   ///
   /// The caller decides which pending blobs are worth it -- the ones some
   /// record names -- and this decides what each answer means. A blob stays
@@ -284,18 +305,19 @@ class BlobService {
   /// holds the only copy.
   ///
   /// It does not throw for a server it cannot reach: being offline is an
-  /// expected state here, so the pass stops and the rest wait. A refused
-  /// *session* is not that, and is rethrown.
+  /// expected state here, so the pass stops, the rest wait, and this answers
+  /// false. A refused *session* is not that, and is rethrown.
   ///
   /// **Once [cancelled] answers true, nothing more is written**, whatever
-  /// comes back. A stack released mid-upload closes its client, which aborts
-  /// the request -- and that abort is a stop, not a server to report.
-  Future<void> upload(
+  /// comes back, and this answers false. A stack released mid-upload closes
+  /// its client, which aborts the request -- and that abort is a stop, not a
+  /// server to report.
+  Future<bool> upload(
     Iterable<String> ciphertextHashes, {
     required bool Function() cancelled,
   }) async {
     for (final ciphertextHash in ciphertextHashes) {
-      if (cancelled()) return;
+      if (cancelled()) return false;
       final bytes = await _store.bytesOf(ciphertextHash);
       if (bytes == null) {
         // The bytes go in before the row, so nothing this app does can
@@ -305,8 +327,9 @@ class BlobService {
         _logger.severe('a blob row names bytes this device cannot find');
         continue;
       }
-      if (!await _uploadOne(ciphertextHash, bytes, cancelled)) return;
+      if (!await _uploadOne(ciphertextHash, bytes, cancelled)) return false;
     }
+    return true;
   }
 
   /// Delivers one blob and records what the server said, and says whether
@@ -336,7 +359,9 @@ class BlobService {
   /// bytes, so another device can delete the picture while this device's
   /// upload is still owed. This device then owes nothing: the address is
   /// remembered as deleted, which leaves it out of what is drawn, and the
-  /// bytes stay until freeing what no note names does it.
+  /// bytes stay until the edit that removed the picture arrives and the
+  /// transfer pass frees what no note names
+  /// ([BlobStore.settleDeletedUpload]).
   ///
   /// The other refusals are about one blob and leave it pending, logged
   /// severe: this build sealed or hashed wrongly, or the server's ceiling is
@@ -349,8 +374,7 @@ class BlobService {
     ApiException error,
   ) async {
     if (error.error == blobDeleted) {
-      await _store.forgetPending(ciphertextHash);
-      _store.rememberDeletedOnAccount(ciphertextHash);
+      await _store.settleDeletedUpload(ciphertextHash);
       _logger.info('a blob was deleted on the account before it was uploaded');
       return true;
     }
@@ -364,80 +388,142 @@ class BlobService {
     return false;
   }
 
-  /// Asks the account again for every wanted address whose time has come
-  /// ([BlobStore.wantedDue]), and keeps what arrives.
+  /// Downloads [ciphertextHash] for the transfer pass, keeps what arrives,
+  /// and answers whether the address is settled and whether the pass goes
+  /// on.
   ///
-  /// Only what something drew and found not there yet is ever wanted
-  /// ([open]), so this downloads nothing nobody is looking at. For each
-  /// answer:
+  /// The pass decides which address is next -- one something drew, or one a
+  /// note names and this device does not hold -- and this decides what each
+  /// answer means:
   ///
   /// ```yaml
   /// not yet:  asked again later, each wait twice the last, up to a cap
   /// deleted:  remembered, which leaves the picture out of what is drawn
-  /// arrived:  hashed and opened, kept, and announced to whatever draws it
+  /// arrived:  kept once it hashes, opened or not, and announced to
+  ///           whatever draws it
+  /// arrived, not these bytes:
+  ///           refused for this process, kept nowhere, and announced: the
+  ///           drawing fetches again and meets the error itself
+  /// a status, or a body that stalled:
+  ///           asked again later, and the pass ends
+  /// no response, or no headers in time:
+  ///           the pass ends, and nothing is asked again later
   /// ```
   ///
-  /// Bytes that do not hash to their address or are not a blob this build
-  /// reads are announced without being kept: the drawing looks again and
-  /// meets the error itself. Bytes no key on this device opens stop being
-  /// wanted and are not announced -- the account has them, and what is drawn
-  /// is already right.
+  /// **A failure ends the pass either way; what differs is whether the blob
+  /// is put off.** A server that answered, or began to, was reached, so the
+  /// failure is about that blob, and putting it off is what lets the next
+  /// pass start on another: a blob the server chokes on would otherwise stall
+  /// every picture behind it for good. A route that is gone has nothing to do
+  /// with any blob, and putting one off per pass would punish them in turn
+  /// while the network is simply down.
   ///
-  /// Offline and a refused session behave as in [upload], and so does
-  /// [cancelled].
-  Future<void> fetchWanted({required bool Function() cancelled}) async {
-    for (final ciphertextHash in _store.wantedDue()) {
-      if (cancelled()) return;
-      final BlobDownload answer;
-      try {
-        answer = await _transport.download(ciphertextHash);
-      } on SessionRejected {
-        rethrow;
-      } on ApiException catch (error) {
-        if (cancelled()) return;
-        _logger.info(
-          'could not ask again for a blob (${error.message}); it stays wanted',
-        );
-        return;
-      }
-      if (cancelled()) return;
-      await _answerWanted(ciphertextHash, answer);
+  /// A refused session and [cancelled] behave as in [upload]; a cancelled
+  /// fetch is [FetchOutcome.stopped].
+  Future<FetchOutcome> fetch(
+    String ciphertextHash, {
+    required bool Function() cancelled,
+  }) async {
+    final BlobDownload answer;
+    try {
+      answer = await _transport.download(ciphertextHash);
+    } on SessionRejected {
+      rethrow;
+    } on ApiException catch (error) {
+      if (!cancelled()) _answerFailedFetch(ciphertextHash, error);
+      return FetchOutcome.stopped;
     }
+    if (cancelled()) return FetchOutcome.stopped;
+    return _answerFetched(ciphertextHash, answer);
   }
+
+  /// Every address something is waiting on whose back-off has run out
+  /// ([BlobStore.wantedDue]).
+  List<String> wantedDue() => _store.wantedDue();
 
   /// Makes every wanted address due now, each back-off started over
   /// ([BlobStore.askForEveryWantedNow]).
   void askForEveryWantedNow() => _store.askForEveryWantedNow();
 
-  Future<void> _answerWanted(String ciphertextHash, BlobDownload answer) async {
+  /// Which of [ciphertextHashes] this device holds no bytes for, and the
+  /// account has not said are deleted, in the order they came in.
+  ///
+  /// What "not on this device yet" counts, and what the transfer pass
+  /// downloads from.
+  Future<List<String>> notHeldAmong(List<String> ciphertextHashes) async {
+    final held = await _store.heldAddresses();
+    return [
+      for (final ciphertextHash in ciphertextHashes)
+        if (!held.contains(ciphertextHash) &&
+            !_store.isDeletedOnAccount(ciphertextHash))
+          ciphertextHash,
+    ];
+  }
+
+  /// Whether the transfer pass may download [ciphertextHash] on its own
+  /// account now: the account has not said it is deleted, its bytes were not
+  /// refused, and it is not waiting out a back-off.
+  ///
+  /// A wanted address is not refused for good: it comes due and is asked for
+  /// as one ([wantedDue]).
+  bool mayFetchUnasked(String ciphertextHash) =>
+      !_store.isDeletedOnAccount(ciphertextHash) &&
+      !_store.isRefused(ciphertextHash) &&
+      !_store.isWanted(ciphertextHash);
+
+  void _answerFailedFetch(String ciphertextHash, ApiException error) {
+    if (!_isAboutTheBlob(error)) {
+      _logger.info('could not reach the server for a blob (${error.message})');
+      return;
+    }
+    _store.askAgainLater(ciphertextHash);
+    _logger.info(
+      'could not fetch a blob (${error.message}); it is asked for again later',
+    );
+  }
+
+  /// Whether a failed download says something about the blob rather than
+  /// about the route: the server answered with a status, or its body
+  /// started and then stalled.
+  bool _isAboutTheBlob(ApiException error) =>
+      error.statusCode != null || error.timedOutIn == RequestPhase.body;
+
+  Future<FetchOutcome> _answerFetched(
+    String ciphertextHash,
+    BlobDownload answer,
+  ) async {
     switch (answer) {
       case BlobNotYetOnAccount():
         _store.askAgainLater(ciphertextHash);
+        return FetchOutcome.unresolved;
       case BlobDeletedOnAccount():
         _store.rememberDeletedOnAccount(ciphertextHash);
+        return FetchOutcome.resolved;
       case BlobArrived(:final bytes):
-        await _keepArrived(ciphertextHash, bytes);
+        return _keepArrived(ciphertextHash, bytes);
     }
   }
 
-  /// Keeps bytes a wanted address turned up with, once they have hashed and
-  /// opened, and tells whatever draws the address to look again.
-  Future<void> _keepArrived(String ciphertextHash, List<int> bytes) async {
-    if (sha256Hex(bytes) != ciphertextHash) {
-      _store.announceArrival(ciphertextHash);
-      return;
+  /// Keeps bytes that hash to the address they came from, refuses bytes that
+  /// do not, and tells whatever draws the address to look again either way.
+  ///
+  /// No key is tried: whether one here opens them decides what is drawn, not
+  /// whether this device holds the picture ([open]).
+  Future<FetchOutcome> _keepArrived(
+    String ciphertextHash,
+    List<int> bytes,
+  ) async {
+    final hashes = sha256Hex(bytes) == ciphertextHash;
+    if (hashes) {
+      await _store.storeFetched(ciphertextHash: ciphertextHash, bytes: bytes);
+    } else {
+      _logger.severe(
+        'bytes that arrived for a blob are not the ones asked for',
+      );
+      _store.refuse(ciphertextHash);
     }
-    try {
-      await _envelope.open(bytes);
-    } on BlobEnvelopeException {
-      _store.announceArrival(ciphertextHash);
-      return;
-    } on DecryptionFailure {
-      _store.forgetWanted(ciphertextHash);
-      return;
-    }
-    await _store.storeFetched(ciphertextHash: ciphertextHash, bytes: bytes);
     _store.announceArrival(ciphertextHash);
+    return hashes ? FetchOutcome.resolved : FetchOutcome.unresolved;
   }
 
   /// Sends every delete this device owes the server, and removes what the

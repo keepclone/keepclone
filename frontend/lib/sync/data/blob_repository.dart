@@ -5,8 +5,8 @@ import '../../database/app_database.dart';
 /// The `blobs` table: which attachments this device holds, and which of them
 /// the server has confirmed.
 ///
-/// Rows and queries only. *When* a blob is kept, what refuses one and what a
-/// pending row costs are decided above this, in `BlobStore` and
+/// Rows and queries only. *When* a blob is kept or freed, what refuses one
+/// and what a pending row costs are decided above this, in `BlobStore` and
 /// `BlobService`. The bytes are not here at all -- they live behind
 /// `BlobBytes`, and the two are ordered by the store.
 class BlobRepository {
@@ -57,6 +57,30 @@ class BlobRepository {
     return rows.map((row) => row.ciphertextHash).toList(growable: false);
   }
 
+  /// Every blob the server has confirmed.
+  Future<Set<String>> confirmedAddresses() async {
+    final query = _db.selectOnly(_db.blobs)
+      ..addColumns([_db.blobs.ciphertextHash])
+      ..where(_db.blobs.uploadedAt.isNotNull());
+    return _addressesOf(query);
+  }
+
+  /// Every blob this device holds a row for, confirmed or not.
+  Future<Set<String>> heldAddresses() => _addressesOf(
+    _db.selectOnly(_db.blobs)..addColumns([_db.blobs.ciphertextHash]),
+  );
+
+  Future<Set<String>> _addressesOf(
+    JoinedSelectStatement<HasResultSet, dynamic> query,
+  ) async {
+    final rows = await query.get();
+    return {
+      for (final row in rows)
+        if (row.read(_db.blobs.ciphertextHash) case final String address)
+          address,
+    };
+  }
+
   /// Every blob the server has not confirmed, and again each time that
   /// changes.
   Stream<Set<String>> watchPendingUploads() {
@@ -78,6 +102,19 @@ class BlobRepository {
     await (_db.delete(
       _db.blobs,
     )..where((t) => t.ciphertextHash.equals(ciphertextHash))).go();
+  }
+
+  /// Forgets a row the server has confirmed, and leaves a pending one alone.
+  ///
+  /// The condition is in the statement rather than trusted of the caller: a
+  /// pending row is the only copy there is.
+  Future<void> forgetConfirmed(String ciphertextHash) async {
+    await (_db.delete(_db.blobs)..where(
+          (t) =>
+              t.ciphertextHash.equals(ciphertextHash) &
+              t.uploadedAt.isNotNull(),
+        ))
+        .go();
   }
 
   /// Owes the server a delete of [ciphertextHash]. Queuing an address that is

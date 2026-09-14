@@ -143,6 +143,19 @@ class SyncEngine {
 
   bool _fetchedFirst = false;
 
+  bool _reachedEndOfLog = false;
+
+  /// Whether a pull of this engine's has read the account's log to its end:
+  /// a page came back with nothing left on it.
+  ///
+  /// **Once true, true for the engine's life**, which is one session's. What
+  /// it answers is whether this session has had the notes yet, for the
+  /// transfer pass, which starts on the pictures nothing drew only after
+  /// that: a new phone lists its notes first
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §8). A pull
+  /// stopped by the no-advance rail does not count.
+  bool get reachedEndOfLog => _reachedEndOfLog;
+
   late final RejoinReconciler _rejoin = RejoinReconciler(
     syncRepository: _syncRepository,
     recordGateway: _gateway,
@@ -265,6 +278,7 @@ class SyncEngine {
 
       if (result.snapshots.isEmpty) {
         drained = true;
+        _reachedEndOfLog = true;
         break;
       }
       if (cursor.position <= previous.position) {

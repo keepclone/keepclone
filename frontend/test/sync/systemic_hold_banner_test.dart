@@ -59,6 +59,7 @@ class _BelowTheFloor {
       blobStore: services.blobStore,
       // Nothing to drop: a test database starts with no blobs.
       unnamedBlobsDropped: Future<void>.value(),
+      keepsEveryAttachment: true,
       createApiClient: (baseUrl, token) => ApiClient.authenticated(
         baseUrl: baseUrl,
         token: token,

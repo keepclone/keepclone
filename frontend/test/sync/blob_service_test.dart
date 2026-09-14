@@ -294,6 +294,9 @@ void main() {
         check(await store.pendingUploads()).not((it) => it.contains(address));
         check(store.isDeletedOnAccount(address)).isTrue();
         check(await store.bytesOf(address)).isNotNull();
+        // Still held, out of the pending set, so the free can find the bytes
+        // once the edit that removed the picture arrives.
+        check(await store.confirmedAddresses()).contains(address);
       });
 
       test('never uploads a picture removed before it went out', () async {
@@ -359,7 +362,7 @@ void main() {
 
       Future<void> passAt(Duration elapsed) async {
         now = _epoch.add(elapsed);
-        await service.fetchWanted(cancelled: () => false);
+        await fetchWanted(service);
       }
 
       test('is not asked for before five seconds, then not before ten, and '
@@ -397,7 +400,7 @@ void main() {
 
         now = _epoch.add(const Duration(seconds: 16));
         service.askForEveryWantedNow();
-        await service.fetchWanted(cancelled: () => false);
+        await fetchWanted(service);
 
         check(transport.downloads).deepEquals([elsewhere.ciphertextHash]);
       });
@@ -452,8 +455,10 @@ void main() {
         ).throws<BlobAddressMismatch>();
       });
 
-      test('stops being asked for once its bytes arrive and no key opens '
-          'them, and announces nothing', () async {
+      test('is kept once its bytes arrive though no key opens them, announced, '
+          'and not asked for again', () async {
+        // The account's picture all the same: a full copy holds it, and the
+        // drawing reads the reserved space from this device.
         final stranger = BlobEnvelope(
           suite: testSuite(),
           keyring: testKeyring(epochKeyByte: 0x99),
@@ -473,11 +478,15 @@ void main() {
         await Future<void>.delayed(Duration.zero);
 
         check(transport.downloads).length.equals(1);
-        check(announced).isEmpty();
-        check(await store.bytesOf(sealed.ciphertextHash)).isNull();
+        check(announced).deepEquals([sealed.ciphertextHash]);
+        check(await store.bytesOf(sealed.ciphertextHash)).isNotNull();
+        transport.refuseWith = _unreachable;
+        await check(
+          service.open(sealed.ciphertextHash),
+        ).throws<DecryptionFailure>();
       });
 
-      test('and so does one sealed under an epoch this keyring does not hold '
+      test('and so is one sealed under an epoch this keyring does not hold '
           'yet', () async {
         final later = BlobEnvelope(
           suite: testSuite(),
@@ -498,10 +507,30 @@ void main() {
         await Future<void>.delayed(Duration.zero);
 
         check(transport.downloads).length.equals(1);
-        check(announced).isEmpty();
+        check(announced).deepEquals([sealed.ciphertextHash]);
+        check(await store.bytesOf(sealed.ciphertextHash)).isNotNull();
         await check(
           service.open(sealed.ciphertextHash),
         ).throws<DecryptionFailure>();
+        check(transport.downloads).length.equals(1);
+      });
+
+      test('is kept once its bytes arrive though this build does not read '
+          'their framing, and announced', () async {
+        final notABlob = _bytes(9, 8);
+        final address = sha256Hex(notABlob);
+        await check(service.open(address)).throws<BlobNotYetStored>();
+        final announced = <String>[];
+        final arrivals = store.arrivals.listen(announced.add);
+        addTearDown(arrivals.cancel);
+        transport.stored[address] = notABlob;
+
+        await passAt(const Duration(seconds: 5));
+        await Future<void>.delayed(Duration.zero);
+
+        check(announced).deepEquals([address]);
+        check(await store.bytesOf(address)).isNotNull();
+        await check(service.open(address)).throws<BlobEnvelopeException>();
       });
 
       test('stays wanted when the server cannot be reached', () async {
@@ -522,7 +551,7 @@ void main() {
         transport.duringRequest = () => cancelled = true;
 
         now = _epoch.add(const Duration(seconds: 5));
-        await service.fetchWanted(cancelled: () => cancelled);
+        await fetchWanted(service, cancelled: () => cancelled);
 
         check(await store.bytesOf(elsewhere.ciphertextHash)).isNull();
         check(store.wantedDue()).deepEquals([elsewhere.ciphertextHash]);
@@ -615,6 +644,9 @@ void main() {
         ).throws<BlobAddressMismatch>();
 
         check(await store.bytesOf(elsewhere.ciphertextHash)).isNull();
+        // Refused for the transfer pass too, which then asks no more.
+        check(store.isRefused(elsewhere.ciphertextHash)).isTrue();
+        check(service.mayFetchUnasked(elsewhere.ciphertextHash)).isFalse();
       });
 
       test('keeps nothing of a download answered after it was closed, and '
@@ -661,8 +693,8 @@ void main() {
         await opening;
       });
 
-      test('fails as a decryption failure when no key opens it, and caches '
-          'nothing', () async {
+      test('fails as a decryption failure when no key opens it, keeps the '
+          'bytes, and does not download them again', () async {
         // Sealed by an account whose epoch key this device does not have.
         final stranger = BlobEnvelope(
           suite: testSuite(),
@@ -674,8 +706,24 @@ void main() {
         await check(
           service.open(sealed.ciphertextHash),
         ).throws<DecryptionFailure>();
+        await check(
+          service.open(sealed.ciphertextHash),
+        ).throws<DecryptionFailure>();
 
-        check(await store.bytesOf(sealed.ciphertextHash)).isNull();
+        check(await store.bytesOf(sealed.ciphertextHash)).isNotNull();
+        check(await store.pendingUploads()).isEmpty();
+        check(transport.downloads).length.equals(1);
+      });
+
+      test('fails as not a blob this build reads when it is not, and keeps '
+          'the bytes', () async {
+        final notABlob = _bytes(9, 8);
+        final address = sha256Hex(notABlob);
+        transport.stored[address] = notABlob;
+
+        await check(service.open(address)).throws<BlobEnvelopeException>();
+
+        check(await store.bytesOf(address)).isNotNull();
       });
     });
 
@@ -803,6 +851,21 @@ void main() {
     });
   });
 }
+
+/// What the transfer pass does with the wanted set before it looks at
+/// anything else: asks for every address whose wait is over, in turn, until
+/// one ends the pass.
+Future<void> fetchWanted(
+  BlobService service, {
+  bool Function() cancelled = _neverCancelled,
+}) async {
+  for (final address in service.wantedDue()) {
+    final outcome = await service.fetch(address, cancelled: cancelled);
+    if (outcome == FetchOutcome.stopped) return;
+  }
+}
+
+bool _neverCancelled() => false;
 
 /// A blob sealed on another device with the same account keys, which is a
 /// blob this device holds no bytes for.

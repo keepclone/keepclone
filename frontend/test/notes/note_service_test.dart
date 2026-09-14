@@ -1862,6 +1862,117 @@ void main() {
       check(await service.watchTrash().first).isEmpty();
     });
   });
+
+  group('what names a picture, as sync asks it', () {
+    String address(int seed) => '$seed'.padLeft(64, 'a');
+
+    /// Puts [addresses] on note [id] in that order, without touching the
+    /// note's own stamp the way [NoteService.attach] would.
+    Future<void> seedAttachments(String id, List<String> addresses) async {
+      for (final (position, each) in addresses.indexed) {
+        await database
+            .into(database.noteAttachments)
+            .insert(
+              NoteAttachmentsCompanion.insert(
+                noteId: id,
+                position: position,
+                ciphertextHash: each,
+                mime: 'image/png',
+                width: const Value(4),
+                height: const Value(3),
+              ),
+            );
+      }
+    }
+
+    Future<void> holdVersionNaming(String id, Object? attachments) =>
+        HeldNoteVersionRepository(database).hold(
+          id,
+          contentJson: jsonEncode({'attachments': attachments}),
+          supersedes: null,
+        );
+
+    Map<String, Object?> entry(String address) => {
+      'hash': address,
+      'mime': 'image/png',
+      'width': 4,
+      'height': 3,
+    };
+
+    test('a held version names what it carries, beside the notes and the '
+        'trash', () async {
+      await seedNote('note-live', DateTime.utc(2026, 9, 1));
+      await seedTrashedNote('note-trashed', DateTime.utc(2026, 9, 2));
+      await seedAttachments('note-live', [address(1)]);
+      await seedAttachments('note-trashed', [address(2)]);
+      await holdVersionNaming('note-live', [entry(address(3))]);
+
+      final named = await service.namedAmong({
+        address(1),
+        address(2),
+        address(3),
+        address(4),
+      });
+
+      check(named).deepEquals({address(1), address(2), address(3)});
+    });
+
+    test('a held version whose attachments make no sense names nothing, and '
+        'throws nothing', () async {
+      await seedNote('note-a', DateTime.utc(2026, 9, 1));
+      await seedNote('note-b', DateTime.utc(2026, 9, 1));
+      await seedAttachments('note-a', [address(1)]);
+      await holdVersionNaming('note-a', 'not a list');
+      await holdVersionNaming('note-b', [
+        {'hash': 7},
+        {'hash': '../keepclone.sqlite'},
+        'not an entry',
+        entry(address(2)),
+      ]);
+
+      check(
+        await service.namedAmong({address(1), address(2), address(3)}),
+      ).deepEquals({address(1), address(2)});
+      check(
+        await service.addressesNamed(),
+      ).unorderedEquals([address(1), address(2)]);
+    });
+
+    test('every address comes newest note first, each note in its own order, '
+        'and a held version right after its note', () async {
+      await seedNote('note-old', DateTime.utc(2026, 9, 1));
+      await seedNote('note-new', DateTime.utc(2026, 9, 3));
+      await seedTrashedNote('note-middle', DateTime.utc(2026, 9, 2));
+      await seedAttachments('note-old', [address(1), address(2)]);
+      await seedAttachments('note-new', [address(4), address(3)]);
+      await seedAttachments('note-middle', [address(5)]);
+      await holdVersionNaming('note-old', [
+        entry(address(2)),
+        entry(address(6)),
+      ]);
+
+      check(await service.addressesNamed()).deepEquals([
+        address(4),
+        address(3),
+        address(5),
+        address(1),
+        address(2),
+        address(6),
+      ]);
+    });
+
+    test('a held version for a note that names no picture of its own comes '
+        'first', () async {
+      await seedNote('note-typed-into', DateTime.utc(2026, 9, 1));
+      await seedNote('note-newer', DateTime.utc(2026, 9, 3));
+      await seedAttachments('note-newer', [address(1)]);
+      await holdVersionNaming('note-typed-into', [entry(address(2))]);
+
+      check(
+        await service.addressesNamed(),
+      ).deepEquals([address(2), address(1)]);
+    });
+  });
 }
 
 NoteSnapshot remoteSnapshot({

@@ -351,6 +351,19 @@ class RecordGateway {
     return named.intersection(ciphertextHashes);
   }
 
+  /// Every blob address some record on this device names, each once, in the
+  /// order each kind ranks its own.
+  ///
+  /// Asked of every kind for the reason [addressesNamedAmong] is; a kind
+  /// with nothing to say answers none.
+  Future<List<String>> addressesNamed() async {
+    final named = <String>{};
+    for (final handler in _handlers.values) {
+      named.addAll(await handler.addressesNamed());
+    }
+    return named.toList(growable: false);
+  }
+
   /// Which blobs the queued version in [contentJson] names.
   ///
   /// Decodes and routes, the way [resolveFork] does: the caller hands over a

@@ -24,6 +24,9 @@ class _FakeEngine implements SyncEngine {
   int flushes = 0;
 
   @override
+  bool get reachedEndOfLog => true;
+
+  @override
   Future<void> flush() async {
     flushes++;
     if (duration > Duration.zero) await Future<void>.delayed(duration);

@@ -63,11 +63,18 @@ sit behind `NoteImageSource`, with `image_picker` named in one adapter and
 nowhere else, and `AttachableImage` is what judges a picked picture — size,
 type, dimensions — before a byte is sealed
 ([`attachments.md`](../../architecture/attachments.md), "Where the bytes
-come in"). Sync asks this slice which of its
-pending addresses a note names — before uploading one, through
-`NoteRecordHandler.addressesNamedAmong` over `note_attachments` — and which
-hashes a queued note names, before the launch drops a pending blob, through
-`NoteRecordHandler.blobsIn`; it never reads the field itself.
+come in"). Sync asks this slice which
+addresses a note names — before uploading one, before signing out, and before
+freeing a confirmed blob, through `NoteRecordHandler.addressesNamedAmong` —
+and which hashes a queued note names, before the launch drops a pending blob,
+through `NoteRecordHandler.blobsIn`; it never reads the field itself.
+**Named means a note row, trashed notes included, or a held version**
+(`NoteService.namedAmong`): a held version is what the note becomes once its
+editor closes, so a picture only it names is uploaded, downloaded and kept.
+The delete rule does not hear held versions — applying one deletes nothing —
+and reads `NoteRepository.namedAmong` instead. Every address a note names,
+most recently updated note first, is `NoteRecordHandler.addressesNamed`, which
+is the order a device keeping every attachment downloads them in.
 
 **A photograph is content.** `holdsContent` asks for a title, body text *or*
 an attachment, which is what keeps a note whose only content is a picture

@@ -22,8 +22,8 @@ final _logger = Logger('BlobImage');
 ///
 /// **There is no cache of this task's own.** The image cache above already
 /// dedups by key across every screen, and the bytes underneath are the blob
-/// store's, whose rule is that nothing evicts
-/// (`frontend/doc/architecture/attachments.md`).
+/// store's, which keeps every picture a note names and lets go only of what
+/// none does (`frontend/doc/architecture/attachments.md`).
 ///
 /// **The pipeline is read where it is used and never captured.** It belongs
 /// to one session and is rebuilt when that changes, so a provider holding one

@@ -7,17 +7,36 @@ import 'package:http/http.dart' as http;
 import 'api_timeouts.dart';
 import 'api_version.dart';
 
+/// The two phases a request is bounded in (`api_timeouts.dart`): up to its
+/// response headers, and then its body.
+enum RequestPhase { headers, body }
+
 /// Thrown when the backend rejects a call or cannot be reached.
 ///
 /// [error] carries the backend's machine-readable code (e.g.
 /// `invalid_credentials`) when it sent one, so callers can branch on the
 /// failure without parsing prose.
 class ApiException implements Exception {
-  const ApiException({required this.message, this.statusCode, this.error});
+  const ApiException({
+    required this.message,
+    this.statusCode,
+    this.error,
+    this.timedOutIn,
+  });
 
   final String message;
   final int? statusCode;
   final String? error;
+
+  /// The phase whose bound expired, or null when no bound did.
+  ///
+  /// **A timeout keeps a null [statusCode]** whichever phase it was in, so
+  /// everything that reads a missing status as "could not reach the server"
+  /// still does. The phase is for the one caller that tells them apart: a
+  /// download whose body stalled reached a server that answered, and a
+  /// request that never saw its headers may have reached nothing at all
+  /// (`frontend/doc/architecture/attachments.md`).
+  final RequestPhase? timedOutIn;
 
   /// Whether the server rejected our credentials, meaning a stored token is no
   /// longer valid and the user has to sign in again.
@@ -241,51 +260,75 @@ class ApiClient {
     Duration? bodyTimeout,
   }) async {
     final token = _token;
-    final http.Response response;
+    // Bounded in two phases, because they fail for different reasons: a
+    // route that has gone away can only ever hang before the headers, and
+    // only the body gets slower with a larger answer.
+    //
+    // A bound that expires abandons the future rather than aborting the
+    // transport — the socket stays open until the platform gives up on it.
+    // That is the trade: closing the shared `http.Client` would abort every
+    // other call in flight, and what matters here is that the *app* stops
+    // waiting, not that the kernel does.
+    final http.StreamedResponse streamed;
     try {
-      final request = http.Request(method, _baseUrl.resolve(path))
-        ..headers.addAll({
-          'Content-Type': rawBody == null
-              ? 'application/json'
-              : 'application/octet-stream',
-          // On every request, from the first release. A server enforces its
-          // floor per request, so a call that omitted this would read as a
-          // build too old to have the header at all
-          // (`doc/adr/0029-api-version-negotiation.md` §2).
-          apiVersionHeader: '$apiVersion',
-          if (token != null) 'Authorization': 'Bearer $token',
-        });
-      if (jsonBody != null) request.body = jsonEncode(jsonBody);
-      if (rawBody != null) request.bodyBytes = rawBody;
-      // Bounded in two phases, because they fail for different reasons: a
-      // route that has gone away can only ever hang before the headers, and
-      // only the body gets slower with a larger answer.
-      //
-      // A bound that expires abandons the future rather than aborting the
-      // transport — the socket stays open until the platform gives up on it.
-      // That is the trade: closing the shared `http.Client` would abort every
-      // other call in flight, and what matters here is that the *app* stops
-      // waiting, not that the kernel does.
-      final streamed = await _httpClient
+      final request = _request(method, path, jsonBody, rawBody, token);
+      streamed = await _httpClient
           .send(request)
           .timeout(headersTimeout ?? _headersTimeout);
+    } on Object catch (error) {
+      throw _unreachable(error, RequestPhase.headers);
+    }
+    final http.Response response;
+    try {
       response = await http.Response.fromStream(
         streamed,
       ).timeout(bodyTimeout ?? _bodyTimeout);
     } on Object catch (error) {
-      // Offline is the normal case for this app rather than an exception, so
-      // transport failures surface as the same type as protocol failures and
-      // callers have one thing to handle. A `TimeoutException` is one of
-      // them, deliberately: `classifySyncFailure` reads a null status as
-      // "could not reach the server", and a bound that expired means exactly
-      // that. Given a type of its own it would classify as a defect and turn
-      // the app bar amber over an unplugged cable.
-      throw ApiException(message: 'could not reach the server: $error');
+      throw _unreachable(error, RequestPhase.body);
     }
 
     if (response.statusCode >= 400) _refuse(response, path, token);
     return response;
   }
+
+  http.Request _request(
+    String method,
+    String path,
+    Map<String, dynamic>? jsonBody,
+    List<int>? rawBody,
+    String? token,
+  ) {
+    final request = http.Request(method, _baseUrl.resolve(path))
+      ..headers.addAll({
+        'Content-Type': rawBody == null
+            ? 'application/json'
+            : 'application/octet-stream',
+        // On every request, from the first release. A server enforces its
+        // floor per request, so a call that omitted this would read as a
+        // build too old to have the header at all
+        // (`doc/adr/0029-api-version-negotiation.md` §2).
+        apiVersionHeader: '$apiVersion',
+        if (token != null) 'Authorization': 'Bearer $token',
+      });
+    if (jsonBody != null) request.body = jsonEncode(jsonBody);
+    if (rawBody != null) request.bodyBytes = rawBody;
+    return request;
+  }
+
+  /// What a request that failed in [phase] without a response throws.
+  ///
+  /// Offline is the normal case for this app rather than an exception, so
+  /// transport failures surface as the same type as protocol failures and
+  /// callers have one thing to handle. A `TimeoutException` is one of them,
+  /// deliberately: `classifySyncFailure` reads a null status as "could not
+  /// reach the server", and a bound that expired means exactly that. Given a
+  /// type of its own it would classify as a defect and turn the app bar amber
+  /// over an unplugged cable. Which bound it was rides along beside the null
+  /// status ([ApiException.timedOutIn]).
+  ApiException _unreachable(Object error, RequestPhase phase) => ApiException(
+    message: 'could not reach the server: $error',
+    timedOutIn: error is TimeoutException ? phase : null,
+  );
 
   /// Turns a failing response into the exception it means, and reports a
   /// refused session on the way.

@@ -127,6 +127,38 @@ void main() {
     expect(find.text('Sync now'), findsOne);
   });
 
+  testWithHarness('says how many pictures are not on this device yet, and '
+      'counts them down as they arrive without leaving the screen', (
+    tester,
+    harness,
+  ) async {
+    harness.syncModule.reportAttachmentsNotOnDevice(3);
+    await show(tester, harness);
+
+    expect(find.text('3 pictures are not on this device yet.'), findsOne);
+
+    harness.syncModule.reportAttachmentsNotOnDevice(1);
+    await tester.pump();
+
+    expect(find.text('1 picture is not on this device yet.'), findsOne);
+
+    harness.syncModule.reportAttachmentsNotOnDevice(0);
+    await tester.pump();
+
+    expect(find.textContaining('not on this device yet'), findsNothing);
+  });
+
+  testWithHarness('says nothing about pictures where nothing counts them', (
+    tester,
+    harness,
+  ) async {
+    // No session, or a build that fetches only what it draws: the count is
+    // null, which is not the same as none being missing.
+    await show(tester, harness);
+
+    expect(find.textContaining('not on this device yet'), findsNothing);
+  });
+
   testWithHarness('a held row names the record, its kind and why', (
     tester,
     harness,

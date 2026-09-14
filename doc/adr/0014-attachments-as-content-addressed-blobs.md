@@ -4,17 +4,7 @@ kind: decision
 title: Attachments are content-addressed blobs, each belonging to one note
 area: system
 status: accepted
-built: partial
-built_note: >-
-  The store, sealing, upload and download are built, and so are the
-  reference on the note, one note per attachment (a copy included),
-  explicit deletion with the deleted marker, and attachment transfers
-  beside the record flush with a note that does not wait for its bytes.
-  Not yet built: the full copy on every device (F086). Until it lands, a
-  picture is fetched only when something draws it (and asked for again
-  while the account has nothing there yet), and a picture another device
-  deleted keeps its bytes on a device that fetched them, or that owed its
-  upload.
+built: full
 decided: 2026-08-01
 revised: [2026-09-13, 2026-09-14]
 rationale:
@@ -286,9 +276,10 @@ a note leaving a device  delete forever, the trash window expiring, a
 Either way the blob goes on the server and on this device. **Applying a
 version from the account deletes nothing on the server**, releasing a held
 one included: the device whose act removed the picture owes its delete.
-Freeing bytes on a device that no note names belongs to the full copy (§8,
-F086). An address is moved rather than dropped when another note names it at
-the end of the same write.
+The bytes such a device holds leave it when the full copy frees what no note
+names (§8), which sends nothing and is not a third act (maintainer,
+2026-09-14). An address is moved rather than dropped when another note names
+it at the end of the same write.
 
 A delete is idempotent, so every device that forgets a note may send the
 same deletes. The server deletes the bytes and keeps a **marker of no size**
@@ -324,8 +315,9 @@ Once the bytes arrive, the picture fills the space it already had.
 
 An upload the account refuses as deleted is not a failure either: another
 device removed the picture while this one still owed its bytes. The debt
-goes, the address is remembered as deleted, and the bytes stay until
-freeing what no note names does it (§8).
+goes, the address is remembered as deleted, and the bytes stay until the edit
+that removed the picture arrives, when the full copy frees them (§8;
+maintainer, 2026-09-14).
 
 **7. Attachments move beside the record flush** (r15), not inside it:
 
@@ -354,6 +346,17 @@ demand instead. What is downloaded widens from the addresses a drawing asked
 for and did not get (§6) to every picture a note names, so the same loop
 carries both.
 
+**The copy follows the notes both ways** (maintainer, 2026-09-14). A picture
+is named by a note, trashed notes included, or by a version held for a note
+somebody is typing into. What is named and not held is downloaded once this
+session's pull has reached the end of the account's log, the most recently
+updated note's first, behind anything being uploaded and anything a drawing
+is waiting on. What no note names any more leaves the device, unless it is
+waiting to upload: a free sends nothing, so a wrong one costs a download and
+never a picture. Bytes that hash to their address are kept whether or not a
+key on this device opens them. The web client frees too, and does not widen
+what it downloads.
+
 ## What a device draws
 
 ```text
@@ -371,8 +374,6 @@ the bytes are not the picture's      a broken glyph
 On the device that attached a picture, its tile carries a small mark while
 the server does not have the bytes, and loses it once the server confirms.
 Nothing in a note, a card or the editor says that a picture was removed.
-Blobs a device holds that no note names are something the sync screen may
-list for inspection, never something everyday use shows.
 
 ## What the server may count, and what it may not
 

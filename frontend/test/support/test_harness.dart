@@ -203,6 +203,7 @@ class TestHarness {
       blobStore: services.blobStore,
       // Nothing to drop: a test database starts with no blobs.
       unnamedBlobsDropped: Future<void>.value(),
+      keepsEveryAttachment: true,
       // Never called, and it fails loudly rather than opening a socket if
       // that ever stops being true: a presentation test reaching the
       // network is a wiring mistake, not a slow test.

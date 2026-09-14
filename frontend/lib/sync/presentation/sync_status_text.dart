@@ -49,6 +49,19 @@ String outboundImpact(SyncStatus status) {
   return '$count changes made here have not reached the server yet.';
 }
 
+/// How many pictures this device does not hold yet, or null when there is
+/// nothing to say.
+///
+/// The answer to "can I go offline now", beside the inbound impact rather
+/// than inside it: a device that is up to date on every note can still be
+/// fetching the pictures they name. Null for none, and for a count nobody
+/// keeps (`SyncModule.attachmentsNotOnDevice`).
+String? picturesNotOnDevice(int? count) => switch (count) {
+  null || <= 0 => null,
+  1 => '1 picture is not on this device yet.',
+  _ => '$count pictures are not on this device yet.',
+};
+
 /// What this device may not be seeing, or null when it is up to date.
 ///
 /// The other half, and the one that had no sentence before: a device with an

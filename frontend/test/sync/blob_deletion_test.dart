@@ -20,6 +20,7 @@ import 'package:keepclone/sync/domain/blob_transport.dart';
 import 'package:keepclone/sync/domain/record_payload.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
 import 'package:keepclone/sync/domain/sync_transport.dart';
+import 'package:keepclone/sync/domain/unnamed_blob_free.dart';
 
 import '../support/test_keys.dart';
 import '../support/test_services.dart';
@@ -216,6 +217,13 @@ void main() {
     transfers = AttachmentTransfers(
       blobs: blobs,
       recordGateway: services.gateway,
+      free: UnnamedBlobFree(
+        blobStore: store,
+        recordGateway: services.gateway,
+        transactor: services.transactor,
+      ),
+      keepsEveryAttachment: true,
+      notesPulled: () => engine.reachedEndOfLog,
     );
   });
 

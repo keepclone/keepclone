@@ -10,6 +10,7 @@ import 'package:keepclone/auth/domain/account_data_writer.dart';
 import 'package:keepclone/auth/domain/key_material.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
 import 'package:keepclone/auth/presentation/passphrase_screen.dart';
+import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/domain/editor_session.dart';
 import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
@@ -231,6 +232,51 @@ void main() {
   testWithHarness('signing out counts a picture whose bytes have not gone up, '
       'with no edit waiting', (tester, harness) async {
     await pendingPicture(harness, named: true);
+
+    await tester.pumpWidget(accountScreen(harness));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+
+    check(
+      find
+          .text(
+            '1 change(s) have not reached the server yet. Signing out now '
+            'loses them for good.',
+          )
+          .evaluate(),
+    ).isNotEmpty();
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWithHarness('and one only a version held for a note names', (
+    tester,
+    harness,
+  ) async {
+    // The held version is what the note becomes once its editor closes, and
+    // the upload pass sends what it names.
+    await pendingPicture(harness, named: false);
+    final note = await harness.noteService.createNote();
+    await HeldNoteVersionRepository(harness.database).hold(
+      note.id,
+      contentJson: jsonEncode({
+        'attachments': [
+          {
+            'hash': 'c'.padLeft(64, 'c'),
+            'mime': 'image/png',
+            'width': 40,
+            'height': 30,
+          },
+        ],
+      }),
+      supersedes: null,
+    );
+    await harness.snapshotQueue.flushAll();
+    await harness.database.delete(harness.database.recordSnapshots).go();
+    await harness.syncModule.refreshStatus();
 
     await tester.pumpWidget(accountScreen(harness));
     await tester.pumpAndSettle();

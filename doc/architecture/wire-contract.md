@@ -175,10 +175,11 @@ belongs to one note, the join is exact.
 device seals an attachment under a fresh content key, keeps the bytes in
 files of its own, and pushes the note naming it without waiting for them: it
 delivers what the server has not confirmed on a transfer pass beside the
-flush, and only for blobs a note names. It downloads a blob only when
-something is about to draw it, reads a 404 as "not uploaded yet" and asks
-again later, and checks the bytes against the address they came from before
-any key is tried
+flush, and only for blobs a note names. It downloads every blob a note names
+once its notes have arrived — on the web, only what something is about to
+draw — reads a 404 as "not uploaded yet" and asks again later, checks the
+bytes against the address they came from before any key is tried, and lets
+go of a blob no note names any more without telling the server
 ([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md),
 and the framing in [`doc/encryption.md`](../encryption.md)).
 

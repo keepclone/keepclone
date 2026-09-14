@@ -69,6 +69,10 @@ class _FakeServer implements SyncTransport {
   /// asserted on its own.
   bool failNextPull = false;
 
+  /// Hands every page back with the cursor it was asked with: a broken
+  /// server, which the engine's no-advance rail stops at.
+  bool cursorStuck = false;
+
   /// Records whose envelopes this device cannot open — a keyring that has
   /// not arrived, a scheme this build does not implement. Nothing here
   /// encrypts, so being locked is simply declared, and removing an id from
@@ -230,7 +234,7 @@ class _FakeServer implements SyncTransport {
       // it was stored arrives unreadable and one unlocked since arrives
       // readable.
       snapshots: due.map(_asDelivered).toList(),
-      nextCursor: SyncCursor(value: _nextSeq.toString()),
+      nextCursor: cursorStuck ? cursor : SyncCursor(value: _nextSeq.toString()),
     );
   }
 
@@ -1195,6 +1199,35 @@ void main() {
         check(warnings.where((m) => m.contains(sharedNoteId))).isNotEmpty();
       },
     );
+  });
+
+  group('whether the notes have arrived', () {
+    // What the transfer pass waits on before it downloads pictures nothing
+    // drew: a new phone lists its notes first.
+
+    test('not before any pull, and from the pull that reads the log to its '
+        'end on', () async {
+      server.writeFromSibling('note-1', snapshotOf('from the laptop'));
+      check(syncEngine.reachedEndOfLog).isFalse();
+
+      await syncEngine.flush();
+
+      check(syncEngine.reachedEndOfLog).isTrue();
+
+      server.failNextPull = true;
+      await check(syncEngine.flush()).throws<StateError>();
+      check(syncEngine.reachedEndOfLog).isTrue();
+    });
+
+    test('not while a pull stops at a page that does not move the '
+        'cursor', () async {
+      server.writeFromSibling('note-1', snapshotOf('from the laptop'));
+      server.cursorStuck = true;
+
+      await syncEngine.flush();
+
+      check(syncEngine.reachedEndOfLog).isFalse();
+    });
   });
 
   group('what the engine says it is doing', () {

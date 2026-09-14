@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/core/network/api_timeouts.dart';
 import 'package:keepclone/core/network/api_version.dart';
+import 'package:keepclone/sync/domain/sync_failure.dart';
 
 /// Records every request it is handed, so a test can assert about the ones
 /// the client built rather than about the ones it meant to build.
@@ -166,9 +167,13 @@ void main() {
         // reach the server". A bound that expired must arrive as exactly
         // that and not as a type of its own, or the app bar goes amber over
         // an unplugged cable.
-        check(
-          failure(),
-        ).isA<ApiException>().has((it) => it.statusCode, 'statusCode').isNull();
+        check(failure()).isA<ApiException>()
+          ..has((it) => it.statusCode, 'statusCode').isNull()
+          ..has(
+            (it) => it.timedOutIn,
+            'timedOutIn',
+          ).equals(RequestPhase.headers);
+        check(classifySyncFailure(failure()!)).equals(SyncFailure.unreachable);
       });
     });
 
@@ -187,9 +192,30 @@ void main() {
         check(failure()).isNull();
 
         async.elapse(defaultBodyTimeout);
-        check(
-          failure(),
-        ).isA<ApiException>().has((it) => it.statusCode, 'statusCode').isNull();
+        // Told apart from a headers timeout, and still classified as one: a
+        // download whose body stalled reached a server, which the transfer
+        // pass reads differently, and nothing else may.
+        check(failure()).isA<ApiException>()
+          ..has((it) => it.statusCode, 'statusCode').isNull()
+          ..has((it) => it.timedOutIn, 'timedOutIn').equals(RequestPhase.body);
+        check(classifySyncFailure(failure()!)).equals(SyncFailure.unreachable);
+      });
+    });
+
+    test('a connection that fails without a bound expiring names no '
+        'phase', () async {
+      final client = ApiClient.anonymous(
+        baseUrl: Uri.parse('http://example.test:8080'),
+        httpClient: MockClient(
+          (_) async => throw http.ClientException('Connection reset'),
+        ),
+      );
+
+      await check(client.getJson('/server/info')).throws<ApiException>((
+        failure,
+      ) {
+        failure.has((it) => it.statusCode, 'statusCode').isNull();
+        failure.has((it) => it.timedOutIn, 'timedOutIn').isNull();
       });
     });
 

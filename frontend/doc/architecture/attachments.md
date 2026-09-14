@@ -2,10 +2,11 @@
 
 What turns bytes into something a note can point at: sealing them, keeping
 them on the device, getting them to the server beside the record flush,
-fetching one back when something is about to draw it or once it has turned
-up, and deleting one when a picture comes off a note. Nothing in the
-pipeline knows what a note is — an attachment goes in as bytes and comes back
-as an address; which addresses go is decided by the notes domain.
+fetching back every picture a note names, letting go of the ones no note
+names any more, and deleting one when a picture comes off a note. Nothing in
+the pipeline knows what a note is — an attachment goes in as bytes and comes
+back as an address; which addresses matter, and in what order, is decided by
+the notes domain.
 
 The decisions are
 [ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
@@ -22,17 +23,21 @@ BlobEnvelope         plaintext ⇄ the uploaded byte string. Knows the keyring
                      and the framing; knows nothing about storage or the
                      network.
 BlobStore            the bytes and the row about them, the deletes owed, what
-                     the account has said is deleted, and the addresses wanted
-                     again with when to ask. Knows the `blobs` and
-                     `pending_blob_deletes` tables and the BlobBytes port;
-                     knows nothing about crypto or the wire. One for the whole
-                     app.
-BlobService          attach, open, copyHeld, upload, fetchWanted,
-                     deletePending. The only thing holding all three, and the
-                     only one the rest of the app calls. One per session.
-AttachmentTransfers  one pass of uploads, then wanted downloads, beside the
-                     record flush. Asks which pending blobs a record names;
-                     does none of the work. One per session, on SyncActive.
+                     the account has said is deleted, what arrived and did
+                     not hash, and the addresses wanted again with when to
+                     ask. Serialises a store and a removal of one address.
+                     Knows the `blobs` and `pending_blob_deletes` tables and
+                     the BlobBytes port; knows nothing about crypto or the
+                     wire. One for the whole app.
+BlobService          attach, open, copyHeld, upload, fetch, deletePending.
+                     The only thing holding all three, and the only one the
+                     rest of the app calls. One per session.
+AttachmentTransfers  one pass beside the record flush: the free, then one
+                     blob at a time, picking again before each. Asks the
+                     records which blobs they name and in what order; does
+                     none of the work. One per session, on SyncActive.
+UnnamedBlobFree      the start of every pass: the confirmed blobs no record
+                     names leave the device. Sends nothing.
 UnnamedBlobDrop      once per launch, before anything can seal: the pending
                      blobs nothing names leave the device.
 ```
@@ -85,22 +90,38 @@ implementation is where it would go if the local database ever grew one.
 installation writes to is the composition root's answer, and a slice with an
 opinion about it would be a second one.
 
-**Nothing evicts a blob a note names.** A blob leaves this device when this
-device deletes it ([below](#deleting-is-an-act)), and in no other way. The
-bytes of a picture another device deleted, which this device fetched before
-the edit arrived, stay after that edit is applied: freeing what no note names
-is the other half of keeping every attachment on the device, which is later
-work, and until then those bytes are a cost this unshipped client accepts.
+**The device holds what its notes name, and nothing else**
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+§8). Every picture a note names is downloaded without anything having to
+draw it, and a blob no note names any more leaves: when this device deletes
+it ([below](#deleting-is-an-act)), and when the transfer pass frees a
+confirmed blob another device's edit took off its note
+([below](#the-free-lets-go-of-what-no-note-names)). A blob waiting to upload
+is never freed. **The web build keeps the second half only**: browser storage
+is bounded and can be evicted, so it downloads what something draws, and
+frees as every build does (`keepsEveryAttachment`, `app.dart`).
+
+The full copy is what a local backup or a restore starts from, and is not a
+restore on its own: a device must never upload into an account that came
+back empty.
 
 ## Transfers beside the flush
 
 ```text
 SD  one scheduler tick
 tick ─┬▶ SyncEngine.flush          (unless one is in flight)
-      │    deletes, replay, pull, gate, push, purges
+      │    deletes, replay, fetchFirst, pull, gate, push, purges
       └▶ AttachmentTransfers.run   (unless one is in flight)
-           uploads:  pending ∩ named by a note, oldest first
-           wanted:   addresses whose wait is over -> GET
+           free:   confirmed rows no record names -> forgotten, bytes after
+           read:   what the notes name and this device does not hold, newest
+                   note first, once; publish how many
+           loop, picking again before each blob, until nothing is due:
+             1. upload    a pending blob a record names, oldest first
+             2. wanted    an address whose wait is over         -> GET
+             3. backlog   the read, less what is deleted, refused
+                          or waiting   -> GET   (not on web; only once this
+                          session's pull reached the end of the log; for
+                          backlogSlice)
 ```
 
 **A note is pushed as soon as it is written, and its bytes follow on a pass
@@ -111,11 +132,30 @@ ten-megabyte upload still runs the flush that pushes the edit typed
 meanwhile; "Sync now" starts both. Deletes are the one blob step that stays
 in the flush, first, for the reason [below](#deleting-is-an-act).
 
-**Only a blob some note names is uploaded.** The pass asks the record
+**Notes come first, then recent work, then the backlog.** On a first sync the
+flush lists the notes and the pass starts on the pictures only once this
+session's pull has read the account's log to its end
+(`SyncEngine.reachedEndOfLog`), so a new phone shows its notes before it
+spends the network on what they name. An upload and an address something is
+waiting on are not held back by that: someone attached, or is looking. The
+pass asks again before every blob, so a picture attached, or one a tile finds
+missing, goes before the next download nobody asked for.
+
+**A pass downloads unasked for a slice, and ends.** The names it reads are
+read once, so after `AttachmentTransfers.backlogSlice` of downloading the
+pass ends and the next tick's pass reads them again: names, and the free, are
+at most a slice stale. A picture somebody is looking at does not wait for
+that — its tile fetches it, or makes it wanted and it goes at step 2 — so the
+slice only delays pictures nobody is viewing. One pass that ran the whole
+backlog would download pictures a sibling removed meanwhile, and free
+nothing, for as long as a first sync takes.
+
+**Only a blob some record names is uploaded.** The pass asks the record
 gateway which pending addresses a record names
 (`RecordGateway.addressesNamedAmong` → `RecordHandler.addressesNamedAmong`,
 answered by the notes domain from `note_attachments`, trashed notes
-included). A pending blob nothing names is skipped and stays pending: the
+included, and from the versions held for notes being typed into). A pending
+blob nothing names is skipped and stays pending: the
 picker seals before it writes the entry, and a copy seals before the
 transaction that names its pictures, so a blob unnamed now is usually one
 about to be named. One whose process died in between is dropped at the next
@@ -126,10 +166,11 @@ moment this device holds the only copy.
 
 ```yaml
 unreachable / 5xx / timeout: >-
-  The row stays pending and the pass stops: nothing else in the set will get
-  through either. Being offline is an expected state here, not an error to
-  surface, and a transfer never changes what the shell says about sync's
-  health.
+  The row stays pending and this pass sends no more: nothing else in the set
+  will get through either. Its downloads still get their turn, as they did
+  when a pass uploaded first and downloaded after. Being offline is an
+  expected state here, not an error to surface, and a transfer never changes
+  what the shell says about sync's health.
 hash_mismatch: >-
   This build sealed or hashed wrongly. Logged severe, row left pending and
   the pass goes on: a fixed build heals it, where dropping the row would
@@ -141,7 +182,10 @@ blob_deleted: >-
   Another device removed the picture while this device still owed its bytes,
   which a note pushed before them makes possible. The debt goes, the address
   is remembered as deleted -- which leaves the picture out of what is drawn
-  -- and the bytes stay until freeing what no note names does it (F086).
+  -- and the row stays out of the pending set, so the free takes the bytes
+  once the edit that removed the picture arrives
+  (BlobStore.settleDeletedUpload). Forgetting the row would leave bytes the
+  free never finds, since it frees rows.
 a refused session: >-
   Not about a blob at all. It ends the pass, having already been reported to
   whoever owns the session by `ApiClient`.
@@ -150,7 +194,17 @@ a refused session: >-
 **It says uploading while it uploads.** The pass reports `uploading` once it
 has a named blob to send and `idle` when its uploads end, on a source of its
 own in the status tracker, so a flush that ends mid-upload does not settle the
-icon ([`sync-status.md`](sync-status.md)). Downloads report nothing.
+icon ([`sync-status.md`](sync-status.md)). **Downloads report nothing**: a
+first sync would pulse for an hour.
+
+**The sync screen counts what is missing instead.** Each pass publishes how
+many pictures the notes name that this device holds no bytes for, and lowers
+it as it keeps each one (`SyncModule.attachmentsNotOnDevice`); the screen
+says "N pictures are not on this device yet" while that is above zero, which
+answers "can I go offline now". A count and not bytes, because an attachment
+entry carries no size. Not a field on `SyncStatus`, which is compared by
+value and fixed by ADR-0032, and null — so nothing is said — with no session
+and on the web.
 
 **Leaving the foreground starts no transfer and waits for none**
 (`SyncModule.deliverOnTheWayOut` asks the scheduler to flush only): its
@@ -164,13 +218,21 @@ that note and only this one holds the picture.
 
 ## Fetching one back
 
-`open` reads local bytes first and downloads only what something is about to
-draw.
+Two things download: a drawing, through `open`, and the transfer pass,
+through `fetch`. `open` reads local bytes first and downloads what this
+device does not hold yet — usually because the pass has not got there, and on
+the web because nothing else will.
 
 Arriving bytes are **hashed against the address they came from before any key
-is tried**, and nothing is kept until they have both hashed and opened. The
-ways it can fail are distinct on purpose: `BlobDeleted` (a device deleted
-it), `BlobNotYetStored` (the account holds nothing there yet),
+is tried, and kept once they hash**, by `open` and by the pass alike. Bytes no
+key here opens, or in a framing this build does not read, are still the
+account's picture: they are held, never downloaded again, drawn from this
+device as the reserved space or the glyph, and part of the full copy a backup
+starts from. Keeping only what opens would download each of them again on
+every launch. **Bytes that do not hash are the one refusal**: kept nowhere,
+remembered in memory, and not asked for again by the pass in this process.
+The ways `open` can fail are distinct on purpose: `BlobDeleted` (a device
+deleted it), `BlobNotYetStored` (the account holds nothing there yet),
 `BlobAddressMismatch` (these are not the bytes that address names),
 `BlobEnvelopeException` (not a blob this build reads) and
 `DecryptionFailure` (no key on this device opens them — the wrong key for
@@ -188,28 +250,47 @@ every later `open` hand its picture back without keeping it
 **A 404 is "not yet", never "gone".** A note reaches a sibling before its
 bytes reach the account, so `open` makes the address **wanted**
 (`BlobStore.want`) and the tile draws the reserved space. Each transfer pass
-asks again for the wanted addresses whose wait is over
-(`BlobService.fetchWanted`): the first wait is five seconds, each "not yet"
-doubles it, and it stops growing at five minutes. The set lives in memory, so
-a launch starts every address over, and "Sync now" makes every one due at
-once. There is nothing to wait on but time: an upload carries no sequence.
+asks again for the wanted addresses whose wait is over, before anything from
+its backlog: the first wait is five seconds, each "not yet" doubles it, and
+it stops growing at five minutes. The set lives in memory, so a launch starts
+every address over, and "Sync now" makes every one due at once. There is
+nothing to wait on but time: an upload carries no sequence.
+
+**The wanted set is one set, widened.** A backlog download that did not get
+its bytes puts the address into it with the same schedule, so it is asked
+again at step 2 when due and skipped by the backlog until then; the web build
+only ever has what a drawing put there. One schedule for one question, rather
+than a second set beside it. What each answer to `fetch` means:
 
 ```yaml
-not yet:            asked again later, the wait doubled
-deleted:            remembered, and left out of what is drawn
-arrived and opens:  kept, and announced (BlobStore.arrivals)
-arrived, not these bytes or not a blob:
-                    announced and not kept; the drawing fetches again and
-                    meets the error itself
-arrived, no key opens it:
-                    no longer wanted, nothing announced: the account has the
-                    bytes and the grey box is already right
+not yet:              wanted, the wait doubled; the pass goes on
+deleted:              remembered, and left out of what is drawn; goes on
+arrived, hashes:      kept, opened or not, and announced
+                      (BlobStore.arrivals); goes on
+arrived, not these bytes:
+                      refused for this process, kept nowhere, and announced:
+                      the drawing fetches again and meets the error itself;
+                      goes on
+a status, or a body that stalled:
+                      wanted, the wait doubled, and the pass ends
+no response, or no headers in time:
+                      the pass ends, and nothing is wanted for it
 ```
 
+**A failure ends the pass either way; what differs is whether the blob is put
+off.** A server that answered, or began to, was reached, so the failure is
+about that blob, and putting it off is what lets the next pass start on
+another: a blob the server chokes on would otherwise stall every picture
+behind it for good. A route that is gone has nothing to do with any blob, and
+putting one off per pass would punish them in turn while the network is
+simply down. `ApiException.timedOutIn` is what tells the two timeouts apart;
+the status stays null for both, so everything else still reads a timeout as
+unreachable
+([`sync-scheduler.md`](sync-scheduler.md#a-dropped-route-hangs-for-over-two-minutes-unless-the-request-is-bounded)).
+
 A tile hears its own address announced and loads again
-([`attachment-grid.md`](attachment-grid.md#a-failed-image-load-is-never-retried-not-even-by-a-new-widget)).
-Only what a drawing asked for is ever wanted; keeping every picture a note
-names is F086, which widens this set rather than adding a second one.
+([`attachment-grid.md`](attachment-grid.md#a-failed-image-load-is-never-retried-not-even-by-a-new-widget)),
+and bytes it stores itself take the address out of the wanted set.
 
 **"Deleted" is asked once per address per process.** The transport tells
 `blob_deleted` apart from `blob_not_found` and `open` remembers the first in
@@ -218,6 +299,65 @@ download, and the notes read models leave the picture out from then on
 ([below](#a-drawn-attachment-list-is-not-the-notes-list)). A restart asks once
 more; a table would need a rule for when a row may go, and a deleted address
 never stops being one.
+
+## The free lets go of what no note names
+
+At the start of every pass, web included, `UnnamedBlobFree` forgets every
+confirmed row no record names and removes its bytes. That is how a picture
+another device removed leaves this device once its edit has been applied:
+applying a version deletes nothing ([below](#deleting-is-an-act)), and the
+free is not a delete either. **It sends nothing and queues nothing** — the
+device whose act removed the picture already owes the server that — so a
+wrong free costs one download and never a picture: everything it may take is
+on the server. That covers a record this device cannot read, and the fork
+path, where a picture only a queued branch names is freed in the moment
+before the conflict copy names it and is downloaded again once it does.
+
+```yaml
+candidates:  confirmed rows only. A pending blob is the only copy there is,
+             and "pending and named by nothing" is briefly true of every
+             picture about to be named (the launch drop has those)
+named:       a note row, trashed notes included, or a held version
+             (addressesNamedAmong, the one answer every asker hears)
+order:       rows forgotten in one transaction with the question; bytes
+             removed once it has committed, one address at a time
+```
+
+**A store and a removal of one address never interleave.** A store writes
+the bytes and then the row; the free forgets the row and then removes the
+bytes. A drawing whose download lands between the free's commit and its byte
+removal would otherwise end with a row naming nothing — which reads as held,
+is never downloaded again, and never opens offline. So `BlobStore` holds a
+lock per address in memory (it is one for the whole app), every store and
+every byte removal takes it, and a removal under it removes bytes only when
+no row names the address. Both halves are needed: the lock keeps a store from
+falling between the check and the removal, and the check keeps a removal from
+undoing a store that finished after the commit. The launch drop and the
+delete pass remove bytes the same way. No lock is held across a transaction
+or a request.
+
+### The names a pass read are too old to free by
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/sync/domain/unnamed_blob_free.dart
+    - frontend/lib/sync/domain/attachment_transfers.dart
+```
+
+A pass reads what the notes name once, and it is tempting to free from that
+read too: it is already in hand, and it is only a slice old. **The download
+may use it and the free may not.** A stale read costs the download a slice at
+worst — a picture named since is fetched by the next pass, or by its tile.
+A stale read costs the free a picture: a write that named a confirmed blob
+after the read — a conflict copy taking over a picture the pull just took off
+its note, a held version arriving — would find its bytes gone. So the free
+asks `addressesNamedAmong` again inside the transaction that forgets the
+rows, and reads its candidates in there too, so a store waits for the commit
+instead of landing between the read and the forget. Asking again can only
+keep more, so the free and the download cannot chase each other.
+`unnamed_blob_free_test.dart` names a picture just before the free's
+transaction to show it.
 
 ## The bound on a blob call
 
@@ -333,15 +473,24 @@ the only thing naming it, until resolving the fork gives it to a copy. A
 resolution that fails leaves that branch held as `conflict`, across restarts.
 
 ```yaml
-the upload pass:  named by a note row (addressesNamedAmong). Skipping a
-                  branch-only picture costs a later upload once the copy
-                  names it; uploading one a retry then discards would leave
-                  bytes on the account nothing names
-the launch drop:  named by a note row OR a queued row's payload (blobsIn,
-                  decoded per row). A queued row that cannot be read keeps
-                  every blob, because dropping on a guess deletes the only
-                  copy
+the upload pass:  named by a note row or a held version
+                  (addressesNamedAmong). Skipping a branch-only picture costs
+                  a later upload once the copy names it; uploading one a
+                  retry then discards would leave bytes on the account
+                  nothing names
+the free:         the same answer, over confirmed blobs only. A branch-only
+                  picture that is confirmed may be freed before the copy
+                  names it, and costs one download; one that is pending is
+                  never a candidate
+the launch drop:  named by a note row, a held version, OR a queued row's
+                  payload (blobsIn, decoded per row). A queued row that
+                  cannot be read keeps every blob, because dropping on a
+                  guess deletes the only copy
 ```
+
+Queued payloads stay out of the first two on purpose: decoding the outbox on
+every pass to save one download on a rare gap buys nothing the pending set
+does not already protect.
 
 `UnnamedBlobDrop` asks both inside one transaction and forgets the rows
 there, so no write can name an address between the answer and the drop; the
@@ -473,8 +622,9 @@ a_note_leaves_the_device: >-
 not_an_act: >-
   applying a version from the account, releasing a held one, writing a copy
   (fork, restore, keep both), trashing and restoring. The device that removed
-  a picture owes its delete; one that merely hears of it deletes nothing,
-  locally or on the server
+  a picture owes its delete; one that merely hears of it queues nothing and
+  sends nothing, and its bytes leave this device by the free, which is not a
+  delete either (above)
 ```
 
 ```text
@@ -562,12 +712,12 @@ as well.
 A note's pictures are a collage above its title, on the card and in the
 editor alike, laid out from the dimensions on the record and never from a
 byte — so a card reserves its space before anything is fetched, which is what
-this pipeline's laziness is for. `BlobImage` is the one door from a screen to
-`open`, keyed on the blob's address so Flutter's own `ImageCache` decodes each
-picture once for every surface showing it — which is also why a picture that
-arrives later has to evict that key before anything draws it. The row rule, the states of a
-tile and the viewer are
-[`attachment-grid.md`](attachment-grid.md).
+lets a first sync list every note before its pictures arrive. `BlobImage` is
+the one door from a screen to `open`, keyed on the blob's address so
+Flutter's own `ImageCache` decodes each picture once for every surface showing
+it — which is also why a picture that arrives later has to evict that key
+before anything draws it. The row rule, the states of a tile and the viewer
+are [`attachment-grid.md`](attachment-grid.md).
 
 ## What is not here
 
@@ -578,4 +728,6 @@ lands, several pictures in a row appear one at a time with nothing else on
 screen saying so. The whole body is buffered in both directions — 10 MiB of
 Dart heap each way — which is the same cost the server accepts for `bytea`,
 and streaming is a change to `ApiClient`'s shape rather than to this
-pipeline's.
+pipeline's. A first sync downloads the whole account's pictures over whatever
+network is up: downloading only on Wi-Fi is a task of its own, and so is a
+per-device setting to keep only what is opened.

@@ -100,14 +100,21 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   Future<bool> isFrozen(String recordId) => _notes.isHolding(recordId);
 
   /// Which of [ciphertextHashes] some note on this device names, trashed
-  /// notes included.
+  /// notes and held versions included.
   ///
   /// The only kind that names any, which is why the hook defaults to none.
   /// A trashed note counts because it is restorable, and its picture has to
-  /// be on the account when it comes back.
+  /// be on the account when it comes back. A held version counts because it
+  /// is what the note becomes once its editor closes
+  /// ([NoteService.namedAmong]).
   @override
   Future<Set<String>> addressesNamedAmong(Set<String> ciphertextHashes) =>
       _notes.namedAmong(ciphertextHashes);
+
+  /// Every address a note on this device names, the most recently updated
+  /// note's first ([NoteService.addressesNamed]).
+  @override
+  Future<List<String>> addressesNamed() => _notes.addressesNamed();
 
   /// The addresses the note's `attachments` list names.
   ///
@@ -120,14 +127,8 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   /// malformed is held by the reader anyway, with a reason that says so
   /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
   @override
-  Set<String> blobsIn(Map<String, Object?> json) {
-    final entries = json['attachments'];
-    if (entries is! List) return const {};
-    return {
-      for (final entry in entries)
-        if (entry is Map && entry['hash'] is String) entry['hash'] as String,
-    };
-  }
+  Set<String> blobsIn(Map<String, Object?> json) =>
+      NoteAttachment.addressesIn(json['attachments']);
 
   /// Keeps both sides: the account's version stays the note, and the edit
   /// that was based on the version it replaced becomes a copy.

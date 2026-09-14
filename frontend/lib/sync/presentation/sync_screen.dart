@@ -28,9 +28,12 @@ import 'sync_status_text.dart';
 /// **It reads the status and loads nothing.** The rows ride on `SyncStatus`,
 /// so this screen and the icon are one fact rendered twice rather than two
 /// reads that can disagree — which is the defect `F001` removed one layer
-/// down. One thing it reads elsewhere, for its own reason: the next attempt
-/// moves with the clock and therefore cannot be a field on a value compared
-/// by value (`SyncModule.nextAttemptAt`).
+/// down. Two things it reads elsewhere, for one reason: each moves too often
+/// to be a field on a value compared by value. The next attempt moves with
+/// the clock (`SyncModule.nextAttemptAt`), and how many pictures are not on
+/// this device yet falls once per picture a transfer pass keeps
+/// (`SyncModule.attachmentsNotOnDevice`,
+/// `doc/adr/0014-attachments-as-content-addressed-blobs.md` §8).
 ///
 /// **It shows records, never note content.** A record is named by its kind
 /// and the head of its id; which note that is, is answered by the marker on
@@ -92,6 +95,7 @@ class _Summary extends StatelessWidget {
         const SizedBox(height: 16),
         Text(outboundImpact(status)),
         if (inbound != null) ...[const SizedBox(height: 8), Text(inbound)],
+        const _PicturesNotOnDevice(),
         const SizedBox(height: 8),
         const Row(
           children: [
@@ -104,6 +108,31 @@ class _Summary extends StatelessWidget {
         Text('What is set aside', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
       ],
+    );
+  }
+}
+
+/// How many pictures are not on this device yet, while there are any, and
+/// falling as they arrive.
+///
+/// Its own listenable and not a field on the status, for the reason the
+/// next attempt is: it moves once per picture. Says nothing with no session
+/// and on a build that does not keep every attachment, where nothing counts.
+class _PicturesNotOnDevice extends StatelessWidget {
+  const _PicturesNotOnDevice();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int?>(
+      valueListenable: context.read<SyncModule>().attachmentsNotOnDevice,
+      builder: (context, count, _) {
+        final sentence = picturesNotOnDevice(count);
+        if (sentence == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(sentence),
+        );
+      },
     );
   }
 }

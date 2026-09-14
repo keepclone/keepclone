@@ -227,18 +227,37 @@ abstract class RecordHandler<P> {
   Future<bool> isFrozen(String recordId) async => false;
 
   /// Which of [ciphertextHashes] a record of this kind on this device names
-  /// now, read from the domain's own tables.
+  /// now, read from the domain's own tables -- a version this kind holds back
+  /// from applying included.
   ///
-  /// What decides whether a blob this device sealed is worth uploading: a
-  /// picture sealed and not yet put on anything is skipped, because the
-  /// picker and every copy seal before they write the entry that names it
-  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7). Asked
-  /// here rather than answered in sync for the reason [blobsIn] is.
+  /// **One answer for everything that asks whether a blob is named**, and
+  /// every asker can only keep or send more when it widens. It decides
+  /// whether a blob this device sealed is worth uploading: a picture sealed
+  /// and not yet put on anything is skipped, because the picker and every
+  /// copy seal before they write the entry that names it
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7). It
+  /// decides which pending blobs the launch drops, what signing out warns
+  /// about, and which confirmed blobs the transfer pass frees
+  /// (`UnnamedBlobFree`). Asked here rather than answered in sync for the
+  /// reason [blobsIn] is.
   ///
   /// Defaults to none, so a kind with nothing to say answers without
   /// knowing the question was about attachments.
   Future<Set<String>> addressesNamedAmong(Set<String> ciphertextHashes) async =>
       const {};
+
+  /// Every blob address a record of this kind on this device names, with
+  /// the ones worth having soonest first.
+  ///
+  /// What the transfer pass downloads when every device keeps a full copy of
+  /// the account's attachments
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §8): it
+  /// takes them in this order, and names the same addresses
+  /// [addressesNamedAmong] would. The order is the kind's, because only the
+  /// kind knows what "recent" means for its records.
+  ///
+  /// Defaults to none, for the reason [addressesNamedAmong] does.
+  Future<List<String>> addressesNamed() async => const [];
 
   /// Which blobs a queued version of this record names.
   ///

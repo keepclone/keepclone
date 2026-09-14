@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:checks/checks.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/data/held_note_version_repository.dart';
 import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
@@ -114,6 +117,25 @@ void main() {
       check(await store.bytesOf(picture)).isNotNull();
     },
   );
+
+  test('keeps a pending picture only a held version names', () async {
+    // The held version is what the note becomes once its editor closes, so
+    // a picture it names is one a note will name.
+    final picture = await sealed(1);
+    final noteId = (await services.notes.createNote()).id;
+    await HeldNoteVersionRepository(database).hold(
+      noteId,
+      contentJson: jsonEncode({
+        'attachments': [pictureAt(picture).toJson()],
+      }),
+      supersedes: null,
+    );
+
+    await drop.run();
+
+    check(await store.pendingUploads()).deepEquals([picture]);
+    check(await store.bytesOf(picture)).isNotNull();
+  });
 
   test('drops nothing while a queued row cannot be read', () async {
     final unnamed = await sealed(1);

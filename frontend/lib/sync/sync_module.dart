@@ -36,6 +36,7 @@ import 'domain/sync_outcome.dart';
 import 'domain/sync_scheduler.dart';
 import 'domain/sync_status.dart';
 import 'domain/sync_status_tracker.dart';
+import 'domain/unnamed_blob_free.dart';
 
 /// The sync feature, as one thing (`doc/adr/0022-features-are-modules.md`).
 ///
@@ -72,6 +73,7 @@ class SyncModule implements Module, AccountDataWriter {
     required SnapshotQueue snapshotQueue,
     required BlobStore blobStore,
     required Future<void> unnamedBlobsDropped,
+    required bool keepsEveryAttachment,
     required ApiClient Function(Uri baseUrl, String token) createApiClient,
     Duration interval = const Duration(seconds: 5),
     Duration exitPushTimeout = const Duration(seconds: 2),
@@ -86,6 +88,7 @@ class SyncModule implements Module, AccountDataWriter {
        _transactor = transactor,
        _snapshotQueue = snapshotQueue,
        _blobStore = blobStore,
+       _keepsEveryAttachment = keepsEveryAttachment,
        _createApiClient = createApiClient,
        _exitPushTimeout = exitPushTimeout,
        _logger = logger ?? Logger('SyncModule') {
@@ -159,6 +162,16 @@ class SyncModule implements Module, AccountDataWriter {
   /// `app.dart` builds it and hands it to both modules.
   final BlobStore _blobStore;
 
+  /// Whether this build downloads every picture the notes name, or only what
+  /// something draws.
+  ///
+  /// **Required, and the composition root's answer**: `app.dart` says no for
+  /// the web build, whose storage is bounded and can be evicted
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` r13). Nothing
+  /// under `sync/` asks which platform it runs on, and a default would be a
+  /// platform decision nobody read.
+  final bool _keepsEveryAttachment;
+
   /// Not part of the per-session stack: the queue outlives every session,
   /// because what it holds has to survive a session ending — a revocation
   /// keeps it — and the next one beginning. It is here so that leaving the
@@ -190,6 +203,8 @@ class SyncModule implements Module, AccountDataWriter {
 
   late final _WatchedWhileListened<Set<String>> _pendingUploads =
       _WatchedWhileListened(_blobStore.watchPendingUploads, const {});
+
+  final ValueNotifier<int?> _attachmentsNotOnDevice = ValueNotifier(null);
 
   /// The token the current stack was built for, or null while suspended.
   /// The same identity the sign-in gate keys its widget on.
@@ -308,6 +323,28 @@ class SyncModule implements Module, AccountDataWriter {
   /// listener to the last, so [ValueListenable.value] read with nobody
   /// listening is whatever the last listener saw.
   ValueListenable<Set<String>> get pendingUploads => _pendingUploads;
+
+  /// How many pictures the notes name that this device holds no bytes for
+  /// yet, or null when nothing counts them: nobody is signed in, no transfer
+  /// pass has read the names yet, or this build does not keep every
+  /// attachment.
+  ///
+  /// What answers "can I go offline now". A count and not bytes, because an
+  /// attachment entry carries no size. Published by the transfer pass from
+  /// its read of the names and lowered as it keeps each picture, so it is at
+  /// most a pass old; a picture a drawing fetched is counted off at the next
+  /// pass.
+  ///
+  /// **Not on [status]**, for the reason [nextAttemptAt] is not: the status
+  /// is compared by value and fixed by ADR-0032, and a count falling once per
+  /// picture would republish it once per picture.
+  ValueListenable<int?> get attachmentsNotOnDevice => _attachmentsNotOnDevice;
+
+  /// Puts a count on [attachmentsNotOnDevice] without a transfer pass to
+  /// publish one, for the reason [reportActivity] exists.
+  @visibleForTesting
+  void reportAttachmentsNotOnDevice(int? count) =>
+      _attachmentsNotOnDevice.value = count;
 
   /// Each address whose bytes a transfer pass fetched after something drew
   /// it as not there yet (`BlobStore.arrivals`).
@@ -508,6 +545,9 @@ class SyncModule implements Module, AccountDataWriter {
     // stay open with nothing left holding a reference to it.
     await _activations.close();
     await _scheduler.dispose();
+    // Last, because releasing the stack is what sets it back to null, and
+    // the scheduler's dispose is what releases it.
+    _attachmentsNotOnDevice.dispose();
   }
 
   /// Rebuilds the stack when the session this device is signed in as
@@ -559,38 +599,53 @@ class SyncModule implements Module, AccountDataWriter {
       transport: blobTransport,
     );
     _blobService = blobs;
+    final engine = SyncEngine(
+      syncRepository: _syncRepository,
+      quarantine: _quarantine,
+      recordGateway: _recordGateway,
+      beforeFirstPull: _beforeFirstPull,
+      transactor: _transactor,
+      appVersion: appVersion,
+      // Pushed into the tracker rather than pulled from here: the engine
+      // belongs to one session and the tracker outlives every one of them,
+      // so it would have to re-find whichever engine is current.
+      onActivity: _tracker.reportActivity,
+      deliverBlobDeletes: blobs.deletePending,
+      transport: HttpSyncTransport(
+        apiClient: SyncApiClient(apiClient),
+        codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),
+      ),
+    );
     return SyncActive(
-      transfers: AttachmentTransfers(
-        blobs: blobs,
-        recordGateway: _recordGateway,
-        // A source of its own on the tracker, because a flush ending during
-        // an upload would otherwise settle the icon over bytes still going.
-        onActivity: _tracker.reportTransferActivity,
-      ),
-      engine: SyncEngine(
-        syncRepository: _syncRepository,
-        quarantine: _quarantine,
-        recordGateway: _recordGateway,
-        beforeFirstPull: _beforeFirstPull,
-        transactor: _transactor,
-        appVersion: appVersion,
-        // Pushed into the tracker rather than pulled from here: the engine
-        // belongs to one session and the tracker outlives every one of them,
-        // so it would have to re-find whichever engine is current.
-        onActivity: _tracker.reportActivity,
-        deliverBlobDeletes: blobs.deletePending,
-        transport: HttpSyncTransport(
-          apiClient: SyncApiClient(apiClient),
-          codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),
-        ),
-      ),
+      transfers: _transfers(blobs, engine),
+      engine: engine,
       release: () async {
         if (identical(_blobService, blobs)) _blobService = null;
+        _attachmentsNotOnDevice.value = null;
         apiClient.close();
       },
       closeBlobs: blobs.close,
     );
   }
+
+  /// The session's transfer pass, whose downloads nobody asked for wait for
+  /// [engine]'s pull to reach the end of the log: the notes come first.
+  AttachmentTransfers _transfers(BlobService blobs, SyncEngine engine) =>
+      AttachmentTransfers(
+        blobs: blobs,
+        recordGateway: _recordGateway,
+        free: UnnamedBlobFree(
+          blobStore: _blobStore,
+          recordGateway: _recordGateway,
+          transactor: _transactor,
+        ),
+        keepsEveryAttachment: _keepsEveryAttachment,
+        notesPulled: () => engine.reachedEndOfLog,
+        // A source of its own on the tracker, because a flush ending during
+        // an upload would otherwise settle the icon over bytes still going.
+        onActivity: _tracker.reportTransferActivity,
+        onNotOnDevice: (count) => _attachmentsNotOnDevice.value = count,
+      );
 }
 
 /// A value that follows a database query only while something listens to it.

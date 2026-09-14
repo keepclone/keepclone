@@ -428,6 +428,7 @@ class _Device {
     snapshotQueue: queue,
     blobStore: blobStore,
     unnamedBlobsDropped: Future<void>.value(),
+    keepsEveryAttachment: true,
     createApiClient: (baseUrl, token) => ApiClient.authenticated(
       baseUrl: baseUrl,
       token: token,

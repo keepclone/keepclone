@@ -94,19 +94,20 @@ differently, and the prediction is asserted exactly.
 `width` and `height` are on the note's own attachment entry rather than inside
 the blob ([ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)),
 which is what lets a card reserve the space before anything is fetched. Bytes
-are fetched only for what is about to be drawn, and asked for again when the
-account had nothing there yet
+arrive when the transfer pass gets to them — after the notes, newest note
+first — or when a tile asks for one it is about to draw, and are asked for
+again when the account had nothing there yet
 ([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)),
-so most tiles on a first scroll are drawing nothing yet — and each of them is
+so on a first sync most tiles are drawing nothing yet — and each of them is
 already occupying exactly the box its picture will fill, including a note
 that reached this device before its picture reached the account.
 
 **Reading the true size off the decoded image would be wrong twice**: it
-arrives after the download the laziness exists to avoid, and it would make the
-card's height depend on a byte. The record's dimensions are what lays out; the
-decoded image only fills the box it was given, with `BoxFit.cover` so that a
-record whose dimensions disagree with its own bytes crops rather than
-distorts.
+arrives after the download, which a first sync makes minutes away, and it
+would make the card's height depend on a byte. The record's dimensions are
+what lays out; the decoded image only fills the box it was given, with
+`BoxFit.cover` so that a record whose dimensions disagree with its own bytes
+crops rather than distorts.
 
 ## The states of a tile
 
@@ -125,11 +126,12 @@ its bytes: the device that attached the picture uploads it on a pass of its
 own, and the address is asked for again until it arrives
 ([`attachments.md`](attachments.md#fetching-one-back)). **`DecryptionFailure`
 is there too** because a keyring arriving later opens bytes this device
-already holds, and the account is entitled to them; it is not asked for
-again, since the account has the bytes. `BlobAddressMismatch` is on the other
-side because the server handed back bytes that are not the ones the note
-named; it is logged severe where it is drawn, since it is a server or a build
-being wrong rather than an account missing something. Bytes that are not a
+already holds, and the account is entitled to them; it is not downloaded
+again, since bytes that hash are kept whether or not they open.
+`BlobAddressMismatch` is on the other side because the server handed back
+bytes that are not the ones the note named; it is logged severe where it is
+drawn, since it is a server or a build being wrong rather than an account
+missing something. Bytes that are not a
 blob this build reads are the same. The glyph is labelled "This image cannot
 be displayed", and says nothing about where the picture went.
 
@@ -216,8 +218,8 @@ under a per-blob random content key, so two accounts sharing an address means
 they hold byte-identical sealed blobs — the same blob.
 
 **There is no cache of this feature's own.** The image cache already dedups by
-key across every screen, and the bytes underneath are the blob store's, whose
-rule is that nothing evicts.
+key across every screen, and the bytes underneath are the blob store's, which
+keeps every picture a note names and lets go only of what none does.
 
 **The pipeline is read where it is used and never captured.** `BlobService`
 belongs to one session and is rebuilt when that changes, so a provider holding
