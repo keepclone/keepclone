@@ -173,10 +173,12 @@ belongs to one note, the join is exact.
 
 **Sealing, storing, uploading and fetching are built on the client too.** A
 device seals an attachment under a fresh content key, keeps the bytes in
-files of its own, delivers what the server has not confirmed inside the
-flush — between the pull and the push — and downloads a blob only when
-something is about to draw it, checking the bytes against the address they
-came from before any key is tried
+files of its own, and pushes the note naming it without waiting for them: it
+delivers what the server has not confirmed on a transfer pass beside the
+flush, and only for blobs a note names. It downloads a blob only when
+something is about to draw it, reads a 404 as "not uploaded yet" and asks
+again later, and checks the bytes against the address they came from before
+any key is tried
 ([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md),
 and the framing in [`doc/encryption.md`](../encryption.md)).
 

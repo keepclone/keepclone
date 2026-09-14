@@ -71,12 +71,15 @@ void main() {
       await check(_envelope().open(stub)).throws<BlobEnvelopeException>();
     });
 
-    test('says an epoch this keyring does not hold is not a key', () async {
+    test('fails as a decryption failure under an epoch this keyring does not '
+        'hold yet', () async {
+      // A key still to arrive, like the wrong key for a known epoch, and not
+      // bytes that no key would open.
       final sealed = await _envelope(epochNumber: 7).seal(_plaintext());
 
       await check(
         _envelope(epochNumber: 1).open(sealed.bytes),
-      ).throws<BlobEnvelopeException>();
+      ).throws<DecryptionFailure>();
     });
 
     test('fails as a decryption failure under the wrong epoch key', () async {

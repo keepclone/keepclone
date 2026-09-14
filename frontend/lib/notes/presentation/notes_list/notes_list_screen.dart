@@ -23,6 +23,7 @@ import '../../domain/note_copy_mark.dart';
 import '../../domain/note_copy_notice.dart';
 import '../../domain/note_list_item.dart';
 import '../../domain/note_sort_order.dart';
+import '../attachments/attachment_watch.dart';
 import '../conflict_review/conflict_review_screen.dart';
 import '../conflict_review/note_copy_text.dart';
 import '../labels/labels_screen.dart';
@@ -850,6 +851,10 @@ class _NotesMasonryState extends State<_NotesMasonry> {
       preview: _metrics.planFor(item),
       attachments: _metrics.attachmentsFor(item),
       blobService: () => syncModule.blobService,
+      attachmentWatch: AttachmentWatch(
+        pendingUploads: syncModule.pendingUploads,
+        arrivals: syncModule.blobArrivals,
+      ),
       labelIndex: widget.labelIndex,
       attentionMessage: widget.attentionMessages[item.note.id],
       copyMessage: mark == null ? null : copyMarkSentenceFor(mark),

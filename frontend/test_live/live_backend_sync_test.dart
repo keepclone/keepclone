@@ -54,6 +54,7 @@ import 'package:keepclone/sync/data/attachment_api_client.dart';
 import 'package:keepclone/sync/data/sync_api_client.dart';
 import 'package:keepclone/notes/domain/label_service.dart';
 import 'package:keepclone/notes/domain/note_copy_cause.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/domain/settings_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
@@ -267,8 +268,6 @@ class _Device {
       // Nothing here attaches anything, and a default nobody read is
       // exactly what this callback exists to prevent.
       deliverBlobDeletes: () async {},
-      deliverPendingBlobs: () async {},
-      pendingBlobUploads: () async => const <String>{},
     );
   }
 
@@ -870,7 +869,7 @@ void main() {
 
     await deviceA.blobs.delete(address);
 
-    // "Deleted", not "never stored": the answer that tells a device to stop
+    // "Deleted", not "not yet": the answer that tells a device to stop
     // asking rather than to wait for the bytes.
     check(await deviceA.blobs.download(address)).isA<BlobDeletedOnAccount>();
     await check(deviceA.blobs.upload(address, bytes)).throws<ApiException>(
@@ -880,11 +879,49 @@ void main() {
     await deviceA.blobs.delete(address);
   });
 
-  test('an address never stored is told apart from a deleted one', () async {
+  test('an address not yet stored is told apart from a deleted one', () async {
     await deviceA.createAccount(serverUrl);
     final address = sha256Hex(const [1, 2, 3]);
 
-    check(await deviceA.blobs.download(address)).isA<BlobNeverStored>();
+    check(await deviceA.blobs.download(address)).isA<BlobNotYetOnAccount>();
+  });
+
+  test('a note goes out before its picture, and the picture follows on its '
+      'own', () async {
+    await _connectBoth(serverUrl, deviceA, deviceB);
+    final bytes = List<int>.generate(2048, (i) => (i * 17) % 256);
+    final address = sha256Hex(bytes);
+    final note = await deviceA.notes.createNote();
+    await deviceA.notes.attach(
+      note.id,
+      NoteAttachment(
+        ciphertextHash: address,
+        mime: 'image/png',
+        width: 40,
+        height: 30,
+      ),
+    );
+    await deviceA.snapshots.flush(note.id);
+
+    // Nothing uploaded: the flush carries the note and no bytes.
+    await deviceA.flush();
+    check(await deviceA.sync.pendingChangeCount()).equals(0);
+
+    await deviceB.flush();
+    check(
+      (await deviceB.notes.snapshot(
+        note.id,
+      ))?.attachments.map((attachment) => attachment.ciphertextHash),
+    ).isNotNull().deepEquals([address]);
+    // "Not yet", which a device asks again about, and not "deleted".
+    check(await deviceB.blobs.download(address)).isA<BlobNotYetOnAccount>();
+
+    await deviceA.blobs.upload(address, bytes);
+
+    check(await deviceB.blobs.download(address))
+        .isA<BlobArrived>()
+        .has((arrived) => arrived.bytes, 'bytes')
+        .deepEquals(bytes);
   });
 
   test('a second push of the same queue is harmless', () async {

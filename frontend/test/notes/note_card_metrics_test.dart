@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +11,7 @@ import 'package:keepclone/notes/domain/note.dart';
 import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_list_item.dart';
 import 'package:keepclone/notes/domain/note_preview.dart';
+import 'package:keepclone/notes/presentation/attachments/attachment_watch.dart';
 import 'package:keepclone/notes/presentation/notes_list/layout/note_card_metrics.dart';
 import 'package:keepclone/notes/presentation/notes_list/widgets/note_card.dart';
 
@@ -329,6 +332,48 @@ void main() {
     }
   }
 
+  testWidgets('a picture on its way up, and then arrived, leaves the card '
+      'exactly as tall as predicted', (tester) async {
+    final pictures = [_picture(1), _picture(2, width: 300, height: 900)];
+    final pending = ValueNotifier({pictures.first.ciphertextHash});
+    addTearDown(pending.dispose);
+    final arrivals = StreamController<String>.broadcast();
+    addTearDown(arrivals.close);
+    final predictions = <double>[];
+    await tester.pumpWidget(
+      _underTest(
+        testCase: _CardCase(
+          'two pictures, one not on the server',
+          preview: _milk,
+          attachments: pictures,
+        ),
+        columnWidth: _narrowColumnWidth,
+        textScale: 1,
+        onPredict: predictions.add,
+        attachmentWatch: AttachmentWatch(
+          pendingUploads: pending,
+          arrivals: arrivals.stream,
+        ),
+      ),
+    );
+    check(
+      find.bySemanticsLabel('Not uploaded yet').evaluate(),
+    ).length.equals(1);
+    check(
+      tester.getSize(find.byType(NoteCard)).height,
+    ).equals(predictions.first);
+
+    pending.value = const {};
+    arrivals.add(pictures.first.ciphertextHash);
+    await tester.pump();
+    await tester.pump();
+
+    check(find.bySemanticsLabel('Not uploaded yet').evaluate()).isEmpty();
+    check(
+      tester.getSize(find.byType(NoteCard)).height,
+    ).equals(predictions.first);
+  });
+
   testWidgets('a colour is a surface and never a row of the card', (
     tester,
   ) async {
@@ -552,6 +597,7 @@ Widget _underTest({
   required double columnWidth,
   required double textScale,
   required void Function(double) onPredict,
+  AttachmentWatch? attachmentWatch,
 }) {
   final labels = [for (final name in testCase.labels) _activeLabel(name)];
   final item = _item(
@@ -578,6 +624,7 @@ Widget _underTest({
               item: item,
               preview: metrics.planFor(item),
               attachments: metrics.attachmentsFor(item),
+              attachmentWatch: attachmentWatch,
               labelIndex: _labelIndex(testCase.labels),
               attentionMessage: marked ? 'This device cannot read it' : null,
               onTap: () {},

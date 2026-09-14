@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
@@ -12,7 +13,6 @@ import 'package:keepclone/sync/domain/blob_envelope.dart';
 import 'package:keepclone/sync/domain/blob_service.dart';
 import 'package:keepclone/sync/domain/blob_store.dart';
 import 'package:keepclone/sync/domain/blob_transport.dart';
-import 'package:keepclone/sync/domain/sync_activity.dart';
 
 import '../support/test_blobs.dart';
 import '../support/test_keys.dart';
@@ -32,9 +32,14 @@ class _FakeBlobTransport implements BlobTransport {
   /// What every call throws while it is set. Null is a server that works.
   ApiException? refuseWith;
 
+  /// Runs while a request is in flight, before it answers: where a test
+  /// releases the stack under an upload.
+  void Function()? duringRequest;
+
   @override
   Future<void> upload(String ciphertextHash, List<int> bytes) async {
     attempts.add(ciphertextHash);
+    duringRequest?.call();
     final refusal = refuseWith;
     if (refusal != null) throw refusal;
     stored[ciphertextHash] = List<int>.of(bytes);
@@ -43,11 +48,12 @@ class _FakeBlobTransport implements BlobTransport {
   @override
   Future<BlobDownload> download(String ciphertextHash) async {
     downloads.add(ciphertextHash);
+    duringRequest?.call();
     final refusal = refuseWith;
     if (refusal != null) throw refusal;
     if (deleted.contains(ciphertextHash)) return const BlobDeletedOnAccount();
     final bytes = stored[ciphertextHash];
-    if (bytes == null) return const BlobNeverStored();
+    if (bytes == null) return const BlobNotYetOnAccount();
     return BlobArrived(Uint8List.fromList(bytes));
   }
 
@@ -67,6 +73,14 @@ const _refused = ApiException(
   statusCode: 400,
   error: blobHashMismatch,
 );
+const _deletedOnAccount = ApiException(
+  message: 'blob deleted',
+  statusCode: 410,
+  error: blobDeleted,
+);
+
+/// Where the faked clock starts.
+final _epoch = DateTime.utc(2026, 9, 14, 12);
 
 List<int> _bytes(int seed, [int length = 512]) =>
     List<int>.generate(length, (i) => (i * 7 + seed) % 256);
@@ -77,19 +91,22 @@ void main() {
     late InMemoryBlobBytes bytes;
     late BlobStore store;
     late _FakeBlobTransport transport;
-    late List<SyncActivity> activities;
+    late DateTime now;
     late BlobService service;
 
     /// A service over the device's existing blobs, as a restarted app would
     /// build one: the same database and the same bytes, everything above
     /// them new.
     BlobService buildService() {
-      store = BlobStore(repository: BlobRepository(database), bytes: bytes);
+      store = BlobStore(
+        repository: BlobRepository(database),
+        bytes: bytes,
+        now: () => now,
+      );
       return BlobService(
         envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
         store: store,
         transport: transport,
-        onActivity: activities.add,
       );
     }
 
@@ -97,9 +114,17 @@ void main() {
       database = AppDatabase(NativeDatabase.memory());
       bytes = InMemoryBlobBytes();
       transport = _FakeBlobTransport();
-      activities = [];
+      now = _epoch;
       service = buildService();
     });
+
+    /// Uploads everything pending, which is what the pass hands over once
+    /// every blob is named.
+    Future<void> uploadPending({bool Function()? cancelled}) async =>
+        service.upload(
+          await service.pendingUploads(),
+          cancelled: cancelled ?? () => false,
+        );
 
     tearDown(() => database.close());
 
@@ -166,24 +191,24 @@ void main() {
     });
 
     group('delivering', () {
-      test('uploads what is pending and confirms it', () async {
+      test('uploads what it is handed and confirms it', () async {
         final address = await service.attach(_bytes(1));
 
-        await service.uploadPending();
+        await uploadPending();
 
         check(transport.stored.keys).deepEquals([address]);
         check(await store.pendingUploads()).isEmpty();
       });
 
-      test('reports uploading only when there is something to '
-          'deliver', () async {
-        await service.uploadPending();
-        check(activities).isEmpty();
+      test('uploads only what it is handed, and leaves the rest '
+          'pending', () async {
+        final handed = await service.attach(_bytes(1));
+        final left = await service.attach(_bytes(2));
 
-        await service.attach(_bytes(1));
-        await service.uploadPending();
+        await service.upload([handed], cancelled: () => false);
 
-        check(activities).deepEquals([SyncActivity.uploading]);
+        check(transport.attempts).deepEquals([handed]);
+        check(await store.pendingUploads()).deepEquals([left]);
       });
 
       test('leaves a blob pending when the server cannot be reached, and '
@@ -191,11 +216,11 @@ void main() {
         final address = await service.attach(_bytes(1));
         transport.refuseWith = _unreachable;
 
-        await service.uploadPending();
+        await uploadPending();
         check(await store.pendingUploads()).deepEquals([address]);
 
         transport.refuseWith = null;
-        await service.uploadPending();
+        await uploadPending();
 
         check(await store.pendingUploads()).isEmpty();
         check(transport.stored.keys).deepEquals([address]);
@@ -206,7 +231,7 @@ void main() {
         await service.attach(_bytes(2));
         transport.refuseWith = _unreachable;
 
-        await service.uploadPending();
+        await uploadPending();
 
         check(transport.attempts).length.equals(1);
         check(await store.pendingUploads()).length.equals(2);
@@ -217,43 +242,258 @@ void main() {
         await service.attach(_bytes(2));
         transport.refuseWith = _refused;
 
-        await service.uploadPending();
+        await uploadPending();
 
         check(transport.attempts).length.equals(2);
         check(await store.pendingUploads()).length.equals(2);
       });
 
-      test('keeps a blob the account refuses as deleted pending, and goes '
-          'on to the next', () async {
-        await service.attach(_bytes(1));
+      test('stops owing a blob the account says is deleted, remembers it, '
+          'keeps its bytes, and goes on to the next', () async {
+        // A note reaches the account before its bytes, so another device can
+        // delete the picture while this device's upload is still owed.
+        final address = await service.attach(_bytes(1));
         await service.attach(_bytes(2));
-        transport.refuseWith = const ApiException(
-          message: 'blob deleted',
-          statusCode: 410,
-          error: blobDeleted,
-        );
+        transport.refuseWith = _deletedOnAccount;
 
-        await service.uploadPending();
+        await uploadPending();
 
-        // One such row must not stop the pass for every other blob.
         check(transport.attempts).length.equals(2);
+        check(await store.pendingUploads()).not((it) => it.contains(address));
+        check(store.isDeletedOnAccount(address)).isTrue();
+        check(await store.bytesOf(address)).isNotNull();
       });
 
       test('never uploads a picture removed before it went out', () async {
         final address = await service.attach(_bytes(1));
 
         await store.queueDelete(address);
-        await service.uploadPending();
+        await uploadPending();
 
         check(transport.attempts).isEmpty();
         check(await store.pendingUploads()).isEmpty();
       });
 
-      test('lets a refused session end the flush', () async {
+      test('lets a refused session end the pass', () async {
         await service.attach(_bytes(1));
         transport.refuseWith = const SessionRejected(message: 'gone');
 
-        await check(service.uploadPending()).throws<SessionRejected>();
+        await check(uploadPending()).throws<SessionRejected>();
+      });
+
+      test('writes nothing once cancelled, whatever the server '
+          'answers', () async {
+        final address = await service.attach(_bytes(1));
+        await service.attach(_bytes(2));
+        var cancelled = false;
+        transport.duringRequest = () => cancelled = true;
+
+        await uploadPending(cancelled: () => cancelled);
+
+        check(transport.attempts).deepEquals([address]);
+        check(await store.pendingUploads()).length.equals(2);
+      });
+
+      test('and says nothing about a request the cancel aborted', () async {
+        await service.attach(_bytes(1));
+        var cancelled = false;
+        transport
+          ..duringRequest = (() => cancelled = true)
+          ..refuseWith = _unreachable;
+        final logged = <LogRecord>[];
+        final records = Logger.root.onRecord.listen(logged.add);
+        addTearDown(records.cancel);
+
+        await uploadPending(cancelled: () => cancelled);
+
+        check(
+          logged.where((record) => record.loggerName == 'BlobService'),
+        ).isEmpty();
+        check(await store.pendingUploads()).length.equals(1);
+      });
+    });
+
+    group('asking again for a picture the account did not have yet', () {
+      late SealedBlob elsewhere;
+
+      /// [elsewhere] drawn on this device before its bytes went up.
+      Future<void> drawnBeforeItsBytes() async {
+        elsewhere = await _sealedElsewhere(_bytes(1));
+        await check(
+          service.open(elsewhere.ciphertextHash),
+        ).throws<BlobNotYetStored>();
+        transport.downloads.clear();
+      }
+
+      Future<void> passAt(Duration elapsed) async {
+        now = _epoch.add(elapsed);
+        await service.fetchWanted(cancelled: () => false);
+      }
+
+      test('is not asked for before five seconds, then not before ten, and '
+          'the wait stops growing at the cap', () async {
+        await drawnBeforeItsBytes();
+
+        await passAt(const Duration(seconds: 4));
+        check(transport.downloads).isEmpty();
+
+        await passAt(const Duration(seconds: 5));
+        check(transport.downloads).length.equals(1);
+
+        await passAt(const Duration(seconds: 14));
+        check(transport.downloads).length.equals(1);
+        await passAt(const Duration(seconds: 15));
+        check(transport.downloads).length.equals(2);
+
+        // 20, 40, 80, 160 seconds, then the cap of five minutes.
+        var askedAt = const Duration(seconds: 15);
+        for (final wait in const [20, 40, 80, 160, 300, 300]) {
+          await passAt(askedAt + Duration(seconds: wait - 1));
+          final before = transport.downloads.length;
+          await passAt(askedAt + Duration(seconds: wait));
+          check(transport.downloads.length).equals(before + 1);
+          askedAt += Duration(seconds: wait);
+        }
+      });
+
+      test('is asked for on the next pass once everything wanted is asked '
+          'for now', () async {
+        await drawnBeforeItsBytes();
+        await passAt(const Duration(seconds: 5));
+        await passAt(const Duration(seconds: 15));
+        transport.downloads.clear();
+
+        now = _epoch.add(const Duration(seconds: 16));
+        service.askForEveryWantedNow();
+        await service.fetchWanted(cancelled: () => false);
+
+        check(transport.downloads).deepEquals([elsewhere.ciphertextHash]);
+      });
+
+      test('is kept and announced once the account has it, and not asked '
+          'for again', () async {
+        await drawnBeforeItsBytes();
+        final announced = <String>[];
+        final arrivals = store.arrivals.listen(announced.add);
+        addTearDown(arrivals.cancel);
+        transport.stored[elsewhere.ciphertextHash] = elsewhere.bytes;
+
+        await passAt(const Duration(seconds: 5));
+        await Future<void>.delayed(Duration.zero);
+
+        check(announced).deepEquals([elsewhere.ciphertextHash]);
+        check(
+          await service.open(elsewhere.ciphertextHash),
+        ).deepEquals(_bytes(1));
+        check(await store.pendingUploads()).isEmpty();
+        await passAt(const Duration(hours: 1));
+        check(transport.downloads).length.equals(1);
+      });
+
+      test('is remembered as deleted when the account says so, and not asked '
+          'for again', () async {
+        await drawnBeforeItsBytes();
+        transport.deleted.add(elsewhere.ciphertextHash);
+
+        await passAt(const Duration(seconds: 5));
+        await passAt(const Duration(hours: 1));
+
+        check(store.isDeletedOnAccount(elsewhere.ciphertextHash)).isTrue();
+        check(transport.downloads).length.equals(1);
+      });
+
+      test('keeps no bytes that do not hash to its address, and announces '
+          'them so the drawing meets the error', () async {
+        await drawnBeforeItsBytes();
+        final announced = <String>[];
+        final arrivals = store.arrivals.listen(announced.add);
+        addTearDown(arrivals.cancel);
+        transport.stored[elsewhere.ciphertextHash] = _bytes(9);
+
+        await passAt(const Duration(seconds: 5));
+        await Future<void>.delayed(Duration.zero);
+
+        check(announced).deepEquals([elsewhere.ciphertextHash]);
+        check(await store.bytesOf(elsewhere.ciphertextHash)).isNull();
+        await check(
+          service.open(elsewhere.ciphertextHash),
+        ).throws<BlobAddressMismatch>();
+      });
+
+      test('stops being asked for once its bytes arrive and no key opens '
+          'them, and announces nothing', () async {
+        final stranger = BlobEnvelope(
+          suite: testSuite(),
+          keyring: testKeyring(epochKeyByte: 0x99),
+        );
+        final sealed = await stranger.seal(_bytes(1));
+        await check(
+          service.open(sealed.ciphertextHash),
+        ).throws<BlobNotYetStored>();
+        transport.downloads.clear();
+        final announced = <String>[];
+        final arrivals = store.arrivals.listen(announced.add);
+        addTearDown(arrivals.cancel);
+        transport.stored[sealed.ciphertextHash] = sealed.bytes;
+
+        await passAt(const Duration(seconds: 5));
+        await passAt(const Duration(hours: 1));
+        await Future<void>.delayed(Duration.zero);
+
+        check(transport.downloads).length.equals(1);
+        check(announced).isEmpty();
+        check(await store.bytesOf(sealed.ciphertextHash)).isNull();
+      });
+
+      test('and so does one sealed under an epoch this keyring does not hold '
+          'yet', () async {
+        final later = BlobEnvelope(
+          suite: testSuite(),
+          keyring: testKeyring(epochNumber: 7),
+        );
+        final sealed = await later.seal(_bytes(1));
+        await check(
+          service.open(sealed.ciphertextHash),
+        ).throws<BlobNotYetStored>();
+        transport.downloads.clear();
+        final announced = <String>[];
+        final arrivals = store.arrivals.listen(announced.add);
+        addTearDown(arrivals.cancel);
+        transport.stored[sealed.ciphertextHash] = sealed.bytes;
+
+        await passAt(const Duration(seconds: 5));
+        await passAt(const Duration(hours: 1));
+        await Future<void>.delayed(Duration.zero);
+
+        check(transport.downloads).length.equals(1);
+        check(announced).isEmpty();
+        await check(
+          service.open(sealed.ciphertextHash),
+        ).throws<DecryptionFailure>();
+      });
+
+      test('stays wanted when the server cannot be reached', () async {
+        await drawnBeforeItsBytes();
+        transport.refuseWith = _unreachable;
+
+        await passAt(const Duration(seconds: 5));
+        transport.refuseWith = null;
+        await passAt(const Duration(seconds: 6));
+
+        check(transport.downloads).length.equals(2);
+      });
+
+      test('writes nothing once cancelled', () async {
+        await drawnBeforeItsBytes();
+        transport.stored[elsewhere.ciphertextHash] = elsewhere.bytes;
+        var cancelled = false;
+        transport.duringRequest = () => cancelled = true;
+
+        now = _epoch.add(const Duration(seconds: 5));
+        await service.fetchWanted(cancelled: () => cancelled);
+
+        check(await store.bytesOf(elsewhere.ciphertextHash)).isNull();
+        check(store.wantedDue()).deepEquals([elsewhere.ciphertextHash]);
       });
     });
 
@@ -294,13 +534,16 @@ void main() {
         check(await store.pendingUploads()).deepEquals([address]);
       });
 
-      test('says a blob the account never stored is unavailable', () async {
+      test('says a blob the account holds nothing at is not yet stored, and '
+          'wants it', () async {
         final elsewhere = await _sealedElsewhere(_bytes(1));
 
         await check(
           service.open(elsewhere.ciphertextHash),
-        ).throws<BlobUnavailable>();
+        ).throws<BlobNotYetStored>();
         check(store.isDeletedOnAccount(elsewhere.ciphertextHash)).isFalse();
+        now = _epoch.add(BlobStore.firstAskAgain);
+        check(store.wantedDue()).deepEquals([elsewhere.ciphertextHash]);
       });
 
       test('says a blob a device deleted is deleted, and does not ask '
@@ -365,7 +608,7 @@ void main() {
           'afterwards', () async {
         final first = await service.attach(_bytes(1));
         final second = await service.attach(_bytes(2));
-        await service.uploadPending();
+        await uploadPending();
         await store.queueDelete(first);
         await store.queueDelete(second);
 

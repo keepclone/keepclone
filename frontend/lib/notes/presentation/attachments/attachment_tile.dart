@@ -3,15 +3,17 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'attachment_grid_plan.dart';
+import 'attachment_watch.dart';
 import 'blob_image.dart';
+import 'upload_badge.dart';
 
 /// One picture of a collage, in exactly the box the plan gave it.
 ///
 /// **The box never moves.** The picture, the placeholder that stands in
-/// while the bytes are on their way and the glyph that says they are gone
-/// all occupy the same [AttachmentTilePlan.size], so a card is exactly as
-/// tall before a byte arrives as after and the list's prediction never hears
-/// about a download
+/// while the bytes are on their way, the glyph that says they cannot be drawn
+/// and the mark that says they are not on the server yet all occupy the same
+/// [AttachmentTilePlan.size], so a card is exactly as tall before a byte
+/// arrives as after and the list's prediction never hears about a download
 /// (`doc/adr/0031-the-notes-list-computes-its-own-layout.md`).
 ///
 /// **It fetches only what is about to be drawn**, which is what the
@@ -23,6 +25,7 @@ class AttachmentTile extends StatelessWidget {
     super.key,
     required this.plan,
     required this.image,
+    this.watch,
     this.onTap,
   });
 
@@ -34,6 +37,10 @@ class AttachmentTile extends StatelessWidget {
   /// and a test can put a picture, a wait or a failure in it without a
   /// session behind it.
   final ImageProvider<Object> image;
+
+  /// What this tile watches about its blob: the mark while it is not on the
+  /// server, and a fresh load when its bytes arrive. Null draws neither.
+  final AttachmentWatch? watch;
 
   /// Opens the viewer on this picture, or null where nothing does.
   ///
@@ -57,30 +64,62 @@ class AttachmentTile extends StatelessWidget {
         label: tap == null ? 'Image' : 'Open image',
         child: _Tappable(
           onTap: tap,
-          child: Image(
-            image: image,
-            width: size.width,
-            height: size.height,
-            // The box is the plan's and the picture fills it. Cover rather
-            // than fill so that a record whose declared dimensions disagree
-            // with its own bytes crops instead of distorting -- which only a
-            // buggy client can produce
-            // (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
-            fit: BoxFit.cover,
-            // No fade and no animation: a picture that arrived at a size of
-            // its own would make a warm card and a cold card two different
-            // heights.
-            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
-                frame == null ? _Placeholder(size: size) : child,
-            errorBuilder: (context, error, stackTrace) {
-              reportIfTheServerIsWrong(error);
-              return blobCanStillArrive(error)
-                  ? _Placeholder(size: size)
-                  : _Missing(size: size);
-            },
+          child: Stack(
+            children: [
+              RedrawnOnArrival(
+                ciphertextHash: plan.attachment.ciphertextHash,
+                image: image,
+                arrivals: watch?.arrivals,
+                builder: (context) => _Picture(image: image, size: size),
+              ),
+              if (watch case final watch? when _holdsABadge(size))
+                Positioned(
+                  right: UploadBadge.inset,
+                  bottom: UploadBadge.inset,
+                  child: UploadBadge(
+                    ciphertextHash: plan.attachment.ciphertextHash,
+                    pendingUploads: watch.pendingUploads,
+                  ),
+                ),
+            ],
           ),
         ),
       ),
+    );
+  }
+
+  static bool _holdsABadge(Size size) =>
+      math.min(size.width, size.height) >= UploadBadge.smallestTile;
+}
+
+/// The picture itself, or what stands in for it, filling the box.
+class _Picture extends StatelessWidget {
+  const _Picture({required this.image, required this.size});
+
+  final ImageProvider<Object> image;
+  final Size size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Image(
+      image: image,
+      width: size.width,
+      height: size.height,
+      // The box is the plan's and the picture fills it. Cover rather than
+      // fill so that a record whose declared dimensions disagree with its own
+      // bytes crops instead of distorting -- which only a buggy client can
+      // produce (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`).
+      fit: BoxFit.cover,
+      // No fade and no animation: a picture that arrived at a size of its own
+      // would make a warm card and a cold card two different heights.
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
+          frame == null ? _Placeholder(size: size) : child,
+      errorBuilder: (context, error, stackTrace) {
+        reportIfTheServerIsWrong(error);
+        return blobCanStillArrive(error)
+            ? _Placeholder(size: size)
+            : _Missing(size: size);
+      },
     );
   }
 }
@@ -123,7 +162,8 @@ class _Placeholder extends StatelessWidget {
   }
 }
 
-/// What a tile shows for a blob the account does not hold and never deleted.
+/// What a tile shows for bytes that arrived and can never be drawn: they are
+/// not the bytes the address names, or not a blob this build reads.
 ///
 /// A glyph rather than a gap or a sentence: the note still names the
 /// picture, so drawing nothing would read as a note that never had one, and
@@ -148,7 +188,7 @@ class _Missing extends StatelessWidget {
             // over the pictures beside it.
             size: math.min(_glyph, math.min(size.width, size.height) / 2),
             color: theme.colorScheme.onSurfaceVariant,
-            semanticLabel: 'This image is no longer on the account',
+            semanticLabel: 'This image cannot be displayed',
           ),
         ),
       ),

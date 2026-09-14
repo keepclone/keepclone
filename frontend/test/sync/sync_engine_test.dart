@@ -369,8 +369,6 @@ void main() {
       // Recorded beside the wire calls, because what they have to prove is
       // where in the flush they run and not what they did.
       deliverBlobDeletes: () async => server.calls.add('blob deletes'),
-      deliverPendingBlobs: () async => server.calls.add('blobs'),
-      pendingBlobUploads: () async => const <String>{},
       onActivity: reported.add,
       logger: logger,
     );
@@ -428,18 +426,6 @@ void main() {
     );
     check(syncCalls.first).equals('pull');
     check(syncCalls).contains('push');
-  });
-
-  test('flush delivers attachments between the pull and the push', () async {
-    await queueLocalSnapshot('note-1', 'local');
-
-    await syncEngine.flush();
-
-    // A record naming a blob is only worth pushing once the account has the
-    // bytes, and the pull has to come first for the reason above.
-    final syncCalls = server.calls.where((call) => call != 'fetch').toList();
-    check(syncCalls.indexOf('blobs')).isGreaterThan(syncCalls.indexOf('pull'));
-    check(syncCalls.indexOf('blobs')).isLessThan(syncCalls.indexOf('push'));
   });
 
   test(
@@ -598,8 +584,6 @@ void main() {
         transactor: transactor,
         appVersion: appVersion,
         deliverBlobDeletes: () async {},
-        deliverPendingBlobs: () async {},
-        pendingBlobUploads: () async => const <String>{},
       );
       server.failNextPull = true;
       await check(restarted.flush()).throws<StateError>();
@@ -645,8 +629,6 @@ void main() {
       transactor: transactor,
       appVersion: appVersion,
       deliverBlobDeletes: () async {},
-      deliverPendingBlobs: () async {},
-      pendingBlobUploads: () async => const <String>{},
     );
     server.calls.clear();
     await restarted.flush();
@@ -1158,8 +1140,6 @@ void main() {
         transactor: patient.transactor,
         appVersion: appVersion,
         deliverBlobDeletes: () async {},
-        deliverPendingBlobs: () async {},
-        pendingBlobUploads: () async => const <String>{},
       );
 
       server.writeFromSibling(sharedNoteId, snapshotOf('shared'));

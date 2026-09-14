@@ -95,21 +95,28 @@ class NobodyIsSignedIn implements Exception {
 /// Whether [error] draws the flat placeholder or the broken glyph.
 ///
 /// Both fill exactly the box the picture would have filled. The placeholder
-/// is for a picture that may still turn up, and the glyph for one that never
-/// will and that the note still names.
+/// is for a picture that may still turn up, and the glyph for bytes that
+/// arrived and can never be drawn.
 ///
 /// ```yaml
-/// placeholder:  [in flight, no session, DecryptionFailure, BlobDeleted]
-/// broken glyph: [BlobUnavailable, BlobAddressMismatch]
+/// placeholder:  [in flight, no session, BlobNotYetStored, DecryptionFailure,
+///                BlobDeleted]
+/// broken glyph: [BlobAddressMismatch, BlobEnvelopeException]
 /// ```
 ///
-/// [DecryptionFailure] is on the hopeful side because a keyring arriving
-/// later opens the bytes this device already holds, and the account is
-/// entitled to them. [BlobAddressMismatch] is on the other because the
-/// server handed back bytes that are not the ones the note named, and
-/// nothing about waiting changes that — it is logged severe where it is
-/// drawn, because it is a server or a build being wrong rather than an
-/// account missing something.
+/// [BlobNotYetStored] is on the hopeful side because a note reaches the
+/// account before its bytes: the device that attached the picture uploads
+/// it on a pass of its own, the address is asked for again, and the tile
+/// draws the picture once it arrives
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`, "What a device
+/// draws"). [DecryptionFailure] is there because a keyring arriving later
+/// opens the bytes this device already holds, and the account is entitled
+/// to them -- the wrong key for an epoch and an epoch this keyring does not
+/// hold yet alike. [BlobAddressMismatch] is on the other side because the server
+/// handed back bytes that are not the ones the note named, and nothing about
+/// waiting changes that — it is logged severe where it is drawn, because it
+/// is a server or a build being wrong rather than an account missing
+/// something. Bytes that are not a blob this build reads are the same.
 ///
 /// **[BlobDeleted] never draws the glyph**, though it will never arrive
 /// either. The answer is remembered, and the notes read models leave the
@@ -120,6 +127,7 @@ class NobodyIsSignedIn implements Exception {
 /// device draws").
 bool blobCanStillArrive(Object error) => switch (error) {
   NobodyIsSignedIn() => true,
+  BlobNotYetStored() => true,
   DecryptionFailure() => true,
   BlobDeleted() => true,
   _ => false,

@@ -9,11 +9,14 @@ import 'package:http/http.dart' as http;
 import 'package:keepclone/auth/data/session_store.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/sync/domain/blob_store.dart';
 import 'package:keepclone/sync/domain/sync_outcome.dart';
+import 'package:keepclone/sync/domain/sync_status.dart';
 import 'package:keepclone/sync/sync_module.dart';
 import '../support/test_keys.dart';
 import '../support/test_services.dart';
@@ -26,9 +29,18 @@ import '../support/test_services.dart';
 /// wired to the wrong URL or without a token would still pass against a
 /// faked transport.
 class _FakeServer extends http.BaseClient {
-  _FakeServer({this.statusCode = 200, this.pushStatusCode, this.gate});
+  _FakeServer({
+    this.statusCode = 200,
+    this.pushStatusCode,
+    this.blobStatusCode,
+    this.gate,
+  });
 
   final int statusCode;
+
+  /// What the `/attachment` routes answer, when that has to differ from the
+  /// rest — a server that syncs records and fails every transfer.
+  final int? blobStatusCode;
 
   /// What `/sync/push` answers, when that has to differ from the rest — a
   /// server that pulls fine and refuses what this device sends.
@@ -60,6 +72,7 @@ class _FakeServer extends http.BaseClient {
 
     final path = request.url.path;
     final isPush = path == '/sync/push';
+    final isBlob = path.startsWith('/attachment/');
     var ack = '{"seq_by_client_change_id":{}}';
     if (isPush) {
       final snapshots = await _snapshotsOf(request);
@@ -71,7 +84,11 @@ class _FakeServer extends http.BaseClient {
 
     await gate;
 
-    final code = isPush ? (pushStatusCode ?? statusCode) : statusCode;
+    final code = isPush
+        ? (pushStatusCode ?? statusCode)
+        : isBlob
+        ? (blobStatusCode ?? statusCode)
+        : statusCode;
     final String body;
     if (code >= 400) {
       body = '{"error":"invalid_token"}';
@@ -128,15 +145,18 @@ class _Fixture {
     bool loadKeyring = true,
     int statusCode = 200,
     int? pushStatusCode,
+    int? blobStatusCode,
     Future<void>? gate,
     Duration exitPushTimeout = const Duration(seconds: 2),
     Duration headersTimeout = const Duration(seconds: 10),
+    Future<void>? unnamedBlobsDropped,
   }) : sessions = ValueNotifier<Session?>(session) {
     // A debounce long enough never to fire on its own: a test that wants the
     // buffer taken calls the thing that takes it, rather than racing a timer.
     snapshotQueue = SnapshotQueue(database, debounce: const Duration(hours: 1));
     final services = TestServices(database, snapshotQueue);
     notes = services.notes;
+    blobStore = services.blobStore;
     syncRepository = SyncRepository(database);
     module = SyncModule(
       session: sessions,
@@ -149,6 +169,7 @@ class _Fixture {
       transactor: services.transactor,
       snapshotQueue: snapshotQueue,
       blobStore: services.blobStore,
+      unnamedBlobsDropped: unnamedBlobsDropped ?? Future<void>.value(),
       // Standing in for `AuthModule.authenticatedClient`, which is what
       // `app.dart` passes: the module has no revocation policy of its own
       // any more, it only syncs through whatever client it is handed.
@@ -156,6 +177,7 @@ class _Fixture {
         final server = _FakeServer(
           statusCode: statusCode,
           pushStatusCode: pushStatusCode,
+          blobStatusCode: blobStatusCode,
           gate: gate,
         );
         servers.add(server);
@@ -183,6 +205,7 @@ class _Fixture {
 
   late final SnapshotQueue snapshotQueue;
   late final NoteService notes;
+  late final BlobStore blobStore;
   late final SyncRepository syncRepository;
   late final SyncModule module;
   int rejections = 0;
@@ -192,6 +215,31 @@ class _Fixture {
   /// The link between them is a stream, so a request made in the same turn
   /// as a session change is one event early -- see [SyncModule.syncNow].
   Future<void> settle() => pumpEventQueue();
+
+  /// A picture sealed through the session's own pipeline, and put on a new
+  /// note when [named].
+  Future<String> attachPicture({bool named = true}) async {
+    final address = await module.blobService!.attach(
+      List<int>.generate(128, (i) => i % 256),
+    );
+    if (!named) return address;
+    final note = await notes.createNote();
+    await notes.attach(
+      note.id,
+      NoteAttachment(
+        ciphertextHash: address,
+        mime: 'image/png',
+        width: 40,
+        height: 30,
+      ),
+    );
+    return address;
+  }
+
+  /// Every blob route the session's server was asked for.
+  Iterable<String> get blobRequests => servers.single.requests
+      .map((it) => it.path)
+      .where((path) => path.startsWith('/attachment/'));
 
   Future<void> close() async {
     module.dispose();
@@ -223,6 +271,50 @@ void main() {
     check(
       fixture.servers.single.authorizations,
     ).every((it) => it.equals('Bearer token-1'));
+
+    await fixture.close();
+  });
+
+  test('a session already restored assembles no stack until the launch drop '
+      'has finished, so nothing can seal before it', () async {
+    final dropped = Completer<void>();
+    final fixture = _Fixture(
+      session: _session(),
+      unnamedBlobsDropped: dropped.future,
+    );
+    await fixture.settle();
+
+    check(fixture.module.blobService).isNull();
+    check(await fixture.module.syncNow())
+        .isA<SyncSkipped>()
+        .has((it) => it.reason, 'reason')
+        .equals(SyncSkipReason.suspended);
+    check(fixture.servers).isEmpty();
+
+    dropped.complete();
+    await fixture.settle();
+
+    check(fixture.module.blobService).isNotNull();
+    check(await fixture.module.syncNow()).isA<SyncCompleted>();
+
+    await fixture.close();
+  });
+
+  test('a module disposed while the launch drop runs assembles nothing '
+      'once it finishes', () async {
+    final dropped = Completer<void>();
+    final fixture = _Fixture(
+      session: _session(),
+      unnamedBlobsDropped: dropped.future,
+    );
+    fixture.module.dispose();
+    await fixture.module.teardown;
+
+    dropped.complete();
+    await fixture.settle();
+
+    check(fixture.servers).isEmpty();
+    check(fixture.module.blobService).isNull();
 
     await fixture.close();
   });
@@ -354,7 +446,93 @@ void main() {
     await fixture.close();
   });
 
+  group('attachments', () {
+    test('a requested sync sends a picture\'s bytes beside the flush, and '
+        'the server confirming takes it out of the pending set', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      final address = await fixture.attachPicture();
+
+      await fixture.module.syncNow();
+      await pumpEventQueue();
+
+      check(fixture.blobRequests).deepEquals(['/attachment/blobs/$address']);
+      check(await fixture.blobStore.pendingUploads()).isEmpty();
+
+      await fixture.close();
+    });
+
+    test('a transfer the server fails leaves health as it was', () async {
+      final fixture = _Fixture(session: _session(), blobStatusCode: 500);
+      await fixture.settle();
+      await fixture.attachPicture();
+
+      check(await fixture.module.syncNow()).isA<SyncCompleted>();
+      await pumpEventQueue();
+
+      final status = fixture.module.status.value;
+      check(fixture.blobRequests).length.equals(1);
+      check(status.health).equals(SyncHealth.healthy);
+      check(status.isOffline).isFalse();
+      check(await fixture.blobStore.pendingUploads()).length.equals(1);
+
+      await fixture.close();
+    });
+
+    test('what is pending is published while something listens, for the '
+        'mark a picture wears', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      final heard = <Set<String>>[];
+      void listener() => heard.add(fixture.module.pendingUploads.value);
+      fixture.module.pendingUploads.addListener(listener);
+
+      final address = await fixture.attachPicture(named: false);
+      await pumpEventQueue();
+
+      check(fixture.module.pendingUploads.value).deepEquals({address});
+
+      await fixture.blobStore.confirmUploaded(address);
+      await pumpEventQueue();
+
+      check(fixture.module.pendingUploads.value).isEmpty();
+      check(heard.last).isEmpty();
+
+      fixture.module.pendingUploads.removeListener(listener);
+      await fixture.close();
+    });
+
+    test('counts a pending picture a note names as work, and not one no '
+        'note names', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+
+      await fixture.attachPicture(named: false);
+      check(await fixture.module.pendingUploadCount()).equals(0);
+
+      await fixture.attachPicture();
+      check(await fixture.module.pendingUploadCount()).equals(1);
+
+      await fixture.close();
+    });
+  });
+
   group('on the way out', () {
+    test('no transfer is started: a pending picture stays pending', () async {
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      await fixture.attachPicture();
+
+      await fixture.module.deliverOnTheWayOut();
+      await pumpEventQueue();
+
+      check(fixture.servers.single.pushed).isNotEmpty();
+      check(fixture.blobRequests).isEmpty();
+      check(await fixture.blobStore.pendingUploads()).length.equals(1);
+
+      await fixture.close();
+    });
+
     test(
       'an edit still in the debounce buffer goes out with the app',
       () async {

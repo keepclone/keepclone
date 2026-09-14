@@ -226,24 +226,39 @@ abstract class RecordHandler<P> {
   /// it.
   Future<bool> isFrozen(String recordId) async => false;
 
-  /// Which blobs a queued version of this record needs the account to have.
+  /// Which of [ciphertextHashes] a record of this kind on this device names
+  /// now, read from the domain's own tables.
   ///
-  /// The gate holds a row whose blobs the server has not got yet, and it
-  /// learns which those are by asking here rather than by reading a field
-  /// off the payload: the shape of a kind's content is the domain's, and a
-  /// gate that read `attachments` itself would make one kind's field
-  /// something sync understands generically
-  /// (`doc/adr/0023-records-route-to-their-domain.md`).
+  /// What decides whether a blob this device sealed is worth uploading: a
+  /// picture sealed and not yet put on anything is skipped, because the
+  /// picker and every copy seal before they write the entry that names it
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7). Asked
+  /// here rather than answered in sync for the reason [blobsIn] is.
+  ///
+  /// Defaults to none, so a kind with nothing to say answers without
+  /// knowing the question was about attachments.
+  Future<Set<String>> addressesNamedAmong(Set<String> ciphertextHashes) async =>
+      const {};
+
+  /// Which blobs a queued version of this record names.
+  ///
+  /// The launch asks, before it drops a pending blob no record names: a
+  /// forked branch held in the outbox can be the only thing naming a picture,
+  /// once the pull has applied the account's version over the note's own
+  /// tables ([addressesNamedAmong] then says nothing about it). It learns
+  /// which by asking here rather than by reading a field off the payload: the
+  /// shape of a kind's content is the domain's, and sync reading
+  /// `attachments` itself would make one kind's field something sync
+  /// understands generically (`doc/adr/0023-records-route-to-their-domain.md`).
   ///
   /// Defaults to none, so a kind with nothing to say answers without
   /// knowing the question was about attachments.
   ///
   /// **Total, never throwing.** [json] is a queued payload, which is
   /// usually one this device assembled but may also be one replayed out of
-  /// the quarantine — and an exception here aborts the flush for every
-  /// record, not just this one. An entry it cannot make sense of
-  /// contributes no hash; refusing it is the reader's job, where the cost
-  /// is one held record (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+  /// the quarantine. An entry it cannot make sense of contributes no hash;
+  /// refusing it is the reader's job, where the cost is one held record
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
   Set<String> blobsIn(Map<String, Object?> json) => const {};
 
   /// What this kind does with a queued version whose parent is no longer the

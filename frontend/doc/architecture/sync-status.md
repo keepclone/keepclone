@@ -123,6 +123,19 @@ reports:
 - `idle` in a `finally` around `flush`, so it settles on the early return the
   rejoin re-read takes and on the way out of a throw.
 
+**Uploading has a second source: the attachment transfer pass**, which runs
+beside the flush rather than inside it
+([`attachments.md`](attachments.md#transfers-beside-the-flush)). It reports
+`uploading` once it has a named picture to send and `idle` when its uploads
+end, and nothing for downloads. It reports into
+`SyncStatusTracker.reportTransferActivity`, not into the flush's slot: a
+flush ending during a long upload reports `idle`, and with one slot that
+would settle the icon over bytes still going up. The tracker hands the latch
+`uploading` while either source says so, and otherwise whatever the flush
+says ([ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md),
+2026-09-14). A transfer never publishes an outcome, so it never changes
+health, and the badge still counts edits only.
+
 An attempt that finds nothing reports nothing, which is what keeps the
 five-second loop against an idle server from strobing the icon for a second
 in every five, forever.

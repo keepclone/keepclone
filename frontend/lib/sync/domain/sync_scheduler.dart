@@ -7,12 +7,13 @@ import 'sync_activation.dart';
 import 'sync_failure.dart';
 import 'sync_outcome.dart';
 
-/// Says *when* a flush runs, next to the engine that says what one does.
+/// Says *when* a flush and a transfer pass run, next to the engine and the
+/// transfers that say what each does.
 ///
-/// It owns the interval, the timer, the in-flight guard, the preconditions
-/// and the policy for a failed sync — and nothing else. Every dependency
-/// arrives through the constructor; this builds none of them, which is what
-/// lets it be tested without a widget tree or a network.
+/// It owns the interval, the timer, the two in-flight guards, the
+/// preconditions and the policy for a failed sync — and nothing else. Every
+/// dependency arrives through the constructor; this builds none of them,
+/// which is what lets it be tested without a widget tree or a network.
 ///
 /// The preconditions are the whole of its state:
 ///
@@ -26,6 +27,14 @@ import 'sync_outcome.dart';
 ///   [updateRequired].
 ///
 /// A tick that fails one publishes [SyncSkipped] and returns.
+///
+/// **A transfer pass has a guard of its own**, and each tick starts one
+/// unless one is still running, beside the flush and under the same first,
+/// third and fourth preconditions. Two guards rather than one is the point:
+/// a tick during a ten-megabyte upload still pushes the edit typed meanwhile
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7). A pass
+/// publishes no outcome — what it did is not what the shell reports as
+/// sync's health — and a release cancels it rather than waiting for it.
 class SyncScheduler {
   SyncScheduler({
     required Stream<SyncActivation> activation,
@@ -55,6 +64,12 @@ class SyncScheduler {
   SyncActive? _active;
 
   Future<SyncOutcome>? _inFlight;
+
+  /// The transfer pass running against [_active], or null. Forgotten when a
+  /// release cancels it, so the next stack starts its own without waiting
+  /// for a request the closing client is about to abort.
+  Future<void>? _transfersInFlight;
+
   Timer? _timer;
 
   /// When the loop last started or last fired, so that the next firing is a
@@ -108,13 +123,37 @@ class SyncScheduler {
   /// be a different server with a different floor.
   ValueListenable<bool> get updateRequired => _updateRequired;
 
+  /// Flushes now and starts a transfer pass, each joining one already in
+  /// flight rather than starting a second.
+  ///
+  /// The user asking: every wanted picture is asked for on this pass rather
+  /// than after its back-off ([AttachmentTransfers.askForEveryWantedNow]),
+  /// because a grey box five minutes from its next asking is the one they
+  /// are looking at.
+  ///
+  /// Returns what the flush did, as [flushNow] does; the pass reports
+  /// nothing.
+  Future<SyncOutcome> syncNow() {
+    final active = _active;
+    if (!_disposed && active != null && !_updateRequired.value) {
+      active.transfers.askForEveryWantedNow();
+      _startTransfers(active);
+    }
+    return flushNow();
+  }
+
   /// Flushes now, joining a flush already in flight rather than starting a
-  /// second one.
+  /// second one, and starts no transfer pass.
+  ///
+  /// The app leaving the foreground asks this: its window is two seconds and
+  /// it is for the edit, and an upload the platform cuts off stays pending
+  /// for the next launch
+  /// (`doc/adr/0021-foreground-sync-and-best-effort-delivery.md`).
   ///
   /// Returns what that flush did. A request whose preconditions do not hold
   /// returns [SyncSkipped] saying which one, rather than throwing: asking a
   /// signed-out app to sync is not an error.
-  Future<SyncOutcome> syncNow() {
+  Future<SyncOutcome> flushNow() {
     if (_disposed) {
       return Future.value(const SyncSkipped(SyncSkipReason.disposed));
     }
@@ -130,12 +169,13 @@ class SyncScheduler {
     return _start(active);
   }
 
-  /// Stops scheduling, waits for a flush still in flight, and releases the
-  /// stack it was running against.
+  /// Stops scheduling, cancels a transfer pass, waits for a flush still in
+  /// flight, and releases the stack it was running against.
   ///
   /// Completing only after that flush has finished is the point: nothing
   /// may still be running against repositories or an `ApiClient` the caller
-  /// is about to tear down.
+  /// is about to tear down. A cancelled pass writes nothing more, so it is
+  /// not waited for.
   Future<void> dispose() => _teardown ??= _tearDown();
 
   Future<void> _tearDown() async {
@@ -181,14 +221,21 @@ class SyncScheduler {
     }
   }
 
-  /// Stops the loop and hands the current stack back, once nothing is using
-  /// it.
+  /// Stops the loop and hands the current stack back, once no flush is
+  /// using it.
+  ///
+  /// **The transfer pass is cancelled, not awaited.** An upload can run for
+  /// as long as ten megabytes take, and signing out must not wait for it:
+  /// the pass writes nothing once cancelled, closing the client aborts its
+  /// request, and the blob stays pending for the next session.
   Future<void> _release() async {
     _timer?.cancel();
     _timer = null;
     _tickedAt = null;
     final released = _active;
     _active = null;
+    released?.transfers.cancel();
+    _transfersInFlight = null;
     await _inFlight;
     if (released != null) await released.release();
   }
@@ -196,6 +243,8 @@ class SyncScheduler {
   Future<void> _tick() async {
     if (_disposed) return;
     _tickedAt = _now();
+    final active = _active;
+    if (active != null && !_updateRequired.value) _startTransfers(active);
     if (_inFlight != null) {
       _publish(_active, const SyncSkipped(SyncSkipReason.alreadyRunning));
       return;
@@ -206,12 +255,27 @@ class SyncScheduler {
       _publish(_active, const SyncSkipped(SyncSkipReason.updateRequired));
       return;
     }
-    final active = _active;
     if (active == null) {
       _publish(null, const SyncSkipped(SyncSkipReason.suspended));
       return;
     }
     await _start(active);
+  }
+
+  /// Starts a transfer pass against [active], unless one is running.
+  ///
+  /// Not awaited by anyone: the pass never throws, and what it did is not an
+  /// outcome. The guard is cleared by the pass it belongs to, so a pass
+  /// finishing after a release does not clear its successor's.
+  void _startTransfers(SyncActive active) {
+    if (_transfersInFlight != null) return;
+    final pass = active.transfers.run();
+    _transfersInFlight = pass;
+    unawaited(
+      pass.whenComplete(() {
+        if (identical(_transfersInFlight, pass)) _transfersInFlight = null;
+      }),
+    );
   }
 
   Future<SyncOutcome> _start(SyncActive active) {

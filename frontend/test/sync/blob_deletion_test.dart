@@ -12,6 +12,7 @@ import 'package:keepclone/notes/domain/note_snapshot.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
+import 'package:keepclone/sync/domain/attachment_transfers.dart';
 import 'package:keepclone/sync/domain/blob_envelope.dart';
 import 'package:keepclone/sync/domain/blob_service.dart';
 import 'package:keepclone/sync/domain/blob_store.dart';
@@ -155,7 +156,7 @@ class _FakeBlobStore implements BlobTransport {
   Future<BlobDownload> download(String ciphertextHash) async {
     calls.add('download');
     final bytes = stored[ciphertextHash];
-    return bytes == null ? const BlobNeverStored() : BlobArrived(bytes);
+    return bytes == null ? const BlobNotYetOnAccount() : BlobArrived(bytes);
   }
 
   @override
@@ -184,6 +185,7 @@ void main() {
   late _FakeBlobStore blobServer;
   late BlobService blobs;
   late SyncEngine engine;
+  late AttachmentTransfers transfers;
 
   setUp(() {
     database = AppDatabase(NativeDatabase.memory());
@@ -210,8 +212,10 @@ void main() {
       transactor: services.transactor,
       appVersion: 'test-app-1',
       deliverBlobDeletes: blobs.deletePending,
-      deliverPendingBlobs: blobs.uploadPending,
-      pendingBlobUploads: () async => (await store.pendingUploads()).toSet(),
+    );
+    transfers = AttachmentTransfers(
+      blobs: blobs,
+      recordGateway: services.gateway,
     );
   });
 
@@ -232,7 +236,8 @@ void main() {
     return attachment;
   }
 
-  /// A note holding [count] pictures, delivered to the account.
+  /// A note holding [count] pictures, delivered to the account with its
+  /// bytes.
   Future<({String noteId, List<String> addresses})> aSyncedNote(
     int count,
   ) async {
@@ -243,6 +248,7 @@ void main() {
     ];
     await queue.flushAll();
     await engine.flush();
+    await transfers.run();
     return (noteId: note.id, addresses: addresses);
   }
 
@@ -327,6 +333,41 @@ void main() {
           RecordPayload.decode(newest.contentJson).json,
         ).attachments,
       ).isEmpty();
+    });
+  });
+
+  group('a picture attached on this device', () {
+    test('does not hold its note back: the note goes out on the next flush, '
+        'and the flush sends no bytes', () async {
+      final note = await notes.createNote();
+      final picture = await attachTo(note.id, 1);
+      await queue.flushAll();
+
+      await engine.flush();
+
+      check(await SyncRepository(database).outboxRows()).isEmpty();
+      final pushed = account.pushed.lastWhere((row) => row.recordId == note.id);
+      check(
+        NoteSnapshot.fromJson(
+          RecordPayload.decode(pushed.contentJson).json,
+        ).attachments,
+      ).deepEquals([picture]);
+      check(calls).not((it) => it.contains('upload'));
+      check(await store.pendingUploads()).deepEquals([picture.ciphertextHash]);
+    });
+
+    test('goes up on the transfer pass, and a delete of it still goes '
+        'first in the flush after', () async {
+      final synced = await aSyncedNote(1);
+      check(blobServer.uploads).deepEquals(synced.addresses);
+      check(await store.pendingUploads()).isEmpty();
+
+      await notes.detach(synced.noteId, synced.addresses.single);
+      await queue.flushAll();
+      calls.clear();
+      await engine.flush();
+
+      check(calls).first.equals('delete');
     });
   });
 

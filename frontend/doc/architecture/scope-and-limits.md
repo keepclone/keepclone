@@ -24,9 +24,10 @@ of that decision is the rebalance, which shortens the rank strings again and
 which nothing calls.
 
 Attachments are built end to end for **pictures**: bytes are sealed, cached,
-delivered inside the flush and fetched back on demand, a note names them on
-its record, the editor and the card draw them, and the add sheet puts one
-there from the camera or the gallery
+delivered on a transfer pass beside the flush — a note goes out without
+waiting for them — and fetched back when something draws them, a note names
+them on its record, the editor and the card draw them, and the add sheet puts
+one there from the camera or the gallery
 ([`attachments.md`](attachments.md),
 [ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md),
 [ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)).

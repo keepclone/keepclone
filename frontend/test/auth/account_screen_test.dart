@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:keepclone/auth/domain/key_material.dart';
 import 'package:keepclone/auth/presentation/account_screen.dart';
 import 'package:keepclone/auth/presentation/passphrase_screen.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
 
@@ -17,6 +18,35 @@ import '../support/test_harness.dart';
 void main() {
   Widget accountScreen(TestHarness harness) =>
       harness.wrap(const AccountScreen());
+
+  /// A picture this device holds and has not uploaded, on a note when
+  /// [named], and no edit left in the outbox: the note itself has already
+  /// reached the account.
+  Future<void> pendingPicture(
+    TestHarness harness, {
+    required bool named,
+  }) async {
+    final address = 'c'.padLeft(64, 'c');
+    await harness.services.blobStore.storeAttached(
+      ciphertextHash: address,
+      bytes: const [1, 2, 3],
+    );
+    if (named) {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.attach(
+        note.id,
+        NoteAttachment(
+          ciphertextHash: address,
+          mime: 'image/png',
+          width: 40,
+          height: 30,
+        ),
+      );
+    }
+    await harness.snapshotQueue.flushAll();
+    await harness.database.delete(harness.database.recordSnapshots).go();
+    await harness.syncModule.refreshStatus();
+  }
 
   testWithHarness(
     'the account page carries the account, and nothing about sync',
@@ -121,6 +151,50 @@ void main() {
           )
           .evaluate(),
     ).isNotEmpty();
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  // A note no longer waits for its bytes, so every other device already
+  // holds a note whose picture only this device has.
+  testWithHarness('signing out counts a picture whose bytes have not gone up, '
+      'with no edit waiting', (tester, harness) async {
+    await pendingPicture(harness, named: true);
+
+    await tester.pumpWidget(accountScreen(harness));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+
+    check(
+      find
+          .text(
+            '1 change(s) have not reached the server yet. Signing out now '
+            'loses them for good.',
+          )
+          .evaluate(),
+    ).isNotEmpty();
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWithHarness('but not a picture no note names, which is never '
+      'uploaded', (tester, harness) async {
+    await pendingPicture(harness, named: false);
+
+    await tester.pumpWidget(accountScreen(harness));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+
+    check(find.text('Sign out?').evaluate()).isNotEmpty();
+    check(
+      find.textContaining('have not reached the server yet').evaluate(),
+    ).isEmpty();
 
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();

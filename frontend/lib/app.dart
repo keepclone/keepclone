@@ -22,6 +22,7 @@ import 'sync/domain/blob_bytes.dart';
 import 'sync/domain/blob_store.dart';
 import 'sync/domain/record_gateway.dart';
 import 'sync/domain/record_ids.dart';
+import 'sync/domain/unnamed_blob_drop.dart';
 import 'sync/sync_module.dart';
 import 'auth/domain/auth_service.dart';
 import 'auth/domain/keyring_vault.dart';
@@ -172,22 +173,39 @@ class _AppState extends State<App> {
       keyringVault: KeyringVault(widget.cryptoSuite),
       createApiClient: widget.createApiClient,
     );
+    // Every kind has an owner and every owner has a binding, asserted here
+    // rather than discovered at the first record of some kind nobody claimed.
+    // Before the sync module, which registers no kind, because the drop below
+    // is the first thing to ask every kind a question.
+    recordGateway.requireComposed();
+    final syncRepository = SyncRepository(widget.database);
+    // Started before the sync module is built, and the module assembles no
+    // session until it has finished: only a `BlobService` can seal a picture
+    // and a session's stack is what builds one, so every blob the drop reads
+    // as pending was sealed by an earlier process, and nothing this process
+    // seals can be dropped
+    // (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7). Not in
+    // `main.dart`: nothing there can ask a record what it names.
+    final unnamedBlobsDropped = UnnamedBlobDrop(
+      blobStore: blobStore,
+      syncRepository: syncRepository,
+      recordGateway: recordGateway,
+      transactor: transactor,
+    ).run();
     _syncModule = SyncModule(
       session: widget.authService.session,
       keyring: () => widget.authService.keyring,
       cryptoSuite: widget.cryptoSuite,
-      syncRepository: SyncRepository(widget.database),
+      syncRepository: syncRepository,
       quarantine: QuarantineRepository(widget.database),
       recordGateway: recordGateway,
       beforeFirstPull: AccountBootstrap(recordGateway),
       transactor: transactor,
       snapshotQueue: widget.snapshotQueue,
       blobStore: blobStore,
+      unnamedBlobsDropped: unnamedBlobsDropped,
       createApiClient: _authModule.authenticatedClient,
     );
-    // Every kind has an owner and every owner has a binding, asserted here
-    // rather than discovered at the first record of some kind nobody claimed.
-    recordGateway.requireComposed();
     // After the first frame, never before it: recovering a snapshot the last
     // process never took is bookkeeping nothing on screen waits for, and how
     // fast the app opens is the thing a user actually notices
@@ -195,11 +213,12 @@ class _AppState extends State<App> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Held versions first: releasing one withdraws what the note still
       // owed, so resuming afterwards has nothing stale to take a snapshot of
-      // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+      // (`doc/adr/0030-versions-arriving-under-a-live-editor.md`). After the
+      // drop, because a release seals its copy's pictures.
       unawaited(
-        _notesModule.noteService.releaseHeldVersions().then(
-          (_) => widget.snapshotQueue.resumeScheduled(),
-        ),
+        unnamedBlobsDropped
+            .then((_) => _notesModule.noteService.releaseHeldVersions())
+            .then((_) => widget.snapshotQueue.resumeScheduled()),
       );
     });
   }

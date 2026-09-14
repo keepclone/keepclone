@@ -7,13 +7,14 @@ status: accepted
 built: partial
 built_note: >-
   The store, sealing, upload and download are built, and so are the
-  reference on the note, one note per attachment (a copy included), and
-  explicit deletion with the deleted marker. Not yet built: attachment
-  transfers outside the record flush (F085) and the full copy on every
-  device (F086). Until those land, deletes are the first step of the record
-  flush, a note is still held until its blobs are stored, pictures are still
-  fetched only on demand, and a picture another device deleted keeps its
-  bytes on a device that fetched them.
+  reference on the note, one note per attachment (a copy included),
+  explicit deletion with the deleted marker, and attachment transfers
+  beside the record flush with a note that does not wait for its bytes.
+  Not yet built: the full copy on every device (F086). Until it lands, a
+  picture is fetched only when something draws it (and asked for again
+  while the account has nothing there yet), and a picture another device
+  deleted keeps its bytes on a device that fetched them, or that owed its
+  upload.
 decided: 2026-08-01
 revised: [2026-09-13, 2026-09-14]
 rationale:
@@ -314,21 +315,44 @@ draws the space the record's dimensions reserve
 ([ADR-0034](0034-attachments-are-a-list-on-the-note-record.md)) until they
 arrive. A device only uploads a blob some note still names.
 
-**7. Attachments move on a loop of their own** (r15), outside the record
-flush:
+Since a note can arrive before its bytes, **an address the account holds
+nothing at yet is "not yet", never "gone"**: it draws the reserved space,
+and the device asks for it again on its transfers, waiting longer each time
+up to a few minutes, and at once when the user asks to sync. An upload
+carries no sequence to wait for, so there is nothing to wait on but time.
+Once the bytes arrive, the picture fills the space it already had.
+
+An upload the account refuses as deleted is not a failure either: another
+device removed the picture while this one still owed its bytes. The debt
+goes, the address is remembered as deleted, and the bytes stay until
+freeing what no note names does it (§8).
+
+**7. Attachments move beside the record flush** (r15), not inside it:
 
 ```text
-record flush (every 5 s)        attachment transfers
-  pull newest changes             deletes      (free space first)
-  push own edits                  uploads      (the only copy is here)
-  purge                           downloads    (newest notes first,
-                                                background, interruptible)
+record flush (every 5 s)        attachment transfers (the same tick)
+  deletes   (room first)          uploads    (the only copy is here)
+  pull newest changes             downloads  (what is wanted; §8 widens
+  push own edits                              it to every picture)
+  purge
 ```
+
+**Deletes stay in the record flush** (maintainer, 2026-09-14). §5 sends them
+before anything else, and two loops side by side cannot keep that order
+against the push: a delete has no body and its place before the push is what
+frees the room on a full account, while an upload is large and its order
+against the push no longer matters. Each loop has its own guard, so a tick
+during a long upload still pushes the edit made meanwhile. Leaving the
+foreground starts no transfer and waits for none — its window is for the
+edit, and an upload the platform cuts off goes again at the next launch — and
+signing out stops a transfer rather than waiting for it.
 
 **8. Every device keeps a full copy** (r13). On a first sync the notes come
 first and the attachments follow; afterwards every picture a sibling adds is
 downloaded without anything having to draw it. The web client fetches on
-demand instead.
+demand instead. What is downloaded widens from the addresses a drawing asked
+for and did not get (§6) to every picture a note names, so the same loop
+carries both.
 
 ## What a device draws
 
@@ -336,11 +360,16 @@ demand instead.
 this device holds the bytes          the picture, until the edit that
                                      removed it arrives
 the bytes are on their way           the reserved space
+the account holds nothing there yet  the reserved space, asked for again,
+                                     and the picture once it arrives
 the account says "deleted"           nothing — the tile is not drawn
-the bytes will not open here         the reserved space, or a broken glyph
+no key on this device opens them     the reserved space
+the bytes are not the picture's      a broken glyph
                                      (frontend/doc/architecture/attachment-grid.md)
 ```
 
+On the device that attached a picture, its tile carries a small mark while
+the server does not have the bytes, and loses it once the server confirms.
 Nothing in a note, a card or the editor says that a picture was removed.
 Blobs a device holds that no note names are something the sync screen may
 list for inspection, never something everyday use shows.
@@ -380,8 +409,14 @@ costs, and the notes together add up to what the account stores.
   collage is packed again without the picture.
 - **A deleted address keeps its marker.** Nothing bounds how many markers
   an account can accumulate except the reverse proxy's request rate.
-- **Nothing finds an orphan.** A blob that no note names — which only a bug
-  can leave behind — stays until something deletes it explicitly.
+- **Nothing finds an orphan.** A blob on the account that no note names —
+  which only a bug can leave behind — stays until something deletes it
+  explicitly. A picture this device sealed and never put on a note, because
+  the process ended in between, is never uploaded and is dropped from the
+  device at the next launch.
+- **A picture whose uploading device is lost is a grey box for good.** The
+  note reached the other devices before the bytes did; they keep asking, a
+  few minutes apart, while the app is open.
 
 ## Relations
 

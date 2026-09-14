@@ -78,6 +78,9 @@ class SyncStatusTracker {
   /// than in a widget so every surface reads one answer.
   late final SyncActivityLatch _activity;
 
+  SyncActivity _flushActivity = SyncActivity.idle;
+  SyncActivity _transferActivity = SyncActivity.idle;
+
   late final StreamSubscription<SyncOutcome> _outcomes;
 
   /// What staleness is measured from on a device that has never synced. A
@@ -111,12 +114,32 @@ class SyncStatusTracker {
   /// [SyncStatus.unknown] and is replaced by the first read.
   ValueListenable<SyncStatus> get status => _status;
 
-  /// What sync is doing now, for the engine to call as it goes.
+  /// What the record flush is doing now, for the engine to call as it goes.
   ///
   /// Wired in `SyncModule` at assembly rather than pulled from an engine
   /// this would have to re-find: the engine belongs to one session and this
   /// outlives every one of them.
-  void reportActivity(SyncActivity activity) => _activity.report(activity);
+  void reportActivity(SyncActivity activity) {
+    _flushActivity = activity;
+    _activity.report(_combinedActivity);
+  }
+
+  /// What the attachment transfer pass is doing now, for the pass to call.
+  ///
+  /// **A source of its own**, because the two run side by side: a flush
+  /// that ends during a long upload reports `idle`, and with one slot that
+  /// would settle the icon while bytes are still going up.
+  void reportTransferActivity(SyncActivity activity) {
+    _transferActivity = activity;
+    _activity.report(_combinedActivity);
+  }
+
+  /// Uploading while either source says so, and otherwise whatever the
+  /// flush says: the pass reports nothing but uploading and idle.
+  SyncActivity get _combinedActivity =>
+      _transferActivity == SyncActivity.uploading
+      ? SyncActivity.uploading
+      : _flushActivity;
 
   /// Re-reads the facts and republishes.
   ///

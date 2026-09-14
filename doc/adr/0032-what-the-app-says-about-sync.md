@@ -6,6 +6,7 @@ area: client
 status: accepted
 built: full
 decided: 2026-08-19
+revised: [2026-09-14]
 rationale:
   - id: r1
     kind: logical
@@ -285,6 +286,23 @@ Client-only. Nothing here crosses the wire, no schema moves, and the
 outbox, the gate, the quarantine and the scheduler's interval are
 untouched. Reverting means going back to one enum and accepting that a
 running attempt is indistinguishable from a finished one.
+
+## Revisions
+
+- **2026-09-14** — Uploading has a second source: the attachment transfers.
+
+  §4 says uploading is reported before a non-empty batch goes out, and the
+  batch it meant was the record flush's. Pictures now move beside that flush
+  rather than inside it
+  ([ADR-0014](0014-attachments-as-content-addressed-blobs.md) §7), so a pass
+  of transfers reports uploading too — once it has a picture to send, by the
+  same rule of work — and idle when its uploads end. The two are kept apart:
+  a flush ending during a long upload reports idle, and with one slot that
+  would settle the icon over bytes still going up. So the icon shows
+  uploading while either says so. Nothing else moves: the badge counts edits,
+  and a transfer that fails never changes health, because being offline is
+  already said, a picture too large is the tile's to say, and a full account
+  is its own state.
 
 ## Relations
 

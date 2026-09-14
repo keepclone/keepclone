@@ -13,6 +13,7 @@ import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/presentation/attachments/attachment_grid_plan.dart';
 import 'package:keepclone/notes/presentation/attachments/attachment_grid_view.dart';
 import 'package:keepclone/notes/presentation/attachments/attachment_tile.dart';
+import 'package:keepclone/notes/presentation/attachments/attachment_watch.dart';
 import 'package:keepclone/notes/presentation/attachments/blob_image.dart';
 import 'package:keepclone/sync/data/blob_repository.dart';
 import 'package:keepclone/sync/domain/blob_envelope.dart';
@@ -85,6 +86,7 @@ class _Failed extends ImageProvider<Object> {
 Widget _grid(
   AttachmentGridPlan plan, {
   required ImageProvider<Object> Function(int) imageFor,
+  AttachmentWatch? watch,
   void Function(int)? onOpen,
 }) => MaterialApp(
   home: Scaffold(
@@ -99,6 +101,7 @@ Widget _grid(
           child: AttachmentGridView(
             plan: plan,
             imageFor: imageFor,
+            watch: watch,
             onOpen: onOpen,
           ),
         ),
@@ -201,7 +204,11 @@ void main() {
       final drawn = tester.getSize(find.byType(AttachmentGridView));
 
       await tester.pumpWidget(
-        _grid(plan, imageFor: (_) => _Failed(const BlobUnavailable('gone'))),
+        _grid(
+          plan,
+          imageFor: (_) =>
+              _Failed(const BlobAddressMismatch(expected: 'a', actual: 'b')),
+        ),
       );
       await tester.pump();
 
@@ -219,10 +226,37 @@ void main() {
 
     Finder brokenGlyph() => find.byIcon(Icons.broken_image_outlined);
 
-    testWidgets('a blob the account never stored draws broken', (tester) async {
-      await pumpFailure(tester, const BlobUnavailable('never stored'));
+    testWidgets('a blob the account holds nothing at yet keeps the '
+        'placeholder', (tester) async {
+      // The note reached this device before its bytes reached the account,
+      // and the picture is drawn once they do.
+      await pumpFailure(tester, const BlobNotYetStored('not uploaded yet'));
+
+      check(brokenGlyph().evaluate()).isEmpty();
+      check(find.byType(AttachmentTile).evaluate()).isNotEmpty();
+    });
+
+    testWidgets('while bytes that are not a blob this build reads draw '
+        'broken', (tester) async {
+      await pumpFailure(
+        tester,
+        const BlobEnvelopeException('not this framing'),
+      );
 
       check(brokenGlyph().evaluate()).isNotEmpty();
+    });
+
+    testWidgets('and the glyph does not say the image left the account', (
+      tester,
+    ) async {
+      await pumpFailure(
+        tester,
+        const BlobAddressMismatch(expected: 'a', actual: 'b'),
+      );
+
+      check(
+        tester.widget<Icon>(brokenGlyph()).semanticLabel,
+      ).equals('This image cannot be displayed');
     });
 
     testWidgets('while a blob a device deleted never does', (tester) async {
@@ -261,6 +295,83 @@ void main() {
       await pumpFailure(tester, const NobodyIsSignedIn());
 
       check(brokenGlyph().evaluate()).isEmpty();
+    });
+  });
+
+  group('the mark a picture wears while it is not on the server', () {
+    Finder mark() => find.bySemanticsLabel('Not uploaded yet');
+
+    AttachmentWatch watching(ValueListenable<Set<String>> pending) =>
+        AttachmentWatch(
+          pendingUploads: pending,
+          arrivals: const Stream<String>.empty(),
+        );
+
+    testWidgets('is worn by a pending picture, and gone once the server '
+        'confirms it, with the grid still on screen', (tester) async {
+      final picture = _picture(1);
+      final pending = ValueNotifier({picture.ciphertextHash});
+      addTearDown(pending.dispose);
+      await tester.pumpWidget(
+        _grid(
+          _planOf([picture, _picture(2)]),
+          imageFor: (_) => _OnItsWay(),
+          watch: watching(pending),
+        ),
+      );
+
+      check(mark().evaluate()).length.equals(1);
+
+      pending.value = const {};
+      await tester.pump();
+
+      check(mark().evaluate()).isEmpty();
+    });
+
+    testWidgets('is worn by no tile too small to hold it', (tester) async {
+      // A panorama at 300 pixels across is a strip under 32 pixels tall.
+      final strip = _picture(1, width: 4000, height: 300);
+      final pending = ValueNotifier({strip.ciphertextHash});
+      addTearDown(pending.dispose);
+      final plan = _planOf([strip]);
+      check(plan.tiles.single.size.height).isLessThan(32);
+
+      await tester.pumpWidget(
+        _grid(plan, imageFor: (_) => _OnItsWay(), watch: watching(pending)),
+      );
+
+      check(mark().evaluate()).isEmpty();
+    });
+
+    testWidgets('never changes the size of the tile it is on', (tester) async {
+      final picture = _picture(1, width: 400, height: 300);
+      final pending = ValueNotifier(<String>{});
+      addTearDown(pending.dispose);
+      final plan = _planOf([picture, _picture(2, width: 100, height: 300)]);
+      await tester.pumpWidget(
+        _grid(plan, imageFor: (_) => _OnItsWay(), watch: watching(pending)),
+      );
+      final bare = [
+        for (final tile in find.byType(AttachmentTile).evaluate())
+          tester.getSize(find.byWidget(tile.widget)),
+      ];
+
+      pending.value = {picture.ciphertextHash};
+      await tester.pump();
+
+      check(mark().evaluate()).length.equals(1);
+      check([
+        for (final tile in find.byType(AttachmentTile).evaluate())
+          tester.getSize(find.byWidget(tile.widget)),
+      ]).deepEquals(bare);
+    });
+
+    testWidgets('is worn nowhere a screen watches nothing', (tester) async {
+      await tester.pumpWidget(
+        _grid(_planOf([_picture(1)]), imageFor: (_) => _OnItsWay()),
+      );
+
+      check(mark().evaluate()).isEmpty();
     });
   });
 
@@ -411,6 +522,116 @@ void main() {
       check(store.isDeletedOnAccount(address)).isTrue();
     });
 
+    testWidgets('a picture the account did not have yet is drawn in the tile '
+        'already on screen once a later pass fetches it', (tester) async {
+      var now = DateTime.utc(2026, 9, 14, 12);
+      final store = BlobStore(
+        repository: BlobRepository(database),
+        bytes: bytes,
+        now: () => now,
+      );
+      final transport = _NotUploadedYet();
+      final pipeline = BlobService(
+        envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+        store: store,
+        transport: transport,
+      );
+      final sealed = (await tester.runAsync(
+        () => BlobEnvelope(
+          suite: testSuite(),
+          keyring: testKeyring(),
+        ).seal(_onePixelPng),
+      ))!;
+      final plan = _planOf([
+        NoteAttachment(
+          ciphertextHash: sealed.ciphertextHash,
+          mime: 'image/png',
+          width: 100,
+          height: 100,
+        ),
+      ]);
+      imageCache.clear();
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          _grid(
+            plan,
+            imageFor: (_) =>
+                BlobImage(sealed.ciphertextHash, blobService: () => pipeline),
+            watch: AttachmentWatch(
+              pendingUploads: ValueNotifier(const {}),
+              arrivals: store.arrivals,
+            ),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+
+      check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
+      check(find.byType(RawImage).evaluate()).isEmpty();
+      final waiting = tester.getSize(find.byType(AttachmentTile));
+
+      transport.stored[sealed.ciphertextHash] = sealed.bytes;
+      now = now.add(BlobStore.firstAskAgain);
+      await tester.runAsync(() async {
+        await pipeline.fetchWanted(cancelled: () => false);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+
+      final rendered = tester.renderObject<RenderImage>(find.byType(RawImage));
+      check(rendered.image).isNotNull();
+      check(tester.getSize(find.byType(AttachmentTile))).equals(waiting);
+      check(tester.takeException()).isNull();
+    });
+
+    testWidgets('a picture sealed under an epoch this keyring does not hold '
+        'yet keeps the placeholder, not the glyph', (tester) async {
+      // A key still to arrive is a picture that has not arrived, not one
+      // that is broken.
+      final store = BlobStore(
+        repository: BlobRepository(database),
+        bytes: bytes,
+      );
+      final pipeline = BlobService(
+        envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+        store: store,
+        transport: _ReachesNoServer(),
+      );
+      final sealed = (await tester.runAsync(() async {
+        final later = await BlobEnvelope(
+          suite: testSuite(),
+          keyring: testKeyring(epochNumber: 7),
+        ).seal(_onePixelPng);
+        await store.storeFetched(
+          ciphertextHash: later.ciphertextHash,
+          bytes: later.bytes,
+        );
+        return later;
+      }))!;
+      imageCache.clear();
+
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          _grid(
+            _planOf([_picture(1)]),
+            imageFor: (_) =>
+                BlobImage(sealed.ciphertextHash, blobService: () => pipeline),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+
+      check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
+      check(find.byType(RawImage).evaluate()).isEmpty();
+      check(find.byType(AttachmentTile).evaluate()).isNotEmpty();
+    });
+
     testWidgets('a provider for one address equals another for the same one', (
       tester,
     ) async {
@@ -439,6 +660,27 @@ class _ReachesNoServer implements BlobTransport {
   @override
   Future<void> delete(String ciphertextHash) async =>
       throw StateError('this test reaches no server');
+}
+
+/// An account the bytes reach later: nothing is stored at an address until a
+/// test puts it there.
+class _NotUploadedYet implements BlobTransport {
+  final Map<String, List<int>> stored = {};
+
+  @override
+  Future<BlobDownload> download(String ciphertextHash) async {
+    final held = stored[ciphertextHash];
+    if (held == null) return const BlobNotYetOnAccount();
+    return BlobArrived(Uint8List.fromList(held));
+  }
+
+  @override
+  Future<void> upload(String ciphertextHash, List<int> bytes) async =>
+      throw StateError('this test uploads nothing');
+
+  @override
+  Future<void> delete(String ciphertextHash) async =>
+      throw StateError('this test deletes nothing');
 }
 
 /// An account that has deleted every blob it is asked for.

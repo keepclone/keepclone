@@ -292,18 +292,14 @@ class SyncStatus {
 
   /// The held rows that are somebody's problem.
   ///
-  /// **Two of the six are not.** A row its owning domain is holding clears
+  /// **One of the five is not.** A row its owning domain is holding clears
   /// when that domain releases it, which is the user closing the note they
-  /// are typing in (`doc/adr/0030-versions-arriving-under-a-live-editor.md`);
-  /// a row waiting on its blobs clears when the upload finishes, which is
-  /// the device getting a connection
-  /// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`). Neither
-  /// is anything gone wrong, and reporting them would make typing and
-  /// attaching a photograph look like errors.
+  /// are typing in (`doc/adr/0030-versions-arriving-under-a-live-editor.md`).
+  /// That is nothing gone wrong, and reporting it would make typing look
+  /// like an error.
   ///
-  /// Both are still undelivered changes, so they stay inside
-  /// [pendingChanges] and the shell says an edit is waiting rather than
-  /// looking synced.
+  /// It is still an undelivered change, so it stays inside [pendingChanges]
+  /// and the shell says an edit is waiting rather than looking synced.
   List<OutboxHoldDetail> get needingAttention => _needingAttention(held);
 
   /// How many rows are held for a reason worth reporting.
@@ -314,11 +310,7 @@ class SyncStatus {
   static List<OutboxHoldDetail> _needingAttention(
     List<OutboxHoldDetail> held,
   ) => held
-      .where(
-        (row) =>
-            row.hold != OutboxHold.frozenByOwningDomain &&
-            row.hold != OutboxHold.blobsNotYetStored,
-      )
+      .where((row) => row.hold != OutboxHold.frozenByOwningDomain)
       .toList(growable: false);
 
   /// Whether sync can happen, worst first.

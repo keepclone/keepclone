@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:checks/checks.dart';
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/theme/app_theme.dart';
@@ -7,8 +10,15 @@ import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/presentation/attachments/attachment_tile.dart';
 import 'package:keepclone/notes/presentation/attachments/attachment_viewer.dart';
 import 'package:keepclone/notes/presentation/note_editor/note_editor_screen.dart';
+import 'package:keepclone/sync/data/blob_repository.dart';
+import 'package:keepclone/sync/domain/blob_envelope.dart';
+import 'package:keepclone/sync/domain/blob_service.dart';
+import 'package:keepclone/sync/domain/blob_store.dart';
+import 'package:keepclone/sync/domain/blob_transport.dart';
 
+import '../support/test_blobs.dart';
 import '../support/test_harness.dart';
+import '../support/test_keys.dart';
 
 NoteAttachment _picture(int number) => NoteAttachment(
   ciphertextHash: '$number'.padLeft(64, 'e'),
@@ -48,6 +58,36 @@ class _HostState extends State<_Host> {
 }
 
 Widget _wrap(Widget child) => MaterialApp(theme: AppTheme.light(), home: child);
+
+/// An account that hands back bytes other than the ones asked for.
+class _AnswersOtherBytes implements BlobTransport {
+  @override
+  Future<BlobDownload> download(String ciphertextHash) async =>
+      BlobArrived(Uint8List.fromList(const [9, 9, 9]));
+
+  @override
+  Future<void> upload(String ciphertextHash, List<int> bytes) async =>
+      throw StateError('this test uploads nothing');
+
+  @override
+  Future<void> delete(String ciphertextHash) async =>
+      throw StateError('this test deletes nothing');
+}
+
+/// An account the bytes have not reached yet.
+class _HoldsNothingYet implements BlobTransport {
+  @override
+  Future<BlobDownload> download(String ciphertextHash) async =>
+      const BlobNotYetOnAccount();
+
+  @override
+  Future<void> upload(String ciphertextHash, List<int> bytes) async =>
+      throw StateError('this test uploads nothing');
+
+  @override
+  Future<void> delete(String ciphertextHash) async =>
+      throw StateError('this test deletes nothing');
+}
 
 void main() {
   group('what the viewer opens on', () {
@@ -103,6 +143,77 @@ void main() {
       await tester.pump();
 
       check(find.text('Image').evaluate()).isNotEmpty();
+    });
+  });
+
+  group('what the viewer says about a picture', () {
+    testWidgets('bytes that are not the ones the note named cannot be '
+        'displayed, and the words say only that', (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final pipeline = BlobService(
+        envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+        store: BlobStore(
+          repository: BlobRepository(database),
+          bytes: InMemoryBlobBytes(),
+        ),
+        transport: _AnswersOtherBytes(),
+      );
+      imageCache.clear();
+
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          _wrap(
+            AttachmentViewer(
+              attachments: [_picture(1)],
+              initialIndex: 0,
+              blobService: () => pipeline,
+            ),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+
+      check(
+        find.text('This image cannot be displayed.').evaluate(),
+      ).isNotEmpty();
+      check(
+        tester
+            .widget<Icon>(find.byIcon(Icons.broken_image_outlined))
+            .semanticLabel,
+      ).equals('This image cannot be displayed');
+    });
+
+    testWidgets('a picture the account holds nothing at yet is waited for, '
+        'not called broken', (tester) async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final pipeline = BlobService(
+        envelope: BlobEnvelope(suite: testSuite(), keyring: testKeyring()),
+        store: BlobStore(
+          repository: BlobRepository(database),
+          bytes: InMemoryBlobBytes(),
+        ),
+        transport: _HoldsNothingYet(),
+      );
+      imageCache.clear();
+
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          _wrap(
+            AttachmentViewer(
+              attachments: [_picture(2)],
+              initialIndex: 0,
+              blobService: () => pipeline,
+            ),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+
+      check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
     });
   });
 
@@ -331,6 +442,37 @@ void main() {
             .select(harness.database.pendingBlobDeletes)
             .get(),
       ).isEmpty();
+    });
+
+    testWithHarness('a picture not on the server yet wears the mark in the '
+        'grid and in the viewer, and loses it once the server confirms, '
+        'without the screen being left', (tester, harness) async {
+      final note = await harness.noteService.createNote();
+      await harness.noteService.attach(note.id, _picture(1));
+      await harness.services.blobStore.storeAttached(
+        ciphertextHash: _picture(1).ciphertextHash,
+        bytes: const [1, 2, 3],
+      );
+      await tester.pumpWidget(harness.wrap(NoteEditorScreen(noteId: note.id)));
+      await tester.pumpAndSettle();
+      Finder mark() => find.bySemanticsLabel('Not uploaded yet');
+
+      check(mark().evaluate()).length.equals(1);
+      await tester.tap(find.byType(AttachmentTile).first);
+      await tester.pumpAndSettle();
+      check(find.byType(AttachmentViewer).evaluate()).isNotEmpty();
+      check(mark().evaluate()).length.equals(1);
+
+      await harness.services.blobStore.confirmUploaded(
+        _picture(1).ciphertextHash,
+      );
+      await tester.pumpAndSettle();
+
+      check(mark().evaluate()).isEmpty();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      check(find.byType(AttachmentTile).evaluate()).length.equals(1);
+      check(mark().evaluate()).isEmpty();
     });
 
     testWithHarness('a trashed note offers no deletion', (

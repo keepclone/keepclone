@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'attachment_grid_plan.dart';
 import 'attachment_tile.dart';
+import 'attachment_watch.dart';
 
 /// A note's pictures, as the plan packed them.
 ///
@@ -20,6 +21,7 @@ class AttachmentGridView extends StatelessWidget {
     super.key,
     required this.plan,
     required this.imageFor,
+    this.watch,
     this.onOpen,
   });
 
@@ -32,6 +34,10 @@ class AttachmentGridView extends StatelessWidget {
   /// building one: this widget draws boxes, and which pipeline fills them is
   /// the screen's business.
   final ImageProvider<Object> Function(int index) imageFor;
+
+  /// What every tile watches about its blob, or null where no tile wears a
+  /// mark or waits for bytes ([AttachmentTile.watch]).
+  final AttachmentWatch? watch;
 
   /// Opens the viewer on the tile at that place in
   /// [AttachmentGridPlan.tiles], or null where a tile answers no tap of its
@@ -57,6 +63,7 @@ class AttachmentGridView extends StatelessWidget {
           AttachmentTile(
             plan: tile,
             image: imageFor(at),
+            watch: watch,
             onTap: open == null ? null : () => open(at),
           ),
         );

@@ -91,7 +91,7 @@ class NoteService {
   /// account has said about deleted pictures.
   ///
   /// **Required, and deliberately**, for the reason `SyncEngine` requires the
-  /// callback that delivers uploads: a composition that queued nothing would
+  /// callback that sends deletes: a composition that queued nothing would
   /// free no storage when a picture is removed, with nothing on screen saying
   /// so. One store for the whole app and not the per-session pipeline, so a
   /// picture removed with nobody signed in still owes its delete
@@ -457,10 +457,12 @@ class NoteService {
   /// Puts a blob on a note, and says nothing about where its bytes are.
   ///
   /// The bytes are [BlobService]'s: they are sealed and kept before this is
-  /// called, and delivered on their own schedule. What this adds is the
-  /// reference -- and until the account can fetch what it names, the note's
-  /// own record waits in the outbox rather than going out
-  /// (`doc/adr/0028-outbox-gate.md`).
+  /// called, and delivered on their own pass beside the record flush. What
+  /// this adds is the reference, and the note goes out with it at once
+  /// whether or not the account has the bytes yet
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §6). Until
+  /// this commits, the sealed blob is named by nothing and no upload sends
+  /// it.
   ///
   /// A note that already holds this blob is left alone, the way a note that
   /// already carries a label is.
@@ -564,6 +566,14 @@ class NoteService {
       await _blobStore.queueDelete(address);
     }
   }
+
+  /// Which of [ciphertextHashes] some note on this device names, trashed
+  /// notes included.
+  ///
+  /// The question the rule above asks, put by sync through the record
+  /// gateway: a blob no note names yet is not worth uploading.
+  Future<Set<String>> namedAmong(Set<String> ciphertextHashes) =>
+      _notes.namedAmong(ciphertextHashes);
 
   /// Records that something about the note changed even though no column of
   /// its own did -- a label came or went, which lives in another table.

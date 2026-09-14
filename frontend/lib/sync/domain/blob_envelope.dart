@@ -174,9 +174,11 @@ class BlobEnvelope {
     final number = _readEpoch(bytes);
     final epoch = _keyring.epoch(number);
     if (epoch == null) {
-      throw BlobEnvelopeException(
+      // A key this device does not hold yet, and not bytes that are wrong:
+      // the framing read, and the epoch arriving is what opens them.
+      throw DecryptionFailure(
         'no key on this device opens this blob; it was sealed under epoch '
-        '$number, which this keyring does not hold',
+        '$number, which this keyring does not hold yet',
       );
     }
 

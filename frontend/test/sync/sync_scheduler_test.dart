@@ -4,6 +4,7 @@ import 'package:checks/checks.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/network/api_client.dart';
+import 'package:keepclone/sync/domain/attachment_transfers.dart';
 import 'package:keepclone/sync/domain/sync_activation.dart';
 import 'package:keepclone/sync/domain/sync_codec.dart';
 import 'package:keepclone/sync/domain/sync_engine.dart';
@@ -29,6 +30,35 @@ class _FakeEngine implements SyncEngine {
     final error = throws;
     if (error != null) throw error;
   }
+}
+
+/// A transfer pass that takes as long as the test says, or never ends, and
+/// counts what the scheduler asked of it.
+class _FakeTransfers implements AttachmentTransfers {
+  _FakeTransfers({this.duration = Duration.zero, this.endless = false});
+
+  final Duration duration;
+
+  /// A pass whose request never answers, standing in for an upload the
+  /// network holds for as long as it likes.
+  final bool endless;
+
+  int runs = 0;
+  int cancels = 0;
+  int askedForEveryWantedNow = 0;
+
+  @override
+  Future<void> run() async {
+    runs++;
+    if (endless) return Completer<void>().future;
+    if (duration > Duration.zero) await Future<void>.delayed(duration);
+  }
+
+  @override
+  void cancel() => cancels++;
+
+  @override
+  void askForEveryWantedNow() => askedForEveryWantedNow++;
 }
 
 /// A scheduler with its activation stream, its outcomes and its log records
@@ -69,9 +99,14 @@ class _Harness {
   Iterable<LogRecord> get severe =>
       logged.where((record) => record.level == Level.SEVERE);
 
-  void activate(SyncEngine engine) => activations.add(
-    SyncActive(engine: engine, release: () async => releases++),
-  );
+  void activate(SyncEngine engine, {AttachmentTransfers? transfers}) =>
+      activations.add(
+        SyncActive(
+          engine: engine,
+          transfers: transfers ?? _FakeTransfers(),
+          release: () async => releases++,
+        ),
+      );
 
   void suspend() => activations.add(const SyncSuspended());
 
@@ -470,6 +505,185 @@ void main() {
       check(harness.releases).equals(1);
 
       harness.disposeWith(async);
+    });
+  });
+
+  group('the transfer pass', () {
+    test('a tick starts one beside the flush', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final engine = _FakeEngine();
+        final transfers = _FakeTransfers();
+        harness.activate(engine, transfers: transfers);
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(seconds: 5));
+
+        check(engine.flushes).equals(1);
+        check(transfers.runs).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('a tick during a long upload still flushes, and starts no second '
+        'pass', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final engine = _FakeEngine();
+        final transfers = _FakeTransfers(duration: const Duration(seconds: 12));
+        harness.activate(engine, transfers: transfers);
+        async.flushMicrotasks();
+
+        // Ticks at 5s and 10s; the pass that started at 5s is still running.
+        async.elapse(const Duration(seconds: 11));
+
+        check(engine.flushes).equals(2);
+        check(transfers.runs).equals(1);
+        check(
+          harness.outcomes.whereType<SyncSkipped>().map((it) => it.reason),
+        ).isEmpty();
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('a tick during a long flush still starts the next pass', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final engine = _FakeEngine(duration: const Duration(seconds: 12));
+        final transfers = _FakeTransfers();
+        harness.activate(engine, transfers: transfers);
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(seconds: 11));
+
+        check(engine.flushes).equals(1);
+        check(transfers.runs).equals(2);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('a requested sync starts one and asks for every wanted picture '
+        'now, before it runs', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final transfers = _FakeTransfers();
+        harness.activate(_FakeEngine(), transfers: transfers);
+        async.flushMicrotasks();
+
+        unawaited(harness.scheduler.syncNow());
+        async.flushMicrotasks();
+
+        check(transfers.askedForEveryWantedNow).equals(1);
+        check(transfers.runs).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('a flush asked for on the way out starts none', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final engine = _FakeEngine();
+        final transfers = _FakeTransfers();
+        harness.activate(engine, transfers: transfers);
+        async.flushMicrotasks();
+
+        unawaited(harness.scheduler.flushNow());
+        async.flushMicrotasks();
+
+        check(engine.flushes).equals(1);
+        check(transfers.runs).equals(0);
+        check(transfers.askedForEveryWantedNow).equals(0);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('none starts below the API floor', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final transfers = _FakeTransfers();
+        harness.activate(
+          _FakeEngine(
+            throws: const ApiException(message: 'too old', statusCode: 426),
+          ),
+          transfers: transfers,
+        );
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 5));
+        check(transfers.runs).equals(1);
+
+        unawaited(harness.scheduler.syncNow());
+        async.elapse(const Duration(seconds: 30));
+
+        check(transfers.runs).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('a release cancels the pass in flight and does not wait for it', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final transfers = _FakeTransfers(endless: true);
+        harness.activate(_FakeEngine(), transfers: transfers);
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 5));
+
+        harness.suspend();
+        async.flushMicrotasks();
+
+        check(transfers.cancels).equals(1);
+        check(harness.releases).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('and the next stack starts a pass of its own although the cancelled '
+        'one never finished', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        harness.activate(
+          _FakeEngine(),
+          transfers: _FakeTransfers(endless: true),
+        );
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 5));
+        harness.suspend();
+        async.flushMicrotasks();
+
+        final next = _FakeTransfers();
+        harness.activate(_FakeEngine(), transfers: next);
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 5));
+
+        check(next.runs).equals(1);
+
+        harness.disposeWith(async);
+      });
+    });
+
+    test('dispose does not wait for a pass that never ends', () {
+      fakeAsync((async) {
+        final harness = _Harness();
+        final transfers = _FakeTransfers(endless: true);
+        harness.activate(_FakeEngine(), transfers: transfers);
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 5));
+
+        var disposed = false;
+        unawaited(harness.scheduler.dispose().then((_) => disposed = true));
+        async.flushMicrotasks();
+
+        check(disposed).isTrue();
+        check(transfers.cancels).equals(1);
+
+        harness.disposeWith(async);
+      });
     });
   });
 

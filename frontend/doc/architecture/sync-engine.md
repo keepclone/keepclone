@@ -8,23 +8,23 @@ SyncEngine.flush()
   -> BlobService.deletePending     the blobs this device's acts deleted
   -> replay quarantined_records    retry what earlier passes could not apply
   -> SyncTransport.pull(cursor)    drain first, then
-  -> BlobService.uploadPending     the bytes a record is about to name
   -> gate the outbox               release a record's rows, or hold them
   -> SyncTransport.push(snapshots, naming what each record supersedes)
                                    the ack says what it stored and refused
   -> advance and persist the cursor
 ```
 
-**The two blob steps sit where they do for reasons of their own.** Deletes go
-first, before anything is replayed, pulled or pushed: on an account at its
+**The one blob step sits first, and uploads are not here at all.** Deletes
+go before anything is replayed, pulled or pushed: on an account at its
 storage limit the push of an edit adds a version, so the room a removed
 picture frees has to be free before that push asks for any, and nothing a
-delete needs is learnt from the pull. The upload sits between the pull and
-the push, because a record naming a blob is only worth pushing once the
-account has the bytes, so it happens in the same pass rather than a tick
-later ([`attachments.md`](attachments.md)). Both are callbacks rather than
-dependencies: the engine drives the order of a flush and owns none of what
-runs in it.
+delete needs is learnt from the pull. It is a callback rather than a
+dependency: the engine drives the order of a flush and owns none of what
+runs in it. **Bytes move on a pass of their own**, `AttachmentTransfers`,
+which the scheduler starts beside each flush: a note is pushed as soon as it
+is written, and an upload of ten megabytes holds no edit back
+([`attachments.md`](attachments.md#transfers-beside-the-flush),
+[`sync-scheduler.md`](sync-scheduler.md)).
 
 **The domain tables are primary, and the client keeps no local change log.**
 `notes`, `documents`, `labels` and `settings` are written through their

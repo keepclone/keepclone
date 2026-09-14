@@ -17,6 +17,7 @@ import 'data/quarantine_repository.dart';
 import 'data/snapshot_queue.dart';
 import 'data/sync_api_client.dart';
 import 'data/sync_repository.dart';
+import 'domain/attachment_transfers.dart';
 import 'domain/before_first_pull.dart';
 import 'domain/blob_envelope.dart';
 import 'domain/blob_service.dart';
@@ -42,7 +43,9 @@ import 'domain/sync_status_tracker.dart';
 /// exist before someone signs in — the `ApiClient` needs a server address
 /// and the codec needs the account's keys — so the module also follows the
 /// authentication state: it assembles when a session and a keyring exist,
-/// releases when either goes, and publishes what each attempt did.
+/// releases when either goes, and publishes what each attempt did. It
+/// assembles nothing at all until the launch has dropped the unnamed blobs
+/// it was handed the future of, because a stack is what can seal.
 ///
 /// [syncNow] is the only way to ask for a flush, and [deliverOnTheWayOut]
 /// is the app leaving the foreground asking for one. `SyncEngine`
@@ -61,6 +64,7 @@ class SyncModule implements Module {
     required Transactor transactor,
     required SnapshotQueue snapshotQueue,
     required BlobStore blobStore,
+    required Future<void> unnamedBlobsDropped,
     required ApiClient Function(Uri baseUrl, String token) createApiClient,
     Duration interval = const Duration(seconds: 5),
     Duration exitPushTimeout = const Duration(seconds: 2),
@@ -76,7 +80,8 @@ class SyncModule implements Module {
        _snapshotQueue = snapshotQueue,
        _blobStore = blobStore,
        _createApiClient = createApiClient,
-       _exitPushTimeout = exitPushTimeout {
+       _exitPushTimeout = exitPushTimeout,
+       _logger = logger ?? Logger('SyncModule') {
     _scheduler = SyncScheduler(
       activation: _activations.stream,
       interval: interval,
@@ -96,6 +101,31 @@ class SyncModule implements Module {
     // debounce window *plus* the rest of the tick — up to ten seconds of a
     // checkmark over an undelivered change.
     _snapshotQueue.onQueuedWith(refreshStatus);
+    // No session is assembled until the launch has dropped the blobs a
+    // process sealed and died before naming. Assembling one builds a
+    // `BlobService`, the only thing that seals, and a copy sealed while the
+    // drop still runs would be pending and unnamed -- exactly what it drops
+    // (`UnnamedBlobDrop`). Held by the code rather than by the first tick
+    // being five seconds away.
+    unawaited(
+      unnamedBlobsDropped.then(
+        (_) => _followSessions(),
+        onError: (Object error, StackTrace stackTrace) {
+          _logger.severe(
+            'the launch drop failed; sync starts without it',
+            error,
+            stackTrace,
+          );
+          _followSessions();
+        },
+      ),
+    );
+  }
+
+  /// Starts following the session, once nothing can seal before the launch
+  /// drop has run.
+  void _followSessions() {
+    if (_teardown != null) return;
     _session.addListener(_onSessionChanged);
     // With whatever it already holds: `main.dart` restores a session before
     // `runApp`, so a returning user must not wait for a transition that
@@ -131,6 +161,8 @@ class SyncModule implements Module {
   /// that waits at all. See [deliverOnTheWayOut].
   final Duration _exitPushTimeout;
 
+  final Logger _logger;
+
   /// Required, and deliberately: the client it builds carries the session's
   /// token and the hook that reports it being refused
   /// (`AuthModule.authenticatedClient`), and a default would let a caller
@@ -146,6 +178,9 @@ class SyncModule implements Module {
 
   late final SyncScheduler _scheduler;
   late final SyncStatusTracker _tracker;
+
+  late final _WatchedWhileListened<Set<String>> _pendingUploads =
+      _WatchedWhileListened(_blobStore.watchPendingUploads, const {});
 
   /// The token the current stack was built for, or null while suspended.
   /// The same identity the sign-in gate keys its widget on.
@@ -228,6 +263,41 @@ class SyncModule implements Module {
   /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
   Future<int> queuedBlobDeleteCount() => _blobStore.queuedDeleteCount();
 
+  /// How many pictures this device still owes the server the bytes of: the
+  /// pending uploads some note names.
+  ///
+  /// Beside [queuedBlobDeleteCount] and for the same one reader, signing
+  /// out. A note no longer waits for its bytes, so every other device holds
+  /// a note whose picture only this device has; signing out with one leaves
+  /// them a grey box for good. A blob no note names is not counted -- it is
+  /// never uploaded, and nothing is lost with it.
+  Future<int> pendingUploadCount() async {
+    final pending = (await _blobStore.pendingUploads()).toSet();
+    return (await _recordGateway.addressesNamedAmong(pending)).length;
+  }
+
+  /// The blobs this device sealed that the server has not confirmed, kept
+  /// current for as long as the app runs.
+  ///
+  /// What a picture's "not on the server yet" mark is drawn from. A value to
+  /// listen to rather than a stream per picture: every tile on screen reads
+  /// one query's answer, and a widget test pumps a value where awaiting a
+  /// database stream would hang
+  /// (`frontend/doc/architecture/testing.md`). It answers with no session
+  /// too: what is pending belongs to the device.
+  ///
+  /// **Current only while something listens.** The query runs from the first
+  /// listener to the last, so [ValueListenable.value] read with nobody
+  /// listening is whatever the last listener saw.
+  ValueListenable<Set<String>> get pendingUploads => _pendingUploads;
+
+  /// Each address whose bytes a transfer pass fetched after something drew
+  /// it as not there yet (`BlobStore.arrivals`).
+  ///
+  /// A drawing that hears its own address looks again. Nothing else does:
+  /// a failed image load is never retried by the framework on its own.
+  Stream<String> get blobArrivals => _blobStore.arrivals;
+
   /// How many versions this device pulled and could not apply
   /// (`doc/adr/0024-unapplicable-records-are-quarantined.md` §8).
   ///
@@ -286,18 +356,20 @@ class SyncModule implements Module {
   /// with no session has nothing to attach to.
   BlobService? get blobService => _blobService;
 
-  /// Asks for a flush now, joining one already in flight rather than
-  /// starting a second.
+  /// Asks for a flush and a transfer pass now, each joining one already in
+  /// flight rather than starting a second, and asks for every picture still
+  /// waiting on its bytes without its back-off.
   ///
-  /// Returns what that flush did. It does not throw: a request arriving
+  /// Returns what the flush did. It does not throw: a request arriving
   /// with no session comes back as [SyncSkipped], because asking a
   /// signed-out app to sync is a state, not a failure.
   ///
   /// It answers for the activation the scheduler has *received*, and the
   /// link between the two is a stream. A request made in the same turn of
   /// the event loop as a sign-in is therefore one event early and reports
-  /// [SyncSkipReason.suspended]; real callers are button presses, which are
-  /// frames later, and the periodic loop covers the gap regardless.
+  /// [SyncSkipReason.suspended], and so is one made before the launch drop
+  /// has finished; real callers are button presses, which are frames later,
+  /// and the periodic loop covers the gap regardless.
   Future<SyncOutcome> syncNow() => _scheduler.syncNow();
 
   /// Makes what is buffered durable, then tries to deliver it, as the app
@@ -327,12 +399,16 @@ class SyncModule implements Module {
   /// when it does not finish, because a queue row is forgotten only once the
   /// server has acknowledged it — so the next launch sends it.
   ///
+  /// **No transfer is started or waited for.** The window is for the edit;
+  /// an upload the platform cuts off stays pending and goes at the next
+  /// launch.
+  ///
   /// Safe to call more than once for a single exit, which the caller relies
-  /// on: `flushAll` is a no-op with an empty buffer, and [syncNow] joins a
-  /// flush already in flight rather than starting a second.
+  /// on: `flushAll` is a no-op with an empty buffer, and the flush joins one
+  /// already in flight rather than starting a second.
   Future<void> deliverOnTheWayOut() async {
     await _snapshotQueue.flushAll();
-    await _scheduler.syncNow().timeout(
+    await _scheduler.flushNow().timeout(
       _exitPushTimeout,
       onTimeout: () => const SyncSkipped(SyncSkipReason.timedOut),
     );
@@ -354,6 +430,7 @@ class SyncModule implements Module {
   }
 
   Future<void> _tearDown() async {
+    _pendingUploads.dispose();
     // Before the scheduler, which owns the `updateRequired` notifier the
     // tracker listens to. Disposing a notifier that still has listeners is
     // the kind of thing that surfaces as a flake three tests later.
@@ -406,13 +483,16 @@ class SyncModule implements Module {
       envelope: BlobEnvelope(suite: _cryptoSuite, keyring: keyring),
       store: _blobStore,
       transport: blobTransport,
-      // Reported by the service and not by the engine, because the rule is
-      // "a phase is published only where there is work" and only this knows
-      // whether anything is pending.
-      onActivity: _tracker.reportActivity,
     );
     _blobService = blobs;
     return SyncActive(
+      transfers: AttachmentTransfers(
+        blobs: blobs,
+        recordGateway: _recordGateway,
+        // A source of its own on the tracker, because a flush ending during
+        // an upload would otherwise settle the icon over bytes still going.
+        onActivity: _tracker.reportTransferActivity,
+      ),
       engine: SyncEngine(
         syncRepository: _syncRepository,
         quarantine: _quarantine,
@@ -425,11 +505,6 @@ class SyncModule implements Module {
         // so it would have to re-find whichever engine is current.
         onActivity: _tracker.reportActivity,
         deliverBlobDeletes: blobs.deletePending,
-        deliverPendingBlobs: blobs.uploadPending,
-        // The store rather than the service: this is a read of what is
-        // outstanding, and the service's job is the uploading.
-        pendingBlobUploads: () async =>
-            (await _blobStore.pendingUploads()).toSet(),
         transport: HttpSyncTransport(
           apiClient: SyncApiClient(apiClient),
           codec: Aead1SyncCodec(suite: _cryptoSuite, keyring: keyring),
@@ -440,5 +515,59 @@ class SyncModule implements Module {
         apiClient.close();
       },
     );
+  }
+}
+
+/// A value that follows a database query only while something listens to it.
+///
+/// **Subscribed at the first listener and cancelled at the last**, not for
+/// the module's lifetime. Cancelling a drift query stream schedules a
+/// zero-length cleanup timer, and closing the database waits for it: a
+/// subscription torn down only with the module outlives the pump a widget
+/// test's teardown fires that timer with, and the close never returns. Tied
+/// to its listeners, it ends with the widgets that drew it, and a screen
+/// with no picture on it runs no query at all.
+class _WatchedWhileListened<T> extends ChangeNotifier
+    implements ValueListenable<T> {
+  _WatchedWhileListened(this._watch, this._value);
+
+  final Stream<T> Function() _watch;
+  T _value;
+  StreamSubscription<T>? _subscription;
+
+  @override
+  T get value => _value;
+
+  @override
+  void addListener(VoidCallback listener) {
+    final first = !hasListeners;
+    super.addListener(listener);
+    if (!first) return;
+    _subscription = _watch().listen((value) {
+      _value = value;
+      notifyListeners();
+    });
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (hasListeners) return;
+    _stopWatching();
+  }
+
+  @override
+  void dispose() {
+    _stopWatching();
+    super.dispose();
+  }
+
+  /// Not awaited, for the reason `SyncScheduler._tearDown` documents:
+  /// `cancel()` unlinks synchronously but returns a root-zone future that
+  /// never resumes under a fake clock.
+  void _stopWatching() {
+    final subscription = _subscription;
+    _subscription = null;
+    if (subscription != null) unawaited(subscription.cancel());
   }
 }

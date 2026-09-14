@@ -13,7 +13,9 @@ closes first, the queue rows stay intact and go out next time.
 
 Both halves of that exit are built, and both are one method:
 `SyncModule.deliverOnTheWayOut` flushes the queue and then asks the
-scheduler to sync. The order is load-bearing rather than incidental — the
+scheduler for a flush (`flushNow`) — and **no transfer pass**: the window is
+for the edit, and an upload the platform cuts off stays pending for the next
+launch. The order is load-bearing rather than incidental — the
 flush makes queue rows and the push reads them, so a push that ran first
 would carry the previous version. The flush happens even with nobody signed
 in, because durability does not depend on there being a session; only the
@@ -35,25 +37,48 @@ on the server's acknowledgement, so nothing is lost either way.
 
 **Two components own the loop, and `app.dart` owns neither.**
 
-- **`SyncScheduler`** (`sync/domain/`) says *when* a flush runs, next to the
-  engine that says what one does. It holds the interval, the timer, the
-  in-flight guard, the preconditions and the policy for a failed sync, and
-  builds nothing: every dependency arrives through its constructor, which
-  is what lets it be tested without a widget tree or a network.
+- **`SyncScheduler`** (`sync/domain/`) says *when* a flush and a transfer
+  pass run, next to the engine and the transfers that say what each does. It
+  holds the interval, the timer, the two in-flight guards, the preconditions
+  and the policy for a failed sync, and builds nothing: every dependency
+  arrives through its constructor, which is what lets it be tested without a
+  widget tree or a network.
 - **`SyncModule`** (`sync/`) is the feature's module. It is the only place
   the per-session stack is assembled — `ApiClient` → `SyncApiClient` →
-  `Aead1SyncCodec` → `HttpSyncTransport` → `SyncEngine` — and the only
-  place sync names what it needs from elsewhere. It publishes `syncNow()`
-  and a stream of outcomes; `SyncEngine` is deliberately *not* on the
-  provider context, because a caller reaching it directly walks around the
-  in-flight guard.
+  `Aead1SyncCodec` → `HttpSyncTransport` → `SyncEngine`, and beside it
+  `BlobService` → `AttachmentTransfers` — and the only place sync names what
+  it needs from elsewhere. It publishes `syncNow()` and a stream of outcomes;
+  `SyncEngine` is deliberately *not* on the provider context, because a
+  caller reaching it directly walks around the in-flight guard.
+
+**Two passes, two guards, one tick.** Each tick starts a flush unless one is
+in flight and a transfer pass unless one is in flight
+([`attachments.md`](attachments.md#transfers-beside-the-flush)), so a tick
+during a long upload still pushes the edit typed meanwhile, and a tick during
+a slow flush still starts the next pass. `syncNow` starts both, first making
+every wanted picture due at once, and answers with the flush's outcome; a
+pass publishes no outcome, because what a transfer did is not what the shell
+reports as sync's health. A second timer was not added: it would duplicate
+the activation handling, the suspension and the teardown for nothing.
+
+**A release cancels the pass and waits for the flush.** `_release` tells the
+pass to stop and forgets it at once, then waits for a flush in flight as it
+always did, then closes the client. The pass writes nothing once it has seen
+the cancel, the closing client aborts its request, and the next stack starts
+a pass of its own without waiting for that request to end. Signing out
+therefore never waits for a ten-megabyte upload; the blob stays pending.
 
 **The preconditions arrive as a value, not a poll.** The module derives a
 `SyncActivation` from `AuthService.session`: a session *and* a keyring
-produce `SyncActive`, carrying the engine and the hook that releases it;
+produce `SyncActive`, carrying the engine, the transfers and the hook that
+releases them;
 either one going produces `SyncSuspended`. The scheduler subscribes, so a
 suspension stops the loop entirely rather than leaving it to discover a
-missing session per tick. The preconditions are then explicit — a session, a
+missing session per tick. **The module follows the session only once the
+launch drop has finished** (`UnnamedBlobDrop`, handed to it as a future): a
+stack builds a `BlobService`, which can seal, and a picture sealed while the
+drop runs would be pending and unnamed — what the drop removes
+([`attachments.md`](attachments.md#a-picture-no-note-row-names-can-still-be-the-only-copy-a-queued-branch-needs)). The preconditions are then explicit — a session, a
 keyring, no flush in flight, not disposed, and this build not being below
 the server's API floor — and a tick that fails one is skipped, never queued.
 

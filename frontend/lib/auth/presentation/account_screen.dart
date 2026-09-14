@@ -107,9 +107,13 @@ class AccountScreen extends StatelessWidget {
     // freed go on counting against the account
     // (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
     final undeleted = await sync.queuedBlobDeleteCount();
+    // So is a picture whose bytes have not gone up. Its note already reached
+    // the other devices, and this device holds the only copy of what they
+    // are waiting to draw.
+    final unuploaded = await sync.pendingUploadCount();
     if (!context.mounted) return;
 
-    final unsynced = sync.status.value.pendingChanges + undeleted;
+    final unsynced = sync.status.value.pendingChanges + undeleted + unuploaded;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(

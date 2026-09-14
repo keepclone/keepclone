@@ -27,6 +27,7 @@ import '../../domain/note_service.dart';
 import '../attachments/attachment_grid_plan.dart';
 import '../attachments/attachment_grid_view.dart';
 import '../attachments/attachment_viewer.dart';
+import '../attachments/attachment_watch.dart';
 import '../attachments/blob_image.dart';
 import '../conflict_review/conflict_review_screen.dart';
 import '../conflict_review/note_copy_text.dart';
@@ -828,6 +829,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               attachments: attachmentsInCollageOrder(session.attachments),
               initialIndex: index,
               blobService: () => syncModule.blobService,
+              watch: AttachmentWatch(
+                pendingUploads: syncModule.pendingUploads,
+                arrivals: syncModule.blobArrivals,
+              ),
               onRemove: readOnly
                   ? null
                   : (attachment) =>
@@ -1468,6 +1473,10 @@ class _AttachmentGrid extends StatelessWidget {
             imageFor: (index) => BlobImage(
               plan.tiles[index].attachment.ciphertextHash,
               blobService: () => syncModule.blobService,
+            ),
+            watch: AttachmentWatch(
+              pendingUploads: syncModule.pendingUploads,
+              arrivals: syncModule.blobArrivals,
             ),
             onOpen: onOpen,
           ),

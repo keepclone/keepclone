@@ -4,19 +4,23 @@ import 'record_kind.dart';
 /// (`doc/adr/0028-outbox-gate.md`).
 ///
 /// A fact about the row, recorded on the row: the gate either releases a row
-/// or sets it aside under one of these, and there is no seventh. A row with
+/// or sets it aside under one of these, and there is no sixth. A row with
 /// no reason is queued, which is what every push carries.
 ///
 /// They differ in what clears them, and that is the whole reason they are
-/// separate values rather than one "held" flag. Five are recomputed on
+/// separate values rather than one "held" flag. Four are recomputed on
 /// every gate pass and clear the moment the fact behind them does;
 /// [rejectedPermanently] is the one that stays, because nothing this device
 /// can do to the same bytes will make the server accept them.
 ///
-/// [frozenByOwningDomain] and [blobsNotYetStored] are the two that are
-/// **not a fault**. Every other value here is something gone wrong that a
-/// surface should report; those two are the user typing and the user
-/// attaching a photograph.
+/// [frozenByOwningDomain] is the one that is **not a fault**. Every other
+/// value here is something gone wrong that a surface should report; that
+/// one is the user typing.
+///
+/// **None is about attachments.** A note goes out as soon as it is written
+/// and its bytes follow on a pass of their own, so a sibling can hold the
+/// note before the picture and draws the space it reserves
+/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §7).
 enum OutboxHold {
   /// The row's parent is no longer the record's head, so pushing it would
   /// overwrite content this device has already seen
@@ -59,23 +63,6 @@ enum OutboxHold {
   /// write one (`doc/adr/0026-payload-format-versioning.md`). Cleared by
   /// upgrading the app, never by anything arriving.
   needsANewerWriter,
-
-  /// The record names blobs the server has not got, so a sibling that
-  /// received it could not fetch what it points at
-  /// (`doc/adr/0034-attachments-are-a-list-on-the-note-record.md`). A blob
-  /// is addressed by the hash of its bytes, so there is no other way to
-  /// resolve the reference -- the row waits for the upload.
-  ///
-  /// **The one hold nobody has to decide anything about.** Every other
-  /// value here waits on a person or a build: a repair, a closed editor, an
-  /// upgrade, a bug report. This one clears on the next flush that finishes
-  /// the upload, which is usually the same one -- the delivery runs between
-  /// the pull and the push -- and what leaves it standing is being offline.
-  ///
-  /// **Not a fault**, for that reason. Attaching an image is not something
-  /// gone wrong, and a surface that reported it would turn taking a
-  /// photograph into an error state. The edit still counts as undelivered.
-  blobsNotYetStored,
 }
 
 /// The error type kept on a row the server refused **without naming it**,

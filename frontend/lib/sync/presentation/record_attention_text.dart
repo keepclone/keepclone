@@ -37,11 +37,10 @@ String kindLabelFor(RecordKind? kind) => switch (kind) {
 
 /// Why an edit of the user's has not gone out.
 ///
-/// Exhaustive over the enum, [OutboxHold.frozenByOwningDomain] and
-/// [OutboxHold.blobsNotYetStored] included — which only the editor renders,
-/// because the records screen filters both rows out. They are here so the
-/// branches exist and are tested rather than falling into somebody's
-/// default.
+/// Exhaustive over the enum, [OutboxHold.frozenByOwningDomain] included —
+/// which only the editor renders, because the records screen filters that
+/// row out. It is here so the branch exists and is tested rather than
+/// falling into somebody's default.
 String reasonForRow(OutboxHoldDetail row) => switch (row.hold) {
   OutboxHold.conflict =>
     'This change is waiting behind a newer version of the record. It goes '
@@ -55,8 +54,6 @@ String reasonForRow(OutboxHoldDetail row) => switch (row.hold) {
   OutboxHold.needsANewerWriter =>
     'This record was written by a newer version of the app. Update this '
         'app to edit it.',
-  OutboxHold.blobsNotYetStored =>
-    'This change goes out once its attachments have finished uploading.',
 };
 
 /// The server's own reason, when it named one.

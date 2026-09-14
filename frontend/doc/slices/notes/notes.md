@@ -42,20 +42,32 @@ no foreign key, so a row can name a note that no longer exists.
 A note owns its text, its labels and the blobs it points at. The last of
 those is a list of references on the record
 ([ADR-0034](../../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md))
-over a `note_attachments` relation locally, and `NoteService.attach` and
-`detach` are the whole of what this slice does with one *reference*: the
-bytes belong to sync's blob pipeline
-([`attachments.md`](../../architecture/attachments.md)), and detaching
-removes a reference without touching them.
+over a `note_attachments` relation locally. `NoteService.attach` puts a
+reference on a note and `detach` takes one off; the bytes belong to sync's
+blob pipeline ([`attachments.md`](../../architecture/attachments.md)).
+
+**Taking a picture off deletes it, and which blobs go is this slice's
+decision.** An attachment belongs to one note
+([ADR-0014](../../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+§4-§5), so the entry `detach` drops is the last one naming its blob. The same
+holds for keep mine dropping a picture only the original had, and for a note
+leaving the device. Each queues the blob's delete in the transaction that
+drops the entry (`NoteService._deleteDropped`, through
+`BlobStore.queueDelete`), and sync's record flush then removes the bytes and
+tells the account
+([`attachments.md`](../../architecture/attachments.md#deleting-is-an-act)).
+Applying a version from the account deletes nothing.
 
 **Where a picture comes in is this slice's too.** The camera and the gallery
 sit behind `NoteImageSource`, with `image_picker` named in one adapter and
 nowhere else, and `AttachableImage` is what judges a picked picture — size,
 type, dimensions — before a byte is sealed
 ([`attachments.md`](../../architecture/attachments.md), "Where the bytes
-come in"). Sync asks this slice which hashes
-a queued note names, through `NoteRecordHandler.blobsIn`, rather than reading
-the field itself.
+come in"). Sync asks this slice which of its
+pending addresses a note names — before uploading one, through
+`NoteRecordHandler.addressesNamedAmong` over `note_attachments` — and which
+hashes a queued note names, before the launch drops a pending blob, through
+`NoteRecordHandler.blobsIn`; it never reads the field itself.
 
 **A photograph is content.** `holdsContent` asks for a title, body text *or*
 an attachment, which is what keeps a note whose only content is a picture
@@ -67,7 +79,8 @@ title, on the card and in the editor alike
 from the dimensions on the record and never from a byte, which is what keeps a
 card measurable before it is built; `BlobImage` is the one place a screen here
 calls `BlobService.open`, and a tile in the editor opens a viewer whose bar
-calls `detach` and nothing else. The bytes stay sync's throughout.
+calls `detach` and nothing else, after asking "Delete this image?". The bytes
+stay sync's throughout; which of them go is decided here.
 
 ## Where its rules live
 

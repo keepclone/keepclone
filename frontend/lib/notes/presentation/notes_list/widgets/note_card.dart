@@ -11,6 +11,7 @@ import '../../../domain/note_preview.dart';
 import '../../../../sync/domain/blob_service.dart';
 import '../../attachments/attachment_grid_plan.dart';
 import '../../attachments/attachment_grid_view.dart';
+import '../../attachments/attachment_watch.dart';
 import '../../attachments/blob_image.dart';
 import '../../preview/note_preview_plan.dart';
 import '../../preview/note_preview_view.dart';
@@ -204,6 +205,7 @@ class NoteCard extends StatelessWidget {
     required this.onTap,
     this.attachments = AttachmentGridPlan.empty,
     this.blobService,
+    this.attachmentWatch,
     this.onLongPress,
     this.onPressMove,
     this.onPressEnd,
@@ -240,6 +242,11 @@ class NoteCard extends StatelessWidget {
   /// (`../../attachments/blob_image.dart`). Null draws every tile as a
   /// picture that has not arrived, which is what it is.
   final BlobService? Function()? blobService;
+
+  /// What the collage's tiles watch about their blobs -- the mark while a
+  /// picture is not on the server, a fresh load when its bytes arrive -- or
+  /// null where they watch nothing. Neither changes a tile's box.
+  final AttachmentWatch? attachmentWatch;
 
   /// What is outstanding about this note's record, or null when nothing is.
   ///
@@ -365,7 +372,11 @@ class NoteCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (attachments.rows.isNotEmpty) ...[
-                    AttachmentGridView(plan: attachments, imageFor: _imageFor),
+                    AttachmentGridView(
+                      plan: attachments,
+                      imageFor: _imageFor,
+                      watch: attachmentWatch,
+                    ),
                     const SizedBox(height: NoteCardGeometry.attachmentGridGap),
                   ],
                   Row(

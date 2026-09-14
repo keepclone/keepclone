@@ -1,3 +1,4 @@
+import 'attachment_transfers.dart';
 import 'sync_engine.dart';
 
 /// Whether sync may run at all, as one value rather than a poll.
@@ -18,11 +19,19 @@ sealed class SyncActivation {
   const SyncActivation();
 }
 
-/// A session and a keyring exist, so [engine] may run.
+/// A session and a keyring exist, so [engine] and [transfers] may run.
 final class SyncActive extends SyncActivation {
-  const SyncActive({required this.engine, required this.release});
+  const SyncActive({
+    required this.engine,
+    required this.transfers,
+    required this.release,
+  });
 
   final SyncEngine engine;
+
+  /// The session's attachment transfers, run beside [engine]'s flush rather
+  /// than inside it.
+  final AttachmentTransfers transfers;
 
   /// Releases the stack behind [engine] — closing its `ApiClient`.
   ///
@@ -31,6 +40,9 @@ final class SyncActive extends SyncActivation {
   /// that knows when that is; the assembler that built the stack does not.
   /// Passing the hook with the thing it tears down removes a cross-component
   /// ordering there is otherwise no way to get right.
+  ///
+  /// A transfer pass is not waited for: the scheduler cancels it first, and
+  /// closing the client is what aborts the request it may still be making.
   final Future<void> Function() release;
 }
 

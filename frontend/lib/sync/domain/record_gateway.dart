@@ -335,12 +335,30 @@ class RecordGateway {
   Future<bool> isFrozen(RecordKind kind, String recordId) =>
       _handlerFor(kind).isFrozen(recordId);
 
-  /// Which blobs the queued version in [contentJson] needs the account to
-  /// have.
+  /// Which of [ciphertextHashes] some record on this device names now, read
+  /// from each domain's own tables.
   ///
-  /// Decodes and routes, the way [resolveFork] does: the gate hands over a
+  /// Asked of every kind, because an address says nothing about which kind
+  /// would name it; a kind with nothing to say answers none
+  /// (`doc/adr/0023-records-route-to-their-domain.md`). An empty question
+  /// asks nobody.
+  Future<Set<String>> addressesNamedAmong(Set<String> ciphertextHashes) async {
+    if (ciphertextHashes.isEmpty) return const {};
+    final named = <String>{};
+    for (final handler in _handlers.values) {
+      named.addAll(await handler.addressesNamedAmong(ciphertextHashes));
+    }
+    return named.intersection(ciphertextHashes);
+  }
+
+  /// Which blobs the queued version in [contentJson] names.
+  ///
+  /// Decodes and routes, the way [resolveFork] does: the caller hands over a
   /// payload it never looks inside, and the kind that owns the record
   /// answers (`doc/adr/0023-records-route-to-their-domain.md`).
+  ///
+  /// Throws [UnreadableRecord] for a payload that does not decode far enough
+  /// to name its kind.
   Set<String> blobsIn(String contentJson) {
     final payload = RecordPayload.decode(contentJson);
     return _handlerFor(payload.kind).blobsIn(payload.json);

@@ -99,16 +99,26 @@ class NoteRecordHandler extends RecordHandler<NoteSnapshot> {
   @override
   Future<bool> isFrozen(String recordId) => _notes.isHolding(recordId);
 
+  /// Which of [ciphertextHashes] some note on this device names, trashed
+  /// notes included.
+  ///
+  /// The only kind that names any, which is why the hook defaults to none.
+  /// A trashed note counts because it is restorable, and its picture has to
+  /// be on the account when it comes back.
+  @override
+  Future<Set<String>> addressesNamedAmong(Set<String> ciphertextHashes) =>
+      _notes.namedAmong(ciphertextHashes);
+
   /// The addresses the note's `attachments` list names.
   ///
   /// The only kind that names any, which is why the hook defaults to none.
   ///
   /// **Read defensively, unlike [jsonToPayload].** An entry the reader
   /// would refuse contributes nothing here rather than raising: this runs
-  /// inside the gate's pass over every queued row, and a throw there would
-  /// stop the flush for records that have nothing wrong with them. A
-  /// payload that malformed is held by the reader anyway, with a reason
-  /// that says so (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
+  /// over every queued row at launch, and a throw there would stop the pass
+  /// for records that have nothing wrong with them. A payload that
+  /// malformed is held by the reader anyway, with a reason that says so
+  /// (`doc/adr/0024-unapplicable-records-are-quarantined.md`).
   @override
   Set<String> blobsIn(Map<String, Object?> json) {
     final entries = json['attachments'];

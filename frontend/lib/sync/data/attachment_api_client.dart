@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import '../../core/network/api_client.dart';
 
-/// The address this account never stored anything at.
+/// An address this account has stored nothing at yet.
 ///
 /// The server's own code, matched rather than parsed
 /// (`attachment/dto/AttachmentDtos.kt`). It is an answer about bytes that may
@@ -50,8 +50,9 @@ class AttachmentApiClient {
 
   /// The bytes stored at [ciphertextHash], exactly as they were uploaded.
   ///
-  /// Throws [ApiException] with [blobNotFound] when this account never stored
-  /// anything at the address, and with [blobDeleted] when a device deleted it.
+  /// Throws [ApiException] with [blobNotFound] when this account holds
+  /// nothing at the address yet, and with [blobDeleted] when a device deleted
+  /// it.
   Future<Uint8List> download(String ciphertextHash) =>
       _api.getBytes('/attachment/blobs/$ciphertextHash');
 

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../../sync/domain/blob_service.dart';
 import '../../domain/note_attachment.dart';
+import 'attachment_watch.dart';
 import 'blob_image.dart';
+import 'upload_badge.dart';
 
 /// One note's pictures, full screen, in the order the collage drew them.
 ///
@@ -27,6 +29,7 @@ class AttachmentViewer extends StatefulWidget {
     required this.attachments,
     required this.initialIndex,
     required this.blobService,
+    this.watch,
     this.onRemove,
   });
 
@@ -39,6 +42,11 @@ class AttachmentViewer extends StatefulWidget {
 
   /// The account's attachment pipeline, asked when a picture loads.
   final BlobService? Function() blobService;
+
+  /// What each picture watches about its blob -- the mark while it is not
+  /// on the server, a fresh load when its bytes arrive -- or null where none
+  /// does.
+  final AttachmentWatch? watch;
 
   /// Takes the picture on screen off the note, which deletes it, or null on a
   /// note that refuses edits -- the trash, and a record the account cannot
@@ -128,6 +136,7 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
         itemBuilder: (context, index) => _Picture(
           attachment: widget.attachments[index],
           blobService: widget.blobService,
+          watch: widget.watch,
         ),
       ),
     );
@@ -181,27 +190,62 @@ Future<bool> _confirmDeletion(BuildContext context) async {
 /// `contain` rather than `cover`: this is the screen the picture came here to
 /// be looked at on, so none of it is cut off.
 class _Picture extends StatelessWidget {
-  const _Picture({required this.attachment, required this.blobService});
+  const _Picture({
+    required this.attachment,
+    required this.blobService,
+    required this.watch,
+  });
+
+  /// How far the mark sits in from the screen's corner: the page is the
+  /// tile here, and its corner is the one a tile's mark is in.
+  static const double _badgeInset = 16;
 
   final NoteAttachment attachment;
   final BlobService? Function() blobService;
+  final AttachmentWatch? watch;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Image(
-        image: BlobImage(attachment.ciphertextHash, blobService: blobService),
-        fit: BoxFit.contain,
-        semanticLabel: 'Image',
-        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
-            frame == null ? const _Waiting() : child,
-        errorBuilder: (context, error, stackTrace) {
-          reportIfTheServerIsWrong(error);
-          return blobCanStillArrive(error)
-              ? const _Waiting()
-              : const _Missing();
-        },
-      ),
+    final image = BlobImage(
+      attachment.ciphertextHash,
+      blobService: blobService,
+    );
+    final watch = this.watch;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RedrawnOnArrival(
+          ciphertextHash: attachment.ciphertextHash,
+          image: image,
+          arrivals: watch?.arrivals,
+          builder: (context) => Center(
+            child: Image(
+              image: image,
+              fit: BoxFit.contain,
+              semanticLabel: 'Image',
+              frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
+                  frame == null ? const _Waiting() : child,
+              errorBuilder: (context, error, stackTrace) {
+                reportIfTheServerIsWrong(error);
+                return blobCanStillArrive(error)
+                    ? const _Waiting()
+                    : const _Missing();
+              },
+            ),
+          ),
+        ),
+        if (watch != null)
+          Positioned(
+            right: _badgeInset,
+            bottom: _badgeInset,
+            child: SafeArea(
+              child: UploadBadge(
+                ciphertextHash: attachment.ciphertextHash,
+                pendingUploads: watch.pendingUploads,
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -221,12 +265,13 @@ class _Waiting extends StatelessWidget {
   Widget build(BuildContext context) => const ColoredBox(color: Colors.black);
 }
 
-/// What the screen says for a blob the account does not hold and never
-/// deleted.
+/// What the screen says for bytes that arrived and can never be drawn: they
+/// are not the bytes the address names, or not a blob this build reads.
 ///
 /// A sentence here and a glyph on the tile: there is room for one, and a
-/// person who opened a picture deliberately is owed the reason it is not
-/// there.
+/// person who opened a picture deliberately is owed being told it is not
+/// coming. It does not say why, because nothing the person can do follows
+/// from either reason.
 class _Missing extends StatelessWidget {
   const _Missing();
 
@@ -242,11 +287,11 @@ class _Missing extends StatelessWidget {
               Icons.broken_image_outlined,
               size: 48,
               color: Colors.white70,
-              semanticLabel: 'This image is no longer on the account',
+              semanticLabel: 'This image cannot be displayed',
             ),
             SizedBox(height: 12),
             Text(
-              'This image is no longer on the account.',
+              'This image cannot be displayed.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white70),
             ),

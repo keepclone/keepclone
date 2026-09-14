@@ -52,7 +52,7 @@ device settles every note it owes in one pass.
 
 **Every one of those checks is the same seam now**: `SyncEngine._gate`, run
 between the pull and the push, which reads the whole outbox and answers per
-record with one of six reasons or with nothing
+record with one of five reasons or with nothing
 ([ADR-0028](../../../doc/adr/0028-outbox-gate.md)) —
 
 - `frozen-by-quarantine`, from the quarantine ledger: the record has a
@@ -86,20 +86,14 @@ record with one of six reasons or with nothing
   answering per record — the batch that provoked it. Every server reason but
   `record_version_moved` lands here; that one names where the record is
   rather than anything about the bytes, and the next pass clears it.
-- `blobs-not-yet-stored`, from the pending-upload set: the record names a
-  blob this device has sealed and the server has not confirmed, so a sibling
-  receiving it could not fetch what it points at
-  ([ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)).
-  Which hashes a record names is asked of the domain that owns it
-  (`RecordGateway.blobsIn` → `RecordHandler.blobsIn`, a virtual defaulting
-  to the empty set), never read off the payload here — the note's field is
-  not something sync understands generically
-  ([ADR-0023](../../../doc/adr/0023-records-route-to-their-domain.md)).
-  **Last in the precedence**, after the fork check, because every reason
-  above it is something this device cannot resolve on its own and this one
-  resolves itself: the blob delivery runs between the pull and the push, so
-  an online pass uploads the bytes and releases the row in the same flush.
-  A record that is both forked and waiting on bytes reports the fork.
+**An attachment is not a reason.** A note naming a picture whose bytes the
+server has not confirmed goes out like any other record: its bytes follow on
+the transfer pass beside the flush, and a sibling that receives the note
+first draws the space its dimensions reserve
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+§6-§7, [`attachments.md`](attachments.md)). Holding it would turn every
+attachment problem — offline, too large, a full account — into a note that
+does not sync.
 
 All but one are recomputed on every pass, so nothing has to remember that a
 hold cleared. `rejected-permanently` is the exception, and its two ways out
@@ -117,24 +111,13 @@ the domain only if it has not answered, so a record that is both broken and
 open in an editor records the quarantine — the remedy outranks the
 reassurance.
 
-**Two of the six are not faults**, and both are filtered out of everything
-the shell derives ([`sync-status.md`](sync-status.md)), leaving their rows
+**One of the five is not a fault**, and it is filtered out of everything
+the shell derives ([`sync-status.md`](sync-status.md)), leaving its rows
 where they belong — inside the pending count, as edits that are waiting.
-`frozen-by-owning-domain` is the user typing, and `blobs-not-yet-stored` is
-the user attaching a photograph; neither is anything gone wrong, and a
-surface that coloured for them would turn both into error states. The
-editor's own strip is the one place either is worded, because it is the one
+`frozen-by-owning-domain` is the user typing; it is nothing gone wrong, and a
+surface that coloured for it would turn typing into an error state. The
+editor's own strip is the one place it is worded, because it is the one
 surface that reads the whole of `held`.
-
-**The pending set is read once per pass, and its emptiness is
-load-bearing.** With no upload outstanding, no queued payload is decoded at
-all — `_gate` asks `BlobStore.pendingUploads` before it asks anything about
-a record. A note payload is capped at a megabyte and the gate runs on every
-five-second tick, so a version that decoded first and compared afterwards
-would pass every test and cost a phone its battery. For the same reason the
-read is total: a queued row whose payload cannot be decoded names no blobs
-and goes to the server, rather than stopping the flush for every record that
-is fine.
 
 **The domain hold stays where it is.** The table
 (`notes/data/held_note_versions_table.dart`), the write

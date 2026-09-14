@@ -8,9 +8,9 @@ import '../data/attachment_api_client.dart';
 /// What the account answered when asked for a blob's bytes.
 ///
 /// Three answers and not bytes-or-null, because two of them send a device
-/// opposite ways: an address nothing was stored at yet may still receive its
-/// bytes, and one a device deleted never will
-/// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
+/// opposite ways: an address nothing is stored at yet is asked for again,
+/// because a note goes out before its bytes, and one a device deleted never
+/// will be (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §5).
 sealed class BlobDownload {
   const BlobDownload();
 }
@@ -22,9 +22,13 @@ final class BlobArrived extends BlobDownload {
   final Uint8List bytes;
 }
 
-/// Nothing was ever stored at the address on this account.
-final class BlobNeverStored extends BlobDownload {
-  const BlobNeverStored();
+/// Nothing is stored at the address on this account yet.
+///
+/// Not "never": the device that sealed the blob pushes the note naming it
+/// first and uploads the bytes on a pass of its own, so a sibling can hold
+/// the note before the account holds the picture.
+final class BlobNotYetOnAccount extends BlobDownload {
+  const BlobNotYetOnAccount();
 }
 
 /// A device deleted the blob, and the address stays refused.
@@ -47,7 +51,7 @@ abstract interface class BlobTransport {
 
   /// What the account holds at [ciphertextHash].
   ///
-  /// An address never stored and an address deleted are answers rather than
+  /// An address not yet stored and an address deleted are answers rather than
   /// failures, so they come back as values; everything else -- unreachable, a
   /// timeout, a 5xx -- throws, as every other call does.
   Future<BlobDownload> download(String ciphertextHash);
@@ -87,7 +91,7 @@ class HttpBlobTransport implements BlobTransport {
       switch (error.error) {
         case blobNotFound:
           _logger.info('the account holds nothing yet at an address asked for');
-          return const BlobNeverStored();
+          return const BlobNotYetOnAccount();
         case blobDeleted:
           _logger.info('the account says a blob asked for is deleted');
           return const BlobDeletedOnAccount();

@@ -120,15 +120,17 @@ void main() {
           .deepEquals([7, 8, 9]);
     });
 
-    test('answers "never stored" for an address the account holds nothing '
+    test('answers "not yet" for an address the account holds nothing '
         'at', () async {
       final server = _Server()..error = blobNotFound;
 
-      check(await _transport(server).download(_address)).isA<BlobNeverStored>();
+      check(
+        await _transport(server).download(_address),
+      ).isA<BlobNotYetOnAccount>();
     });
 
     test('answers "deleted" for an address a device deleted, which is not '
-        '"never stored"', () async {
+        '"not yet"', () async {
       final server = _Server()
         ..error = blobDeleted
         ..errorStatus = 410;

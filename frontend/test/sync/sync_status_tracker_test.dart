@@ -258,6 +258,37 @@ void main() {
     check(tracker.status.value.activity).equals(SyncActivity.idle);
   });
 
+  test('an upload on the transfer pass shows as uploading, and stays so '
+      'across a flush that ends while it runs', () async {
+    final tracker = buildTracker();
+    await settle(tracker);
+
+    tracker.reportTransferActivity(SyncActivity.uploading);
+    tracker.reportActivity(SyncActivity.downloading);
+    tracker.reportActivity(SyncActivity.idle);
+    floor.expire();
+
+    check(tracker.status.value.activity).equals(SyncActivity.uploading);
+
+    tracker.reportTransferActivity(SyncActivity.idle);
+    floor.expire();
+
+    check(tracker.status.value.activity).equals(SyncActivity.idle);
+  });
+
+  test('and a flush still uploading its edits is not settled by the pass '
+      'ending', () async {
+    final tracker = buildTracker();
+    await settle(tracker);
+
+    tracker.reportActivity(SyncActivity.uploading);
+    tracker.reportTransferActivity(SyncActivity.uploading);
+    tracker.reportTransferActivity(SyncActivity.idle);
+    floor.expire();
+
+    check(tracker.status.value.activity).equals(SyncActivity.uploading);
+  });
+
   test('an attempt with no work leaves the icon settled', () async {
     final tracker = buildTracker();
     outcomes.add(const SyncCompleted());

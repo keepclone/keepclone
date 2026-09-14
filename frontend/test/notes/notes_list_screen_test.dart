@@ -291,6 +291,37 @@ void main() {
     check(find.byIcon(Icons.broken_image_outlined).evaluate()).isEmpty();
   });
 
+  testWithHarness('a card\'s picture not on the server yet wears the mark, '
+      'and loses it once the server confirms, with the list still on '
+      'screen', (tester, harness) async {
+    final picture = NoteAttachment(
+      ciphertextHash: '1'.padLeft(64, 'c'),
+      mime: 'image/jpeg',
+      width: 400,
+      height: 300,
+    );
+    final note = await harness.noteService.createNote();
+    await harness.noteService.attach(note.id, picture);
+    await harness.services.blobStore.storeAttached(
+      ciphertextHash: picture.ciphertextHash,
+      bytes: const [1, 2, 3],
+    );
+    await tester.pumpWidget(harness.wrap(const NotesListScreen()));
+    await tester.pumpAndSettle();
+    final card = find.byType(NoteCard);
+    final height = tester.getSize(card).height;
+
+    check(
+      find.bySemanticsLabel('Not uploaded yet').evaluate(),
+    ).length.equals(1);
+
+    await harness.services.blobStore.confirmUploaded(picture.ciphertextHash);
+    await tester.pumpAndSettle();
+
+    check(find.bySemanticsLabel('Not uploaded yet').evaluate()).isEmpty();
+    check(tester.getSize(card).height).equals(height);
+  });
+
   testWithHarness('pinning a note puts no pin icon on its card', (
     tester,
     harness,

@@ -44,11 +44,9 @@ class RecordAttention {
   /// Two ways to be: a version of it is quarantined, so anything assembled
   /// here provably excludes content the account has; or the record's newest
   /// version asked for a writer this build is not
-  /// (`doc/adr/0026-payload-format-versioning.md`). Never either of the two
-  /// holds that are not faults — under
-  /// [OutboxHold.frozenByOwningDomain] the user is the one writing the
-  /// record, and under [OutboxHold.blobsNotYetStored] it is written and
-  /// waiting on bytes. Both records are perfectly writable.
+  /// (`doc/adr/0026-payload-format-versioning.md`). Never the hold that is
+  /// not a fault — under [OutboxHold.frozenByOwningDomain] the user is the
+  /// one writing the record, which is perfectly writable.
   bool get isFrozen =>
       quarantined.isNotEmpty || _isHeldUnder(OutboxHold.needsANewerWriter);
 

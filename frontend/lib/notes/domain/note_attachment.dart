@@ -23,9 +23,9 @@ class NoteAttachment {
   /// The blob's address: SHA-256 over the sealed bytes, lowercase hex.
   ///
   /// The name the server stores it under and the only handle a sibling has
-  /// for fetching it, which is why a note naming one the server has not got
-  /// waits in the outbox rather than going out
-  /// (`doc/adr/0028-outbox-gate.md`).
+  /// for fetching it. A note naming one the server has not got goes out
+  /// anyway, and a sibling asks for the address again until the bytes arrive
+  /// (`doc/adr/0014-attachments-as-content-addressed-blobs.md` §6).
   final String ciphertextHash;
 
   /// What the bytes are, as an IANA media type.

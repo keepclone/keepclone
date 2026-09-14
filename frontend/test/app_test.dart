@@ -14,10 +14,13 @@ import 'package:keepclone/auth/domain/keyring_vault.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/core/network/api_client.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/notes/domain/note_service.dart';
 import 'package:keepclone/settings/data/device_preferences.dart';
 import 'package:keepclone/settings/domain/device_preferences_service.dart';
+import 'package:keepclone/sync/data/blob_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
+import 'package:keepclone/sync/domain/blob_store.dart';
 import 'package:keepclone/auth/domain/auth_service.dart';
 import 'package:keepclone/app.dart';
 import 'support/test_blobs.dart';
@@ -130,6 +133,7 @@ void main() {
     WidgetTester tester, {
     Duration debounce = const Duration(milliseconds: 20),
     AppDatabase? reusing,
+    InMemoryBlobBytes? blobBytes,
   }) async {
     database = reusing ?? AppDatabase(NativeDatabase.memory());
     server = _FakeServer();
@@ -160,7 +164,7 @@ void main() {
         snapshotQueue: snapshotQueue,
         // The app's blobs, in memory: a widget test has no more business
         // writing files than it has opening sockets.
-        blobBytes: InMemoryBlobBytes(),
+        blobBytes: blobBytes ?? InMemoryBlobBytes(),
         authService: authService,
         recordIds: testRecordIds,
         devicePreferencesService: DevicePreferencesService(
@@ -296,6 +300,48 @@ void main() {
     // there.
     check(server.pushedRecordIds).deepEquals([note.id]);
     check(await database.select(database.recordSnapshots).get()).isEmpty();
+
+    await tearDownApp(tester);
+  });
+
+  testWidgets('a picture the last process sealed and never put on a note is '
+      'gone after the next launch, and one a note names is not', (
+    tester,
+  ) async {
+    final bytes = InMemoryBlobBytes();
+    await pumpApp(
+      tester,
+      debounce: const Duration(minutes: 5),
+      blobBytes: bytes,
+    );
+    final unnamed = 'a' * 64;
+    final named = 'b' * 64;
+    final store = BlobStore(repository: BlobRepository(database), bytes: bytes);
+    await store.storeAttached(ciphertextHash: unnamed, bytes: [1, 2, 3]);
+    await store.storeAttached(ciphertextHash: named, bytes: [4, 5, 6]);
+    final note = await noteService.createNote();
+    await noteService.attach(
+      note.id,
+      NoteAttachment(
+        ciphertextHash: named,
+        mime: 'image/png',
+        width: 40,
+        height: 30,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await unmountApp(tester);
+
+    await pumpApp(
+      tester,
+      debounce: const Duration(minutes: 5),
+      reusing: database,
+      blobBytes: bytes,
+    );
+    await settleBackgroundWork(tester);
+
+    check(await store.pendingUploads()).deepEquals([named]);
+    check(bytes.written.keys).deepEquals([named]);
 
     await tearDownApp(tester);
   });

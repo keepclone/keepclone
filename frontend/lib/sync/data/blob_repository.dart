@@ -57,6 +57,15 @@ class BlobRepository {
     return rows.map((row) => row.ciphertextHash).toList(growable: false);
   }
 
+  /// Every blob the server has not confirmed, and again each time that
+  /// changes.
+  Stream<Set<String>> watchPendingUploads() {
+    final query = _db.select(_db.blobs)..where((t) => t.uploadedAt.isNull());
+    return query.watch().map(
+      (rows) => {for (final row in rows) row.ciphertextHash},
+    );
+  }
+
   /// Writes when the server confirmed it holds a blob.
   Future<void> setUploadedAt(String ciphertextHash, DateTime when) async {
     await (_db.update(_db.blobs)

@@ -6,10 +6,9 @@ area: system
 status: accepted
 built: partial
 built_note: >-
-  The gate and the five reasons are built. The code still has a sixth
-  reason, `blobsNotYetStored`, which F085 removes. The code also still
-  handles a full account the way decision 3 no longer describes: a push
-  refused `account_full` is held permanently, and a 507 is retried as a 5xx
+  The gate and the five reasons are built. The code still handles a full
+  account the way decision 3 no longer describes: a push refused
+  `account_full` is held permanently, and a 507 is retried as a 5xx
   (F077).
 decided: 2026-08-09
 rationale:

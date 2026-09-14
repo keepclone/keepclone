@@ -11,8 +11,10 @@ Everything here lives under `lib/notes/presentation/attachments/`.
 |---|---|---|
 | `attachment_grid_plan.dart` | which pictures pack into which rows, the box each one fills, and how tall the whole of it comes to | `attachment_grid_plan_test.dart`, `note_card_metrics_test.dart` |
 | `attachment_grid_view.dart` | those boxes, drawn — and nothing measured | `attachment_grid_view_test.dart` |
-| `attachment_tile.dart` | one picture, and the two things a tile shows when there is no picture | `attachment_grid_view_test.dart` |
+| `attachment_tile.dart` | one picture, the two things a tile shows when there is no picture, and the mark while it is not on the server | `attachment_grid_view_test.dart`, `note_card_metrics_test.dart` |
 | `blob_image.dart` | an `ImageProvider` over `BlobService.open`, keyed on the blob's address | `attachment_grid_view_test.dart` |
+| `attachment_watch.dart` | what a drawn picture watches beside its bytes — the pending set, and arrivals — and the widget that loads again when its bytes arrive | `attachment_grid_view_test.dart` |
+| `upload_badge.dart` | the "not uploaded yet" mark in a tile's corner | `attachment_grid_view_test.dart`, `attachment_viewer_test.dart`, `notes_list_screen_test.dart` |
 | `attachment_viewer.dart` | the full-screen route a tile in the editor opens, and the bar that deletes one | `attachment_viewer_test.dart` |
 
 ## The collage is Keep's rule, and it is one rule for both surfaces
@@ -92,10 +94,12 @@ differently, and the prediction is asserted exactly.
 `width` and `height` are on the note's own attachment entry rather than inside
 the blob ([ADR-0034](../../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md)),
 which is what lets a card reserve the space before anything is fetched. Bytes
-are fetched only for what is about to be drawn
+are fetched only for what is about to be drawn, and asked for again when the
+account had nothing there yet
 ([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)),
 so most tiles on a first scroll are drawing nothing yet — and each of them is
-already occupying exactly the box its picture will fill.
+already occupying exactly the box its picture will fill, including a note
+that reached this device before its picture reached the account.
 
 **Reading the true size off the decoded image would be wrong twice**: it
 arrives after the download the laziness exists to avoid, and it would make the
@@ -110,17 +114,24 @@ distorts.
 |---|---|
 | the bytes are here, or arrive | the picture, filling the box |
 | not fetched yet, in flight, or nobody is signed in | a flat placeholder, in the same box |
-| `DecryptionFailure` | the same placeholder |
+| `BlobNotYetStored`: the account holds nothing there yet | the same placeholder, and the picture once a transfer pass fetches it |
+| `DecryptionFailure`: no key here opens it, an epoch this keyring does not hold yet included | the same placeholder |
 | `BlobDeleted`, until the list leaves it out | the same placeholder |
-| `BlobUnavailable`, `BlobAddressMismatch` | a broken glyph, in the same box |
+| `BlobAddressMismatch`, `BlobEnvelopeException` | a broken glyph, in the same box |
 | the account has said it is deleted | no tile: the collage is packed without it |
 
-**`DecryptionFailure` is on the hopeful side** because a keyring arriving
-later opens bytes this device already holds, and the account is entitled to
-them. `BlobAddressMismatch` is on the other because the server handed back
-bytes that are not the ones the note named; it is logged severe where it is
-drawn, since it is a server or a build being wrong rather than an account
-missing something.
+**`BlobNotYetStored` is on the hopeful side** because a note goes out before
+its bytes: the device that attached the picture uploads it on a pass of its
+own, and the address is asked for again until it arrives
+([`attachments.md`](attachments.md#fetching-one-back)). **`DecryptionFailure`
+is there too** because a keyring arriving later opens bytes this device
+already holds, and the account is entitled to them; it is not asked for
+again, since the account has the bytes. `BlobAddressMismatch` is on the other
+side because the server handed back bytes that are not the ones the note
+named; it is logged severe where it is drawn, since it is a server or a build
+being wrong rather than an account missing something. Bytes that are not a
+blob this build reads are the same. The glyph is labelled "This image cannot
+be displayed", and says nothing about where the picture went.
 
 The box is the same in every row of that table but the last, which is the
 property the whole page rests on: **a card is exactly as tall before the bytes
@@ -139,6 +150,55 @@ bytes and asks for them after another device deleted it
 tell the user about something they did not do here, and the edit that removed
 the picture is on its way. A device that already holds the bytes draws the
 picture until that edit arrives.
+
+### A failed image load is never retried, not even by a new widget
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/presentation/attachments/**
+```
+
+Flutter's `ImageCache` listens to a load for its first frame and has no
+error listener, so a load that fails stays in its pending map for as long as
+the process runs. `putIfAbsent` checks that map first: a rebuild, a remount
+after scrolling away, and another screen resolving the same key are all
+handed the same failed stream, and nothing ever calls `BlobService.open`
+again. Re-announcing the arrival and rebuilding redraws the grey box.
+
+**So a tile that hears its bytes arrived evicts the key before it loads
+again** (`RedrawnOnArrival`, in `attachment_watch.dart`), and keys the
+`Image` afresh so its state resolves the provider instead of keeping the
+stream it has. `BlobStore.arrivals` is what it listens to; the transfer pass
+is what announces
+([`attachments.md`](attachments.md#fetching-one-back)). The box does not
+move, so the card's prediction is still exact before and after, which
+`note_card_metrics_test.dart` asserts.
+
+## The mark while a picture is not on the server
+
+On the device that attached a picture, its tile wears a small cloud with an
+arrow on a dark translucent circle in the bottom-right corner, **for as long
+as the server has not confirmed the bytes, and nothing once it has** — on the
+card, in the editor's grid and in the viewer, where the page's own corner is
+the tile's. An upload goes in one piece, so there is no progress to show, and
+later marks for an account that is full or a picture too large for it take
+the same corner.
+
+**It is an overlay and never a size.** It sits in a `Stack` inside the box the
+plan gave the tile, and a tile whose shorter side is under 32 pixels wears
+none, since a row of panoramas is a few pixels tall and the mark would cover
+the picture it describes. Its colours are not the theme's: it stands on a
+photograph, whatever the brightness.
+
+It reads `SyncModule.pendingUploads`, a value that follows the `blobs` rows
+with no `uploadedAt` **only while something listens**: every tile reads one
+query's answer, and the query ends with the last tile that drew it. A drift
+stream kept for the module's lifetime would outlive the pump every widget
+test's teardown fires the stream's cleanup timer with, and closing the
+database waits for that timer. The mark carries the accessible name "Not
+uploaded yet" as a node of its own, so a tile that opens the viewer keeps
+"Open image" as its name.
 
 An entry that is not a picture is drawn in the collage **not at all**. What a
 card says instead is one round play icon at the head of its label strip — one
