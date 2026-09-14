@@ -17,7 +17,8 @@ success, the pending count, the held rows, the quarantined versions,
 whether the build is below the API floor, whether the account is full and
 which records wait for room, whether the last attempt was unreachable or
 failed, and what sync is doing right now — and returns the
-activity, the health, the loudness, the severity and the remedy. It can
+activity, the health, the loudness, the severity, the remedy and the
+systemic rows' own remedy. It can
 therefore be tested exhaustively without a clock, a database or a stream,
 and the tracker is left with subscribing, persisting and re-reading.
 
@@ -252,6 +253,18 @@ quarantine reasons and the account's state, worst first.
 `undecryptableEnvelope` sits under "sync now" deliberately: a key that has
 not arrived yet does arrive, and the retry is what applies the record then.
 
+**A systemic hold has a remedy of its own beside it.** `remedy` speaks for
+everything outstanding, so beside a full account it is free space and
+beside a held note it can be the note's. `systemicRemedy` is the same
+ladder asked over the held rows and quarantined versions whose kind is
+systemic, and over being below the API floor, with the account's fullness
+left out — so it is never free space, and it is `none` exactly when
+severity is `local`. Which rows are systemic is picked out once, in
+`from`, and both severity and the systemic remedy read that one answer: a
+second copy of the rule that a version with no kind counts would be two
+answers to one question. The icon and the sync screen name `remedy`; the
+systemic banner names `systemicRemedy`.
+
 ## A full account is a state of the account, and says so
 
 [ADR-0028](../../../doc/adr/0028-outbox-gate.md) §3,
@@ -266,6 +279,8 @@ rather than an outcome — and the status carries `accountFull` beside it.
   the user is the one who can, so it is broken and loud whatever severity
   says. Severity does not move, because nothing is set aside: the systemic
   banner stays down, and the icon and the sync screen are where it is said.
+  Nor does the systemic remedy, so a banner a held settings record raises
+  beside a full account names that record's remedy and not free space.
   The remedy ranks after "update the app" and before "report", because
   freeing space moves everything that waits.
 - **`waitingRecordIds` only while full.** The records with a queued row no
@@ -315,6 +330,10 @@ rather than an outcome — and the status carries `accountFull` beside it.
   `UpdateRequiredBanner` and `RecoveryKitBanner` in the notes list, and
   stays down while the first of those is up — a client below the API floor
   is systemic by definition, and two banners for one fact is one too many.
+  What it says is `systemicHoldSentenceFor`: that the account's own state
+  is held, and `systemicRemedy`'s sentence — never the headline the icon
+  and the screen share, for the reason the trap below gives. "See what is
+  held" opens the sync screen, which says both.
 - **The account screen says nothing about sync**, and that is the decision
   rather than an omission. It carried a Sync tile and a way in to the held
   records while `SyncScreen` was the only place either lived; once the icon
@@ -353,6 +372,35 @@ carry a payload — which is what makes `Copy detail` safe to hand a user for
 a bug report ([ADR-0024](../../../doc/adr/0024-unapplicable-records-are-quarantined.md)
 §9). "Which note is this?" is answered by the marker on the note's own
 card, not by putting a title on the list.
+
+### A sentence about the systemic rows must not read the whole status
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/sync/presentation/systemic_hold_banner.dart
+    - frontend/lib/sync/presentation/sync_status_text.dart
+```
+
+`sentenceFor` looks like the banner's natural second half: one sentence
+per remedy, already written, and the icon reads it. But it is a sentence
+about the whole status, twice over. `status.remedy` ranks every
+outstanding fact, so beside a full account it is "out of storage" and
+beside a held note it can be the note's remedy; and the "sync now"
+sentence branches on `status.isStale`, so on a stale device it says "Not
+synced since …". After "Something this account itself depends on is
+held", any of those reads as the reason the record is held — none of them
+releases it, and once the other fact clears the sentence changes, so the
+same hold looks like a new problem.
+
+The banner reads `systemicHoldSentenceFor`, which takes `systemicRemedy`
+and nothing else of the status, through the per-remedy sentence with no
+status-wide branch in front of it. A surface about some of the rows goes
+through a remedy the domain derived over those rows. Not through a
+whole-status field, and not through a `RecordKind` switch in presentation,
+because which kinds are systemic is the owning domain's answer
+([ADR-0024](../../../doc/adr/0024-unapplicable-records-are-quarantined.md)
+§6).
 
 ## A fact this rests on has to reach it within one tick
 

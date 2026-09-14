@@ -14,6 +14,7 @@ import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
 import 'package:keepclone/sync/domain/record_kind.dart';
+import 'package:keepclone/sync/domain/sync_status.dart';
 import 'package:keepclone/sync/domain/unreadable_record.dart';
 import 'package:keepclone/sync/presentation/sync_screen.dart';
 import 'package:keepclone/sync/presentation/systemic_hold_banner.dart';
@@ -106,13 +107,16 @@ void main() {
   Future<void> quarantineAVersion(
     TestHarness harness, {
     required RecordKind? kind,
+    int seq = 4,
+    String recordId = 'record-1',
+    String errorType = undecryptableEnvelope,
   }) => harness.quarantine.hold(
-    seq: 4,
-    recordId: 'record-1',
+    seq: seq,
+    recordId: recordId,
     kind: kind,
     clientChangeId: 'change-1',
     envelope: '{}',
-    errorType: undecryptableEnvelope,
+    errorType: errorType,
     failedInAppVersion: '1.0.0',
   );
 
@@ -153,6 +157,50 @@ void main() {
 
     check(harness.syncModule.status.value.accountFull).isTrue();
     expect(find.byType(MaterialBanner), findsNothing);
+  });
+
+  testWithHarness('beside a full account it names the held record\'s remedy '
+      'and says nothing about storage', (tester, harness) async {
+    await quarantineAVersion(
+      harness,
+      kind: RecordKind.settings,
+      errorType: malformedPayload,
+    );
+    harness.syncModule.reportAccountStorage(full: true, figure: null);
+
+    await tester.pumpWidget(harness.wrap(const SystemicHoldBanner()));
+    await tester.pumpAndSettle();
+
+    // The status as a whole names free space; the banner must not borrow it.
+    check(harness.syncModule.status.value.remedy).equals(SyncRemedy.freeSpace);
+    expect(find.byType(MaterialBanner), findsOne);
+    expect(
+      find.textContaining('Some records could not be read or were refused.'),
+      findsOne,
+    );
+    expect(find.textContaining('storage'), findsNothing);
+  });
+
+  testWithHarness('beside a held note it names the held record\'s remedy, '
+      'not the note\'s', (tester, harness) async {
+    await quarantineAVersion(harness, kind: RecordKind.settings);
+    await quarantineAVersion(
+      harness,
+      kind: RecordKind.note,
+      seq: 5,
+      recordId: 'record-2',
+      errorType: malformedPayload,
+    );
+
+    await tester.pumpWidget(harness.wrap(const SystemicHoldBanner()));
+    await tester.pumpAndSettle();
+
+    check(harness.syncModule.status.value.remedy).equals(SyncRemedy.report);
+    expect(
+      find.textContaining('Some records are set aside and are not syncing.'),
+      findsOne,
+    );
+    expect(find.textContaining('could not be read'), findsNothing);
   });
 
   testWithHarness('nothing outstanding raises nothing', (

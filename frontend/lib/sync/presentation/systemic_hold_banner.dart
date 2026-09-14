@@ -24,6 +24,14 @@ import 'sync_status_text.dart';
 /// below the API floor is systemic by definition and two banners saying the
 /// same thing is one too many.
 ///
+/// **It names the held records' own remedy, not the status's**
+/// (`SyncStatus.systemicRemedy`). The icon and the sync screen speak for
+/// everything outstanding, so beside a full account they say "out of
+/// storage", beside a held note they may name the note's remedy, and on a
+/// stale device they say how long it has been. Said here, any of those
+/// would read as why the settings record is held, and none of them
+/// releases it. The sync screen, one tap away, says both.
+///
 /// It pushes the screen itself rather than taking an injected callback:
 /// both live in this layer, so there is no boundary to keep.
 class SystemicHoldBanner extends StatelessWidget {
@@ -43,8 +51,7 @@ class SystemicHoldBanner extends StatelessWidget {
             color: theme.colorScheme.onErrorContainer,
           ),
           content: Text(
-            'Something this account itself depends on is held, not just a '
-            'note. ${sentenceFor(status, DateTime.now())}',
+            systemicHoldSentenceFor(status),
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onErrorContainer,
             ),

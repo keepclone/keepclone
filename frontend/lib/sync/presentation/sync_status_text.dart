@@ -28,6 +28,19 @@ String sentenceFor(SyncStatus status, DateTime now) {
   };
 }
 
+/// What the systemic hold banner says: that the account's own state is
+/// held, and what those records need.
+///
+/// Reads [SyncStatus.systemicRemedy] and nothing else of [status]. The
+/// sentence [sentenceFor] gives is about the whole status — a full account
+/// ranks above a report, a held note's remedy can outrank the settings
+/// record's, and "try again" turns into "not synced since" once the status
+/// is stale — so beside any of those it would name a remedy that does not
+/// help the held record, and read as its cause.
+String systemicHoldSentenceFor(SyncStatus status) =>
+    'Something this account itself depends on is held, not just a note. '
+    '${_remedySentence(status.systemicRemedy)}';
+
 /// When this device last finished a sync, for a surface with room to say it.
 String lastSyncedFor(SyncStatus status, DateTime now) {
   final last = status.lastSuccessfulSync;
@@ -197,21 +210,25 @@ String _staleSentence(SyncStatus status, DateTime now) {
 
 /// Sync cannot continue on its own: a record is set aside, this build is
 /// below the server's floor, or the account is full. One remedy, worst
-/// first.
-String _brokenSentence(SyncStatus status, DateTime now) =>
-    switch (status.remedy) {
-      SyncRemedy.updateTheApp =>
-        'This app is too old to sync some records. Update it.',
-      SyncRemedy.freeSpace => 'Your account is out of storage.',
-      SyncRemedy.report => 'Some records could not be read or were refused.',
-      // `none` is unreachable from a derived broken status — it is what a
-      // healthy one carries — and it belongs here rather than in its own
-      // branch, because "try again" is the honest thing to say about a
-      // broken state with nothing more specific to name.
-      SyncRemedy.syncNow || SyncRemedy.none => _setAsideSentence(status, now),
-    };
-
-String _setAsideSentence(SyncStatus status, DateTime now) {
-  if (status.isStale) return _staleSentence(status, now);
-  return 'Some records are set aside and are not syncing.';
+/// first — and when that remedy is only "try again", how long it has been
+/// says more than the remedy does.
+String _brokenSentence(SyncStatus status, DateTime now) {
+  final remedy = status.remedy;
+  final triesAgain = remedy == SyncRemedy.syncNow || remedy == SyncRemedy.none;
+  if (triesAgain && status.isStale) return _staleSentence(status, now);
+  return _remedySentence(remedy);
 }
+
+/// One sentence per remedy, and nothing else of the status read.
+String _remedySentence(SyncRemedy remedy) => switch (remedy) {
+  SyncRemedy.updateTheApp =>
+    'This app is too old to sync some records. Update it.',
+  SyncRemedy.freeSpace => 'Your account is out of storage.',
+  SyncRemedy.report => 'Some records could not be read or were refused.',
+  // `none` is unreachable from a derived broken status — it is what a
+  // healthy one carries — and it belongs here rather than in its own
+  // branch, because "try again" is the honest thing to say about a
+  // broken state with nothing more specific to name.
+  SyncRemedy.syncNow ||
+  SyncRemedy.none => 'Some records are set aside and are not syncing.',
+};

@@ -50,11 +50,14 @@ enum SyncLoudness {
   alarm,
 }
 
-/// The one thing to do about a status, when there is one.
+/// The one thing to do about what is outstanding, when there is one.
 ///
-/// Exactly one, because the surface that names it has a sentence and not a
-/// screen. Which record needs what is `RecordAttention`'s, and the screen
-/// that renders it.
+/// One, because the surface that names it has a sentence and not a screen.
+/// Which record needs what is `RecordAttention`'s, and the screen that
+/// renders it. A status carries two, asked of different rows:
+/// [SyncStatus.remedy] over everything outstanding, and
+/// [SyncStatus.systemicRemedy] over the records the account itself depends
+/// on.
 enum SyncRemedy {
   /// Nothing to do.
   none,
@@ -115,6 +118,7 @@ class SyncStatus {
     required this.loudness,
     required this.severity,
     required this.remedy,
+    required this.systemicRemedy,
     required this.lastSuccessfulSync,
     required this.pendingChanges,
     required this.held,
@@ -181,12 +185,17 @@ class SyncStatus {
       lastAttemptUnreachable: lastAttemptUnreachable,
       stale: stale,
     );
-    final severity = _severityOf(
-      updateRequired: updateRequired,
+    final systemic = _systemicRows(
       held: needingAttention,
       quarantined: quarantined,
       severityOf: severityOf,
     );
+    final severity =
+        updateRequired ||
+            systemic.held.isNotEmpty ||
+            systemic.quarantined.isNotEmpty
+        ? SyncSeverity.systemic
+        : SyncSeverity.local;
     return SyncStatus(
       activity: activity,
       health: health,
@@ -206,6 +215,14 @@ class SyncStatus {
               accountFull: accountFull,
               held: needingAttention,
               quarantined: quarantined,
+            ),
+      systemicRemedy: severity == SyncSeverity.local
+          ? SyncRemedy.none
+          : _remedyOf(
+              updateRequired: updateRequired,
+              accountFull: false,
+              held: systemic.held,
+              quarantined: systemic.quarantined,
             ),
       lastSuccessfulSync: lastSuccessfulSync,
       pendingChanges: pendingChanges,
@@ -235,6 +252,7 @@ class SyncStatus {
     loudness: SyncLoudness.calm,
     severity: SyncSeverity.local,
     remedy: SyncRemedy.none,
+    systemicRemedy: SyncRemedy.none,
     lastSuccessfulSync: null,
     pendingChanges: 0,
     held: [],
@@ -264,7 +282,22 @@ class SyncStatus {
   /// otherwise it is [SyncSeverity.local] and nothing reads it.
   final SyncSeverity severity;
 
+  /// The one thing to do about everything outstanding, the account's own
+  /// state included, worst first ([_remedyOf]).
   final SyncRemedy remedy;
+
+  /// The one thing to do about the systemic rows alone: what the records the
+  /// account itself depends on need, whatever else is true of it.
+  ///
+  /// [remedy] ranks every outstanding fact, so beside a full account it is
+  /// free space and beside a held note it may be the note's. Neither helps a
+  /// held settings record, and a sentence about that record which named one
+  /// would read as its cause. So this is the same ladder asked over the held
+  /// rows and quarantined versions whose kind is systemic, and
+  /// [updateRequired], with the account's fullness left out: it is never
+  /// [SyncRemedy.freeSpace]. [SyncRemedy.none] exactly when [severity] is
+  /// [SyncSeverity.local].
+  final SyncRemedy systemicRemedy;
 
   /// When a flush last finished, or null if this device has never had one.
   final DateTime? lastSuccessfulSync;
@@ -425,30 +458,30 @@ class SyncStatus {
     SyncHealth.blocked => SyncLoudness.calm,
   };
 
-  /// The worst severity outstanding.
+  /// The rows whose kind the owning domain declares systemic.
+  ///
+  /// The only place a row's severity is asked, so [severity] — systemic when
+  /// any of these exist or the build is below the API floor — and
+  /// [systemicRemedy], which is derived from them, cannot come to disagree
+  /// about which rows those are.
   ///
   /// A quarantined version with **no kind at all** counts as systemic: it
   /// failed before anything could say what it was, so it cannot be ruled out
   /// as the account's own state.
-  static SyncSeverity _severityOf({
-    required bool updateRequired,
+  static ({List<OutboxHoldDetail> held, List<QuarantineDetail> quarantined})
+  _systemicRows({
     required List<OutboxHoldDetail> held,
     required List<QuarantineDetail> quarantined,
     required SyncSeverity Function(RecordKind kind) severityOf,
   }) {
-    if (updateRequired) return SyncSeverity.systemic;
-    for (final row in held) {
-      if (severityOf(row.kind) == SyncSeverity.systemic) {
-        return SyncSeverity.systemic;
-      }
-    }
-    for (final version in quarantined) {
-      final kind = version.kind;
-      if (kind == null || severityOf(kind) == SyncSeverity.systemic) {
-        return SyncSeverity.systemic;
-      }
-    }
-    return SyncSeverity.local;
+    bool isSystemic(RecordKind? kind) =>
+        kind == null || severityOf(kind) == SyncSeverity.systemic;
+    return (
+      held: held.where((row) => isSystemic(row.kind)).toList(growable: false),
+      quarantined: quarantined
+          .where((version) => isSystemic(version.kind))
+          .toList(growable: false),
+    );
   }
 
   /// First match wins, worst first: a build that cannot write some records
@@ -456,6 +489,11 @@ class SyncStatus {
   /// nobody can read -- freeing space moves everything that waits, a report
   /// moves one record -- and all of them before "try again", which is what
   /// everything else comes down to.
+  ///
+  /// Asked twice: over everything outstanding for [remedy], and over the
+  /// systemic rows with no full account for [systemicRemedy]. Its fallback
+  /// is "try again" even for no rows at all, which is why [systemicRemedy]
+  /// does not ask it while [severity] is local.
   static SyncRemedy _remedyOf({
     required bool updateRequired,
     required bool accountFull,
@@ -503,6 +541,7 @@ class SyncStatus {
           other.loudness == loudness &&
           other.severity == severity &&
           other.remedy == remedy &&
+          other.systemicRemedy == systemicRemedy &&
           other.lastSuccessfulSync == lastSuccessfulSync &&
           other.pendingChanges == pendingChanges &&
           listEquals(other.held, held) &&
@@ -523,6 +562,7 @@ class SyncStatus {
     loudness,
     severity,
     remedy,
+    systemicRemedy,
     lastSuccessfulSync,
     pendingChanges,
     Object.hashAll(held),

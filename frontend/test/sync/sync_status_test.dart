@@ -47,6 +47,7 @@ SyncStatus statusOf({
   List<String> waitingRecordIds = const [],
   bool lastAttemptFailed = false,
   bool lastAttemptUnreachable = false,
+  SyncSeverity Function(RecordKind kind) severityOf = severityOfKind,
 }) => SyncStatus.from(
   now: now,
   watchingSince: watchingSince ?? now,
@@ -62,7 +63,7 @@ SyncStatus statusOf({
   waitingRecordIds: waitingRecordIds,
   lastAttemptFailed: lastAttemptFailed,
   lastAttemptUnreachable: lastAttemptUnreachable,
-  severityOf: severityOfKind,
+  severityOf: severityOf,
 );
 
 /// A device that reached the server [ago] ago and cannot now.
@@ -533,6 +534,209 @@ void main() {
     });
   });
 
+  group('the systemic remedy', () {
+    // What the records the account itself depends on need, beside whatever
+    // else is outstanding. `remedy` speaks for all of it; this must not.
+
+    test('a settings record to report, beside a full account, is still one '
+        'to report', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        accountFull: true,
+        held: [
+          heldRow(OutboxHold.rejectedPermanently, kind: RecordKind.settings),
+        ],
+      );
+
+      check(status.systemicRemedy).equals(SyncRemedy.report);
+      check(status.remedy).equals(SyncRemedy.freeSpace);
+    });
+
+    test('a settings record waiting on a key is not a refused note', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        held: [heldRow(OutboxHold.rejectedPermanently)],
+        quarantined: [
+          quarantined(undecryptableEnvelope, kind: RecordKind.settings),
+        ],
+      );
+
+      check(status.systemicRemedy).equals(SyncRemedy.syncNow);
+      check(status.remedy).equals(SyncRemedy.report);
+    });
+
+    test('a settings record waiting on a key is not a note from a newer '
+        'build', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        quarantined: [
+          quarantined(newerPayloadGeneration, kind: RecordKind.note),
+          quarantined(undecryptableEnvelope, kind: RecordKind.settings),
+        ],
+      );
+
+      check(status.systemicRemedy).equals(SyncRemedy.syncNow);
+      check(status.remedy).equals(SyncRemedy.updateTheApp);
+    });
+
+    test('a devices record to report is not a note that needs a newer '
+        'writer', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        held: [heldRow(OutboxHold.needsANewerWriter)],
+        quarantined: [quarantined(malformedPayload, kind: RecordKind.devices)],
+      );
+
+      check(status.systemicRemedy).equals(SyncRemedy.report);
+      check(status.remedy).equals(SyncRemedy.updateTheApp);
+    });
+
+    test('a systemic hold alone names the same remedy as the status', () {
+      final cases = {
+        'refused': heldRow(
+          OutboxHold.rejectedPermanently,
+          kind: RecordKind.settings,
+        ),
+        'needs a newer writer': heldRow(
+          OutboxHold.needsANewerWriter,
+          kind: RecordKind.devices,
+        ),
+        'conflict': heldRow(OutboxHold.conflict, kind: RecordKind.settings),
+      };
+      for (final MapEntry(key: name, value: row) in cases.entries) {
+        final status = statusOf(lastSuccessfulSync: now, held: [row]);
+
+        check(status.systemicRemedy, because: name).equals(status.remedy);
+      }
+    });
+
+    test('only local holds, or a full account alone, name none', () {
+      final localOnly = statusOf(
+        lastSuccessfulSync: now,
+        held: [heldRow(OutboxHold.rejectedPermanently)],
+        quarantined: [
+          quarantined(undecryptableEnvelope, kind: RecordKind.note),
+        ],
+      );
+      final fullOnly = statusOf(lastSuccessfulSync: now, accountFull: true);
+
+      check(localOnly.remedy).equals(SyncRemedy.report);
+      check(localOnly.systemicRemedy).equals(SyncRemedy.none);
+      check(fullOnly.remedy).equals(SyncRemedy.freeSpace);
+      check(fullOnly.systemicRemedy).equals(SyncRemedy.none);
+    });
+
+    test('two systemic records take the worse remedy, on the same ladder', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        held: [
+          heldRow(OutboxHold.needsANewerWriter, kind: RecordKind.settings),
+        ],
+        quarantined: [quarantined(malformedPayload, kind: RecordKind.devices)],
+      );
+
+      check(status.systemicRemedy).equals(SyncRemedy.updateTheApp);
+    });
+
+    test('a version with no kind at all is systemic, and its error decides '
+        'the remedy', () {
+      final cases = {
+        unknownKind: SyncRemedy.updateTheApp,
+        malformedEnvelope: SyncRemedy.report,
+        undecryptableEnvelope: SyncRemedy.syncNow,
+      };
+      for (final MapEntry(key: errorType, value: remedy) in cases.entries) {
+        final status = statusOf(
+          lastSuccessfulSync: now,
+          quarantined: [quarantined(errorType)],
+        );
+
+        check(status.systemicRemedy, because: errorType).equals(remedy);
+      }
+    });
+
+    test('a row its owning domain is holding names no remedy, even on a '
+        'systemic kind', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        held: [
+          heldRow(OutboxHold.frozenByOwningDomain, kind: RecordKind.settings),
+          heldRow(OutboxHold.rejectedPermanently),
+        ],
+      );
+
+      check(status.health).equals(SyncHealth.broken);
+      check(status.systemicRemedy).equals(SyncRemedy.none);
+    });
+
+    test('it is none exactly when the severity is local', () {
+      final statuses = [
+        statusOf(lastSuccessfulSync: now),
+        statusOf(lastSuccessfulSync: now, accountFull: true),
+        statusOf(lastSuccessfulSync: now, updateRequired: true),
+        statusOf(lastSuccessfulSync: now, lastAttemptFailed: true),
+        offlineFor(const Duration(days: 8)),
+        statusOf(lastSuccessfulSync: now, held: [heldRow(OutboxHold.conflict)]),
+        statusOf(
+          lastSuccessfulSync: now,
+          held: [heldRow(OutboxHold.conflict, kind: RecordKind.labels)],
+        ),
+        statusOf(
+          lastSuccessfulSync: now,
+          held: [heldRow(OutboxHold.conflict, kind: RecordKind.settings)],
+        ),
+        statusOf(
+          lastSuccessfulSync: now,
+          held: [
+            heldRow(OutboxHold.frozenByOwningDomain, kind: RecordKind.devices),
+          ],
+        ),
+        statusOf(
+          lastSuccessfulSync: now,
+          quarantined: [quarantined(behindHeldVersion)],
+        ),
+        statusOf(
+          lastSuccessfulSync: now,
+          accountFull: true,
+          quarantined: [
+            quarantined(unreadablePayload, kind: RecordKind.note),
+            quarantined(undecryptableEnvelope, kind: RecordKind.devices),
+          ],
+        ),
+      ];
+      for (final status in statuses) {
+        check(
+          status.systemicRemedy == SyncRemedy.none,
+          because: '$status',
+        ).equals(status.severity == SyncSeverity.local);
+      }
+    });
+
+    test('is part of the value', () {
+      // The same rows under a registry that also calls notes systemic: the
+      // severity, the remedy and the loudness agree, and only what the
+      // systemic rows need differs.
+      SyncSeverity everyKindSystemic(RecordKind kind) => SyncSeverity.systemic;
+      SyncStatus reading(SyncSeverity Function(RecordKind) severityOf) =>
+          statusOf(
+            lastSuccessfulSync: now,
+            held: [
+              heldRow(OutboxHold.conflict, kind: RecordKind.settings),
+              heldRow(OutboxHold.rejectedPermanently),
+            ],
+            severityOf: severityOf,
+          );
+      final some = reading(severityOfKind);
+      final every = reading(everyKindSystemic);
+
+      check(some.severity).equals(every.severity);
+      check(some.remedy).equals(every.remedy);
+      check(some.loudness).equals(every.loudness);
+      check(some.systemicRemedy).not((it) => it.equals(every.systemicRemedy));
+      check(some).not((it) => it.equals(every));
+    });
+  });
+
   group('the sentence', () {
     String sentence(SyncStatus status) => sentenceFor(status, now);
 
@@ -671,6 +875,94 @@ void main() {
           ),
         ),
       ).equals('1 change(s) held back, 2 version(s) could not be applied');
+    });
+  });
+
+  group('the systemic hold sentence', () {
+    const opening =
+        'Something this account itself depends on is held, not just a note. ';
+    final settingsWaitingOnAKey = quarantined(
+      undecryptableEnvelope,
+      kind: RecordKind.settings,
+    );
+
+    test('a settings record waiting on a key, on a stale device, is set aside '
+        'rather than out of date', () {
+      final stale = statusOf(
+        lastSuccessfulSync: now.subtract(const Duration(days: 2)),
+        quarantined: [settingsWaitingOnAKey],
+      );
+      final neverSynced = statusOf(
+        watchingSince: now.subtract(const Duration(days: 2)),
+        quarantined: [settingsWaitingOnAKey],
+      );
+
+      for (final status in [stale, neverSynced]) {
+        check(status.isStale).isTrue();
+        check(
+          systemicHoldSentenceFor(status),
+        ).equals('${opening}Some records are set aside and are not syncing.');
+      }
+      check(sentenceFor(stale, now)).equals(
+        'Not synced since 2 days ago. Check the connection and sync again.',
+      );
+      check(sentenceFor(neverSynced, now)).equals(
+        'This device has not synced yet. Check the connection and sync again.',
+      );
+    });
+
+    test('beside a full account it says nothing about storage, and the '
+        'status sentence still does', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        accountFull: true,
+        held: [
+          heldRow(OutboxHold.rejectedPermanently, kind: RecordKind.settings),
+        ],
+      );
+
+      check(systemicHoldSentenceFor(status))
+        ..not((it) => it.contains('storage'))
+        ..equals('${opening}Some records could not be read or were refused.');
+      check(sentenceFor(status, now)).equals('Your account is out of storage.');
+    });
+
+    test('beside a note from a newer build it names the settings record\'s '
+        'remedy', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        quarantined: [
+          quarantined(newerPayloadGeneration, kind: RecordKind.note),
+          settingsWaitingOnAKey,
+        ],
+      );
+
+      check(
+        systemicHoldSentenceFor(status),
+      ).equals('${opening}Some records are set aside and are not syncing.');
+      check(
+        sentenceFor(status, now),
+      ).equals('This app is too old to sync some records. Update it.');
+    });
+
+    test('a systemic hold alone on a fresh device reads as it always has', () {
+      final cases = {
+        heldRow(OutboxHold.rejectedPermanently, kind: RecordKind.settings):
+            'Some records could not be read or were refused.',
+        heldRow(OutboxHold.needsANewerWriter, kind: RecordKind.devices):
+            'This app is too old to sync some records. Update it.',
+        heldRow(OutboxHold.conflict, kind: RecordKind.settings):
+            'Some records are set aside and are not syncing.',
+      };
+      for (final MapEntry(key: row, value: sentence) in cases.entries) {
+        final status = statusOf(lastSuccessfulSync: now, held: [row]);
+
+        check(
+          systemicHoldSentenceFor(status),
+          because: '$row',
+        ).equals('$opening$sentence');
+        check(sentenceFor(status, now), because: '$row').equals(sentence);
+      }
     });
   });
 
