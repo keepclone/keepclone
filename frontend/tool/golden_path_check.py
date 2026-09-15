@@ -26,8 +26,8 @@ there is no mock transport in the app. Start it first, or this fails before
 it touches the device.
 
 Usage:
-    cd ../backend && docker compose up --build -d   # the server it enrols on
-    cd ../frontend
+    cd .. && docker compose up --build -d   # the server it enrols on
+    cd frontend
     fvm flutter pub get      # once, if dependencies changed
     python3 tool/golden_path_check.py [--device SERIAL] [--skip-build]
                                       [--server-url URL]
@@ -61,8 +61,8 @@ DATABASE_ON_DEVICE = "files/keepclone.sqlite"
 
 # The address typed into the login screen, which is the *device's* view of
 # the server: 10.0.2.2 is the emulator's alias for the host's loopback, where
-# `docker compose up` in ../backend puts it. A physical device needs
-# --server-url with the host's address on the LAN instead.
+# `docker compose up` at the repository root publishes the API. A physical
+# device needs --server-url with the host's address on the LAN instead.
 DEFAULT_SERVER_URL = "http://10.0.2.2:8080"
 EMULATOR_HOST_ALIAS = "10.0.2.2"
 
@@ -593,7 +593,7 @@ def require_server(server_url: str) -> None:
     except (urllib.error.URLError, OSError) as error:
         raise GoldenPathError(
             f"no keepclone server answered at {url} ({error}) -- start it with "
-            "`cd ../backend && docker compose up --build -d`"
+            "`cd .. && docker compose up --build -d`"
         ) from error
     if not info.get("registration_open"):
         raise GoldenPathError(

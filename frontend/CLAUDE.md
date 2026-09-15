@@ -161,7 +161,7 @@ the root `CLAUDE.md`. Dart specifics:
   delete to the trash, sync — and checks each step twice over: once against
   what the screen publishes, and once against the on-device SQLite file. It
   needs a connected device or emulator *and* a running backend
-  (`cd ../backend && docker compose up -d`), so it is not part of
+  (`cd .. && docker compose up -d`), so it is not part of
   `fvm flutter test` and is run by hand.
 * **A change to the local schema or to the golden path updates that check in
   the same pass.** It is the one thing here that no test covers — nothing

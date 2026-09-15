@@ -242,10 +242,7 @@ Widget _gatedApp(
     home: ValueListenableBuilder<Session?>(
       valueListenable: authService.session,
       builder: (context, session, _) => session == null
-          ? LoginScreen(
-              authService: authService,
-              readDefaultServerUrl: () => serverUrl,
-            )
+          ? LoginScreen(authService: authService, defaultServerUrl: serverUrl)
           : const Scaffold(body: Text('signed in')),
     ),
   );
@@ -260,10 +257,9 @@ void main() {
   testWidgets('the server field starts at the address this build was given', (
     tester,
   ) async {
-    // On the web that is the origin the page came from, which on a
-    // self-hosted install is the server itself
-    // (`doc/adr/0037-web-is-a-supported-target.md` r4); on a device it is
-    // the emulator alias. What the screen owes is to offer what it was
+    // On the web that is what the image serving the page was told its API
+    // is (`doc/adr/0037-web-is-a-supported-target.md` r4); on a device it
+    // is the emulator alias. What the screen owes is to offer what it was
     // handed, whichever build handed it.
     final authService = _authServiceWith();
     addTearDown(authService.dispose);

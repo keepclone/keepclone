@@ -22,7 +22,7 @@ import org.springframework.web.servlet.HandlerExceptionResolver
  * told that, not handed a 401 for a token the server was never going to
  * honour -- so the answer cannot depend on the security chain having run.
  *
- * **Three things are exempt**, all deliberately:
+ * **Two things are exempt**, both deliberately:
  *
  * - `/server/info`, because it carries the explanation. Enforcing the floor
  *   on the endpoint that names the floor would lock out exactly the client
@@ -30,11 +30,6 @@ import org.springframework.web.servlet.HandlerExceptionResolver
  * - `/actuator/health`, because a liveness probe is the operator's business
  *   and not a client's. Failing Docker's healthcheck over a client contract
  *   would take a correctly-running server out of rotation.
- * - [WebClientPaths], because a browser loading the client declares
- *   nothing: it is fetching the build that will go on to declare a version
- *   on every call it makes (`doc/adr/0037-web-is-a-supported-target.md`
- *   r4). The floor is a contract between this server and a *client*, and
- *   a page load is what happens before there is one.
  */
 @Component
 class ApiVersionFilter(
@@ -54,8 +49,7 @@ class ApiVersionFilter(
 ) : OncePerRequestFilter() {
 
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        EXEMPT_PATHS.any { request.requestURI.startsWith(it) } ||
-            WebClientPaths.covers(request.requestURI)
+        EXEMPT_PATHS.any { request.requestURI.startsWith(it) }
 
     override fun doFilterInternal(
         request: HttpServletRequest,

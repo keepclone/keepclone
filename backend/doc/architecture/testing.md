@@ -1,9 +1,9 @@
 # Testing
 
 ```shell
-./gradlew test                  # unit + Testcontainers integration tests
-docker compose up --build -d    # run the stack
-python3 tool/smoke_test.py      # end-to-end checks over HTTP
+./gradlew test                     # unit + Testcontainers integration tests
+cd .. && docker compose up --build -d   # run the stack, from the repo root
+python3 tool/smoke_test.py         # end-to-end checks over HTTP
 ```
 
 `tool/smoke_test.py` is the closest analogue to the client's

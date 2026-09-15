@@ -37,8 +37,12 @@ backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
   every command this repository is run with, what it is for, and who for
 - [`frontend/README.md`](frontend/README.md) — build/run/test the client, and
   [`frontend/doc/architecture.md`](frontend/doc/architecture.md) for how it's built
-- [`backend/README.md`](backend/README.md) — run the server (`docker compose up`),
-  and [`backend/doc/architecture.md`](backend/doc/architecture.md) for how it's built
+- [`backend/README.md`](backend/README.md) — run the server, and
+  [`backend/doc/architecture.md`](backend/doc/architecture.md) for how it's built
+- [`doc/architecture/deployment.md`](doc/architecture/deployment.md) — the
+  deployment itself: `docker compose up` at this root brings up the app, the
+  API and the database, and this is what the two of them are told about each
+  other
 
 ## Working in this repository
 

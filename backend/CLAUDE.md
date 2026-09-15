@@ -22,7 +22,7 @@ Kotlin + Spring Boot 4.1 (imperative MVC, *not* WebFlux), Postgres, Java 25.
 ```bash
 ./gradlew test                       # unit + Testcontainers integration tests
 ./gradlew bootRun --args='--spring.profiles.active=local'
-docker compose up --build -d         # full stack on :8080
+cd .. && docker compose up --build -d   # full stack: API :8080, app :9090
 python3 tool/smoke_test.py           # end-to-end checks over HTTP
 ```
 

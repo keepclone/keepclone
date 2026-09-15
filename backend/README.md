@@ -7,29 +7,31 @@ See [`doc/architecture.md`](doc/architecture.md) for how it works and why.
 
 ## Run it
 
+The compose file is at the **repository root**, one directory up, because
+the deployment is two images: this server, and the web client beside it
+([ADR-0037](../doc/adr/0037-web-is-a-supported-target.md) r4).
+
 ```shell
-docker compose up --build -d
+cd .. && docker compose up --build -d
 curl localhost:8080/actuator/health
 ```
 
-That is the whole deployment: Postgres plus the backend, with the schema
-migrated on startup, **and the app itself on `http://<this-host>:8080/`** —
-open it in a browser and it offers that same address as its server, because
-it was served from there
-([ADR-0037](../doc/adr/0037-web-is-a-supported-target.md) r4). An Android or
-Linux build points at the same URL.
+That is the whole deployment: Postgres, the backend on `:8080` and the app
+on `http://<this-host>:9090/` — open the second in a browser and it already
+offers the first as its server, because the web image was told where the
+API is. An Android or Linux build points at the API's URL.
+[`doc/architecture/deployment.md`](../doc/architecture/deployment.md) has
+both ports, both URL variables and the two reverse-proxy layouts.
 
-The image builds the client as well as the server, in a stage of its own,
-with the Flutter version `frontend/.fvmrc` names — so the first build
-downloads an SDK and takes minutes, and every one after it is cached. A
-change under `backend/` does not re-run it.
-[`doc/architecture/web-client.md`](doc/architecture/web-client.md) is what
-is served and how it gets through the security chain. A server started with
-`bootRun` serves no client, only the API.
+**This image contains no client.** Its build context is `backend/` and
+nothing in it knows what a browser's files are; `docker compose up --build
+-d backend` builds the server alone and never downloads a Flutter SDK.
 
 **Before exposing it beyond your own network:** `cp .env.example .env` and
-set `POSTGRES_PASSWORD` there before the first `up` (Postgres only reads it
-while it initialises its volume), put TLS in front of it, and consider
+set `POSTGRES_PASSWORD` there before the first `up` (it lives at the
+repository root, beside the compose file, and Postgres only reads the
+password while it initialises its volume), set both URL variables to the
+addresses a browser will actually use, put TLS in front of it, and consider
 disabling open registration — the defaults assume a private LAN or
 WireGuard subnet.
 
@@ -79,7 +81,7 @@ every account to a limit, start the backend with
 when the shell sets it:
 
 ```shell
-KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=5GB docker compose up -d
+KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=5GB docker compose up -d   # at the root
 ```
 
 A limit for one account is two columns on its row, and no endpoint sets
@@ -108,18 +110,20 @@ the stack its own project name and its own port instead of rebuilding the
 shared one:
 
 ```shell
-BACKEND_PORT=8091 docker compose -p keepclone-mine up --build -d
+WEB_PORT=9091 BACKEND_PORT=8091 docker compose -p keepclone-mine up --build -d
 curl localhost:8091/actuator/health
 ```
 
 `-p` overrides the name in the file, so the containers, the network and the
-database volume are all separate; `BACKEND_PORT` is already what the file
-publishes on, and the app is served on it too. `--build` rebuilds the
-client stage as well, which is cached unless `frontend/` changed. Everything that talks to a server takes an address, so point
-the check at it — `smoke_test.py --base-url`,
-`golden_path_check.py --server-url`, and the client's live sync check
-through its `--dart-define`. Take it down with the same project name, and
-`-v` so its database goes with it:
+database volume are all separate; both ports are already what the file
+publishes on. Move both, not one: the two URL variables default from the
+two ports, so a stack with only the backend moved serves an app pointed at
+the shared stack's API. `--build` rebuilds the web image as well, which is
+cached unless `frontend/` changed. Everything that talks to a server takes
+an address, so point the check at it — `smoke_test.py --base-url` and
+`--web-url`, `golden_path_check.py --server-url`, and the client's live
+sync check through its `--dart-define`. Take it down with the same project
+name, and `-v` so its database goes with it:
 
 ```shell
 docker compose -p keepclone-mine down -v
@@ -131,10 +135,10 @@ started with, since it cannot read the database to find out — and starting
 the shared stack bounded would hold everybody else's accounts to it:
 
 ```shell
-KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=4096 BACKEND_PORT=8091 \
+KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=4096 WEB_PORT=9091 BACKEND_PORT=8091 \
     docker compose -p keepclone-mine up --build -d
-python3 tool/smoke_test.py --base-url http://localhost:8091 \
-    --storage-default-bytes 4096
+cd backend && python3 tool/smoke_test.py --base-url http://localhost:8091 \
+    --web-url http://localhost:9091 --storage-default-bytes 4096
 ```
 
 ## Develop
@@ -148,14 +152,14 @@ nothing else to install.
 ./gradlew bootRun --args='--spring.profiles.active=local'
 ```
 
-`local` expects a Postgres on `localhost:5432` — `docker compose up db -d`
-provides one.
+`local` expects a Postgres on `localhost:5432` —
+`cd .. && docker compose up db -d` provides one.
 
 ## Check it end to end
 
 ```shell
-docker compose up --build -d
-python3 tool/smoke_test.py
+cd .. && docker compose up --build -d
+cd backend && python3 tool/smoke_test.py
 ```
 
 Creates an account, enrols two devices, and drives every endpoint in the
@@ -163,6 +167,10 @@ table below: key material, push and pull, deletion and both purges, key
 management, account isolation and version negotiation — and the storage
 limit a fresh account is told of, plus both refusals on a stack started
 with `--storage-default-bytes` ([a stack of your own](#a-stack-of-your-own)).
+
+Its last two sections are about the other image: `--web-url` says where the
+app is served, and they check the headers, the `config.json` and the
+preflight pair that make a browser's calls to this API work at all.
 Standard library only, so it also runs in CI.
 
 ## API

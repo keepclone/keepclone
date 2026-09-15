@@ -7,9 +7,8 @@ status: accepted
 built: partial
 built_note: >-
   the app runs in a browser, keeps everything in the origin and holds a
-  closing tab while work is undelivered; the backend still serves the
-  build itself until F095 moves it into an image of its own; the
-  wide-screen layout this record puts out of scope is F093
+  closing tab while work is undelivered; the wide-screen layout this
+  record puts out of scope is F093
 decided: 2026-09-15
 revised: [2026-09-15]
 rationale:
@@ -133,8 +132,10 @@ binds:
   - frontend/lib/core/crypto/crypto_suite.dart
   - frontend/lib/core/lifecycle/**
   - frontend/web/**
-  - backend/Dockerfile
-  - backend/src/main/kotlin/com/keepclone/backend/server/WebClientPaths.kt
+  - frontend/Dockerfile
+  - frontend/lib/core/network/api_client.dart
+  - docker-compose.yml
+  - backend/src/main/kotlin/com/keepclone/backend/config/SecurityConfig.kt
   - doc/security.md
 ---
 

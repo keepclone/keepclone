@@ -1,0 +1,25 @@
+# What the web image's build context does not need. The context is this
+# directory, and the stage below the SDK copies all of it, so everything
+# left in here is both a layer and a reason to rebuild one.
+
+.git/
+.idea/
+
+# The build output of a working checkout -- gigabytes of it, and the image
+# builds its own from source anyway.
+build/
+.dart_tool/
+.fvm/
+.flutter-plugins-dependencies
+
+# Documentation. Neither stage reads it.
+doc/
+*.md
+
+# A web build compiles none of these, and leaving them out keeps an edit to
+# an Android screen or a Dart test from invalidating the image's layers.
+android/
+linux/
+test/
+test_live/
+tool/

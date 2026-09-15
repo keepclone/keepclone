@@ -7,7 +7,7 @@
 /// **Run it on purpose, and run it when the wire changes:**
 ///
 /// ```shell
-/// cd backend  && docker compose up --build -d
+/// docker compose up --build -d
 /// cd frontend && fvm flutter test test_live/
 /// ```
 ///
@@ -388,8 +388,8 @@ Future<void> _requireBackend(Uri serverUrl) async {
   }
   throw StateError(
     'no keepclone backend at $serverUrl ($reason).\n'
-    'Start one:      cd backend && docker compose up --build -d\n'
-    'Or your own:    cd backend && BACKEND_PORT=8091 '
+    'Start one:      docker compose up --build -d\n'
+    'Or your own:    WEB_PORT=9091 BACKEND_PORT=8091 '
     'docker compose -p keepclone-mine up --build -d\n'
     'and point this check at it with '
     '--dart-define=KEEPCLONE_SERVER_URL=http://localhost:8091',
@@ -853,7 +853,7 @@ void main() {
       throw StateError(
         'the backend at $serverUrl predates the push claim, so this case '
         'cannot be checked against it.\n'
-        'Give it a stack built from this branch: cd backend && '
+        'Give it a stack built from this branch: WEB_PORT=9091 '
         'BACKEND_PORT=8091 docker compose -p keepclone-mine up --build -d',
       );
     }

@@ -111,6 +111,39 @@ void main() {
     check(recorder.declaredVersions.single).equals('$apiVersion');
   });
 
+  test('a server URL with a path prefix keeps it', () async {
+    // The layout where one domain fronts both images and the proxy strips
+    // the prefix before forwarding (`doc/architecture/deployment.md`).
+    // Every path here is absolute, and resolving one against the base would
+    // drop the prefix and call whatever else the domain hosts.
+    final recorder = _Recorder();
+    final client = ApiClient.authenticated(
+      baseUrl: Uri.parse('https://example.com/api'),
+      token: 'tkn',
+      httpClient: recorder.client,
+    );
+
+    await client.getJson('/server/info');
+    // A path with a colon in its last segment, which is the one shape a
+    // join can mangle into a scheme.
+    await client.postJson('/sync/snapshots:purge', {});
+
+    check(recorder.requests.map((request) => '${request.url}')).deepEquals([
+      'https://example.com/api/server/info',
+      'https://example.com/api/sync/snapshots:purge',
+    ]);
+  });
+
+  test('a server URL without one is addressed exactly as before', () async {
+    final recorder = _Recorder();
+
+    await _anonymous(recorder).getJson('/server/info');
+
+    check(
+      '${recorder.requests.single.url}',
+    ).equals('http://example.test:8080/server/info');
+  });
+
   test('a 426 arrives as a failure that says what it is', () async {
     // A type would be wrong here: unlike a refused session there is nothing
     // for the boundary to act on, so the caller reads the fact off the

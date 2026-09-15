@@ -82,10 +82,11 @@ A `PreToolUse` hook refuses a Bash call that runs the toolchain any other
 way; cairn's own `doc/reference/guard.md` says what it refuses and what
 it does not.
 
-The full stack comes up from `backend/` with `docker compose up --build -d`,
-on `:8080`, and it is machine-wide — every worktree shares it, so rebuilding
-it replaces everybody's. `backend/README.md` says how to bring up one of your
-own instead. Three checks run by hand against a running stack and belong to
+The full stack comes up from the repository root with
+`docker compose up --build -d` — the app on `:9090`, the API on `:8080` —
+and it is machine-wide: every worktree shares it, so rebuilding it replaces
+everybody's. `backend/README.md` says how to bring up one of your own
+instead. Three checks run by hand against a running stack and belong to
 no test task: `backend/tool/smoke_test.py` over HTTP,
 `frontend/tool/golden_path_check.py` on a connected device, and
 `cd frontend && fvm flutter test test_live/` for the wire contract.

@@ -5,8 +5,6 @@ import '../../core/network/api_version.dart';
 import '../data/dto/auth_dtos.dart';
 import '../domain/auth_service.dart';
 import '../domain/keyring_vault.dart';
-import 'default_server_url_native.dart'
-    if (dart.library.js_interop) 'default_server_url_web.dart';
 import 'recovery_kit_dialog.dart';
 
 /// The enrolment gate shown when this device has no session.
@@ -27,17 +25,17 @@ class LoginScreen extends StatefulWidget {
   const LoginScreen({
     super.key,
     required this.authService,
-    this.readDefaultServerUrl = defaultServerUrlForThisBuild,
+    this.defaultServerUrl = '',
   });
 
   final AuthService authService;
 
-  /// Where the server field starts, defaulting to whichever half this build
-  /// compiled: a browser is offered the origin that served it, and every
-  /// other build the emulator alias. A test supplies its own, since what
-  /// belongs to this screen is that it offers the address rather than which
-  /// address a platform has.
-  final String Function() readDefaultServerUrl;
+  /// Where the server field starts. Read at start-up by `main.dart`, which
+  /// is the only place allowed to ask the platform anything: a browser is
+  /// told its API's address by the image that served it and every other
+  /// build is offered the emulator alias. Empty where there was nothing to
+  /// offer, which leaves the field to be typed into.
+  final String defaultServerUrl;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -46,7 +44,7 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   late final _serverUrlController = TextEditingController(
-    text: widget.readDefaultServerUrl(),
+    text: widget.defaultServerUrl,
   );
   final _apiKeyController = TextEditingController();
   final _secretController = TextEditingController();

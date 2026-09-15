@@ -1,9 +1,7 @@
-# server — one endpoint, the floor under every other one, and the client
+# server — one endpoint, and the floor under every other one
 
 `GET /server/info`, and `ApiVersionFilter`, which refuses a client whose
-API version is below the floor this build declares. Beside them,
-`WebClientPaths`: what a browser may fetch before it has a token, which is
-the web client this deployment serves at its root.
+API version is below the floor this build declares.
 
 ## Why the two are one slice
 
@@ -18,16 +16,16 @@ client asks before it has an account, which is why it answers whether
 registration is open — a question whose answer belongs to `account/` and is
 reached through `RegistrationPolicy`.
 
-## Why the client's surface is here too
+## Why no browser's files are here
 
-What a browser may fetch anonymously is the same question one step earlier:
-what this deployment serves to something that is not yet a client at all.
-`WebClientPaths` is one list, read by the security chain (permit) and by
-`ApiVersionFilter` (exempt) — two rails that would otherwise each carry
-their own copy of it. It is a constant and not a slice: a serving side that
-grows code of its own — a resource handler, a header filter — is when to cut
-one, and `backend/doc/architecture/web-client.md` is what it would take with
-it.
+They were, briefly: this slice published the list of what a page load may
+fetch, because the backend served the client at its root. It does not any
+more — the app is an image of its own and this server answers nothing but
+its API ([ADR-0037](../../../../doc/adr/0037-web-is-a-supported-target.md)
+r4, and `doc/architecture/deployment.md`). What a browser may fetch is
+nginx's question now, and the only browser-shaped thing left on this side
+is the CORS policy, which belongs to the chain that enforces it and lives
+in `config/`.
 
 ## What a change here obliges
 

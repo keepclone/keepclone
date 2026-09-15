@@ -217,13 +217,13 @@ drift probes and picks; the app logs which it got and branches on nothing but
 the last of them. **Which storage an origin gets is decided by whoever serves
 the build, not by this code.** OPFS wants either a shared worker that may
 spawn a dedicated one — Firefox alone, so far — or cross-origin isolation,
-which is a pair of response headers. The backend sends that pair with the
-build it serves, so a Chromium browser on a deployed install lands on the
-origin private file system: measured on a fresh profile against a stack of
-this branch, the database is `drift_db` in OPFS and IndexedDB holds nothing
-but drift's own `drift_mock_db` probe
+which is a pair of response headers. The image that serves the build sends
+that pair — nginx, in `frontend/nginx.conf` — so a Chromium browser on a
+deployed install lands on the origin private file system: measured on a
+fresh profile against a stack of this branch, the database is `drift_db` in
+OPFS and IndexedDB holds nothing but drift's own `drift_mock_db` probe
 ([ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md) r3,
-[`backend/doc/architecture/web-client.md`](../../../backend/doc/architecture/web-client.md)).
+[`doc/architecture/deployment.md`](../../../doc/architecture/deployment.md)).
 A dev server sets no such headers, so `fvm flutter run -d chrome` is the
 `sharedIndexedDb` case and not what a user gets. Attachment bytes are
 `blob_contents` in that same database, so there is one thing for the browser

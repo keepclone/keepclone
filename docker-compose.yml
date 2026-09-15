@@ -1,0 +1,77 @@
+# Self-hosted deployment: `docker compose up --build` and the app is on
+# :9090, the API on :8080. Two images, because the server never learns what
+# a browser's files are (`doc/adr/0037-web-is-a-supported-target.md` r4);
+# `doc/architecture/deployment.md` is the whole story, including what to set
+# for a deployment that is not this machine.
+#
+# The defaults below are meant for a private network (a home LAN or a
+# WireGuard subnet), which is the deployment target this project is designed
+# for. Change POSTGRES_PASSWORD before running it anywhere else, and do not
+# publish either port to the internet without a TLS-terminating reverse
+# proxy in front.
+
+name: keepclone
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-keepclone}
+      POSTGRES_USER: ${POSTGRES_USER:-keepclone}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-keepclone}
+    volumes:
+      - keepclone-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-keepclone} -d ${POSTGRES_DB:-keepclone}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: ${POSTGRES_DB:-keepclone}
+      POSTGRES_USER: ${POSTGRES_USER:-keepclone}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-keepclone}
+      # The one origin a browser may call this API from. It defaults to
+      # where the web service below is published on this machine, which is
+      # right for a laptop and wrong for everything else -- a deployment
+      # reachable by anything but its own host sets both URLs by hand.
+      KEEPCLONE_WEB_URL: ${KEEPCLONE_WEB_URL:-http://localhost:${WEB_PORT:-9090}}
+      # The most one account may store when nothing bounds it in particular
+      # (keepclone.account.storage.default-bytes). Written without a value on
+      # purpose: Compose passes it only when the shell sets it, and leaves it
+      # out of the container otherwise -- so the stack is unbounded unless
+      # asked, and never handed an empty string to parse as a size.
+      KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES:
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: frontend
+    environment:
+      # Written into the config.json served beside the app, which the client
+      # reads once at start-up to prefill its server field. The mirror of
+      # KEEPCLONE_WEB_URL above, and wrong in the same way off this machine:
+      # it is the address the *browser* uses, not one inside the network.
+      KEEPCLONE_BACKEND_URL: ${KEEPCLONE_BACKEND_URL:-http://localhost:${BACKEND_PORT:-8080}}
+    ports:
+      - "${WEB_PORT:-9090}:80"
+    restart: unless-stopped
+
+volumes:
+  keepclone-db:

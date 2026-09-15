@@ -15,26 +15,6 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
-  web:
-    resources:
-      # Where the image puts the web client, served at the root so a
-      # self-hosted install is one URL
-      # (`doc/adr/0037-web-is-a-supported-target.md` r4). A server started
-      # any other way -- `bootRun`, a test -- has no such directory and
-      # serves no client, which is what keeps the backend-only loop as it
-      # was. Spring's own property rather than a `keepclone.*` one because
-      # no Kotlin reads it.
-      static-locations: file:/app/web/
-      cache:
-        # Nothing `flutter build web` emits carries a content hash in its
-        # name, so a cached copy can only be told apart from a new one by
-        # asking. `no-cache` means "revalidate before use", not "do not
-        # store": with use-last-modified the browser gets a 304 for the
-        # 4.5 MB of main.dart.js it already has, and a redeploy reaches an
-        # open tab on a plain reload.
-        cachecontrol:
-          no-cache: true
-        use-last-modified: true
 
 server:
   port: 8080
@@ -61,6 +41,16 @@ management:
         enabled: true
 
 keepclone:
+  # The one browser origin allowed to call this API cross-origin -- the
+  # address the web image is served on, scheme and port included and no
+  # trailing slash, since that is the spelling a browser puts in `Origin`.
+  # Compose passes it as KEEPCLONE_WEB_URL. Absent means no cross-origin
+  # browser is allowed, which is the default and is a working deployment
+  # rather than a broken one: behind one domain with a path prefix the app
+  # and the API share an origin and nothing ever preflights
+  # (doc/architecture/deployment.md). There is no wildcard.
+  # web:
+  #   url: https://notes.example.com
   server:
     api:
       # The oldest client contract this server still answers. Every request

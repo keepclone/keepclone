@@ -1,8 +1,9 @@
 # config — composition, and no wire contract of its own
 
-Two files: `SecurityConfig.kt`, which orders the filter chain, and
-`ApiExceptionHandler.kt`, which maps a refusal onto a response body. It
-publishes nothing and no other slice imports it.
+Three files: `SecurityConfig.kt`, which orders the filter chain,
+`ApiExceptionHandler.kt`, which maps a refusal onto a response body, and
+`WebOriginProperties.kt`, the one browser origin the chain's CORS policy
+allows. It publishes nothing and no other slice imports it.
 
 ## Why it has seven edges
 
@@ -27,3 +28,10 @@ parses. Every refusal a controller can raise has a case in
 authentication does, so a client too old to be understood is told to
 upgrade rather than told its token is bad. Moving a filter changes which
 refusal a caller sees.
+
+**The CORS policy runs ahead of both filters**, which is what makes it
+work at all: a browser's preflight carries no token and no API version, so
+a policy placed after either would be refused before it could answer. What
+it allows is one origin, `keepclone.web.url`, and the methods and headers
+the client actually sends — `doc/architecture/deployment.md` is where the
+two images and their two variables are described.

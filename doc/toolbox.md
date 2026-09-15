@@ -128,7 +128,7 @@ somebody opens a browser.
 
 **`--no-web-resources-cdn` is not optional here.** Without it the page
 fetches CanvasKit from `https://www.gstatic.com`, so a self-hosted
-install on a network with no internet never starts, and the backend that
+install on a network with no internet never starts, and the image that
 serves the build sends `Cross-Origin-Embedder-Policy: require-corp`,
 which blocks a cross-origin fetch outright
 ([ADR-0037](adr/0037-web-is-a-supported-target.md) r4). The flag emits
@@ -178,29 +178,34 @@ python3 -m unittest discover -s bin/tests
 
 ## Does the running stack actually work?
 
-### `cd backend && docker compose up --build -d`
+### `docker compose up --build -d`
 
 **Who** both · **Reference** [`backend/README.md`](../backend/README.md#run-it)
 
-Postgres plus the backend on `:8080`, schema migrated on startup, with the
-web client served at `/`. That is the whole deployment, and it is also the
-precondition for every check below. Once per clone in the sense that
-matters: everything that talks to a server needs this first.
+Postgres, the backend on `:8080` and the app on `:9090` — three services
+from one file at the repository root, schema migrated on startup
+([`doc/architecture/deployment.md`](architecture/deployment.md)). That is
+the whole deployment, and it is also the precondition for every check
+below. Once per clone in the sense that matters: everything that talks to
+a server needs this first.
 
-`--build` builds the client too, in a stage of its own, so the first build
-on a machine downloads a Flutter SDK and takes minutes; after that the
-layer is cached and a backend-only change does not re-run it.
+`--build` builds the client too, in an image of its own, so the first
+build on a machine downloads a Flutter SDK and takes minutes; after that
+the layer is cached and a backend-only change does not re-run it. Bring up
+the backend alone with `docker compose up --build -d backend`, which never
+touches that image.
 
 **It is machine-wide.** The compose file fixes `name: keepclone`, so every
 worktree on this machine shares one stack and whichever session started it
 last decides which revision it is. Rebuilding it to fix your own run
 replaces everybody else's; where that matters, bring up
-[a stack of your own](#cd-backend--backend_portport-docker-compose--p-project-up---build--d)
+[a stack of your own](#web_portport-backend_portport-docker-compose--p-project-up---build--d)
 instead.
 
 ```sh
-cd backend && docker compose up --build -d
+docker compose up --build -d
 curl localhost:8080/actuator/health
+curl -sI localhost:9090/
 ```
 
 ### `cd frontend && fvm flutter test test_live/`
@@ -236,14 +241,14 @@ cd frontend && fvm flutter test test_live/
 cd frontend && fvm flutter test test_live/ \
     --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8091
 
-cd backend && KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=4096 BACKEND_PORT=8092 \
+KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=4096 WEB_PORT=9092 BACKEND_PORT=8092 \
     docker compose -p keepclone-bounded up --build -d
 cd frontend && fvm flutter test test_live/ \
     --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8092 \
     --dart-define=KEEPCLONE_STORAGE_LIMIT_BYTES=4096
 ```
 
-### `cd backend && BACKEND_PORT=<port> docker compose -p <project> up --build -d`
+### `WEB_PORT=<port> BACKEND_PORT=<port> docker compose -p <project> up --build -d`
 
 **Who** both · **Reference**
 [`backend/README.md`](../backend/README.md#a-stack-of-your-own)
@@ -252,17 +257,23 @@ A stack that is nobody else's. The compose file fixes `name: keepclone`, so
 the stack above is machine-wide: every worktree shares it, and rebuilding it
 to suit one branch replaces the one everybody else is running against. `-p`
 overrides that name — containers, network and database volume all separate —
-and the published port is already `${BACKEND_PORT:-8080}`.
+and both published ports are already variables, `${BACKEND_PORT:-8080}` and
+`${WEB_PORT:-9090}`.
+
+Move both, not one: the two URL variables default from the two ports, so a
+stack with only the backend moved would serve an app pointed at the shared
+stack's API and a backend allowing the shared stack's origin.
 
 Reach for it when a check has to run against *this* branch's server, which
 is most often the live sync check above. Every check that talks to a server
-takes an address: `--base-url`, `--server-url`, `--dart-define`. Take it
-down with the same project name, and `-v` so its database goes too.
+takes an address: `--base-url`, `--web-url`, `--server-url`,
+`--dart-define`. Take it down with the same project name, and `-v` so its
+database goes too.
 
 ```sh
-cd backend && BACKEND_PORT=8091 \
+WEB_PORT=9091 BACKEND_PORT=8091 \
     docker compose -p keepclone-mine up --build -d
-cd backend && docker compose -p keepclone-mine down -v
+docker compose -p keepclone-mine down -v
 ```
 
 ### `cd backend && python3 tool/smoke_test.py`
@@ -277,8 +288,16 @@ It belongs to no task's done gate, because it needs a stack that no test
 task brings up — which is exactly why it is worth running by hand after a
 change to the wire.
 
+**It drives both images.** `--base-url` is the API and `--web-url` the
+app; the last two sections check what the web image serves — the isolation
+and cache headers, `config.json`, the wasm type — and that the API answers
+a browser's preflight from that origin and from no other. Point both at a
+stack of your own when it is not the shared one.
+
 ```sh
 cd backend && python3 tool/smoke_test.py
+cd backend && python3 tool/smoke_test.py \
+    --base-url http://localhost:8091 --web-url http://localhost:9091
 ```
 
 ### `cd frontend && python3 tool/golden_path_check.py`
@@ -309,12 +328,14 @@ origin survives a reload, and how long the Argon2 unlock actually holds a
 frame. The build row proves the target compiles; this one proves it runs.
 
 **This is the dev loop, not the deployment.** `flutter run` serves the
-build from a dev server of its own, so it and the stack are two origins
-and the backend disables CORS deliberately
-([ADR-0037](adr/0037-web-is-a-supported-target.md) r4); a run that has to
-reach the server therefore starts the browser with its web security off —
-a by-hand flag that ships nothing. The app as a user gets it is served by
-the backend, on one origin, and is [the row below](#the-app-in-a-browser-against-a-stack-that-serves-it).
+build from a dev server on a port of its own, which is an origin the
+backend's CORS policy does not name — it names one, `KEEPCLONE_WEB_URL`
+([ADR-0037](adr/0037-web-is-a-supported-target.md) r4). So a run that has
+to reach the server either starts the browser with its web security off —
+a by-hand flag that ships nothing — or is met by a stack brought up with
+`KEEPCLONE_WEB_URL` set to the dev server's own address. The app as a user
+gets it is served by the web image, and is
+[the row below](#the-app-in-a-browser-against-the-image-that-serves-it).
 A dev server is also not cross-origin isolated, so the storage drift lands
 on here is not the storage a served origin gets.
 `CHROME_EXECUTABLE` picks which browser answers to `-d chrome`.
@@ -332,33 +353,54 @@ cd frontend && fvm flutter run -d chrome --release \
     --web-browser-flag=--disable-web-security
 ```
 
-### The app in a browser, against a stack that serves it
+### The app in a browser, against the image that serves it
 
 **Who** both · **Reference**
-[`backend/doc/architecture/web-client.md`](../backend/doc/architecture/web-client.md)
+[`doc/architecture/deployment.md`](architecture/deployment.md)
 
-The deployment as a user meets it: one origin, serving the API and the
-client alike ([ADR-0037](adr/0037-web-is-a-supported-target.md) r4). It is
-the only check that sees what a served origin has and a dev server does
-not — that the page is cross-origin isolated, and therefore which storage
-drift lands on — and the only one that can watch a cold load and say
-nothing left the origin.
+The deployment as a user meets it: the app on the web port, calling the
+API on the other one ([ADR-0037](adr/0037-web-is-a-supported-target.md)
+r4). It is the only check that sees what a served origin has and a dev
+server does not — that the page is cross-origin isolated, and therefore
+which storage drift lands on — and the only one that can watch a cold load
+and say what left the origin.
 
-Nothing automates it. Bring up [a stack of your own](#cd-backend--backend_portport-docker-compose--p-project-up---build--d)
-with `--build`, open its address, and check by hand: the app loads, the
-server field is already the origin it came from, enrolling and writing a
-note syncs, and the network panel shows no request to another host. The
-two the console answers are `crossOriginIsolated` and which storage the
-database opened on — a release build logs nothing itself
+**One thing does**, and it is not the build: CanvasKit's font fallback
+fetches Roboto from `fonts.gstatic.com`, measured on a cold load against
+this branch. `--no-web-resources-cdn` governs CanvasKit itself and not
+that, so a private network with no route out renders with whatever font
+the browser has. Everything the app is made of comes from the origin.
+
+Most of what the image owes is answerable without a browser, and `curl`
+is what answers it: the isolation and cache headers, the `config.json` the
+entrypoint rendered, the wasm type, and the preflight pair the API replies
+to. Those are the lines below, and `tool/smoke_test.py --web-url` is the
+same set as a check that fails.
+
+What is left needs a browser and nothing automates it. Bring up
+[a stack of your own](#web_portport-backend_portport-docker-compose--p-project-up---build--d)
+with `--build`, open the web port, and check by hand: the app loads, the
+server field is already the API's address, enrolling and writing a note
+syncs, and the network panel shows the preflight and the call beside it on
+the API's origin. The two the console answers are
+`crossOriginIsolated` and which storage the database opened on — a release
+build logs nothing itself
 ([the run row](#cd-frontend--fvm-flutter-run--d-chrome) says why), so ask
 the browser rather than the app.
 
 ```sh
-cd backend && BACKEND_PORT=8091 \
+WEB_PORT=9091 BACKEND_PORT=8091 \
     docker compose -p keepclone-mine up --build -d
-"$CHROME_EXECUTABLE" http://localhost:8091/
+curl -sI http://localhost:9091/ | grep -iE 'cross-origin|cache-control'
+curl -s  http://localhost:9091/config.json
+curl -sI http://localhost:9091/sqlite3.wasm | grep -i content-type
+curl -sI -X OPTIONS http://localhost:8091/sync/push \
+    -H 'Origin: http://localhost:9091' \
+    -H 'Access-Control-Request-Method: POST' \
+    -H 'Access-Control-Request-Headers: authorization,keepclone-api-version'
+"$CHROME_EXECUTABLE" http://localhost:9091/
 # in the console:
 #   crossOriginIsolated
 #   (await navigator.storage.getDirectory()) && 'opfs is reachable'
-cd backend && docker compose -p keepclone-mine down -v
+docker compose -p keepclone-mine down -v
 ```

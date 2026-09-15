@@ -7,6 +7,8 @@ import 'auth/data/database_local_account_data.dart';
 import 'auth/data/keyring_store.dart';
 import 'auth/data/session_store.dart';
 import 'auth/domain/keyring_vault.dart';
+import 'auth/presentation/default_server_url_native.dart'
+    if (dart.library.js_interop) 'auth/presentation/default_server_url_web.dart';
 import 'core/crypto/crypto_suite.dart';
 import 'core/database/key_value_table.dart';
 import 'core/logging/app_logger.dart';
@@ -82,6 +84,13 @@ Future<void> main() async {
   );
   final themeMode = await devicePreferencesService.themeMode();
 
+  // Asked here for the reason the executor above is: which address this
+  // build can offer is a platform question, and a browser answers it by
+  // fetching a file the image that served it wrote
+  // (`auth/presentation/default_server_url_web.dart`). Before `runApp`, so
+  // the enrolment screen is never rebuilt out from under someone typing.
+  final defaultServerUrl = await defaultServerUrlForThisBuild();
+
   // The features are not assembled here: their modules are built by `App`,
   // which is also what disposes them, and the sync stack among them needs a
   // server address and token that only exist once someone has signed in.
@@ -95,6 +104,7 @@ Future<void> main() async {
       recordIds: () => _recordIdsOf(authService),
       devicePreferencesService: devicePreferencesService,
       initialThemeMode: themeMode,
+      defaultServerUrl: defaultServerUrl,
     ),
   );
 }

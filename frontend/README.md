@@ -11,8 +11,9 @@ how it's built and [../doc/prototype.md](../doc/prototype.md) for the product
 roadmap.
 
 It works fully offline on its own. To sync, it needs the server in
-[`../backend`](../backend/README.md) (`docker compose up --build`); the app
-asks for that server's address when you sign in.
+[`../backend`](../backend/README.md), which comes up from the repository
+root with `docker compose up --build`; the app asks for that server's
+address when you sign in.
 
 ## Getting started
 
@@ -42,12 +43,15 @@ browser's own confirmation up before it closes
 once the page has been interacted with, and a mobile browser may not ask
 at all.
 
-**The backend serves this build at its root**, so a self-hosted install is
-one URL and the API is same-origin: bring the stack up and the app is on
-`http://<host>:8080/`, where it offers that origin as its server without
-being told ([`../backend/doc/architecture/web-client.md`](../backend/doc/architecture/web-client.md)).
-That is also where the page's cross-origin isolation comes from, which is
-what decides the storage drift lands on
+**This build ships as an image of its own**, nginx serving it beside the
+backend rather than inside it: `docker compose up --build` at the
+repository root puts the app on `http://<host>:9090/` and the API on
+`:8080`, and the app already offers the API's address as its server
+because the image was told where it is
+([`../doc/architecture/deployment.md`](../doc/architecture/deployment.md)).
+`frontend/Dockerfile` and `frontend/nginx.conf` are that image. It is also
+where the page's cross-origin isolation comes from, which is what decides
+the storage drift lands on
 ([`doc/architecture/persistence.md`](doc/architecture/persistence.md)).
 
 **How to build it and how to run it are two rows in `doc/toolbox.md`** —
@@ -123,8 +127,8 @@ what `test_live/` means, since `fvm flutter test` collects `test/` and
 nothing else — so run it yourself when a change touches the wire:
 
 ```bash
-cd ../backend && docker compose up --build -d
-fvm flutter test test_live/
+cd .. && docker compose up --build -d
+cd frontend && fvm flutter test test_live/
 ```
 
 It fails, rather than skipping, when no stack answers or the one that does
@@ -158,8 +162,8 @@ and sync each of those — reading the screens through `adb` and the results
 out of the on-device database. It needs a device *and* a running backend:
 
 ```bash
-cd ../backend && docker compose up -d
-cd ../frontend && python3 tool/golden_path_check.py
+cd .. && docker compose up -d
+cd frontend && python3 tool/golden_path_check.py
 ```
 
 ## Code generation

@@ -13,7 +13,6 @@ covers only what is local to the backend.
 | [Persistence](architecture/persistence.md) | The eight tables and their owners, plus the nine details that are load-bearing: sequence allocation, the advisory lock, `pull`'s read order, blob storage, the generated snapshot size, the blob marker an upload must not overwrite, the storage limit's row lock, idempotency, the empty-page cursor write |
 | [Tombstone collection](architecture/tombstone-collection.md) | The daily seed / sweep / collect pass, and the three ways of getting its cursor set wrong |
 | [Authentication](architecture/authentication.md) | API keys versus device tokens, why hashing is SHA-256, `last_seen_at`, the inactivity sign-out, open registration |
-| [The web client](architecture/web-client.md) | What this server serves a browser at its root, the one list that lets it through both rails, the cache headers a build with no content hashes needs, and the isolation pair that decides where the client's database lives |
 | [The API](architecture/api.md) | Every endpoint, and the rules that hold across all of them: the version floor, account-from-token, per-record push atomicity, the three size caps, the purge rails, deleting a blob and the marker it leaves, the blind storage figures |
 | [What is not built yet](architecture/scope-and-limits.md) | The backend-specific half of the root doc's list |
 | [Conventions](architecture/conventions.md) | Stack choices, Flyway's ownership of the schema, Testcontainers, tests that drive HTTP |

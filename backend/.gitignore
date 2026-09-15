@@ -4,6 +4,3 @@ build/
 !gradle/wrapper/gradle-wrapper.jar
 .idea/
 *.iml
-
-# The operator's real database password; .env.example is the tracked one.
-.env

@@ -5,3 +5,7 @@
 
 # OS noise
 .DS_Store
+
+# The operator's real database password and deployment addresses;
+# .env.example is the tracked one.
+.env

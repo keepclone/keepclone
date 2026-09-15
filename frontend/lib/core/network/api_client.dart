@@ -298,7 +298,7 @@ class ApiClient {
     List<int>? rawBody,
     String? token,
   ) {
-    final request = http.Request(method, _baseUrl.resolve(path))
+    final request = http.Request(method, _addressOf(path))
       ..headers.addAll({
         'Content-Type': rawBody == null
             ? 'application/json'
@@ -313,6 +313,19 @@ class ApiClient {
     if (jsonBody != null) request.body = jsonEncode(jsonBody);
     if (rawBody != null) request.bodyBytes = rawBody;
     return request;
+  }
+
+  /// Where an endpoint's [path] is, on the server this client was given.
+  ///
+  /// Joined onto the server URL's own path rather than resolved against it.
+  /// Every path here is absolute (`/sync/push`), and `Uri.resolve` reads an
+  /// absolute path as one from the root -- so a server behind a proxy that
+  /// serves it under a prefix, `https://example.com/api`, would be called
+  /// at `https://example.com/sync/push` and answered by whatever else that
+  /// domain hosts (`doc/architecture/deployment.md`).
+  Uri _addressOf(String path) {
+    final prefix = _baseUrl.path.replaceAll(RegExp(r'/+$'), '');
+    return _baseUrl.replace(path: '$prefix$path');
   }
 
   /// What a request that failed in [phase] without a response throws.

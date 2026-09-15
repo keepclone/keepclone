@@ -58,6 +58,7 @@ class App extends StatefulWidget {
     required this.recordIds,
     required this.devicePreferencesService,
     this.initialThemeMode = ThemeMode.system,
+    this.defaultServerUrl = '',
     this.createApiClient,
   });
 
@@ -89,6 +90,13 @@ class App extends StatefulWidget {
   /// one. Later changes arrive on
   /// [DevicePreferencesService.watchThemeMode].
   final ThemeMode initialThemeMode;
+
+  /// What the enrolment screen offers as this device's server, read at
+  /// start-up by `main.dart` for the reason the theme and the session are:
+  /// a browser learns its API's address from a file, and a field that
+  /// filled itself in after the first frame would be one a user had
+  /// already started typing into. Empty means there was nothing to offer.
+  final String defaultServerUrl;
 
   /// How every authenticated `ApiClient` in the app is built, or null for the
   /// real one over a real socket.
@@ -344,7 +352,10 @@ class _AppState extends State<App> {
                       ? null
                       : widget.authService.keyring;
                   if (session == null || keyring == null) {
-                    return LoginScreen(authService: widget.authService);
+                    return LoginScreen(
+                      authService: widget.authService,
+                      defaultServerUrl: widget.defaultServerUrl,
+                    );
                   }
                   // Keyed by token so signing in as someone else rebuilds
                   // this subtree rather than showing the previous session's
