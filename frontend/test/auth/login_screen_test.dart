@@ -14,7 +14,77 @@ import 'package:keepclone/auth/domain/keyring_vault.dart';
 import 'package:keepclone/auth/domain/local_account_data.dart';
 import 'package:keepclone/core/crypto/crypto_suite.dart';
 import 'package:keepclone/auth/presentation/login_screen.dart';
+import 'package:keepclone/core/crypto/hkdf.dart';
 import 'package:keepclone/core/network/api_client.dart';
+
+/// The real suite with Argon2id swapped for one HKDF pass.
+///
+/// **Argon2id never completes inside `testWidgets`**: it yields through real
+/// timers and a widget test's clock is fake, so the test hangs rather than
+/// fails. The stand-in stays case- and whitespace-sensitive, which is the
+/// property the screen has to preserve; the real stretch is covered in
+/// `keyring_vault_test.dart`.
+class _StretchlessSuite implements CryptoSuite {
+  final CryptoSuite _real = Aead1CryptoSuite();
+
+  @override
+  String get name => _real.name;
+
+  @override
+  List<int> randomBytes(int length) => _real.randomBytes(length);
+
+  @override
+  List<int> newKey() => _real.newKey();
+
+  @override
+  Future<List<int>> stretchPassphrase({
+    required String passphrase,
+    required List<int> salt,
+    required PassphraseCost cost,
+  }) async => hkdfSha256(
+    inputKeyMaterial: [...salt, ...utf8.encode(passphrase)],
+    info: utf8.encode('test-stretch'),
+    length: 32,
+  );
+
+  @override
+  List<int> deriveFromHighEntropy({
+    required String secret,
+    required String info,
+  }) => _real.deriveFromHighEntropy(secret: secret, info: info);
+
+  @override
+  Future<Sealed> seal({
+    required List<int> key,
+    required List<int> plaintext,
+    List<int> aad = const [],
+  }) => _real.seal(key: key, plaintext: plaintext, aad: aad);
+
+  @override
+  Future<List<int>> open({
+    required List<int> key,
+    required Sealed sealed,
+    List<int> aad = const [],
+  }) => _real.open(key: key, sealed: sealed, aad: aad);
+
+  @override
+  Future<({List<int> privateKey, List<int> publicKey})> newIdentityKeyPair() =>
+      _real.newIdentityKeyPair();
+}
+
+/// An account whose keys open with [passphrase] as well as its recovery code.
+Future<({KeyringVault vault, String keyMaterialJson})> _accountWithPassphrase(
+  String passphrase,
+) async {
+  final vault = KeyringVault(_StretchlessSuite());
+  final created = await vault.create();
+  final material = await vault.withPassphrase(
+    keyring: created.keyring,
+    material: created.material,
+    passphrase: passphrase,
+  );
+  return (vault: vault, keyMaterialJson: material.encode());
+}
 
 class _FakeSessionStore implements SessionStore {
   Session? session;
@@ -69,6 +139,7 @@ AuthService _authServiceWith({
   bool registrationOpen = true,
   bool reachable = true,
   String? keyMaterialJson,
+  KeyringVault? keyringVault,
 
   /// Null leaves the two version fields off the reply entirely, which is what
   /// a server built before `doc/adr/0029-api-version-negotiation.md` sends.
@@ -137,7 +208,7 @@ AuthService _authServiceWith({
   return AuthService(
     sessionStore: _FakeSessionStore(),
     keyringStore: _FakeKeyringStore(),
-    keyringVault: KeyringVault(Aead1CryptoSuite()),
+    keyringVault: keyringVault ?? KeyringVault(Aead1CryptoSuite()),
     localAccountData: _FakeLocalAccountData(),
     deviceId: 'device-1',
     authApiClientFactory: (serverUrl) => AuthApiClient(
@@ -211,6 +282,101 @@ void main() {
 
     check(authService.token).equals('issued-token');
     expect(find.text('signed in'), findsOne);
+  });
+
+  testWidgets('a passphrase opens the account from the secret field', (
+    tester,
+  ) async {
+    // Lower case on purpose: the field used to ask the keyboard for capitals,
+    // which is harmless for a recovery code and fatal for a passphrase.
+    final account = await _accountWithPassphrase('correct horse battery');
+    final authService = _authServiceWith(
+      keyMaterialJson: account.keyMaterialJson,
+      keyringVault: account.vault,
+    );
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
+    await _testConnection(tester);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'API key'),
+      'kc_good',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Recovery code or passphrase'),
+      'correct horse battery',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Connect this device'));
+    await tester.pumpAndSettle();
+
+    check(authService.keyring).isNotNull();
+    expect(find.text('signed in'), findsOne);
+  });
+
+  testWidgets('the secret field leaves the case of what is typed alone', (
+    tester,
+  ) async {
+    final authService = _authServiceWith();
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
+    await _testConnection(tester);
+
+    final field = tester.widget<TextField>(
+      find.descendant(
+        of: find.widgetWithText(TextFormField, 'Recovery code or passphrase'),
+        matching: find.byType(TextField),
+      ),
+    );
+
+    check(field.textCapitalization).equals(TextCapitalization.none);
+    check(field.enableSuggestions).isFalse();
+  });
+
+  testWidgets('the secret stays hidden until the user asks to see it', (
+    tester,
+  ) async {
+    final authService = _authServiceWith();
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
+    await _testConnection(tester);
+    TextField secretField() => tester.widget<TextField>(
+      find.descendant(
+        of: find.widgetWithText(TextFormField, 'Recovery code or passphrase'),
+        matching: find.byType(TextField),
+      ),
+    );
+    check(secretField().obscureText).isTrue();
+
+    await tester.tap(find.bySemanticsLabel('Show Recovery code or passphrase'));
+    await tester.pump();
+
+    check(secretField().obscureText).isFalse();
+    expect(find.bySemanticsLabel('Hide Recovery code or passphrase'), findsOne);
+  });
+
+  testWidgets('a secret that opens nothing names both ways in', (tester) async {
+    final account = await _accountWithPassphrase('correct horse battery');
+    final authService = _authServiceWith(
+      keyMaterialJson: account.keyMaterialJson,
+      keyringVault: account.vault,
+    );
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(_gatedApp(authService));
+    await _testConnection(tester);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'API key'),
+      'kc_good',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Recovery code or passphrase'),
+      'CORRECT HORSE BATTERY',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Connect this device'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Use your passphrase if you set one'), findsOne);
+    check(authService.keyring).isNull();
   });
 
   testWidgets('a rejected key explains itself and keeps the form', (

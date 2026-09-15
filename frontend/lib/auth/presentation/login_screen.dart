@@ -17,7 +17,9 @@ import 'recovery_kit_dialog.dart';
 /// Joining an existing account takes both halves of the kit: the API key gets
 /// this device a token, and the recovery code opens the account's keys. They
 /// are unrelated by construction and the server only ever sees the first
-/// (`doc/encryption.md`). Creating an account needs neither — both are
+/// (`doc/encryption.md`). A passphrase, where one is set, stands in for the
+/// recovery code in the same field, because the vault tries the secret
+/// against both wraps. Creating an account needs neither — both are
 /// generated and shown afterwards.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.authService});
@@ -34,7 +36,7 @@ class _LoginScreenState extends State<LoginScreen> {
     text: 'http://10.0.2.2:8080',
   );
   final _apiKeyController = TextEditingController();
-  final _recoveryCodeController = TextEditingController();
+  final _secretController = TextEditingController();
 
   /// What the server said about itself, once it has answered.
   ServerInfoDto? _serverInfo;
@@ -45,7 +47,7 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _serverUrlController.dispose();
     _apiKeyController.dispose();
-    _recoveryCodeController.dispose();
+    _secretController.dispose();
     super.dispose();
   }
 
@@ -103,7 +105,7 @@ class _LoginScreenState extends State<LoginScreen> {
       () => widget.authService.enrol(
         serverUrl: _serverUrl!,
         apiKey: apiKey,
-        secret: _recoveryCodeController.text,
+        secret: _secretController.text,
       ),
     );
   }
@@ -181,8 +183,9 @@ class _LoginScreenState extends State<LoginScreen> {
   /// how close a wrong one was -- there is nothing useful to say about that.
   String _unlockMessage(UnlockFailure failure) =>
       'This device is connected, but could not open your notes. '
-      '${failure.message}. The recovery code is the second half of the '
-      'recovery kit you saved when the account was created.';
+      '${failure.message}. Use your passphrase if you set one, or the '
+      'recovery code from the recovery kit you saved when the account was '
+      'created.';
 
   @override
   Widget build(BuildContext context) {
@@ -249,19 +252,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       textCapitalization: TextCapitalization.none,
                     ),
                     const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _recoveryCodeController,
-                      decoration: const InputDecoration(
-                        labelText: 'Recovery code',
-                        hintText: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX',
-                        helperText: 'Leave empty when creating a new account',
-                      ),
-                      autocorrect: false,
-                      // Grouping, case and the classic transcription slips
-                      // are normalised on the way in, so there is nothing to
-                      // get wrong here but the characters themselves.
-                      textCapitalization: TextCapitalization.characters,
-                      onFieldSubmitted: (_) => _busy ? null : _enrol(),
+                    _SecretField(
+                      controller: _secretController,
+                      onSubmitted: () => _busy ? null : _enrol(),
                     ),
                     const SizedBox(height: 16),
                     FilledButton(
@@ -383,6 +376,55 @@ class _ConnectedBanner extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The recovery code or passphrase, hidden by default and revealable.
+///
+/// Revealable because a recovery code is copied off paper character by
+/// character, and checking what was typed is cheaper than a failed unlock.
+class _SecretField extends StatefulWidget {
+  const _SecretField({required this.controller, required this.onSubmitted});
+
+  static const String label = 'Recovery code or passphrase';
+
+  final TextEditingController controller;
+  final VoidCallback onSubmitted;
+
+  @override
+  State<_SecretField> createState() => _SecretFieldState();
+}
+
+class _SecretFieldState extends State<_SecretField> {
+  bool _hidden = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: widget.controller,
+      obscureText: _hidden,
+      decoration: InputDecoration(
+        labelText: _SecretField.label,
+        hintText: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX',
+        helperText: 'Leave empty when creating a new account',
+        suffixIcon: IconButton(
+          icon: Icon(
+            _hidden ? Icons.visibility : Icons.visibility_off,
+            semanticLabel: '${_hidden ? 'Show' : 'Hide'} ${_SecretField.label}',
+          ),
+          tooltip: _hidden ? 'Show' : 'Hide',
+          onPressed: () => setState(() => _hidden = !_hidden),
+        ),
+      ),
+      autocorrect: false,
+      // A secret has no business in the keyboard's learned words.
+      enableSuggestions: false,
+      // No forced capitals: a recovery code is normalised on the way in, so
+      // its case never mattered, but a passphrase is stretched exactly as
+      // typed and an all-caps keyboard turns it into one that opens nothing.
+      textCapitalization: TextCapitalization.none,
+      onFieldSubmitted: (_) => widget.onSubmitted(),
     );
   }
 }

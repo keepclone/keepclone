@@ -26,6 +26,14 @@ code opens the keyring — and creating an account generates both instead of
 asking. Afterwards the keyring is read from the keychain and nothing asks
 again during ordinary use.
 
+**A passphrase goes into the recovery code's field, not a field of its own.**
+`KeyringVault.unlock` tries whatever was typed against the passphrase wrap
+and then the recovery wrap, so the screen never has to know which one the
+account has. What it does have to get right is case: a recovery code is
+normalised before derivation, a passphrase is stretched exactly as typed, so
+the field asks the keyboard for no capitals and no learned words. It hides
+what is typed until asked, as the passphrase screen's fields do.
+
 **Adopting a keyless account is a create, and any failure of it is settled by
 reading — with one exception.** `AuthService._adopt` generates a keyring and
 `POST`s it; the server stores an account's first material once and refuses a
