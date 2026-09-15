@@ -44,6 +44,11 @@ identifies but does not authorize, so it can stay in plain SQLite.
 
 ## Revisions
 
+- **2026-09-15** — On the web there is no keychain: the token and the
+  keyring sit in origin storage under a WebCrypto key.
+  [ADR-0037](0037-web-is-a-supported-target.md) accepts that as the
+  ceiling and says what it costs.
+
 - **2026-08-02** — The unwrapped keyring joins the token here
   ([ADR-0020](0020-key-management.md)), which is what makes the passphrase an
   enrolment-time secret rather than a daily one. The two are locked

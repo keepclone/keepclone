@@ -66,7 +66,7 @@ how it's built.
       one when it is dragged up or down. Hiding the boxes drops the ticks and
       the nesting for good, the way Keep does, and leaves every line where
       the sinking put it
-- [x] Android + Linux desktop verified; web scaffolded
+- [x] Android + Linux desktop verified
 
 ### Planned, not built yet
 - [ ] Live delivery (WebSocket/SSE + push wake-up); clients poll every 5s
@@ -77,6 +77,9 @@ how it's built.
       settings, and nothing shows them yet
 - [ ] Sharing and key rotation — specified in
       [`encryption.md`](encryption.md), deliberately unbuilt
+- [ ] Web: a supported target, decided and not yet built
+      ([ADR-0037](adr/0037-web-is-a-supported-target.md)); the build
+      compiles against `dart:io` today
 - [ ] iOS (nice-to-have, not a priority)
 
 The whole backlog, ordered, is in [`roadmap/`](../../keepclone-roadmap/ROADMAP.md).

@@ -28,3 +28,7 @@ produced and what stayed open.
   behind it, and what replaced them: one note per attachment, explicit
   deletes, a note that never waits for its bytes, and a full copy on every
   device.
+- [`2026-09-15-web-as-a-supported-target.md`](2026-09-15-web-as-a-supported-target.md)
+  — what a browser cannot hold and what follows: one storage, the backend
+  serving the build, a held tab, and why the Argon2 unlock stays on the
+  main thread with a worker as the fallback.

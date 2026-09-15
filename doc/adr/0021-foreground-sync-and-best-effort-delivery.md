@@ -161,6 +161,11 @@ together or not at all.
 
 ## Revisions
 
+- **2026-09-15** — The web's own question is answered.
+  [ADR-0037](0037-web-is-a-supported-target.md) holds a closing tab while
+  work is pending or a sync is running, in the browser's fixed wording.
+  Nothing else here changes.
+
 - **2026-08-10** — Not every exit is the same window, and one of them waits.
 
   The decision above describes a single grace window the app takes what it

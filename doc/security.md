@@ -223,7 +223,8 @@ What protects the local database today is the platform, and only that:
   directory, readable by any process running as that user, encrypted only if
   they chose full-disk encryption.
 - **Web** — browser storage in the origin, which the hostile-host row above
-  already calls fatal.
+  already calls fatal. Supported on those terms and best-effort by
+  construction ([ADR-0037](adr/0037-web-is-a-supported-target.md)).
 
 **The intent is SQLCipher**, keyed from the platform keychain, on the platforms
 that support it. The argument is coherence rather than the stolen phone: it

@@ -85,3 +85,4 @@ record's `## Revisions` section and in git.
 | [0034](0034-attachments-are-a-list-on-the-note-record.md) | A note's attachments are a list on its record, not nodes in its document | System | Accepted, built |
 | [0035](0035-an-accounts-storage-is-bounded.md) | An account's storage is bounded per deployment, and the ceiling never refuses a way out | System | Accepted, built |
 | [0036](0036-a-hosted-plan-is-a-blind-signed-entitlement.md) | A hosted plan reaches the server as a blind-signed entitlement, so the control plane never learns an account | Auth | Accepted, not built |
+| [0037](0037-web-is-a-supported-target.md) | Web is a supported target, best-effort by construction | Client | Accepted, not built |

@@ -311,6 +311,11 @@ unopenable.
 
 ## Revisions
 
+- **2026-09-15** — The web caveat above is a decision now rather than a
+  caveat: [ADR-0037](0037-web-is-a-supported-target.md) makes web a
+  supported target on exactly those terms, and settles the unlock there on
+  the main thread, chunked, on the strength of r5's no-isolate finding.
+
 - **2026-08-03** — Reworded the independent-locking paragraph to state what
   the separation makes possible rather than what the client does today. The
   decision is unchanged; the client currently sends a keyring-less session
