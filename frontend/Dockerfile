@@ -41,7 +41,7 @@ COPY . ./
 # gitignored), so a clean context has none of them and the build below
 # would not compile. Generated here, from the sources just copied, rather
 # than taken from whatever a working checkout happened to hold.
-RUN dart run build_runner build --delete-conflicting-outputs
+RUN dart run build_runner build
 # --no-web-resources-cdn keeps CanvasKit in the origin. Without it the
 # page fetches it from gstatic, which a private network with no internet
 # cannot reach and `Cross-Origin-Embedder-Policy: require-corp` would
