@@ -70,6 +70,14 @@ artefacts pinned to the versions in `pubspec.lock`; `web/artefacts.lock`
 records which, and `test/web_artefacts_test.dart` fails when a `pub upgrade`
 moves past them.
 
+**The page fetches nothing from anywhere but its own origin.** Roboto is
+bundled — `fonts/` holds the three faces, `fonts/fonts.lock` the release
+and digest each came from, and `test/bundled_fonts_test.dart` fails when
+either the files or the `pubspec.yaml` declaration stops matching. Without
+that declaration the web engine downloads the family from Google on every
+cold load, which `--no-web-resources-cdn` does not cover
+([`doc/architecture/typography.md`](doc/architecture/typography.md)).
+
 **A browser that can keep nothing gets a page instead of the app.** Where
 the database will not open, or where drift falls back to memory — a private
 window, site data switched off — `main` renders one page saying so rather

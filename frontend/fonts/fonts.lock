@@ -1,0 +1,39 @@
+# The three faces the app draws every string with.
+#
+# Roboto is what Material's default typography asks for, and bundling it is
+# what stops the web engine fetching it from `fonts.gstatic.com` on a cold
+# load (`doc/architecture/typography.md`). They are release artefacts, taken
+# by hand from the release named below and committed as they came: nothing
+# in the build produces or checks them, and a face that quietly changed
+# would redraw every screen without a test moving.
+#
+# `test/bundled_fonts_test.dart` is that check. It fails when a file stops
+# matching its digest, and when `pubspec.yaml` stops declaring the family
+# these were bundled for.
+#
+# The flavour is `unhinted`: CanvasKit, Android and Linux all rasterize
+# without TrueType hints, so the hinted build is bytes nobody reads.
+#
+# Refreshing them: take the same three files from a newer release of the
+# same project, put the new version and digests in, and take `OFL.txt` from
+# that release's tag as well -- the licence travels with the font.
+
+Roboto-Regular.ttf:
+  version: 3.016
+  sha256: 39548fd9d6250717a5fcfe00b1b0ade234c1f5be8a40818c37e995c13c844df1
+  release: https://github.com/googlefonts/roboto-3-classic/releases/download/v3.016/Roboto_v3.016.zip
+
+Roboto-Medium.ttf:
+  version: 3.016
+  sha256: 663bedb17df44144ea2ccf4c3a3c1853547bcfed2395ad29904502ea92c74bcb
+  release: https://github.com/googlefonts/roboto-3-classic/releases/download/v3.016/Roboto_v3.016.zip
+
+Roboto-Bold.ttf:
+  version: 3.016
+  sha256: 15216b8c5fd9ccfe4ecfc316eb8038ecb556814cea2f1eabda4c9d41e434becb
+  release: https://github.com/googlefonts/roboto-3-classic/releases/download/v3.016/Roboto_v3.016.zip
+
+OFL.txt:
+  version: 3.016
+  sha256: 061402327a96aadb0bfb694a960ed289ecd38d383e396243831ab81feb109c41
+  release: https://raw.githubusercontent.com/googlefonts/roboto-3-classic/v3.016/OFL.txt

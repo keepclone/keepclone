@@ -9,6 +9,7 @@ import 'auth/data/session_store.dart';
 import 'auth/domain/keyring_vault.dart';
 import 'auth/presentation/default_server_url_native.dart'
     if (dart.library.js_interop) 'auth/presentation/default_server_url_web.dart';
+import 'core/bundled_font_licence.dart';
 import 'core/crypto/crypto_suite.dart';
 import 'core/database/key_value_table.dart';
 import 'core/logging/app_logger.dart';
@@ -25,6 +26,7 @@ import 'app.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   setupAppLogging();
+  registerBundledFontLicence();
 
   // A browser can have nowhere to keep an account: site data switched off, a
   // private window, an asset the server did not hand over. Running on a

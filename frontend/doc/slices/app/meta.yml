@@ -8,6 +8,7 @@ owns:
   - frontend/test/account_bootstrap_test.dart
   - frontend/test/storage_unavailable_test.dart
   - frontend/test/web_artefacts_test.dart
+  - frontend/test/bundled_fonts_test.dart
 
 may_depend_on:
   - slice: core

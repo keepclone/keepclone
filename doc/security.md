@@ -225,10 +225,13 @@ What protects the local database today is the platform, and only that:
 - **Web** — browser storage in the origin, which the hostile-host row above
   already calls fatal. Supported on those terms and best-effort by
   construction ([ADR-0037](adr/0037-web-is-a-supported-target.md)).
-  One request leaves the deployment today: a cold load fetches the Roboto
-  font from Google's font host, so that host learns a client address and
-  when it loaded. `B036` bundles the font; the fallback for glyphs Roboto
-  lacks stays a fetch after it.
+  A cold load asks no other host: the app, CanvasKit and Roboto all come
+  from the origin that served the page. What can still leave is the
+  engine's glyph fallback — a code point the bundled face does not carry,
+  emoji and non-Latin scripts among them but `→` and `☑` too, is fetched
+  from Google's font host when it is first drawn, and that host then
+  learns a client address and when it loaded. Latin text draws without
+  it.
 
 **The intent is SQLCipher**, keyed from the platform keychain, on the platforms
 that support it. The argument is coherence rather than the stolen phone: it

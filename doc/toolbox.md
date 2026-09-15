@@ -365,11 +365,27 @@ server does not — that the page is cross-origin isolated, and therefore
 which storage drift lands on — and the only one that can watch a cold load
 and say what left the origin.
 
-**One thing does**, and it is not the build: CanvasKit's font fallback
-fetches Roboto from `fonts.gstatic.com`, measured on a cold load against
-this branch. `--no-web-resources-cdn` governs CanvasKit itself and not
-that, so a private network with no route out renders with whatever font
-the browser has. Everything the app is made of comes from the origin.
+**Nothing does**, measured on a cold load against this branch: every byte
+the app is made of comes from the origin, Roboto included — the family is
+bundled, and a family of that name in the asset manifest is what stops the
+engine fetching one
+([`frontend/doc/architecture/typography.md`](../frontend/doc/architecture/typography.md)).
+`--no-web-resources-cdn` governs CanvasKit itself and never covered the
+font, which is why bundling it was a separate change.
+
+**One request is still possible**, and it is the engine's glyph fallback:
+a code point no bundled face carries is fetched from `fonts.gstatic.com`
+when it is first drawn. That is emoji and non-Latin scripts, and also `→`
+and `☑`, which are outside Roboto. A note with only Latin text in it draws
+without asking anyone.
+
+**A reload is not a cold load.** The build registers a service worker, so
+a second visit to an origin already seen is answered from its cache: the
+page comes up as the previous build, down to the asset manifest, and the
+request log shows what that build asked for rather than what this one
+does. Load an origin the browser has never had — `127.0.0.1` or `[::1]`
+beside `localhost`, all three of which this stack answers on — and the
+log is the deployment's own.
 
 Most of what the image owes is answerable without a browser, and `curl`
 is what answers it: the isolation and cache headers, the `config.json` the
