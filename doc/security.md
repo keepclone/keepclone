@@ -225,6 +225,10 @@ What protects the local database today is the platform, and only that:
 - **Web** — browser storage in the origin, which the hostile-host row above
   already calls fatal. Supported on those terms and best-effort by
   construction ([ADR-0037](adr/0037-web-is-a-supported-target.md)).
+  One request leaves the deployment today: a cold load fetches the Roboto
+  font from Google's font host, so that host learns a client address and
+  when it loaded. `B036` bundles the font; the fallback for glyphs Roboto
+  lacks stays a fetch after it.
 
 **The intent is SQLCipher**, keyed from the platform keychain, on the platforms
 that support it. The argument is coherence rather than the stolen phone: it
