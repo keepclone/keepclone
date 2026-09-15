@@ -19,9 +19,10 @@ may_depend_on:
     via:
       - frontend/lib/database/app_database.dart
     why: >-
-      Its seven bookkeeping tables — snapshots, heads, the queue, the
-      quarantine, the purges, the applied formats, and the blobs this
-      device holds — are reached through the generated database.
+      Its eight bookkeeping tables — snapshots, heads, the queue, the
+      quarantine, the purges, the applied formats, the blobs this device
+      holds and, where there is nowhere else to put them, their bytes —
+      are reached through the generated database.
   - slice: auth
     via:
       - frontend/lib/auth/domain/**

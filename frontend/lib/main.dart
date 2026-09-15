@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -12,6 +14,7 @@ import 'database/app_database.dart';
 import 'platform_storage.dart';
 import 'settings/data/device_preferences.dart';
 import 'settings/domain/device_preferences_service.dart';
+import 'storage_unavailable.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/domain/record_ids.dart';
 import 'auth/domain/auth_service.dart';
@@ -21,7 +24,21 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   setupAppLogging();
 
-  final database = AppDatabase(await openDatabaseExecutor());
+  // A browser can have nowhere to keep an account: site data switched off, a
+  // private window, an asset the server did not hand over. Running on a
+  // database that forgets everything would make every edit look saved and
+  // none of them be, so the app does not start and says why instead
+  // (`storage_unavailable.dart`). Opening is asked separately from working
+  // because on the web the two are: see `platform_storage.dart`.
+  final AppDatabase database;
+  try {
+    database = AppDatabase(await openDatabaseExecutor());
+    await ensureStorageAnswers(database);
+  } on StorageUnavailable catch (failure) {
+    runApp(StorageUnavailableApp(reason: failure.reason));
+    return;
+  }
+
   final deviceId = await _loadOrCreateDeviceId(database);
   final cryptoSuite = Aead1CryptoSuite();
 
@@ -35,6 +52,15 @@ Future<void> main() async {
     deviceId: deviceId,
   );
   await authService.restore();
+
+  // Only from a launch that already has an account in it, and so never from
+  // the sign-in gate: where the browser puts a permission prompt behind this,
+  // one raised over an origin holding nothing is a question about nothing.
+  // Not awaited, because no path here turns on the answer
+  // (`platform_storage.dart`).
+  if (authService.session.value != null) {
+    unawaited(askToKeepStorage());
+  }
 
   // Every feature feeds one queue: notes, the label set, device names and
   // settings are all records, so there is exactly one place that decides when

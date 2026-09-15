@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../../sync/domain/blob_service.dart';
 
@@ -97,23 +97,32 @@ class AttachableImage {
     );
   }
 
-  /// The picture's size.
+  /// The picture's size, however this engine can be asked for it.
   ///
-  /// Read from the header where the engine will read one, and taken off a
-  /// decoded frame where it will not — which is the browser, and the reason
-  /// is on [measureByDecoding].
-  static Future<({int width, int height})> _measure(Uint8List bytes) =>
-      kIsWeb ? measureByDecoding(bytes) : _measureFromHeader(bytes);
+  /// The header read is the cheap answer and the one to prefer. Where the
+  /// engine has no header reader it says so by throwing [UnsupportedError]
+  /// out of the descriptor, and the picture is decoded instead — which is
+  /// what asking rather than testing a platform flag buys: an engine that
+  /// grows the reader is answered by the cheap path the day it does.
+  static Future<({int width, int height})> _measure(Uint8List bytes) async {
+    try {
+      return await _measureFromHeader(bytes);
+    } on UnsupportedError {
+      return measureByDecoding(bytes);
+    }
+  }
 
   /// The picture's size, taken off its first decoded frame.
   ///
-  /// What a browser measures with, because `ImageDescriptor` has no width and
-  /// no height there at all: `encoded` hands back a descriptor that answers
-  /// both with `UnsupportedError`, so the header read below is not a slower
-  /// answer on the web but no answer
+  /// What a browser ends up measuring with, because `ImageDescriptor` has no
+  /// width and no height there at all
   /// (`frontend/doc/architecture/attachments.md`). Decoding a frame is what
-  /// that read exists to avoid, so nothing calls this where the header can be
-  /// read.
+  /// the header read exists to avoid, so this is the fallback and never the
+  /// first thing tried.
+  ///
+  /// A width or height of zero is refused for the reason a failure is, the
+  /// same as in [_measureFromHeader]: either way there is no picture to lay
+  /// out, and the two branches owe the class's doc one contract.
   ///
   /// Public only because a browser-less test would otherwise never reach the
   /// half of this file the browser runs.
@@ -123,17 +132,31 @@ class AttachableImage {
   static Future<({int width, int height})> measureByDecoding(
     Uint8List bytes,
   ) async {
+    final size = await _decodedSize(bytes);
+    if (size.width <= 0 || size.height <= 0) {
+      throw const ImageRefused(ImageRefusal.cannotBeDrawn);
+    }
+    return size;
+  }
+
+  /// One frame's size, and the codec let go of however that ends.
+  ///
+  /// The codec is created by the first call and disposed in the `finally`,
+  /// because the call that fails is usually the second one: reading the
+  /// header succeeds and decoding the pixels does not, which would otherwise
+  /// leave a codec behind on every picture this client refuses.
+  static Future<({int width, int height})> _decodedSize(Uint8List bytes) async {
+    ui.Codec? codec;
     try {
-      final codec = await ui.instantiateImageCodec(bytes);
+      codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
       final size = (width: frame.image.width, height: frame.image.height);
       frame.image.dispose();
-      codec.dispose();
       return size;
     } on Object {
-      // A frame that decoded has a size, so there is no second answer to
-      // give: anything that lands here did not decode.
       throw const ImageRefused(ImageRefusal.cannotBeDrawn);
+    } finally {
+      codec?.dispose();
     }
   }
 
@@ -146,6 +169,11 @@ class AttachableImage {
   ///
   /// A width or height of zero is refused with the same reason a failure is:
   /// either way there is no picture to lay out.
+  ///
+  /// **[UnsupportedError] is let through rather than turned into a refusal**,
+  /// from either call: it is the engine saying it has no header reader, which
+  /// is a fact about the engine and not about the picture, and [_measure] is
+  /// what listens for it.
   static Future<({int width, int height})> _measureFromHeader(
     Uint8List bytes,
   ) async {
@@ -153,6 +181,9 @@ class AttachableImage {
     final ui.ImageDescriptor descriptor;
     try {
       descriptor = await ui.ImageDescriptor.encoded(buffer);
+    } on UnsupportedError {
+      buffer.dispose();
+      rethrow;
     } on Object {
       buffer.dispose();
       throw const ImageRefused(ImageRefusal.cannotBeDrawn);

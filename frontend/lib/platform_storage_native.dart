@@ -9,13 +9,18 @@ import 'database/app_database.dart';
 import 'sync/data/file_blob_bytes.dart';
 import 'sync/domain/blob_bytes.dart';
 
+const String _databaseFile = 'keepclone.sqlite';
+const String _blobDirectory = 'blobs';
+
 /// The database file this installation writes, opened on a background
 /// isolate.
 ///
-/// The resolution stays inside a [LazyDatabase] as it always did:
-/// `path_provider` answers asynchronously, and doing it here rather than on
-/// the first query would put a platform channel between `main` and the first
-/// frame.
+/// Inside a [LazyDatabase] because that is the shape
+/// `NativeDatabase.createInBackground` is documented in, and because an
+/// executor is a thing to open rather than a thing already open. It buys no
+/// startup time: the bootstrap reads a row out of this database and asks
+/// `path_provider` for the blob directory before `runApp`, so both answers
+/// are in by the first frame either way.
 Future<QueryExecutor> openDatabaseExecutor() async => LazyDatabase(() async {
   final directory = await getApplicationSupportDirectory();
   return NativeDatabase.createInBackground(
@@ -36,5 +41,12 @@ Future<BlobBytes> openBlobBytes(AppDatabase database) async {
   return FileBlobBytes(Directory(p.join(support.path, _blobDirectory)));
 }
 
-const String _databaseFile = 'keepclone.sqlite';
-const String _blobDirectory = 'blobs';
+/// Nothing to prove. A file that will not open here is a broken install and
+/// fails the way it always did; the web half has the case where storage
+/// opens and then answers nothing.
+Future<void> ensureStorageAnswers(AppDatabase database) async {}
+
+/// Nothing to ask for. A directory the platform gave this installation is
+/// not a thing the platform takes back while the app is away, which is the
+/// difference between a device and an origin.
+Future<void> askToKeepStorage() async {}

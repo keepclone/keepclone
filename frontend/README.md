@@ -37,13 +37,25 @@ A browser is a supported target
 construction: there is no keychain, the origin's storage can be evicted,
 and a closing tab gets no grace.
 
-```bash
-fvm flutter build web      # compiles the target: JavaScript, no --wasm
-fvm flutter run -d chrome  # the app in a browser, on a dev server
-```
+**How to build it and how to run it are two rows in `doc/toolbox.md`** —
+[the build](../doc/toolbox.md#cd-frontend--fvm-flutter-build-web) and
+[the run](../doc/toolbox.md#cd-frontend--fvm-flutter-run--d-chrome), the
+second of which says why a browser run against the stack needs the
+browser's web security off until F092 makes the two one origin. What is
+here is what those rows do not say.
 
-The build is the only check that sees a `dart:io` import reaching the web
-half — `analyze` and `test` both run on the VM, where `dart:io` is there.
+Storage is drift over sqlite3 compiled to wasm, in the origin's own
+storage, with attachment bytes as a table in the same database rather than
+files ([`doc/architecture/persistence.md`](doc/architecture/persistence.md)).
+`web/sqlite3.wasm` and `web/drift_worker.js` are committed release
+artefacts pinned to the versions in `pubspec.lock`; `web/artefacts.lock`
+records which, and `test/web_artefacts_test.dart` fails when a `pub upgrade`
+moves past them.
+
+**A browser that can keep nothing gets a page instead of the app.** Where
+the database will not open, or where drift falls back to memory — a private
+window, site data switched off — `main` renders one page saying so rather
+than running on a database that loses the account on reload.
 
 **Nothing this app logs reaches a browser console.** `AppLogger` forwards to
 `dart:developer`, whose web implementation is an empty function, so a log
@@ -51,23 +63,6 @@ line is discarded in a release build and surfaces under
 `fvm flutter run -d chrome` only because the debug service relays it. A
 browser-only question is answered with the debug run, or with the browser's
 own tools.
-
-Storage is drift over sqlite3 compiled to wasm, in the origin private file
-system where the browser allows it. `web/sqlite3.wasm` and
-`web/drift_worker.js` are committed release artefacts pinned to the
-versions in `pubspec.lock`, and upgrading drift or sqlite3 owes both files
-a refresh — [`doc/architecture/persistence.md`](doc/architecture/persistence.md)
-says from where. Attachment bytes are a table in that same database rather
-than files.
-
-Until the backend serves the build at its root (F092), the dev server and
-the stack are different origins and the backend disables CORS on purpose,
-so a browser run that has to reach the server is started with the
-browser's web security off:
-
-```bash
-fvm flutter run -d chrome --web-browser-flag=--disable-web-security
-```
 
 ## Project layout
 

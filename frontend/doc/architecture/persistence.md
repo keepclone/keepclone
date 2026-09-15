@@ -183,33 +183,65 @@ composition root answers it once, in `platform_storage.dart` beside
 CD  what main.dart holds
 main.dart
   |-- openDatabaseExecutor() --> platform_storage.dart --,
-  '-- openBlobBytes(database) ---------------------------'
+  |-- openBlobBytes(database) ---------------------------|
+  '-- askToKeepStorage() --------------------------------'
                                                          |
   device ----------------------------------+  browser ---+------------------+
   | LazyDatabase over NativeDatabase,      |  | WasmDatabase.open, drift    |
   |   on a path_provider file              |  |   probing the browser       |
   | FileBlobBytes, a file per address      |  | DatabaseBlobBytes, a row    |
+  | nothing to ask the platform for        |  | navigator.storage.persist() |
   +----------------------------------------+  +-----------------------------+
 ```
 
 Native is the default half and web is taken on `dart.library.js_interop`, so
-every VM test and every device build keeps what it had: the file is still
-resolved inside a `LazyDatabase`, on the first query rather than at startup.
+every VM test and every device build opens the same database in the same
+place it always did. The `LazyDatabase` around it is drift's own shape for
+`createInBackground` and buys no startup time: the bootstrap reads a row out
+of the database and asks `path_provider` for the blob directory before
+`runApp`, so both answers are in by the first frame either way.
+
+**A browser can have nowhere to keep an account, and then the app does not
+start.** `openDatabaseExecutor` throws `StorageUnavailable` when the database
+will not open — a `sqlite3.wasm` the server did not hand over, a blocked
+worker — and when what drift settled on is `inMemory`, which is what a
+private window or a browser with site data switched off leaves. `main.dart`
+renders one page saying so instead of the app
+(`storage_unavailable.dart`). Running on that database is the option this
+rules out: every edit would look saved and none would be.
 
 **In a browser the whole database is in the origin**, through drift over
 sqlite3 compiled to wasm: the origin private file system where the browser
 allows it, IndexedDB where it does not, and memory where neither is there.
-drift probes and picks; the app logs which it got and branches on none of
-them. A Chromium browser served the way this build is served today lands on
-`sharedIndexedDb`, because OPFS wants either a shared worker that may spawn a
-dedicated one — Firefox alone, so far — or cross-origin isolation, which is a
-pair of response headers and therefore the serving side's to set
+drift probes and picks; the app logs which it got and branches on nothing but
+the last of them. A Chromium browser served the way this build is served
+today lands on `sharedIndexedDb`, because OPFS wants either a shared worker
+that may spawn a dedicated one — Firefox alone, so far — or cross-origin
+isolation, which is a pair of response headers and therefore the serving
+side's to set
 ([ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md)). Which
 storage an origin gets is decided by whoever serves the build, not by this
 code. Attachment bytes are `blob_contents` in that same database, so there is
-one thing for the browser to evict and one thing a sign-out clears. The app
-asks `navigator.storage.persist()` once at startup and logs the answer
-without surfacing it — a wiped origin is a new device, and enrols again.
+one thing for the browser to evict and one thing a sign-out clears.
+
+**On IndexedDB the database is in memory while it is open.** sqlite3's wasm
+build needs a synchronous file system, and the one over IndexedDB gives it
+by reading the whole file into the wasm heap and writing changes back — so
+the tab holds the notes, the bookkeeping *and* every attachment byte in
+`blob_contents` at once. What bounds that is the same rule that bounds the
+cache: the web build keeps only what something drew
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+r13, [`attachments.md`](attachments.md)), so the working set is the pictures
+on screen rather than the account's. Cross-origin isolation would move the
+database to OPFS, where sqlite3 reads pages instead, which is one more thing
+the serving side decides.
+
+The app asks `navigator.storage.persist()` once — from a launch that already
+has an account in it, never from the sign-in gate, because in some browsers
+the ask is a permission prompt and one raised over an empty origin is a
+question about nothing. It asks `persisted()` first and skips the rest where
+the answer is already yes, and the answer is logged rather than surfaced: a
+wiped origin is a new device, and enrols again.
 
 ## A drift stream re-runs on any write to the tables it reads
 
@@ -328,21 +360,26 @@ trap:
   binds:
     - frontend/web/**
     - frontend/lib/platform_storage_web.dart
+    - frontend/pubspec.yaml
+    - frontend/pubspec.lock
 ```
 
 `web/sqlite3.wasm` and `web/drift_worker.js` are committed release
 artefacts, not build output: `drift_dev` ships no command that produces the
 worker, and compiling one here would add a second compile target to the
-toolchain. They have to match the versions in `pubspec.lock` — sqlite3
-2.9.4 and drift 2.31.0 — and nothing checks that they do, so **upgrading
-either package owes the matching file a refresh** from its release:
+toolchain. They have to match the versions in `pubspec.lock`, so **upgrading
+drift or sqlite3 owes the matching file a refresh** from its release:
 
 ```text
 https://github.com/simolus3/sqlite3.dart/releases/download/sqlite3-<v>/sqlite3.wasm
 https://github.com/simolus3/drift/releases/download/drift-<v>/drift_worker.js
 ```
 
-A mismatch is invisible to every test: `flutter test` opens a
-`NativeDatabase` and loads neither file. It shows only in a browser, as the
-database failing to open with a module or protocol error, on a build that
-compiled cleanly.
+Nothing in the build notices a mismatch: `flutter test` opens a
+`NativeDatabase` and `flutter build web` only copies the two files, so the
+symptom is a browser that cannot open its database on a tree that compiled
+and tested clean. What does notice is `web/artefacts.lock`, which records
+the version each file came from and its sha256, and
+`test/web_artefacts_test.dart`, which fails when `pubspec.lock` moves past
+either version or when a file stops matching its digest. Refreshing a file
+means editing that record in the same pass.

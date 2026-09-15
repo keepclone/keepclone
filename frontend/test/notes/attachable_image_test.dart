@@ -25,6 +25,36 @@ Future<Uint8List> aPng({required int width, required int height}) async {
   return data!.buffer.asUint8List();
 }
 
+/// A real PNG with its compressed pixels overwritten by zeroes.
+///
+/// The signature, the header chunk and every chunk boundary survive, so the
+/// engine reads the size and hands back a codec, and decoding a frame is what
+/// fails. That is the one path where a codec has been created and has to be
+/// let go of, and the only way a test can stand on it.
+Future<Uint8List> aPngWithUndecodablePixels() async {
+  final bytes = await aPng(width: 40, height: 30);
+  final pixels = _payloadOf(bytes, 'IDAT');
+  bytes.fillRange(pixels.start, pixels.end, 0);
+  return bytes;
+}
+
+/// Where the payload of the first [tag] chunk sits.
+///
+/// A PNG is an eight-byte signature and then chunks: four bytes of length,
+/// four of tag, the payload, and four of checksum.
+({int start, int end}) _payloadOf(Uint8List png, String tag) {
+  var at = 8;
+  while (at + 8 <= png.length) {
+    final length =
+        png[at] << 24 | png[at + 1] << 16 | png[at + 2] << 8 | png[at + 3];
+    if (String.fromCharCodes(png, at + 4, at + 8) == tag) {
+      return (start: at + 8, end: at + 8 + length);
+    }
+    at += 12 + length;
+  }
+  throw StateError('this PNG has no $tag chunk');
+}
+
 void main() {
   // `ImageDescriptor` is the engine's, so the binding has to exist before
   // anything is measured.
@@ -82,10 +112,10 @@ void main() {
   });
 
   // The web build cannot read a header: `ImageDescriptor` answers `width` and
-  // `height` with `UnsupportedError` there, so a browser measures a decoded
-  // frame instead. Nothing on this machine runs that branch — `kIsWeb` is
-  // false under `flutter test` — so it is driven directly, which is the only
-  // way a green suite can mean anything about the browser.
+  // `height` with `UnsupportedError` there, so the descriptor's refusal is
+  // what sends a browser down this branch instead. Nothing on this machine
+  // takes it — the engine here has a real reader — so it is driven directly,
+  // which is the only way a green suite can mean anything about the browser.
   group('measuring the way a browser has to', () {
     test('gives the picture its own size', () async {
       final bytes = await aPng(width: 40, height: 30);
@@ -102,6 +132,21 @@ void main() {
 
       await check(
         AttachableImage.measureByDecoding(truncated),
+      ).throws<ImageRefused>((it) {
+        it
+            .has((refusal) => refusal.reason, 'reason')
+            .equals(ImageRefusal.cannotBeDrawn);
+      });
+    });
+
+    test('refuses a picture that only fails once a codec exists', () async {
+      final bytes = await aPngWithUndecodablePixels();
+      // The premise: the engine accepts these bytes and gives back a codec.
+      // Without it this test would be the one above under another name.
+      (await ui.instantiateImageCodec(bytes)).dispose();
+
+      await check(
+        AttachableImage.measureByDecoding(bytes),
       ).throws<ImageRefused>((it) {
         it
             .has((refusal) => refusal.reason, 'reason')

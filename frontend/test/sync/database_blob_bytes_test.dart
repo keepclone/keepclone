@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:checks/checks.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +55,16 @@ void main() {
     await bytes.remove(_first);
 
     check(await bytes.read(_first)).isNull();
+  });
+
+  test('reads back a sealed blob, which arrives as a typed list', () async {
+    // What the store actually hands over is a `Uint8List`, and that one is
+    // put in the row as it is rather than copied.
+    final sealed = Uint8List.fromList(const [7, 8, 9]);
+
+    await bytes.write(_first, sealed);
+
+    check(await bytes.read(_first)).isNotNull().deepEquals([7, 8, 9]);
   });
 
   test('a second write at one address replaces the first whole', () async {

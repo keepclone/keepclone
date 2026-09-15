@@ -1,0 +1,28 @@
+# The two files the web database opens through.
+#
+# They are release artefacts, taken by hand from the versions below and
+# committed as they came: drift_dev ships no command that builds the worker,
+# and compiling one here would add a second compile target to the toolchain.
+# Nothing in the build checks that they match the packages that load them --
+# a mismatch shows only in a browser, as a database that will not open on a
+# build that compiled cleanly.
+#
+# `test/web_artefacts_test.dart` is that check. It fails when `pubspec.lock`
+# moves past a version named here, and when either file stops matching its
+# digest.
+#
+# Refreshing one: download it from the release named here for the new
+# version, put the new version and sha256 in, and read the trap on
+# `doc/architecture/persistence.md` for what else that owes.
+
+sqlite3.wasm:
+  package: sqlite3
+  version: 2.9.4
+  sha256: 922a76b182b6af69b030c8e2fdd3283ecc8e827248b20e4b1f3f3db170b52117
+  release: https://github.com/simolus3/sqlite3.dart/releases/download/sqlite3-2.9.4/sqlite3.wasm
+
+drift_worker.js:
+  package: drift
+  version: 2.31.0
+  sha256: f0a9b87085f732fd7b6ee7eb34d3858c556f05d221eb1febfc443649cd365752
+  release: https://github.com/simolus3/drift/releases/download/drift-2.31.0/drift_worker.js

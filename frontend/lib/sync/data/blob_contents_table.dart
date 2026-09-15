@@ -5,9 +5,8 @@ import 'package:drift/drift.dart';
 ///
 /// A table of its own rather than a column on `blobs`: that row is the index
 /// and is read by every transfer pass and by the free, so a column holding up
-/// to 10 MiB would join all of those query plans, which is the reason
-/// `blobs_table.dart` gives for keeping the bytes out of it. The reason
-/// stands; only "in a file" turns out not to be the whole of where they go.
+/// to 10 MiB would join all of those query plans, which is what
+/// `blobs_table.dart` keeps the bytes out of it for.
 ///
 /// **Only the web build writes here.** A browser has no filesystem, so drift's
 /// own storage is where the bytes live

@@ -25,6 +25,25 @@ String sha256Hex(List<int> bytes) => sha256.convert(bytes).toString();
 /// carries it -- asks the same question here.
 bool isBlobAddress(String value) => _blobAddress.hasMatch(value);
 
+/// Refuses [value] unless it is shaped like a blob address.
+///
+/// What every implementation of `BlobBytes` calls before it stores or looks
+/// anything up, so that the two of them cannot come to accept different
+/// things: one has to check because a filename is a path, and the other
+/// checks so that the refusal belongs to the port rather than to whatever
+/// happens to be underneath it.
+///
+/// Throws [ArgumentError] naming `ciphertextHash`, which is what the port
+/// calls this everywhere it appears.
+void requireBlobAddress(String value) {
+  if (isBlobAddress(value)) return;
+  throw ArgumentError.value(
+    value,
+    'ciphertextHash',
+    'a blob address is 64 lowercase hex characters',
+  );
+}
+
 final RegExp _blobAddress = RegExp(r'^[0-9a-f]{64}$');
 
 /// A byte string that is not a blob this build can read.

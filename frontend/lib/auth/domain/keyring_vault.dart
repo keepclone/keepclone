@@ -1,10 +1,6 @@
-import 'package:logging/logging.dart';
-
 import '../../core/crypto/crypto_suite.dart';
 import 'key_material.dart';
 import 'keyring.dart';
-
-final _logger = Logger('KeyringVault');
 
 /// Thrown when nothing offered opens the account's keys.
 class UnlockFailure implements Exception {
@@ -135,30 +131,21 @@ class KeyringVault {
     info: _recoveryInfo,
   );
 
-  /// Timed, and the number written down.
+  /// The slow one, and the reason an unlock takes as long as it does.
   ///
-  /// How long this takes is a decision input rather than a detail: the unlock
-  /// stays on the main thread on the strength of how it behaves in a browser,
-  /// and a Web Worker is the standing fallback
-  /// (`doc/adr/0037-web-is-a-supported-target.md`). A figure filed once in a
-  /// task is worth less than the line that re-takes it after a browser
-  /// update, and this one costs nothing and says nothing secret -- a duration
-  /// and the cost it was spent at, which is stored in the clear beside the
-  /// wrap it opens.
-  Future<List<int>> _passphraseKey(KeyringWrap wrap, String passphrase) async {
-    final cost = wrap.cost ?? const PassphraseCost();
-    final elapsed = Stopwatch()..start();
-    final key = await _suite.stretchPassphrase(
-      passphrase: passphrase,
-      salt: wrap.salt ?? const [],
-      cost: cost,
-    );
-    _logger.info(
-      'passphrase stretch took ${elapsed.elapsedMilliseconds} ms at '
-      'm=${cost.memoryKiB} KiB, t=${cost.iterations}, p=${cost.parallelism}',
-    );
-    return key;
-  }
+  /// How long it takes on each platform is a decision input rather than a
+  /// detail, and it is recorded where the decision is
+  /// (`doc/adr/0037-web-is-a-supported-target/unlock-measurement.md`), which
+  /// also says how to take it again. Nothing here times it: an instrument in
+  /// this method reaches nothing at all in a release web build, and on a
+  /// device it would put a wrong-passphrase attempt in the log beside every
+  /// real unlock.
+  Future<List<int>> _passphraseKey(KeyringWrap wrap, String passphrase) =>
+      _suite.stretchPassphrase(
+        passphrase: passphrase,
+        salt: wrap.salt ?? const [],
+        cost: wrap.cost ?? const PassphraseCost(),
+      );
 
   /// Returns null rather than throwing, so the caller can try the next wrap.
   Future<Keyring?> _tryOpen(KeyringWrap wrap, List<int> key) async {

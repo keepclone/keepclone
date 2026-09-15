@@ -28,10 +28,12 @@ already here — the session's `ApiClient`, the keyring it is sealed under, and
 the flush it runs inside — so it adds no edge to the registry at all
 ([`attachments.md`](../../architecture/attachments.md)).
 
-The bytes themselves are not in the database. They are files behind the
-`BlobBytes` port, and the directory they go in is resolved in `main.dart`:
-nothing under `lib/sync/` may ask `path_provider` where this installation
-writes.
+Where the bytes themselves go is not this slice's to decide. They sit behind
+the `BlobBytes` port, and which implementation answers it — a file per
+address on a device, a row in `blob_contents` in a browser — is resolved by
+the composition root (`lib/platform_storage.dart`). Nothing under
+`lib/sync/` asks `path_provider` where this installation writes, or asks a
+browser anything at all.
 
 ## What it depends on, and what it deliberately does not
 

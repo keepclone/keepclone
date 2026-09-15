@@ -520,10 +520,18 @@ and arrives at the user as "we could not attach that picture".
 
 Nothing on a development machine can see it: `flutter test` runs on the VM,
 where the descriptor is real, so the suite stays green while the browser
-refuses every picture. The web build therefore measures a decoded frame
-instead (`AttachableImage.measureByDecoding`), which is what the header read
-exists to avoid and is the price of the target — and that method is public
-so a VM test can drive the browser's branch directly.
+refuses every picture.
+
+**What decides is the `UnsupportedError`, not the platform.** `_measure`
+tries the header read and falls back to decoding a frame
+(`AttachableImage.measureByDecoding`) when the engine answers that it has no
+reader — so `_measureFromHeader` lets that one error through instead of
+turning it into a refusal, and every other failure still becomes
+`ImageRefused` as before. Asking rather than testing `kIsWeb` costs one
+`try` and means an engine that grows the reader gets the cheap path the day
+it does, on whatever platform. Decoding a frame is what the header read
+exists to avoid, so it stays the fallback; `measureByDecoding` is public so
+a VM test can drive the browser's branch directly.
 
 ## What now points at one
 

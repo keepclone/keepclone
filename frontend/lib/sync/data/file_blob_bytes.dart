@@ -7,10 +7,14 @@ import '../domain/blob_envelope.dart';
 
 /// Attachment bytes as one file per address, in a directory of their own.
 ///
+/// What every build with a filesystem reaches the port through; a browser has
+/// none and keeps the bytes in the database instead
+/// (`database_blob_bytes.dart`).
+///
 /// The directory is handed in rather than resolved here. Asking the platform
-/// where this installation writes belongs to the composition root, beside
-/// where the database resolves its own file (`main.dart`); a slice that
-/// asked as well would be a second opinion about it.
+/// where this installation writes belongs to the composition root
+/// (`platform_storage.dart`); a slice that asked as well would be a second
+/// opinion about it.
 class FileBlobBytes implements BlobBytes {
   FileBlobBytes(this._directory);
 
@@ -45,17 +49,11 @@ class FileBlobBytes implements BlobBytes {
   /// The only names this will open or create.
   ///
   /// An address reaches here from a note record, which is content another
-  /// device wrote: without [isBlobAddress], a hash of `../keepclone.sqlite`
-  /// would be a path rather than a refusal. Checking it costs one match per
-  /// call and makes the filename question closed.
+  /// device wrote: without [requireBlobAddress], a hash of
+  /// `../keepclone.sqlite` would be a path rather than a refusal. Checking it
+  /// costs one match per call and makes the filename question closed.
   File _fileFor(String ciphertextHash) {
-    if (!isBlobAddress(ciphertextHash)) {
-      throw ArgumentError.value(
-        ciphertextHash,
-        'ciphertextHash',
-        'a blob address is 64 lowercase hex characters',
-      );
-    }
+    requireBlobAddress(ciphertextHash);
     return File(p.join(_directory.path, ciphertextHash));
   }
 }
