@@ -52,8 +52,8 @@ rationale:
       A closing tab gets no exit grace, and `beforeunload` is
       synchronous, so it cannot push. It can block: while this device
       holds an edit the server has not got, buffered, queued or being
-      uploaded, the tab asks before it closes, in the browser's own
-      fixed wording. A download alone does not hold it, since a pull
+      uploaded, or a picture whose bytes have not gone up, the tab asks
+      before it closes, in the browser's own fixed wording. A download alone does not hold it, since a pull
       cut short loses nothing, and neither does a row the server has
       refused for good, since staying would deliver nothing. Nothing is
       delivered while the question is up, since the browser blocks the
