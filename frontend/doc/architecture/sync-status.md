@@ -357,12 +357,15 @@ rather than an outcome — and the status carries `accountFull` beside it.
   version.
 
 - **A closing browser tab**, which is a reader rather than a surface: it
-  draws nothing and asks one question. `hasUndeliveredWork` — pending or
-  uploading, never a download — is read at the instant the tab tries to
-  go, and while it is true the tab asks before it closes, in the browser's
-  own wording ([`outbox.md`](outbox.md),
+  draws nothing and asks one question. `SyncStatus.hasUndeliveredWork` — a
+  queued row no fault is holding, or bytes already on their way up — is
+  read at the instant the tab tries to go, and while it is true the tab
+  asks before it closes, in the browser's own wording. It is half the
+  answer: an edit still inside the debounce window is not a row yet, and
+  `SyncModule.hasUndeliveredWork()` is what puts the two together
+  ([`outbox.md`](outbox.md),
   [ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md) r5). What
-  keeps that honest is the icon above: the reason for the question is
+  keeps the question honest is the icon above: the reason for it is
   already on screen.
 
 **There is no discard action, and that is a decision.** ADR-0028 §5's

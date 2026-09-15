@@ -296,6 +296,21 @@ class SnapshotQueue {
   /// and that window closes before anything syncs.
   bool isScheduled(String recordId) => _dirty.containsKey(recordId);
 
+  /// Whether this device is holding an edit that is not a queue row yet.
+  ///
+  /// [isScheduled] answers for one record; this answers for the device, and
+  /// it answers **synchronously**, which is the whole reason it exists: a
+  /// closing browser tab is asked inside a `beforeunload` handler, and that
+  /// handler cannot await a query
+  /// (`doc/adr/0037-web-is-a-supported-target.md` r5).
+  ///
+  /// **Both halves of the window.** [flush] takes a record out of the
+  /// buffer before it assembles anything, so a buffer-only answer would say
+  /// nothing is outstanding for the whole of the write that follows — which
+  /// is exactly the moment an editor closing on a note is in.
+  bool get hasUnqueuedEdits =>
+      _dirty.isNotEmpty || _snapshotsUnderWay.isNotEmpty;
+
   /// Drops everything this record still owes: the queued rows and the
   /// promise of another snapshot.
   ///

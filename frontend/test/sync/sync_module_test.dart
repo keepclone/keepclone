@@ -694,6 +694,45 @@ void main() {
     });
   });
 
+  group('what a closing tab is told', () {
+    // Asked synchronously, because a browser tab cannot be waited for
+    // (`doc/adr/0037-web-is-a-supported-target.md` r5). Two sources, and
+    // the case that matters is the one only the first of them can see.
+
+    test(
+      'an edit is undelivered from the keystroke, not from the row',
+      () async {
+        final fixture = _Fixture(session: _session());
+        await fixture.settle();
+
+        final note = await fixture.notes.createNote();
+
+        // Buffered and not a row, which is where a tab closed seconds after
+        // typing finds the app: the status alone says nothing is owed.
+        check(fixture.module.status.value.hasUndeliveredWork).isFalse();
+        check(fixture.module.hasUndeliveredWork()).isTrue();
+
+        await fixture.snapshotQueue.flush(note.id);
+        await pumpEventQueue();
+
+        // Now it is a row, and the status is what carries it.
+        check(fixture.module.status.value.hasUndeliveredWork).isTrue();
+        check(fixture.module.hasUndeliveredWork()).isTrue();
+
+        await fixture.close();
+      },
+    );
+
+    test('a device with nothing buffered and nothing queued is not', () async {
+      final fixture = _Fixture();
+      await fixture.settle();
+
+      check(fixture.module.hasUndeliveredWork()).isFalse();
+
+      await fixture.close();
+    });
+  });
+
   group('on the way out', () {
     test('no transfer is started: a pending picture stays pending', () async {
       final fixture = _Fixture(session: _session());

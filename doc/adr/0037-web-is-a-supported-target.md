@@ -257,12 +257,13 @@ would reopen r6.
   library that moved the number past that would reopen r7, not r6.
 
 - **2026-09-15** — `F091` built the exit r5 describes: one `beforeunload`
-  listener in the browser half of `core/lifecycle/`, answering from
-  `SyncStatus.hasUndeliveredWork` — pending or uploading, never a
-  download, because a pull cut short loses nothing while the browser's
-  fixed wording says it might. `built` stays `partial`: F092 and F093 are
-  still out. r5 and the exit paragraph are reworded the same day to the
-  predicate as built, and `built_note` drops its clause.
+  listener in the browser half of `core/lifecycle/`, asked through
+  `SyncModule.hasUndeliveredWork()` — an edit still buffered or being
+  written down, a queued row no fault is holding, or bytes already on
+  their way up. `built` stays `partial`: F092 and F093 are still out. r5
+  and the exit paragraph are reworded the same day to the predicate as
+  built, and `built_note` drops its clause. Bytes whose note has already
+  gone are outside it, and `F094` carries that.
 
   One thing the browser run found that r5 does not say: **nothing is
   delivered while the confirmation is up.** Chromium blocks the page's

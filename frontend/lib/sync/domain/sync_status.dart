@@ -365,31 +365,6 @@ class SyncStatus {
       activity == SyncActivity.idle &&
       pendingChanges == 0;
 
-  /// Whether this device is holding work the server has not got.
-  ///
-  /// What a closing browser tab asks before it goes
-  /// (`doc/adr/0037-web-is-a-supported-target.md` r5). Pending **or**
-  /// uploading, not uploading alone: offline nothing runs, and the queued
-  /// edit is exactly as undelivered for it. A row held by its owning
-  /// domain is in [pendingChanges] and so is in this, because a record
-  /// frozen while its note is open is the user still typing.
-  ///
-  /// **A download is not undelivered work.** Nothing is lost by closing
-  /// during a pull — the cursor advances only over what was applied, so
-  /// the next visit pulls the rest — and the browser's fixed wording says
-  /// changes may not be saved, which would be false of it.
-  /// [SyncActivity.uploading] stays, because the attachment transfer pass
-  /// is what reports it with an empty outbox, and those bytes are
-  /// genuinely still here.
-  ///
-  /// Derived rather than carried: a field would enter [operator ==], and
-  /// value equality is what keeps the tracker's five-second republish from
-  /// rebuilding the tree. What one status cannot see is bytes queued
-  /// behind a note the server already has
-  /// (`frontend/doc/architecture/outbox.md`).
-  bool get hasUndeliveredWork =>
-      pendingChanges > 0 || activity == SyncActivity.uploading;
-
   /// The held rows that are somebody's problem.
   ///
   /// **One of the five is not.** A row its owning domain is holding clears
@@ -404,6 +379,26 @@ class SyncStatus {
 
   /// How many rows are held for a reason worth reporting.
   int get heldRows => needingAttention.length;
+
+  /// Whether staying would let the loop deliver something: a queued row no
+  /// fault is holding, or bytes already on their way up.
+  ///
+  /// What a closing browser tab asks of the status
+  /// (`doc/adr/0037-web-is-a-supported-target.md` r5). A row held for a
+  /// fault is not in it, because staying delivers nothing and the question
+  /// would then be asked forever; a row frozen by its owning domain is,
+  /// because closing the tab closes the editor that froze it. A download is
+  /// not either — a pull cut short loses nothing, since the cursor advances
+  /// only over what was applied — and [SyncActivity.uploading] is, because
+  /// the attachment transfer pass reports it with an empty outbox.
+  ///
+  /// It is only the status's half. An edit still inside the debounce window
+  /// is not a row yet, and `SyncModule.hasUndeliveredWork()` is what adds
+  /// it (`frontend/doc/architecture/outbox.md`).
+  ///
+  /// Derived rather than carried, for the reason [operator ==] gives.
+  bool get hasUndeliveredWork =>
+      pendingChanges > heldRows || activity == SyncActivity.uploading;
 
   /// Whether a full account is the only thing wrong: nothing is set aside,
   /// the build is new enough, and the last attempt reached the server and

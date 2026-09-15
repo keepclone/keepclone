@@ -79,9 +79,9 @@ how it's built.
       [`encryption.md`](encryption.md), deliberately unbuilt
 - [ ] Web: a supported target
       ([ADR-0037](adr/0037-web-is-a-supported-target.md)), partly built.
-      It runs in a browser and keeps everything in the origin; the backend
-      does not serve the build yet, a closing tab is not held, and the
-      layout is still a phone's
+      It runs in a browser, keeps everything in the origin and holds a
+      closing tab while work is undelivered; the backend does not serve the
+      build yet, and the layout is still a phone's
 - [ ] iOS (nice-to-have, not a priority)
 
 The whole backlog, ordered, is in [`roadmap/`](../../keepclone-roadmap/ROADMAP.md).

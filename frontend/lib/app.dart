@@ -292,7 +292,7 @@ class _AppState extends State<App> {
     // (`doc/adr/0037-web-is-a-supported-target.md` r5); every other build
     // renders the child and asks nothing.
     return HoldTheClosingTab(
-      whileUndelivered: () => _syncModule.status.value.hasUndeliveredWork,
+      whileUndelivered: _syncModule.hasUndeliveredWork,
       // Everything buffered becomes a durable queue row before the platform
       // may kill the process, and then goes out if the window allows. Both
       // halves live in the sync module; the observer sits here because that

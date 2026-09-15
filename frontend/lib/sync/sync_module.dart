@@ -517,6 +517,27 @@ class SyncModule implements Module, AccountDataWriter {
   /// and the periodic loop covers the gap regardless.
   Future<SyncOutcome> syncNow() => _scheduler.syncNow();
 
+  /// Whether this device is holding an edit the server has not got, asked
+  /// and answered **synchronously**.
+  ///
+  /// The exit's other question, beside [deliverOnTheWayOut]: a closing
+  /// browser tab cannot be waited for, so it is asked this instead
+  /// (`doc/adr/0037-web-is-a-supported-target.md` r5), inside a
+  /// `beforeunload` handler that may not await anything.
+  ///
+  /// **Two halves, because an edit is undelivered before it is a row.**
+  /// `SnapshotQueue` still holds it while the debounce window is open and
+  /// while the snapshot it became is being written — which is where a note
+  /// just typed in almost always is — and [status] carries it from the
+  /// moment it becomes a row. Either alone leaves a window with no
+  /// question in it.
+  ///
+  /// A method rather than a value: what the tab needs is the answer at the
+  /// instant it is closed, and a listener would rebuild the tree on every
+  /// status tick for something nothing draws.
+  bool hasUndeliveredWork() =>
+      _snapshotQueue.hasUnqueuedEdits || status.value.hasUndeliveredWork;
+
   /// Makes what is buffered durable, then tries to deliver it, as the app
   /// leaves the foreground
   /// (`doc/adr/0021-foreground-sync-and-best-effort-delivery.md`).

@@ -285,8 +285,10 @@ void main() {
   });
 
   group('work this device has not delivered', () {
-    // What a closing browser tab asks before it goes
-    // (`doc/adr/0037-web-is-a-supported-target.md` r5).
+    // The status half of what a closing browser tab asks
+    // (`doc/adr/0037-web-is-a-supported-target.md` r5). The other half is
+    // an edit that is not a row yet, which is `SnapshotQueue`'s to answer
+    // and `SyncModule`'s to add.
 
     test('a queued edit holds it, reachable server or not', () {
       check(
@@ -302,8 +304,8 @@ void main() {
     });
 
     test('a row its owning domain froze has still gone nowhere', () {
-      // Nothing is wrong with it -- it is the user typing -- and it is
-      // counted, because it is an edit the server has not got.
+      // Closing the tab closes the editor that froze it, so staying is what
+      // would deliver it -- which is the whole test of this predicate.
       final status = statusOf(
         lastSuccessfulSync: now,
         pendingChanges: 1,
@@ -311,6 +313,31 @@ void main() {
       );
 
       check(status.heldRows).equals(0);
+      check(status.hasUndeliveredWork).isTrue();
+    });
+
+    test('a row held for a fault is not work staying would deliver', () {
+      // Asking about one of these would put the question up on every close
+      // for as long as the row is held, and answer it with nothing.
+      for (final hold in OutboxHold.values) {
+        if (hold == OutboxHold.frozenByOwningDomain) continue;
+        final status = statusOf(
+          lastSuccessfulSync: now,
+          pendingChanges: 1,
+          held: [heldRow(hold)],
+        );
+
+        check(status.hasUndeliveredWork, because: hold.name).isFalse();
+      }
+    });
+
+    test('a deliverable row beside a held one still holds it', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        pendingChanges: 2,
+        held: [heldRow(OutboxHold.rejectedPermanently)],
+      );
+
       check(status.hasUndeliveredWork).isTrue();
     });
 

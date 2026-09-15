@@ -182,6 +182,50 @@ void main() {
     check(await queued()).isEmpty();
   });
 
+  group('what this device is still holding', () {
+    // A closing browser tab is asked inside a synchronous handler, so what
+    // it asks cannot be a query
+    // (`doc/adr/0037-web-is-a-supported-target.md` r5).
+
+    test('an edit inside the debounce window is unqueued work', () async {
+      queue.debounceWith(() => const Duration(hours: 1));
+      await givenNote(noteOne);
+      check(queue.hasUnqueuedEdits).isFalse();
+
+      await queue.markDirty(noteOne, RecordKind.note);
+
+      check(queue.hasUnqueuedEdits).isTrue();
+
+      await queue.flush(noteOne);
+
+      check(queue.hasUnqueuedEdits).isFalse();
+      check(await queued()).length.equals(1);
+    });
+
+    test('and so is a snapshot being written, which is not buffered', () async {
+      // `flush` takes the record out of the buffer before it assembles, so
+      // a buffer-only answer goes quiet for the whole of the write that
+      // follows -- which is where closing an editor puts the app.
+      final assembling = Completer<Map<String, Object?>>();
+      queue.debounceWith(() => const Duration(hours: 1));
+      queue.assembleWith((recordId, kind) => assembling.future);
+      await givenNote(noteOne);
+      await queue.markDirty(noteOne, RecordKind.note);
+
+      final writing = queue.flush(noteOne);
+      await pumpEventQueue();
+
+      check(queue.isScheduled(noteOne)).isFalse();
+      check(queue.hasUnqueuedEdits).isTrue();
+
+      assembling.complete({'title': 'written'});
+      await writing;
+
+      check(queue.hasUnqueuedEdits).isFalse();
+      check(await queued()).length.equals(1);
+    });
+  });
+
   group('what the queue tells whoever is watching it', () {
     // Installed the way the assembler and the cadence are, and for the same
     // reason: this queue outlives every module. `SyncModule` installs a

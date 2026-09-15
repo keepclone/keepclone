@@ -3,20 +3,38 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/lifecycle/hold_the_closing_tab.dart';
 
+/// What the widget itself owes, driven through an installer of the test's
+/// own.
+///
+/// The web installer is not exercised here and cannot be: `flutter test`
+/// runs on the VM, where the conditional import resolves to the native
+/// half. What covers that half is `fvm flutter build web` and the by-hand
+/// browser run. The exit a device gets instead is `OnLeavingForeground`'s,
+/// and `on_leaving_foreground_test.dart` is where that is proved.
+class _RecordingInstaller {
+  int installs = 0;
+  int removals = 0;
+  bool Function()? asked;
+
+  void Function() install(bool Function() whileUndelivered) {
+    installs++;
+    asked = whileUndelivered;
+    return () => removals++;
+  }
+}
+
 void main() {
-  late int timesAsked;
+  late _RecordingInstaller installer;
 
   Future<void> pumpHold(WidgetTester tester) => tester.pumpWidget(
     HoldTheClosingTab(
-      whileUndelivered: () {
-        timesAsked++;
-        return true;
-      },
+      whileUndelivered: () => true,
+      install: installer.install,
       child: const Text('the app', textDirection: TextDirection.ltr),
     ),
   );
 
-  setUp(() => timesAsked = 0);
+  setUp(() => installer = _RecordingInstaller());
 
   testWidgets('the app underneath is what renders', (tester) async {
     await pumpHold(tester);
@@ -24,28 +42,26 @@ void main() {
     check(find.text('the app').evaluate()).isNotEmpty();
   });
 
-  testWidgets('off the web nothing ever asks what is outstanding', (
+  testWidgets('the hold goes on once, with the predicate it was given', (
     tester,
   ) async {
-    // This suite runs on the VM, so the half under test is the native one.
-    // There is no tab to hold here: a closing window asks through
-    // `didRequestAppExit`, which is an exit the app can wait for instead
-    // (`doc/adr/0021-foreground-sync-and-best-effort-delivery.md`).
     await pumpHold(tester);
+    await tester.pump();
 
-    check(timesAsked).equals(0);
+    check(installer.installs).equals(1);
+    check(installer.asked?.call()).equals(true);
   });
 
-  testWidgets('and a torn-down one asks nothing either', (tester) async {
-    // The predicate reaches into the sync module, which the composition
-    // root disposes on its way out; a half that kept asking after teardown
-    // would be asking about a status nobody publishes any more.
+  testWidgets('and comes off again when the widget goes', (tester) async {
+    // A listener left behind outlives the tree and goes on answering out of
+    // a sync module the composition root has already disposed.
     await pumpHold(tester);
+    check(installer.removals).equals(0);
 
     await tester.pumpWidget(
       const Text('gone', textDirection: TextDirection.ltr),
     );
 
-    check(timesAsked).equals(0);
+    check(installer.removals).equals(1);
   });
 }

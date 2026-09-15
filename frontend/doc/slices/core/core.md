@@ -6,7 +6,8 @@ transactor.dart  Transactor, and the one implementation over AppDatabase
 crypto/          the suite, HKDF, Argon2id — primitives, no policy
 network/         the http client, and the API version header
 theme/           where colors are decided, and the only place
-lifecycle/       the app-exit and leaving-foreground hooks
+lifecycle/       the leaving-foreground and app-exit hook, and the one
+                 that holds a closing browser tab
 database/        the key-value table shared by two slices
 logging/, util/  the logger, name ordering, relative time, rank-between
 ```
