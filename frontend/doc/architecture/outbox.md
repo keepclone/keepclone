@@ -160,3 +160,74 @@ payload cannot be assembled — an id an older build wrote that today's rules
 refuse — is logged and stepped over, because one such row must not abort the
 recovery of every edit behind it
 ([ADR-0028](../../../doc/adr/0028-outbox-gate.md) §7).
+
+## The third exit: a closing tab
+
+A browser reaches neither of the two above usefully. `hidden` fires on a
+tab going away with nothing waiting on it, and `beforeunload` — the one
+event a closing tab does raise — is **synchronous**, so no push started
+inside it ever finishes. What is left is to ask, and asking is what
+`HoldTheClosingTab` in `core/lifecycle/` does
+([ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md) r5): while
+this device is holding something the server has not got, the tab asks
+before it closes. The wording is the browser's own, fixed since about 2016
+and taking no message from us; what makes the block fair rather than
+mysterious is the sync indicator beside it, which already says whether
+work is pending or in flight
+([`sync-status.md`](sync-status.md)).
+
+The predicate is `SyncStatus.hasUndeliveredWork`: **pending or uploading**,
+never a download. Offline nothing is running and the queued edit is exactly
+as undelivered, which is the case the question is for; a pull loses nothing
+by being cut short, because the cursor advances only over what was applied.
+It is read at the instant of the event through a `bool Function()` the
+composition root hands down — `core` reaches no feature slice, and a
+listener would rebuild the tree on every status tick for a value nothing
+draws.
+
+**Three places it does not fire, and none of them is a defect.**
+
+- **Before the page has sticky activation.** A tab opened and closed
+  without the user touching anything is never asked. A by-hand check that
+  types nothing first sees no confirmation and has found nothing.
+- **On a mobile browser.** A discarded tab, an app switch or the
+  back-forward cache skip the event. This is a desktop-browser answer and
+  the record says so.
+- **For attachment bytes with no row behind them.** The outbox holds no row
+  for a picture — a note goes out as soon as it is written and its bytes
+  follow on a pass of their own
+  ([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+  §7) — so bytes queued behind a note the server already has are
+  undelivered work one status cannot see. That is the limit of reading one
+  value rather than two, and it is written down rather than worked around.
+
+**Nothing is delivered while the confirmation is up.** The five-second loop
+does not go on working behind it: Chromium blocks the page's main thread
+for as long as the dialog shows, which a 50 ms ticker makes plain — over a
+dialog held open for 9 s it recorded a single 9.1 s gap, and no request
+reached the server inside it. Delivery picks up the moment the user
+chooses to stay, which is what makes staying worth offering; what the
+question buys is the chance to stay, not a window in which anything is
+sent.
+
+And it is only ever a question. The edit was durable before the tab was
+asked anything, so a user who leaves anyway comes back to it still queued
+and it goes out on the next visit — the flush is the optimization and the
+stored schedule the guarantee, here as everywhere else on this page.
+
+### `.toJS` hands back a new JavaScript function every call
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/core/lifecycle/hold_the_closing_tab_web.dart
+```
+
+`dart:js_interop` says it outright — "calling this on the same function
+again will always result in a new JavaScript function" — and the failure it
+causes is silent in both directions. A listener added as
+`_onBeforeUnload.toJS` and removed as `_onBeforeUnload.toJS` is removed by
+nothing: the second conversion is a different object, `removeEventListener`
+matches none, and the handler outlives the widget while holding a reference
+to everything that widget captured. Convert once into a field, and add and
+remove that one object.

@@ -356,6 +356,15 @@ rather than an outcome — and the status carries `accountFull` beside it.
   it says why, and that what is on screen is this device's own last
   version.
 
+- **A closing browser tab**, which is a reader rather than a surface: it
+  draws nothing and asks one question. `hasUndeliveredWork` — pending or
+  uploading, never a download — is read at the instant the tab tries to
+  go, and while it is true the tab asks before it closes, in the browser's
+  own wording ([`outbox.md`](outbox.md),
+  [ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md) r5). What
+  keeps that honest is the icon above: the reason for the question is
+  already on screen.
+
 **There is no discard action, and that is a decision.** ADR-0028 §5's
 "discard when superseded" is the engine's: the gate lets a newer row past a
 permanently rejected one, and delivery drops the rows it supersedes

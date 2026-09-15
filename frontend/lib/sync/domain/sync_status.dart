@@ -365,6 +365,31 @@ class SyncStatus {
       activity == SyncActivity.idle &&
       pendingChanges == 0;
 
+  /// Whether this device is holding work the server has not got.
+  ///
+  /// What a closing browser tab asks before it goes
+  /// (`doc/adr/0037-web-is-a-supported-target.md` r5). Pending **or**
+  /// uploading, not uploading alone: offline nothing runs, and the queued
+  /// edit is exactly as undelivered for it. A row held by its owning
+  /// domain is in [pendingChanges] and so is in this, because a record
+  /// frozen while its note is open is the user still typing.
+  ///
+  /// **A download is not undelivered work.** Nothing is lost by closing
+  /// during a pull — the cursor advances only over what was applied, so
+  /// the next visit pulls the rest — and the browser's fixed wording says
+  /// changes may not be saved, which would be false of it.
+  /// [SyncActivity.uploading] stays, because the attachment transfer pass
+  /// is what reports it with an empty outbox, and those bytes are
+  /// genuinely still here.
+  ///
+  /// Derived rather than carried: a field would enter [operator ==], and
+  /// value equality is what keeps the tracker's five-second republish from
+  /// rebuilding the tree. What one status cannot see is bytes queued
+  /// behind a note the server already has
+  /// (`frontend/doc/architecture/outbox.md`).
+  bool get hasUndeliveredWork =>
+      pendingChanges > 0 || activity == SyncActivity.uploading;
+
   /// The held rows that are somebody's problem.
   ///
   /// **One of the five is not.** A row its owning domain is holding clears

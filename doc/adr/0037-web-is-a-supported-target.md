@@ -6,9 +6,10 @@ area: client
 status: accepted
 built: partial
 built_note: >-
-  the app runs in a browser and keeps everything in the origin; the backend
-  does not serve the build yet (F092), a closing tab is not held (F091), and
-  the wide-screen layout this record puts out of scope is F093
+  the app runs in a browser, keeps everything in the origin and holds a
+  closing tab while work is undelivered; the backend does not serve the
+  build yet (F092), and the wide-screen layout this record puts out of
+  scope is F093
 decided: 2026-09-15
 revised: [2026-09-15]
 rationale:
@@ -246,3 +247,22 @@ would reopen r6.
   the web build ships. That states r7's threshold by example, the Web
   Worker fallback stays unbuilt, and no task carries it. A browser or a
   library that moved the number past that would reopen r7, not r6.
+
+- **2026-09-15** — `F091` built the exit r5 describes: one `beforeunload`
+  listener in the browser half of `core/lifecycle/`, answering from
+  `SyncStatus.hasUndeliveredWork` — pending or uploading, never a
+  download, because a pull cut short loses nothing while the browser's
+  fixed wording says it might. `built` stays `partial`: F092 and F093 are
+  still out. Nothing above is edited.
+
+  One thing the browser run found that r5 does not say: **nothing is
+  delivered while the confirmation is up.** Chromium blocks the page's
+  main thread for as long as the dialog shows — over one held open for
+  9 s, a 50 ms ticker recorded a single 9.1 s gap and no request reached
+  the server — so "the ordinary loop delivers while the user waits"
+  describes what happens once the user has stayed, not the question
+  itself. Nothing rests on the difference: the edit is durable before the
+  tab is asked anything, and a user who leaves anyway finds it queued on
+  the next visit. r5's sentence is the maintainer's to reword; the
+  behaviour is written out in
+  `frontend/doc/architecture/outbox.md`.

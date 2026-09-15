@@ -10,6 +10,7 @@ import 'account_bootstrap.dart';
 import 'auth/auth_module.dart';
 import 'auth/data/session_store.dart';
 import 'core/crypto/crypto_suite.dart';
+import 'core/lifecycle/hold_the_closing_tab.dart';
 import 'core/lifecycle/on_leaving_foreground.dart';
 import 'core/transactor.dart';
 import 'database/app_database.dart';
@@ -285,63 +286,73 @@ class _AppState extends State<App> {
 
   @override
   Widget build(BuildContext context) {
-    // Everything buffered becomes a durable queue row before the platform
-    // may kill the process, and then goes out if the window allows. Both
-    // halves live in the sync module; the observer sits here because that is
-    // where the module is reachable
-    // (`doc/adr/0021-foreground-sync-and-best-effort-delivery.md`).
-    return OnLeavingForeground(
-      onLeaving: _syncModule.deliverOnTheWayOut,
-      // These providers wrap MaterialApp itself, not just its `home`, because
-      // MaterialApp owns the Navigator: a screen pushed with Navigator.push is
-      // inserted as a sibling of `home` in the Navigator's overlay, not as its
-      // descendant. A provider placed inside `home` is therefore invisible to
-      // every pushed route, e.g. NoteEditorScreen — so anything a pushed
-      // route needs belongs on this list and nowhere else.
-      child: MultiProvider(
-        providers: [
-          ..._settingsModule.providers,
-          ..._notesModule.providers,
-          ..._authModule.providers,
-          ..._syncModule.providers,
-        ],
-        // The theme is this device's, not the account's, so it is read from
-        // local storage rather than from the settings record and it survives
-        // signing out
-        // (`frontend/doc/architecture/settings-and-bootstrap.md`). Seeded
-        // with the value `main.dart` already read, so the first frame is not
-        // a system-themed one being corrected.
-        child: StreamBuilder<ThemeMode>(
-          initialData: widget.initialThemeMode,
-          stream: _themeMode,
-          builder: (context, snapshot) => MaterialApp(
-            title: 'KeepClone',
-            theme: AppTheme.light(),
-            darkTheme: AppTheme.dark(),
-            themeMode: snapshot.data ?? ThemeMode.system,
-            home: ValueListenableBuilder<Session?>(
-              valueListenable: widget.authService.session,
-              builder: (context, session, _) {
-                // Both, because a device holding one without the other cannot
-                // work: no token means nothing syncs, and no keyring means every
-                // record that arrives is unreadable and every record written
-                // would have to go out in the clear
-                // (`doc/adr/0005-end-to-end-encryption-is-always-on.md`). The
-                // second case only arises if the keychain lost the keyring, and
-                // the way back is the recovery kit -- which is what this gate
-                // asks for.
-                final keyring = session == null
-                    ? null
-                    : widget.authService.keyring;
-                if (session == null || keyring == null) {
-                  return LoginScreen(authService: widget.authService);
-                }
-                // Keyed by token so signing in as someone else rebuilds this
-                // subtree rather than showing the previous session's list while
-                // the queries re-run. The sync stack is keyed on the same
-                // identity, inside SyncModule.
-                return _SignedInApp(key: ValueKey(session.token));
-              },
+    // Outermost, because what it is about is the tab and the tab holds
+    // everything else. A browser announces no exit worth waiting on, so
+    // asking before it goes is the only thing left
+    // (`doc/adr/0037-web-is-a-supported-target.md` r5); every other build
+    // renders the child and asks nothing.
+    return HoldTheClosingTab(
+      whileUndelivered: () => _syncModule.status.value.hasUndeliveredWork,
+      // Everything buffered becomes a durable queue row before the platform
+      // may kill the process, and then goes out if the window allows. Both
+      // halves live in the sync module; the observer sits here because that
+      // is where the module is reachable
+      // (`doc/adr/0021-foreground-sync-and-best-effort-delivery.md`).
+      child: OnLeavingForeground(
+        onLeaving: _syncModule.deliverOnTheWayOut,
+        // These providers wrap MaterialApp itself, not just its `home`,
+        // because MaterialApp owns the Navigator: a screen pushed with
+        // Navigator.push is inserted as a sibling of `home` in the
+        // Navigator's overlay, not as its descendant. A provider placed
+        // inside `home` is therefore invisible to every pushed route, e.g.
+        // NoteEditorScreen — so anything a pushed route needs belongs on
+        // this list and nowhere else.
+        child: MultiProvider(
+          providers: [
+            ..._settingsModule.providers,
+            ..._notesModule.providers,
+            ..._authModule.providers,
+            ..._syncModule.providers,
+          ],
+          // The theme is this device's, not the account's, so it is read
+          // from local storage rather than from the settings record and it
+          // survives signing out
+          // (`frontend/doc/architecture/settings-and-bootstrap.md`). Seeded
+          // with the value `main.dart` already read, so the first frame is
+          // not a system-themed one being corrected.
+          child: StreamBuilder<ThemeMode>(
+            initialData: widget.initialThemeMode,
+            stream: _themeMode,
+            builder: (context, snapshot) => MaterialApp(
+              title: 'KeepClone',
+              theme: AppTheme.light(),
+              darkTheme: AppTheme.dark(),
+              themeMode: snapshot.data ?? ThemeMode.system,
+              home: ValueListenableBuilder<Session?>(
+                valueListenable: widget.authService.session,
+                builder: (context, session, _) {
+                  // Both, because a device holding one without the other
+                  // cannot work: no token means nothing syncs, and no
+                  // keyring means every record that arrives is unreadable
+                  // and every record written would have to go out in the
+                  // clear
+                  // (`doc/adr/0005-end-to-end-encryption-is-always-on.md`).
+                  // The second case only arises if the keychain lost the
+                  // keyring, and the way back is the recovery kit -- which
+                  // is what this gate asks for.
+                  final keyring = session == null
+                      ? null
+                      : widget.authService.keyring;
+                  if (session == null || keyring == null) {
+                    return LoginScreen(authService: widget.authService);
+                  }
+                  // Keyed by token so signing in as someone else rebuilds
+                  // this subtree rather than showing the previous session's
+                  // list while the queries re-run. The sync stack is keyed
+                  // on the same identity, inside SyncModule.
+                  return _SignedInApp(key: ValueKey(session.token));
+                },
+              ),
             ),
           ),
         ),

@@ -284,6 +284,75 @@ void main() {
     });
   });
 
+  group('work this device has not delivered', () {
+    // What a closing browser tab asks before it goes
+    // (`doc/adr/0037-web-is-a-supported-target.md` r5).
+
+    test('a queued edit holds it, reachable server or not', () {
+      check(
+        statusOf(lastSuccessfulSync: now, pendingChanges: 1).hasUndeliveredWork,
+      ).isTrue();
+      check(
+        statusOf(
+          lastSuccessfulSync: now.subtract(const Duration(minutes: 5)),
+          pendingChanges: 1,
+          lastAttemptUnreachable: true,
+        ).hasUndeliveredWork,
+      ).isTrue();
+    });
+
+    test('a row its owning domain froze has still gone nowhere', () {
+      // Nothing is wrong with it -- it is the user typing -- and it is
+      // counted, because it is an edit the server has not got.
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        pendingChanges: 1,
+        held: [heldRow(OutboxHold.frozenByOwningDomain)],
+      );
+
+      check(status.heldRows).equals(0);
+      check(status.hasUndeliveredWork).isTrue();
+    });
+
+    test('an upload with an empty outbox holds it', () {
+      // The attachment transfer pass reports through its own source, so
+      // this is the one state with bytes in flight and no row for them.
+      check(
+        statusOf(
+          lastSuccessfulSync: now,
+          activity: SyncActivity.uploading,
+        ).hasUndeliveredWork,
+      ).isTrue();
+    });
+
+    test('a download with an empty outbox does not', () {
+      // Closing during a pull loses nothing: the cursor advances only over
+      // what was applied, and the next visit pulls the rest.
+      check(
+        statusOf(
+          lastSuccessfulSync: now,
+          activity: SyncActivity.downloading,
+        ).hasUndeliveredWork,
+      ).isFalse();
+    });
+
+    test('a settled device does not, and neither does an unread one', () {
+      check(statusOf(lastSuccessfulSync: now).hasUndeliveredWork).isFalse();
+      check(SyncStatus.unknown.hasUndeliveredWork).isFalse();
+    });
+
+    test('being unwell is not the same as owing something', () {
+      check(offlineFor(const Duration(minutes: 1)).hasUndeliveredWork) //
+          .isFalse();
+      final stale = offlineFor(const Duration(days: 2));
+      check(stale.isStale).isTrue();
+      check(stale.hasUndeliveredWork).isFalse();
+      check(
+        statusOf(lastSuccessfulSync: now, accountFull: true).hasUndeliveredWork,
+      ).isFalse();
+    });
+  });
+
   group('a hold that is not a fault', () {
     // A version waiting on a live editor freezes the record's outbox like
     // any other inbound hold, and is the one hold nothing has gone wrong
