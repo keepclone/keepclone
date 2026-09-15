@@ -251,3 +251,9 @@ would reopen r6.
   URL. And the browser **refused** persistent storage on a fresh profile,
   which is r2's case working as written: the origin can be evicted and a
   wiped one enrols again.
+
+- **2026-09-15** — The maintainer read the release figure and accepted it:
+  about three seconds with no frame held, once per device, is the unlock
+  the web build ships. That states r7's threshold by example, the Web
+  Worker fallback stays unbuilt, and no task carries it. A browser or a
+  library that moved the number past that would reopen r7, not r6.
