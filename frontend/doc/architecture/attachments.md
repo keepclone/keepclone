@@ -464,7 +464,44 @@ Android's declared type is wrong often enough to matter. Then the width and
 height, which ADR-0034 requires of every `image/` entry and which double as
 proof that the bytes decode: a picture the engine cannot measure is one the
 list cannot lay out, and it is refused here rather than becoming a reference
-every device shows as a broken tile.
+every device shows as a broken tile. And last the pixel count, which is a
+question only the dimensions can answer.
+
+**There are two caps, because bytes are not pixels.** Under the byte cap
+alone a two-megabyte PNG may declare twenty thousand by twenty thousand, and
+the frame it asks for is 1.6 GB: a phone browser dies trying rather than
+refusing, and a desktop reports a picture every native device measures from
+its header as one that cannot be drawn. So `AttachableImage.maxPixels` caps
+what a picture may cost as a frame — 2^26 pixels, one 256 MiB frame at four
+bytes each — and a picture over it is refused as `tooLarge`, the answer that
+tells the user to pick something smaller.
+
+Google Keep refuses nothing by pixels: it takes the original and serves
+downscaled copies, which its server can make because it reads the picture.
+This server never reads one ([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md))
+and this client re-encodes nothing, so every device decodes the original —
+and the weakest of them is what the number is set for. It clears everything
+this app's own pickers produce (Android bounds a pick to 2560px), a 5K
+screenshot and a 48-megapixel camera file.
+
+### Measuring a picture, on each engine
+
+```text
+_measureFromHeader   ui.ImageDescriptor, the engine's own header reader.
+                     Android, Linux, the VM — everything but a browser.
+picture_size_web     an HTMLImageElement on a blob URL: the browser reads
+                     the size out of the picture's own header, and an
+                     element that is never in a document is never painted,
+                     so no frame is decoded anywhere.
+picture_size_native  one decoded frame. The fallback for an engine that has
+                     no header reader, which is no engine this app ships on.
+```
+
+Every path that ships answers before a frame exists, so both caps are
+applied to a picture nothing has decoded. The one path where a decode comes
+first is the native fallback, which nothing reaches today; it is kept
+because an engine that loses its reader would otherwise attach nothing at
+all.
 
 ### `image_picker` throws where there is no camera, instead of answering null
 
@@ -508,6 +545,8 @@ a format this client cannot draw still leaves the other four on the note.
 trap:
   binds:
     - frontend/lib/notes/domain/attachable_image.dart
+    - frontend/lib/notes/domain/picture_size_web.dart
+    - frontend/lib/notes/domain/picture_size_native.dart
 ```
 
 `ImageDescriptor.encoded` is the engine's header reader everywhere, and on
@@ -523,15 +562,30 @@ where the descriptor is real, so the suite stays green while the browser
 refuses every picture.
 
 **What decides is the `UnsupportedError`, not the platform.** `_measure`
-tries the header read and falls back to decoding a frame
-(`AttachableImage.measureByDecoding`) when the engine answers that it has no
-reader — so `_measureFromHeader` lets that one error through instead of
-turning it into a refusal, and every other failure still becomes
-`ImageRefused` as before. Asking rather than testing `kIsWeb` costs one
-`try` and means an engine that grows the reader gets the cheap path the day
-it does, on whatever platform. Decoding a frame is what the header read
-exists to avoid, so it stays the fallback; `measureByDecoding` is public so
-a VM test can drive the browser's branch directly.
+tries the header read and falls back to `measurePictureSize` when the engine
+answers that it has no reader — so `_measureFromHeader` lets that one error
+through instead of turning it into a refusal, and every other failure still
+becomes `ImageRefused` as before. Asking rather than testing `kIsWeb` costs
+one `try` and means an engine that grows the reader gets the cheap path the
+day it does, on whatever platform.
+
+**The browser is asked with its own element, not with a decoder.**
+`picture_size_web.dart` puts the bytes on a blob URL, hangs them on an
+`HTMLImageElement` that never enters the document, and reads
+`naturalWidth`/`naturalHeight` when `load` fires; `error` is the refusal.
+The browser parses the header to answer that, and decodes a picture when it
+paints one — so an element nothing paints costs no frame. **Nothing there
+may call `decode()`**: that is a promise to paint, and it is the whole
+allocation this path exists to avoid. The blob is made with the sniffed
+type, because that is the `Content-Type` a blob URL serves and the element
+reads.
+
+A hand-written parser for the five sniffed formats was the other way, and it
+is what the first paragraph of this page's describer rule rules out: a
+picture is measured by the engine that will later draw it, so the
+measurement doubles as proof the bytes decode. A parser answers from bytes
+no decoder has agreed to, and the size it returns is a claim rather than a
+fact.
 
 ## What now points at one
 

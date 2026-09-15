@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:meta/meta.dart' show visibleForTesting;
-
 import '../../sync/domain/blob_service.dart';
+import 'picture_size_native.dart'
+    if (dart.library.js_interop) 'picture_size_web.dart';
 
 /// Why a picture the user chose is not going onto the note.
 ///
@@ -69,6 +69,24 @@ class AttachableImage {
   /// The picture's own pixel height.
   final int height;
 
+  /// The most pixels a picture may have, whatever it weighs on disk.
+  ///
+  /// Bytes are not pixels, and the byte cap alone lets a two-megabyte PNG
+  /// declare twenty thousand by twenty thousand — 1.6 GB of RGBA that no
+  /// device will hold, and that a phone browser dies trying to rather than
+  /// refusing. This cap is one 256 MiB frame at four bytes a pixel, the
+  /// largest thing worth asking a device to draw: it clears everything this
+  /// app's own pickers produce (Android bounds a pick to 2560px), a 5K
+  /// screenshot and a 48-megapixel camera file, and refuses that PNG six
+  /// times over.
+  ///
+  /// Google Keep refuses nothing by pixels — it takes the original and
+  /// serves downscaled copies, which its server can make because it reads
+  /// the picture. This one never reads one (`doc/adr/0001-*`) and this
+  /// client re-encodes nothing, so every device decodes the original and the
+  /// weakest of them is what the cap is set for.
+  static const int maxPixels = 64 * 1024 * 1024;
+
   /// Describes [bytes], or refuses them.
   ///
   /// **The order is the design.** Size first, so forty megabytes are never
@@ -76,10 +94,12 @@ class AttachableImage {
   /// rather than believed from whatever the device called the file, because
   /// the answer travels on the record and a sibling device reads it; then the
   /// dimensions, which are what ADR-0034 requires and which double as proof
-  /// that the bytes decode at all.
+  /// that the bytes decode at all; and last the pixel count, which is a
+  /// question only the dimensions can answer.
   ///
-  /// The cap is [BlobService.maxPlaintextBytes] and is read here rather than
-  /// copied: a second number would be the one that went stale.
+  /// The two caps are [BlobService.maxPlaintextBytes] and [maxPixels]. The
+  /// first is read from the blob pipeline rather than copied: a second
+  /// number would be the one that went stale.
   ///
   /// Throws [ImageRefused], and nothing else.
   static Future<AttachableImage> from(Uint8List bytes) async {
@@ -88,7 +108,10 @@ class AttachableImage {
     }
     final mime = _sniff(bytes);
     if (mime == null) throw const ImageRefused(ImageRefusal.cannotBeDrawn);
-    final size = await _measure(bytes);
+    final size = await _measure(bytes, mime);
+    if (size.width * size.height > maxPixels) {
+      throw const ImageRefused(ImageRefusal.tooLarge);
+    }
     return AttachableImage._(
       bytes: bytes,
       mime: mime,
@@ -99,64 +122,23 @@ class AttachableImage {
 
   /// The picture's size, however this engine can be asked for it.
   ///
-  /// The header read is the cheap answer and the one to prefer. Where the
-  /// engine has no header reader it says so by throwing [UnsupportedError]
-  /// out of the descriptor, and the picture is decoded instead — which is
-  /// what asking rather than testing a platform flag buys: an engine that
-  /// grows the reader is answered by the cheap path the day it does.
-  static Future<({int width, int height})> _measure(Uint8List bytes) async {
+  /// The engine's own header read is the answer to prefer. Where the engine
+  /// has no header reader it says so by throwing [UnsupportedError] out of
+  /// the descriptor, and the platform's own half of `picture_size_*.dart` is
+  /// asked instead — which is what asking rather than testing a platform
+  /// flag buys: an engine that grows the reader is answered by the cheap
+  /// path the day it does.
+  ///
+  /// [mime] goes to that half because a browser measures with an element,
+  /// and an element reads the type the bytes are served as.
+  static Future<({int width, int height})> _measure(
+    Uint8List bytes,
+    String mime,
+  ) async {
     try {
       return await _measureFromHeader(bytes);
     } on UnsupportedError {
-      return measureByDecoding(bytes);
-    }
-  }
-
-  /// The picture's size, taken off its first decoded frame.
-  ///
-  /// What a browser ends up measuring with, because `ImageDescriptor` has no
-  /// width and no height there at all
-  /// (`frontend/doc/architecture/attachments.md`). Decoding a frame is what
-  /// the header read exists to avoid, so this is the fallback and never the
-  /// first thing tried.
-  ///
-  /// A width or height of zero is refused for the reason a failure is, the
-  /// same as in [_measureFromHeader]: either way there is no picture to lay
-  /// out, and the two branches owe the class's doc one contract.
-  ///
-  /// Public only because a browser-less test would otherwise never reach the
-  /// half of this file the browser runs.
-  ///
-  /// Throws [ImageRefused], and nothing else.
-  @visibleForTesting
-  static Future<({int width, int height})> measureByDecoding(
-    Uint8List bytes,
-  ) async {
-    final size = await _decodedSize(bytes);
-    if (size.width <= 0 || size.height <= 0) {
-      throw const ImageRefused(ImageRefusal.cannotBeDrawn);
-    }
-    return size;
-  }
-
-  /// One frame's size, and the codec let go of however that ends.
-  ///
-  /// The codec is created by the first call and disposed in the `finally`,
-  /// because the call that fails is usually the second one: reading the
-  /// header succeeds and decoding the pixels does not, which would otherwise
-  /// leave a codec behind on every picture this client refuses.
-  static Future<({int width, int height})> _decodedSize(Uint8List bytes) async {
-    ui.Codec? codec;
-    try {
-      codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      final size = (width: frame.image.width, height: frame.image.height);
-      frame.image.dispose();
-      return size;
-    } on Object {
-      throw const ImageRefused(ImageRefusal.cannotBeDrawn);
-    } finally {
-      codec?.dispose();
+      return measurePictureSize(bytes, mime);
     }
   }
 

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/notes/domain/attachable_image.dart';
+import 'package:keepclone/notes/domain/picture_size_native.dart';
 import 'package:keepclone/sync/domain/blob_service.dart';
 
 /// A real PNG of exactly [width] by [height], encoded by the same engine that
@@ -36,6 +37,43 @@ Future<Uint8List> aPngWithUndecodablePixels() async {
   final pixels = _payloadOf(bytes, 'IDAT');
   bytes.fillRange(pixels.start, pixels.end, 0);
   return bytes;
+}
+
+/// A real PNG whose `IHDR` has been rewritten to claim [width] by [height].
+///
+/// Small on disk and enormous in pixels, which is the shape the pixel cap is
+/// for: the picture these bytes claim to be would cost gigabytes, so the
+/// only way to have one in a test is to never let anything decode it.
+Future<Uint8List> aPngClaiming({
+  required int width,
+  required int height,
+}) async {
+  final bytes = await aPng(width: 8, height: 8);
+  final header = _payloadOf(bytes, 'IHDR');
+  _writeUint32(bytes, header.start, width);
+  _writeUint32(bytes, header.start + 4, height);
+  // The chunk's checksum covers its tag and its payload, and libpng refuses
+  // a chunk whose checksum does not match rather than reading the size.
+  _writeUint32(bytes, header.end, _crc32(bytes, header.start - 4, header.end));
+  return bytes;
+}
+
+void _writeUint32(Uint8List bytes, int at, int value) {
+  bytes[at] = (value >> 24) & 0xff;
+  bytes[at + 1] = (value >> 16) & 0xff;
+  bytes[at + 2] = (value >> 8) & 0xff;
+  bytes[at + 3] = value & 0xff;
+}
+
+int _crc32(Uint8List bytes, int start, int end) {
+  var crc = 0xffffffff;
+  for (var at = start; at < end; at++) {
+    crc ^= bytes[at];
+    for (var bit = 0; bit < 8; bit++) {
+      crc = (crc & 1) == 1 ? (crc >> 1) ^ 0xedb88320 : crc >> 1;
+    }
+  }
+  return crc ^ 0xffffffff;
 }
 
 /// Where the payload of the first [tag] chunk sits.
@@ -111,16 +149,39 @@ void main() {
     });
   });
 
-  // The web build cannot read a header: `ImageDescriptor` answers `width` and
-  // `height` with `UnsupportedError` there, so the descriptor's refusal is
-  // what sends a browser down this branch instead. Nothing on this machine
-  // takes it — the engine here has a real reader — so it is driven directly,
-  // which is the only way a green suite can mean anything about the browser.
-  group('measuring the way a browser has to', () {
+  test('a picture too large in pixels to draw is refused', () async {
+    // Two megabytes of PNG could carry this, and the frame it claims is
+    // 1.6 GB. Nothing may decode it — the refusal has to come off the
+    // header alone.
+    final huge = await aPngClaiming(width: 20000, height: 20000);
+
+    await check(AttachableImage.from(huge)).throws<ImageRefused>((it) {
+      it
+          .has((refusal) => refusal.reason, 'reason')
+          .equals(ImageRefusal.tooLarge);
+    });
+  });
+
+  test('a picture of exactly the pixel cap is still described', () async {
+    // 8192 by 8192 is `maxPixels` to the pixel, so the cap is inclusive —
+    // and these bytes cannot be decoded at that size either, which is the
+    // second thing this asserts: measuring never decoded them.
+    final atTheCap = await aPngClaiming(width: 8192, height: 8192);
+
+    final image = await AttachableImage.from(atTheCap);
+
+    check(image.width * image.height).equals(AttachableImage.maxPixels);
+  });
+
+  // Every engine but a browser's measures from the header;
+  // `picture_size_native.dart` is what answers where one has no reader at
+  // all. No engine this app ships on takes that branch, so it is driven
+  // directly — the only way a green suite says anything about it.
+  group('the fallback for an engine with no header reader', () {
     test('gives the picture its own size', () async {
       final bytes = await aPng(width: 40, height: 30);
 
-      final size = await AttachableImage.measureByDecoding(bytes);
+      final size = await measurePictureSize(bytes, 'image/png');
 
       check(size.width).equals(40);
       check(size.height).equals(30);
@@ -131,7 +192,7 @@ void main() {
       final truncated = Uint8List.fromList(bytes.sublist(0, 20));
 
       await check(
-        AttachableImage.measureByDecoding(truncated),
+        measurePictureSize(truncated, 'image/png'),
       ).throws<ImageRefused>((it) {
         it
             .has((refusal) => refusal.reason, 'reason')
@@ -145,9 +206,9 @@ void main() {
       // Without it this test would be the one above under another name.
       (await ui.instantiateImageCodec(bytes)).dispose();
 
-      await check(
-        AttachableImage.measureByDecoding(bytes),
-      ).throws<ImageRefused>((it) {
+      await check(measurePictureSize(bytes, 'image/png')).throws<ImageRefused>((
+        it,
+      ) {
         it
             .has((refusal) => refusal.reason, 'reason')
             .equals(ImageRefusal.cannotBeDrawn);
@@ -157,7 +218,7 @@ void main() {
     test('agrees with the header read on the same picture', () async {
       final bytes = await aPng(width: 23, height: 71);
 
-      final decoded = await AttachableImage.measureByDecoding(bytes);
+      final decoded = await measurePictureSize(bytes, 'image/png');
       final described = await AttachableImage.from(bytes);
 
       check(decoded.width).equals(described.width);
