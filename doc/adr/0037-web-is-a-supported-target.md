@@ -50,9 +50,10 @@ rationale:
       A closing tab gets no exit grace, and `beforeunload` is
       synchronous, so it cannot push. It can block: while work is
       pending or a sync is running, the tab asks before it closes, in
-      the browser's own fixed wording, and the ordinary loop delivers
-      while the user waits. Mobile browsers skip it; it is a
-      desktop-browser answer.
+      the browser's own fixed wording. Nothing is delivered while the
+      question is up, since the browser blocks the page for it; the
+      ordinary loop delivers the moment the user stays. Mobile browsers
+      skip it; it is a desktop-browser answer.
   - id: r6
     kind: empirical
     claim: >-
@@ -263,6 +264,6 @@ would reopen r6.
   describes what happens once the user has stayed, not the question
   itself. Nothing rests on the difference: the edit is durable before the
   tab is asked anything, and a user who leaves anyway finds it queued on
-  the next visit. r5's sentence is the maintainer's to reword; the
+  the next visit. r5 is reworded to say so, the same day; the
   behaviour is written out in
   `frontend/doc/architecture/outbox.md`.
