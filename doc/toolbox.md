@@ -114,6 +114,25 @@ is ignored, so it crosses no boundary and enters no diff.
 cd frontend && fvm dart run build_runner build
 ```
 
+### `cd frontend && fvm flutter build web`
+
+**Who** both · **Reference**
+[`frontend/README.md`](../frontend/README.md#the-web-build)
+
+Compiles the client for a browser, which is a supported target
+([ADR-0037](adr/0037-web-is-a-supported-target.md)). It is the only line
+on this page that can see a `dart:io` import reaching the web half:
+`analyze` and `test` both run on the VM, where `dart:io` is simply there,
+so without this row a web-only compile break stays invisible until
+somebody opens a browser.
+
+JavaScript, and no `--wasm`: a wasm build would need cross-origin
+isolation headers, which are the serving side's to set.
+
+```sh
+cd frontend && fvm flutter build web
+```
+
 ### `cd backend && ./gradlew test`
 
 **Who** both · **Reference**
@@ -262,4 +281,35 @@ widget tests structurally cannot reach.
 
 ```sh
 cd frontend && python3 tool/golden_path_check.py
+```
+
+### `cd frontend && fvm flutter run -d chrome`
+
+**Who** both · **Reference**
+[`frontend/README.md`](../frontend/README.md#the-web-build)
+
+The app in a real browser, on a dev server. It is the counterpart of the
+on-device check above for the web target, and the only thing that sees
+what only a browser has: which storage drift landed on, whether the
+origin survives a reload, and how long the Argon2 unlock actually holds a
+frame. The build row proves the target compiles; this one proves it runs.
+
+Until the backend serves the build at its root (F092) the dev server and
+the stack are two origins, and the backend disables CORS deliberately
+([ADR-0037](adr/0037-web-is-a-supported-target.md) r4). A run that has to
+reach the server therefore starts the browser with its web security off —
+a by-hand flag that ships nothing, and that goes away when F092 lands.
+`CHROME_EXECUTABLE` picks which browser answers to `-d chrome`.
+
+A debug run is the only one whose log lines are readable: `dart:developer`
+is an empty function on the web, so a release build writes nothing to the
+console and `--release` answers only what the browser itself can be asked —
+how long a frame was held, which storage the origin got.
+
+```sh
+cd frontend && fvm flutter run -d chrome
+cd frontend && fvm flutter run -d chrome \
+    --web-browser-flag=--disable-web-security
+cd frontend && fvm flutter run -d chrome --release \
+    --web-browser-flag=--disable-web-security
 ```

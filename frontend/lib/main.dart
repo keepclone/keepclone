@@ -1,8 +1,4 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'auth/data/database_local_account_data.dart';
@@ -13,9 +9,9 @@ import 'core/crypto/crypto_suite.dart';
 import 'core/database/key_value_table.dart';
 import 'core/logging/app_logger.dart';
 import 'database/app_database.dart';
+import 'platform_storage.dart';
 import 'settings/data/device_preferences.dart';
 import 'settings/domain/device_preferences_service.dart';
-import 'sync/data/file_blob_bytes.dart';
 import 'sync/data/snapshot_queue.dart';
 import 'sync/domain/record_ids.dart';
 import 'auth/domain/auth_service.dart';
@@ -25,7 +21,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   setupAppLogging();
 
-  final database = AppDatabase();
+  final database = AppDatabase(await openDatabaseExecutor());
   final deviceId = await _loadOrCreateDeviceId(database);
   final cryptoSuite = Aead1CryptoSuite();
 
@@ -46,11 +42,11 @@ Future<void> main() async {
   // a module because it belongs to none of them and outlives all of them.
   final snapshotQueue = SnapshotQueue(database);
 
-  // Attachment bytes are files, and where this installation puts them is
-  // resolved here for the reason the database's own file is: `path_provider`
-  // answers asynchronously and belongs to nobody's slice
-  // (`sync/data/file_blob_bytes.dart`).
-  final blobBytes = FileBlobBytes(await _blobDirectory());
+  // Where attachment bytes sit is a platform question, and it is asked here
+  // for the reason the executor above is: a directory on a device, a table in
+  // the same database in a browser, and the pipeline above the port never
+  // learns which (`platform_storage.dart`).
+  final blobBytes = await openBlobBytes(database);
 
   // Read before `runApp` for the reason the session is: a theme resolved
   // after the first frame would paint the system's answer and then correct
@@ -75,16 +71,6 @@ Future<void> main() async {
       initialThemeMode: themeMode,
     ),
   );
-}
-
-/// Where this installation keeps attachment bytes.
-///
-/// Beside `keepclone.sqlite` rather than in the cache directory: a blob this
-/// device attached and has not delivered is the only copy there is, and a
-/// platform is free to empty a cache whenever it likes.
-Future<Directory> _blobDirectory() async {
-  final support = await getApplicationSupportDirectory();
-  return Directory(p.join(support.path, 'blobs'));
 }
 
 /// The account's derived record ids, resolved when something asks for one.

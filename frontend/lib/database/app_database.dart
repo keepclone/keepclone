@@ -1,9 +1,4 @@
-import 'dart:io';
-
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../auth/data/device_names_table.dart';
 import '../notes/data/documents_table.dart';
@@ -21,6 +16,7 @@ import '../sync/domain/record_kind.dart';
 import '../core/database/key_value_table.dart';
 import '../settings/data/settings_table.dart';
 import '../sync/data/applied_record_formats_table.dart';
+import '../sync/data/blob_contents_table.dart';
 import '../sync/data/blobs_table.dart';
 import '../sync/data/pending_blob_deletes_table.dart';
 import '../sync/data/record_heads_table.dart';
@@ -49,6 +45,7 @@ part '../_gen/database/app_database.g.dart';
     RecordHeads,
     AppliedRecordFormats,
     Blobs,
+    BlobContents,
     PendingBlobDeletes,
     PendingSnapshotPurges,
     QuarantinedRecords,
@@ -58,7 +55,13 @@ part '../_gen/database/app_database.g.dart';
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
+  /// The executor is required, and that is the point: where this database
+  /// actually lives is a platform question, and a browser has neither a
+  /// filesystem to resolve nor the `dart:ffi` that resolving one drags in
+  /// (`doc/adr/0037-web-is-a-supported-target.md`). The composition root
+  /// answers it once, through `platform_storage.dart`; a default here would
+  /// be that answer smuggled back in, where the compiler could not see it.
+  AppDatabase(super.executor);
 
   /// One version, deliberately.
   ///
@@ -93,14 +96,6 @@ class AppDatabase extends _$AppDatabase {
       for (final row in kept) {
         await into(keyValueEntries).insert(row);
       }
-    });
-  }
-
-  static QueryExecutor _openConnection() {
-    return LazyDatabase(() async {
-      final directory = await getApplicationSupportDirectory();
-      final file = File(p.join(directory.path, 'keepclone.sqlite'));
-      return NativeDatabase.createInBackground(file);
     });
   }
 }

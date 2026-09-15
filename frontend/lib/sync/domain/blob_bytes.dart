@@ -2,10 +2,13 @@
 ///
 /// A port rather than a direct call to the filesystem, and the first thing it
 /// buys is a test: a unit test hands an in-memory implementation and proves
-/// what the store does with a blob without a directory anywhere. It is also
-/// where an IndexedDB implementation would go, if the local database ever
-/// grows one -- `AppDatabase` opens through `dart:io` today, so that is not
-/// this pipeline's to answer.
+/// what the store does with a blob without a directory anywhere.
+///
+/// Two implementations ship. `FileBlobBytes` keeps one file per address,
+/// which is every build with a filesystem; `DatabaseBlobBytes` keeps a row
+/// per address in the app's own database, which is the browser
+/// (`doc/adr/0037-web-is-a-supported-target.md`). The composition root
+/// decides which, and nothing above here is told.
 ///
 /// Addresses only: nothing here knows what a blob is for, what opened it, or
 /// whether the server has it.

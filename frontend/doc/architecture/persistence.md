@@ -17,10 +17,11 @@
 | `pending_snapshot_purges` | server-side versions waiting to be purged |
 | `quarantined_records` | versions this device pulled and could not apply |
 | `blobs` | the attachments this device holds, and which of them the server has confirmed |
+| `blob_contents` | the attachment bytes themselves, on a build with no filesystem to put them in |
 | `key_value` | device id, the theme, whether the trash banner was read, and the persisted pull cursor |
 
 The first eight are the **domain tables**: the account's own content, written
-through the feature services and read by the UI. The eight below them
+through the feature services and read by the UI. The nine below them
 are sync's bookkeeping. The domain tables are what a snapshot is built *from*
 ([`sync-engine.md`](sync-engine.md)); the queue that carries one is
 [`outbox.md`](outbox.md), and the label set has rules of its own
@@ -107,12 +108,18 @@ thing, the outbox freeze, and sharing a release rule between them would be a
 bug.
 
 **`blobs` names bytes it does not hold.** An attachment is up to 10 MiB and
-immutable, so it sits in a file behind the `BlobBytes` port and this row is
-the index over it — the address, the size, and when the server confirmed
-it. Two orderings hold that pair together; they are on
+immutable, so it sits behind the `BlobBytes` port and this row is the index
+over it — the address, the size, and when the server confirmed it. Two
+orderings hold that pair together; they are on
 [`attachments.md`](attachments.md), with the rest of the pipeline. A row a
 record names stays; one goes when this device deletes the blob, or when the
 transfer pass frees a confirmed one no record names any more.
+
+`blob_contents` is where the bytes go when the port has nowhere else to put
+them, which is the browser. It is a table of its own rather than a column on
+`blobs` for the reason `blobs` has no such column at all: that row is read by
+every transfer pass and by the free, and a 10 MiB column would join all of
+those query plans. On a device it exists in the schema and stays empty.
 
 `record_heads` is one row per record — the `seq` and change id of the newest
 version this device knows the server holds, and the record's kind — written
@@ -160,7 +167,49 @@ record; the whole label set syncs as another.
 There is one schema version. Earlier upgrade steps described shapes no
 installation ever shipped, so with no production data to preserve they were
 folded into the initial schema — matching the backend, which carries a single
-`V1__init.sql` for the same reason.
+`V1__init.sql` for the same reason. A table added since is simply part of
+that initial schema, which is why an existing dev install has to be
+reinstalled rather than migrated.
+
+## The database does not resolve its own storage
+
+`AppDatabase` takes its executor and has no default, because where the
+database lives is a platform question and a browser's answer is not a file at
+all ([ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md)). The
+composition root answers it once, in `platform_storage.dart` beside
+`main.dart`, which conditionally exports one of two halves:
+
+```text
+CD  what main.dart holds
+main.dart
+  |-- openDatabaseExecutor() --> platform_storage.dart --,
+  '-- openBlobBytes(database) ---------------------------'
+                                                         |
+  device ----------------------------------+  browser ---+------------------+
+  | LazyDatabase over NativeDatabase,      |  | WasmDatabase.open, drift    |
+  |   on a path_provider file              |  |   probing the browser       |
+  | FileBlobBytes, a file per address      |  | DatabaseBlobBytes, a row    |
+  +----------------------------------------+  +-----------------------------+
+```
+
+Native is the default half and web is taken on `dart.library.js_interop`, so
+every VM test and every device build keeps what it had: the file is still
+resolved inside a `LazyDatabase`, on the first query rather than at startup.
+
+**In a browser the whole database is in the origin**, through drift over
+sqlite3 compiled to wasm: the origin private file system where the browser
+allows it, IndexedDB where it does not, and memory where neither is there.
+drift probes and picks; the app logs which it got and branches on none of
+them. A Chromium browser served the way this build is served today lands on
+`sharedIndexedDb`, because OPFS wants either a shared worker that may spawn a
+dedicated one — Firefox alone, so far — or cross-origin isolation, which is a
+pair of response headers and therefore the serving side's to set
+([ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md)). Which
+storage an origin gets is decided by whoever serves the build, not by this
+code. Attachment bytes are `blob_contents` in that same database, so there is
+one thing for the browser to evict and one thing a sign-out clears. The app
+asks `navigator.storage.persist()` once at startup and logs the answer
+without surfacing it — a wiped origin is a new device, and enrols again.
 
 ## A drift stream re-runs on any write to the tables it reads
 
@@ -271,3 +320,29 @@ and a list that can grow with the account has to be split the same way.
 `unnamed_blob_free_test.dart` runs over a database whose interceptor refuses
 any statement above 32766 variables, which is the only way a test here can
 see the phone's limit.
+
+## The two files the web database opens through are pinned by hand
+
+```yaml
+trap:
+  binds:
+    - frontend/web/**
+    - frontend/lib/platform_storage_web.dart
+```
+
+`web/sqlite3.wasm` and `web/drift_worker.js` are committed release
+artefacts, not build output: `drift_dev` ships no command that produces the
+worker, and compiling one here would add a second compile target to the
+toolchain. They have to match the versions in `pubspec.lock` — sqlite3
+2.9.4 and drift 2.31.0 — and nothing checks that they do, so **upgrading
+either package owes the matching file a refresh** from its release:
+
+```text
+https://github.com/simolus3/sqlite3.dart/releases/download/sqlite3-<v>/sqlite3.wasm
+https://github.com/simolus3/drift/releases/download/drift-<v>/drift_worker.js
+```
+
+A mismatch is invisible to every test: `flutter test` opens a
+`NativeDatabase` and loads neither file. It shows only in a browser, as the
+database failing to open with a module or protocol error, on a build that
+compiled cleanly.

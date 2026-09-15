@@ -80,4 +80,43 @@ void main() {
           .equals(ImageRefusal.cannotBeDrawn);
     });
   });
+
+  // The web build cannot read a header: `ImageDescriptor` answers `width` and
+  // `height` with `UnsupportedError` there, so a browser measures a decoded
+  // frame instead. Nothing on this machine runs that branch — `kIsWeb` is
+  // false under `flutter test` — so it is driven directly, which is the only
+  // way a green suite can mean anything about the browser.
+  group('measuring the way a browser has to', () {
+    test('gives the picture its own size', () async {
+      final bytes = await aPng(width: 40, height: 30);
+
+      final size = await AttachableImage.measureByDecoding(bytes);
+
+      check(size.width).equals(40);
+      check(size.height).equals(30);
+    });
+
+    test('refuses bytes that do not decode', () async {
+      final bytes = await aPng(width: 8, height: 8);
+      final truncated = Uint8List.fromList(bytes.sublist(0, 20));
+
+      await check(
+        AttachableImage.measureByDecoding(truncated),
+      ).throws<ImageRefused>((it) {
+        it
+            .has((refusal) => refusal.reason, 'reason')
+            .equals(ImageRefusal.cannotBeDrawn);
+      });
+    });
+
+    test('agrees with the header read on the same picture', () async {
+      final bytes = await aPng(width: 23, height: 71);
+
+      final decoded = await AttachableImage.measureByDecoding(bytes);
+      final described = await AttachableImage.from(bytes);
+
+      check(decoded.width).equals(described.width);
+      check(decoded.height).equals(described.height);
+    });
+  });
 }

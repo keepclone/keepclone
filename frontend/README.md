@@ -30,6 +30,45 @@ Run it:
 fvm flutter run -d linux   # or: -d chrome, -d <android-device-id>
 ```
 
+## The web build
+
+A browser is a supported target
+([ADR-0037](../doc/adr/0037-web-is-a-supported-target.md)), best-effort by
+construction: there is no keychain, the origin's storage can be evicted,
+and a closing tab gets no grace.
+
+```bash
+fvm flutter build web      # compiles the target: JavaScript, no --wasm
+fvm flutter run -d chrome  # the app in a browser, on a dev server
+```
+
+The build is the only check that sees a `dart:io` import reaching the web
+half — `analyze` and `test` both run on the VM, where `dart:io` is there.
+
+**Nothing this app logs reaches a browser console.** `AppLogger` forwards to
+`dart:developer`, whose web implementation is an empty function, so a log
+line is discarded in a release build and surfaces under
+`fvm flutter run -d chrome` only because the debug service relays it. A
+browser-only question is answered with the debug run, or with the browser's
+own tools.
+
+Storage is drift over sqlite3 compiled to wasm, in the origin private file
+system where the browser allows it. `web/sqlite3.wasm` and
+`web/drift_worker.js` are committed release artefacts pinned to the
+versions in `pubspec.lock`, and upgrading drift or sqlite3 owes both files
+a refresh — [`doc/architecture/persistence.md`](doc/architecture/persistence.md)
+says from where. Attachment bytes are a table in that same database rather
+than files.
+
+Until the backend serves the build at its root (F092), the dev server and
+the stack are different origins and the backend disables CORS on purpose,
+so a browser run that has to reach the server is started with the
+browser's web security off:
+
+```bash
+fvm flutter run -d chrome --web-browser-flag=--disable-web-security
+```
+
 ## Project layout
 
 Feature-first: a feature owns its screens, its logic and its tables, and
@@ -49,6 +88,8 @@ lib/
   settings/       data/ domain/ presentation/
   sync/           data/ domain/ presentation/
 test/             unit + widget tests, mirroring lib/
+web/              the page that hosts the web build, and the two pinned
+                  drift assets it opens its database through
 tool/             golden_path_check.py -- scripted on-device golden-path
                   check; argon2_benchmark.dart
 doc/              architecture and product documentation

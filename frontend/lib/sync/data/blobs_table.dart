@@ -4,8 +4,11 @@ import 'package:drift/drift.dart';
 /// is (`doc/adr/0014-attachments-as-content-addressed-blobs.md`).
 ///
 /// The row is the index; the bytes are behind `BlobBytes` and never in a
-/// column. A blob is up to 10 MiB and immutable, so putting it in SQLite
-/// would put it in every query plan that touches this table for no gain.
+/// column of *this* table. A blob is up to 10 MiB and immutable, so putting
+/// it here would put it in every query plan that touches these rows for no
+/// gain. Where they actually sit is the platform's answer: a file per address
+/// on a device, a row in `blob_contents` in a browser, which has no
+/// filesystem (`blob_contents_table.dart`).
 ///
 /// **A row a record still names stays.** A row goes when this device deletes
 /// the blob -- a picture taken off its note, or a note leaving the device

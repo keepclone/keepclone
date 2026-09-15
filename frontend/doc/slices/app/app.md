@@ -1,8 +1,15 @@
 # app — the composition root
 
-Three files: `main.dart` starts the app, `app.dart` wires the modules and
-holds the sign-in gate, `account_bootstrap.dart` gets a fresh account to the
-point where the modules have something to read.
+Three files carry the wiring: `main.dart` starts the app, `app.dart` wires
+the modules and holds the sign-in gate, `account_bootstrap.dart` gets a fresh
+account to the point where the modules have something to read. Beside them,
+`platform_storage.dart` and its two halves answer one question for
+`main.dart`: what this platform can offer as a database and as somewhere to
+keep attachment bytes
+([ADR-0037](../../../../doc/adr/0037-web-is-a-supported-target.md)). It is
+here because it is the root's question — a slice with an opinion about where
+this installation writes would be a second one — and
+[`persistence.md`](../../architecture/persistence.md) draws the two halves.
 
 ## Why its edges are wide
 

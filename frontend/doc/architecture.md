@@ -26,7 +26,7 @@ covers only what is local to the client.
 
 | Page | What you will find there |
 |---|---|
-| [Persistence (Drift / SQLite)](architecture/persistence.md) | Every table and who owns it: the domain tables, sync's bookkeeping, and why the two holds are not one hold |
+| [Persistence (Drift / SQLite)](architecture/persistence.md) | Every table and who owns it: the domain tables, sync's bookkeeping, why the two holds are not one hold, and where the database and the attachment bytes sit on a device and in a browser |
 | [Labels](architecture/labels.md) | Labels by id, the case-and-accent fold that orders and compares names, and why every comparison goes through `LabelIndex` |
 | [The outbox](architecture/outbox.md) | What this device owes itself a snapshot of versus what it owes the server, coalescing, and the app-exit hooks |
 

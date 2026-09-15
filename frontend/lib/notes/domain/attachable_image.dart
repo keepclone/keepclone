@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+
 import '../../sync/domain/blob_service.dart';
 
 /// Why a picture the user chose is not going onto the note.
@@ -95,6 +97,46 @@ class AttachableImage {
     );
   }
 
+  /// The picture's size.
+  ///
+  /// Read from the header where the engine will read one, and taken off a
+  /// decoded frame where it will not — which is the browser, and the reason
+  /// is on [measureByDecoding].
+  static Future<({int width, int height})> _measure(Uint8List bytes) =>
+      kIsWeb ? measureByDecoding(bytes) : _measureFromHeader(bytes);
+
+  /// The picture's size, taken off its first decoded frame.
+  ///
+  /// What a browser measures with, because `ImageDescriptor` has no width and
+  /// no height there at all: `encoded` hands back a descriptor that answers
+  /// both with `UnsupportedError`, so the header read below is not a slower
+  /// answer on the web but no answer
+  /// (`frontend/doc/architecture/attachments.md`). Decoding a frame is what
+  /// that read exists to avoid, so nothing calls this where the header can be
+  /// read.
+  ///
+  /// Public only because a browser-less test would otherwise never reach the
+  /// half of this file the browser runs.
+  ///
+  /// Throws [ImageRefused], and nothing else.
+  @visibleForTesting
+  static Future<({int width, int height})> measureByDecoding(
+    Uint8List bytes,
+  ) async {
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final size = (width: frame.image.width, height: frame.image.height);
+      frame.image.dispose();
+      codec.dispose();
+      return size;
+    } on Object {
+      // A frame that decoded has a size, so there is no second answer to
+      // give: anything that lands here did not decode.
+      throw const ImageRefused(ImageRefusal.cannotBeDrawn);
+    }
+  }
+
   /// The picture's size, read from its header without decoding a frame.
   ///
   /// `ImageDescriptor` is the engine's own reader, which is the point: what
@@ -104,7 +146,9 @@ class AttachableImage {
   ///
   /// A width or height of zero is refused with the same reason a failure is:
   /// either way there is no picture to lay out.
-  static Future<({int width, int height})> _measure(Uint8List bytes) async {
+  static Future<({int width, int height})> _measureFromHeader(
+    Uint8List bytes,
+  ) async {
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     final ui.ImageDescriptor descriptor;
     try {

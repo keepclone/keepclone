@@ -79,16 +79,32 @@ can read rather than a truncated file that looks whole.
 
 ## Where the bytes live
 
-Files under a directory of their own, beside `keepclone.sqlite` — not in a
-cache directory, because a blob this device attached and has not delivered is
-the only copy there is and a platform may empty a cache whenever it likes.
+On a device, files under a directory of their own, beside
+`keepclone.sqlite` — not in a cache directory, because a blob this device
+attached and has not delivered is the only copy there is and a platform may
+empty a cache whenever it likes. In a browser, a row per address in
+`blob_contents`, a table of the same drift database, because a browser has no
+filesystem and one storage was what was decided for it
+([ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md) §3).
 
-They are reached through the `BlobBytes` port. Its first payer is a unit
-test, which holds blobs in a map and never touches a filesystem; an IndexedDB
-implementation is where it would go if the local database ever grew one.
-`path_provider` is asked in `main.dart` only — which directory this
-installation writes to is the composition root's answer, and a slice with an
-opinion about it would be a second one.
+```text
+OD  a blob on each platform
+address 64-hex ─┬─ device ─▶ blobs row (the index) + <support>/blobs/<address>
+                └─ browser ▶ blobs row (the index) + blob_contents row (bytes)
+```
+
+Both are reached through the `BlobBytes` port — `FileBlobBytes` and
+`DatabaseBlobBytes` — and nothing above it is told which it has. The port's
+first payer was a unit test, which holds blobs in a map and never touches a
+filesystem; the second is this, which is why `DatabaseBlobBytes` is proved on
+the VM over an in-memory database rather than in a browser. Which
+implementation a build gets is resolved once, in `platform_storage.dart`
+beside `main.dart`: what the platform can offer is the composition root's
+answer, and a slice with an opinion about it would be a second one.
+
+The free and the delete are the same code on both, because they go through
+the port: a freed blob loses its row in `blobs` and its bytes, wherever those
+were.
 
 **The device holds what its notes name, and nothing else**
 ([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
@@ -485,6 +501,29 @@ nothing.** It happens before a byte is sealed, written or referenced, and
 each picture in a multi-picture pick is judged on its own
 (`notes/presentation/note_editor/attach_pictures.dart`), so one screenshot in
 a format this client cannot draw still leaves the other four on the note.
+
+### `ImageDescriptor` has no width and no height on the web
+
+```yaml
+trap:
+  binds:
+    - frontend/lib/notes/domain/attachable_image.dart
+```
+
+`ImageDescriptor.encoded` is the engine's header reader everywhere, and on
+the web it is a stub: it returns a descriptor that holds the bytes and
+answers `width` and `height` with `UnsupportedError`, so reading the header
+there is not slower than decoding but impossible. The failure is quiet in
+the worst way — `encoded` itself succeeds, so a `try` around the call catches
+nothing, and the error escapes from the property access two lines below it
+and arrives at the user as "we could not attach that picture".
+
+Nothing on a development machine can see it: `flutter test` runs on the VM,
+where the descriptor is real, so the suite stays green while the browser
+refuses every picture. The web build therefore measures a decoded frame
+instead (`AttachableImage.measureByDecoding`), which is what the header read
+exists to avoid and is the price of the target — and that method is public
+so a VM test can drive the browser's branch directly.
 
 ## What now points at one
 

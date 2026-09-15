@@ -77,9 +77,11 @@ how it's built.
       settings, and nothing shows them yet
 - [ ] Sharing and key rotation — specified in
       [`encryption.md`](encryption.md), deliberately unbuilt
-- [ ] Web: a supported target, decided and not yet built
-      ([ADR-0037](adr/0037-web-is-a-supported-target.md)); the build
-      compiles against `dart:io` today
+- [ ] Web: a supported target
+      ([ADR-0037](adr/0037-web-is-a-supported-target.md)), partly built.
+      It runs in a browser and keeps everything in the origin; the backend
+      does not serve the build yet, a closing tab is not held, and the
+      layout is still a phone's
 - [ ] iOS (nice-to-have, not a priority)
 
 The whole backlog, ordered, is in [`roadmap/`](../../keepclone-roadmap/ROADMAP.md).

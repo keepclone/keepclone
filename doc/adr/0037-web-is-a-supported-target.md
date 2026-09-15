@@ -4,8 +4,13 @@ kind: decision
 title: Web is a supported target, best-effort by construction
 area: client
 status: accepted
-built: none
+built: partial
+built_note: >-
+  the app runs in a browser and keeps everything in the origin; the backend
+  does not serve the build yet (F092), a closing tab is not held (F091), and
+  the wide-screen layout this record puts out of scope is F093
 decided: 2026-09-15
+revised: [2026-09-15]
 rationale:
   - id: r1
     kind: preference
@@ -205,3 +210,44 @@ caveat into a decision, and ADR-0021 by answering the exit question it left
 here. Depends on ADR-0020 r5: the no-isolate finding is why the unlock is
 chunked rather than parallel, and a library that gained isolates on the web
 would reopen r6.
+
+## Revisions
+
+- **2026-09-15** — `F090` built the browser half: the executor and the
+  attachment bytes are handed in by the composition root, the database is
+  drift over sqlite3 wasm in the origin, and `built` moves from `none` to
+  `partial`. Nothing above is edited. What that run measured, on one Linux
+  machine at m=64 MiB, t=2, p=1, in Brave 151.1.93.136:
+
+  | | debug build | release build |
+  | --- | --- | --- |
+  | the passphrase stretch | 19.7 s | ~3.1 s |
+  | longest frame held | 159 ms | 22 ms |
+  | typical chunk | 68 ms | under the 50 ms threshold |
+  | tasks over 50 ms | 258, 18.1 s of the 19.7 | none |
+
+  **The release figure is the one r7 asks for**, and the debug figure is
+  beside it only because the debug run is what produced the app's own
+  measurement and would otherwise be quoted alone. The two are read
+  differently: the debug number comes from a `Stopwatch` in
+  `KeyringVault`, logged at `INFO`; the release build writes no log a
+  browser can show, so its numbers are the browser's own —
+  `requestAnimationFrame` gaps for the frames, Chrome's `ScriptDuration`
+  counter for the 2.2 s of main-thread JavaScript inside those 3.1 s.
+
+  So r6 holds, and more comfortably than it claimed: on the build that
+  ships, the unlock does not stutter at all — no frame in it is held longer
+  than a frame the notes list itself drops — and the page is simply busy
+  for about three seconds, once per device. What r6 left unmeasured is now
+  measured. **The threshold in r7 is still the maintainer's to state**, and
+  the worker is not built: this is the number to state it against.
+
+  Two things the run found that this record did not anticipate. Drift
+  landed on `sharedIndexedDb` rather than the origin private file system,
+  because OPFS needs either a shared worker that can spawn a dedicated one
+  (Firefox only) or cross-origin isolation, which is the `Cross-Origin-
+  Opener-Policy` / `Cross-Origin-Embedder-Policy` pair that F092 would be
+  the one to set — so *who serves it* decides the storage as well as the
+  URL. And the browser **refused** persistent storage on a fresh profile,
+  which is r2's case working as written: the origin can be evicted and a
+  wiped one enrols again.
