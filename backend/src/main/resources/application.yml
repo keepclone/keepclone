@@ -15,6 +15,26 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  web:
+    resources:
+      # Where the image puts the web client, served at the root so a
+      # self-hosted install is one URL
+      # (`doc/adr/0037-web-is-a-supported-target.md` r4). A server started
+      # any other way -- `bootRun`, a test -- has no such directory and
+      # serves no client, which is what keeps the backend-only loop as it
+      # was. Spring's own property rather than a `keepclone.*` one because
+      # no Kotlin reads it.
+      static-locations: file:/app/web/
+      cache:
+        # Nothing `flutter build web` emits carries a content hash in its
+        # name, so a cached copy can only be told apart from a new one by
+        # asking. `no-cache` means "revalidate before use", not "do not
+        # store": with use-last-modified the browser gets a 304 for the
+        # 4.5 MB of main.dart.js it already has, and a redeploy reaches an
+        # open tab on a plain reload.
+        cachecontrol:
+          no-cache: true
+        use-last-modified: true
 
 server:
   port: 8080

@@ -214,15 +214,20 @@ rules out: every edit would look saved and none would be.
 sqlite3 compiled to wasm: the origin private file system where the browser
 allows it, IndexedDB where it does not, and memory where neither is there.
 drift probes and picks; the app logs which it got and branches on nothing but
-the last of them. A Chromium browser served the way this build is served
-today lands on `sharedIndexedDb`, because OPFS wants either a shared worker
-that may spawn a dedicated one — Firefox alone, so far — or cross-origin
-isolation, which is a pair of response headers and therefore the serving
-side's to set
-([ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md)). Which
-storage an origin gets is decided by whoever serves the build, not by this
-code. Attachment bytes are `blob_contents` in that same database, so there is
-one thing for the browser to evict and one thing a sign-out clears.
+the last of them. **Which storage an origin gets is decided by whoever serves
+the build, not by this code.** OPFS wants either a shared worker that may
+spawn a dedicated one — Firefox alone, so far — or cross-origin isolation,
+which is a pair of response headers. The backend sends that pair with the
+build it serves, so a Chromium browser on a deployed install lands on the
+origin private file system: measured on a fresh profile against a stack of
+this branch, the database is `drift_db` in OPFS and IndexedDB holds nothing
+but drift's own `drift_mock_db` probe
+([ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md) r3,
+[`backend/doc/architecture/web-client.md`](../../../backend/doc/architecture/web-client.md)).
+A dev server sets no such headers, so `fvm flutter run -d chrome` is the
+`sharedIndexedDb` case and not what a user gets. Attachment bytes are
+`blob_contents` in that same database, so there is one thing for the browser
+to evict and one thing a sign-out clears.
 
 **On IndexedDB the database is in memory while it is open.** sqlite3's wasm
 build needs a synchronous file system, and the one over IndexedDB gives it

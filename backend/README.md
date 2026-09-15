@@ -13,7 +13,19 @@ curl localhost:8080/actuator/health
 ```
 
 That is the whole deployment: Postgres plus the backend, with the schema
-migrated on startup. The client then points at `http://<this-host>:8080`.
+migrated on startup, **and the app itself on `http://<this-host>:8080/`** —
+open it in a browser and it offers that same address as its server, because
+it was served from there
+([ADR-0037](../doc/adr/0037-web-is-a-supported-target.md) r4). An Android or
+Linux build points at the same URL.
+
+The image builds the client as well as the server, in a stage of its own,
+with the Flutter version `frontend/.fvmrc` names — so the first build
+downloads an SDK and takes minutes, and every one after it is cached. A
+change under `backend/` does not re-run it.
+[`doc/architecture/web-client.md`](doc/architecture/web-client.md) is what
+is served and how it gets through the security chain. A server started with
+`bootRun` serves no client, only the API.
 
 **Before exposing it beyond your own network:** `cp .env.example .env` and
 set `POSTGRES_PASSWORD` there before the first `up` (Postgres only reads it
@@ -102,7 +114,8 @@ curl localhost:8091/actuator/health
 
 `-p` overrides the name in the file, so the containers, the network and the
 database volume are all separate; `BACKEND_PORT` is already what the file
-publishes on. Everything that talks to a server takes an address, so point
+publishes on, and the app is served on it too. `--build` rebuilds the
+client stage as well, which is cached unless `frontend/` changed. Everything that talks to a server takes an address, so point
 the check at it — `smoke_test.py --base-url`,
 `golden_path_check.py --server-url`, and the client's live sync check
 through its `--dart-define`. Take it down with the same project name, and

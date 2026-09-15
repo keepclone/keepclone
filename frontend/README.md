@@ -42,12 +42,21 @@ browser's own confirmation up before it closes
 once the page has been interacted with, and a mobile browser may not ask
 at all.
 
+**The backend serves this build at its root**, so a self-hosted install is
+one URL and the API is same-origin: bring the stack up and the app is on
+`http://<host>:8080/`, where it offers that origin as its server without
+being told ([`../backend/doc/architecture/web-client.md`](../backend/doc/architecture/web-client.md)).
+That is also where the page's cross-origin isolation comes from, which is
+what decides the storage drift lands on
+([`doc/architecture/persistence.md`](doc/architecture/persistence.md)).
+
 **How to build it and how to run it are two rows in `doc/toolbox.md`** —
-[the build](../doc/toolbox.md#cd-frontend--fvm-flutter-build-web) and
-[the run](../doc/toolbox.md#cd-frontend--fvm-flutter-run--d-chrome), the
-second of which says why a browser run against the stack needs the
-browser's web security off until F092 makes the two one origin. What is
-here is what those rows do not say.
+[the build](../doc/toolbox.md#cd-frontend--fvm-flutter-build-web), which
+must carry `--no-web-resources-cdn` so the page fetches nothing from a CDN,
+and [the run](../doc/toolbox.md#cd-frontend--fvm-flutter-run--d-chrome),
+which is a dev server on an origin of its own and therefore still needs the
+browser's web security off to reach the stack. What is here is what those
+rows do not say.
 
 Storage is drift over sqlite3 compiled to wasm, in the origin's own
 storage, with attachment bytes as a table in the same database rather than

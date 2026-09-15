@@ -45,10 +45,14 @@ may_depend_on:
       - com.keepclone.backend.server.ApiVersionFilter
       - com.keepclone.backend.server.ApiVersionTooOldException
       - com.keepclone.backend.server.dto.ApiVersionErrorResponse
+      - com.keepclone.backend.server.WebClientPaths
     why: >-
       The version floor runs as a filter in the same chain, and its refusal
       carries a body of its own — the floor and the current version — rather
-      than the plain error shape.
+      than the plain error shape. `WebClientPaths` is the same arrangement
+      seen once more: what this deployment serves anonymously is server's to
+      say, and the chain is where being permitted happens, so the list is
+      published there and read here rather than written down twice.
 
 approved_exceptions: []
 

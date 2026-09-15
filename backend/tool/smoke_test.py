@@ -22,7 +22,10 @@ confirm each figure moves by exactly what was pushed, uploaded, purged and
 deleted -> confirm a fresh account is told the limit this stack
 holds it to, and, on a stack started with a default, that a push and an
 upload one byte past it are refused -> confirm a second
-account sees none of it and that unauthenticated calls are rejected.
+account sees none of it and that unauthenticated calls are rejected ->
+confirm the app itself is served at the root, out of this origin alone and
+cross-origin isolated, revalidated rather than cached, and that a path the
+build does not carry is not answered with it.
 
 Deliberately uses nothing but the standard library, so it runs in CI or on a
 fresh self-hosted box without installing anything.
@@ -109,6 +112,21 @@ class Api:
         )
         return self.send(request, token)
 
+    def fetch(self, path: str) -> tuple[int, dict[str, str], str]:
+        """A browser's fetch: no token, no version header, and the response
+        headers, which is where the cache and isolation rules are.
+
+        Deliberately not `get`: everything else here is a client that has
+        declared its contract, and the point of these calls is that a page
+        load declares nothing (doc/adr/0037-web-is-a-supported-target.md).
+        """
+        request = urllib.request.Request(self.base_url + path, method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                return response.status, lower_keys(response.headers), decode(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, lower_keys(error.headers), decode(error.read())
+
     def request(
         self, method: str, path: str, body: dict | None, token: str | None = None
     ) -> tuple[int, dict | list | None]:
@@ -177,6 +195,16 @@ class Checks:
             self.failed += 1
         suffix = f" -- {detail}" if detail else ""
         print(f"  [{'PASS' if ok else 'FAIL'}] {label}{suffix}")
+
+
+def lower_keys(headers: object) -> dict[str, str]:
+    """Header names as written are not what a check should have to match."""
+    return {name.lower(): value for name, value in headers.items()}
+
+
+def decode(body: bytes) -> str:
+    """A served file as text. Never parsed -- only looked in."""
+    return body.decode("utf-8", "replace")
 
 
 def push_payload(record_id: str, change_id: str, content: str) -> dict:
@@ -930,7 +958,76 @@ def run(api: Api, storage_default_bytes: int | None) -> Checks:
         f"status={status}",
     )
 
+    check_web_client(api, check)
     return check
+
+
+def check_web_client(api: Api, check: Checks) -> None:
+    """The app itself, fetched the way a browser fetches it: no token and no
+    version header (doc/adr/0037-web-is-a-supported-target.md r4).
+
+    Every check here needs a stack that was built with the client in it. A
+    server started any other way has no such directory and answers 404,
+    which is the intended answer there and a failure here.
+    """
+    print("12. the web client")
+    status, headers, page = api.fetch("/")
+    check(
+        "the app is served at the root, with no token and no version",
+        status == 200 and "flutter_bootstrap.js" in page,
+        f"status={status}",
+    )
+
+    status, _, bootstrap = api.fetch("/flutter_bootstrap.js")
+    check(
+        "the files the page names are served too",
+        status == 200,
+        f"status={status}",
+    )
+    # The whole app has to come out of this origin: a self-hosted install on
+    # a private network has no way to reach a CDN, and require-corp below
+    # would refuse the fetch in any case. What settles it is the build flag
+    # --no-web-resources-cdn, which writes this key into the inline build
+    # config -- not the absence of the CDN address, which the loader carries
+    # either way as the branch it does not take.
+    local_canvaskit = '"useLocalCanvasKit":true' in bootstrap
+    check(
+        "a cold load leaves the origin for nothing",
+        local_canvaskit,
+        f"useLocalCanvasKit={local_canvaskit}",
+    )
+    status, _, _ = api.fetch("/canvaskit/canvaskit.js")
+    check("canvaskit is served from here", status == 200, f"status={status}")
+
+    # No output of `flutter build web` carries a content hash, so a cached
+    # copy can only be told from a new one by asking. no-store instead would
+    # re-download megabytes of main.dart.js on every reload.
+    cache = headers.get("cache-control", "")
+    check(
+        "a redeploy reaches an open tab on a reload",
+        "no-cache" in cache and "no-store" not in cache,
+        f"cache-control={cache!r}",
+    )
+
+    # What lets drift open the origin private file system rather than
+    # IndexedDB (ADR-0037 r3).
+    check(
+        "the page is cross-origin isolated",
+        headers.get("cross-origin-opener-policy") == "same-origin"
+        and headers.get("cross-origin-embedder-policy") == "require-corp",
+        f"coop={headers.get('cross-origin-opener-policy')!r} "
+        f"coep={headers.get('cross-origin-embedder-policy')!r}",
+    )
+
+    # There is no router and no deep link
+    # (doc/adr/0009-no-router-until-needed.md), so nothing rewrites a path
+    # the build does not carry into the app.
+    status, _, body = api.fetch("/notes/some-note-id")
+    check(
+        "an unknown path is not answered with the app",
+        status != 200 and "flutter_bootstrap.js" not in body,
+        f"status={status}",
+    )
 
 
 def check_storage_limit(api: Api, check: Checks, default_bytes: int | None) -> None:

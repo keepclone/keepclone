@@ -234,12 +234,18 @@ class SocketExceptionStub implements Exception {
 /// once there is one. Without that, the screen's progress indicator spins
 /// forever and never settles, because on success it deliberately leaves its
 /// own state alone.
-Widget _gatedApp(AuthService authService) {
+Widget _gatedApp(
+  AuthService authService, {
+  String serverUrl = 'http://10.0.2.2:8080',
+}) {
   return MaterialApp(
     home: ValueListenableBuilder<Session?>(
       valueListenable: authService.session,
       builder: (context, session, _) => session == null
-          ? LoginScreen(authService: authService)
+          ? LoginScreen(
+              authService: authService,
+              readDefaultServerUrl: () => serverUrl,
+            )
           : const Scaffold(body: Text('signed in')),
     ),
   );
@@ -251,6 +257,27 @@ Future<void> _testConnection(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('the server field starts at the address this build was given', (
+    tester,
+  ) async {
+    // On the web that is the origin the page came from, which on a
+    // self-hosted install is the server itself
+    // (`doc/adr/0037-web-is-a-supported-target.md` r4); on a device it is
+    // the emulator alias. What the screen owes is to offer what it was
+    // handed, whichever build handed it.
+    final authService = _authServiceWith();
+    addTearDown(authService.dispose);
+
+    await tester.pumpWidget(
+      _gatedApp(authService, serverUrl: 'http://served-from.example'),
+    );
+
+    expect(
+      find.widgetWithText(TextFormField, 'http://served-from.example'),
+      findsOne,
+    );
+  });
+
   testWidgets('the key field appears only once the server has answered', (
     tester,
   ) async {

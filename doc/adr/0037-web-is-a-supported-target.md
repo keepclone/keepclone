@@ -7,8 +7,9 @@ status: accepted
 built: partial
 built_note: >-
   the app runs in a browser, keeps everything in the origin and holds a
-  closing tab while work is undelivered; the backend does not serve the
-  build yet (F092), and the wide-screen layout this record puts out of
+  closing tab while work is undelivered, and the backend serves the build
+  at its root, cross-origin isolated, so the database is in the origin
+  private file system; the wide-screen layout this record puts out of
   scope is F093
 decided: 2026-09-15
 revised: [2026-09-15]
@@ -276,3 +277,32 @@ would reopen r6.
   the next visit. r5 is reworded to say so, the same day; the
   behaviour is written out in
   `frontend/doc/architecture/outbox.md`.
+
+- **2026-09-15** — `F092` built the serving half of r4. The image builds
+  the client in a stage of its own with the SDK `frontend/.fvmrc` names
+  and copies it into the runtime image; the server hands it out at its
+  root, past one list of paths that both the security chain and the
+  version floor read; the API is same-origin, and no CORS policy exists
+  anywhere in the codebase. The enrolment screen on the web offers the
+  origin the page came from, so one URL is what a self-hoster actually
+  types. `built` stays `partial`: the wide-screen layout this record puts
+  out of scope is F093.
+
+  **r3 is reached.** The chain sends `Cross-Origin-Opener-Policy:
+  same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, and on
+  the served origin drift opens the origin private file system rather
+  than the `sharedIndexedDb` the F090 entry above recorded — measured on
+  two fresh browser profiles against a stack of this branch: OPFS holds
+  `drift_db`, a 312 KiB SQLite file, and IndexedDB holds nothing but
+  drift's own `drift_mock_db` probe. *Who serves it* decided the storage,
+  as that entry said it would, and the answer is now the one r3 names.
+
+  Isolation costs the build one flag. `--no-web-resources-cdn` is what
+  keeps CanvasKit in the origin; without it the page fetches it from
+  gstatic, which `require-corp` blocks and a private network cannot reach
+  in the first place.
+
+  `doc/security.md` needed nothing. "Serve modified client code (web) —
+  fatal" is already its row for a host that serves the code, and this
+  puts the code on the host that already holds the ciphertext, which is
+  r4's own argument rather than a new exposure.

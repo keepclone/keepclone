@@ -1,9 +1,14 @@
 id: server
-title: What this server says about itself, and the API version floor it enforces
+title: >-
+  What this server says about itself, the API version floor it enforces, and
+  the web client it hands a browser
 
 owns:
   - backend/src/main/kotlin/com/keepclone/backend/server/**
   - backend/src/test/kotlin/com/keepclone/backend/server/**
+  # A directory of files standing in for a `flutter build web`, which is
+  # what the served-surface test points the static locations at.
+  - backend/src/test/resources/test-web-client/**
 
 may_depend_on:
   - slice: account
@@ -19,4 +24,5 @@ approved_exceptions: []
 doc:
   - backend/doc/slices/server/server.md
   - backend/doc/architecture/api.md
+  - backend/doc/architecture/web-client.md
   - doc/architecture/versioning.md

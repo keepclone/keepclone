@@ -126,11 +126,21 @@ on this page that can see a `dart:io` import reaching the web half:
 so without this row a web-only compile break stays invisible until
 somebody opens a browser.
 
-JavaScript, and no `--wasm`: a wasm build would need cross-origin
-isolation headers, which are the serving side's to set.
+**`--no-web-resources-cdn` is not optional here.** Without it the page
+fetches CanvasKit from `https://www.gstatic.com`, so a self-hosted
+install on a network with no internet never starts, and the backend that
+serves the build sends `Cross-Origin-Embedder-Policy: require-corp`,
+which blocks a cross-origin fetch outright
+([ADR-0037](adr/0037-web-is-a-supported-target.md) r4). The flag emits
+`"useLocalCanvasKit":true` into `flutter_bootstrap.js` and a `canvaskit/`
+directory beside it, which is how to check a build has it.
+
+JavaScript, and no `--wasm`: that target was settled on the first web
+build. The cross-origin isolation a wasm build needs is served now, so
+what stands against it is the decision and no longer the headers.
 
 ```sh
-cd frontend && fvm flutter build web
+cd frontend && fvm flutter build web --no-web-resources-cdn
 ```
 
 ### `cd backend && ./gradlew test`
@@ -172,10 +182,14 @@ python3 -m unittest discover -s bin/tests
 
 **Who** both · **Reference** [`backend/README.md`](../backend/README.md#run-it)
 
-Postgres plus the backend on `:8080`, schema migrated on startup. That is
-the whole deployment, and it is also the precondition for the three checks
-below. Once per clone in the sense that matters: everything that talks to a
-server needs this first.
+Postgres plus the backend on `:8080`, schema migrated on startup, with the
+web client served at `/`. That is the whole deployment, and it is also the
+precondition for every check below. Once per clone in the sense that
+matters: everything that talks to a server needs this first.
+
+`--build` builds the client too, in a stage of its own, so the first build
+on a machine downloads a Flutter SDK and takes minutes; after that the
+layer is cached and a backend-only change does not re-run it.
 
 **It is machine-wide.** The compose file fixes `name: keepclone`, so every
 worktree on this machine shares one stack and whichever session started it
@@ -294,11 +308,15 @@ what only a browser has: which storage drift landed on, whether the
 origin survives a reload, and how long the Argon2 unlock actually holds a
 frame. The build row proves the target compiles; this one proves it runs.
 
-Until the backend serves the build at its root (F092) the dev server and
-the stack are two origins, and the backend disables CORS deliberately
-([ADR-0037](adr/0037-web-is-a-supported-target.md) r4). A run that has to
+**This is the dev loop, not the deployment.** `flutter run` serves the
+build from a dev server of its own, so it and the stack are two origins
+and the backend disables CORS deliberately
+([ADR-0037](adr/0037-web-is-a-supported-target.md) r4); a run that has to
 reach the server therefore starts the browser with its web security off —
-a by-hand flag that ships nothing, and that goes away when F092 lands.
+a by-hand flag that ships nothing. The app as a user gets it is served by
+the backend, on one origin, and is [the row below](#the-app-in-a-browser-against-a-stack-that-serves-it).
+A dev server is also not cross-origin isolated, so the storage drift lands
+on here is not the storage a served origin gets.
 `CHROME_EXECUTABLE` picks which browser answers to `-d chrome`.
 
 A debug run is the only one whose log lines are readable: `dart:developer`
@@ -312,4 +330,35 @@ cd frontend && fvm flutter run -d chrome \
     --web-browser-flag=--disable-web-security
 cd frontend && fvm flutter run -d chrome --release \
     --web-browser-flag=--disable-web-security
+```
+
+### The app in a browser, against a stack that serves it
+
+**Who** both · **Reference**
+[`backend/doc/architecture/web-client.md`](../backend/doc/architecture/web-client.md)
+
+The deployment as a user meets it: one origin, serving the API and the
+client alike ([ADR-0037](adr/0037-web-is-a-supported-target.md) r4). It is
+the only check that sees what a served origin has and a dev server does
+not — that the page is cross-origin isolated, and therefore which storage
+drift lands on — and the only one that can watch a cold load and say
+nothing left the origin.
+
+Nothing automates it. Bring up [a stack of your own](#cd-backend--backend_portport-docker-compose--p-project-up---build--d)
+with `--build`, open its address, and check by hand: the app loads, the
+server field is already the origin it came from, enrolling and writing a
+note syncs, and the network panel shows no request to another host. The
+two the console answers are `crossOriginIsolated` and which storage the
+database opened on — a release build logs nothing itself
+([the run row](#cd-frontend--fvm-flutter-run--d-chrome) says why), so ask
+the browser rather than the app.
+
+```sh
+cd backend && BACKEND_PORT=8091 \
+    docker compose -p keepclone-mine up --build -d
+"$CHROME_EXECUTABLE" http://localhost:8091/
+# in the console:
+#   crossOriginIsolated
+#   (await navigator.storage.getDirectory()) && 'opfs is reachable'
+cd backend && docker compose -p keepclone-mine down -v
 ```

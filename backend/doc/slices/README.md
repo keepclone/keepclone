@@ -14,7 +14,7 @@ page is the cut.
 |---|---|---|
 | [`app`](app/app.md) | `BackendApplication.kt`, `application*.yml` | the entry point, and the configuration it boots with |
 | [`config`](config/config.md) | `config/` | the security chain and the error mapping; composition, no wire contract |
-| [`server`](server/server.md) | `server/` | `GET /server/info`, and the API version floor it enforces |
+| [`server`](server/server.md) | `server/` | `GET /server/info`, the API version floor it enforces, and the web client it hands a browser |
 | [`account`](account/account.md) | `account/` | the account and its opaque documents; registration |
 | [`auth`](auth/auth.md) | `auth/` | credentials in both forms, and the act of proving one |
 | [`sync`](sync/sync.md) | `sync/` | push, pull, purge, the snapshot log and its device cursors |
@@ -42,7 +42,7 @@ auth       ──▶ nothing
 | `config → account` | `KeyMaterialMissingException`, `RegistrationClosedException`, `AccountFullException`, `ACCOUNT_FULL` |
 | `config → attachment` | `BlobNotFoundException`, `BlobDeletedException`, `dto` codes |
 | `config → auth` | `DeviceTokenAuthFilter`, `InvalidApiKeyException` |
-| `config → server` | `ApiVersionFilter`, `ApiVersionTooOldException`, `dto.ApiVersionErrorResponse` |
+| `config → server` | `ApiVersionFilter`, `ApiVersionTooOldException`, `dto.ApiVersionErrorResponse`, `WebClientPaths` |
 | `server → account` | `RegistrationPolicy` |
 | `account → auth` | `AccountKeyService`, `AuthenticatedDevice` |
 | `sync → account` | `SnapshotStorage`, `StorageFigures`, `StorageCeiling`, `ACCOUNT_FULL` |
