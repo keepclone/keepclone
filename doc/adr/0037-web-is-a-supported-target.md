@@ -122,6 +122,8 @@ binds:
   - frontend/lib/core/crypto/crypto_suite.dart
   - frontend/lib/core/lifecycle/**
   - frontend/web/**
+  - backend/Dockerfile
+  - backend/src/main/kotlin/com/keepclone/backend/server/WebClientPaths.kt
   - doc/security.md
 ---
 
