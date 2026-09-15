@@ -7,10 +7,9 @@ status: accepted
 built: partial
 built_note: >-
   the app runs in a browser, keeps everything in the origin and holds a
-  closing tab while work is undelivered, and the backend serves the build
-  at its root, cross-origin isolated, so the database is in the origin
-  private file system; the wide-screen layout this record puts out of
-  scope is F093
+  closing tab while work is undelivered; the backend still serves the
+  build itself until F095 moves it into an image of its own; the
+  wide-screen layout this record puts out of scope is F093
 decided: 2026-09-15
 revised: [2026-09-15]
 rationale:
@@ -39,12 +38,15 @@ rationale:
       cache is small and a second store would add an eviction story for
       nothing.
   - id: r4
-    kind: logical
+    kind: preference
+    owner: user
     claim: >-
-      The backend serves the web build at its root. A self-hosted
-      install is then one URL, the API is same-origin so no CORS policy
-      exists, and the trust boundary does not move: the host that serves
-      the code is the host that already holds the ciphertext.
+      The web client is an image of its own beside the backend's, in one
+      compose stack on two ports, and the backend knows nothing of it.
+      Each side learns the other from one environment variable: the
+      client the backend's URL, the backend the one origin it allows.
+      Behind a reverse proxy both layouts work, two subdomains or one
+      domain with a path prefix.
   - id: r5
     kind: logical
     claim: >-
@@ -86,10 +88,19 @@ alternatives:
     rejected_because: >-
       A second storage system with its own eviction, for a cache that
       holds only what was drawn.
-  - name: A separate static host for the build, with CORS on the API
+  - name: The backend serves the web build at its root
     rejected_because: >-
-      Two things to deploy and a CORS policy to maintain, for a trust
-      boundary that is the host's either way.
+      Built once (F092) and taken out: it threads a client's file list
+      through the security chain and the version filter, and makes the
+      backend image build the client, so a backend-only developer builds
+      a Flutter SDK. One origin bought only the absence of a CORS block,
+      which is configuration, while the coupling was code.
+  - name: A wildcard CORS origin
+    rejected_because: >-
+      Costs no security here, since the token is a bearer any client
+      sends by hand, but the maintainer prefers the one origin named,
+      and the variable that names it is the same shape as the one the
+      client needs anyway.
   - name: A Web Worker for the unlock, now
     rejected_because: >-
       A second compile target in the toolchain for good, taken against
@@ -195,12 +206,25 @@ the reason ADR-0020 refused sodium.
 
 ## Who serves it
 
-The backend serves the web build at its root. A self-hosted install is one
-URL, the API is same-origin so there is no CORS policy to write or get
-wrong, and the trust boundary is where it already was: the host that holds
-the ciphertext is the host that serves the code. A wasm build of the client
-would need cross-origin isolation headers, and serving the build ourselves
-is what makes those ours to set.
+The web client is an image of its own, built from `frontend/` with the
+SDK `.fvmrc` pins and served by nginx, beside the backend image in one
+compose stack at the repository root, on two ports the compose file takes
+from variables. The backend knows nothing of it: no client path reaches
+the security chain or the version filter, and the backend image builds no
+Flutter SDK. Two environment variables join the two: the web image writes
+the backend's URL into a `config.json` the client reads at startup to
+prefill its server field, and the backend allows exactly the web client's
+origin in its CORS policy. A cross-origin call is preflighted once per URL
+and cached, which the five-second loop never notices. The isolation and
+cache headers are nginx's to set, so the origin private file system stays.
+
+Behind a reverse proxy, two subdomains work with the two variables set to
+them, and one domain with a path prefix works because the proxy makes the
+two one origin; the client joins its paths onto the server URL's base path
+rather than replacing it, so a prefix survives.
+
+This reverses what F092 built, by the maintainer's call, and the
+alternative below says what it cost.
 
 ## What supported does not mean
 
@@ -280,7 +304,17 @@ would reopen r6.
   behaviour is written out in
   `frontend/doc/architecture/outbox.md`.
 
-- **2026-09-15** — `F092` built the serving half of r4. The image builds
+- **2026-09-15** — r4 reversed, the same day: the backend serving the
+  build coupled its security chain and version filter to a client's file
+  list and made a backend-only developer build a Flutter SDK, and the
+  maintainer would rather deploy two plain images. r4 is now their
+  preference for that, the rejected alternative records what the
+  serving cost, and `F095` takes F092's backend half out again, adds the
+  web image, the root compose file, the two variables and the CORS
+  policy, and joins client paths onto a base path so a prefix survives.
+  `built_note` says what is built until it lands.
+
+- **2026-09-15** — `F092` built the serving half of r4 as it then read. The image builds
   the client in a stage of its own with the SDK `frontend/.fvmrc` names
   and copies it into the runtime image; the server hands it out at its
   root, past one list of paths that both the security chain and the
