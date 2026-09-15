@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 
 import '../data/quarantine_repository.dart';
 import '../data/sync_repository.dart';
+import 'blob_store.dart';
 import 'outbox_hold.dart';
 import 'quarantined_record.dart';
 import 'record_gateway.dart';
@@ -42,6 +43,7 @@ class SyncStatusTracker {
     required SyncRepository syncRepository,
     required QuarantineRepository quarantine,
     required RecordGateway recordGateway,
+    required BlobStore blobs,
     DateTime Function() now = DateTime.now,
     Duration staleAfter = const Duration(hours: 24),
     Duration stuckAfter = const Duration(days: 7),
@@ -52,6 +54,7 @@ class SyncStatusTracker {
        _syncRepository = syncRepository,
        _quarantine = quarantine,
        _recordGateway = recordGateway,
+       _blobs = blobs,
        _now = now,
        _staleAfter = staleAfter,
        _stuckAfter = stuckAfter,
@@ -76,6 +79,13 @@ class SyncStatusTracker {
   final SyncRepository _syncRepository;
   final QuarantineRepository _quarantine;
   final RecordGateway _recordGateway;
+
+  /// Where the pictures this device still owes the server are read, beside
+  /// the outbox rows and in the same reading: the instant a note row is
+  /// delivered is an outcome, and an outcome is a read, so the question a
+  /// closing tab asks passes from the row to its picture with no gap
+  /// (`frontend/doc/architecture/sync-status.md`).
+  final BlobStore _blobs;
   final DateTime Function() _now;
   final Duration _staleAfter;
   final Duration _stuckAfter;
@@ -246,6 +256,7 @@ class SyncStatusTracker {
     // The depths are these lists' lengths rather than counts of their own:
     // two queries for one number is how the count this task removes came to
     // disagree with the other one.
+    final bytes = await _undeliveredAttachmentBytes();
     if (_disposed) return;
     _facts = _Facts(
       lastSuccessfulSync: lastSuccessfulSync,
@@ -253,8 +264,21 @@ class SyncStatusTracker {
       held: held,
       quarantined: quarantined,
       waitingRecordIds: waiting,
+      undeliveredAttachmentBytes: bytes,
     );
     _republish();
+  }
+
+  /// Whether a record names a picture whose bytes are still here.
+  ///
+  /// The gateway is asked only when there is something to ask about, so a
+  /// device with no picture waiting pays one indexed query per read and no
+  /// join across the record tables.
+  Future<bool> _undeliveredAttachmentBytes() async {
+    final deliverable = await _blobs.deliverableUploads();
+    if (deliverable.isEmpty) return false;
+    final named = await _recordGateway.addressesNamedAmong(deliverable.toSet());
+    return named.isNotEmpty;
   }
 
   /// Derives and publishes from the last reading, at the current instant.
@@ -280,6 +304,7 @@ class SyncStatusTracker {
       updateRequired: _updateRequired.value,
       accountFull: _accountFull.value,
       waitingRecordIds: facts.waitingRecordIds,
+      undeliveredAttachmentBytes: facts.undeliveredAttachmentBytes,
       lastAttemptFailed: _failed,
       lastAttemptUnreachable: _offline,
       severityOf: _recordGateway.severityOf,
@@ -299,6 +324,7 @@ class _Facts {
     required this.held,
     required this.quarantined,
     required this.waitingRecordIds,
+    required this.undeliveredAttachmentBytes,
   });
 
   final DateTime? lastSuccessfulSync;
@@ -306,4 +332,5 @@ class _Facts {
   final List<OutboxHoldDetail> held;
   final List<QuarantineDetail> quarantined;
   final List<String> waitingRecordIds;
+  final bool undeliveredAttachmentBytes;
 }

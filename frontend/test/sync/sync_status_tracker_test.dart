@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/database/app_database.dart';
+import 'package:keepclone/notes/domain/note_attachment.dart';
 import 'package:keepclone/sync/data/quarantine_repository.dart';
 import 'package:keepclone/sync/data/snapshot_queue.dart';
 import 'package:keepclone/sync/data/sync_repository.dart';
@@ -67,6 +68,7 @@ void main() {
       syncRepository: syncRepository,
       quarantine: quarantine,
       recordGateway: services.gateway,
+      blobs: services.blobStore,
       now: () => clock,
       activityLatch: (onChanged) =>
           SyncActivityLatch(onChanged: onChanged, schedule: floor.schedule),
@@ -89,6 +91,33 @@ void main() {
     await queue.flushAll();
   }
 
+  /// Everything queued so far, gone the way a delivery takes it.
+  Future<void> deliverEverythingQueued() async {
+    final rows = await syncRepository.outboxRows();
+    await syncRepository.forgetDelivered([for (final row in rows) row.localId]);
+  }
+
+  /// A picture sealed on this device, named by a note whose row has already
+  /// been delivered: the moment this device owes only the bytes.
+  Future<String> pictureOnADeliveredNote(int seed) async {
+    final address = await services.blobService.attach(
+      List<int>.generate(256, (i) => (i * 13 + seed) % 256),
+    );
+    final note = await services.notes.createNote();
+    await services.notes.attach(
+      note.id,
+      NoteAttachment(
+        ciphertextHash: address,
+        mime: 'image/png',
+        width: 40,
+        height: 30,
+      ),
+    );
+    await queue.flushAll();
+    await deliverEverythingQueued();
+    return address;
+  }
+
   test('a device with nothing outstanding and no history is settled', () async {
     final status = await settle(buildTracker());
 
@@ -106,6 +135,83 @@ void main() {
     check(status.health).equals(SyncHealth.healthy);
     check(status.pendingChanges).equals(1);
     check(status.isSettled).isFalse();
+  });
+
+  group('a picture whose bytes have not reached the server', () {
+    test('is undelivered work once its note row has gone', () async {
+      final tracker = buildTracker();
+      await pictureOnADeliveredNote(1);
+
+      final status = await settle(tracker);
+
+      check(status.pendingChanges).equals(0);
+      check(status.activity).equals(SyncActivity.idle);
+      check(status.undeliveredAttachmentBytes).isTrue();
+      check(status.hasUndeliveredWork).isTrue();
+    });
+
+    test('is said to nobody but the exit: not health, not the badge, and '
+        'the icon still settles', () async {
+      final tracker = buildTracker();
+      await pictureOnADeliveredNote(1);
+
+      final status = await settle(tracker);
+
+      check(status.health).equals(SyncHealth.healthy);
+      check(status.loudness).equals(SyncLoudness.calm);
+      check(status.remedy).equals(SyncRemedy.none);
+      check(status.pendingChanges).equals(0);
+      check(status.isSettled).isTrue();
+    });
+
+    test(
+      'one the server refused as too large is not undelivered work',
+      () async {
+        final tracker = buildTracker();
+        final address = await pictureOnADeliveredNote(1);
+        await services.blobStore.markTooLarge(address);
+
+        final status = await settle(tracker);
+
+        check(status.undeliveredAttachmentBytes).isFalse();
+        check(status.hasUndeliveredWork).isFalse();
+      },
+    );
+
+    test('one no record names is not undelivered work', () async {
+      final tracker = buildTracker();
+      // Sealed by the picker and never entered on a note: the pass skips it
+      // and the launch drop is what collects it.
+      await services.blobService.attach(List<int>.generate(256, (i) => i));
+
+      final status = await settle(tracker);
+
+      check(status.undeliveredAttachmentBytes).isFalse();
+      check(status.hasUndeliveredWork).isFalse();
+    });
+
+    test('one the server has confirmed is not undelivered work', () async {
+      final tracker = buildTracker();
+      final address = await pictureOnADeliveredNote(1);
+      await services.blobStore.confirmUploaded(address);
+
+      final status = await settle(tracker);
+
+      check(status.undeliveredAttachmentBytes).isFalse();
+    });
+
+    test('the status does not move as the pictures go up one by one', () async {
+      final tracker = buildTracker();
+      final first = await pictureOnADeliveredNote(1);
+      await pictureOnADeliveredNote(2);
+      await pictureOnADeliveredNote(3);
+
+      final withThree = await settle(tracker);
+      await services.blobStore.confirmUploaded(first);
+      final withTwo = await settle(tracker);
+
+      check(withTwo).equals(withThree);
+    });
   });
 
   test('a completed sync is remembered across a restart', () async {

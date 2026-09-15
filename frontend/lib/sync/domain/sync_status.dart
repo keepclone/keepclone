@@ -130,6 +130,7 @@ class SyncStatus {
     required this.isOffline,
     required this.accountFull,
     required this.waitingRecordIds,
+    required this.undeliveredAttachmentBytes,
     this.observed = true,
   });
 
@@ -166,6 +167,7 @@ class SyncStatus {
     required List<String> waitingRecordIds,
     required bool lastAttemptFailed,
     required bool lastAttemptUnreachable,
+    required bool undeliveredAttachmentBytes,
     required SyncSeverity Function(RecordKind kind) severityOf,
   }) {
     final since = lastSuccessfulSync ?? watchingSince;
@@ -231,6 +233,7 @@ class SyncStatus {
       updateRequired: updateRequired,
       accountFull: accountFull,
       waitingRecordIds: accountFull ? waitingRecordIds : const [],
+      undeliveredAttachmentBytes: undeliveredAttachmentBytes,
       isStale: stale,
       isStuck: stuck,
       lastAttemptFailed: lastAttemptFailed,
@@ -260,6 +263,7 @@ class SyncStatus {
     updateRequired: false,
     accountFull: false,
     waitingRecordIds: [],
+    undeliveredAttachmentBytes: false,
     isStale: false,
     isStuck: false,
     lastAttemptFailed: false,
@@ -335,6 +339,23 @@ class SyncStatus {
   /// its record. What a note's card marks as "not synced".
   final List<String> waitingRecordIds;
 
+  /// Some record names a picture whose bytes this device still owes the
+  /// server, and a pass would send them if it could.
+  ///
+  /// **A bool and not a count**, for the reason [operator ==] gives: a
+  /// number falling once per picture would republish this once per picture,
+  /// and the surfaces that read it draw nothing about pictures anyway. It
+  /// feeds [hasUndeliveredWork] alone — not health, not loudness, not the
+  /// badge, which counts edits
+  /// (`doc/adr/0032-what-the-app-says-about-sync.md`).
+  ///
+  /// Out of it: a blob the server refused as too large, because staying
+  /// would not deliver it either, and one no record names — "named" being
+  /// the upload pass's sense, a note row or a held version, never the
+  /// wider one the launch drop needs
+  /// (`frontend/doc/architecture/attachments.md`).
+  final bool undeliveredAttachmentBytes;
+
   /// Nothing has synced for longer than the staleness window — measured from
   /// the last success, or from when this device started watching if it has
   /// never had one.
@@ -381,7 +402,8 @@ class SyncStatus {
   int get heldRows => needingAttention.length;
 
   /// Whether staying would let the loop deliver something: a queued row no
-  /// fault is holding, or bytes already on their way up.
+  /// fault is holding, bytes already on their way up, or a picture whose
+  /// bytes have not gone yet.
   ///
   /// What a closing browser tab asks of the status
   /// (`doc/adr/0037-web-is-a-supported-target.md` r5). A row held for a
@@ -392,13 +414,19 @@ class SyncStatus {
   /// only over what was applied — and [SyncActivity.uploading] is, because
   /// the attachment transfer pass reports it with an empty outbox.
   ///
+  /// [undeliveredAttachmentBytes] is the third case and the one an activity
+  /// cannot cover: a picture attached online and cut off mid-upload leaves a
+  /// delivered note row, an idle pass and bytes only this device holds.
+  ///
   /// It is only the status's half. An edit still inside the debounce window
   /// is not a row yet, and `SyncModule.hasUndeliveredWork()` is what adds
   /// it (`frontend/doc/architecture/outbox.md`).
   ///
   /// Derived rather than carried, for the reason [operator ==] gives.
   bool get hasUndeliveredWork =>
-      pendingChanges > heldRows || activity == SyncActivity.uploading;
+      pendingChanges > heldRows ||
+      activity == SyncActivity.uploading ||
+      undeliveredAttachmentBytes;
 
   /// Whether a full account is the only thing wrong: nothing is set aside,
   /// the build is new enough, and the last attempt reached the server and
@@ -569,6 +597,7 @@ class SyncStatus {
           other.updateRequired == updateRequired &&
           other.accountFull == accountFull &&
           listEquals(other.waitingRecordIds, waitingRecordIds) &&
+          other.undeliveredAttachmentBytes == undeliveredAttachmentBytes &&
           other.isStale == isStale &&
           other.isStuck == isStuck &&
           other.lastAttemptFailed == lastAttemptFailed &&
@@ -588,6 +617,7 @@ class SyncStatus {
     Object.hashAll(held),
     Object.hashAll(quarantined),
     Object.hash(updateRequired, accountFull, Object.hashAll(waitingRecordIds)),
+    undeliveredAttachmentBytes,
     Object.hash(isStale, isStuck),
     lastAttemptFailed,
     isOffline,

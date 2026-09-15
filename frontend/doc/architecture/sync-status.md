@@ -358,15 +358,17 @@ rather than an outcome — and the status carries `accountFull` beside it.
 
 - **A closing browser tab**, which is a reader rather than a surface: it
   draws nothing and asks one question. `SyncStatus.hasUndeliveredWork` — a
-  queued row no fault is holding, or bytes already on their way up — is
-  read at the instant the tab tries to go, and while it is true the tab
-  asks before it closes, in the browser's own wording. It is half the
-  answer: an edit still inside the debounce window is not a row yet, and
+  queued row no fault is holding, bytes on their way up, or a picture whose
+  bytes have not gone (`undeliveredAttachmentBytes`) — is read at the
+  instant the tab tries to go, and while it is true the tab asks before it
+  closes, in the browser's own wording. It is half the answer: an edit
+  still inside the debounce window is not a row yet, and
   `SyncModule.hasUndeliveredWork()` is what puts the two together
   ([`outbox.md`](outbox.md),
-  [ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md) r5). What
-  keeps the question honest is the icon above: the reason for it is
-  already on screen.
+  [ADR-0037](../../../doc/adr/0037-web-is-a-supported-target.md) r5). It is
+  the one reader for which the icon above may say nothing: a picture's note
+  is delivered, so the glyph is settled and the badge is empty while the
+  tab still asks. [`outbox.md`](outbox.md) is where that is argued.
 
 **There is no discard action, and that is a decision.** ADR-0028 §5's
 "discard when superseded" is the engine's: the gate lets a newer row past a
@@ -417,7 +419,8 @@ because which kinds are systemic is the owning domain's answer
 ## A fact this rests on has to reach it within one tick
 
 The model has been honest since `F001`; twice it was told too late, and both
-times the surface was confidently wrong rather than merely behind.
+times the surface was confidently wrong rather than merely behind. The third
+entry is the same lesson applied before the fact rather than after it.
 
 - **That the server cannot be reached** arrives from a `SyncUnreachable`
   outcome, and nothing else sets it. That outcome needs an attempt to have
@@ -430,9 +433,18 @@ times the surface was confidently wrong rather than merely behind.
   outcome and on nothing else, so before the hook a debounced edit was
   uncounted for the five-second window and then until the next tick published
   something — a checkmark over an undelivered change for up to ten seconds.
+- **That a picture's bytes are still only here** is read in `_read` beside
+  the outbox count, and deliberately not on a listener of its own. The
+  instant that clears the row — the flush that delivered the note — is an
+  outcome, and an outcome is a read, so the closing tab's question passes
+  from the row to its picture inside one reading rather than across two
+  clocks. `SyncModule.pendingUploads` is the other shape and is not this
+  one: it runs only while a picture tile listens, so its value at
+  `beforeunload` is whatever the last tile saw.
 
-Neither was about how the status is rendered, and neither needed a new
-state. The status was right about what it knew; it was told late. What
+Neither of the first two was about how the status is rendered, and neither
+needed a new state. The status was right about what it knew; it was told
+late. What
 `F058` changed is the opposite half: the model itself could not express
 "an attempt is running" or "this device cannot reach its server", so being
 told in time would not have helped.

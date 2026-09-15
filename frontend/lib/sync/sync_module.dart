@@ -118,6 +118,7 @@ class SyncModule implements Module, AccountDataWriter {
       syncRepository: _syncRepository,
       quarantine: _quarantine,
       recordGateway: _recordGateway,
+      blobs: _blobStore,
     );
     // Here because this is the one place holding both the queue and the
     // tracker. Without it the status learns of a queued edit only when the

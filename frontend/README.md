@@ -37,8 +37,8 @@ A browser is a supported target
 ([ADR-0037](../doc/adr/0037-web-is-a-supported-target.md)), best-effort by
 construction: there is no keychain, the origin's storage can be evicted,
 and a closing tab cannot be waited for. What it can be is asked: while
-this device is holding an edit the server has not got, the tab puts the
-browser's own confirmation up before it closes
+this device is holding an edit — or a picture — the server has not got,
+the tab puts the browser's own confirmation up before it closes
 ([`doc/architecture/outbox.md`](doc/architecture/outbox.md)). It asks only
 once the page has been interacted with, and a mobile browser may not ask
 at all.

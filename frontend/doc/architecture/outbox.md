@@ -183,16 +183,44 @@ either of them:
   window, or the snapshot it became still being written. A tab closed
   seconds after typing is almost always here, and there is no row yet for
   anything else to see.
-- `SyncStatus.hasUndeliveredWork` — a queued row no fault is holding, or
-  bytes already on their way up. Which rows those are, and why a download
-  and a row held for a fault are not among them, is on the getter.
+- `SyncStatus.hasUndeliveredWork` — a queued row no fault is holding, bytes
+  already on their way up, or a picture whose bytes have not gone at all.
+  Which rows those are, and why a download and a row held for a fault are
+  not among them, is on the getter.
 
 Both are read at the instant of the event, through a `bool Function()` the
 composition root hands down: `core` reaches no feature slice, and a
 listener would rebuild the tree on every status tick for a value nothing
 draws.
 
-**Three places it does not fire, and none of them is a defect.**
+**A picture is asked about for as long as this device is its only copy.**
+The outbox holds no row for one — a note goes out as soon as it is written
+and its bytes follow on a pass of their own
+([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+§7) — so the status carries a fact of its own for them,
+`SyncStatus.undeliveredAttachmentBytes`: some record names a pending blob
+the server has not refused as too large. It is the tracker's read, beside
+the outbox count, which is why it is true with no picture on screen and
+why it does not depend on a pass reporting anything. A too-large picture
+is out of it, as a permanently rejected row is; so is one no record names,
+which the pass would not send either.
+
+**A bool, not a count**, so three pictures and two are the same status
+value and delivering one of several republishes nothing — the rule
+[ADR-0032](../../../doc/adr/0032-what-the-app-says-about-sync.md) §7 draws
+for everything that would move under a surface. And the tab can therefore
+ask over a **settled icon with no badge**: the badge counts edits, the note
+is delivered, and the only mark on screen is the picture's own, which is
+there only if that note is open. The question is still honest — the bytes
+really are only here — but the reason for it is not always in view, which
+is the price of asking about them at all.
+
+**The last byte can be up to one loop tick behind.** Nothing re-reads on an
+upload finishing, so the next outcome is what clears the fact: a tab closed
+in that window is asked once more and the answer is "wait". The same class
+as the activity latch's one-second overshoot below.
+
+**Two places it does not fire, and neither is a defect.**
 
 - **Before the page has sticky activation.** A tab opened and closed
   without the user touching anything is never asked. A by-hand check that
@@ -200,18 +228,6 @@ draws.
 - **On a mobile browser.** A discarded tab, an app switch or the
   back-forward cache skip the event. This is a desktop-browser answer and
   the record says so.
-- **For attachment bytes, once their note has gone.** The outbox holds no
-  row for a picture — a note goes out as soon as it is written and its
-  bytes follow on a pass of their own
-  ([ADR-0014](../../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
-  §7) — so the question covers a picture only while the note that names it
-  is still a row. After that it depends on the pass: the gap is
-  **sub-second** on a healthy link, before the transfer reports
-  `uploading`; about **a minute** while a pass is working through a
-  download backlog; and **indefinite once an upload has been cut**, because
-  a stopped pass reports idle and the note is long delivered. Attach a
-  picture online, lose the link, close the tab, and nothing asks. `F094`
-  carries the fix.
 
 **The other way round, the tab can ask for up to a second too long.**
 `SyncActivityLatch` holds `uploading` visible for a one-second floor, so a

@@ -6,7 +6,7 @@ area: client
 status: accepted
 built: full
 decided: 2026-08-19
-revised: [2026-09-14]
+revised: [2026-09-14, 2026-09-16]
 rationale:
   - id: r1
     kind: logical
@@ -333,6 +333,31 @@ running attempt is indistinguishable from a finished one.
   did not already. A picture too large for the server stays off this axis
   altogether, as the revision above says: its note synced, so it is said on
   the picture, in its viewer and on the sync screen.
+
+- **2026-09-16** — The exit question reads a picture's bytes too (task
+  `F094`).
+
+  §4's rule of work says an activity is published only when there is some,
+  so an idle transfer pass reports nothing — and a picture attached online
+  and cut off mid-upload leaves exactly that: the note row delivered, the
+  pass idle, and the only copy of the bytes on this device. A closing
+  browser tab asking `SyncStatus.hasUndeliveredWork`
+  ([ADR-0037](0037-web-is-a-supported-target.md) r5) therefore asked
+  nothing, indefinitely.
+
+  The status now carries `undeliveredAttachmentBytes`: some record names a
+  pending blob the server has not refused as too large, read by the tracker
+  beside the outbox count. It feeds that one predicate and nothing else —
+  not health, not the ladder in §2, not the badge, which goes on counting
+  edits — so the icon still settles over a picture that has not gone up, as
+  the first entry above decided for a picture too large.
+
+  **A bool and not a count**, which is what §7 asks of anything that would
+  otherwise republish a value compared by value: a number falling once per
+  picture would republish the status once per picture. Two pictures and
+  three are the same value. What is excluded is what staying would not
+  deliver — a blob refused as too large, and one no record names — which is
+  the rule a permanently rejected row already followed.
 
 ## Relations
 

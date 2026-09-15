@@ -109,6 +109,16 @@ class BlobStore {
   /// Every blob the server has not confirmed, oldest first.
   Future<List<String>> pendingUploads() => _repository.pendingUploads();
 
+  /// Every pending blob the server has not refused as too large, oldest
+  /// first: what an upload would send if it could.
+  ///
+  /// The one definition both the transfer pass and the closing browser tab
+  /// read ([BlobRepository.deliverableUploads]). A blob refused as too large
+  /// is out of it because staying would not deliver it, which is the rule a
+  /// permanently rejected outbox row already follows
+  /// (`frontend/doc/architecture/outbox.md`).
+  Future<List<String>> deliverableUploads() => _repository.deliverableUploads();
+
   /// Every blob the server has not confirmed, and again each time that
   /// changes: what a picture's "not on the server yet" mark is drawn from.
   Stream<Set<String>> watchPendingUploads() =>

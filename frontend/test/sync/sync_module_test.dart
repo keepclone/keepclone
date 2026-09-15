@@ -731,6 +731,25 @@ void main() {
 
       await fixture.close();
     });
+
+    test('a picture whose note has gone and whose bytes have not is', () async {
+      // What a cut upload leaves: the row delivered, no transfer running,
+      // and the only copy of the picture still on this device.
+      final fixture = _Fixture(session: _session());
+      await fixture.settle();
+      await fixture.attachPicture();
+
+      await fixture.module.deliverOnTheWayOut();
+      await pumpEventQueue();
+      await fixture.module.refreshStatus();
+
+      check(await fixture.blobStore.pendingUploads()).length.equals(1);
+      check(fixture.module.status.value.pendingChanges).equals(0);
+      check(fixture.module.status.value.undeliveredAttachmentBytes).isTrue();
+      check(fixture.module.hasUndeliveredWork()).isTrue();
+
+      await fixture.close();
+    });
   });
 
   group('on the way out', () {

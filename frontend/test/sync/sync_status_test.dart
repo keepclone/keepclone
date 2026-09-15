@@ -47,6 +47,7 @@ SyncStatus statusOf({
   List<String> waitingRecordIds = const [],
   bool lastAttemptFailed = false,
   bool lastAttemptUnreachable = false,
+  bool undeliveredAttachmentBytes = false,
   SyncSeverity Function(RecordKind kind) severityOf = severityOfKind,
 }) => SyncStatus.from(
   now: now,
@@ -63,6 +64,7 @@ SyncStatus statusOf({
   waitingRecordIds: waitingRecordIds,
   lastAttemptFailed: lastAttemptFailed,
   lastAttemptUnreachable: lastAttemptUnreachable,
+  undeliveredAttachmentBytes: undeliveredAttachmentBytes,
   severityOf: severityOf,
 );
 
@@ -361,6 +363,35 @@ void main() {
           activity: SyncActivity.downloading,
         ).hasUndeliveredWork,
       ).isFalse();
+    });
+
+    test('a picture whose bytes never went holds it, with nothing else '
+        'outstanding', () {
+      // The note went, the pass is idle and this device still has the only
+      // copy -- the state an activity cannot report, and the one a cut
+      // upload leaves behind for good.
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        undeliveredAttachmentBytes: true,
+      );
+
+      check(status.hasUndeliveredWork).isTrue();
+      check(status.pendingChanges).equals(0);
+      check(status.activity).equals(SyncActivity.idle);
+    });
+
+    test('and says nothing else: not health, not loudness, not the badge', () {
+      final status = statusOf(
+        lastSuccessfulSync: now,
+        undeliveredAttachmentBytes: true,
+      );
+
+      check(status.health).equals(SyncHealth.healthy);
+      check(status.loudness).equals(SyncLoudness.calm);
+      check(status.remedy).equals(SyncRemedy.none);
+      check(status.severity).equals(SyncSeverity.local);
+      check(status.pendingChanges).equals(0);
+      check(status.isSettled).isTrue();
     });
 
     test('a settled device does not, and neither does an unread one', () {

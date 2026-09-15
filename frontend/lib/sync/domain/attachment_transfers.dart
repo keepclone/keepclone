@@ -211,16 +211,18 @@ class AttachmentTransfers {
   /// the server did not refuse as too large, or null while the account has
   /// no room.
   ///
+  /// The candidates come from [BlobService.deliverableUploads], which is the
+  /// same query a closing browser tab asks whether anything is left in
+  /// (`SyncStatus.undeliveredAttachmentBytes`): the tab must not hold a user
+  /// for a picture this would never send.
+  ///
   /// A full account ends this pass's uploads, as a server that did not take
   /// one does; the next tick's pass asks again.
   Future<String?> _nextUpload(_Pass pass) async {
     if (pass.uploadsStopped) return null;
-    final tooLarge = await _blobs.tooLargeUploads();
     final pending = [
-      for (final ciphertextHash in await _blobs.pendingUploads())
-        if (!pass.tried.contains(ciphertextHash) &&
-            !tooLarge.contains(ciphertextHash))
-          ciphertextHash,
+      for (final ciphertextHash in await _blobs.deliverableUploads())
+        if (!pass.tried.contains(ciphertextHash)) ciphertextHash,
     ];
     if (pending.isEmpty) return null;
     final named = await _gateway.addressesNamedAmong(pending.toSet());

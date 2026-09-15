@@ -60,6 +60,7 @@ SyncStatus statusOf({
   waitingRecordIds: waitingForRoom ?? const [],
   lastAttemptFailed: false,
   lastAttemptUnreachable: false,
+  undeliveredAttachmentBytes: false,
   severityOf: severityOfKind,
 );
 

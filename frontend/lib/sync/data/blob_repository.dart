@@ -57,6 +57,23 @@ class BlobRepository {
     return rows.map((row) => row.ciphertextHash).toList(growable: false);
   }
 
+  /// Every pending blob the server has not refused as too large, oldest
+  /// first: what an upload would send if it could.
+  ///
+  /// One query, and the only definition of "still deliverable". The transfer
+  /// pass picks its next upload from it and the closing tab asks whether it
+  /// is empty, so the two cannot come to disagree about what is still owed.
+  Future<List<String>> deliverableUploads() async {
+    final rows =
+        await (_db.select(_db.blobs)
+              ..where(
+                (t) => t.uploadedAt.isNull() & t.refusedTooLargeAt.isNull(),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.storedAt)]))
+            .get();
+    return rows.map((row) => row.ciphertextHash).toList(growable: false);
+  }
+
   /// Every blob the server has confirmed.
   Future<Set<String>> confirmedAddresses() async {
     final query = _db.selectOnly(_db.blobs)

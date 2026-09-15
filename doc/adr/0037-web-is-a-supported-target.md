@@ -10,7 +10,7 @@ built_note: >-
   closing tab while work is undelivered; the wide-screen layout this
   record puts out of scope is F093
 decided: 2026-09-15
-revised: [2026-09-15]
+revised: [2026-09-15, 2026-09-16]
 rationale:
   - id: r1
     kind: preference
@@ -343,3 +343,18 @@ would reopen r6.
   fatal" is already its row for a host that serves the code, and this
   puts the code on the host that already holds the ciphertext, which is
   r4's own argument rather than a new exposure.
+
+- **2026-09-16** — The bytes r5's exit could not see are in it now (task
+  `F094`).
+
+  The 2026-09-15 entry above handed attachment bytes to `F094`, saying a
+  picture whose note had already gone was outside the question. That is no
+  longer true: the status carries a fact of its own for a picture this
+  device still holds the only copy of, and
+  `SyncModule.hasUndeliveredWork()` reads it with the rest
+  ([ADR-0032](0032-what-the-app-says-about-sync.md), 2026-09-16). So the
+  indefinite case — attach online, lose the link, close the tab — now asks.
+
+  r5 and the exit paragraph still say "an edit", which is narrower than
+  what the code asks; rewording a claim is the maintainer's, and nothing
+  here edits one.

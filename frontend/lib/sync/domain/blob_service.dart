@@ -297,9 +297,14 @@ class BlobService {
   /// first.
   Future<List<String>> pendingUploads() => _store.pendingUploads();
 
+  /// Every pending blob the server has not refused as past its per-blob
+  /// limit ([BlobStore.deliverableUploads]), oldest first: what a pass may
+  /// still send.
+  Future<List<String>> deliverableUploads() => _store.deliverableUploads();
+
   /// Every pending blob the server refused as past its per-blob limit, which
   /// the transfer pass does not send again on its own
-  /// ([BlobStore.markTooLarge]).
+  /// ([BlobStore.markTooLarge]); the read beside [retryTooLarge].
   Future<Set<String>> tooLargeUploads() => _store.tooLargeAddresses();
 
   /// Lets every blob refused as too large be tried once more
