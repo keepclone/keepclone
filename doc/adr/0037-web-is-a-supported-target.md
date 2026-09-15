@@ -31,8 +31,9 @@ rationale:
     kind: logical
     claim: >-
       One storage on web: drift over sqlite3 compiled to wasm, in the
-      origin private file system, with attachment bytes as a table in
-      the same database. Web holds only what something draws, so the
+      origin private file system where the page is cross-origin isolated
+      and in IndexedDB where it is not, with attachment bytes as a table
+      in the same database. Web holds only what something draws, so the
       cache is small and a second store would add an eviction story for
       nothing.
   - id: r4
@@ -56,10 +57,11 @@ rationale:
     claim: >-
       There are no isolates on web, and the browser Argon2 path of
       `package:cryptography` yields to the event loop every 500 blocks.
-      The unlock therefore keeps the page responsive and only stutters,
-      for the length of one chunk, once per device. How long a chunk
-      takes in a browser has not been measured.
-    evidence: ../design-notes/2026-09-15-web-as-a-supported-target.md
+      The unlock therefore keeps the page responsive. Measured on the
+      release build at the settled cost: about three seconds busy with
+      no frame held longer than 22 ms, once per device. The debug build
+      is six times slower and is not the shipped figure.
+    evidence: 0037-web-is-a-supported-target/unlock-measurement.md
   - id: r7
     kind: preference
     owner: user
@@ -144,7 +146,8 @@ client can exfiltrate the key whatever the storage, and `security.md`
 already calls that fatal. On a self-hosted install that host is the user.
 
 **No filesystem, and storage that can be evicted.** The database is drift
-over sqlite3 compiled to wasm, in the origin private file system with the
+over sqlite3 compiled to wasm, in the origin private file system where the
+page is cross-origin isolated and in IndexedDB where it is not, with the
 IndexedDB fallback drift provides, and attachment bytes are a table in that
 database rather than files. The web build keeps only what something draws
 (ADR-0014 r13), so the cache is small and one storage is enough. The app
@@ -216,24 +219,10 @@ would reopen r6.
 - **2026-09-15** — `F090` built the browser half: the executor and the
   attachment bytes are handed in by the composition root, the database is
   drift over sqlite3 wasm in the origin, and `built` moves from `none` to
-  `partial`. Nothing above is edited. What that run measured, on one Linux
-  machine at m=64 MiB, t=2, p=1, in Brave 151.1.93.136:
-
-  | | debug build | release build |
-  | --- | --- | --- |
-  | the passphrase stretch | 19.7 s | ~3.1 s |
-  | longest frame held | 159 ms | 22 ms |
-  | typical chunk | 68 ms | under the 50 ms threshold |
-  | tasks over 50 ms | 258, 18.1 s of the 19.7 | none |
-
-  **The release figure is the one r7 asks for**, and the debug figure is
-  beside it only because the debug run is what produced the app's own
-  measurement and would otherwise be quoted alone. The two are read
-  differently: the debug number comes from a `Stopwatch` in
-  `KeyringVault`, logged at `INFO`; the release build writes no log a
-  browser can show, so its numbers are the browser's own —
-  `requestAnimationFrame` gaps for the frames, Chrome's `ScriptDuration`
-  counter for the 2.2 s of main-thread JavaScript inside those 3.1 s.
+  `partial`. Nothing above is edited. What that run measured, and
+  how, is in
+  `0037-web-is-a-supported-target/unlock-measurement.md`, which r6 now
+  names as its evidence.
 
   So r6 holds, and more comfortably than it claimed: on the build that
   ships, the unlock does not stutter at all — no frame in it is held longer
