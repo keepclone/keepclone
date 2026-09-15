@@ -48,12 +48,15 @@ rationale:
     kind: logical
     claim: >-
       A closing tab gets no exit grace, and `beforeunload` is
-      synchronous, so it cannot push. It can block: while work is
-      pending or a sync is running, the tab asks before it closes, in
-      the browser's own fixed wording. Nothing is delivered while the
-      question is up, since the browser blocks the page for it; the
-      ordinary loop delivers the moment the user stays. Mobile browsers
-      skip it; it is a desktop-browser answer.
+      synchronous, so it cannot push. It can block: while this device
+      holds an edit the server has not got, buffered, queued or being
+      uploaded, the tab asks before it closes, in the browser's own
+      fixed wording. A download alone does not hold it, since a pull
+      cut short loses nothing, and neither does a row the server has
+      refused for good, since staying would deliver nothing. Nothing is
+      delivered while the question is up, since the browser blocks the
+      page for it; the loop delivers the moment the user stays. Mobile
+      browsers skip it; it is a desktop-browser answer.
   - id: r6
     kind: empirical
     claim: >-
@@ -161,10 +164,14 @@ exists on a browser.
 
 **No exit grace.** ADR-0021 left the web's exit to this record. A closing
 tab gets no `hidden` worth waiting on, and `beforeunload` is synchronous,
-so no push can complete inside it. What it can do is block: while work is
-pending or a sync is running, the tab asks before it closes. The predicate
-is *pending or syncing*, not *syncing*, because offline nothing runs and
-the edit is still undelivered. The wording is the browser's own, fixed
+so no push can complete inside it. What it can do is block: while this
+device holds an edit the server has not got, the tab asks before it
+closes. The predicate is *undelivered*, not *syncing*, because offline
+nothing runs and the edit is still undelivered; it counts an edit still
+buffered before its snapshot is taken, a queued row the loop can deliver,
+and an upload in flight. A download alone does not count, since a pull
+cut short loses nothing, and neither does a row the server has refused
+for good, since staying would deliver nothing. The wording is the browser's own, fixed
 since 2016, and it is not quite true here, since the change is saved
 locally and merely undelivered; there is nowhere to put a better one. The
 sync indicator (ADR-0032) is what makes the block fair, because it shows
@@ -254,7 +261,8 @@ would reopen r6.
   `SyncStatus.hasUndeliveredWork` — pending or uploading, never a
   download, because a pull cut short loses nothing while the browser's
   fixed wording says it might. `built` stays `partial`: F092 and F093 are
-  still out. Nothing above is edited.
+  still out. r5 and the exit paragraph are reworded the same day to the
+  predicate as built, and `built_note` drops its clause.
 
   One thing the browser run found that r5 does not say: **nothing is
   delivered while the confirmation is up.** Chromium blocks the page's

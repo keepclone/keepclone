@@ -163,7 +163,8 @@ together or not at all.
 
 - **2026-09-15** — The web's own question is answered.
   [ADR-0037](0037-web-is-a-supported-target.md) holds a closing tab while
-  work is pending or a sync is running, in the browser's fixed wording.
+  this device holds an edit the server has not got, in the browser's fixed
+  wording.
   Nothing else here changes.
 
 - **2026-08-10** — Not every exit is the same window, and one of them waits.
