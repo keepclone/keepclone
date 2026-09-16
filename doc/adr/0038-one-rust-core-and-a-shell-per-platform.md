@@ -1,0 +1,253 @@
+---
+id: ADR-0038
+kind: decision
+title: One Rust core, a DOM shell for the browser and desktop, a Flutter shell for phones
+area: client
+status: accepted
+built: none
+decided: 2026-09-16
+rationale:
+  - id: r1
+    kind: preference
+    owner: user
+    claim: >-
+      The web client is a web page, not a Flutter canvas, and the desktop
+      client is that web page installed. Flutter ships Android and iOS,
+      which is what still justifies it. React Native is refused on the
+      maintainer's own experience of it.
+  - id: r2
+    kind: logical
+    claim: >-
+      Rust is the one core both shells consume natively: a Flutter shell
+      through flutter_rust_bridge over FFI, a DOM shell through
+      wasm-bindgen. Logic written once is then a property of the build,
+      not of a specification two clients are kept in step with.
+  - id: r3
+    kind: empirical
+    claim: >-
+      The cut already exists in the Dart client. 58% of its 44,800 lines
+      are not presentation, and outside presentation only 16 files import
+      Flutter, for ValueNotifier, kIsWeb and ThemeMode. What moves to the
+      core is the domain, data, sync, crypto and database layers, and a
+      part of what today is called presentation but is state logic.
+    evidence: ../design-notes/2026-09-16-one-core-thin-shells.md
+  - id: r4
+    kind: logical
+    claim: >-
+      The core exposes application state, not repositories: the state a
+      screen draws and the commands it accepts. A list is a projection
+      the core hands out in windows, never a list, because a browser
+      loads cards as the user scrolls and a phone holds more; layout
+      stays in the shell, fed windows in order.
+  - id: r5
+    kind: logical
+    claim: >-
+      In the browser the core runs in a Web Worker: the origin private
+      file system's synchronous access handles exist only there, and the
+      passphrase unlock must not block the page. Both need the
+      cross-origin isolation headers the web image already sends.
+  - id: r6
+    kind: preference
+    owner: user
+    claim: >-
+      The DOM shell is React with Vite in TypeScript, a single-page app
+      installable as a PWA, with URLs from the first screen. No
+      server-side rendering framework, since an offline-first app gains
+      nothing from it. Tauri is not built until a native need appears.
+  - id: r7
+    kind: logical
+    claim: >-
+      The order is core, then the DOM shell, then the Flutter shell.
+      Nothing has shipped, so there is no freeze to avoid; the Dart client
+      is the behavioural specification of the core until the Flutter
+      shell is re-plumbed, and is deleted then.
+alternatives:
+  - name: Keep Flutter web and make its shell web-shaped
+    rejected_because: >-
+      A wide layout and URLs are fixable in Flutter; find in page, native
+      text selection, password managers, extensions and a multi-megabyte
+      canvas load are not, and those are what "not web-like" meant.
+  - name: A second client in TypeScript sharing only the specification
+    rejected_because: >-
+      The sync engine, the outbox gate, the format rungs, the crypto and
+      the document format written twice, and a second Argon2, which is
+      the trade ADR-0020 refused for sodium.
+  - name: A pure-Dart core consumed from TypeScript through dart2js interop
+    rejected_because: >-
+      Drift streams and cubits across a js_interop boundary, two
+      debuggers, and an editor that still has to be written in
+      TypeScript; a third thing to maintain for a weaker share.
+  - name: Kotlin Multiplatform, one language with the backend
+    rejected_because: >-
+      It does not bind to Flutter, so the mobile UI would be Compose and
+      the browser reached through Kotlin/JS with a weaker SQLite story;
+      it shares less with the DOM shell than Rust does.
+  - name: React Native for the phones
+    rejected_because: the maintainer's experience with it; a preference, recorded.
+  - name: One web stack everywhere, wrapped by Capacitor or Tauri on phones
+    rejected_because: >-
+      A web view is not what a phone's users expect, and it gives up the
+      one shell that already exists.
+  - name: Tauri for the desktop now
+    rejected_because: >-
+      A third shell to build and test for a desktop the installed web
+      app already serves; it stays the step if a tray, files or a
+      keychain are wanted.
+  - name: Svelte for the DOM shell
+    rejected_because: >-
+      Smaller and a good fit for a worker-driven state model, but the
+      editor bindings and the agents' fluency favour React; the shell is
+      thin enough that this is the smaller decision.
+refines:
+  - ADR-0009
+  - ADR-0010
+  - ADR-0020
+  - ADR-0021
+supersedes:
+  - ADR-0022
+  - ADR-0031
+  - ADR-0037
+derives_from:
+  - P001
+# Reverse edges are derived, never written:
+#   cairn adr graph ADR-0038
+binds:
+  - frontend/lib/**
+  - frontend/doc/architecture.md
+  - frontend/Dockerfile
+  - docker-compose.yml
+  - doc/architecture/deployment.md
+detail:
+  - doc/design-notes/2026-09-16-one-core-thin-shells.md
+---
+
+# ADR-0038: One Rust core, a DOM shell for the browser and desktop, a Flutter shell for phones
+
+The client is rebuilt as one Rust core and two shells. The core holds
+every rule about notes, labels, settings, keys and sync, the document and
+its editing, search, and the SQLite database. The browser gets a
+TypeScript shell over the core compiled to wasm, and that page installed
+is the desktop client. Android and iOS get a Flutter shell over the core
+linked natively. Flutter web and Flutter Linux are dropped.
+
+```text
+CD  the shape                                   (dashed: a generated binding)
+
+ browser, and desktop as the installed page      Android, iOS
+   DOM shell: React, ProseMirror as input          Flutter shell: widgets, block editor,
+   router, PWA, WebCrypto-wrapped origin store     keychain, pickers, lifecycle
+        ┆ postMessage to a Web Worker                    ┆ flutter_rust_bridge
+        ▼ wasm-bindgen                                   ▼ .xcframework, .so per ABI
+ ┌────────────────────── keepclone-core (Rust) ──────────────────────┐
+ │ document · notes · labels · settings · auth · search              │
+ │ sync: gateway, engine, outbox, rungs, quarantine, rejoin, blobs   │
+ │ crypto: XChaCha20-Poly1305, Argon2id, HKDF, X25519                │
+ │ storage: SQLite, rusqlite natively, sqlite-wasm-rs with OPFS      │
+ │ ports the shell fills: SecureStore, Clock, Http, Lifecycle, Image │
+ └───────────────────────────────────────────────────────────────────┘
+```
+
+## Why
+
+The question was why the web build did not feel like a web page. Half of
+it was fixable inside Flutter: a phone layout stretched, no URLs. The
+other half is structural to painting into a canvas and does not go away:
+Ctrl+F finds nothing, selection and copy are the app's rather than the
+browser's, password managers and extensions see a semantics tree, and the
+first load is a multi-megabyte runtime. The maintainer wants a web page.
+
+Once the browser is a DOM client, the question becomes what is written
+twice, and [P001](../principles/P001-one-core-and-a-shell-per-platform.md)
+answers it: pixels and input, nothing else. Dart cannot be that core for a
+TypeScript shell without an interop layer that costs more than it shares,
+and TypeScript cannot be it for Flutter. Rust is consumed natively by both,
+and the Rust ecosystem carries the pieces the core needs: the crypto
+primitives ADR-0020 chose, SQLite, an HTTP client that runs on both
+targets, and the CRDT
+[ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md) picks.
+
+## Where the boundary sits
+
+The core does not expose repositories with watch streams and leave the
+state logic to each shell. It exposes what a screen draws and what a
+screen may do: the cards of a list, one editor session, the trash window,
+the two-axis sync status, the review of a copy, and the commands each
+accepts. A chunk of what the Dart tree calls presentation is state logic
+of this kind and moves down. The rule the root `CLAUDE.md` states as a
+lint, that presentation carries no business logic, becomes a language
+boundary.
+
+**A list is a projection.** The core opens a view, reports its size, and
+answers for a range of it; it tells the shell which ranges changed. A card
+is what a card draws, not the document. The browser asks for the next
+window as the user scrolls, the phone asks for more at once, and the
+masonry each draws is its own, fed windows in order.
+
+## The browser
+
+The core runs in a Web Worker, and the page talks to it by messages. This
+is not a preference: synchronous access handles on the origin private
+file system exist only in a worker, and the Argon2 unlock must not block
+the page. Both need the isolation headers the web image already sends.
+Storage and crypto therefore never touch the main thread, which is what
+[ADR-0037](0037-web-is-a-supported-target.md) measured its way around.
+
+What ADR-0037 settled about the browser and this record keeps: web is a
+supported target and best-effort by construction; a browser has no
+keychain, so the token and keyring sit in origin storage under a WebCrypto
+key; a wiped origin is a new device that enrols again; the web client is
+an image of its own beside the backend's, joined by two variables and one
+allowed origin; a closing tab is held while work is undelivered. What it
+drops: drift over sqlite3 wasm, and the unlock on the main thread.
+
+## The phones
+
+The Flutter shell keeps its screens' knowledge and loses its underside:
+the Dart domain, data, sync and crypto are deleted when the shell is
+re-plumbed. Widget tests fake a hand-written Dart interface in front of
+the generated bindings, so the fakes stay fakes. iOS is a target for the
+first time; the keychain and the picker are ports the shell fills.
+
+## Toolchains
+
+Rust stable with `cargo-ndk` and the bridge's code generator, the
+`wasm32` target with `wasm-bindgen`, Node with Vite, beside `fvm` and
+Gradle. All pinned in the repository as
+[ADR-0010](0010-toolchains-pinned-in-repo.md) requires, each with a row in
+`doc/toolbox.md`. Five toolchains against two is the recurring cost of
+this decision; the rewrite is the one-off.
+
+## Cost accepted
+
+The client is restarted. The Dart domain is rewritten in Rust, the
+Flutter presentation is re-plumbed and partly emptied, and a DOM shell is
+built from nothing. What is carried over untouched: the backend, the wire,
+the design at the repository root, and what the Dart client knows about
+Keep, which it teaches the core as the specification until step three.
+
+## To change
+
+Adding a shell, a Tauri desktop or a second DOM framework, is a matter of
+consuming the core and is cheap. Putting a rule into a shell is refused by
+P001, not by this record. Replacing the core's language is the decision
+over again.
+
+## Relations
+
+Refines [ADR-0009](0009-no-router-until-needed.md): the DOM shell has a
+router and URLs from its first screen, which is the trigger that record
+named, while the Flutter shell keeps its rule. Refines
+[ADR-0010](0010-toolchains-pinned-in-repo.md) with three toolchains to pin.
+Refines [ADR-0020](0020-key-management.md): the primitives it chose are now
+implemented once in Rust, and its no-isolate finding stops mattering because
+the unlock runs in a worker. Refines
+[ADR-0021](0021-foreground-sync-and-best-effort-delivery.md): the lifecycle
+events it relies on are a port each shell fills.
+
+Supersedes [ADR-0022](0022-features-are-modules.md), whose modules were the
+Flutter tree's wiring; the core has crates and the shells have components.
+Supersedes [ADR-0031](0031-the-notes-list-computes-its-own-layout.md):
+layout is a shell's, and each shell decides how it lays cards out.
+Supersedes [ADR-0037](0037-web-is-a-supported-target.md) as said above,
+keeping what a browser cannot hold and dropping how the Flutter build
+worked around it.

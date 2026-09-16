@@ -6,6 +6,11 @@ it spans both sides of the wire, so it lives once in
 reasoning in [`doc/adr/`](../../doc/adr/README.md). Read that first; this
 covers only what is local to the client.
 
+> **This tree is the specification of its successor.** ADR-0038 replaces it
+> with a Rust core and two shells, a web page and a Flutter app for phones;
+> until the Flutter shell is re-plumbed, what is described here is what the
+> core has to do. Nothing here is built against the new records yet.
+
 > See [the board](../../../keepclone-roadmap/ROADMAP.md) for what is still open
 > here — the client tasks are the ones carrying `components: frontend`.
 

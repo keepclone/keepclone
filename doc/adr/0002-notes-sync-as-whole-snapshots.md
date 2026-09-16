@@ -3,10 +3,10 @@ id: ADR-0002
 kind: decision
 title: Notes sync as whole snapshots, not editor operations
 area: system
-status: accepted
+status: superseded
 built: full
 decided: 2026-07-30
-revised: [2026-08-01, 2026-08-09]
+revised: [2026-08-01, 2026-08-09, 2026-09-16]
 rationale:
   - id: r1
     kind: logical
@@ -92,6 +92,14 @@ avoided. Do not reach for it before there is a concrete problem snapshots
 cannot solve.
 
 ## Revisions
+
+- **2026-09-16** — Superseded by
+  [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md).
+  Operations cross the wire after all, as a CRDT's deltas, which is the one
+  kind of operation r1 does not describe: a CRDT's commute where an
+  editor's positions refer to a state the receiver no longer has. The
+  reasoning here was right about editor transactions and stays as the
+  record of why they were never the merge mechanism.
 
 - **2026-08-01** — Retitled from "Documents sync as whole snapshots". The
   original assumed a note-domain change log alongside the document snapshot

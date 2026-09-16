@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-05
-revised: [2026-08-10]
+revised: [2026-08-10, 2026-09-16]
 rationale:
   - id: r1
     kind: empirical
@@ -56,7 +56,7 @@ alternatives:
       The enum is the wire's vocabulary and its values are serialised;
       the handler is the same chokepoint one step later and in the right
       layer.
-refines: [ADR-0016, ADR-0018, ADR-0022]
+refines: [ADR-0016, ADR-0018, ADR-0038]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0023
 binds:
@@ -177,6 +177,13 @@ depends on where the apply or the assembly lives; collapsing the registry
 back into two switches is a mechanical edit.
 
 ## Revisions
+
+- **2026-09-16** — [ADR-0022](0022-features-are-modules.md) is superseded by
+  [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md), and the edge
+  moves there: the module a record handler belongs to is a domain module
+  of the Rust core in that record, and the seam this record decides — one
+  handler per domain, in both directions, behind one gateway — is
+  unchanged by where the module lives.
 
 - **2026-08-10** — Half of "what is wrong today" was gone, and the decision
   widened past the half that was left.

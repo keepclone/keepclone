@@ -6,6 +6,7 @@ area: build
 status: accepted
 built: full
 decided: 2026-07-31
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: logical
@@ -38,3 +39,11 @@ foojay resolver, which downloads JDK 25 itself.
 
 A contributor needs only *some* JDK to launch Gradle, and `fvm` for the
 client — the build pins the real versions.
+
+## Revisions
+
+- **2026-09-16** — [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md) adds three
+  toolchains to pin: Rust stable with `cargo-ndk` and the bridge's
+  generator, the `wasm32` target with `wasm-bindgen`, and Node with Vite.
+  Each lands pinned in the repository with the task that introduces it,
+  with a row in `doc/toolbox.md`.

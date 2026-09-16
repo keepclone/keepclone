@@ -3,10 +3,10 @@ id: ADR-0006
 kind: decision
 title: AppFlowy Editor stays
 area: client
-status: accepted
+status: superseded
 built: full
 decided: 2026-07-31
-revised: [2026-08-25]
+revised: [2026-08-25, 2026-09-16]
 rationale:
   - id: r1
     kind: empirical
@@ -128,6 +128,14 @@ Spike `super_editor` (finer per-line control) or `flutter_quill` (a Delta
 model, close to Keep's line model) if such a demand arrives — not before.
 
 ## Revisions
+
+- **2026-09-16** — Superseded by
+  [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md). AppFlowy goes
+  with the Flutter underside it sat on
+  ([ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md)); the document
+  model is the project's own and the core is its editor. r1 to r4 were
+  right about the package and stay as the record of what it took to bend
+  it to Keep's range, which is the range the new model starts from.
 
 - **2026-08-25** — Revised by `F062`, which cut what a note may carry back
   to Keep's set. `r1`'s "room to grow" becomes a decided range and gains

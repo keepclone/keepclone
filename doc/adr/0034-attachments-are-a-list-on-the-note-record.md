@@ -6,6 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-09-10
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: empirical
@@ -54,7 +55,7 @@ alternatives:
       cannot arrive out of order. A second record would reintroduce the
       split it removed, for content that is small and changes with the
       note.
-refines: [ADR-0011, ADR-0014]
+refines: [ADR-0014]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0034
 binds:
@@ -207,3 +208,16 @@ the round-trip rule was built, and it does not hold: ADR-0026 §3 makes an
 editing reader preserve the top-level fields it does not know, through
 `RecordHandler.payloadFields` and `RecordGateway.unknownFieldsIn`, so the
 field would survive read-edit-write even against production data.
+
+## Revisions
+
+- **2026-09-16** — The edge to [ADR-0011](0011-one-snapshot-per-note.md) is dropped with that
+  record's supersession by
+  [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md); the
+  one-payload reason a separate attachments record was rejected holds
+  there as it did here, and ADR-0040 carries the edge to this record.
+
+- **2026-09-16** — [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+  keeps the field's place and changes its type: the list becomes an
+  add-wins set in the document's metadata, still outside the text and
+  still not on the wire in the clear.

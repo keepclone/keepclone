@@ -220,6 +220,13 @@ pass rather than skipped or allowed to stall the sync loop
 
 `sync_codec.dart` is the reference implementation.
 
+Decided and not yet built: a note's `data` is padded before it is sealed,
+to 512 bytes or the Padmé length, with the true length recoverable inside
+the ciphertext ([ADR-0041](adr/0041-note-payloads-are-padded.md)), and the
+plaintext envelope gains a `kind`, `checkpoint` or `delta`, for a note's
+rows ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
+Both arrive under a format generation of their own.
+
 ## The blob envelope
 
 An attachment is not a record: it is a byte body at a content address, so it

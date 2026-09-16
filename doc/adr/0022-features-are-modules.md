@@ -3,12 +3,13 @@ id: ADR-0022
 kind: decision
 title: Every feature is a module that wires itself
 area: client
-status: accepted
+status: superseded
 built: full
 built_note: >-
   binding on new work; two features have a module and the rest get one
   when they are next touched
 decided: 2026-08-03
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: empirical
@@ -138,6 +139,13 @@ Cheap. Delete the interface and keep the classes; nothing about the wire,
 the schema or the widget tree depends on it.
 
 ## Revisions
+
+- **2026-09-16** — Superseded by
+  [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md). The modules
+  were the Flutter tree's wiring, and that tree's underside is deleted when
+  the shell is re-plumbed. The core has crates and the shells have
+  components; what a feature consists of is decided again there, and the
+  service that owns a transaction is the shape most likely to survive.
 
 - **2026-08-10** — What a feature *consists of* got a shape, which this
   decision had deliberately left open.

@@ -259,6 +259,14 @@ the legitimate case while achieving nothing in the hostile one.
 
 ## Still to build
 
+- **Padded note payloads.** Once a note's rows are CRDT deltas
+  ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
+  a row's length would say what kind of edit it was — a checkbox tick has
+  one length, every time. [ADR-0041](adr/0041-note-payloads-are-padded.md)
+  pads every note payload to a 512-byte floor and Padmé above it, so a
+  length below the floor says nothing and a checkpoint's says the note's
+  size to a handful of buckets. Timing and count stay in the row above.
+
 - **Encryption at rest on the device**, per the section above.
 - **Integrity.** Nothing currently detects a host that withholds or rolls
   back records. Signing the sequence, or a hash chain over it, is the known

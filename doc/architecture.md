@@ -16,6 +16,20 @@ That is the entire protocol. Everything below is a consequence.
 > edited on one device reaches another and is applied there.
 > [What is not built yet](architecture/scope-and-limits.md) lists what remains.
 
+> **Direction, 2026-09-16.** The pages below describe what is built. Four
+> decisions redraw the client and the note's rows and none is built yet:
+> one Rust core with a DOM shell and a Flutter shell
+> ([ADR-0038](adr/0038-one-rust-core-and-a-shell-per-platform.md)), a note
+> as a CRDT document of our own
+> ([ADR-0039](adr/0039-a-note-is-a-crdt-document-of-our-own.md)), notes
+> syncing as encrypted deltas with checkpoints on the same blind log
+> ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
+> and padded note payloads
+> ([ADR-0041](adr/0041-note-payloads-are-padded.md)). The protocol drawn
+> above survives all four; "one row per version" becomes one row per delta
+> or checkpoint. The argument is in
+> [`design-notes/2026-09-16-one-core-thin-shells.md`](design-notes/2026-09-16-one-core-thin-shells.md).
+
 | Page | What you will find there |
 |---|---|
 | [Records](architecture/records.md) | What a record is: one snapshot per note, the id shape, the payload envelope, the four kinds, and where a note's order is kept |

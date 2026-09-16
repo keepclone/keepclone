@@ -9,7 +9,7 @@ built_note: >-
   the retention policy is deferred, deliberately and by name; the metrics
   it was to be chosen from are built
 decided: 2026-08-01
-revised: [2026-09-10, 2026-09-12]
+revised: [2026-09-10, 2026-09-12, 2026-09-16]
 rationale:
   - id: r1
     kind: preference
@@ -136,6 +136,16 @@ list is chosen by client-side logic, and that rail makes "a buggy client
 deletes a record's only remaining content" structurally impossible.
 
 ## Revisions
+
+- **2026-09-16** — [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+  re-cuts retention. History moves into the CRDT document, to a horizon;
+  the server keeps checkpoints to a depth and compacts deltas behind the
+  newest retained one. That is a compaction r2 said the server could not
+  do, and it now can, because `kind` is plaintext and no judgement of a
+  version is involved. r1's product requirement is met by the document
+  rather than by the log. The cadence (r3), the schedule written down (r5)
+  and the second retention rule for labels and settings stand. The
+  retention policy this record deferred is answered there.
 
 - **2026-08-01** — Record-scoped, and extended with a second retention rule
   for records that have no history requirement

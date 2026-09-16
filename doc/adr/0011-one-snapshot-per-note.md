@@ -3,9 +3,10 @@ id: ADR-0011
 kind: decision
 title: One snapshot per note — no note/document split on the wire
 area: system
-status: accepted
+status: superseded
 built: full
 decided: 2026-08-01
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: logical
@@ -120,6 +121,13 @@ attachments end up inlined after all, or per-field conflict resolution
 becomes a real requirement.
 
 ## Revisions
+
+- **2026-09-16** — Superseded by
+  [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md). A
+  note is still one record and there is still no discriminator the server
+  groups by, but its rows are deltas and checkpoints rather than each a
+  whole snapshot. r1 and r4 survive inside that record; r2's bandwidth
+  figure no longer describes the wire.
 
 - **2026-08-01** — Unchanged in substance; `note_id` became `record_id` when
   the wire generalised to records ([ADR-0018](0018-records-on-the-wire.md)).

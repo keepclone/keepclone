@@ -3,10 +3,10 @@ id: ADR-0007
 kind: decision
 title: Checklists are a view over one content model, not a second note kind
 area: client
-status: accepted
+status: superseded
 built: full
 decided: 2026-07-31
-revised: [2026-08-25]
+revised: [2026-08-25, 2026-09-16]
 rationale:
   - id: r1
     kind: empirical
@@ -268,6 +268,13 @@ is not owed here. There is deliberately no edge to ADR-0015: the two share a
 function, and an edge would need reasoning this record does not make.
 
 ## Revisions
+
+- **2026-09-16** — Superseded by
+  [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md). A check item is
+  a block kind in a model of our own, and the view order is the document
+  order because there is one list and a sink is a move. The reasoning here
+  describes the seam AppFlowy did not have, and the four attributes it kept
+  inside `data` become fields of the block.
 
 - **2026-08-25** — Written up from what `F008`, `F009` and `F010` actually
   built. The record settled the model and said nothing about the shape it

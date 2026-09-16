@@ -15,6 +15,8 @@ produced and what stayed open.
 - [`2026-09-07-crdt-assessment.md`](2026-09-07-crdt-assessment.md) — what a
   CRDT would buy over keep-both, why it needs no fork-tolerant wire, the
   block identity AppFlowy does not persist, and why the answer is still no.
+  **Premises changed** on 2026-09-16: three of its four costs went with
+  the Rust core, and the 2026-09-16 note takes the CRDT.
 - [`2026-09-10-attachments-as-blobs.md`](2026-09-10-attachments-as-blobs.md)
   — where a note's attachment reference lives and what the server may
   count. **Outdated in part**: its dedupe, orphan collection and note hold
@@ -31,4 +33,11 @@ produced and what stayed open.
 - [`2026-09-15-web-as-a-supported-target.md`](2026-09-15-web-as-a-supported-target.md)
   — what a browser cannot hold and what follows: one storage, the backend
   serving the build, a held tab, and why the Argon2 unlock stays on the
-  main thread with a worker as the fallback.
+  main thread with a worker as the fallback. **Outdated in part**: the
+  Flutter web build it describes is replaced by a DOM client in the
+  2026-09-16 note; what a browser cannot hold still stands.
+- [`2026-09-16-one-core-thin-shells.md`](2026-09-16-one-core-thin-shells.md)
+  — why the web client is a web page and not a canvas, the Rust core two
+  shells consume, where the boundary sits, an editor backend of our own,
+  the CRDT taken this time and why, deltas with checkpoints on the same
+  blind log, and what padding a delta costs.

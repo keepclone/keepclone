@@ -3,14 +3,14 @@ id: ADR-0037
 kind: decision
 title: Web is a supported target, best-effort by construction
 area: client
-status: accepted
+status: superseded
 built: partial
 built_note: >-
   the app runs in a browser, keeps everything in the origin and holds a
   closing tab while work is undelivered; the wide-screen layout this
   record puts out of scope is F093
 decided: 2026-09-15
-revised: [2026-09-15, 2026-09-16]
+revised: [2026-09-15, 2026-09-16, 2026-09-16]
 rationale:
   - id: r1
     kind: preference
@@ -252,6 +252,17 @@ chunked rather than parallel, and a library that gained isolates on the web
 would reopen r6.
 
 ## Revisions
+
+- **2026-09-16** — Superseded by
+  [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md), which keeps
+  r1, r2, r4 and r5 — web supported and best-effort, no keychain and a
+  wiped origin is a new device, an image of its own beside the backend
+  joined by two variables and one origin, a held tab — and drops r3, r6 and
+  r7: the storage is SQLite in the Rust core, in a Web Worker, and the
+  unlock runs there too, so nothing is chunked on the main thread and no
+  fallback is owed. The measurement stays as evidence of what the Flutter
+  build did. The web client is a web page rather than a Flutter canvas,
+  which is the half of "supported" this record put out of scope.
 
 - **2026-09-15** — `F090` built the browser half: the executor and the
   attachment bytes are handed in by the composition root, the database is

@@ -3,9 +3,10 @@ id: ADR-0030
 kind: decision
 title: A version arriving under a live editor is held, not applied
 area: system
-status: accepted
+status: superseded
 built: full
 decided: 2026-08-12
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: logical
@@ -302,6 +303,13 @@ which it mirrors for a different reason — see the cost above: that hold
 keeps what *cannot* be applied, this one what must not be applied **yet**.
 
 ## Revisions
+
+- **2026-09-16** — Superseded by
+  [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md). A
+  version arriving under a live editor is imported and shown, because it
+  merges. The hold was the right answer without a merge, and the defect it
+  closed cannot occur once the document is a CRDT: there is no assembly
+  window in which two writers overwrite one row.
 
 - **2026-08-13** — This hold has a reason of its own, and it is the one
   that is not a fault (task `F046`).

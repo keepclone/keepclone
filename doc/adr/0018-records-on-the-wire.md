@@ -6,6 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: logical
@@ -68,7 +69,7 @@ alternatives:
       history, and alias resolution is mandatory regardless — so it only
       buys fewer map lookups.
 supersedes: [ADR-0017]
-refines: [ADR-0011, ADR-0012]
+refines: [ADR-0012]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0018
 binds:
@@ -328,6 +329,13 @@ server would learn the shape of the data model permanently. Do not reach for
 it to make ad-hoc SQL nicer; build the decrypting replica instead.
 
 ## Revisions
+
+- **2026-09-16** — [ADR-0011](0011-one-snapshot-per-note.md) is superseded by
+  [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md), and
+  the edge to it is dropped. What this record rested on there — a note is
+  one record among the kinds, with no discriminator the server groups by —
+  survives in ADR-0040, which refines this record for the one kind whose
+  rows are now deltas.
 
 - **2026-08-01** — Built on the client, which settled four things this
   decision left open.

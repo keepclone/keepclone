@@ -2,14 +2,18 @@
 
 The frames decisions fall out of: few, binding, and this project's own.
 
-There are none yet. The four that were here — a tool narrows and an
-agent argues, four kinds of content, an instruction violated twice
-becomes a guard, structure is the problem and not storage — were about
-how work is run rather than about keepclone, and they went with the
-tools that enforce them. They are in `../../cairn/doc/principles/`.
+| # | Principle | Area |
+|---|---|---|
+| [P001](P001-one-core-and-a-shell-per-platform.md) | The client is one core and a shell per platform; only pixels and input are written twice | Client |
 
-The directory stays because the concept does. A principle here would be
-about the product: something every decision about notes, sync or keys
-falls out of. `cairn adr check` reads this directory the moment one
-is written, and the format is the same as a decision's
-([`../adr/schema.yml`](../adr/schema.yml)).
+The four that were here before — a tool narrows and an agent argues,
+four kinds of content, an instruction violated twice becomes a guard,
+structure is the problem and not storage — were about how work is run
+rather than about keepclone, and they went with the tools that enforce
+them. They are in `../../cairn/doc/principles/`.
+
+A principle here is about the product: something every decision about
+notes, sync or keys falls out of. The format is the same as a decision's
+([`../adr/schema.yml`](../adr/schema.yml)), the rules for changing one are
+in [`../adr/00-RULES.md`](../adr/00-RULES.md), and `cairn adr check`
+reads this directory.

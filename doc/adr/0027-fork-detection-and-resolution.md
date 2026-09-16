@@ -6,6 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-09
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: empirical
@@ -60,7 +61,7 @@ alternatives:
     rejected_because: >-
       Not durable, device-local until resolved, a mandatory decision
       debt, and it piles up under chained forks.
-refines: [ADR-0002, ADR-0018, ADR-0021]
+refines: [ADR-0018, ADR-0021]
 depends_on: [ADR-0016, ADR-0013, ADR-0023]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0027
@@ -250,6 +251,18 @@ trash as the undo that makes cleanup reversible, and on
 §3 hands resolution to.
 
 ## Revisions
+
+- **2026-09-16** — The `refines` edge to ADR-0002 is dropped with that record's supersession; the
+  prose above still says what this record retired from it, which is the
+  record of why, and ADR-0040 now carries the edge to this one.
+
+- **2026-09-16** — [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+  narrows this to its fallback. Deltas commute, so a concurrent edit merges
+  and nothing forks at the gate. What still forks is a device behind the
+  compaction horizon, and for that case everything here stands: the copy,
+  `forked_from`, the user told and never asked (r5). The parent change id
+  inside the payload becomes the document's own version vector, which
+  outlives the gate as the *To change* section asked.
 
 - **2026-08-12** — Built (task `B010`), and the rule needed one more
   sentence than it had.

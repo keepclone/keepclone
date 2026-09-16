@@ -3,10 +3,10 @@ id: ADR-0031
 kind: decision
 title: The notes list computes its own layout
 area: client
-status: accepted
+status: superseded
 built: full
 decided: 2026-08-16
-revised: [2026-08-25]
+revised: [2026-08-25, 2026-09-16]
 rationale:
   - id: r1
     kind: empirical
@@ -182,6 +182,13 @@ the manual reordering that decision defers needs to know where each card is,
 and the geometry model decided here is what will answer that.
 
 ## Revisions
+
+- **2026-09-16** — Superseded by
+  [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md). Layout is a
+  shell's: the browser lays cards out in the DOM and the Flutter shell may
+  keep this masonry when it is re-plumbed, fed windows of a projection in
+  order. What is no longer decided is that *the client* computes a layout,
+  since there are two clients and one of them is a web page.
 
 - **2026-08-25** — `F057` gave a card the note's own formatting, and took the
   preview out of *What it costs*. It is no longer described twice: the metric

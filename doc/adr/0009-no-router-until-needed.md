@@ -6,6 +6,7 @@ area: client
 status: accepted
 built: full
 decided: 2026-07-31
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: logical
@@ -42,3 +43,10 @@ nested routes — not for a third screen.
 Adopt `go_router` with typed routes via `go_router_builder`, and move the
 auth gate into its `redirect` so an unauthorized user lands on the login
 screen and returns to where they were headed afterwards.
+
+## Revisions
+
+- **2026-09-16** — [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md) refines
+  this: the DOM shell has a router and URLs from its first screen — web
+  URLs were the trigger named above — and the Flutter shell, now phones
+  only, keeps the rule until a navigation need of its own arrives.

@@ -6,7 +6,7 @@ area: backend
 status: accepted
 built: full
 decided: 2026-08-07
-revised: [2026-08-19, 2026-08-20, 2026-09-10]
+revised: [2026-08-19, 2026-08-20, 2026-09-10, 2026-09-16]
 rationale:
   - id: r1
     kind: empirical
@@ -45,7 +45,7 @@ alternatives:
       things, and gives auth a reason to know sync exists. A sweep that
       self-heals beats a notification that only fires where someone
       published it.
-refines: [ADR-0022]
+refines: [ADR-0038]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0025
 binds:
@@ -205,6 +205,12 @@ anywhere, `V1__init.sql` was amended in place, so reversing this means
 amending it again rather than reverting a numbered step.
 
 ## Revisions
+
+- **2026-09-16** — [ADR-0022](0022-features-are-modules.md) is superseded by
+  [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md), and the edge
+  moves there: the client counterpart this record mirrors is now the
+  core's crates and their domain modules, and the mirroring — a slice owns
+  its tables and publishes a port — reads the same against them.
 
 - **2026-08-07** — Names caught up with the decision. `snapshots` was the
   last table not carrying the name of the slice that owns it and became

@@ -6,6 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-09
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: logical
@@ -236,6 +237,11 @@ and [ADR-0012](0012-blind-append-only-log.md), whose push contract decision
 4 changes from per-request to per-record atomicity.
 
 ## Revisions
+
+- **2026-09-16** — [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+  removes one hold reason for notes: a stale parent has nothing to hold
+  when pushes commute. Every other reason, and per-record atomicity on the
+  push contract, stand.
 
 - **2026-08-13** — The third reason was two facts under one word, and the
   catch has a fifth (task `F046`).

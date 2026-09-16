@@ -7,6 +7,7 @@ status: accepted
 built: partial
 built_note: sharing and key rotation are designed and deliberately not built
 decided: 2026-08-02
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: logical
@@ -310,6 +311,14 @@ the output, which would otherwise silently make every existing keyring
 unopenable.
 
 ## Revisions
+
+- **2026-09-16** — [ADR-0038](0038-one-rust-core-and-a-shell-per-platform.md) moves the
+  implementation to Rust: the same primitives, still one implementation,
+  which is the trade made here against sodium, now kept in a language both
+  shells consume. r5's no-isolate finding stops bearing on the unlock,
+  which runs in a Web Worker in the browser; `p=1` stays because nothing
+  needs the lanes. The *Library* section below describes the Dart client
+  being replaced.
 
 - **2026-09-15** — The web caveat above is a decision now rather than a
   caveat: [ADR-0037](0037-web-is-a-supported-target.md) makes web a
