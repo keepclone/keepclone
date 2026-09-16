@@ -9,6 +9,7 @@ An offline-first, self-hosted notes app (a Google Keep alternative).
 ```
 frontend/   Flutter client (Android, web, Linux desktop)
 backend/    Sync server (Spring Boot + Kotlin + Postgres)
+core/       Rust core both shells will consume (ADR-0038)
 ```
 
 The tools this repository is worked with are not in it. `cairn` reads its
@@ -18,9 +19,10 @@ sibling directory — `roady roadmap store` prints it. A checkout without
 any of them still builds, and the pre-commit hook says so rather than
 blocking.
 
-Stack-specific rules live in `frontend/CLAUDE.md` and `backend/CLAUDE.md`.
-Those load when you open files in those directories — read the relevant one
-before working there rather than assuming this file is the whole story.
+Stack-specific rules live in `frontend/CLAUDE.md`, `backend/CLAUDE.md`
+and `core/CLAUDE.md`. Those load when you open files in those directories
+— read the relevant one before working there rather than assuming this
+file is the whole story.
 
 ## The one property everything rests on
 
@@ -50,9 +52,9 @@ belongs on the client.
 - **the store** — the single backlog, and in its `instructions.md` the
   workflow it runs on. `roady roadmap store` says where it is;
   `roady roadmap status` says what is on it
-- `frontend/doc/architecture.md`, `backend/doc/architecture.md` — how each
-  component is built; both are indexes into an `architecture/` folder beside
-  them
+- `frontend/doc/architecture.md`, `backend/doc/architecture.md`,
+  `core/doc/architecture.md` — how each component is built; each is an
+  index into an `architecture/` folder beside it
 
 Cross-cutting design lives at the repo root because nearly every decision
 here spans both sides of the wire; the sync model is described once, in
@@ -70,6 +72,9 @@ cd frontend && fvm dart format .
 cd frontend && fvm dart run build_runner build
 cd frontend && fvm flutter analyze   # must be clean before a change is done
 cd frontend && fvm flutter test      # unit + widget tests
+cd core     && cargo fmt --check
+cd core     && cargo clippy --all-targets -- -D warnings   # must be clean
+cd core     && cargo test
 ```
 
 `doc/toolbox.md` is the full list — every command run here, the question

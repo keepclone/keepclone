@@ -1,0 +1,62 @@
+[
+  {
+    "name": "text bound to a record id",
+    "key": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+    "plaintext": "YSBub3RlIG5vYm9keSBlbHNlIG1heSByZWFk",
+    "aad": "M2YyYjRjMWUtOGQ5YS00ZjAwLThiMWMtMmEzZDRlNWY2YTdi",
+    "open_aad": "M2YyYjRjMWUtOGQ5YS00ZjAwLThiMWMtMmEzZDRlNWY2YTdi",
+    "opens": true,
+    "nonce": "hOUgqr4kdvxShH1G_JTvJyZICF7I90zN",
+    "ciphertext": "x8sJzgNscdgmavnRTo7wjzxbE-xP8VSxg1spqxQgGiPo_FL6-WdMZNCKDQ"
+  },
+  {
+    "name": "empty aad",
+    "key": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+    "plaintext": "YSBub3RlIG5vYm9keSBlbHNlIG1heSByZWFk",
+    "aad": "",
+    "open_aad": "",
+    "opens": true,
+    "nonce": "y3YzWmq3VuKMfBvlQ41yp6rK8pmJ26C6",
+    "ciphertext": "jEvfck429_vBu8CxBO6uxBJkIx3NqrxpkgRFqGOTm_nlM8GtKIlmSsHJ5g"
+  },
+  {
+    "name": "empty plaintext",
+    "key": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+    "plaintext": "",
+    "aad": "cmVjb3Jk",
+    "open_aad": "cmVjb3Jk",
+    "opens": true,
+    "nonce": "jlRF5Ulu0Sh3vxSey7RPUjBdU0aODW4K",
+    "ciphertext": "p_40pSuUH6ZGzA15r7s-3w"
+  },
+  {
+    "name": "empty plaintext and empty aad",
+    "key": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+    "plaintext": "",
+    "aad": "",
+    "open_aad": "",
+    "opens": true,
+    "nonce": "FIGd7nlG-vDSEdGJiT7jMQs2n8GiOs0T",
+    "ciphertext": "LIpbfhx85uKGiCL7X5J2Ag"
+  },
+  {
+    "name": "a kibibyte, every byte value",
+    "key": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+    "plaintext": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp-goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo-QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr_AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u_w8fLz9PX29_j5-vv8_f7_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7_P3-_w",
+    "aad": "YmxvYg",
+    "open_aad": "YmxvYg",
+    "opens": true,
+    "nonce": "2EEHyVgQtq8hBoc9TmKM_Zz1jrEGeJIH",
+    "ciphertext": "95SpysPV0bKtOoeWGtVZrVKbLQSjbAPaeaTluYB7SC-jznF0AXPRMBP-3joI7V33v0DHClH8Q_inerVbPKxhU5mGWTxBayXsKi1l2uK6cTPrJE0AD_oaAwVgxq_oStFN3WrK5bkMA20x_HkmNdU80QxVGDulN0c_z-_O6Gp0Fc4_C04I5uyT-boVQ1xY5-MGpuemxGHmEd8wV5Ob_0sgHYpfcgsdNi6zE7nmGvq_d4zIysDj3nuOJF8yvO2BnOC55GiG8z82Xcs5DhULoL_8zl6lo6Orzan9hzygHaxR0iUy6pW28MerMlnGYDR751ShNvJ3mpSP4JF_TIinyjD-7gn7FzZa5u-QsigyRFLroIS6abnEOc3cwUmiv6HyD1czeKSiwxWA7QGRTNbWmgRH00LQUMSjEhvCN72ug2dRAteFTxWVF-FHlMO9X3A5k8LHVBfjk4NIiB8XZgp3pPFJQGCdKwOGFCAILNzypFV_tpX13TIQrfX-wLo_GV_wq6XLub6_slEznYrfbD6VUdhvhsS93YqkvmfpY7C8N_FEfRFFVTImExGVq3imsSHd5vWksqK9RncNKBusk6sEi3f6ndGJtDEn9fhpIwrKk9PG3c8jnhfKHU-2Xw82UaFRh8k3ajrY86jHhes9iaKO6EZzybPV7ZVA3EtVvRpc2xCUct0yEYFVQTUCFqXoGGAPfmc-9tPUgt79NE-9RIr-TZCwycNUbXAPdLlyg6YijC0OgkoZADcqYJskife0MQech1PGqAya06KmxAqldmU6Tbh7r9hKZDXBdp5LOYB5U-Z70_4piR7PEg0iYF6uwAkZ-EL5Dk6Xr5EYZw-ElkZrekoE4Dt9E4jXItvxmAa6bj0u4aDREOmQRGhab4lNhV0TZnwyfYHR0N7CneY6PqO6vswCWrW96i9GNhQe1K2SntyDOQdJHQqIzqWie1pu7HNo_XfvANrwd82G3Ub6QKYJLbB8srgU8iWIKZSmJ7Jmeix8TXpiwryqSmaJi66L95x99qyrkTyfYkZuFB4u0kBOVOO22fYl09Jz2yMQcTpCNJAl5jQ00DgLRuLvDsPyHPQEgCmhLE034LUZrUR3_1WSXPe3rLiGdJm6YA_er5iwwJjWWFCTcAS-qUf58KCxDHXEQHW5K1mCCPEQiblqepkED0QdIlxA87DqPcZ5n_-YWYjKcXWcqVSyaH619STB5caWZVLqNQgrV-36fKAMYzaab4T8lPCgj-_OmmoSSf8SNS6S9AinEMuvnxpS-YC3YRJR92GoVosLQFijFdKcnVjCWIcQkQUY0n25nTx4aTWCUqjZsDfFTFxp5bL-2w3V-wN9SaPuk9YL-i2PxU_Py9lnFNHXRCDmJ66Nxt6O5ncZsz7Y_2g"
+  },
+  {
+    "name": "must fail to open under another aad",
+    "key": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+    "plaintext": "c3BsaWNlZCBvbnRvIGFub3RoZXIgcmVjb3Jk",
+    "aad": "M2YyYjRjMWUtOGQ5YS00ZjAwLThiMWMtMmEzZDRlNWY2YTdi",
+    "open_aad": "OWM4YjdhNmYtNWU0ZC00YzNiLWEyZjEtMGU5ZDhjN2I2YTVm",
+    "opens": false,
+    "nonce": "7Y550MUV3arvdJSqvgryADvagJSNTMfU",
+    "ciphertext": "SBdDYv-18t94Bm3dyEc5RK95Bedcm4rQGo5n1mvkagf6gUhXMZQTrop6Wg"
+  }
+]

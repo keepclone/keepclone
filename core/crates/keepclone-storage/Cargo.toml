@@ -1,0 +1,30 @@
+[package]
+name = "keepclone-storage"
+description = "SQLite for the core: one Storage, a backend per target"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+
+# Natively the C library is compiled in, so no system SQLite is needed
+# (ADR-0010: the toolchain travels with the repository).
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+rusqlite = { workspace = true, features = ["bundled"] }
+
+# On wasm32-unknown-unknown rusqlite's own default `ffi-sqlite-wasm-rs`
+# feature swaps libsqlite3-sys for sqlite-wasm-rs, which compiles SQLite
+# for a target without libc; the VFS that puts the file on OPFS is the
+# sibling crate.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+rusqlite = { workspace = true }
+sqlite-wasm-vfs = { workspace = true }
+
+[dev-dependencies]
+rusqlite = { workspace = true }

@@ -31,3 +31,39 @@ shared worker that can spawn a dedicated one or cross-origin isolation,
 the `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` pair
 that the serving side sets (`F092`). And the browser refused persistent
 storage on a fresh profile.
+
+## The same unlock in a Rust worker, measured
+
+Taken by `F096` on 2026-09-16, on the same kind of Linux machine, at the
+same settled cost — m=64 MiB, t=2, p=1 — but through the Rust core
+(ADR-0038): RustCrypto's `argon2` compiled to `wasm32-unknown-unknown`
+with the `1.98.1` toolchain, built by `wasm-pack 0.15.0 --release`
+(`wasm-opt` on), and called inside a dedicated Web Worker by
+`core/bindings/wasm/check/check.mjs`, which is the check that re-takes it.
+
+| headless, release build | Firefox 153.0.4 | Chromium 153.0.8010.12 |
+| --- | --- | --- |
+| the passphrase unlock (`unlockMs`) | 135 ms | 108 ms |
+| the recovery-code unlock | 138 ms | 111 ms |
+| the bare stretch, first call in the worker (`stretchMs`) | 173 ms | 140 ms |
+| main thread held | never | never |
+
+The number is `performance.now()` around one call, inside the worker,
+on a fresh throwaway profile; `stretchMs` is the first 64 MiB the worker
+allocates and carries the memory growth, which is why it sits above the
+unlock that follows it. Two runs each moved the figures by under 40 ms.
+
+**The main thread is never held** because the work is a worker's: the
+page spawns it, the worker runs the stretch, and the page draws
+meanwhile. The frame numbers of the table above have no counterpart
+here — there is no frame to hold.
+
+**The 3.1 s above and the 0.1 s here are not the same code.** The first
+is `package:cryptography`'s Argon2 compiled by Flutter to JavaScript on
+the main thread; this is a native Rust implementation compiled to wasm in
+a worker. Moving threads bought the responsiveness; changing the
+implementation bought the twenty-fold speed. Neither reopens ADR-0037's
+r6 or r7, which ADR-0038 superseded; the figure is recorded beside the
+old one because the old one is what the decision rested on.
+
+Safari was not run, as `F090` did not run it either.

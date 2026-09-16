@@ -293,7 +293,10 @@ in the code precisely so a real device measurement can change them later
 without invalidating a single existing wrap.
 
 Why `p` is pinned to 1 is stated beside the key-material example above; it
-binds every client, not just this one.
+binds every client, not just this one. The suite is implemented once more
+in Rust, `core/crates/keepclone-crypto`, held equal to the Dart client by
+the vectors that client produced (ADR-0038); the Dart client stays the
+reference until the Flutter shell is re-plumbed.
 
 XChaCha rather than AES-GCM for a reason specific to this design: a 192-bit
 nonce is safe to generate randomly, while AES-GCM's 96-bit nonce needs
@@ -312,8 +315,10 @@ settings_record_id = uuid_v4_shape(HKDF(id_key, "settings", 16))
 The 16 bytes are rendered as a version-4 UUID with the version and variant
 bits pinned per RFC 9562 §4.4, so a derived id is indistinguishable in *form*
 from the random ids around it. `record_ids.dart` is the reference
-implementation; the shaping is written out there rather than delegated to a
-UUID library precisely so another client can reproduce it byte for byte.
+implementation, and `core/crates/keepclone-crypto/src/record_ids.rs` is
+held equal to it by a vector; the shaping is written out there rather than
+delegated to a UUID library precisely so another client can reproduce it
+byte for byte.
 
 The labels and devices record ids are random per account and reached through
 pointers inside the settings payload.

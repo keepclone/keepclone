@@ -9,6 +9,8 @@ without a vendor in the loop.
 ```
 frontend/   Flutter client (Android, web, Linux desktop). Working prototype.
 backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
+core/       Rust core both future shells consume (ADR-0038). Crypto and
+            SQLite proven on native and in a browser worker; no notes yet.
 ```
 
 ## Start here
@@ -39,6 +41,10 @@ backend/    Sync server (Spring Boot + Kotlin + Postgres). Working v1.
   [`frontend/doc/architecture.md`](frontend/doc/architecture.md) for how it's built
 - [`backend/README.md`](backend/README.md) — run the server, and
   [`backend/doc/architecture.md`](backend/doc/architecture.md) for how it's built
+- [`core/doc/architecture.md`](core/doc/architecture.md) — the Rust core:
+  the boundary a shell sees, the two bindings over it, what is proven
+  on each target, and the one machine prerequisite its wasm build has;
+  [`core/CLAUDE.md`](core/CLAUDE.md) for its commands
 - [`doc/architecture/deployment.md`](doc/architecture/deployment.md) — the
   deployment itself: `docker compose up` at this root brings up the app, the
   API and the database, and this is what the two of them are told about each

@@ -1,0 +1,13 @@
+# getrandom 0.4 on wasm32-unknown-unknown has to be told which backend it
+# gets at build time; the matching `wasm_js` feature is on the dependency
+# in crates/keepclone-crypto/Cargo.toml. cargo reads this file from the
+# directory it is started in, which is why every toolbox row is `cd core`.
+[target.wasm32-unknown-unknown]
+rustflags = ['--cfg', 'getrandom_backend="wasm_js"']
+
+# sqlite-wasm-rs compiles SQLite and its libc shim with the system clang,
+# and the shim uses the C23 `[[noreturn]]` attribute, which clang 14 (the
+# Ubuntu 22.04 one) accepts only when asked for that standard. Scoped to
+# the wasm target: rusqlite's bundled SQLite natively is untouched.
+[env]
+CFLAGS_wasm32_unknown_unknown = "-std=gnu2x"

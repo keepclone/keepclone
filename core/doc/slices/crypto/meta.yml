@@ -1,0 +1,13 @@
+id: crypto
+title: aead-1 in Rust — the primitives, the keyring and its wraps, record ids, and the vectors that hold it equal to the Dart client
+
+owns:
+  - core/crates/keepclone-crypto/**
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - core/doc/slices/crypto/crypto.md
+  - core/doc/architecture/crypto.md

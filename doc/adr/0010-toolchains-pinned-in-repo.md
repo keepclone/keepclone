@@ -28,6 +28,9 @@ binds:
   - frontend/pubspec.yaml
   - backend/build.gradle.kts
   - backend/Dockerfile
+  - core/rust-toolchain.toml
+  - core/Cargo.lock
+  - frontend/packages/keepclone_core/pubspec.yaml
 ---
 
 # ADR-0010: Toolchains are pinned in-repo

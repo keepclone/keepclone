@@ -1,0 +1,13 @@
+id: storage
+title: One Storage over SQLite — the migration list, and a backend per target
+
+owns:
+  - core/crates/keepclone-storage/**
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - core/doc/slices/storage/storage.md
+  - core/doc/architecture/storage.md

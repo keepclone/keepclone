@@ -4,8 +4,14 @@ kind: decision
 title: One Rust core, a DOM shell for the browser and desktop, a Flutter shell for phones
 area: client
 status: accepted
-built: none
+built: partial
+built_note: >-
+  The workspace, the crypto suite against one vector set, SQLite on both
+  targets and a facade both bindings expose are built (F096). Not built:
+  the document, sync, search, the five ports, the DOM shell, the
+  re-plumbed Flutter shell, and the deletion of the Dart underside.
 decided: 2026-09-16
+revised: [2026-09-16]
 rationale:
   - id: r1
     kind: preference
@@ -117,8 +123,11 @@ binds:
   - frontend/Dockerfile
   - docker-compose.yml
   - doc/architecture/deployment.md
+  - core/**
+  - frontend/packages/keepclone_core/**
 detail:
   - doc/design-notes/2026-09-16-one-core-thin-shells.md
+  - core/doc/architecture.md
 ---
 
 # ADR-0038: One Rust core, a DOM shell for the browser and desktop, a Flutter shell for phones
@@ -251,3 +260,19 @@ layout is a shell's, and each shell decides how it lays cards out.
 Supersedes [ADR-0037](0037-web-is-a-supported-target.md) as said above,
 keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
+
+## Revisions
+
+- **2026-09-16** — `F096` stood the core up and proved the two claims it
+  could sink on. r5 held as written: SQLite runs in a Web Worker over the
+  origin private file system through `rusqlite` over `sqlite-wasm-rs`,
+  a row survives a worker reload in Firefox and Chromium, and the
+  fallback the task allowed — a second storage backend through
+  JavaScript interop — was not needed. The crypto suite passes one
+  vector set, produced by the Dart client, natively and through both
+  bindings. The settled-cost unlock in the worker took about 0.1 s
+  against the 3.1 s ADR-0037 measured on the main thread; the number and
+  why the two differ are in
+  [`0037-web-is-a-supported-target/unlock-measurement.md`](0037-web-is-a-supported-target/unlock-measurement.md).
+  `built` moves to `partial`; what is described is in
+  [`core/doc/architecture.md`](../../core/doc/architecture.md).

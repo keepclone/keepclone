@@ -1,0 +1,17 @@
+[
+  {
+    "name": "ascending bytes",
+    "id_key": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+    "settings": "3d3b67b9-c2e2-4da4-83c7-1ee0509ccddc"
+  },
+  {
+    "name": "all zero",
+    "id_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "settings": "29c5fa02-d3ea-4192-9368-dc83a45d81be"
+  },
+  {
+    "name": "all 0xff",
+    "id_key": "__________________________________________8",
+    "settings": "32e39d8a-1b96-4050-af53-406b92040b7d"
+  }
+]

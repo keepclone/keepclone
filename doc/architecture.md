@@ -17,7 +17,9 @@ That is the entire protocol. Everything below is a consequence.
 > [What is not built yet](architecture/scope-and-limits.md) lists what remains.
 
 > **Direction, 2026-09-16.** The pages below describe what is built. Four
-> decisions redraw the client and the note's rows and none is built yet:
+> decisions redraw the client and the note's rows, and only the first has
+> begun — the core stands, without a note or a shell yet
+> ([`core/doc/architecture.md`](../core/doc/architecture.md)):
 > one Rust core with a DOM shell and a Flutter shell
 > ([ADR-0038](adr/0038-one-rust-core-and-a-shell-per-platform.md)), a note
 > as a CRDT document of our own
@@ -50,6 +52,8 @@ Component-local detail lives next to the code:
   layering, the editor, state management
 - [`backend/doc/architecture.md`](../backend/doc/architecture.md) — Spring
   layering, persistence styles, deployment
+- [`core/doc/architecture.md`](../core/doc/architecture.md) — the Rust
+  core: the facade a shell sees, the two bindings, storage on both targets
 - [`doc/adr/`](adr/) — the decisions, and why they were made
 - [`doc/prototype.md`](prototype.md) — product scope and what is out of it
 - [`doc/security.md`](security.md) — what the server can and cannot learn

@@ -1,0 +1,22 @@
+id: bindings-flutter
+title: The core for the Flutter shell — the flutter_rust_bridge crate, and the Dart package generated from it
+
+owns:
+  - core/bindings/flutter/**
+  - frontend/packages/keepclone_core/lib/**
+  - frontend/packages/keepclone_core/test/**
+
+may_depend_on:
+  - slice: application
+    via:
+      - core/crates/keepclone-core/src/lib.rs
+    why: >-
+      `api.rs` is the facade function for function, with bytes as
+      `Vec<u8>` and each facade error as a struct the generator turns
+      into a Dart exception class.
+
+approved_exceptions: []
+
+doc:
+  - core/doc/slices/bindings-flutter/bindings-flutter.md
+  - core/doc/architecture/bindings.md

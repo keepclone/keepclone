@@ -1,0 +1,8 @@
+max_width = 80
+# The generator for the Flutter binding formats `frb_generated.rs` with a
+# bare `rustfmt`, which without this line sorts imports the 2015 way while
+# `cargo fmt` follows the crates' 2024 edition; with it both write the
+# same bytes, which is what lets the done gate ask whether regenerating
+# changed anything.
+edition = "2024"
+style_edition = "2024"

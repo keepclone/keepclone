@@ -1,10 +1,10 @@
 version: "1.0"
 
 description: >
-  The record format for the slice registries: frontend/doc/slices/ and
-  backend/doc/slices/. One schema covers both, because one tool reads both
-  and the two components are cut on the same idea — a slice owns paths, and
-  reaches another slice through a named port.
+  The record format for the slice registries: frontend/doc/slices/,
+  backend/doc/slices/ and core/doc/slices/. One schema covers all three,
+  because one tool reads them and the components are cut on the same idea
+  — a slice owns paths, and reaches another slice through a named port.
 
   A slice is a directory holding `meta.yml` and a prose page. The fields
   below are what a program can check; the page is what a reader needs. Both
@@ -60,6 +60,16 @@ registries:
     directory: backend/doc/slices/
     source_roots: [backend/src/main]
     test_roots: [backend/src/test]
+
+  # The Rust core and the two bindings over it. The Dart half of the
+  # Flutter binding lives under frontend/ because `fvm` runs only there,
+  # and is this registry's all the same: it is generated from the core's
+  # crate and nothing under frontend/lib imports it.
+  core:
+    directory: core/doc/slices/
+    source_roots: [core/crates, core/bindings,
+                   frontend/packages/keepclone_core/lib]
+    test_roots: [frontend/packages/keepclone_core/test]
 
 slice_directory:
 
@@ -251,6 +261,11 @@ imports:
     either language is one `registries:` block above and no code change.
     Both are read only at the start of a line, which is what stops a fully
     qualified name in a comment becoming an edge nobody wrote.
+
+    Any other extension is owned and not opened. The core's `.rs`, `.js`
+    and `.html` fall into a slice, so "which slice is this?" is answered
+    for them, but no import is read: its `may_depend_on` is the map, and
+    Cargo's crate graph is what enforces it.
 
   reported: >
     error   — an import crossing a boundary no `via` covers and no

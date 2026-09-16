@@ -1,0 +1,12 @@
+[
+  {
+    "name": "keypair 1, drawn by Dart",
+    "private_key": "sFldVfIu30UPG7jEiDZwHtmUBRMfQJHBZGZjeWQuQk8",
+    "public_key": "avYF-ruSlm-j7ZLlloqlKySHhnv-O_IXpLg9FeJp6zw"
+  },
+  {
+    "name": "keypair 2, drawn by Dart",
+    "private_key": "sCm7WY3XHF-UgPNcPSfc3-D1YjhjyIEZ4fK5qqSIU2Q",
+    "public_key": "I5xeRv1Rp-7nZeQQIJhPodBVDAvZr7yomgWgo0Lc6QA"
+  }
+]

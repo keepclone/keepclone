@@ -1,0 +1,97 @@
+# Core Architecture
+
+How the Rust core is built. **The sync model is not described here** —
+it spans both sides of the wire, so it lives once in
+[`doc/architecture.md`](../../doc/architecture.md) at the repo root, with
+the reasoning in [`doc/adr/`](../../doc/adr/README.md). This covers only
+what is local to the core: the boundary a shell sees, the two bindings
+over it, and what is proven on each target.
+
+> **What is built.** The workspace, the crypto suite against one vector
+> set, SQLite on both targets with a migration mechanism, and a facade
+> both bindings expose — the two claims ADR-0038 could sink on, proven.
+> Nothing here knows what a note is yet; the document, the wire, the
+> five ports and the shells arrive with the tasks that follow.
+
+```text
+CD  the workspace                                 (dashed: generated)
+
+ bindings/flutter ─────┐          ┌───── bindings/wasm
+   api.rs              │          │        lib.rs, check/
+   frb_generated.rs ┄┄┄┼┄┄┐       │
+                       ▼  ┆       ▼
+                crates/keepclone-core            the facade: unlock,
+                       │  ┆       │              stretch, the primitives,
+            ┌──────────┘  ┆       └──────────┐   Storage
+            ▼             ┆                  ▼
+ crates/keepclone-crypto  ┆       crates/keepclone-storage
+   aead-1, keyring,       ┆         rusqlite on both targets;
+   record ids, vectors/   ┆         OPFS VFS in a browser worker
+                          ┆
+ frontend/packages/keepclone_core/lib/src/rust/ ┄┘
+   the Dart half of the Flutter binding, generated, committed
+```
+
+| Page | What you will find there |
+|---|---|
+| [How the core is cut](slices/README.md) | Five slices — three crates and two bindings — what each owns, the edges Cargo enforces and the registry maps, and why the Dart package under `frontend/` is the core's |
+| [The crypto crate](architecture/crypto.md) | `aead-1` against `doc/encryption.md`: the surface and how it mirrors the Dart suite, the six vector files and where they come from, what the vectors forced on the Rust API, and the pin on `p` restated for Rust |
+| [Storage on two targets](architecture/storage.md) | One `rusqlite` on both, where the file lives on each, the OPFS pool VFS and why it exists only in a worker, the migration list, the two build-time facts a wasm build fails on, and the fallback that was not taken |
+| [The two bindings](architecture/bindings.md) | `wasm-bindgen` and `flutter_rust_bridge` over one facade, what is committed and why, how each is built and checked, the browser check and what it proves, and the version pins that have to agree |
+
+## The boundary
+
+**A shell sees `keepclone-core` and nothing behind it.** Both binding
+crates depend on the facade alone; the crypto and storage crates are not
+re-exported. What the facade does not expose does not exist for a shell,
+and today it exposes the unlock, the stretch a shell times, the `aead-1`
+primitives one by one, a `Storage` handle and a version string. The
+primitives are there so the conformance vectors pass through each
+binding and a failing one names what moved, not because a shell seals
+anything itself.
+
+**Everything crosses as strings and byte slices**, errors as enums with
+a message for the person behind the shell. The one asymmetry is the
+browser's: `install_web_storage` exists only for `wasm32` and the
+`wasm` binding folds it into an asynchronous `openStorage`, because the
+OPFS VFS has to be installed in the worker before the first open.
+
+## The pins
+
+```yaml
+core/rust-toolchain.toml:  channel 1.98.1, target wasm32-unknown-unknown;
+                           read from the directory cargo starts in, so
+                           every toolbox row is `cd core && …`
+core/Cargo.lock:           every crate — rusqlite 0.40, sqlite-wasm-rs 0.5,
+                           sqlite-wasm-vfs 0.2, wasm-bindgen 0.2.128,
+                           flutter_rust_bridge =2.13.0 among them
+wasm-pack 0.15.0:          installed outside the repository; fetches the
+                           wasm-bindgen CLI at the version Cargo.lock names
+flutter_rust_bridge:       2.13.0 exactly, on three sides — the generator,
+                           the crate, the pub package (bindings.md)
+playwright 1.63.0:         only to fetch a Chromium; the version names the
+                           build (Chrome for Testing 153.0.8010.12)
+clang >= 14, wasm32 target: a machine prerequisite no pin carries; the C
+                           in sqlite-wasm-rs needs it (storage.md)
+```
+
+**A fresh checkout needs one thing the pins do not install: a system
+`clang`, version 14 or newer, able to target `wasm32`.** Only the wasm
+build of the core needs it — `sqlite-wasm-rs` compiles SQLite's C
+through it — so `cargo test` and the Flutter binding build without it.
+A wasm build that fails on `[[noreturn]]` is a clang older than 14, or
+the `CFLAGS_wasm32_unknown_unknown` line missing from
+`core/.cargo/config.toml`; the detail is under its own heading on
+[`architecture/storage.md`](architecture/storage.md).
+
+Every command has a row in [`doc/toolbox.md`](../../doc/toolbox.md);
+[`core/CLAUDE.md`](../CLAUDE.md) carries the stack rules.
+
+**The traps are on the pages their subjects are on**, each under a
+heading that states the claim and carrying the paths it is about:
+`getrandom` and the C compiler on [`storage.md`](architecture/storage.md),
+the generator's demands on [`bindings.md`](architecture/bindings.md),
+the pin on `p` on [`crypto.md`](architecture/crypto.md). `cairn context
+<path>` is what finds them, and
+[`doc/architecture/traps/schema.yml`](../../doc/architecture/traps/schema.yml)
+is the format.

@@ -1,0 +1,21 @@
+name: keepclone_core
+description: "The Dart half of the Flutter binding to the Rust core"
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=1.17.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_rust_bridge: 2.13.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  checks: ^0.3.1
+
+flutter:

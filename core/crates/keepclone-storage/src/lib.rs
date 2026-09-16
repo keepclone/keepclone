@@ -1,0 +1,105 @@
+//! The core's database: one `Storage` over SQLite, with a backend per
+//! target. Natively the C library is compiled in through `rusqlite`; on
+//! `wasm32-unknown-unknown` the same `rusqlite` runs over `sqlite-wasm-rs`,
+//! and the file lives in the origin private file system behind the
+//! synchronous-access-handle pool VFS (ADR-0038 r5). What a caller sees is
+//! the same on both: open, migrate, read and write the `meta` table, close.
+//!
+//! The schema is versioned in `PRAGMA user_version` and grows only through
+//! [`migrations`]; nothing here reads a note, because there is no note yet.
+
+mod migrations;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod native;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub mod web;
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use native as backend;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+use web as backend;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+pub use migrations::LATEST_VERSION;
+
+/// An open database.
+pub struct Storage {
+    connection: Connection,
+}
+
+impl Storage {
+    /// Opens the database at `location`, creating it when it is not
+    /// there. Natively that is a file path (or `:memory:`); in a browser
+    /// worker it is a file name inside the OPFS pool, which
+    /// [`web::install_vfs`] must have installed in this worker first.
+    pub fn open(location: &str) -> Result<Self, StorageError> {
+        let connection = backend::open(location)?;
+        Ok(Self { connection })
+    }
+
+    /// The name of the SQLite VFS this build opens on.
+    pub fn vfs_name() -> &'static str {
+        backend::VFS_NAME
+    }
+
+    /// Brings the schema up to [`LATEST_VERSION`] and returns it. A
+    /// database already ahead of this build is refused, not rewritten.
+    pub fn migrate(&mut self) -> Result<u32, StorageError> {
+        migrations::apply(&mut self.connection)
+    }
+
+    /// The schema version the file carries, `0` before any migration.
+    pub fn schema_version(&self) -> Result<u32, StorageError> {
+        migrations::current_version(&self.connection)
+    }
+
+    /// A row of the `meta` table, or `None` when the key was never set.
+    pub fn get(&self, key: &str) -> Result<Option<String>, StorageError> {
+        let value = self
+            .connection
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value)
+    }
+
+    /// Writes a row of the `meta` table, replacing what was there.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), StorageError> {
+        self.connection.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Closes the connection, reporting what SQLite could not flush.
+    pub fn close(self) -> Result<(), StorageError> {
+        self.connection.close().map_err(|(_, error)| error)?;
+        Ok(())
+    }
+}
+
+/// What can go wrong between a caller and the file.
+#[derive(Debug, thiserror::Error)]
+pub enum StorageError {
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    /// The file was written by a newer core than this one.
+    #[error(
+        "the database is at schema version {found}, this build knows {known}"
+    )]
+    SchemaAhead { found: i64, known: u32 },
+    /// Only raised in a browser: `open` ran before the VFS was installed
+    /// in this worker.
+    #[error("the OPFS VFS is not installed in this worker")]
+    VfsNotInstalled,
+    /// Only raised in a browser: installing the VFS failed, which is what
+    /// happens outside a dedicated worker or without OPFS.
+    #[error("the OPFS VFS could not be installed: {0}")]
+    Vfs(String),
+}

@@ -86,7 +86,7 @@ record's `## Revisions` section and in git.
 | [0035](0035-an-accounts-storage-is-bounded.md) | An account's storage is bounded per deployment, and the ceiling never refuses a way out | System | Accepted, built |
 | [0036](0036-a-hosted-plan-is-a-blind-signed-entitlement.md) | A hosted plan reaches the server as a blind-signed entitlement, so the control plane never learns an account | Auth | Accepted, not built |
 | [0037](0037-web-is-a-supported-target.md) | Web is a supported target, best-effort by construction | Client | Superseded by [0038](0038-one-rust-core-and-a-shell-per-platform.md) |
-| [0038](0038-one-rust-core-and-a-shell-per-platform.md) | One Rust core, a DOM shell for the browser and desktop, a Flutter shell for phones | Client | Accepted, not built |
+| [0038](0038-one-rust-core-and-a-shell-per-platform.md) | One Rust core, a DOM shell for the browser and desktop, a Flutter shell for phones | Client | Accepted, partly built; the workspace, the crypto suite and SQLite on both targets are; the document, sync, the ports and both shells are not |
 | [0039](0039-a-note-is-a-crdt-document-of-our-own.md) | A note is a CRDT document of our own, and the core is its editor | Client | Accepted, not built |
 | [0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md) | Notes sync as encrypted CRDT deltas with checkpoints; the log stays blind and linear | System | Accepted, not built |
 | [0041](0041-note-payloads-are-padded.md) | Note payloads are padded to a 512-byte floor and Padmé above it | Encryption | Accepted, not built |

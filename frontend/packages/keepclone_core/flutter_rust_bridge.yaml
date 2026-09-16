@@ -1,0 +1,9 @@
+# The generator reads this from the package directory, so the paths are
+# relative to it. The Rust half is the frb crate in the core workspace;
+# the Dart half lands in lib/src/rust/ and is committed, as is
+# frb_generated.rs beside api.rs, so nothing here needs the generator to
+# build or test.
+rust_root: ../../../core/bindings/flutter
+rust_input: crate::api
+dart_output: lib/src/rust
+dart_format_line_length: 80

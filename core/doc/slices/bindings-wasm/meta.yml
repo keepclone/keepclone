@@ -1,0 +1,20 @@
+id: bindings-wasm
+title: The core for a browser worker — the wasm-bindgen crate, and the page and worker that check it
+
+owns:
+  - core/bindings/wasm/**
+
+may_depend_on:
+  - slice: application
+    via:
+      - core/crates/keepclone-core/src/lib.rs
+    why: >-
+      `lib.rs` is the facade function for function, with bytes as
+      `Uint8Array`, errors as JavaScript `Error`s, and the VFS install
+      folded into an asynchronous `openStorage`.
+
+approved_exceptions: []
+
+doc:
+  - core/doc/slices/bindings-wasm/bindings-wasm.md
+  - core/doc/architecture/bindings.md

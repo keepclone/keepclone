@@ -1,11 +1,12 @@
 # The slice registries
 
-Two registries, one per component, and one schema over both:
+Three registries, one per component, and one schema over all of them:
 
 | Registry | Covers | Page |
 |---|---|---|
 | [`frontend/doc/slices/`](../../../frontend/doc/slices/README.md) | `frontend/lib`, `frontend/test` | how the client is cut |
 | [`backend/doc/slices/`](../../../backend/doc/slices/README.md) | `backend/src/main`, `backend/src/test` | how the server is cut |
+| [`core/doc/slices/`](../../../core/doc/slices/README.md) | `core/crates`, `core/bindings`, `frontend/packages/keepclone_core` | how the core is cut |
 
 The format is [`schema.yml`](schema.yml) beside this page, and
 `cairn arch check` is what says a registry is still true — a field the
@@ -14,7 +15,13 @@ port that no longer exists. The pre-commit hook runs it after `adr check`.
 
 The registries live beside the code rather than here because the slices of
 a component are local to it. What is shared is this schema and this page:
-one format, so a tool reads both, and one place saying what the word means.
+one format, so a tool reads all of them, and one place saying what the
+word means.
+
+The core's registry is a map where the other two are a rule: the check
+opens `.dart` and `.kt` files and no `.rs`, so its `may_depend_on`
+records what Cargo's crate graph enforces, and every path under its roots
+is owned all the same.
 
 ## What the word means
 
@@ -28,7 +35,8 @@ C4 component:  a slice — one directory in a registry
 ```
 
 So `frontend` is a container with eight components in it, and this
-repository calls those eight the client's slices. Reading a C4 diagram
+repository calls those eight the client's slices; `core` is a container
+with five. Reading a C4 diagram
 against these registries needs that one substitution and nothing else.
 
 ## What a slice record says

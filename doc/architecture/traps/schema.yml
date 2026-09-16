@@ -106,6 +106,7 @@ scanned:
     - doc/
     - frontend/doc/
     - backend/doc/
+    - core/doc/
 
   exclusions:
 

@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>keepclone core check</title>
+<!--
+  Spawns the worker twice: the first run does everything, the second is a
+  fresh worker reading back what the first one wrote — which is the
+  property under test, a row surviving a worker's death. Nothing here
+  touches the core on the main thread. The combined result is posted to
+  the node script serving this page; the <pre> is for a person watching.
+-->
+<pre id="out">running…</pre>
+<script type="module">
+  const out = document.getElementById('out');
+
+  function runWorker(mode) {
+    return new Promise((resolve) => {
+      const worker = new Worker(`/worker.js?mode=${mode}`, { type: 'module' });
+      const finish = (value) => {
+        worker.terminate();
+        resolve(value);
+      };
+      worker.onmessage = (event) => finish(event.data);
+      worker.onerror = (event) =>
+        finish({ ok: false, error: `worker error: ${event.message}` });
+      worker.onmessageerror = () =>
+        finish({ ok: false, error: 'worker message could not be read' });
+    });
+  }
+
+  const result = {
+    page: {
+      crossOriginIsolated: self.crossOriginIsolated,
+      userAgent: navigator.userAgent,
+    },
+  };
+  result.first = await runWorker('full');
+  result.second = await runWorker('storage');
+  out.textContent = JSON.stringify(result, null, 2);
+  await fetch('/result', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(result),
+  });
+</script>

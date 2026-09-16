@@ -1,0 +1,205 @@
+# The two bindings
+
+One facade, two ways in. Both binding crates depend on `keepclone-core`
+alone and mirror it function for function, so a vector that fails
+through either names the same primitive it would name through `cargo
+test`.
+
+```yaml
+bindings/wasm:      wasm-bindgen; crate-type cdylib; bytes as Uint8Array,
+                    errors as JsError, camelCase js_name; openStorage is
+                    async and installs the OPFS VFS itself
+bindings/flutter:   flutter_rust_bridge 2.13.0; crate-type cdylib +
+                    staticlib; api.rs is what the generator reads,
+                    frb_generated.rs what it wrote; the Dart half is
+                    frontend/packages/keepclone_core/lib/src/rust/
+```
+
+## What is committed, and why
+
+Both generated halves — `frb_generated.rs` and the four Dart files — are
+tracked, unlike `frontend/lib/_gen/`. `cargo test` and the package's
+`fvm flutter test` then need no generator installed, and the pin lives
+in the generated headers where a mismatch is visible in a diff. The
+cost is a gate line: a task that touches `api.rs` proves regenerating
+changes nothing by hashing the five files before and after (`md5sum`,
+because `git status` cannot see a change inside an untracked path).
+`pkg/`, wasm-pack's output, is ignored: it is a build, not a seam.
+
+## How each is built and checked
+
+```yaml
+wasm:
+  build:  cd core && wasm-pack build bindings/wasm --release --target web
+          # pkg/keepclone_wasm.js, keepclone_wasm_bg.wasm (~1.8 MB, wasm-opt)
+  check:  node core/bindings/wasm/check/check.mjs --browser firefox
+          node core/bindings/wasm/check/check.mjs --browser chromium
+  faster: cd core && cargo build --target wasm32-unknown-unknown \
+              -p keepclone-wasm
+          cd core && cargo clippy --target wasm32-unknown-unknown \
+              -p keepclone-wasm -- -D warnings
+flutter:
+  build:  cd core && cargo build -p keepclone-flutter
+          # core/target/debug/libkeepclone_flutter.so
+  test:   cd frontend/packages/keepclone_core && fvm flutter test
+          # opens the .so through ExternalLibrary.open; KEEPCLONE_CORE_LIB
+          # names another file; fails, not skips, when it is not built
+  regen:  cd frontend/packages/keepclone_core \
+              && flutter_rust_bridge_codegen generate
+```
+
+The native `cargo` lines never see the wasm target: `cargo clippy
+--all-targets` compiles every binding crate for the host, so the Flutter
+crate's `api.rs` has to compile natively (it does; `install_web_storage`
+does not exist there) and the wasm crate's `lib.rs` too — but only the
+`wasm-pack` line proves the target-gated half of the storage crate still
+builds. `doc/toolbox.md` has a row for each line.
+
+## The browser check
+
+`check.mjs` serves `pkg/`, `check/` and the vector files from a Node
+server on `127.0.0.1` with every `add_header` line **parsed from
+`frontend/nginx.conf`** — never copied, so the check and the deployment
+cannot drift apart — launches the browser headless on a throwaway
+profile, waits for the page to POST one JSON result, prints it as YAML
+and exits 0 only when every field of its verdict passed. A timeout prints
+what arrived, so the output names the step that died.
+
+`index.html` spawns a module worker in `full` mode, terminates it, spawns
+a fresh one in `storage` mode and combines the two reports. `worker.js`
+is the reference for driving a vector file through a binding: init,
+`openStorage` on OPFS, migrate, bump a counter row, then each vector
+file through the wasm module — the aad-mismatch entry expected to refuse,
+the wrong secret expected to be `WrongSecret` and nothing more — and
+`performance.now()` around the settled-cost unlock.
+
+```yaml
+verdict:                    # what exit 0 means
+  pageIsolated: true          crossOriginIsolated on the page
+  workerIsolated: true        and inside the worker
+  bothWorkersFinished: true
+  onOpfsVfs: true             vfs: "opfs-sahpool"
+  migratedToOne: true
+  rowSurvivedWorkerReload: true   counterBefore: 1, counterAfter: 2
+                                  in the second worker
+  everyVectorFilePassed: true
+  unlockTimed: true           unlockMs at m=65536 t=2 p=1
+```
+
+Playwright is not the driver — stock Firefox cannot be driven by it, and
+`firefox --headless <url>` plus `chrome --headless=new <url>` need none.
+It is used for one thing, fetching a Chromium build, and the script takes
+`--browser firefox|chromium [--executable <path>]`. Firefox 153 headless
+on a fresh profile ran a module worker and OPFS with no pref set;
+Chromium is launched with `--no-sandbox`. The measured unlock — about
+0.1 s in both browsers, twenty-fold under the Dart→JS build's 3.1 s — is
+recorded beside the old number in
+[`doc/adr/0037-web-is-a-supported-target/unlock-measurement.md`](../../../doc/adr/0037-web-is-a-supported-target/unlock-measurement.md).
+
+## `flutter_rust_bridge` is one exact version on three sides
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/Cargo.toml
+    - frontend/packages/keepclone_core/pubspec.yaml
+    - frontend/packages/keepclone_core/pubspec.lock
+```
+
+The generator, the `flutter_rust_bridge` crate in
+`core/bindings/flutter/Cargo.toml` (`=2.13.0`) and the pub package in
+`frontend/packages/keepclone_core/pubspec.yaml` (`2.13.0`, no caret) have
+to agree, and the library refuses to start at run time when the Dart and
+Rust halves differ — so a caret on either side is a future failure the
+analyzer cannot see. The number is tied to the Flutter pin through the
+Dart package's SDK constraint: 2.13.0 needs Dart `>=3.9.2`, which Flutter
+3.41.9 (`frontend/.fvmrc`, ADR-0010) ships and 3.32.0 did not — the pin
+moved to 2.13.0 with that Flutter bump. A bump moves all three in one
+commit, regenerates both halves, and follows — never precedes — a
+Flutter bump.
+
+## An opaque type crossing frb must be `Sync`
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/api.rs
+```
+
+The generator shares an opaque value between threads behind a lock that
+needs `Sync`, and `rusqlite::Connection` is `Send` and not `Sync`. That
+is why `api.rs` wraps the facade's `Storage` in
+`Mutex<Option<keepclone_core::Storage>>` with `&self` methods:
+`close(&self)` takes the inner out, and a call afterwards is
+`StorageErrorKind::Closed`. Handing the generator a `Connection`-holding
+type directly fails the build sixteen ways that all say the same thing.
+
+## An enum with fields in `api.rs` demands `freezed`
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/api.rs
+```
+
+frb turns an enum with data into `freezed` classes and refuses to
+generate without `freezed` in the package's `dev_dependencies`, which
+would put `build_runner` and a second generated layer into a package
+whose point is that it needs no generator to test. So every error the
+binding exposes is a struct with a plain `kind` enum and a `message` —
+`UnlockError{kind}`, `CryptoError{kind}`, `StorageError{kind}`,
+`StretchError{message}` — and each becomes a Dart class implementing
+`FrbException` that a caller switches on. `usize` crosses as `BigInt`
+unless the 64-bit option is on, so `hkdf_sha256` takes `length: u32`.
+
+## The generated Rust needs `unsafe`, and the workspace forbids it
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/Cargo.toml
+    - core/bindings/flutter/src/lib.rs
+```
+
+`frb_generated.rs` carries `#[unsafe(no_mangle)]` and `unsafe {}` blocks
+for the C ABI, and a workspace-level `forbid(unsafe_code)` cannot be
+allowed back for one module. The crate therefore does not take `[lints]
+workspace = true`: it carries its own table — `unsafe_code = "deny"`,
+`unwrap_used`/`expect_used` denied, the same rule for every hand-written
+line — and `lib.rs` puts `#[allow(unsafe_code, clippy::unwrap_used,
+clippy::expect_used)]` on `mod frb_generated;` alone. It also declares
+`unexpected_cfgs` with `check-cfg = ['cfg(frb_expand)']`, or `-D
+warnings` fails on the `frb` macro's cfg probe.
+
+## `rustfmt`'s style edition has to match the crates' edition
+
+```yaml
+trap:
+  binds:
+    - core/rustfmt.toml
+```
+
+The generator formats `frb_generated.rs` with a bare `rustfmt`, which
+without a style edition sorts imports the 2015 way, while `cargo fmt`
+follows the crates' 2024 edition. The regenerated file then differs from
+the committed one by three `use` lines and the regeneration gate is never
+a no-op. `core/rustfmt.toml` sets `edition` and `style_edition = "2024"`
+so both write the same bytes.
+
+## The generated default loader path is not the workspace's target dir
+
+```yaml
+trap:
+  binds:
+    - frontend/packages/keepclone_core/**
+```
+
+`RustLib.kDefaultExternalLibraryLoaderConfig` points at
+`../../../core/bindings/flutter/target/release/`, a crate-local target
+directory a workspace never writes — the build lands in `core/target/`.
+The package's test passes the path explicitly through
+`ExternalLibrary.open`, and the shell's loader configuration has to as
+well. `ExternalLibrary` itself is not exported by
+`package:flutter_rust_bridge`'s public entry in 2.13.0, only by
+`flutter_rust_bridge_for_generated.dart`; the package's barrel re-exports
+it so a caller needs one import.

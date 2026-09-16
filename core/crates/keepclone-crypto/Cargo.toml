@@ -1,0 +1,30 @@
+[package]
+name = "keepclone-crypto"
+description = "aead-1: the primitives, the keyring and the record ids"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+argon2 = { workspace = true }
+base64 = { workspace = true }
+chacha20poly1305 = { workspace = true }
+getrandom = { workspace = true }
+hkdf = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+x25519-dalek = { workspace = true }
+zeroize = { workspace = true }
+
+# getrandom 0.4 has no default source on wasm32-unknown-unknown: the
+# feature picks its JavaScript backend and `core/.cargo/config.toml`
+# carries the matching `--cfg`. Both, or the build fails in random.rs.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] }

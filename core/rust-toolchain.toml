@@ -1,0 +1,7 @@
+# ADR-0010: the toolchain travels with the repository. rustup reads this
+# file from the directory a cargo command runs in, which is why every
+# toolbox row starts with `cd core`.
+[toolchain]
+channel = "1.98.1"
+targets = ["wasm32-unknown-unknown"]
+components = ["rustfmt", "clippy"]

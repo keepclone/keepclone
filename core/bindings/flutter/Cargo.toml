@@ -1,0 +1,31 @@
+[package]
+name = "keepclone-flutter"
+description = "The core for the Flutter shell, through flutter_rust_bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+# Not `workspace = true`: the generated `frb_generated.rs` carries the
+# `unsafe` the C ABI needs, and a workspace `forbid` cannot be allowed
+# back for one module. `deny` here with an `allow` on that module in
+# `lib.rs` is the same rule for every line a person writes.
+[lints.rust]
+unsafe_code = "deny"
+# The generator's `frb` macro reads `--cfg frb_expand` under `cargo expand`;
+# telling rustc the name exists is what keeps `-D warnings` quiet about it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[dependencies]
+# The one exact pin, beside the pub package's and the generator's
+# (`doc/toolbox.md`): the library refuses to start when the halves differ.
+flutter_rust_bridge = "=2.13.0"
+keepclone-core = { workspace = true }

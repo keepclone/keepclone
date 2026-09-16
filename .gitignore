@@ -9,3 +9,9 @@
 # The operator's real database password and deployment addresses;
 # .env.example is the tracked one.
 .env
+
+# The Rust core's build output and the wasm check's fetched pieces
+core/target/
+core/bindings/wasm/pkg/
+core/bindings/wasm/check/node_modules/
+frontend/packages/keepclone_core/.dart_tool/

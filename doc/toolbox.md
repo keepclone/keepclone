@@ -172,6 +172,262 @@ them reads.
 python3 -m unittest discover -s bin/tests
 ```
 
+### `cd core && cargo fmt --check`
+
+**Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
+
+Formatting over the Rust core, as a check rather than a rewrite: it
+exits non-zero and prints the diff `rustfmt` would make. `cargo fmt`
+without `--check` applies it. Run before clippy and before proposing a
+commit, so the diff is about the change rather than about whitespace.
+`cd core` is what selects the pinned toolchain: `core/rust-toolchain.toml`
+names the channel and rustup reads it from the directory the command
+runs in ([ADR-0010](adr/0010-toolchains-pinned-in-repo.md)).
+
+```sh
+cd core && cargo fmt --check
+cd core && cargo fmt
+```
+
+### `cd core && cargo clippy --all-targets -- -D warnings`
+
+**Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
+
+Lints over every crate in the workspace, tests included, with every
+warning promoted to an error: a change is not done while this is not
+clean. It catches the `unwrap` a test-only habit let into a library, the
+needless clone and the unused `Result`. The first run in a checkout
+downloads the toolchain and the wasm target the pin names, which is the
+one time it needs the network.
+
+```sh
+cd core && cargo clippy --all-targets -- -D warnings
+```
+
+### `cd core && cargo test`
+
+**Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
+
+Unit tests over every crate, natively. The crypto crate's tests read the
+vector files under `core/crates/keepclone-crypto/vectors/`, so a green
+run says the Rust `aead-1` agrees with what the Dart client produced —
+the vectors are the contract between the two, not a fixture. It reaches
+no network and no browser; the wasm half of the same suite is a check of
+its own.
+
+One test runs Argon2id at the settled cost of 64 MiB and takes about a
+second; the rest run at a cheap cost, so a slow suite is a regression
+and not the unlock repeated.
+
+```sh
+cd core && cargo test
+cd core && cargo test -p keepclone-crypto
+```
+
+### `cd frontend && CRYPTO_VECTORS_WRITE=1 fvm flutter test test/core/crypto_vectors_test.dart`
+
+**Who** both · **Reference**
+[`frontend/test/core/crypto_vectors_test.dart`](../frontend/test/core/crypto_vectors_test.dart)
+
+Regenerates the conformance vectors the Rust core is tested against,
+from the Dart client, which is the reference implementation of `aead-1`
+until the Flutter shell is re-plumbed
+([ADR-0038](adr/0038-one-rust-core-and-a-shell-per-platform.md) r7).
+Without the variable the same test **reads** the committed files and
+recomputes every output, which is what keeps the reference honest
+against a `package:cryptography` upgrade; with it the test **writes**
+them.
+
+**A rewrite is never a no-op diff.** The inputs are constants in the
+test, but a nonce, a salt and a keypair are drawn by Dart on each write,
+so every sealed entry changes. Regenerate only when the Dart reference
+changes, and say so in the log of the task that did it.
+
+```sh
+cd frontend && CRYPTO_VECTORS_WRITE=1 \
+    fvm flutter test test/core/crypto_vectors_test.dart
+cd frontend && fvm flutter test test/core/crypto_vectors_test.dart
+```
+
+### `cd core && wasm-pack build bindings/wasm --release --target web`
+
+**Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
+
+The core compiled for the browser: the wasm-bindgen binding crate, its
+SQLite compiled in, as an ES module under `core/bindings/wasm/pkg/`
+(ignored). It is the build the browser check below loads, and the one
+line that proves the workspace still compiles for
+`wasm32-unknown-unknown` — the native `cargo` lines never see the
+target-gated half of the storage crate, nor whether `getrandom` still
+has its JavaScript backend chosen in `core/.cargo/config.toml`.
+
+`wasm-pack` is 0.15.0, installed outside the repository with
+`cargo install wasm-pack --version 0.15.0 --locked`; what it pins is
+not itself but the `wasm-bindgen` CLI, which it fetches at the version
+`core/Cargo.lock` names ([ADR-0010](adr/0010-toolchains-pinned-in-repo.md)).
+`cd core` is what makes it read `rust-toolchain.toml` and
+`.cargo/config.toml`. The second and third lines are the faster
+questions — does it compile, is it clean — without the JavaScript glue.
+
+**It needs a system `clang` that can target wasm32** — the SQLite C is
+compiled by `sqlite-wasm-rs` through `cc`, and no Rust pin carries a C
+compiler. Ubuntu's clang 14 does, once `.cargo/config.toml` asks it for
+the C23 dialect the crate's shim uses (`CFLAGS_wasm32_unknown_unknown`);
+a build failing on `[[noreturn]]` is that line missing or a clang older
+than 14.
+
+```sh
+cd core && wasm-pack build bindings/wasm --release --target web
+cd core && cargo build --target wasm32-unknown-unknown -p keepclone-wasm
+cd core && cargo clippy --target wasm32-unknown-unknown \
+    -p keepclone-wasm -- -D warnings
+```
+
+### `node core/bindings/wasm/check/check.mjs --browser <firefox|chromium>`
+
+**Who** both · **Reference**
+[`core/bindings/wasm/check/check.mjs`](../core/bindings/wasm/check/check.mjs)
+
+The core in a real browser worker, headless: serves the wasm build, the
+check page and the vectors with the isolation headers **parsed from
+`frontend/nginx.conf`**, launches the browser on a throwaway profile,
+and waits for the page to post one result. That result says whether the
+page was cross-origin isolated, which VFS SQLite opened on, that
+migration reached its version, that a row written by one worker was
+read back by a fresh one after the first was terminated, that every
+vector file passed through the wasm binding, and how long the
+settled-cost unlock took inside the worker. It prints the result as
+YAML and exits 0 only when every field passed; a timeout prints what
+arrived and exits 1, so the output names the step that died.
+
+It needs the wasm build above to have run. Firefox is the system one;
+Chromium is the build Playwright fetches (the row below), found under
+`~/.cache/ms-playwright/` unless `--executable` says otherwise. Safari
+is not run here. It reaches no stack and no network beyond `127.0.0.1`.
+
+```sh
+node core/bindings/wasm/check/check.mjs --browser firefox
+node core/bindings/wasm/check/check.mjs --browser chromium
+node core/bindings/wasm/check/check.mjs --browser chromium \
+    --executable /path/to/chrome
+```
+
+### `npx playwright@1.63.0 install chromium`
+
+**Who** both · **Reference**
+[`core/bindings/wasm/check/check.mjs`](../core/bindings/wasm/check/check.mjs)
+
+Fetches a Chromium the browser check can drive, into
+`~/.cache/ms-playwright/`, and nothing else: Playwright is not the
+driver, `chrome --headless` needs none. The version is typed because
+it is the pin — each Playwright release names one Chromium build, and
+1.63.0 names 1243, Chrome for Testing 153.0.8010.12. Bump both here
+and in the result of the task that did it. Needs the network once.
+
+```sh
+npx playwright@1.63.0 install chromium
+```
+
+### `cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked`
+
+**Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
+
+Installs the generator for the Flutter binding, outside the repository,
+at the one version that works: `flutter_rust_bridge` has to be the same
+version on three sides — the generator, the `flutter_rust_bridge` crate
+in `core/bindings/flutter/Cargo.toml` and the `flutter_rust_bridge` pub
+package in `frontend/packages/keepclone_core/pubspec.yaml` — and the
+library refuses to start when the Dart and Rust halves disagree
+([ADR-0010](adr/0010-toolchains-pinned-in-repo.md)). Both manifests pin
+`2.13.0` exactly, so this line types it too; a bump changes all three
+in one commit and regenerates. The Dart package ties the number to the
+Flutter pin through its SDK constraint (2.13.0 needs Dart `>=3.9.2`),
+so a bump here follows a bump of `frontend/.fvmrc`, never precedes it.
+Needs the network once. Not needed to build or test the core: the
+generated code on both sides is committed, and only regenerating needs
+the tool.
+
+```sh
+cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+flutter_rust_bridge_codegen --version
+```
+
+### `cd frontend/packages/keepclone_core && flutter_rust_bridge_codegen generate`
+
+**Who** both · **Reference**
+[`frontend/packages/keepclone_core/flutter_rust_bridge.yaml`](../frontend/packages/keepclone_core/flutter_rust_bridge.yaml)
+
+Regenerates both halves of the Flutter binding from
+`core/bindings/flutter/src/api.rs`: `frb_generated.rs` beside it and
+`lib/src/rust/` in the Dart package. The config file beside the package
+says where each is; the command is run from the package because that
+is where the generator looks for it. Run after any edit to `api.rs`,
+and commit what it wrote — unlike `frontend/lib/_gen/`, the output is
+tracked, so `cargo test` needs no generator installed and the done gate
+can ask whether regenerating changes anything:
+
+```sh
+cd frontend/packages/keepclone_core && flutter_rust_bridge_codegen generate
+cd frontend/packages/keepclone_core && flutter_rust_bridge_codegen generate \
+  && git -C ../../.. status --porcelain core/bindings/flutter \
+       frontend/packages | grep -v '^??' | wc -l        # 0 when nothing moved
+```
+
+The generator formats what it writes on both sides itself: a bare
+`rustfmt`, which `core/rustfmt.toml` holds to the crates' 2024 style
+edition so that `cargo fmt --check` agrees with it, and `dart format`
+through `fvm`, which it finds by walking up to `frontend/.fvmrc` — it
+needs no `dart` on the `PATH`. On its first run it also installs
+`cargo-expand` for itself and runs `fvm install`, which is why that run
+takes minutes and needs the network; later runs take seconds. The
+`Storage` handle in `api.rs` sits behind a `Mutex` because the generator
+shares an opaque value between threads and a SQLite connection is not
+`Sync`; an enum with fields in `api.rs` would make the generator demand
+`freezed`, so the error types are a struct with a plain `kind` enum.
+
+### `cd core && cargo build -p keepclone-flutter`
+
+**Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
+
+Builds the Flutter binding for the host into
+`core/target/debug/libkeepclone_flutter.so`, which is what the Dart
+package's test loads. It is the fast answer to "does `api.rs` still
+compile against the facade" and the step before the package's test;
+`cargo clippy --all-targets` covers the same crate for lints. The
+Android and iOS builds of the same crate come with the platform glue
+that is not here yet.
+
+```sh
+cd core && cargo build -p keepclone-flutter
+```
+
+### `cd frontend/packages/keepclone_core && fvm flutter test`
+
+**Who** both · **Reference**
+[`frontend/packages/keepclone_core/test/crypto_vectors_test.dart`](../frontend/packages/keepclone_core/test/crypto_vectors_test.dart)
+
+The core through the Flutter binding, on the host: the test opens the
+library `cargo build -p keepclone-flutter` produced — through
+`ExternalLibrary.open`, at `core/target/debug/libkeepclone_flutter.so`
+unless `KEEPCLONE_CORE_LIB` names another file — and drives every
+vector file under `core/crates/keepclone-crypto/vectors/` through the
+generated Dart, the keyring unlock among them, then opens a database
+in a temporary file, migrates and reads a row back. A green run says the
+Dart side of the bridge agrees with the Dart reference, byte for byte.
+It fails, not skips, when the library is not built.
+
+`fvm` works from the package directory because fvm 4 walks up to
+`frontend/.fvmrc`; the same three lines analyze and format the package,
+which `cd frontend && fvm flutter analyze` does not reach, since a
+package is its own pub root.
+
+```sh
+cd core && cargo build -p keepclone-flutter
+cd frontend/packages/keepclone_core && fvm flutter test
+cd frontend/packages/keepclone_core && fvm flutter analyze
+cd frontend/packages/keepclone_core && fvm dart format .
+```
+
 ---
 
 ---

@@ -1,0 +1,62 @@
+[
+  {
+    "name": "the settled cost, the C library case",
+    "passphrase": "password",
+    "salt": "c29tZXNhbHQ",
+    "cost": {
+      "alg": "argon2id",
+      "m": 65536,
+      "t": 2,
+      "p": 1
+    },
+    "key": "CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
+  },
+  {
+    "name": "a sentence, cheap",
+    "passphrase": "correct horse battery staple",
+    "salt": "AAECAwQFBgcICQoLDA0ODw",
+    "cost": {
+      "alg": "argon2id",
+      "m": 1024,
+      "t": 1,
+      "p": 1
+    },
+    "key": "8NFSWEIVnO-XJgji-LwcssgjD4Hup28SR4n2vrQkA7I"
+  },
+  {
+    "name": "non-ascii, cheap",
+    "passphrase": "pässwörd ✓",
+    "salt": "oKGio6SlpqeoqaqrrK2urw",
+    "cost": {
+      "alg": "argon2id",
+      "m": 1024,
+      "t": 1,
+      "p": 1
+    },
+    "key": "QRs6ZCBjwKsAPn6ENVbXXa91hkqb3NWcGMimBjJsVJI"
+  },
+  {
+    "name": "empty passphrase, cheap",
+    "passphrase": "",
+    "salt": "QEFCQ0RFRkdISUpLTE1OTw",
+    "cost": {
+      "alg": "argon2id",
+      "m": 1024,
+      "t": 1,
+      "p": 1
+    },
+    "key": "7mO0Yzda5RdeRf5CzIEl7fJK4f2Zs93uSgy0fWrdGrg"
+  },
+  {
+    "name": "more iterations and memory, still cheap",
+    "passphrase": "correct horse battery staple",
+    "salt": "AAECAwQFBgcICQoLDA0ODw",
+    "cost": {
+      "alg": "argon2id",
+      "m": 2048,
+      "t": 3,
+      "p": 1
+    },
+    "key": "XAy_q33A7TI8KySYEjgKGotFaaE2QpJvDpEBNgHVqO4"
+  }
+]
