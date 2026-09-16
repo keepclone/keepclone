@@ -60,7 +60,7 @@ void main() {
   /// Every control on screen that says it is a button.
   List<SemanticsData> buttonsOn(WidgetTester tester) => [
     for (final control in publishedOn(tester))
-      if (control.hasFlag(SemanticsFlag.isButton)) control,
+      if (control.flagsCollection.isButton) control,
   ];
 
   /// The buttons on screen that a screen reader would announce as nothing

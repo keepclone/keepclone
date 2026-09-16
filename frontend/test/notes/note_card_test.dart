@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -387,10 +389,8 @@ void main() {
       );
 
       check(
-        tester
-            .getSemantics(find.byType(NoteCard))
-            .hasFlag(SemanticsFlag.isSelected),
-      ).isTrue();
+        tester.getSemantics(find.byType(NoteCard)).flagsCollection.isSelected,
+      ).equals(Tristate.isTrue);
       handle.dispose();
     });
   });

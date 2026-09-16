@@ -93,7 +93,7 @@ trap:
 
 `_RenderDecoration` sizes the container to
 `max(contentHeight, kMinInteractiveDimension)` unless the decoration is
-dense, collapsed or expanding (`input_decorator.dart:1069`, Flutter 3.32) —
+dense, collapsed or expanding (`input_decorator.dart:1120`, Flutter 3.41) —
 so a field whose text is 30dp tall reports 48, and the 18dp of difference is
 distributed around the text where it reads as spacing somebody chose. It is
 the right default for a form and the wrong one for a note's title, which is
@@ -311,7 +311,7 @@ trap:
 ```
 
 `EditableText` fires `onChanged` from `_formatAndSetValue`
-(`editable_text.dart:4442`, Flutter 3.32), which the IME and the field's own
+(`editable_text.dart:4579`, Flutter 3.41), which the IME and the field's own
 actions reach and a write through the `TextEditingController` does not — the
 class documents the same about `inputFormatters`. So `controller.clear()`
 empties what is on screen and tells nobody: a button that only wrote the

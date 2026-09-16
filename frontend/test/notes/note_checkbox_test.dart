@@ -1,5 +1,6 @@
+import 'dart:ui' show CheckedState;
+
 import 'package:appflowy_editor/appflowy_editor.dart';
-import 'package:flutter/semantics.dart';
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -558,16 +559,14 @@ void main() {
 
       final unticked = tester.getSemantics(boxOn(editorState, 0));
       check(unticked.label).equals('Checkbox');
-      check(unticked.hasFlag(SemanticsFlag.isChecked)).isFalse();
+      check(unticked.flagsCollection.isChecked).equals(CheckedState.isFalse);
 
       ticked(lineAt(editorState, 0));
       await tester.pumpAndSettle();
 
       check(
-        tester
-            .getSemantics(boxOn(editorState, 0))
-            .hasFlag(SemanticsFlag.isChecked),
-      ).isTrue();
+        tester.getSemantics(boxOn(editorState, 0)).flagsCollection.isChecked,
+      ).equals(CheckedState.isTrue);
       handle.dispose();
     });
   });

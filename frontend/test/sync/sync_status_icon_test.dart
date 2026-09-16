@@ -217,7 +217,7 @@ void main() {
     await announced(tester, (button) {
       check(button.label).contains('Sync status');
       check(button.value).equals('1 change(s) waiting to be sent');
-      check(button.hasFlag(SemanticsFlag.isButton)).isTrue();
+      check(button.flagsCollection.isButton).isTrue();
       // One node, not two: a lookup by name has to land on the control it
       // then presses.
       check(button.childrenCount).equals(0);

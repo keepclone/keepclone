@@ -20,7 +20,7 @@ address when you sign in.
 This project pins its Flutter version with [fvm](https://fvm.app/).
 
 ```bash
-fvm install                # installs Flutter 3.32.0 if you don't have it
+fvm install                # installs Flutter 3.41.9 if you don't have it
 fvm flutter pub get
 fvm dart run build_runner build
 ```

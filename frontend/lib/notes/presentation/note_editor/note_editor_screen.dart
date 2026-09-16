@@ -719,6 +719,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     navigator.pop();
     final notice = SnackBar(
       content: const Text('Note moved to trash'),
+      persist: false,
       // A restore rather than an unwind: it clears the stamp and queues a
       // snapshot of its own, which is what makes the undo reach the other
       // devices too.
@@ -853,6 +854,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       ..showSnackBar(
         SnackBar(
           content: const Text('Notes in Trash cannot be edited.'),
+          persist: false,
           action: SnackBarAction(
             label: 'Restore',
             onPressed: () => notes.restore(widget.noteId),

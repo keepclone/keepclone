@@ -7,18 +7,16 @@ plugins {
 
 android {
     namespace = "dev.keepclone.keepclone"
-    // flutter_secure_storage 10.x compiles against SDK 36; Flutter's own
-    // default (flutter.compileSdkVersion) is lower.
-    compileSdk = 36
+    compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8
+        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     defaultConfig {
@@ -26,8 +24,10 @@ android {
         applicationId = "dev.keepclone.keepclone"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        // flutter_secure_storage 10.x requires minSdk 23; Flutter's own
-        // default (flutter.minSdkVersion) is lower.
+        // Flutter's own default (flutter.minSdkVersion) is 24 now and its
+        // Gradle plugin warns below it; 23 stays because raising the floor
+        // drops Android 6 devices, which is a product decision and not a
+        // toolchain one.
         minSdk = 23
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

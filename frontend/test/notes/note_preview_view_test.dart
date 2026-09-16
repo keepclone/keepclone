@@ -1,3 +1,5 @@
+import 'dart:ui' show CheckedState;
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -252,8 +254,7 @@ void main() {
         final node = tester.getSemantics(
           find.byElementPredicate((candidate) => candidate == element),
         );
-        check(node.hasFlag(SemanticsFlag.hasCheckedState)).isTrue();
-        check(node.hasFlag(SemanticsFlag.isChecked)).isFalse();
+        check(node.flagsCollection.isChecked).equals(CheckedState.isFalse);
       }
       check(find.text('+2 checked items').evaluate()).isNotEmpty();
       handle.dispose();

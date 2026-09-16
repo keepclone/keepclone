@@ -357,6 +357,7 @@ class _Outcomes extends StatelessWidget {
         messenger.showSnackBar(
           SnackBar(
             content: Text(sentence),
+            persist: false,
             action: undoable
                 ? SnackBarAction(
                     label: 'Undo',

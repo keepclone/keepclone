@@ -121,6 +121,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(_sentenceFor(notice)),
+        persist: false,
         action: copyId == null
             ? null
             : SnackBarAction(
@@ -196,6 +197,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
         content: Text(
           '${_countOf(noteIds)} ${archived ? 'archived' : 'unarchived'}',
         ),
+        persist: false,
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () => cubit.setArchived(noteIds, archived: !archived),
@@ -237,6 +239,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     messenger.showSnackBar(
       SnackBar(
         content: Text('${_countOf(noteIds)} moved to trash'),
+        persist: false,
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () => cubit.restoreNotes(noteIds),

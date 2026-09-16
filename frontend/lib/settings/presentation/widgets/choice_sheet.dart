@@ -32,13 +32,17 @@ Future<T?> showChoiceSheet<T>(
               ),
             ),
           ),
-          for (final choice in choices)
-            RadioListTile<T>(
-              value: choice,
-              groupValue: selected,
-              title: Text(labelOf(choice)),
-              onChanged: (value) => Navigator.of(context).pop(value),
+          RadioGroup<T>(
+            groupValue: selected,
+            onChanged: (value) => Navigator.of(context).pop(value),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final choice in choices)
+                  RadioListTile<T>(value: choice, title: Text(labelOf(choice))),
+              ],
             ),
+          ),
         ],
       ),
     ),

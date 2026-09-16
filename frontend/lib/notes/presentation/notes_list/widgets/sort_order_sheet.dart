@@ -44,26 +44,36 @@ showSortOrderSheet(
               ),
             ),
           ),
-          for (final order in NoteSortOrder.values)
-            RadioListTile<NoteSortOrder>(
-              value: order,
-              groupValue: selected,
-              // What lets the row already in force report a tap at all: a
-              // radio that is on is otherwise inert, and its second job is
-              // to flip. It reports that tap as null, which is the branch
-              // below. Off on an order that does not reverse, so the row is
-              // inert again and a tap on it dismisses the sheet unchanged.
-              toggleable: order == selected && order.reversible,
-              title: Text(order.label),
-              secondary: order == selected && order.reversible
-                  ? _DirectionButton(order: order, direction: direction)
-                  : null,
-              onChanged: (value) => Navigator.of(context).pop(
-                value == null
-                    ? (order: selected, direction: direction.flipped)
-                    : (order: value, direction: value.naturalDirection),
-              ),
+          RadioGroup<NoteSortOrder>(
+            groupValue: selected,
+            // Null is the row in force reporting its second tap, which is
+            // the only tap a toggleable radio that is on can report; it
+            // means a flip and never a deselection.
+            onChanged: (value) => Navigator.of(context).pop(
+              value == null
+                  ? (order: selected, direction: direction.flipped)
+                  : (order: value, direction: value.naturalDirection),
             ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final order in NoteSortOrder.values)
+                  RadioListTile<NoteSortOrder>(
+                    value: order,
+                    // What lets the row already in force report a tap at
+                    // all: a radio that is on is otherwise inert, and its
+                    // second job is to flip. Off on an order that does not
+                    // reverse, so the row is inert again and a tap on it
+                    // dismisses the sheet unchanged.
+                    toggleable: order == selected && order.reversible,
+                    title: Text(order.label),
+                    secondary: order == selected && order.reversible
+                        ? _DirectionButton(order: order, direction: direction)
+                        : null,
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     ),

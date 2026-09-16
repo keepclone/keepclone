@@ -129,11 +129,52 @@ trap:
 
 It arrives transitively through `appflowy_editor`, so nothing in this repo
 imports it and the failure reads as an unrelated build error in a package
-nobody chose. That floor is why `android/settings.gradle` pins AGP 8.3.2 with
-Gradle 8.4, against Flutter 3.32.0 in `.fvmrc`. That the versions are pinned
-in the repository at all is
+nobody chose. That floor was why `android/settings.gradle` first pinned AGP
+8.3.2; Flutter's own floor has since passed it. `android/settings.gradle`
+now pins AGP 8.11.1 with Gradle 8.14 and Kotlin 2.2.20, the triple Flutter
+3.41.9 (`.fvmrc`) generates for a new project and the lowest its Gradle
+plugin builds without a warning — it refuses AGP below 8.1.1, Gradle below
+8.3 and Kotlin below 1.8.10, and warns below 8.6, 8.7 and 2.1. Java 17 on
+both `compileOptions` and `kotlinOptions`, as the template has it; Gradle
+8.14 is also where `Project.buildDir` is deprecated ahead of Gradle 9
+removing it, so the root `build.gradle` already moves the build directory
+through `layout.buildDirectory`. That the versions are pinned in the
+repository at all is
 [ADR-0010](../../../doc/adr/0010-toolchains-pinned-in-repo.md); which
 versions, and why not older, is this.
+
+## The Flutter pin holds at 3.41 because `appflowy_editor` does not compile on 3.44
+
+```yaml
+trap:
+  binds:
+    - frontend/pubspec.yaml
+    - frontend/.fvmrc
+    - frontend/android/app/build.gradle
+    - frontend/android/gradle.properties
+```
+
+Flutter 3.44.0 gave `TextInputClient` an `onFocusReceived` method
+(flutter/flutter#182024, the iOS 26 Safari autofill fix), and
+`DeltaTextInputClient` is a mixin that `implements` the client, so a class
+mixing it in has to override the method even though the base has a body.
+`appflowy_editor` 6.2.0, the newest release on pub.dev, does not, and
+`flutter analyze` does not say so: the analyzer reports the project's own
+files, and the error only appears when a test or a build compiles the
+package — `DeltaTextInputService is missing implementations for these
+members: TextInputClient.onFocusReceived`, in every test file that reaches
+the editor and in `flutter build web`, on 3.44 and 3.47 alike. Upstream
+carries the one-line override on `main` since commit `41335c5`
+(2026-07-27, "merge flutter 3_27_4 into main branch"), unreleased. The pin
+therefore holds at the newest 3.41 rather than take a git dependency on
+seventeen unreleased commits, and moves on when a release carries that
+commit. Two things move with it: the SnackBar `persist: false` lines in
+`notes/presentation` already state the pre-3.38 auto-dismiss explicitly and
+need nothing; the Android project does not yet — Flutter 3.44 starts its
+built-in Kotlin migration (`android.newDsl`, `android.builtInKotlin` in
+`gradle.properties`, `kotlin-android` and `kotlinOptions` leaving
+`app/build.gradle`), and 3.47 completes it, so the next bump reads that
+guide before it reads the analyzer.
 
 ## A tooltip is not an accessible name
 
