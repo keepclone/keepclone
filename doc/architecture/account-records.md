@@ -36,11 +36,42 @@ Two devices doing that before either syncs point the settings at two
 records, and the settings map keeps one pointer. **The first id a device
 sees stays**: a device whose own record lost merges its entries into the
 one the settings point at — same ids, and the maps merge by key — so no
-label and no name is lost. The losing record is forgotten if it never left
-the device; one the server already holds stays there, unread, rather than
-being deleted, since a third device may have written into it. Two devices
-creating an account's first label at the same moment is rare enough that
-nothing more is spent on it.
+label and no name is lost. A device holding a record the settings do not
+point at merges its entries into the one they do and then deletes it from
+the account: its rows carry names, and a name the account removed may not
+survive in a record nobody reads. A tombstone for such a record is merged
+into the adopted record before it is forgotten, so a write another device
+made into it is not lost either. Two devices creating an account's first
+label at the same moment is rare enough that nothing more is spent on it.
+
+The merge writes the losing record's **entries**, not its changes. A cut
+keeps the change each peer holds at the record's frontier, so a history
+imported into the adopted record would sit exactly there and survive the
+cut that follows; the entries are replayed through the record's own rules
+instead. The adopted record then owes a cut of its own, because replaying
+an entry can put a `purged` over a name it still held
+([`history.md`](history.md)).
+
+#### Only the record's creator takes it off the account
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/account_records.rs
+```
+
+Every device merges a record the settings do not point at, because no
+entry may be lost; the DELETE is the creator's alone. The one write that
+can ever name a record in the settings is the one its creator made in the
+transaction that created it, so a creator whose own settings name another
+record knows its own lost, by an order no later write reopens. Any other
+device may be reading a pointer written before that creator's row arrived
+— a push whose settings row is refused while the record's own row is
+stored leaves exactly that gap for a pass — and a deletion cannot be taken
+back. Two devices each deleting the record the other has adopted takes
+every label off the account, which is what the rule prevents. A record
+whose creator never syncs again keeps its rows, which is the case of a
+device that is gone rather than a new one.
 
 The `id_key` is generated once per account and **never rotates**
 ([ADR-0020](../adr/0020-key-management.md)) — deriving from a key that could
@@ -126,6 +157,14 @@ simply stop resolving to a name, which is exactly what makes it reversible.
 **Deleting it for good** turns the entry into a bare `purged` marker and
 strips the id from every note carrying it, aliases included; that is the
 expensive rewrite, done once, because the user asked for it.
+
+**A purge is final.** The entry also gets a marker that nothing ever
+clears, so a rename another device made before it saw the purge cannot
+bring the label back: every device reads that id as purged whatever the
+entry says, and whichever device finds a name there writes the marker's
+state back. Deleting for good, renaming and renaming a device each cut the
+record's history, so the name that was there is in no row the account
+keeps ([`history.md`](history.md)).
 
 ## Device names
 

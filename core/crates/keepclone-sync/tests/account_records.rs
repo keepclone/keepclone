@@ -207,6 +207,8 @@ fn a_labels_record_the_settings_left_leaves_the_server_and_every_device() {
     laptop.settle();
     phone.settle();
     laptop.settle();
+    phone.settle();
+    laptop.settle();
 
     let (adopted, losing) =
         adopted_and_losing(&mut laptop, &from_laptop, &from_phone);
@@ -647,50 +649,78 @@ fn a_cut_whose_push_did_not_land_still_cuts_when_it_does() {
     assert!(server_holds(&account, &labels_id, "Spare"));
 }
 
-/// A labels record another device created, injected as its whole history:
-/// one label named `name`, deleted for good where `purged` says so, which
-/// leaves the name in the history the row carries.
-fn a_labels_record_on_the_server(
-    account: &Account,
-    name: &str,
-    purged: bool,
+/// Both devices create a labels record before either has seen the
+/// other's, and both reach the server: the phone's exit flush pushes what
+/// it wrote without pulling first, which is what keeps it from reading
+/// the laptop's pointer and dropping its own record before it is sent.
+/// Answers each device's labels record id.
+fn both_records_reach_the_server(
+    laptop: &mut Device,
+    phone: &mut Device,
+    write: impl Fn(&mut Device, &str) -> (String, String),
 ) -> (String, String) {
-    let record_id = new_random_id().unwrap();
-    let label_id = new_random_id().unwrap();
-    let mut labels = Labels::over(MapRecord::new());
-    labels.create(&label_id, name, 1).unwrap();
-    if purged {
-        labels.purge(&label_id, 2).unwrap();
-    }
-    let document = labels.record().export_checkpoint().unwrap();
-    let envelope =
-        sealed_row(&account.keyring, &record_id, RecordType::Labels, &document);
-    account.server.inject(&record_id, "checkpoint", &envelope);
-    (record_id, label_id)
+    phone.pass();
+    let (from_laptop, _) = write(laptop, "Work");
+    laptop.settle();
+    let (from_phone, _) = write(phone, "Taxes");
+    phone.exit();
+    (from_laptop, from_phone)
 }
 
-/// A merge takes in the losing record's history, names the account
-/// removed included, so the adopted record owes a cut of its own.
+/// A label created and then deleted for good through the map alone, so
+/// the record owes no cut and keeps the name in its history — what a
+/// device that pushed the purge before the cut existed leaves behind, and
+/// what a merge must not carry into the record it merges into.
+fn a_purged_label(device: &mut Device, name: &str) -> (String, String) {
+    let (labels_id, label_id) = create_label(device, name);
+    purge_without_cutting(device, &labels_id, &label_id);
+    (labels_id, label_id)
+}
+
+/// Deletes a label for good through the map alone, so the record owes no
+/// cut and keeps the name in its history.
+fn purge_without_cutting<P: CheckpointPolicy>(
+    device: &mut Device<P>,
+    labels_id: &str,
+    label_id: &str,
+) {
+    let now = device.seconds();
+    let mut labels = Labels::over(device.record(labels_id).unwrap());
+    labels.purge(label_id, now).unwrap();
+    device
+        .engine
+        .write_map(labels_id, RecordType::Labels, labels.record())
+        .unwrap();
+}
+
+/// A merge takes in the losing record's entries, whose record still holds
+/// the name its purge wrote over, so the adopted record owes a cut of its
+/// own.
 #[test]
 fn a_merge_cuts_the_adopted_record_so_a_name_it_brings_in_does_not_stay() {
     let account = Account::new();
     let mut laptop = account.device();
-    let (labels_id, _) = create_label(&mut laptop, "Work");
-    laptop.settle();
-    let (orphan, taxes) =
-        a_labels_record_on_the_server(&account, "Taxes", true);
-    assert!(server_holds(&account, &orphan, "Taxes"));
+    let mut phone = account.device();
+    let (from_laptop, from_phone) =
+        both_records_reach_the_server(&mut laptop, &mut phone, a_purged_label);
+    assert!(server_holds(&account, &from_phone, "Taxes"));
 
     laptop.settle();
+    phone.settle();
+    laptop.settle();
+    phone.settle();
     laptop.settle();
 
-    assert!(only_a_tombstone_is_left(&account, &orphan));
-    assert!(!server_holds(&account, &labels_id, "Taxes"));
-    assert!(!stored_holds(&mut laptop, &labels_id, "Taxes"));
-    assert_eq!(
-        Labels::over(laptop.record(&labels_id).unwrap()).entry(&taxes),
-        Some(LabelEntry::Purged)
-    );
+    let (adopted, losing) =
+        adopted_and_losing(&mut laptop, &from_laptop, &from_phone);
+    assert!(only_a_tombstone_is_left(&account, &losing));
+    for name in ["Work", "Taxes"] {
+        assert!(!server_holds(&account, &adopted, name));
+        assert!(!stored_holds(&mut laptop, &adopted, name));
+        assert!(!stored_holds(&mut phone, &adopted, name));
+    }
+    let entries = entries_of(&mut laptop, &adopted);
+    assert_eq!(entries, [LabelEntry::Purged, LabelEntry::Purged]);
 }
 
 /// The write a device made into a record it did not create reaches the
@@ -700,23 +730,30 @@ fn a_merge_cuts_the_adopted_record_so_a_name_it_brings_in_does_not_stay() {
 #[test]
 fn a_tombstone_carries_a_record_the_settings_left_into_the_adopted_one() {
     let account = Account::new();
-    let mut tablet = account.device();
-    let (orphan, _) = a_labels_record_on_the_server(&account, "Taxes", false);
-    tablet.pass();
-    assert!(tablet.record(&orphan).is_some());
-    // Written while the tablet is offline, so the deleting device never
-    // sees it and only the merge the tombstone asks for can keep it.
-    add_label(&mut tablet, &orphan, "Trips");
-
     let mut laptop = account.device();
-    let (labels_id, _) = create_label(&mut laptop, "Work");
-    laptop.settle();
-    laptop.settle();
+    let mut phone = account.device();
+    let (from_laptop, from_phone) =
+        both_records_reach_the_server(&mut laptop, &mut phone, create_label);
+    let mut tablet = account.device();
+    tablet.pass();
+    let (adopted, losing) =
+        adopted_and_losing(&mut tablet, &from_laptop, &from_phone);
+    // Written while the tablet is offline, so the device that deletes the
+    // record never sees it and only the tombstone's merge can keep it.
+    add_label(&mut tablet, &losing, "Trips");
+
+    let creator = if losing == from_laptop {
+        &mut laptop
+    } else {
+        &mut phone
+    };
+    creator.settle();
+    creator.settle();
     tablet.settle();
 
-    assert!(tablet.record(&orphan).is_none());
-    assert!(only_a_tombstone_is_left(&account, &orphan));
-    let mut names: Vec<String> = entries_of(&mut tablet, &labels_id)
+    assert!(tablet.record(&losing).is_none());
+    assert!(only_a_tombstone_is_left(&account, &losing));
+    let mut names: Vec<String> = entries_of(&mut tablet, &adopted)
         .iter()
         .map(|entry| format!("{entry:?}"))
         .collect();
@@ -724,6 +761,44 @@ fn a_tombstone_carries_a_record_the_settings_left_into_the_adopted_one() {
     for name in ["Taxes", "Trips", "Work"] {
         assert!(names.iter().any(|shown| shown.contains(name)), "{names:?}");
     }
+}
+
+/// A device reading a pointer written before another device's had arrived
+/// would take a record off the account that the account is about to
+/// adopt, and the deletion cannot be taken back. So it merges and leaves
+/// the record standing; its creator, whose reading of the race is final,
+/// is what takes it off.
+#[test]
+fn a_device_that_did_not_create_a_record_leaves_it_on_the_account() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    let (from_laptop, from_phone) =
+        both_records_reach_the_server(&mut laptop, &mut phone, create_label);
+
+    let mut tablet = account.device();
+    tablet.settle();
+    // A second pass, because a delete this one wrote would go out in it.
+    tablet.settle();
+
+    let (adopted, losing) =
+        adopted_and_losing(&mut tablet, &from_laptop, &from_phone);
+    assert!(!no_document_is_left(&account, &losing));
+    for name in ["Work", "Taxes"] {
+        assert!(stored_holds(&mut tablet, &adopted, name));
+    }
+
+    let creator = if losing == from_laptop {
+        &mut laptop
+    } else {
+        &mut phone
+    };
+    creator.settle();
+    creator.settle();
+    tablet.settle();
+
+    assert!(only_a_tombstone_is_left(&account, &losing));
+    assert!(tablet.record(&losing).is_none());
 }
 
 /// A device that had not seen the purge writes the name into a whole

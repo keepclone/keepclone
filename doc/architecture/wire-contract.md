@@ -32,11 +32,13 @@ change to it ([ADR-0012](../adr/0012-blind-append-only-log.md),
 - **`kind` is `checkpoint` or `delta`**, absent on a tombstone. What a
   record *is* stays in the envelope; `kind` says what a row's size and place
   in `seq` already implied.
-- **No pull position.** A checkpoint push carries `pulled_through_seq`, the
-  cursor its writer had pulled through, and the push uses it to compact.
-  Stored, it would be a per-row history of how far behind each writer was,
-  which a dump could read; in transit it says nothing the pull's own cursor
-  did not ([`doc/security.md`](../security.md)).
+- **No pull position, and no record of a cut.** A checkpoint push carries
+  `pulled_through_seq`, the cursor its writer had pulled through, and may
+  carry `cuts_history`; the push uses both and stores neither. Stored, the
+  position would be a per-row history of how far behind each writer was
+  and the flag a list of which records dropped a history, which a dump
+  could read; in transit they say nothing the pull's own cursor and the
+  push's own size did not ([`doc/security.md`](../security.md)).
 - **`content_bytes` is generated, not sent.** Postgres computes it from
   `content_json` and stores it, so it is not one more thing a client tells
   the server — it is the size the server could always have measured, written
@@ -90,7 +92,8 @@ the field: `kind_invalid` when `kind` is absent or neither value,
 `pulled_through_seq_missing` on a checkpoint without a position,
 `pulled_through_seq_unexpected` on a delta with one,
 `pulled_through_seq_out_of_range` for a position below zero or above the
-account's last `seq` before this push, and
+account's last `seq` before this push,
+`cuts_history_unexpected` for a delta claiming to cut, and
 `pulled_through_seq_behind_checkpoint` for a new checkpoint whose position
 is below its record's newest stored checkpoint. The last is not permanent:
 the core's engine answers it by pulling, sealing the record again from what
@@ -108,6 +111,16 @@ to refuse over.
 deltas with `seq` at or below the checkpoint's `pulled_through_seq`, and all
 but the `keepclone.sync.checkpoints-kept` newest checkpoints (three by
 default). Tombstones stay.
+
+**A checkpoint marked `cuts_history` keeps that record's new checkpoint
+alone**, a depth of one instead of three, and touches no other record. It
+is how a name the user deleted leaves the account
+([`history.md`](history.md)), and the server does it as blind as the rest:
+a boolean beside `kind`, absent meaning false, refused
+`cuts_history_unexpected` on a delta that claims it, and the same SQL as
+any other compaction with a different depth. A replayed push compacts
+nothing, cutting or not, because compaction follows a checkpoint the push
+stored and a replay stores none.
 
 **`/sync/pull` and `/sync/records:fetch` send a record as its newest
 checkpoint and the deltas still stored.** A checkpoint a later checkpoint of

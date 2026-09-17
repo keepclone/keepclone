@@ -38,7 +38,11 @@ rows:          checkpoint or delta, sealed with seal_record, padded
 checkpoints:   the first row a record's log holds, then whenever the
                deltas pushed since the last one weigh what it weighs; a
                note's is cut at the horizon, an account record's keeps
-               its whole history
+               its history back to the last cut
+cuts:          a write that removes a name — a label deleted for good, a
+               label renamed, a device renamed — leaves its record owing
+               a cut; the checkpoint that follows carries the state alone
+               and its push says cuts_history
 pass:          quarantine retry, deletes, pull, the fetch a fork owes,
                adopt and republish, seal, gate, push, echo, compaction
 bootstrap:     a fresh device fetches the settings, then the labels and
@@ -76,7 +80,7 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 and 0003 of `keepclone-storage`'s migration list;
+Steps 0002 to 0004 of `keepclone-storage`'s migration list;
 `src/store.rs` says what every column means.
 
 ```yaml
@@ -86,11 +90,11 @@ sync_records:    one row per record: its type, its document as local
                  stored), has_checkpoint, due_at, tombstoned,
                  pending_import, newest_min_write; checkpoint_bytes and
                  deltas_bytes (what the checkpoint rule compares),
-                 created_here, compact_due, refetch_due
+                 created_here, compact_due, refetch_due, cut_due
 sync_outbox:     sealed rows in the order they were sealed: kind,
                  envelope, the version they export through, the
-                 pulled_through_seq a checkpoint carries, queued | held
-                 and why
+                 pulled_through_seq a checkpoint carries, cuts_history,
+                 queued | held and why
 sync_quarantine: rows from the server that did not apply, by seq, with an
                  error type and the app version they failed in
 sync_cursor:     one row: the cursor, the account's state, the app version
@@ -114,17 +118,24 @@ SD  sync_pass
                       row that still does not apply
  2 send deletes       DELETE /sync/records/{id} for each tombstoned record
  3 pull to drain      page by page; each page's effects and the cursor in
-                      one transaction; a tombstone forgets its record and
-                      its outbox; a row carrying one of our change ids
-                      retires that outbox row and is not imported; a note
-                      checkpoint cut after this device's history forks it
+                      one transaction; a tombstone forgets its record,
+                      after merging a labels or devices record the
+                      settings left into the one they point at; a row
+                      carrying one of our change ids retires that outbox
+                      row and is not imported; a note checkpoint cut after
+                      this device's history forks it; an account record's
+                      checkpoint cut where this device's history does not
+                      start rebuilds it, and a row of one written before
+                      that cut is let go and leaves the record owing one
  4 refetch            records:fetch every note a fork reset
- 5 account records    adopt and republish; one active label per name
+ 5 account records    adopt and republish; a purged id repaired; one
+                      active label per name
  6 seal what is due   export since exported_version as a delta, or a
                       checkpoint (pulled_through_seq = cursor) when the log
                       holds none and none is queued, or the policy asks —
                       never while the record has a quarantined row or a
-                      pending import
+                      pending import; a record owing a cut seals one
+                      instead, marked cuts_history, and its queued rows go
  7 gate               frozen-by-quarantine | needs-a-newer-writer;
                       rejected-permanently stays until retry_rejected or a
                       later edit supersedes it
@@ -217,8 +228,8 @@ account setting, and not shown. A note's checkpoint is
 newest causally closed set of changes older than the horizon, so a device
 a few edits behind still merges into it and only a device behind the
 horizon cannot (`document.md`, the sync surface). An account record's
-checkpoint is its full snapshot: the maps are small, and an account
-record never forks.
+checkpoint is its snapshot back to its last cut: the maps are small, and
+an account record never forks.
 
 **Locally, the same cut.** A retired note checkpoint marks the note
 `compact_due`, and the pass's last step replaces the stored document by
@@ -287,6 +298,79 @@ is in the account's history, so the reset loses nothing of the user's.
 the record. Every other device would otherwise make its own copy of the
 same edit; the writer is the one behind, and it forks when it pulls.
 
+## A write that removes a name cuts its record's history
+
+`purge_label`, `rename_label` and `rename_device` go through
+`write_records_removing_a_name`, which marks every record its edit
+actually changed `cut_due` in the transaction that stores the edit — a
+column on `sync_records`, so a crash between the write and the next pass
+still owes the cut, and a rename to the name already in force owes none.
+
+```text
+SD  a label deleted for good, and what every other device does
+
+ purging device                server                    other device
+   purge_label ──▶ cut_due, name gone from the state
+   pass: pull ────────────────▶|
+   seal: drop the record's queued rows
+         export a shallow snapshot at the record's own frontier F
+         replace the local document by it (history gone here)
+   push (checkpoint, cuts_history, pulled_through_seq = cursor)
+                              ─▶| keep this checkpoint alone of the
+                                 | record; delete its deltas <= position
+                                 |───── pull ──────────────▶|
+                                                            | root F != its own
+                                                            | rebuild: blank ⊕
+                                                            | checkpoint, then
+                                                            | replay the changes
+                                                            | the cut lacks
+```
+
+A sync that has not pulled may write no checkpoint at all
+(`Checkpoints::Forbidden`), so an exit flush sends the edit as a delta and
+the record stays `cut_due` for the next pass; the cut's own push deletes
+that delta with the rest. The outbox row carries the flag too, so a cut
+sealed before a push that failed still cuts when it lands, and the
+`pulled_through_seq_behind_checkpoint` retry and the full-account fold
+reseal a cut as a cut.
+
+**The rebuild** (`rebuild.rs`) answers `DocumentError::BehindCut` on an
+account record in the pull's transaction: the record's outbox and
+quarantine rows go, the document becomes blank ⊕ the checkpoint on this
+device's peer, and this device's own value is written back — through the
+record's view, so its rules hold — for every key whose changes the cut
+does not hold. The keys come from the changes, never from comparing the
+two states: a value another device wrote and this one only read has no
+change here, so the cut's value for it stands. The record owes a cut of
+its own exactly when that replay wrote, and is due now so this pass sends
+it; a replay that wrote nothing leaves the rebuilt record byte-identical
+to the cut, and a cut owed then would make every other device rebuild on
+a checkpoint saying nothing new, for ever.
+
+### A row an account record cannot reach back to is let go, whatever its kind
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/apply.rs
+    - core/crates/keepclone-sync/src/rebuild.rs
+```
+
+A record that has cut refuses a whole-history checkpoint from a device
+that never saw the cut exactly as it refuses a delta reaching behind its
+own root: Loro answers
+`ImportUpdatesThatDependsOnOutdatedVersion` — `BehindCheckpoint` — and
+applies none of it. So the drop is keyed on the record being an account
+record, never on `kind`. Quarantining such a row would freeze the record
+for good, because that writer's next checkpoint carries the same history
+over again and is refused as well. The receiver lets the row go and owes a
+cut,
+which takes the row off the server; the writer rebuilds on the cut and
+replays what the row carried, so the edit comes back one pass later.
+
+What it costs is named once and not worked around: a device that pushed an
+edit concurrent with a cut and never syncs again has nobody to replay it.
+
 ## A fresh device reads the account records first
 
 `bootstrap` on a device with no cursor and no records fetches the settings
@@ -298,13 +382,20 @@ to its pass.
 **Adopt and republish.** The labels and devices records keep random ids
 behind the settings pointer (`doc/encryption.md`). Two devices creating
 one at the same moment each write a pointer, and the settings map keeps
-one. After each pull, a device merges every labels or devices record it
-created that the settings do not point at into the one they do — the maps
-merge by key — forgets a losing record that never left the device, and
-leaves one the server holds there, unread. **One active label per name**:
-after the same pull, two active labels whose names fold equal (case, and
-`ß` as `ss`) are collapsed onto the lowest id, the other written
-`merged:<id>`, by whichever device reads them first.
+one. After each pull, a device merges every labels or devices record the
+settings do not point at into the one they do, by replaying its entries
+rather than importing its changes, and marks the adopted record `cut_due`
+when that wrote. A record it created it then deletes from the account —
+forgotten outright if it never left the device, tombstoned otherwise so
+the next pass sends the DELETE; one another device created it leaves
+standing, because only that device's reading of the pointer race is final
+(`doc/architecture/account-records.md`). A tombstone arriving for such a
+record is merged before the record is forgotten. **One active label per
+name**: after the same pull, two active labels whose names fold equal
+(case, and `ß` as `ss`) are collapsed onto the lowest id, the other
+written `merged:<id>`, by whichever device reads them first — and before
+that, a name found under a purged id is written back to `purged`, one more
+write that removes a name and so one more cut.
 
 ## The native adapter needs a tokio runtime
 

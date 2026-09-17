@@ -274,7 +274,12 @@ Three tiers, mirroring how notes already work:
 
 1. **Trash** — `trashed(name)`. Free, instant, reversible, no note touched.
 2. **Delete** — the entry becomes `purged`: the name is gone from the server,
-   from every device and from history, and the id is stripped from every note
+   from every device and from history — the record's history is cut by that
+   write
+   ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)), so
+   no stored row of it holds the name — and the purge is final: a marker
+   nothing clears keeps a concurrent rename from bringing the label back.
+   The id is stripped from every note
    carrying it. This is the expensive rewrite, done once, because the user
    asked for it.
 3. *(vestigial)* dropping the bare marker too, gated on every active device
@@ -336,6 +341,12 @@ server would learn the shape of the data model permanently. Do not reach for
 it to make ad-hoc SQL nicer; build the decrypting replica instead.
 
 ## Revisions
+
+- **2026-09-17** — Deleting a label for good keeps its promise (`B037`):
+  the write that purges it cuts the labels record's history
+  ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)), so
+  no row the account keeps holds the name, and a marker nothing clears
+  makes the purge final against a concurrent rename.
 
 - **2026-09-17** — Labels, device names and the note are built as
   documents in the core (`F098`); the labels and devices records keep

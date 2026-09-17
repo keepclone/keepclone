@@ -1220,9 +1220,20 @@ export_checkpoint_at(horizon) -> bytes:
                              causally closed set of changes older than
                              `horizon` (Unix seconds), so it holds the
                              state and the history since the cut; with no
-                             such change, the whole history. A MapRecord:
-                             its full snapshot, whatever the horizon
+                             such change, every change it holds. A
+                             MapRecord: its snapshot back to its own root,
+                             whatever the horizon
 export_checkpoint() -> bytes: a shallow snapshot at the oplog frontier
+cut() -> bytes:              a MapRecord replaces itself by a shallow
+                             snapshot at its own frontier and answers the
+                             same bytes: the row and the stored document
+                             are the one cut. Only an account record cuts
+rebuild(&cut) -> Rebuild {record, replayed}:
+                             a blank MapRecord on this device's peer with
+                             `cut` imported, plus the key and this
+                             device's value for every key whose changes
+                             the cut does not hold. A view's `replay`
+                             writes those back under its own rules
 compact_to(horizon):         a note replaces itself by its checkpoint at
                              `horizon`: same peer, text and attributes
                              kept, undo emptied. Nothing on a MapRecord
@@ -1242,6 +1253,10 @@ import(bytes) -> ImportOutcome {applied, pending}:
                              Err(BehindCheckpoint), nothing applied
   a checkpoint cut after history this document does not hold:
                              Err(BehindCut), nothing applied
+  a checkpoint of a map record cut anywhere but where this record's own
+  history starts:            Err(BehindCut), nothing applied — the signal
+                             to rebuild. A blank map record opens from any
+                             checkpoint
   anything unreadable:       Err(MalformedBytes), nothing applied
 stamp_commits_at(at):        the Unix seconds every following commit
                              carries, an undo's and an export's implicit
@@ -1301,6 +1316,99 @@ include is refused as `BehindCut` with nothing applied. A blank document,
 a delta and a full snapshot pass through. A device holding the history
 imports the same checkpoint
 (`full_history_imports_a_checkpoint_cut_at_the_horizon`).
+
+### A map record's cut is refused by the crate, never by Loro
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/map_record.rs
+    - core/crates/keepclone-sync/src/apply.rs
+```
+
+A device that still holds the history a cut dropped imports that cut
+**cleanly** — no error, nothing pending — and comes out still holding the
+very changes the cut exists to be rid of. Measured against loro 1.16, and
+it is why `MapRecord::import` compares the blob's `start_frontiers` with
+its own `shallow_since_frontiers()` and refuses anything else as
+`BehindCut`. Reachability, which a note's `horizon::reaches_cut` asks, is
+the wrong question here: a *reachable* cut is exactly the dangerous case.
+A blank record still opens from any checkpoint, which is what a rebuild
+and a fresh device need.
+
+### `ExportMode::Snapshot` on a shallow document is shallow, at the same root
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/map_record.rs
+    - core/crates/keepclone-sync/src/records.rs
+```
+
+Exporting a full snapshot of a document that has already cut gives a
+shallow snapshot at that same root, not a history Loro no longer has. So a
+record keeps its root through `export_local` → `sync_records.document` →
+`from_local`, and its own cut echoed back from the server compares equal
+to its root and imports as a no-op. Without that, every pass would see a
+foreign cut and rebuild — a cut chasing its own tail, once per device, for
+ever.
+
+### A cut keeps every change a peer holds at the record's frontier
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/map_record.rs
+    - core/crates/keepclone-sync/src/account_records.rs
+```
+
+`cut()` is `ShallowSnapshot(own frontiers)`, and Loro cannot cut inside a
+change: every change an op of the frontier belongs to stays in the bytes,
+whole. Probed against loro 1.16 three ways — import a foreign history then
+cut, and the name is still in the cut; import two deltas of one peer then
+cut, and it is still there, because Loro merges a peer's consecutive
+changes into one; import, then **write locally**, then cut, and it is
+gone, because the local write depends on everything imported and is the
+only frontier left.
+
+A purge or a rename is the third case, which is what makes the cut sound.
+A merge of another record is the first, so merging a losing record by
+importing its changes ships a cut that keeps exactly what it was for. The
+merge replays that record's **entries** through the adopted record's own
+view instead, so what the adopted record takes in is this device's own
+writes and none of the other's history.
+
+### A rebuild that compares values silently undoes another device's write
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/map_record.rs
+    - core/crates/keepclone-sync/src/rebuild.rs
+```
+
+The keys a rebuild writes back come from the **changes** the cut does not
+hold, never from comparing the rebuilt state with the held one. A value
+another device wrote that this one only read differs between the two
+states and has no change here: writing it back would reinstate the value
+this device happened to be holding over the one the cut carries, on a
+device that did nothing. Driven by the rebuild keeping an offline rename
+and leaving a rename it never touched alone.
+
+### A checkpoint's raw bytes carry the names in the clear
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/map_record.rs
+```
+
+Loro does not compress a map record's history away at these sizes, so a
+label's name is findable in the bytes of an uncut checkpoint by a plain
+byte search. That is what keeps the proof honest: the same `holds(bytes,
+name)` helper finds the name in an uncut record and not in the cut one, so
+a test that says the name is gone cannot be passing because the search
+never worked.
 
 ### Loro clamps a stamp older than the document's newest change
 

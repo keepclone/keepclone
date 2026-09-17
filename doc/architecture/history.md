@@ -36,7 +36,10 @@ rewritten ([`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md
 ## A note keeps ninety days of history
 
 **What a checkpoint holds differs by type.** An account record's checkpoint
-carries its whole history: the maps are small. A note's is cut at the
+carries its history back to the last cut: the maps are small, so all of it
+is kept until a write removes a name — deleting a label for good, renaming
+a label, renaming a device — and the checkpoint that follows such a write
+carries the state alone. A note's is cut at the
 **horizon**, ninety days before its writer's clock, a constant in the core
 rather than a setting: it holds the note's state and every change made
 since the newest point before the horizon, so a delta from a device up to
@@ -59,6 +62,40 @@ database with the edit, so a process the system kills inside the quiet
 window resumes owing the row rather than losing it. When the process ends,
 the exit flush seals every owed edit whatever its schedule and sends it
 ([`sync-loop.md`](sync-loop.md)).
+
+## A removed name leaves the account
+
+A CRDT cannot take one change out of a history, so the write that removes
+a name cuts the history instead. The checkpoint sealed after it holds the
+record's state and nothing behind it, and its push carries `cuts_history`
+([`wire-contract.md`](wire-contract.md)): the compaction inside that push
+keeps **that record's new checkpoint alone**, beside the deltas it deletes
+at or below `pulled_through_seq` as any checkpoint's push does. Every
+older checkpoint goes with them, and they are what held the name.
+
+**Every other device rebuilds the record from the cut.** A checkpoint
+whose history starts where this device's does not is refused rather than
+merged — merging it would leave the device holding exactly the changes the
+cut exists to drop. So the record is built again from the cut alone, and
+this device's own value is written back for every key whose changes the
+cut does not hold: an offline rename survives its device's rebuild, and a
+value another device wrote and this one only read comes out of the rebuild
+as the cut has it. The keys come from the changes, never from comparing
+the two states.
+
+**A row written before the cut is let go, not held.** Its writer is behind
+the cut and no row the server holds can supply what it depends on, so
+quarantining it would freeze the record on every receiver for good
+([ADR-0024](../adr/0024-unapplicable-records-are-quarantined.md), as
+[ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
+refines it). The receiver drops it and owes a cut of its own, which is
+what takes the row off the server; the writer still holds the history that
+row was written against and replays it once it has rebuilt on the cut. So
+the edit comes back, one pass later.
+
+The price, and it is the same trade the horizon makes for a note: *a
+device that pushed an edit concurrent with a cut and never syncs again has
+nobody to replay it.*
 
 | Endpoint | Purpose |
 |---|---|

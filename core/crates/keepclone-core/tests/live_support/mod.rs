@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 
 use keepclone_core::{Account, Clock, ServerConfig, Storage};
 use keepclone_crypto::keyring::Keyring;
+use keepclone_crypto::record_envelope::open_record;
 use keepclone_sync::{Http, Method, NativeHttp, Request};
 use serde_json::{Value, json};
 
@@ -145,6 +146,30 @@ impl LiveDevice {
             keyring_json: self.keyring_json.clone(),
             location,
         }
+    }
+
+    /// Everything this device has stored, as the bytes of its database
+    /// file. A name the account removed may be in none of them, so a test
+    /// searches them with a name it expects to find as its control.
+    /// Read it with the account closed: what is uncommitted is not here.
+    pub fn stored_bytes(&self) -> Vec<u8> {
+        std::fs::read(&self.location).expect("the device's database file")
+    }
+
+    /// Every row the server holds, opened with the account's keys: the
+    /// sealed header and the document's bytes, which is what a device
+    /// reads and what a name would survive in.
+    pub async fn opened_log(&self) -> Vec<Vec<u8>> {
+        let keyring = Keyring::decode(self.keyring_json.as_bytes()).unwrap();
+        self.log()
+            .await
+            .iter()
+            .filter_map(|row| {
+                let record_id = row["record_id"].as_str()?;
+                let envelope = row["content_json"].as_str()?;
+                open_record(&keyring, record_id, envelope).ok()
+            })
+            .collect()
     }
 
     /// Every row the server returns to a device reading from the start.

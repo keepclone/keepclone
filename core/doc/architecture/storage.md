@@ -31,6 +31,20 @@ VFS. Raw `sqlite-wasm-rs` is `unsafe` FFI, which the workspace forbids;
 going through `rusqlite` is what keeps `#![forbid(unsafe_code)]` true in
 this crate on both targets.
 
+## A freed page is given back zeroed
+
+`Storage::open` sets `PRAGMA secure_delete = ON`, on both targets. A record
+that cuts its history shrinks, and SQLite frees the pages the old bytes sat
+in without overwriting them by default, so the name a user deleted for good
+would stay readable in the file itself
+([`doc/architecture/history.md`](../../../doc/architecture/history.md)). The
+pragma is a property of the **connection**, not of the file: no migration
+can set it, every `open` must, and a shell that opens the database any
+other way loses it. It is proven on the `meta` table, where a value can be
+written, overwritten and looked for in the file's bytes — the record
+documents are Loro's encoding and are shown clean by decoding them, not by
+searching the file.
+
 ## The schema grows through one list
 
 `migrations.rs` is an ordered list of SQL batches; step `n` brings a file
@@ -41,7 +55,9 @@ refused (`SchemaAhead`), never rewritten. Migration 0001 creates
 deleted later: a schema needs a place for its own bookkeeping, and the
 tables that follow land beside it. Migration 0002 is the sync engine's
 four tables (`sync_records`, `sync_outbox`, `sync_quarantine`,
-`sync_cursor`); their SQL is here so one `user_version` orders every
+`sync_cursor`), 0003 what records as documents need, and 0004 the two
+columns a cut needs (`sync_records.cut_due`, `sync_outbox.cuts_history`);
+their SQL is here so one `user_version` orders every
 step, and what their columns mean is `keepclone-sync`'s
 ([`sync.md`](sync.md)). Another crate writes its tables through
 `Storage::transaction`, which hands it a `rusqlite` connection inside one

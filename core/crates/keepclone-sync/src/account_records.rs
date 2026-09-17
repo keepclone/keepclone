@@ -11,6 +11,18 @@
 //! is forgotten instead; one the server holds is tombstoned, and the next
 //! pass sends the DELETE.
 //!
+//! **Only the device that created a record takes it off the account.**
+//! Every device merges a record the settings do not point at, because no
+//! entry may be lost; the DELETE is the creator's alone, because a
+//! deletion cannot be taken back and only the creator's reading of the
+//! race is final. The one write that can ever name a record in the
+//! settings is the one its creator made in the transaction that created
+//! it, so a creator whose own settings name another record knows its own
+//! lost, for good, by an order no later write can reopen. Any other
+//! device may be reading a pointer written before that creator's row
+//! arrived, and would take a record off the account that the account is
+//! about to adopt.
+//!
 //! **A merge writes the losing record's entries, not its changes.** They
 //! are replayed into the adopted record through the record type's own
 //! rules, as a rebuild replays what a cut does not hold, so what the
@@ -63,7 +75,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 }
 
 /// Merges every record of `record_type` this device holds other than
-/// `adopted` into that one, and deletes each from the account.
+/// `adopted` into that one, and deletes the ones this device created from
+/// the account. A record another device created is left standing for its
+/// creator to delete, whose reading of the pointer race is the only final
+/// one (see above); the entries are in the adopted record either way.
 fn republish(
     db: &Connection,
     record_type: RecordType,
@@ -78,6 +93,9 @@ fn republish(
             continue;
         }
         if !merge_into(db, adopted, record_type, &losing.document, now)? {
+            continue;
+        }
+        if !losing.created_here {
             continue;
         }
         delete_from_account(db, &losing)?;

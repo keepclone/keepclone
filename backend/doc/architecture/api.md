@@ -110,7 +110,11 @@ succeeded and the client holds precisely the rows named
 
 **Every pushed row says its `kind`, and a checkpoint how far its writer had
 pulled.** `kind` is `checkpoint` or `delta`; `pulled_through_seq` is required
-on a checkpoint and refused on a delta. The refusals are per record, with
+on a checkpoint and refused on a delta. A checkpoint may also carry
+`cuts_history`, a boolean whose absence means false; a delta carrying it
+true is refused `cuts_history_unexpected`, while one carrying it false is
+stored, because absent and false say the same thing about a boolean. The
+refusals are per record, with
 the field named: `kind_invalid`, `pulled_through_seq_missing`,
 `pulled_through_seq_unexpected`, and `pulled_through_seq_out_of_range` for a
 position below zero or above the account's `last_seq` as it stood before
@@ -123,10 +127,12 @@ acknowledged whatever landed since. There is no claim about the version a
 push supersedes: rows are CRDT changes that merge wherever they land
 ([ADR-0040](../../../doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
 
-**`pulled_through_seq` is never stored.** The push reads it to compact and
-drops it with the request. Kept on the row it would be a history of how far
-behind each writer was, readable from a dump (`doc/security.md`); in
-transit it says nothing the pull's own cursor did not.
+**Neither `pulled_through_seq` nor `cuts_history` is ever stored.** The
+push reads both to compact and drops them with the request. Kept on the
+row, the position would be a history of how far behind each writer was and
+the flag a list of which records dropped a history, both readable from a
+dump (`doc/security.md`); in transit they say nothing the pull's own cursor
+and the push's own size did not.
 
 **A push that stores a checkpoint compacts its record, and both read paths
 send a record as its newest checkpoint and the deltas still stored.**
@@ -134,7 +140,12 @@ Compaction runs inside the push's transaction for each record it stored a
 new checkpoint of — a replay stores none, so it deletes nothing — and
 deletes that record's deltas at or below the checkpoint's
 `pulled_through_seq` and all but the `keepclone.sync.checkpoints-kept`
-newest checkpoints (default 3). Tombstones stay. The older checkpoints kept
+newest checkpoints (default 3), or that record's new checkpoint alone where
+the push said `cuts_history` — the same statements at a depth of one, which
+is how a name the user deleted leaves the account
+([`doc/architecture/history.md`](../../../doc/architecture/history.md)) and
+why a cutting checkpoint is still measured as a way out of a full account.
+Tombstones stay. The older checkpoints kept
 are history: pull and `records:fetch` leave out a checkpoint a later one of
 its record supersedes, through the one `SUPERSEDED` predicate in
 `SnapshotsRepository`. All of it reads `kind` and `seq` and never the

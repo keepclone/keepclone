@@ -185,15 +185,22 @@ reveal usage patterns. Fetching a target record inside a batch of random ids
 would blunt it; not built, and not worth it while the same adversary can
 serve modified code.
 
-**A deleted label leaves a marker, and its name stays in the record's
-history.** Purging a label replaces its entry by a bare `purged` marker, so
-notes referencing the id still resolve
-([ADR-0018](adr/0018-records-on-the-wire.md)), and takes it off every note.
-The labels record is a CRDT document whose checkpoint keeps its whole
-history — only a note's is cut at a horizon
-([`architecture/history.md`](architecture/history.md)) — so the old name
-remains inside that record's history: encrypted on the server, and readable
-on every device holding the account's keys.
+**Deleting a label for good removes its name.** Purging a label replaces
+its entry by a bare `purged` marker, so notes referencing the id still
+resolve ([ADR-0018](adr/0018-records-on-the-wire.md)), and takes it off
+every note. The write also cuts the record's history: the checkpoint that
+follows carries the labels record's state and nothing behind it, its push
+deletes every older checkpoint and the deltas that checkpoint holds, and
+each device rebuilds its own copy from it
+([`architecture/history.md`](architecture/history.md)). Renaming a label,
+and renaming a device, cut the same way. Removal is not instantaneous: a
+rename written on a device that had not seen the purge puts a *new* name
+on the server in its own delta, and that name leaves at the next sync in
+which some device sees both and writes the purge back — itself a write
+that removes a name, so itself a cut. One sync round, not forever. A host
+logging requests sees a checkpoint push marked `cuts_history` — that some
+record dropped its history, never which record or what it said; a dump
+sees nothing, because the flag is used by the push and stored nowhere.
 
 **Registration is open by default** ([ADR-0004](adr/0004-registration-is-open.md)).
 Anyone who can reach the API can create an account unless the operator sets

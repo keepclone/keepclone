@@ -7,7 +7,8 @@ status: accepted
 built: partial
 built_note: >-
   the history view is not built (F089); every record's rows, the
-  checkpoint policy, the horizon and its fork are, in the core
+  checkpoint policy, the horizon and its fork, and the cut a write that
+  removes a name makes, are, in the core
 decided: 2026-09-16
 revised: [2026-09-17]
 rationale:
@@ -89,6 +90,16 @@ rationale:
       refused, because its writer had not read that one and a fresh device
       reading the newer checkpoint alone would lose what it held; the
       writer pulls, seals again and pushes once more.
+  - id: r13
+    kind: logical
+    claim: >-
+      A name the user deleted for good may not stay readable in the
+      record's history, and a CRDT cannot remove one change from one. So
+      the history is cut: a checkpoint with nothing behind it, the older
+      rows deleted with it, and every device rebuilt from it, replaying
+      the changes the cut does not hold. A device further behind loses
+      the edit it never had replayed, which is the same trade the horizon
+      makes for a note.
 alternatives:
   - name: Full CRDT state on every push, nothing on the server changes
     rejected_because: >-
@@ -242,6 +253,11 @@ record's newest checkpoint, the deltas still stored and its tombstone. It
 can do that blind because `kind` and the position are plaintext and it
 never has to judge a version.
 
+A checkpoint push marked `cuts_history` keeps that record's new checkpoint
+alone. It is how a name a user deleted leaves the account, and the server
+does it as blind as the rest: a flag beside `kind`, used by the push and
+stored nowhere.
+
 **A checkpoint lets go only of what its writer had pulled.** A delta
 another device pushed between a writer's pull and its checkpoint sits
 above the position and survives. A checkpoint whose position is below its
@@ -281,8 +297,13 @@ value. That is the per-entry merge
 devices, given by the document, so there is one wire shape, one engine and
 one set of tests (r11). What a record is travels as `type` in a header
 sealed in front of the document's bytes, so `kind` says only checkpoint or
-delta. An account record is tiny, so its checkpoint carries its whole
-history and it has no horizon; the horizon is a note's.
+delta. An account record is tiny, so its checkpoint carries its history
+rather than a horizon's worth of it — until a write removes a name.
+Deleting a label for good, renaming a label and renaming a device cut the
+record: the checkpoint that follows carries the state alone, its push is
+marked `cuts_history` so the server keeps it as that record's only
+checkpoint, and every device rebuilds the record from it, replaying the
+changes the cut does not hold. The horizon stays a note's.
 
 ## Cost accepted
 
@@ -309,7 +330,11 @@ and the written-down schedule stand, retention becomes a window.
 Refines [ADR-0018](0018-records-on-the-wire.md): every record's rows are
 deltas and checkpoints, and a map document is the per-entry merge.
 Refines [ADR-0024](0024-unapplicable-records-are-quarantined.md): a delta
-that never can be applied is what quarantine holds.
+that never can be applied is what quarantine holds — except a delta
+written before a cut of its record, which is let go rather than held: the
+device that wrote it still holds the history it was written against and
+replays it after its own rebuild, where quarantine would freeze the record
+on every other device for good.
 Refines [ADR-0027](0027-fork-detection-and-resolution.md): keep-both
 survives as the horizon fallback, and the parent inside the payload
 becomes the document's own version vector.
@@ -334,6 +359,11 @@ may read, and on [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md),
 without whose document there is nothing to export a delta from.
 
 ## Revisions
+
+- **2026-09-17** — An account record's history is cut by the write that
+  removes a name (`B037`): a checkpoint marked `cuts_history`, the server
+  keeping it as that record's only one, and every device rebuilding from
+  it (r13).
 
 - **2026-09-17** — Built for every record in `F098`: a checkpoint once the
   deltas since the last one weigh what it does, a note's checkpoint and

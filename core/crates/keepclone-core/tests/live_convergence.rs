@@ -435,6 +435,85 @@ async fn a_fresh_device_finds_the_labels_and_devices_through_the_settings() {
     assert_eq!(names.get("laptop").map(String::as_str), Some("ThinkPad"));
 }
 
+/// Whether `bytes` hold `name` anywhere in them, as a plain byte search.
+/// A map record's checkpoint carries a label's name in the clear at these
+/// sizes, so a name the account still has is found and is the control
+/// that keeps the claim from passing vacuously (`document.md`).
+fn holds(bytes: &[u8], name: &str) -> bool {
+    bytes
+        .windows(name.len())
+        .any(|window| window == name.as_bytes())
+}
+
+fn any_holds(blobs: &[Vec<u8>], name: &str) -> bool {
+    blobs.iter().any(|bytes| holds(bytes, name))
+}
+
+/// Deleting a label for good takes its name off the account: out of every
+/// row the server keeps and out of what the other device stores. The
+/// rename that device wrote offline, against the history the cut drops,
+/// survives its rebuild.
+#[tokio::test]
+#[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
+async fn a_label_deleted_for_good_leaves_no_copy_of_its_name() {
+    let live = LiveAccount::create().await;
+    let laptop_clock = TestClock::at(DAY_ZERO);
+    let phone_clock = TestClock::at(DAY_ZERO);
+    let laptop_device = live.enrol("laptop").await;
+    let phone_device = live.enrol("phone").await;
+    let mut laptop = laptop_device.open_on(&laptop_clock);
+    let mut phone = phone_device.open_on(&phone_clock);
+    let taxes = laptop.create_label("Taxes").unwrap().unwrap();
+    let spare = laptop.create_label("Spare").unwrap().unwrap();
+    laptop_clock.advance(CADENCE);
+    pass(&mut laptop).await;
+    pass(&mut phone).await;
+    assert!(any_holds(&laptop_device.opened_log().await, "Taxes"));
+    let _ = phone.close();
+
+    // Written against the history the cut is about to drop, and never
+    // pushed: the rebuild is the only thing that can keep it.
+    let mut offline = phone_device.open_on_at(&phone_clock, UNREACHABLE_URL);
+    assert!(offline.rename_label(&spare, "Guest").unwrap());
+    phone_clock.advance(CADENCE);
+    assert_eq!(
+        offline.flush_on_exit().await.unwrap(),
+        PassOutcome::Unreachable
+    );
+    let _ = offline.close();
+
+    laptop.purge_label(&taxes).unwrap();
+    laptop_clock.advance(CADENCE);
+    pass(&mut laptop).await;
+    let mut phone = phone_device.open_on(&phone_clock);
+    phone_clock.advance(CADENCE);
+    pass(&mut phone).await;
+    phone_clock.advance(CADENCE);
+    pass(&mut phone).await;
+    laptop_clock.advance(CADENCE);
+    pass(&mut laptop).await;
+
+    for device in [&mut laptop, &mut phone] {
+        let labels = device.labels().unwrap();
+        assert_eq!(labels.get(&taxes), Some(&LabelEntry::Purged));
+        assert_eq!(labels.get(&spare), Some(&active("Guest")));
+    }
+    let rows = laptop_device.opened_log().await;
+    assert!(any_holds(&rows, "Guest"), "the control name is gone");
+    for gone in ["Taxes", "Spare"] {
+        assert!(!any_holds(&rows, gone), "{gone} is in a row of the account");
+    }
+    let _ = laptop.close();
+    let _ = phone.close();
+    for device in [&laptop_device, &phone_device] {
+        let stored = device.stored_bytes();
+        assert!(holds(&stored, "Guest"), "the control name is gone");
+        for gone in ["Taxes", "Spare"] {
+            assert!(!holds(&stored, gone), "{gone} is in what a device stores");
+        }
+    }
+}
+
 // ---- the horizon ---------------------------------------------------------
 
 /// A laptop that wrote `list bread` on day zero and never got it out, and
