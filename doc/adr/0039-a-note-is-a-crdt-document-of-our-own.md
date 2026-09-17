@@ -9,8 +9,9 @@ built_note: >-
   The document crate is built (F097): one body text with per-line
   attributes, a checklist line's key and its placement (parent and
   rank as one value), the one-level view, the empty body, every
-  operation, grouped local undo, deltas and checkpoints. Not built: no
-  facade, no sync carrying its bytes, no shell rendering it.
+  operation, grouped local undo, deltas and checkpoints; the facade
+  edits it and the core's sync carries it (F098). Not built: no shell
+  renders it (F099, F100).
 decided: 2026-09-16
 revised: [2026-09-16, 2026-09-17]
 rationale:
@@ -491,6 +492,10 @@ the reason ADR-0007 gave: the two share a function, and an edge would
 need reasoning this record does not make.
 
 ## Revisions
+
+- **2026-09-17** — The note reaches the facade and syncs through the core
+  (`F098`), with a checkpoint cut at the horizon; the convergence table's
+  rows, the reorder row's one copy included, pass live.
 
 - **2026-09-17** — **A nested checklist line names its item** (r19,
   r20). The maintainer reviewed F097's third round in a playground and

@@ -4,8 +4,10 @@
 use std::collections::BTreeSet;
 
 use keepclone_crypto::keyring::Keyring;
-use keepclone_document::{MapRecord, SyncSurface};
+use keepclone_crypto::record_ids::settings_id;
+use keepclone_document::{LoroDocument, MapRecord, Settings, SyncSurface};
 use keepclone_storage::Storage;
+use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
 use crate::apply::Reader;
@@ -13,7 +15,8 @@ use crate::header::RecordType;
 use crate::ports::{Clock, Http};
 use crate::records::RecordDocument;
 use crate::status::{
-    AccountState, HoldDetail, HoldReason, QuarantineDetail, SyncStatus,
+    AccountState, ForkNotice, HoldDetail, HoldReason, QuarantineDetail,
+    SyncStatus,
 };
 use crate::store::{self, RecordRow};
 use crate::wire::RowKind;
@@ -28,7 +31,8 @@ pub struct SyncConfig {
     /// Stamped on what is held, so an upgrade is a reason to retry.
     pub app_version: String,
     /// An edit is sealed once this long has passed without another
-    /// (ADR-0016). F098 reads it from the settings record.
+    /// (ADR-0016), unless the settings record holds the account's own
+    /// `snapshot_cadence_seconds`.
     pub cadence_millis: i64,
 }
 
@@ -40,22 +44,62 @@ impl SyncConfig {
 pub struct CheckpointQuestion<'a> {
     pub record_id: &'a str,
     pub record_type: RecordType,
+    /// The envelope length of the newest checkpoint of the record this
+    /// device pushed or pulled; `None` when it knows of none.
+    pub checkpoint_bytes: Option<i64>,
+    /// The envelope lengths of the deltas this device pushed since.
+    pub deltas_bytes: i64,
 }
 
 /// Whether a record's next row should be a checkpoint although the log
-/// holds one already. The seam F098's tail-size rule fills; a record the
-/// log holds no checkpoint of pushes one whatever this says, and one with
-/// a held or pending row pushes none.
+/// holds one already. A record the log holds no checkpoint of pushes one
+/// whatever this says, and one with a held or pending row pushes none.
 pub trait CheckpointPolicy {
     fn wants_checkpoint(&self, question: &CheckpointQuestion<'_>) -> bool;
 }
 
-/// The policy until F098: a record's first row is its only checkpoint.
-pub struct FirstRowOnly;
+/// The rule every record syncs by: a checkpoint once the deltas this
+/// device pushed since the newest checkpoint it knows of weigh as much as
+/// that checkpoint. A fresh device then reads at most about twice a
+/// checkpoint, and a record nobody edits is never rewritten.
+pub struct TailAsLargeAsCheckpoint;
 
-impl CheckpointPolicy for FirstRowOnly {
-    fn wants_checkpoint(&self, _: &CheckpointQuestion<'_>) -> bool {
-        false
+impl CheckpointPolicy for TailAsLargeAsCheckpoint {
+    fn wants_checkpoint(&self, question: &CheckpointQuestion<'_>) -> bool {
+        question
+            .checkpoint_bytes
+            .is_some_and(|size| question.deltas_bytes >= size)
+    }
+}
+
+/// An edited document handed to the engine, typed by what it is.
+pub enum Edited<'a> {
+    Settings(&'a MapRecord),
+    Labels(&'a MapRecord),
+    Devices(&'a MapRecord),
+    Note(&'a LoroDocument),
+}
+
+impl Edited<'_> {
+    pub fn record_type(&self) -> RecordType {
+        match self {
+            Self::Settings(_) => RecordType::Settings,
+            Self::Labels(_) => RecordType::Labels,
+            Self::Devices(_) => RecordType::Devices,
+            Self::Note(_) => RecordType::Note,
+        }
+    }
+
+    fn export_delta(
+        &self,
+        since: &[u8],
+    ) -> Result<Vec<u8>, keepclone_document::DocumentError> {
+        match self {
+            Self::Settings(map) | Self::Labels(map) | Self::Devices(map) => {
+                map.export_delta(since)
+            }
+            Self::Note(note) => SyncSurface::export_delta(*note, since),
+        }
     }
 }
 
@@ -64,17 +108,21 @@ impl CheckpointPolicy for FirstRowOnly {
 /// It owns the database while it lives; [`SyncEngine::into_storage`]
 /// hands it back. What it keeps in memory is only what must not outlive
 /// the process: the `seq`s of its own rows still ahead of the cursor,
-/// when storage was last read, and when a pass last completed.
-pub struct SyncEngine<H, C, P = FirstRowOnly> {
+/// when storage was last read, when a pass last completed, the records a
+/// shell has open, and the notes a fork reset since the shell last asked.
+pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) storage: Storage,
     pub(crate) keyring: Keyring,
     pub(crate) config: SyncConfig,
     pub(crate) http: H,
     pub(crate) clock: C,
     pub(crate) policy: P,
+    pub(crate) settings_id: String,
     pub(crate) own_sequences: BTreeSet<i64>,
     pub(crate) last_storage_read: Option<i64>,
     pub(crate) last_completed_pass: Option<i64>,
+    pub(crate) open_records: BTreeSet<String>,
+    pub(crate) reset_records: BTreeSet<String>,
 }
 
 impl<H: Http, C: Clock> SyncEngine<H, C> {
@@ -90,16 +138,21 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
         clock: C,
     ) -> Result<Self, SyncError> {
         storage.migrate()?;
+        let settings_id =
+            settings_id(&keyring.id_key).map_err(|_| SyncError::Keyring)?;
         let mut engine = Self {
             storage,
             keyring,
             config,
             http,
             clock,
-            policy: FirstRowOnly,
+            policy: TailAsLargeAsCheckpoint,
+            settings_id,
             own_sequences: BTreeSet::new(),
             last_storage_read: None,
             last_completed_pass: None,
+            open_records: BTreeSet::new(),
+            reset_records: BTreeSet::new(),
         };
         engine.forget_stale_upgrade()?;
         Ok(engine)
@@ -119,9 +172,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             http: self.http,
             clock: self.clock,
             policy,
+            settings_id: self.settings_id,
             own_sequences: self.own_sequences,
             last_storage_read: self.last_storage_read,
             last_completed_pass: self.last_completed_pass,
+            open_records: self.open_records,
+            reset_records: self.reset_records,
         }
     }
 
@@ -129,62 +185,104 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.storage
     }
 
-    /// A map record as this device holds it, `None` when it holds none
-    /// or has deleted it.
+    /// The settings record's id, derived from the keyring (ADR-0018).
+    pub fn settings_id(&self) -> &str {
+        &self.settings_id
+    }
+
+    /// An account record's map as this device holds it, `None` when it
+    /// holds none or has deleted it.
     pub fn read_map(
         &mut self,
         record_id: &str,
     ) -> Result<Option<MapRecord>, SyncError> {
-        let Some(record) = self.stored(record_id)? else {
-            return Ok(None);
-        };
-        if record.tombstoned {
-            return Ok(None);
-        }
-        match self.document_of(&record)? {
-            RecordDocument::Map(map) => Ok(Some(map)),
+        match self.read(record_id)? {
+            None => Ok(None),
+            Some(RecordDocument::Map(map)) => Ok(Some(map)),
+            Some(RecordDocument::Note(_)) => Err(SyncError::TypeMismatch),
         }
     }
 
-    /// Stores an edit of a map record and schedules it: sealed once the
-    /// cadence has passed without another edit.
-    ///
-    /// The edit is merged into what is stored rather than replacing it,
-    /// so rows a pass imported while the caller held its copy stay.
+    /// A note as this device holds it, history included, `None` when it
+    /// holds none or has deleted it.
+    pub fn read_note(
+        &mut self,
+        note_id: &str,
+    ) -> Result<Option<LoroDocument>, SyncError> {
+        match self.read(note_id)? {
+            None => Ok(None),
+            Some(RecordDocument::Note(note)) => Ok(Some(note)),
+            Some(RecordDocument::Map(_)) => Err(SyncError::TypeMismatch),
+        }
+    }
+
+    /// The ids of every record of `record_type` this device holds.
+    pub fn record_ids(
+        &mut self,
+        record_type: RecordType,
+    ) -> Result<Vec<String>, SyncError> {
+        let name = record_type.wire_name();
+        let rows = self
+            .storage
+            .transaction(|db| store::records_of_type(db, name))?;
+        Ok(rows.into_iter().map(|row| row.record_id).collect())
+    }
+
+    /// Stores an edit of an account record and schedules it: sealed once
+    /// the cadence has passed without another edit.
     pub fn write_map(
         &mut self,
         record_id: &str,
         record_type: RecordType,
         edited: &MapRecord,
     ) -> Result<(), SyncError> {
-        let due_at = self.clock.now_millis() + self.config.cadence_millis;
-        let edit = edited.export_checkpoint()?;
+        let edited = match record_type {
+            RecordType::Settings => Edited::Settings(edited),
+            RecordType::Labels => Edited::Labels(edited),
+            RecordType::Devices => Edited::Devices(edited),
+            RecordType::Note => return Err(SyncError::TypeMismatch),
+        };
+        self.write_records(&[(record_id, edited)])
+    }
+
+    pub fn write_note(
+        &mut self,
+        note_id: &str,
+        edited: &LoroDocument,
+    ) -> Result<(), SyncError> {
+        self.write_records(&[(note_id, Edited::Note(edited))])
+    }
+
+    /// Stores edits of several records in one transaction, each merged
+    /// into what is stored rather than replacing it, so rows a pass
+    /// imported while the caller held its copy stay. A record the merge
+    /// changes nothing of is not scheduled.
+    pub fn write_records(
+        &mut self,
+        edits: &[(&str, Edited<'_>)],
+    ) -> Result<(), SyncError> {
+        let now = self.clock.now_millis();
+        let default_cadence = self.config.cadence_millis;
+        let settings_id = self.settings_id.clone();
         self.storage.transaction(|db| {
-            let mut record = match store::record(db, record_id)? {
-                Some(record) if record.tombstoned => {
-                    return Err(SyncError::RecordDeleted);
-                }
-                Some(record) => record,
-                None => local_record(record_id, record_type),
-            };
-            if record.record_type != record_type.wire_name() {
-                return Err(SyncError::TypeMismatch);
+            let cadence = cadence_millis(db, &settings_id, default_cadence)?;
+            for (record_id, edited) in edits {
+                merge_edit(db, record_id, edited, now + cadence)?;
             }
-            let mut document = if record.document.is_empty() {
-                RecordDocument::blank(record_type)
-            } else {
-                RecordDocument::from_local(record_type, &record.document)?
-            };
-            document.import(&edit)?;
-            record.document = document.to_local()?;
-            record.due_at = Some(due_at);
-            store::save_record(db, &record)
+            Ok(())
         })
+    }
+
+    /// A shell opened the record: until [`SyncEngine::close`], its local
+    /// document keeps the history an undo stack stands on.
+    pub fn open(&mut self, record_id: &str) {
+        self.open_records.insert(record_id.to_owned());
     }
 
     /// The record is closed: an edit it owes is due now rather than after
     /// the cadence.
     pub fn close(&mut self, record_id: &str) -> Result<(), SyncError> {
+        self.open_records.remove(record_id);
         let now = self.clock.now_millis();
         self.storage.transaction(|db| {
             let Some(mut record) = store::record(db, record_id)? else {
@@ -212,6 +310,33 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
+    /// The notes a fork reset since the last call: a session open over
+    /// one holds a state the note no longer has, and is opened again.
+    pub fn take_reset_records(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.reset_records)
+    }
+
+    /// The copies forks made, oldest first, until acknowledged.
+    pub fn fork_notices(&mut self) -> Result<Vec<ForkNotice>, SyncError> {
+        let rows = self.storage.transaction(store::notices)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ForkNotice {
+                note_id: row.note_id,
+                copy_id: row.copy_id,
+                cause: row.cause,
+            })
+            .collect())
+    }
+
+    pub fn acknowledge_fork_notice(
+        &mut self,
+        copy_id: &str,
+    ) -> Result<(), SyncError> {
+        self.storage
+            .transaction(|db| store::remove_notice(db, copy_id))
+    }
+
     /// Releases every row held `rejected-permanently`, for the user's
     /// "try again": the next pass sends it once more.
     pub fn retry_rejected(&mut self) -> Result<(), SyncError> {
@@ -232,8 +357,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let reader = Reader {
             keyring: &self.keyring,
             app_version: &self.config.app_version,
+            now_millis: self.clock.now_millis(),
         };
-        self.storage.transaction(|db| reader.retry_quarantine(db))
+        let resets = &mut self.reset_records;
+        self.storage
+            .transaction(|db| reader.retry_quarantine(db, resets))
     }
 
     /// A new token, which ends a signed-out state.
@@ -275,20 +403,22 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
-    fn stored(
+    fn read(
         &mut self,
         record_id: &str,
-    ) -> Result<Option<RecordRow>, SyncError> {
-        self.storage.transaction(|db| store::record(db, record_id))
-    }
-
-    fn document_of(
-        &self,
-        record: &RecordRow,
-    ) -> Result<RecordDocument, SyncError> {
+    ) -> Result<Option<RecordDocument>, SyncError> {
+        let stored = self
+            .storage
+            .transaction(|db| store::record(db, record_id))?;
+        let Some(record) = stored.filter(|record| !record.tombstoned) else {
+            return Ok(None);
+        };
         let record_type = RecordType::from_wire(&record.record_type)
             .ok_or(SyncError::TypeMismatch)?;
-        Ok(RecordDocument::from_local(record_type, &record.document)?)
+        Ok(Some(RecordDocument::from_local(
+            record_type,
+            &record.document,
+        )?))
     }
 
     fn forget_stale_upgrade(&mut self) -> Result<(), SyncError> {
@@ -308,23 +438,65 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 }
 
-fn local_record(record_id: &str, record_type: RecordType) -> RecordRow {
-    RecordRow {
-        record_id: record_id.to_owned(),
-        record_type: record_type.wire_name().to_owned(),
-        document: Vec::new(),
-        exported_version: None,
-        delivered_version: None,
-        has_checkpoint: false,
-        due_at: None,
-        tombstoned: false,
-        pending_import: false,
-        newest_min_write: None,
+/// Merges one edit into the stored record and schedules it `due_at`;
+/// answers whether the merge changed anything. A record this device had
+/// no row of is one it created.
+pub(crate) fn merge_edit(
+    db: &Connection,
+    record_id: &str,
+    edited: &Edited<'_>,
+    due_at: i64,
+) -> Result<bool, SyncError> {
+    let record_type = edited.record_type();
+    let mut record = match store::record(db, record_id)? {
+        Some(record) if record.tombstoned => {
+            return Err(SyncError::RecordDeleted);
+        }
+        Some(record) => record,
+        None => RecordRow {
+            created_here: true,
+            ..RecordRow::new(record_id, record_type.wire_name())
+        },
+    };
+    if record.record_type != record_type.wire_name() {
+        return Err(SyncError::TypeMismatch);
     }
+    let mut document = if record.document.is_empty() {
+        RecordDocument::blank(record_type)
+    } else {
+        RecordDocument::from_local(record_type, &record.document)?
+    };
+    let edit = edited.export_delta(&document.version())?;
+    if !document.import(&edit)?.applied {
+        return Ok(false);
+    }
+    record.document = document.to_local()?;
+    record.due_at = Some(due_at);
+    store::save_record(db, &record)?;
+    Ok(true)
+}
+
+/// How long an edit waits: the account's chosen cadence when the settings
+/// record holds one, the host's otherwise.
+fn cadence_millis(
+    db: &Connection,
+    settings_id: &str,
+    default_millis: i64,
+) -> Result<i64, SyncError> {
+    let Some(record) = store::record(db, settings_id)? else {
+        return Ok(default_millis);
+    };
+    if record.document.is_empty() || record.tombstoned {
+        return Ok(default_millis);
+    }
+    let settings = Settings::over(MapRecord::from_local(&record.document)?);
+    Ok(settings
+        .chosen_snapshot_cadence_seconds()
+        .map_or(default_millis, |seconds| seconds.saturating_mul(1000)))
 }
 
 fn stored_type(
-    db: &keepclone_storage::rusqlite::Connection,
+    db: &Connection,
     record_id: &str,
 ) -> Result<Option<RecordType>, SyncError> {
     Ok(store::record(db, record_id)?
@@ -332,7 +504,7 @@ fn stored_type(
 }
 
 fn quarantine_details(
-    db: &keepclone_storage::rusqlite::Connection,
+    db: &Connection,
 ) -> Result<Vec<QuarantineDetail>, SyncError> {
     Ok(store::quarantine(db)?
         .into_iter()

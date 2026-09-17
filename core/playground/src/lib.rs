@@ -10,7 +10,7 @@
 
 use keepclone_document::{
     Anchor, Checklist, ChecklistItem, Clock, Document, DocumentError, Edit,
-    Heading, Line, LoroDocument, Mark, MetaValue, Note, Session,
+    Heading, Line, LoroDocument, Mark, MetaValue, Note, Session, Timestamp,
 };
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
@@ -23,6 +23,12 @@ extern "C" {
 
 /// The page's clock, for the session's typing steps.
 struct BrowserClock;
+
+/// The page's clock in Unix seconds, for what a commit is stamped with:
+/// the document reads no clock of its own.
+fn now_seconds() -> Timestamp {
+    (now() / 1000.0) as Timestamp
+}
 
 impl Clock for BrowserClock {
     fn now_milliseconds(&self) -> u64 {
@@ -118,7 +124,7 @@ fn mark(name: &str) -> Result<Mark, JsError> {
 #[wasm_bindgen]
 pub fn seed(body: &str) -> Result<Vec<u8>, JsError> {
     let empty = LoroDocument::blank().version();
-    let mut document = LoroDocument::new();
+    let mut document = LoroDocument::new(now_seconds());
     document.insert_text(0, body).map_err(error)?;
     document.commit();
     document.export_delta(&empty).map_err(error)
@@ -163,7 +169,7 @@ impl Pane {
     }
 
     pub fn caret_moved(&mut self) {
-        self.session.caret_moved();
+        self.stamped().caret_moved();
     }
 
     /// Anchors a selection to hold across an operation or an import.
@@ -186,37 +192,40 @@ impl Pane {
     }
 
     pub fn insert_text(&mut self, at: usize, text: &str) -> Outcome {
-        self.session
+        self.stamped()
             .insert_text(at, text)
             .map(edit_json)
             .map_err(error)
     }
 
     pub fn delete_text(&mut self, start: usize, end: usize) -> Outcome {
-        self.session
+        self.stamped()
             .delete_text(start..end)
             .map(edit_json)
             .map_err(error)
     }
 
     pub fn backspace(&mut self, caret: usize) -> Outcome {
-        self.session.backspace(caret).map(edit_json).map_err(error)
+        self.stamped()
+            .backspace(caret)
+            .map(edit_json)
+            .map_err(error)
     }
 
     /// The Delete key under a collapsed caret.
     pub fn delete_forward(&mut self, caret: usize) -> Outcome {
-        self.session
+        self.stamped()
             .delete_forward(caret)
             .map(edit_json)
             .map_err(error)
     }
 
     pub fn split_line(&mut self, at: usize) -> Outcome {
-        self.session.split_line(at).map(edit_json).map_err(error)
+        self.stamped().split_line(at).map(edit_json).map_err(error)
     }
 
     pub fn join_with_previous(&mut self, line: usize) -> Outcome {
-        self.session
+        self.stamped()
             .join_with_previous(line)
             .map(edit_json)
             .map_err(error)
@@ -229,7 +238,7 @@ impl Pane {
         name: &str,
     ) -> Outcome {
         let mark = mark(name)?;
-        self.session
+        self.stamped()
             .toggle_mark(start..end, mark)
             .map(edit_json)
             .map_err(error)
@@ -237,81 +246,87 @@ impl Pane {
 
     pub fn set_heading(&mut self, line: usize, level: i64) -> Outcome {
         let heading = Heading::from_level(level);
-        self.session
+        self.stamped()
             .set_heading(line, heading)
             .map(edit_json)
             .map_err(error)
     }
 
     pub fn show_checkboxes(&mut self) -> Outcome {
-        self.session.show_checkboxes().map(edit_json).map_err(error)
+        self.stamped()
+            .show_checkboxes()
+            .map(edit_json)
+            .map_err(error)
     }
 
     pub fn hide_checkboxes(&mut self, delete_checked: bool) -> Outcome {
-        self.session
+        self.stamped()
             .hide_checkboxes(delete_checked)
             .map(edit_json)
             .map_err(error)
     }
 
     pub fn set_checked(&mut self, line: usize, on: bool) -> Outcome {
-        self.session
+        self.stamped()
             .set_checked(line, on)
             .map(edit_json)
             .map_err(error)
     }
 
     pub fn uncheck_all(&mut self) -> Outcome {
-        self.session.uncheck_all().map(edit_json).map_err(error)
+        self.stamped().uncheck_all().map(edit_json).map_err(error)
     }
 
     pub fn delete_checked_items(&mut self) -> Outcome {
-        self.session
+        self.stamped()
             .delete_checked_items()
             .map(edit_json)
             .map_err(error)
     }
 
     pub fn append_item(&mut self) -> Outcome {
-        self.session.append_item().map(edit_json).map_err(error)
+        self.stamped().append_item().map(edit_json).map_err(error)
     }
 
     pub fn indent(&mut self, line: usize) -> Outcome {
-        self.session.indent(line).map(edit_json).map_err(error)
+        self.stamped().indent(line).map(edit_json).map_err(error)
     }
 
     pub fn outdent(&mut self, line: usize) -> Outcome {
-        self.session.outdent(line).map(edit_json).map_err(error)
+        self.stamped().outdent(line).map(edit_json).map_err(error)
     }
 
     pub fn drag(&mut self, line: usize, gap: usize) -> Outcome {
-        self.session.drag(line, gap).map(edit_json).map_err(error)
+        self.stamped().drag(line, gap).map(edit_json).map_err(error)
     }
 
     pub fn delete_line(&mut self, line: usize) -> Outcome {
-        self.session.delete_line(line).map(edit_json).map_err(error)
+        self.stamped()
+            .delete_line(line)
+            .map(edit_json)
+            .map_err(error)
     }
 
     pub fn title_insert(&mut self, at: usize, text: &str) -> Outcome {
-        self.session
+        self.stamped()
             .title_insert(at, text)
             .map(edit_json)
             .map_err(error)
     }
 
     pub fn title_delete(&mut self, start: usize, end: usize) -> Outcome {
-        self.session
+        self.stamped()
             .title_delete(start..end)
             .map(edit_json)
             .map_err(error)
     }
 
     pub fn undo(&mut self) -> Result<bool, JsError> {
-        self.session.undo().map_err(error)
+        self.stamped().undo().map_err(error)
     }
 
     pub fn redo(&mut self) -> Result<bool, JsError> {
-        self.session.redo().map_err(error)
+        self.stamped().redo().map_err(error)
     }
 
     pub fn version(&self) -> Vec<u8> {
@@ -327,9 +342,15 @@ impl Pane {
     }
 
     pub fn import(&mut self, bytes: &[u8]) -> Outcome {
-        let outcome = self.session.import(bytes).map_err(error)?;
+        let outcome = self.stamped().import(bytes).map_err(error)?;
         let outcome =
             json!({"applied": outcome.applied, "pending": outcome.pending});
         Ok(outcome.to_string())
+    }
+
+    /// The session, its next commits stamped with the page's time.
+    fn stamped(&mut self) -> &mut Session<LoroDocument> {
+        self.session.stamp_commits_at(now_seconds());
+        &mut self.session
     }
 }

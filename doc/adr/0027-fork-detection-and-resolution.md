@@ -6,8 +6,9 @@ area: system
 status: accepted
 built: partial
 built_note: >-
-  the Dart client's gate and keep-both are built; in the core nothing
-  forks, and the fork of a device behind the horizon is F098's
+  the Dart client's gate and keep-both are built, and in the core the
+  copy a device behind the horizon makes (F098); no shell shows the core's
+  notice yet (F099, F100)
 decided: 2026-08-09
 revised: [2026-09-16, 2026-09-17]
 rationale:
@@ -252,6 +253,10 @@ trash as the undo that makes cleanup reversible, and on
 §3 hands resolution to.
 
 ## Revisions
+
+- **2026-09-17** — The horizon copy is built in the core (`F098`): the
+  device behind forks on the pull, a note it owes nothing on resets with no
+  copy, and a receiver of an unmergeable delta holds it.
 
 - **2026-09-17** — No push names the `seq` it supersedes and the server
   refuses no record for a moved head, because every row merges; keep-both

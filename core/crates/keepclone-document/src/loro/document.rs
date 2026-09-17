@@ -7,6 +7,8 @@ use loro::{
     LoroText, LoroValue, UndoManager, VersionVector,
 };
 
+use super::horizon;
+
 use super::{body, sets};
 use crate::document::{Document, DocumentError, ImportOutcome};
 use crate::model::{
@@ -32,26 +34,29 @@ pub struct LoroDocument {
     doc: LoroDoc,
     undo: UndoManager,
     token_counter: u64,
-}
-
-impl Default for LoroDocument {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// What every commit is stamped with, once a caller has said
+    /// ([`Document::stamp_commits_at`]). Until then a commit carries the
+    /// newest timestamp the document holds: Loro is never asked to read a
+    /// clock of its own.
+    stamp: Option<Timestamp>,
 }
 
 impl LoroDocument {
-    /// A new note, on a fresh random peer id: its body is the one `\n`
-    /// every body ends in, written before the undo stack exists, so there
-    /// is nothing to undo.
-    pub fn new() -> Self {
+    /// A new note created at `at`, on a fresh random peer id: its body is
+    /// the one `\n` every body ends in, written before the undo stack
+    /// exists, so there is nothing to undo. That first change and every
+    /// commit after it are stamped `at` until the caller says otherwise.
+    pub fn new(at: Timestamp) -> Self {
         let doc = open();
         // An insert into an empty text has nothing to fail on; were it
         // ever refused, the first body write adds the final \n instead
         // (`writable_body`), so the note is still whole.
         let _ = doc.get_text(BODY).insert(0, "\n");
-        doc.commit();
-        Self::around(doc)
+        doc.commit_with(CommitOptions::new().timestamp(at));
+        let mut document = Self::around(doc);
+        document.stamp = Some(at);
+        document.carry_stamp();
+        document
     }
 
     /// A document holding nothing, not even the body's final `\n`: what
@@ -67,6 +72,7 @@ impl LoroDocument {
             doc,
             undo,
             token_counter: 0,
+            stamp: None,
         }
     }
 
@@ -74,18 +80,56 @@ impl LoroDocument {
     /// Peer ids are random and break ties between concurrent writes, so
     /// a test that has to run both orders of a tie names them here.
     pub fn set_peer(&mut self, peer: u64) -> Result<(), DocumentError> {
-        self.doc.commit();
+        self.commit_stamped(CommitOptions::new());
         self.doc.set_peer_id(peer).map_err(refused)?;
         self.undo = undo_manager(&self.doc);
+        self.carry_stamp();
         Ok(())
     }
 
+    /// Commits what is pending under this document's stamp, and leaves
+    /// the stamp on the transaction Loro opens next.
+    fn commit_stamped(&self, options: CommitOptions) {
+        let options = match self.stamp {
+            Some(at) => options.timestamp(at),
+            None => options,
+        };
+        self.doc.commit_with(options);
+        self.carry_stamp();
+    }
+
+    /// Puts the stamp on the open transaction. Loro opens a new one after
+    /// every commit, its own included (an undo's), and an implicit commit
+    /// (an export's) carries an empty transaction's options over, so a
+    /// stamp set here reaches whichever commit comes next.
+    fn carry_stamp(&self) {
+        if let Some(at) = self.stamp {
+            self.doc.set_next_commit_timestamp(at);
+        }
+    }
+
     /// The state and every change this document holds, history
-    /// included. Not part of the sync surface, which carries
-    /// checkpoints: it exists so the state-size measurement can report
-    /// what the full history costs (D9).
+    /// included: what a device stores ([`Document::export_local`]), and
+    /// what the state-size measurement reports the full history as (D9).
     pub fn export_snapshot(&self) -> Result<Vec<u8>, DocumentError> {
         self.doc.export(ExportMode::Snapshot).map_err(refused)
+    }
+
+    /// Opens `bytes` into a blank document on this document's peer, and
+    /// takes this document's stamp over: what compaction opens in the
+    /// document's place.
+    fn reopened_as_self(&self, bytes: &[u8]) -> Result<Self, DocumentError> {
+        let mut reopened = Self::blank();
+        reopened.import(bytes)?;
+        reopened
+            .doc
+            .set_peer_id(self.doc.peer_id())
+            .map_err(refused)?;
+        reopened.undo = undo_manager(&reopened.doc);
+        reopened.token_counter = self.token_counter;
+        reopened.stamp = self.stamp;
+        reopened.carry_stamp();
+        Ok(reopened)
     }
 
     fn title_text(&self) -> LoroText {
@@ -124,7 +168,9 @@ fn open() -> LoroDoc {
 /// this crate opens goes through it.
 fn configure(doc: &LoroDoc) {
     doc.config_text_style(body::styles());
-    doc.set_record_timestamp(true);
+    // Every timestamp is the caller's (`stamp_commits_at`): the platform's
+    // clock cannot be set by a test, and a device's clock is a port.
+    doc.set_record_timestamp(false);
     // Loro merges a peer's consecutive changes inside this window into
     // one change stamped with the *first* timestamp, which is what
     // updated_at reads (D8). The default of 1000 s would hold it back by
@@ -397,33 +443,41 @@ impl Document for LoroDocument {
     }
 
     fn commit(&mut self) {
-        self.doc.commit();
+        self.commit_stamped(CommitOptions::new());
     }
 
     fn commit_outside_undo(&mut self) {
-        self.doc
-            .commit_with(CommitOptions::new().origin(OUTSIDE_UNDO));
+        self.commit_stamped(CommitOptions::new().origin(OUTSIDE_UNDO));
+    }
+
+    fn stamp_commits_at(&mut self, at: Timestamp) {
+        self.stamp = Some(at);
+        self.carry_stamp();
     }
 
     fn begin_undo_group(&mut self) -> Result<(), DocumentError> {
-        self.doc.commit();
+        self.commit_stamped(CommitOptions::new());
         self.undo.group_end();
         self.undo.group_start().map_err(refused)
     }
 
     fn end_undo_group(&mut self) {
-        self.doc.commit();
+        self.commit_stamped(CommitOptions::new());
         self.undo.group_end();
     }
 
     fn undo(&mut self) -> Result<bool, DocumentError> {
-        self.doc.commit();
-        self.undo.undo().map_err(refused)
+        self.commit_stamped(CommitOptions::new());
+        let undone = self.undo.undo().map_err(refused);
+        self.carry_stamp();
+        undone
     }
 
     fn redo(&mut self) -> Result<bool, DocumentError> {
-        self.doc.commit();
-        self.undo.redo().map_err(refused)
+        self.commit_stamped(CommitOptions::new());
+        let redone = self.undo.redo().map_err(refused);
+        self.carry_stamp();
+        redone
     }
 
     fn can_undo(&self) -> bool {
@@ -453,6 +507,32 @@ impl Document for LoroDocument {
             .map_err(refused)
     }
 
+    fn export_checkpoint_at(
+        &self,
+        horizon: Timestamp,
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.commit_stamped(CommitOptions::new());
+        let cut = horizon::cut_before(&self.doc, horizon);
+        self.doc
+            .export(ExportMode::shallow_snapshot(&cut))
+            .map_err(refused)
+    }
+
+    fn compact_to(&mut self, horizon: Timestamp) -> Result<(), DocumentError> {
+        let checkpoint = self.export_checkpoint_at(horizon)?;
+        *self = self.reopened_as_self(&checkpoint)?;
+        Ok(())
+    }
+
+    fn export_local(&self) -> Result<Vec<u8>, DocumentError> {
+        self.commit_stamped(CommitOptions::new());
+        self.export_snapshot()
+    }
+
+    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError> {
+        Self::from_checkpoint(bytes)
+    }
+
     fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError> {
         let mut document = Self::blank();
         document.import(bytes)?;
@@ -460,7 +540,12 @@ impl Document for LoroDocument {
     }
 
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError> {
-        self.doc.commit();
+        self.commit_stamped(CommitOptions::new());
+        match horizon::reaches_cut(&self.doc, bytes) {
+            None => return Err(DocumentError::MalformedBytes),
+            Some(false) => return Err(DocumentError::BehindCut),
+            Some(true) => {}
+        }
         let status = self.doc.import(bytes).map_err(|error| match error {
             LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
                 DocumentError::BehindCheckpoint

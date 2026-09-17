@@ -6,12 +6,19 @@ src/crypto.rs    unlock, stretch_passphrase, the primitives; CryptoError,
                  UnlockError, StretchError — strings and byte slices
 src/storage.rs   Storage over keepclone_storage::Storage; StorageError;
                  install_web_storage (wasm32 only)
-src/account.rs   Account (native only): the settings record, a pass, the
-                 exit flush, status; PassOutcome, AccountStatus,
-                 AccountError — the engine's types restated here
+src/account.rs   Account<H, C> (native only): open over the ports, the
+                 settings record, bootstrap, a pass, the exit flush,
+                 status; PassOutcome, AccountStatus, AccountError — the
+                 engine's types restated here
+src/account/notes.rs   notes: create, list, a session opened and closed,
+                 NoteOperation, anchors; open notes refreshed after a pass
+src/account/labels.rs  labels (purge strips notes), device names,
+                 ForkNotice
 tests/           the facade against the vectors, a file that survives a
-                 close and a reopen, the account offline, and
-                 live_sync.rs against a server (every test ignored)
+                 close and a reopen, the account offline,
+                 account_sync.rs against the engine's FakeServer, and
+                 live_sync.rs and live_convergence.rs against a
+                 server over live_support/ (every test ignored)
 ```
 
 ## The rule that makes it a slice
@@ -22,8 +29,22 @@ does not exist for a shell. The surface is what the shells need and no
 more. The account is its first caller of the document and sync crates:
 it restates the engine's outcomes and status in its own types, so a
 binding matches on the facade's enums and not on the engine's. The note
-document, the browser's side of the account and the ports a shell
-provides arrive with the tasks that have a caller for them.
+model a shell renders (`Note`, `Line`, `Edit`, `MetaKey`, `LabelEntry`)
+is re-exported as the document crate defines it: plain values with
+nothing behind them. The browser's side of the account arrives with the
+task that has a caller for it.
+
+**A note is edited through a session the account holds.** A shell opens
+a note, sends `NoteOperation`s and closes it; every operation's result is
+stored at once, and after a pass each open session imports what arrived,
+so a caret anchored before the pass resolves after it and the repair a
+session writes on an import is stored and pushed like any edit.
+
+**The ports are generic, the defaults a shell's.** `Account::open` is
+`reqwest` and the system clock; `Account::open_with` takes any `Http` and
+`Clock`, which is how `tests/account_sync.rs` drives the facade over the
+engine's `FakeServer` (included from `keepclone-sync/tests/support/` by
+path, so both crates test against one fake).
 
 **`Account` is native only.** The engine sends through `reqwest`, which
 does not build for `wasm32-unknown-unknown`; the browser's `fetch`

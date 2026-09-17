@@ -19,7 +19,7 @@ pub enum MapValue {
 }
 
 /// A record that is a map of string keys to scalars, merged per key: the
-/// settings record, and the shape labels and devices take (F098).
+/// settings, labels and devices records.
 ///
 /// Two devices setting different keys both keep theirs; two setting the
 /// same key converge on one value, Loro's last writer by Lamport clock
@@ -41,7 +41,8 @@ impl MapRecord {
     /// into.
     pub fn new() -> Self {
         let doc = LoroDoc::new();
-        doc.set_record_timestamp(true);
+        // Every change is stamped by `set`; Loro reads no clock.
+        doc.set_record_timestamp(false);
         // As for a note (`LoroDocument`): Loro merges a peer's changes
         // inside this window into one stamped with the first timestamp,
         // which would hold `updated_at` back.
@@ -136,6 +137,27 @@ impl SyncSurface for MapRecord {
         let mut record = Self::new();
         record.import(bytes)?;
         Ok(record)
+    }
+
+    /// The whole history whatever the horizon: an account record never
+    /// forks (ADR-0040).
+    fn export_checkpoint_at(
+        &self,
+        _horizon: Timestamp,
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.export_checkpoint()
+    }
+
+    fn compact_to(&mut self, _horizon: Timestamp) -> Result<(), DocumentError> {
+        Ok(())
+    }
+
+    fn export_local(&self) -> Result<Vec<u8>, DocumentError> {
+        self.export_checkpoint()
+    }
+
+    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError> {
+        Self::from_checkpoint(bytes)
     }
 
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError> {

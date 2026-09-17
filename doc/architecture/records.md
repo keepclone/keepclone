@@ -7,9 +7,9 @@ one — that is [`wire-contract.md`](wire-contract.md).
 ## One note, one record
 
 A note syncs as a single record whose document carries both its metadata (title,
-pinned, archived, labels, `colour`, rank, `trashed_at`, and — for a note the
-client kept as a copy of another — `forked_from` and `copy_cause`) and its
-document content ([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
+pinned, archived, labels, `colour`, rank, `trashed_at`, `created_at`, whether
+its checkboxes show, and — for a note a device kept as a copy of another —
+`forked_from` and `copy_cause`) and its document content ([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
 
 The client still separates Note from Document as a UI and state boundary —
 the notes list reads note state without touching document blobs, and
@@ -68,8 +68,8 @@ Every payload names its own type — `note`, `labels`, `settings`, `devices`
 — and that is the only thing that says what a record is. A payload with no
 type, or one this build does not recognise, is **held** rather than guessed
 at, so a record type added later waits on an older client instead of being
-applied as the wrong thing. The core's engine knows `settings` alone; the
-other three are F098's.
+applied as the wrong thing. The core's engine knows all four: `note` is the
+note document, the other three are maps.
 
 Held, not skipped, because the cursor is forward-only: a record passed over is
 a record lost, and the upgrade that would understand it never sees it again

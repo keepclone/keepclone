@@ -24,14 +24,16 @@ may_depend_on:
     via:
       - core/crates/keepclone-document/src/lib.rs
     why: >-
-      `MapRecord` and `MapValue`, the settings record the account reads
-      and edits before handing it to the engine.
+      `MapRecord` and the `Settings`, `Labels` and `Devices` views the
+      account edits; `LoroDocument` and `Session`, the note a shell edits;
+      the note model it re-exports for a shell to render.
   - slice: sync
     via:
       - core/crates/keepclone-sync/src/lib.rs
     why: >-
-      The engine behind `Account`, its native `Http` adapter, and the
-      status and outcomes the facade restates in its own types.
+      The engine behind `Account`, its `Http` and `Clock` ports and native
+      adapter, and the status, outcomes and fork notices the facade
+      restates in its own types.
 
 approved_exceptions: []
 

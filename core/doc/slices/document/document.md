@@ -59,9 +59,11 @@ crate's `src/`, outside `src/loro/`, returning nothing is what does.
 ## What reaches it
 
 No shell yet. `may_depend_on` is empty because the crate depends on no
-other slice. The facade (`application`) reaches `MapRecord` for the
-settings record; wiring the note in is F098's and F099's. The `sync`
-slice reaches `SyncSurface` and `MapRecord`, and the
+other slice. The facade (`application`) reaches the note through
+`LoroDocument` and `Session`, and the account records through `MapRecord`
+and the `Settings`, `Labels` and `Devices` views. The `sync` slice reaches
+`SyncSurface` over `MapRecord` and `LoroDocument`, and the views a pass
+acts on; the
 `playground` slice reaches the note, as a developer tool for reviewing
 it.
 

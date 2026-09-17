@@ -13,6 +13,9 @@ use keepclone_storage::StorageError;
 pub enum SyncError {
     #[error(transparent)]
     Storage(#[from] StorageError),
+    /// The keyring's id key does not derive the settings record's id.
+    #[error("the keyring does not derive the settings record's id")]
+    Keyring,
     /// A record this device stored does not open or export: a local
     /// fault, never a row from the server, which is held instead.
     #[error("a local record could not be read or exported: {0}")]

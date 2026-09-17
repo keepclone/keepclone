@@ -7,8 +7,8 @@ status: accepted
 built: partial
 built_note: >-
   the server's retention is built — three checkpoints per record and
-  compaction behind a checkpoint's pulled position (F101); the history
-  view and the horizon are F098's
+  compaction behind a checkpoint's pulled position (F101), and the
+  horizon in the core (F098); the history view is not (F089)
 decided: 2026-08-01
 revised: [2026-09-10, 2026-09-12, 2026-09-16, 2026-09-17]
 rationale:

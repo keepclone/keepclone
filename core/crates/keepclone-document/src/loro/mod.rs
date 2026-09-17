@@ -5,6 +5,7 @@
 
 mod body;
 mod document;
+mod horizon;
 mod map_record;
 mod sets;
 mod tags;

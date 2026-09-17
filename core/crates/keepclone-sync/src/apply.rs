@@ -15,6 +15,7 @@ use keepclone_document::DocumentError;
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
+use crate::fork;
 use crate::header::{self, GENERATION, RecordType};
 use crate::records::RecordDocument;
 use crate::status::error_types;
@@ -22,12 +23,12 @@ use crate::store::{self, OutboxRow, QuarantineRow, RecordRow};
 use crate::wire::{PulledRow, RowKind};
 
 /// Why a row was held, and what it turned out to be if it got that far.
-pub struct Unapplied {
+pub(crate) struct Unapplied {
     pub error_type: &'static str,
     pub record_type: Option<RecordType>,
 }
 
-fn unapplied(
+pub(crate) fn unapplied(
     error_type: &'static str,
     record_type: Option<RecordType>,
 ) -> Result<Option<Unapplied>, SyncError> {
@@ -37,23 +38,26 @@ fn unapplied(
     }))
 }
 
-/// What reading a row needs: the keys, and the app version a hold is
-/// stamped with.
+/// What reading a row needs: the keys, the app version a hold is stamped
+/// with, and the time a copy a fork makes is stamped with.
 pub struct Reader<'a> {
     pub keyring: &'a Keyring,
     pub app_version: &'a str,
+    pub now_millis: i64,
 }
 
 impl Reader<'_> {
     /// One row of a pull page. A tombstone forgets its record; a row
     /// carrying one of this device's change ids retires that outbox row
     /// (its ack was lost) and is not imported, and neither is a row whose
-    /// `seq` this process pushed.
+    /// `seq` this process pushed. A note a fork resets is added to
+    /// `resets`.
     pub fn apply_pulled(
         &self,
         db: &Connection,
         row: &PulledRow,
         own_sequences: &mut BTreeSet<i64>,
+        resets: &mut BTreeSet<String>,
     ) -> Result<(), SyncError> {
         if row.deleted {
             return store::forget_record(db, &row.record_id);
@@ -77,7 +81,7 @@ impl Reader<'_> {
         if store::is_quarantined(db, &row.record_id)? {
             return store::hold_row(db, &held);
         }
-        if let Some(reason) = self.open_and_import(db, &held)? {
+        if let Some(reason) = self.open_and_import(db, &held, resets)? {
             held.error_type = reason.error_type.to_owned();
             held.record_type = reason.record_type.map(wire_type);
             store::hold_row(db, &held)?;
@@ -87,13 +91,17 @@ impl Reader<'_> {
 
     /// Every held row, oldest first; a record's chain stops at its first
     /// row that still does not apply.
-    pub fn retry_quarantine(&self, db: &Connection) -> Result<(), SyncError> {
+    pub fn retry_quarantine(
+        &self,
+        db: &Connection,
+        resets: &mut BTreeSet<String>,
+    ) -> Result<(), SyncError> {
         let mut blocked = BTreeSet::new();
         for mut held in store::quarantine(db)? {
             if blocked.contains(&held.record_id) {
                 continue;
             }
-            match self.open_and_import(db, &held)? {
+            match self.open_and_import(db, &held, resets)? {
                 None => store::release(db, held.seq)?,
                 Some(reason) => {
                     blocked.insert(held.record_id.clone());
@@ -113,6 +121,7 @@ impl Reader<'_> {
         &self,
         db: &Connection,
         row: &QuarantineRow,
+        resets: &mut BTreeSet<String>,
     ) -> Result<Option<Unapplied>, SyncError> {
         let opened = open_record(self.keyring, &row.record_id, &row.envelope);
         let body = match opened {
@@ -136,31 +145,64 @@ impl Reader<'_> {
             record_type,
             kind,
             min_write: header.min_write,
+            envelope_bytes: envelope_bytes(&row.envelope),
             document,
         };
-        import(db, &arriving)
+        match import(db, &arriving)? {
+            Imported::Applied => Ok(None),
+            Imported::Held(reason) => Ok(Some(reason)),
+            Imported::BehindCut(record) => {
+                let now = self.now_millis;
+                let outcome = fork::behind_horizon(db, record, &arriving, now)?;
+                if outcome.is_none() {
+                    resets.insert(row.record_id.clone());
+                }
+                Ok(outcome)
+            }
+        }
     }
 }
 
 /// A row that opened: what it is, and the document bytes it carries.
-struct Arriving<'a> {
-    record_id: &'a str,
+pub(crate) struct Arriving<'a> {
+    pub record_id: &'a str,
+    pub record_type: RecordType,
+    pub kind: Option<RowKind>,
+    pub min_write: u32,
+    /// What the row weighs on the wire, for the checkpoint rule.
+    pub envelope_bytes: i64,
+    pub document: &'a [u8],
+}
+
+/// What importing a row came to.
+enum Imported {
+    Applied,
+    Held(Unapplied),
+    /// A note's checkpoint cut after the history this device holds of it:
+    /// the device is behind the horizon, and the note forks.
+    BehindCut(RecordRow),
+}
+
+fn held(
+    error_type: &'static str,
     record_type: RecordType,
-    kind: Option<RowKind>,
-    min_write: u32,
-    document: &'a [u8],
+) -> Result<Imported, SyncError> {
+    Ok(Imported::Held(Unapplied {
+        error_type,
+        record_type: Some(record_type),
+    }))
 }
 
 fn import(
     db: &Connection,
     arriving: &Arriving<'_>,
-) -> Result<Option<Unapplied>, SyncError> {
+) -> Result<Imported, SyncError> {
     let record_type = arriving.record_type;
     let existing = store::record(db, arriving.record_id)?;
     if let Some(record) = &existing
         && record.record_type != record_type.wire_name()
     {
-        return unapplied(error_types::TYPE_MISMATCH, Some(record_type));
+        return held(error_types::TYPE_MISMATCH, record_type);
     }
     let mut document = match &existing {
         Some(record) => {
@@ -171,18 +213,26 @@ fn import(
     let outcome = match document.import(arriving.document) {
         Ok(outcome) => outcome,
         Err(DocumentError::BehindCheckpoint) => {
-            let reason = error_types::BEHIND_CHECKPOINT;
-            return unapplied(reason, Some(record_type));
+            return held(error_types::BEHIND_CHECKPOINT, record_type);
         }
-        Err(_) => {
-            let reason = error_types::MALFORMED_PAYLOAD;
-            return unapplied(reason, Some(record_type));
+        Err(DocumentError::BehindCut) if record_type == RecordType::Note => {
+            if let Some(record) = existing {
+                return Ok(Imported::BehindCut(record));
+            }
+            return held(error_types::MALFORMED_PAYLOAD, record_type);
         }
+        Err(_) => return held(error_types::MALFORMED_PAYLOAD, record_type),
     };
-    let mut record = existing.unwrap_or_else(|| new_record(arriving));
+    let mut record = existing.unwrap_or_else(|| {
+        RecordRow::new(arriving.record_id, record_type.wire_name())
+    });
     record.document = document.to_local()?;
     advance_versions(db, &mut record, document.version())?;
-    record.has_checkpoint |= arriving.kind == Some(RowKind::Checkpoint);
+    if arriving.kind == Some(RowKind::Checkpoint) {
+        record.has_checkpoint = true;
+        record.checkpoint_bytes = Some(arriving.envelope_bytes);
+        record.deltas_bytes = 0;
+    }
     if outcome.pending {
         record.pending_import = true;
     } else if outcome.applied {
@@ -190,7 +240,7 @@ fn import(
     }
     record.newest_min_write = Some(arriving.min_write);
     store::save_record(db, &record)?;
-    Ok(None)
+    Ok(Imported::Applied)
 }
 
 /// An import is nothing this device has to send, so the versions move
@@ -212,33 +262,34 @@ fn advance_versions(
     Ok(())
 }
 
-fn new_record(arriving: &Arriving<'_>) -> RecordRow {
-    RecordRow {
-        record_id: arriving.record_id.to_owned(),
-        record_type: arriving.record_type.wire_name().to_owned(),
-        document: Vec::new(),
-        exported_version: None,
-        delivered_version: None,
-        has_checkpoint: false,
-        due_at: None,
-        tombstoned: false,
-        pending_import: false,
-        newest_min_write: None,
-    }
-}
-
-/// An outbox row the server has stored: gone from the outbox, and what
-/// it carried is what the server holds of its record.
+/// An outbox row the server has stored: gone from the outbox, what it
+/// carried is what the server holds of its record, and its size counts
+/// towards the next checkpoint. A note's stored checkpoint lets the
+/// device drop what the horizon leaves out.
 pub fn retire(db: &Connection, row: &OutboxRow) -> Result<(), SyncError> {
     store::delete_outbox_row(db, &row.client_change_id)?;
     let Some(mut record) = store::record(db, &row.record_id)? else {
         return Ok(());
     };
     record.delivered_version = Some(row.exported_version.clone());
-    if row.kind == RowKind::Checkpoint {
-        record.has_checkpoint = true;
+    let size = envelope_bytes(&row.envelope);
+    match row.kind {
+        RowKind::Checkpoint => {
+            record.has_checkpoint = true;
+            record.checkpoint_bytes = Some(size);
+            record.deltas_bytes = 0;
+            record.compact_due =
+                record.record_type == RecordType::Note.wire_name();
+        }
+        RowKind::Delta => {
+            record.deltas_bytes = record.deltas_bytes.saturating_add(size);
+        }
     }
     store::save_record(db, &record)
+}
+
+fn envelope_bytes(envelope: &str) -> i64 {
+    i64::try_from(envelope.len()).unwrap_or(i64::MAX)
 }
 
 fn open_error_type(error: &RecordOpenError) -> &'static str {

@@ -48,6 +48,13 @@ pub enum DocumentError {
     /// horizon (ADR-0040), never a retry.
     #[error("the delta builds on history from before this checkpoint")]
     BehindCheckpoint,
+    /// A checkpoint cut after history this document does not hold: the
+    /// document is further behind than the checkpoint keeps (ADR-0040's
+    /// horizon). Nothing was applied, and no later row supplies what is
+    /// missing; the sync layer's answer is the copy a device behind the
+    /// horizon makes.
+    #[error("the checkpoint is cut after history this document lacks")]
+    BehindCut,
     /// The CRDT refused something the rules above did not catch. The
     /// message is for a person; a caller has nothing to branch on.
     #[error("the document refused the write: {0}")]
@@ -198,6 +205,13 @@ pub trait Document {
     /// written.
     fn commit_outside_undo(&mut self);
 
+    /// Stamps every commit from here on at `at`, Unix seconds, until the
+    /// next call: when an edit happened is the caller's clock, never the
+    /// platform's, so a test can age a device. A stamp older than the
+    /// newest change the document already holds reads as that change's,
+    /// since the CRDT keeps timestamps ascending along history.
+    fn stamp_commits_at(&mut self, at: Timestamp);
+
     /// Opens an undo group: every commit until [`end_undo_group`] is one
     /// step. An import touching what the group touched ends it early.
     /// Opening one ends any group still open.
@@ -227,11 +241,40 @@ pub trait Document {
     fn export_delta(&self, since: &[u8]) -> Result<Vec<u8>, DocumentError>;
 
     /// The state with the history behind it cut off at this version; a
-    /// document built from it reads the same and starts fresh.
+    /// document built from it reads the same and starts fresh. A device
+    /// that has to merge stragglers exports
+    /// [`Document::export_checkpoint_at`] instead.
     fn export_checkpoint(&self) -> Result<Vec<u8>, DocumentError>;
 
     /// A document holding what a checkpoint holds, with nothing to undo.
     fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError>
+    where
+        Self: Sized;
+
+    /// The state with the history kept back to `horizon` (Unix seconds):
+    /// cut after the newest changes that, with everything they build on,
+    /// were all stamped before it, or at the start when none was. A
+    /// document opened from it merges a delta written against any version
+    /// inside the horizon, and a document holding the history behind the
+    /// cut imports it.
+    fn export_checkpoint_at(
+        &self,
+        horizon: Timestamp,
+    ) -> Result<Vec<u8>, DocumentError>;
+
+    /// Replaces this document by what [`Document::export_checkpoint_at`]
+    /// exports, on the same peer, so the device keeps deleted content no
+    /// further back than the horizon (ADR-0040). Nothing is left to undo.
+    fn compact_to(&mut self, horizon: Timestamp) -> Result<(), DocumentError>;
+
+    /// The state and all the history this document holds: what a device
+    /// stores, so that a delta since any version it exported still
+    /// exports.
+    fn export_local(&self) -> Result<Vec<u8>, DocumentError>;
+
+    /// A document holding what [`Document::export_local`] exported, with
+    /// nothing to undo.
+    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError>
     where
         Self: Sized;
 
@@ -241,8 +284,10 @@ pub trait Document {
     /// both false). A delta whose predecessor is missing is held and
     /// reports `pending`. Fails with [`DocumentError::BehindCheckpoint`]
     /// for a delta older than the checkpoint this document was opened
-    /// from, and [`DocumentError::MalformedBytes`] for anything else it
-    /// cannot read; either way nothing is applied.
+    /// from, [`DocumentError::BehindCut`] for a checkpoint cut after
+    /// history this document does not hold, and
+    /// [`DocumentError::MalformedBytes`] for anything else it cannot read;
+    /// in each case nothing is applied.
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError>;
 }
 
@@ -272,6 +317,26 @@ pub trait SyncSurface {
     where
         Self: Sized;
 
+    /// The checkpoint a sync layer pushes, with history back to `horizon`
+    /// (Unix seconds) at least; a type whose history costs nothing keeps
+    /// all of it.
+    fn export_checkpoint_at(
+        &self,
+        horizon: Timestamp,
+    ) -> Result<Vec<u8>, DocumentError>;
+
+    /// Drops the history [`SyncSurface::export_checkpoint_at`] leaves out;
+    /// nothing for a type that keeps all of it.
+    fn compact_to(&mut self, horizon: Timestamp) -> Result<(), DocumentError>;
+
+    /// What a device stores: the state and every change the record holds.
+    fn export_local(&self) -> Result<Vec<u8>, DocumentError>;
+
+    /// A record holding what [`SyncSurface::export_local`] exported.
+    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError>
+    where
+        Self: Sized;
+
     /// Applies a delta or a checkpoint, as [`Document::import`] says.
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError>;
 }
@@ -291,6 +356,25 @@ impl<D: Document> SyncSurface for D {
 
     fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError> {
         <D as Document>::from_checkpoint(bytes)
+    }
+
+    fn export_checkpoint_at(
+        &self,
+        horizon: Timestamp,
+    ) -> Result<Vec<u8>, DocumentError> {
+        Document::export_checkpoint_at(self, horizon)
+    }
+
+    fn compact_to(&mut self, horizon: Timestamp) -> Result<(), DocumentError> {
+        Document::compact_to(self, horizon)
+    }
+
+    fn export_local(&self) -> Result<Vec<u8>, DocumentError> {
+        Document::export_local(self)
+    }
+
+    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError> {
+        <D as Document>::from_local(bytes)
     }
 
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError> {

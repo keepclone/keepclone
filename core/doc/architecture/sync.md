@@ -15,39 +15,41 @@ and checkpoints), ADR-0041 (padding), ADR-0024 (quarantine), ADR-0026
 CD  the engine and what it holds                (ports: supplied by a host)
 
  keepclone-core::Account ──▶ SyncEngine<H: Http, C: Clock, P: CheckpointPolicy>
-   settings_get/set,            │ read_map, write_map, close, delete_record,
-   sync_pass, flush_on_exit,    │ retry_rejected, set_keyring, set_token,
-   close_record, status         │ status, sync_pass, flush_on_exit
-                                │
-        ┌───────────────┬───────┴────────┬───────────────────┐
+   notes, labels, device      │ read_map, read_note, write_map,
+   names, settings, bootstrap,│ write_note, write_records, open, close,
+   sync_pass, flush_on_exit,  │ delete_record, fork_notices, bootstrap,
+   fork notices, status       │ sync_pass, flush_on_exit, status
+                              │
+        ┌───────────────┬─────┴──────────┬───────────────────┐
         ▼               ▼                ▼                   ▼
    keepclone-crypto  keepclone-document  keepclone-storage   ports
-   seal_record,      SyncSurface,        Storage::transaction Http: NativeHttp
-   open_record,      MapRecord           the four sync tables  (reqwest) or a
-   padding                               (migration 0002)      fake; Clock
+   seal_record,      SyncSurface over    Storage::transaction Http: NativeHttp
+   open_record,      MapRecord and       the sync tables      (reqwest) or a
+   padding           LoroDocument;       (migrations 0002,    fake; Clock
+                     Settings, Labels    0003)
 ```
 
-## What is built, and what is F098's
+## What is built
 
 ```yaml
-built:
-  record types:  settings, as a MapRecord (a Loro map of scalars)
-  rows:          checkpoint or delta, sealed with seal_record, padded
-  pass:          quarantine retry, deletes, pull, seal, gate, push, echo
-  exit flush:    deltas without a pull after a recent pull; else pull first
-  server states: unreachable, 5xx/429, 426, 401, refused record, full
-  facade:        Account (native), over NativeHttp and the system clock
-  proven:        against FakeServer (tests/), and live against a backend
-                 (keepclone-core/tests/live_sync.rs)
-F098:
-  - labels, devices and notes as record types; what a settings key means
-  - the checkpoint policy's tail-size rule (the seam is CheckpointPolicy)
-  - the horizon, a shallow note checkpoint, the fork a stale device makes
-  - bootstrap from records:fetch; the local export that keeps a note's
-    history (see the trap on local bytes below)
-F099/F100:
-  - the browser's fetch adapter and the web shell; the bindings exposing
-    Account; a runtime on each shell
+record types:  settings, labels, devices (each a MapRecord, a Loro map of
+               scalars) and note (a LoroDocument)
+rows:          checkpoint or delta, sealed with seal_record, padded
+checkpoints:   the first row a record's log holds, then whenever the
+               deltas pushed since the last one weigh what it weighs; a
+               note's is cut at the horizon, an account record's keeps
+               its whole history
+pass:          quarantine retry, deletes, pull, the fetch a fork owes,
+               adopt and republish, seal, gate, push, echo, compaction
+bootstrap:     a fresh device fetches the settings, then the labels and
+               devices records they point at, then passes
+exit flush:    deltas without a pull after a recent pull; else pull first
+server states: unreachable, 5xx/429, 426, 401, refused record, full
+facade:        Account (native), over any Http and Clock
+proven:        against FakeServer (tests/), and live against a backend
+               (keepclone-core/tests/live_sync.rs, live_convergence.rs)
+not here:      the browser's fetch adapter and the web shell; the bindings
+               exposing Account; a runtime on each shell (F099, F100)
 ```
 
 ## The sealed body
@@ -56,8 +58,8 @@ F099/F100:
 padded plaintext = u32 BE body length ‖ body ‖ zeros   (512-byte floor,
                                                         Padmé above it)
 body             = u16 BE header length ‖ header JSON ‖ document bytes
-header           = {"type": "settings", "format": 1,
-                    "min_read": 1, "min_write": 1}
+header           = {"type": "settings" | "labels" | "devices" | "note",
+                    "format": 1, "min_read": 1, "min_write": 1}
 ```
 
 `seal_record` pads the body and seals it under a fresh content key
@@ -72,17 +74,19 @@ open, whose header is malformed, whose `type` it does not know, or whose
 `min_read` is above `GENERATION`. A record whose newest applied row has a
 `min_write` above it is gated `needs-a-newer-writer`.
 
-## The four tables
+## The tables
 
-Step 0002 of `keepclone-storage`'s migration list; `src/store.rs` says
-what every column means.
+Steps 0002 and 0003 of `keepclone-storage`'s migration list;
+`src/store.rs` says what every column means.
 
 ```yaml
 sync_records:    one row per record: its type, its document as local
                  bytes, exported_version (through the newest sealed row),
                  delivered_version (through the newest row the server
                  stored), has_checkpoint, due_at, tombstoned,
-                 pending_import, newest_min_write
+                 pending_import, newest_min_write; checkpoint_bytes and
+                 deltas_bytes (what the checkpoint rule compares),
+                 created_here, compact_due, refetch_due
 sync_outbox:     sealed rows in the order they were sealed: kind,
                  envelope, the version they export through, the
                  pulled_through_seq a checkpoint carries, queued | held
@@ -92,11 +96,14 @@ sync_quarantine: rows from the server that did not apply, by seq, with an
 sync_cursor:     one row: the cursor, the account's state, the app version
                  a 426 was seen in, when a pull last drained, and the
                  storage baseline read after an account_full refusal
+sync_notices:    the copies a fork made, until the shell acknowledges
+                 them: copy id, note id, cause
 ```
 
 What lives only in memory is what must not outlive the process: the
 `seq`s of this process's own pushed rows still ahead of the cursor, when
-storage was last read, and when a pass last completed.
+storage was last read, when a pass last completed, the records a shell
+holds open, and the notes a fork reset since the shell last asked.
 
 ## The pass
 
@@ -109,25 +116,40 @@ SD  sync_pass
  3 pull to drain      page by page; each page's effects and the cursor in
                       one transaction; a tombstone forgets its record and
                       its outbox; a row carrying one of our change ids
-                      retires that outbox row and is not imported
- 4 seal what is due   export since exported_version as a delta, or a
+                      retires that outbox row and is not imported; a note
+                      checkpoint cut after this device's history forks it
+ 4 refetch            records:fetch every note a fork reset
+ 5 account records    adopt and republish; one active label per name
+ 6 seal what is due   export since exported_version as a delta, or a
                       checkpoint (pulled_through_seq = cursor) when the log
                       holds none and none is queued, or the policy asks —
                       never while the record has a quarantined row or a
                       pending import
- 5 gate               frozen-by-quarantine | needs-a-newer-writer;
+ 7 gate               frozen-by-quarantine | needs-a-newer-writer;
                       rejected-permanently stays until retry_rejected or a
                       later edit supersedes it
- 6 push               one batch in outbox order; stored rows retired,
+ 8 push               one batch in outbox order; stored rows retired,
                       refused records held; account_full and
                       pulled_through_seq_behind_checkpoint keep rows queued
- 7 echo               an ack contiguous with the cursor moves the cursor
+ 9 echo               an ack contiguous with the cursor moves the cursor
                       past this device's own rows
+10 compact            every note owing it that is not open and has nothing
+                      due, queued, held or waiting
 ```
 
-An edit is scheduled, not sent: `write_map` sets `due_at` to now plus the
-cadence (5 s by default, restarted by every edit), and `close` makes it
-due now. **The exit flush** seals every owed edit whatever its schedule.
+An edit is scheduled, not sent: a write sets `due_at` to now plus the
+cadence — the settings record's `snapshot_cadence_seconds` when the
+account chose one, else the configured 5 s, restarted by every edit — and
+`close` makes it due now. A write that merges nothing into the stored
+document schedules nothing.
+
+**The checkpoint rule** is `TailAsLargeAsCheckpoint`, one rule for every
+record: a checkpoint once the padded envelopes of the deltas this device
+pushed since the newest checkpoint it knows of weigh as much as that
+checkpoint's. Sizes are counted when a row is retired, which is what the
+server stores; a checkpoint pulled or pushed resets the tail. A fresh
+device then reads at most about twice a checkpoint, and a record nobody
+edits is never rewritten. `CheckpointPolicy` is the seam a test swaps. **The exit flush** seals every owed edit whatever its schedule.
 When the last drained pull is inside `HORIZON_MILLIS -
 EXIT_WITHOUT_PULL_MARGIN_MILLIS` (60 days) it pushes deltas without
 pulling; otherwise it pulls first, and a pull that does not complete
@@ -187,22 +209,102 @@ drain, drops the record's queued rows, seals one row from
 more in the same pass. In an exit flush without a pull the rows wait,
 queued, for the next pass.
 
+## A note keeps history back to the horizon, and no further
+
+`HORIZON_MILLIS` (`src/pass.rs`) is ninety days, a constant: not an
+account setting, and not shown. A note's checkpoint is
+`export_checkpoint_at(now - HORIZON)`, a shallow snapshot cut at the
+newest causally closed set of changes older than the horizon, so a device
+a few edits behind still merges into it and only a device behind the
+horizon cannot (`document.md`, the sync surface). An account record's
+checkpoint is its full snapshot: the maps are small, and an account
+record never forks.
+
+**Locally, the same cut.** A retired note checkpoint marks the note
+`compact_due`, and the pass's last step replaces the stored document by
+`compact_to(horizon)`, so deleted text lives on a device no longer than
+the account keeps it (ADR-0040). A note a shell holds open, or one with a
+row due, queued, held or waiting, is left for a later pass: compaction
+reopens the document, which empties a session's undo, and an outbox row
+exports from a version the compacted document must still hold.
+
 ## A record's local bytes must keep its history
 
 ```yaml
 trap:
   binds:
     - core/crates/keepclone-sync/src/records.rs
+    - core/crates/keepclone-sync/src/compact.rs
 ```
 
 `sync_records.document` is what `RecordDocument::to_local` returns, and a
 delta is exported from it since `exported_version` or, after a refusal,
 since `delivered_version`. Both can be older than what the document last
-checkpointed. A `MapRecord`'s checkpoint is Loro's full snapshot, so it
-serves as local bytes. A note's `export_checkpoint` is shallow (ADR-0040's
-horizon) and cannot: a delta since a version behind its shallow root does
-not export. Notes need a local export that keeps history before they go
-through the engine (F098).
+checkpointed. So local bytes are `export_local`, Loro's full snapshot
+(which on a compacted note keeps its own shallow root), never
+`export_checkpoint_at`: a delta since a version behind a shallow root does
+not export. Compaction moves that root forward only when nothing exports
+from behind it.
+
+## Only the device behind the horizon forks
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/fork.rs
+    - core/crates/keepclone-sync/src/apply.rs
+    - core/crates/keepclone-sync/src/fetch.rs
+```
+
+A pulled note checkpoint that fails with `DocumentError::BehindCut` —
+cut after history this device never had — will never import, and no row
+the server holds can bring what is missing. `fork::behind_horizon` runs in
+the page's transaction:
+
+```text
+SD  a device back after more than the horizon
+
+ pull page ── note checkpoint ─▶ import ─▶ BehindCut
+   1 reset  = a blank note ⊕ the checkpoint (malformed: held instead)
+   2 owes an edit (due_at or outbox rows)?
+        copy = this device's note + forked_from, copy_cause = horizon,
+               a rank above every note, a new random id, due now;
+        a row in sync_notices
+   3 drop the note's outbox and quarantine rows
+   4 note := reset, delivered at its version, refetch_due
+ refetch ─▶ records:fetch the note, apply     (a delta stored between the
+                                               checkpoint's
+                                               pulled_through_seq and its
+                                               seq arrived before it)
+ seal ─▶ the copy's first row is a checkpoint ─▶ push
+ Account::sync_pass ─▶ a reset note a shell holds open is reopened
+```
+
+A note owing nothing gets no copy and no notice: everything it delivered
+is in the account's history, so the reset loses nothing of the user's.
+**A delta another writer pushed without pulling** that fails with
+`BehindCheckpoint` is not a fork: its receiver quarantines it and holds
+the record. Every other device would otherwise make its own copy of the
+same edit; the writer is the one behind, and it forks when it pulls.
+
+## A fresh device reads the account records first
+
+`bootstrap` on a device with no cursor and no records fetches the settings
+record by its derived id (`records:fetch`), then the labels and devices
+records it points at, applies them, and runs a pass. A fetch that finds
+nothing is a new account and writes nothing; a bound device goes straight
+to its pass.
+
+**Adopt and republish.** The labels and devices records keep random ids
+behind the settings pointer (`doc/encryption.md`). Two devices creating
+one at the same moment each write a pointer, and the settings map keeps
+one. After each pull, a device merges every labels or devices record it
+created that the settings do not point at into the one they do — the maps
+merge by key — forgets a losing record that never left the device, and
+leaves one the server holds there, unread. **One active label per name**:
+after the same pull, two active labels whose names fold equal (case, and
+`ß` as `ss`) are collapsed onto the lowest id, the other written
+`merged:<id>`, by whichever device reads them first.
 
 ## The native adapter needs a tokio runtime
 
@@ -241,12 +343,23 @@ trait.
 
 ## The live tests
 
-`core/crates/keepclone-core/tests/live_sync.rs`, every test `#[ignore]`,
-reading `KEEPCLONE_SERVER_URL` and failing when it is unset or the server
-does not answer. Each creates an account (`POST /accounts`), enrols its
-devices (`POST /auth/enrol`) and generates a keyring locally; nothing
-uploads key material. Run them against a stack of your own
-(`backend/README.md`), never the shared one: `doc/toolbox.md` has the
-row. A replayed push is produced without a fault injector: the device's
+`core/crates/keepclone-core/tests/live_sync.rs` (the settings record: the
+wire's own cases) and `live_convergence.rs` (every record as a document:
+the convergence table, labels, device names, bootstrap and the horizon),
+over the shared `tests/live_support/`. Every test is `#[ignore]`, reads
+`KEEPCLONE_SERVER_URL` and fails when it is unset or the server does not
+answer. Each creates an account (`POST /accounts`), enrols its devices
+(`POST /auth/enrol`) and generates a keyring locally; nothing uploads key
+material. Run them against a stack of your own (`backend/README.md`),
+never the shared one: `doc/toolbox.md` has the row.
+
+A replayed push is produced without a fault injector: the device's
 database is copied while it owes a sealed row, and both copies send it
 from an exit flush after a recent pull, which pushes without pulling.
+**A device behind the horizon is produced by clocks, not by waiting**:
+each device runs on a `TestClock` the test sets, since the server reads
+no client time. The laptop seals its edit offline on day zero; the phone
+writes on day one and, a hundred days on, keeps writing until the server's
+newest checkpoint of the note is its own. The laptop's edit has to be
+written before it imports anything newer, because Loro stamps a change no
+older than the newest one its document holds.

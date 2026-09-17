@@ -4,12 +4,16 @@
 //! ```text
 //! engine   SyncEngine: configuration, the ports, local edits, status
 //! pass     the pass and the exit flush, in the order they run; pull
+//! fetch    records:fetch: bootstrap, and a forked note's rows again
+//! fork     a note behind the horizon: a copy, a reset, a notice
+//! account_records  adopt and republish; one active label per name
 //! seal     owed edits sealed as rows; the gate
 //! push     the push, its answer, and a full account
+//! compact  a note's local history cut back to the horizon
 //! apply    a pulled row applied or held; the quarantine retried
 //! header   what is sealed: a header, then the document's bytes
 //! records  a record's document, by its type
-//! store    the four sync tables
+//! store    the sync tables
 //! http     one request, and what its status means; the native adapter
 //! wire     the JSON the server speaks
 //! ports    Http and Clock, the two things a host provides
@@ -19,10 +23,14 @@
 //! A record's document is reached through `SyncSurface` and nothing else;
 //! the CRDT behind it is the document crate's.
 
+mod account_records;
 mod apply;
 mod change_id;
+mod compact;
 mod engine;
 mod error;
+mod fetch;
+mod fork;
 pub mod header;
 mod http;
 mod pass;
@@ -34,10 +42,13 @@ mod status;
 mod store;
 pub mod wire;
 
+pub use change_id::new_random_id;
 pub use engine::{
-    CheckpointPolicy, CheckpointQuestion, FirstRowOnly, SyncConfig, SyncEngine,
+    CheckpointPolicy, CheckpointQuestion, Edited, SyncConfig, SyncEngine,
+    TailAsLargeAsCheckpoint,
 };
 pub use error::SyncError;
+pub use fork::HORIZON_CAUSE;
 pub use header::{GENERATION, RecordType};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use http::native::NativeHttp;
@@ -45,7 +56,7 @@ pub use pass::{EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS};
 pub use ports::{Clock, Http, Method, Request, Response, Unreachable};
 pub use push::READ_WHILE_FULL_EVERY_MILLIS;
 pub use status::{
-    AccountState, HoldDetail, HoldReason, PassOutcome, QuarantineDetail,
-    SyncStatus, error_types,
+    AccountState, ForkNotice, HoldDetail, HoldReason, PassOutcome,
+    QuarantineDetail, SyncStatus, error_types,
 };
 pub use wire::RowKind;

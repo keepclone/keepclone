@@ -26,6 +26,7 @@ use crate::document::{Document, DocumentError, ImportOutcome};
 use crate::editor::{self, Body, Edit};
 use crate::model::{
     Anchor, AttachmentRef, Checklist, Heading, Mark, MetaKey, MetaValue, Note,
+    Timestamp,
 };
 
 /// How long a run of typing stays one undo step, from its first edit.
@@ -60,6 +61,13 @@ impl<D: Document> Session<D> {
             armed: false,
             typing_since: None,
         }
+    }
+
+    /// Stamps every commit the session makes from here on at `at`, Unix
+    /// seconds ([`Document::stamp_commits_at`]). The typing step keeps
+    /// reading the session's [`Clock`].
+    pub fn stamp_commits_at(&mut self, at: Timestamp) {
+        self.document.stamp_commits_at(at);
     }
 
     pub fn document(&self) -> &D {

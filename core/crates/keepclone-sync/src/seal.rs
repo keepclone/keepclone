@@ -5,9 +5,10 @@ use keepclone_crypto::record_envelope::{RecordSealError, seal_record};
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
-use crate::change_id::new_change_id;
+use crate::change_id::new_random_id;
 use crate::engine::{CheckpointPolicy, CheckpointQuestion, SyncEngine};
 use crate::header::{self, GENERATION, RecordType};
+use crate::pass::HORIZON_MILLIS;
 use crate::ports::{Clock, Http};
 use crate::records::{RecordDocument, empty_version};
 use crate::status::HoldReason;
@@ -30,12 +31,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<(), SyncError> {
         let keyring = &self.keyring;
         let policy = &self.policy;
+        let horizon = horizon_seconds(self.clock.now_millis());
         self.storage.transaction(|db| {
             let sealer = Sealer {
                 keyring,
                 policy,
                 cursor: store::cursor(db)?.cursor,
                 checkpoints,
+                horizon,
             };
             for record in store::records_owing(db, due_by)? {
                 sealer.seal(db, record)?;
@@ -71,12 +74,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<(), SyncError> {
         let keyring = &self.keyring;
         let policy = &self.policy;
+        let horizon = horizon_seconds(self.clock.now_millis());
         self.storage.transaction(|db| {
             let sealer = Sealer {
                 keyring,
                 policy,
                 cursor: store::cursor(db)?.cursor,
                 checkpoints: Checkpoints::Allowed,
+                horizon,
             };
             for record_id in records_with_queued_deltas(db)? {
                 let Some(record) = store::record(db, &record_id)? else {
@@ -107,12 +112,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<(), SyncError> {
         let keyring = &self.keyring;
         let policy = &self.policy;
+        let horizon = horizon_seconds(self.clock.now_millis());
         self.storage.transaction(|db| {
             let sealer = Sealer {
                 keyring,
                 policy,
                 cursor: store::cursor(db)?.cursor,
                 checkpoints: Checkpoints::Allowed,
+                horizon,
             };
             for record_id in record_ids {
                 let Some(record) = store::record(db, record_id)? else {
@@ -141,6 +148,13 @@ struct Sealer<'a, P> {
     policy: &'a P,
     cursor: i64,
     checkpoints: Checkpoints,
+    /// Unix seconds: a note's checkpoint keeps its history back to here.
+    horizon: i64,
+}
+
+/// Where a note's checkpoint is cut, for a pass at `now_millis`.
+pub(crate) fn horizon_seconds(now_millis: i64) -> i64 {
+    now_millis.saturating_sub(HORIZON_MILLIS) / 1000
 }
 
 impl<P: CheckpointPolicy> Sealer<'_, P> {
@@ -167,14 +181,16 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         let document =
             RecordDocument::from_local(record_type, &record.document)?;
         let exported = match kind {
-            RowKind::Checkpoint => document.export_checkpoint()?,
+            RowKind::Checkpoint => {
+                document.export_checkpoint_at(self.horizon)?
+            }
             RowKind::Delta => document.export_delta(&since)?,
         };
         let body = header::frame(record_type, &exported)?;
         let envelope = seal_record(self.keyring, &record.record_id, &body)?;
         let version = document.version();
         let client_change_id =
-            new_change_id().map_err(RecordSealError::Random)?;
+            new_random_id().map_err(RecordSealError::Random)?;
         let pulled_through_seq =
             (kind == RowKind::Checkpoint).then_some(self.cursor);
         store::queue(
@@ -217,6 +233,8 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         let question = CheckpointQuestion {
             record_id: &record.record_id,
             record_type,
+            checkpoint_bytes: record.checkpoint_bytes,
+            deltas_bytes: record.deltas_bytes,
         };
         let asked = self.policy.wants_checkpoint(&question);
         Ok(if checkpoint_owed || asked {

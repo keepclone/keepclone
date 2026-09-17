@@ -28,7 +28,7 @@ CD  the workspace                                 (dashed: generated)
                 crates/keepclone-core            the facade: unlock,
                  │     │  ┆       │  │           stretch, the primitives,
                  │     │  ┆       │  │           Storage; natively the
-                 │     │  ┆       │  │           Account (settings, sync)
+                 │     │  ┆       │  │           Account (records, sync) 
                  │  ┌──┘  ┆       └──┼───────┐
                  │  ▼     ┆          ▼       ▼
                  │ crates/keepclone-crypto  crates/keepclone-storage
@@ -54,7 +54,7 @@ CD  the workspace                                 (dashed: generated)
 | [The crypto crate](architecture/crypto.md) | `aead-1` against `doc/encryption.md`: the surface and how it mirrors the Dart suite, the six vector files and where they come from, what the vectors forced on the Rust API, and the pin on `p` restated for Rust |
 | [Storage on two targets](architecture/storage.md) | One `rusqlite` on both, where the file lives on each, the OPFS pool VFS and why it exists only in a worker, the migration list, the two build-time facts a wasm build fails on, and the fallback that was not taken |
 | [The note document](architecture/document.md) | The specification of a note and every edit on it: the model as built, how it sits in Loro and why, each operation and its rule, undo, what two devices converge to and the anomalies accepted, the sync surface, and the decisions taken with it |
-| [The sync engine](architecture/sync.md) | `keepclone-sync`: the sealed body and its header, the four tables, the pass and the exit flush, a full account, how a status is classified, the native adapter and its runtime, the live tests, and what is F098's |
+| [The sync engine](architecture/sync.md) | `keepclone-sync`: the sealed body and its header, the tables, the pass and the exit flush, the checkpoint rule, the horizon and local compaction, the fork a device behind it makes, bootstrap and the account records' pointers, a full account, how a status is classified, the native adapter and its runtime, and the live tests |
 | [The document playground](architecture/playground.md) | Two sessions of the note document in a page and a headless driver for the maintainer's scenarios: how to build, serve and drive it, what it does not prove, and why it is a workspace member |
 | [The two bindings](architecture/bindings.md) | `wasm-bindgen` and `flutter_rust_bridge` over one facade, what is committed and why, how each is built and checked, the browser check and what it proves, and the version pins that have to agree |
 
@@ -65,8 +65,8 @@ crates depend on the facade alone; the crypto and storage crates are not
 re-exported. What the facade does not expose does not exist for a shell,
 and today it exposes the unlock, the stretch a shell times, the `aead-1`
 primitives one by one, a `Storage` handle, a version string and —
-natively only — the `Account` that edits the settings record and syncs
-it. The
+natively only — the `Account` that edits notes, labels, device names and
+settings and syncs them. The
 primitives are there so the conformance vectors pass through each
 binding and a failing one names what moved, not because a shell seals
 anything itself.

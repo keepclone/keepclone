@@ -185,10 +185,15 @@ reveal usage patterns. Fetching a target record inside a batch of random ids
 would blunt it; not built, and not worth it while the same adversary can
 serve modified code.
 
-**A deleted label leaves a marker.** Purging a label removes its name from
-the server, from every device and from history, but keeps a bare id so that
-notes referencing it still resolve ([ADR-0018](adr/0018-records-on-the-wire.md)).
-What remains is an opaque identifier meaning "something was here".
+**A deleted label leaves a marker, and its name stays in the record's
+history.** Purging a label replaces its entry by a bare `purged` marker, so
+notes referencing the id still resolve
+([ADR-0018](adr/0018-records-on-the-wire.md)), and takes it off every note.
+The labels record is a CRDT document whose checkpoint keeps its whole
+history — only a note's is cut at a horizon
+([`architecture/history.md`](architecture/history.md)) — so the old name
+remains inside that record's history: encrypted on the server, and readable
+on every device holding the account's keys.
 
 **Registration is open by default** ([ADR-0004](adr/0004-registration-is-open.md)).
 Anyone who can reach the API can create an account unless the operator sets

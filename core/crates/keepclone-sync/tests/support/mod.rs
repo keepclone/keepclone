@@ -12,17 +12,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
 
 use keepclone_crypto::keyring::Keyring;
+use keepclone_crypto::record_envelope::{open_record, seal_record};
 use keepclone_crypto::record_ids::settings_id;
-use keepclone_document::{MapRecord, MapValue};
+use keepclone_document::{
+    Document, LoroDocument, MapRecord, MapValue, Note, SyncSurface,
+};
 use keepclone_storage::Storage;
 use keepclone_sync::{
-    CheckpointPolicy, Clock, FirstRowOnly, PassOutcome, RecordType, SyncConfig,
-    SyncEngine, SyncStatus,
+    CheckpointPolicy, CheckpointQuestion, Clock, PassOutcome, RecordType,
+    SyncConfig, SyncEngine, SyncStatus, TailAsLargeAsCheckpoint, header,
+    new_random_id,
 };
 
 pub use fake_server::FakeServer;
 
 pub const CADENCE: i64 = SyncConfig::DEFAULT_CADENCE_MILLIS;
+pub const DAY: i64 = 24 * 60 * 60 * 1000;
 pub const APP_VERSION: &str = "1.0.0";
 
 /// Runs a future to completion on this thread. The fake server answers
@@ -70,10 +75,30 @@ pub fn temporary_location() -> String {
     path.to_str().unwrap_or_default().to_owned()
 }
 
-pub type Engine<P = FirstRowOnly> = SyncEngine<FakeServer, ManualClock, P>;
+/// Asks for a checkpoint on every row it may.
+pub struct AlwaysCheckpoint;
+
+impl CheckpointPolicy for AlwaysCheckpoint {
+    fn wants_checkpoint(&self, _: &CheckpointQuestion<'_>) -> bool {
+        true
+    }
+}
+
+/// Asks for no checkpoint but the log's first, for a test about
+/// something other than when checkpoints are written.
+pub struct FirstRowOnly;
+
+impl CheckpointPolicy for FirstRowOnly {
+    fn wants_checkpoint(&self, _: &CheckpointQuestion<'_>) -> bool {
+        false
+    }
+}
+
+pub type Engine<P = TailAsLargeAsCheckpoint> =
+    SyncEngine<FakeServer, ManualClock, P>;
 
 /// One device of an account: an engine over its own database.
-pub struct Device<P = FirstRowOnly> {
+pub struct Device<P = TailAsLargeAsCheckpoint> {
     pub engine: Engine<P>,
     pub clock: ManualClock,
     pub server: FakeServer,
@@ -196,4 +221,87 @@ impl<P: CheckpointPolicy> Device<P> {
     pub fn status(&mut self) -> SyncStatus {
         self.engine.status().unwrap_or_else(|e| panic!("{e}"))
     }
+
+    pub fn seconds(&self) -> i64 {
+        self.clock.now_millis() / 1000
+    }
+
+    /// A new note holding `text`, created now, and its id.
+    pub fn create_note(&mut self, text: &str) -> String {
+        let id = new_random_id().unwrap_or_else(|e| panic!("{e}"));
+        let mut note = LoroDocument::new(self.seconds());
+        note.insert_text(0, text).unwrap_or_else(|e| panic!("{e}"));
+        note.commit();
+        self.write_note(&id, &note);
+        id
+    }
+
+    /// Types `text` at the end of the note's last line, now.
+    pub fn type_into(&mut self, note_id: &str, text: &str) {
+        let mut note = self.stored_note(note_id);
+        let end = note.note().plaintext().chars().count();
+        note.stamp_commits_at(self.seconds());
+        note.insert_text(end, text)
+            .unwrap_or_else(|e| panic!("{e}"));
+        note.commit();
+        self.write_note(note_id, &note);
+    }
+
+    pub fn write_note(&mut self, note_id: &str, note: &LoroDocument) {
+        self.engine
+            .write_note(note_id, note)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// The note as this device stores it; panics when it holds none.
+    pub fn stored_note(&mut self, note_id: &str) -> LoroDocument {
+        self.engine
+            .read_note(note_id)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("no note {note_id}"))
+    }
+
+    pub fn note(&mut self, note_id: &str) -> Note {
+        self.stored_note(note_id).note()
+    }
+
+    pub fn note_text(&mut self, note_id: &str) -> String {
+        self.note(note_id).plaintext()
+    }
+
+    pub fn note_ids(&mut self) -> Vec<String> {
+        self.engine
+            .record_ids(RecordType::Note)
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+}
+
+/// The document bytes a stored row carries, opened with `keyring`.
+pub fn opened_document(
+    keyring: &Keyring,
+    row: &fake_server::StoredRow,
+) -> Vec<u8> {
+    let content = row.content_json.as_deref().unwrap_or_default();
+    let body = open_record(keyring, &row.record_id, content)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (_, document) = header::split(&body).unwrap_or_else(|e| panic!("{e}"));
+    document.to_vec()
+}
+
+/// A row sealed as this build writes one, for a test to inject.
+pub fn sealed_row(
+    keyring: &Keyring,
+    record_id: &str,
+    record_type: RecordType,
+    document: &[u8],
+) -> String {
+    let body =
+        header::frame(record_type, document).unwrap_or_else(|e| panic!("{e}"));
+    seal_record(keyring, record_id, &body).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A note opened from `bytes`, as a fresh device would.
+pub fn note_from(bytes: &[u8]) -> LoroDocument {
+    <LoroDocument as SyncSurface>::from_checkpoint(bytes)
+        .unwrap_or_else(|e| panic!("{e}"))
 }

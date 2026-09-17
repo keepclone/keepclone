@@ -16,14 +16,25 @@ SyncEngine::sync_pass()
   1. retry quarantine   -> what earlier passes could not apply, oldest first
   2. send deletes       -> a record deleted here is purged there
   3. pull to drain      -> apply each row or hold it; the cursor persisted
-                           with each page's effects
-  4. seal what is due   -> each owed edit as one checkpoint or one delta
-  5. gate               -> hold rows that must not go, with a reason
-  6. push queued        -> one batch in the order sealed; the ack returns
+                           with each page's effects; a note behind the
+                           horizon forks
+  4. refetch            -> the rows of every note a fork reset
+  5. account records    -> a losing labels or devices record merged into
+                           the one the settings point at; one active
+                           label per name
+  6. seal what is due   -> each owed edit as one checkpoint or one delta
+  7. gate               -> hold rows that must not go, with a reason
+  8. push queued        -> one batch in the order sealed; the ack returns
                            the seq range the push occupied
-  7. echo               -> advance the cursor past own rows if
+  9. echo               -> advance the cursor past own rows if
                            first_seq == cursor + 1
+ 10. compact            -> an idle note's local history cut to the horizon
 ```
+
+A fresh device runs `bootstrap` instead of its first pass: it fetches the
+settings record by its derived id, then the labels and devices records
+those point at, and then passes
+([`account-records.md`](account-records.md)).
 
 **Pull before a checkpoint.** A checkpoint names the position its writer
 had pulled through, and the server deletes the record's deltas up to it.
@@ -42,7 +53,8 @@ sends it once more in the same pass.
 
 **An edit is scheduled, not sent.** A local edit is merged into the
 record's stored document and given a due time: the cadence after the last
-edit (5 seconds), or now when the record is closed. The due time is a
+edit (the account's `snapshot_cadence_seconds`, 5 seconds unless chosen),
+or now when the record is closed. The due time is a
 column, so a killed process resumes owing the edit. A pass seals what is
 due; nothing is sealed while the user is still typing inside the cadence.
 
@@ -61,8 +73,8 @@ never:
 ```
 
 A device back after the horizon would otherwise push a delta built on
-history the account has let go of; the horizon and its fork are F098's,
-and the engine owns the two constants until then.
+history the account has let go of; pulling first lets it find that out and
+fork (below) before anything of its goes out.
 
 ## A record that cannot be applied is held, not skipped
 
@@ -140,8 +152,37 @@ supersedes.** Every row is a CRDT change or state
 ([ADR-0039](../adr/0039-a-note-is-a-crdt-document-of-our-own.md)); importing
 the same rows in any order leaves every device on one value. Two devices
 setting different keys of a map both keep theirs, and two setting the same
-key converge on one. The engine detects no fork: the only one left is the
-horizon fork of a note, F098's.
+key converge on one. The engine detects no conflict; the one fork left is
+a note's, on a device behind the horizon.
+
+## Forks: a device back after the horizon keeps its edit as a copy
+
+**A note's checkpoint keeps history back to a ninety-day horizon**
+([`history.md`](history.md)), so a device a few edits — or a few weeks —
+behind merges into it like any other. A device that last pulled a note
+before the checkpoint's cut cannot: the checkpoint builds on history it
+never had, and no row the server holds will bring it. That device, and
+only that device, forks the note when it pulls
+([ADR-0027](../adr/0027-fork-detection-and-resolution.md)'s keep-both, for
+this one case):
+
+```yaml
+1: if it owes an edit of the note, it keeps its own state of the note as a
+   new note: a new random id, `forked_from` naming the note, `copy_cause:
+   horizon`, ranked first
+2: drops the note's queued and quarantined rows (they are in the copy)
+3: resets the note to the account's state: the checkpoint, then its rows
+   fetched again
+4: queues the copy, whose first row is a checkpoint
+5: records a notice the shell shows; nothing asks the user
+```
+
+One transaction for the lot. A note the device owed nothing on resets with
+no copy and no notice, since nothing of the user's is lost. **The receiver
+of an unmergeable delta does not fork**: a delta another device pushed
+without pulling, built on history before a checkpoint, is held in
+quarantine. The writer is the one behind, and it forks when it pulls;
+were every receiver to fork, each would make its own copy of one edit.
 
 ## A device that rejoins starts the log over
 

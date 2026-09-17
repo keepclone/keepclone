@@ -17,6 +17,7 @@ pub const PUSH_PATH: &str = "/sync/push";
 pub const PULL_PATH: &str = "/sync/pull";
 pub const STORAGE_PATH: &str = "/account/storage";
 pub const RECORDS_PATH: &str = "/sync/records";
+pub const FETCH_PATH: &str = "/sync/records:fetch";
 
 /// The refusal that names the account, not the row: the same rows are
 /// stored once there is room.
@@ -82,6 +83,12 @@ pub struct PushResponse {
 pub struct Rejected {
     pub client_change_id: String,
     pub reason: String,
+}
+
+/// Named records, answered as a pull page is.
+#[derive(Serialize)]
+pub struct FetchRequest<'a> {
+    pub record_ids: &'a [String],
 }
 
 #[derive(Serialize)]

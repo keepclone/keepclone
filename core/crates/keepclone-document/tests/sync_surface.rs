@@ -6,7 +6,9 @@
 
 mod support;
 
-use keepclone_document::{Document, DocumentError, LoroDocument};
+use keepclone_document::{
+    Document, DocumentError, Heading, LoroDocument, Mark, Timestamp,
+};
 use support::*;
 
 /// Types at the end of the first line, as a step of its own.
@@ -132,7 +134,7 @@ fn bytes_that_are_no_delta_are_refused_and_change_nothing() {
 
 #[test]
 fn a_version_that_is_no_version_is_refused() {
-    let document = LoroDocument::new();
+    let document = LoroDocument::new(1_700_000_000);
 
     let refused = document.export_delta(b"\xff\xff\xff not a version");
 
@@ -156,4 +158,231 @@ fn a_checkpoint_carries_the_state_and_what_it_was_last_written_at() {
 
     assert_eq!(opened.note(), session.note());
     assert!(opened.updated_at().is_some());
+}
+
+// ---- the horizon checkpoint (ADR-0040) --------------------------------
+
+const DAY: Timestamp = 86_400;
+const START: Timestamp = 20_000 * DAY;
+
+/// A document on peer `peer` stamped `at`, in a session.
+fn stamped_session(document: LoroDocument, peer: u64) -> Tested {
+    let mut document = document;
+    document.set_peer(peer).unwrap();
+    session_over(document).0
+}
+
+/// A note typed on the laptop at `START`, and a phone holding its whole
+/// history on a peer of its own.
+fn stamped_devices(first: &str) -> (Tested, Tested) {
+    let mut laptop = stamped_session(LoroDocument::new(START), 2);
+    typed_at(&mut laptop, START, first);
+    let local = laptop.document().export_local().unwrap();
+    let phone = stamped_session(LoroDocument::from_local(&local).unwrap(), 1);
+    (laptop, phone)
+}
+
+/// Types at the end of the first line, stamped `at`.
+fn typed_at(session: &mut Tested, at: Timestamp, text: &str) {
+    session.stamp_commits_at(at);
+    typed(session, text);
+}
+
+/// Everything `from` holds that `to` does not, as one delta.
+fn catch_up(from: &Tested, to: &mut Tested) {
+    let delta = delta_since(from, to);
+    to.import(&delta).unwrap();
+}
+
+#[test]
+fn full_history_imports_a_checkpoint_cut_at_the_horizon() {
+    let (mut laptop, mut phone) = stamped_devices("tea");
+    typed_at(&mut phone, START + 10 * DAY, " with milk");
+    catch_up(&phone, &mut laptop);
+    typed_at(&mut phone, START + 100 * DAY, " and cake");
+    typed_at(&mut laptop, START + 60 * DAY, " for two");
+    let checkpoint = phone
+        .document()
+        .export_checkpoint_at(START + 50 * DAY)
+        .unwrap();
+
+    let outcome = laptop.import(&checkpoint).unwrap();
+
+    assert!(outcome.applied && !outcome.pending);
+    catch_up(&laptop, &mut phone);
+    let merged = texts(&laptop);
+    assert_eq!(merged, texts(&phone));
+    for part in ["tea", " with milk", " and cake", " for two"] {
+        assert!(merged[0].contains(part), "{part} missing from {merged:?}");
+    }
+}
+
+/// The phone's note, written over a hundred days, the laptop caught up
+/// sixty days in (after the cut at day 50), and a tablet that last saw
+/// the note at `START` (before it).
+struct Aged {
+    laptop: Tested,
+    phone: Tested,
+    tablet: Tested,
+    tablet_saw: Vec<u8>,
+    laptop_saw: Vec<u8>,
+}
+
+const HORIZON: Timestamp = START + 50 * DAY;
+
+fn aged_note() -> Aged {
+    let (mut laptop, mut phone) = stamped_devices("tea");
+    let local = laptop.document().export_local().unwrap();
+    let tablet = stamped_session(LoroDocument::from_local(&local).unwrap(), 3);
+    let tablet_saw = tablet.document().version();
+    typed_at(&mut phone, START + 10 * DAY, " with milk");
+    typed_at(&mut phone, START + 60 * DAY, " and cake");
+    catch_up(&phone, &mut laptop);
+    let laptop_saw = laptop.document().version();
+    typed_at(&mut phone, START + 100 * DAY, " at four");
+    Aged {
+        laptop,
+        phone,
+        tablet,
+        tablet_saw,
+        laptop_saw,
+    }
+}
+
+fn horizon_checkpoint(aged: &Aged) -> Vec<u8> {
+    aged.phone.document().export_checkpoint_at(HORIZON).unwrap()
+}
+
+#[test]
+fn a_horizon_checkpoint_merges_a_delta_written_inside_the_horizon() {
+    let mut aged = aged_note();
+    typed_at(&mut aged.laptop, START + 95 * DAY, " for two");
+    let delta = aged.laptop.document().export_delta(&aged.laptop_saw);
+    let mut fresh =
+        LoroDocument::from_checkpoint(&horizon_checkpoint(&aged)).unwrap();
+
+    let outcome = fresh.import(&delta.unwrap()).unwrap();
+
+    assert!(outcome.applied && !outcome.pending);
+    let text = fresh.note().lines[0].text.to_plain();
+    assert_eq!(text, "tea with milk and cake at four for two");
+}
+
+#[test]
+fn a_horizon_checkpoint_refuses_a_delta_written_before_the_horizon() {
+    let mut aged = aged_note();
+    typed_at(&mut aged.tablet, START + 5 * DAY, " for two");
+    let delta = aged.tablet.document().export_delta(&aged.tablet_saw);
+    let mut fresh =
+        LoroDocument::from_checkpoint(&horizon_checkpoint(&aged)).unwrap();
+    let before = fresh.note();
+
+    let refused = fresh.import(&delta.unwrap());
+
+    assert_eq!(refused, Err(DocumentError::BehindCheckpoint));
+    assert_eq!(fresh.note(), before);
+}
+
+#[test]
+fn a_device_behind_the_cut_is_refused_the_horizon_checkpoint() {
+    let mut aged = aged_note();
+    typed_at(&mut aged.tablet, START + 5 * DAY, " for two");
+    let before = aged.tablet.note();
+    let version = aged.tablet.document().version();
+
+    let refused = aged.tablet.import(&horizon_checkpoint(&aged));
+
+    assert_eq!(refused, Err(DocumentError::BehindCut));
+    assert_eq!(aged.tablet.note(), before);
+    assert_eq!(aged.tablet.document().version(), version);
+}
+
+#[test]
+fn compaction_keeps_the_note_and_refuses_what_the_checkpoint_would() {
+    let mut aged = aged_note();
+    aged.phone.stamp_commits_at(START + 100 * DAY);
+    aged.phone.set_heading(0, Heading::One).unwrap();
+    aged.phone.toggle_mark(0..3, Mark::Bold).unwrap();
+    typed_at(&mut aged.tablet, START + 5 * DAY, " for two");
+    let stale = aged.tablet.document().export_delta(&aged.tablet_saw);
+    let before = aged.phone.note();
+    let mut phone = aged.phone.into_document();
+
+    phone.compact_to(HORIZON).unwrap();
+
+    assert_eq!(phone.note(), before);
+    assert_eq!(
+        phone.import(&stale.unwrap()),
+        Err(DocumentError::BehindCheckpoint)
+    );
+}
+
+#[test]
+fn a_compacted_document_keeps_writing_as_the_same_device() {
+    let aged = aged_note();
+    let mut phone = aged.phone.into_document();
+    phone.compact_to(HORIZON).unwrap();
+    let compacted = phone.version();
+    let mut phone = session_over(phone).0;
+
+    typed_at(&mut phone, START + 101 * DAY, " sharp");
+    let mut laptop = aged.laptop;
+    let delta = phone.document().export_delta(&aged.laptop_saw).unwrap();
+    laptop.import(&delta).unwrap();
+
+    assert_ne!(phone.document().version(), compacted);
+    assert_eq!(texts(&laptop), texts(&phone));
+    assert_eq!(texts(&laptop)[0], "tea with milk and cake at four sharp");
+    assert_eq!(phone.note().updated_at, Some(START + 101 * DAY));
+}
+
+#[test]
+fn a_checkpoint_with_nothing_older_than_the_horizon_keeps_all_history() {
+    let mut aged = aged_note();
+    typed_at(&mut aged.tablet, START + 5 * DAY, " for two");
+    let delta = aged.tablet.document().export_delta(&aged.tablet_saw);
+    let checkpoint = aged.phone.document().export_checkpoint_at(START).unwrap();
+    let mut fresh = LoroDocument::from_checkpoint(&checkpoint).unwrap();
+
+    let outcome = fresh.import(&delta.unwrap()).unwrap();
+
+    assert!(outcome.applied && !outcome.pending);
+    assert!(fresh.note().lines[0].text.to_plain().ends_with(" for two"));
+}
+
+#[test]
+fn every_commit_is_stamped_with_the_time_the_caller_gave() {
+    let mut session = stamped_session(LoroDocument::new(START), 1);
+
+    typed_at(&mut session, START + 3 * DAY, "late");
+    let after_typing = session.note().updated_at;
+    session.stamp_commits_at(START + 4 * DAY);
+    session.undo().unwrap();
+
+    assert_eq!(after_typing, Some(START + 3 * DAY));
+    assert_eq!(session.note().updated_at, Some(START + 4 * DAY));
+}
+
+#[test]
+fn a_stamp_older_than_the_history_reads_as_its_newest() {
+    let mut session = stamped_session(LoroDocument::new(START), 1);
+    typed_at(&mut session, START + 3 * DAY, "late");
+
+    typed_at(&mut session, START + DAY, " and later");
+
+    assert_eq!(session.note().updated_at, Some(START + 3 * DAY));
+}
+
+#[test]
+fn a_local_export_keeps_the_history_a_delta_is_exported_from() {
+    let aged = aged_note();
+    let local = aged.phone.document().export_local().unwrap();
+
+    let reopened = LoroDocument::from_local(&local).unwrap();
+    let delta = reopened.export_delta(&aged.tablet_saw).unwrap();
+    let mut tablet = aged.tablet;
+    tablet.import(&delta).unwrap();
+
+    assert_eq!(reopened.note(), aged.phone.note());
+    assert_eq!(texts(&tablet), texts(&aged.phone));
 }

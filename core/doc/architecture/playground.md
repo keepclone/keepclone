@@ -68,8 +68,9 @@ fetches.
   would inherit that.
 - **There is no storage and no sync layer.** The panes exchange whole
   deltas inside the page, in memory, in the order the online switches
-  release them. Nothing here says what F098's wire, a checkpoint to the
-  horizon or a device behind it does.
+  release them. Nothing here says what the sync engine's wire, a
+  checkpoint cut at the horizon or a device behind it does
+  ([`sync.md`](sync.md)).
 - **It is not a test suite.** A scenario that passes shows the crate
   does what the maintainer asked in that one staging; the claim is the
   crate's named test (`core/crates/keepclone-document/tests/`). Peer

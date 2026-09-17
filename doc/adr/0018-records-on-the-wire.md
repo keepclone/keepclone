@@ -6,8 +6,9 @@ area: system
 status: accepted
 built: partial
 built_note: >-
-  the settings record is a map document synced by the core (F101); labels
-  and device names as map documents, and the note, are F098's
+  every record is a document synced by the core — settings, labels and
+  device names as maps, the note as its document (F101, F098); no shell
+  syncs through the core yet (F099, F100)
 decided: 2026-08-01
 revised: [2026-09-16, 2026-09-17]
 rationale:
@@ -335,6 +336,11 @@ server would learn the shape of the data model permanently. Do not reach for
 it to make ad-hoc SQL nicer; build the decrypting replica instead.
 
 ## Revisions
+
+- **2026-09-17** — Labels, device names and the note are built as
+  documents in the core (`F098`); the labels and devices records keep
+  random ids, and a device whose record lost the settings pointer merges
+  its entries into the one adopted.
 
 - **2026-09-17** — Every record is a CRDT document (the maintainer's
   decision, [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)):

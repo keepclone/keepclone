@@ -14,124 +14,11 @@
 //! and a keyring generated here; no key material reaches the server.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+mod live_support;
 
-use keepclone_core::{
-    Account, PassOutcome, ServerConfig, SettingValue, Storage,
-};
-use keepclone_crypto::keyring::Keyring;
-use keepclone_sync::{Http, Method, NativeHttp, Request};
+use keepclone_core::{Account, PassOutcome, SettingValue};
+use live_support::{LiveAccount, UNREACHABLE_URL};
 use serde_json::{Value, json};
-
-const APP_VERSION: &str = "live-test";
-/// A port nothing listens on: a device offline.
-const UNREACHABLE_URL: &str = "http://127.0.0.1:1";
-
-fn server_url() -> String {
-    std::env::var("KEEPCLONE_SERVER_URL")
-        .expect("KEEPCLONE_SERVER_URL names the backend these tests run on")
-        .trim_end_matches('/')
-        .to_owned()
-}
-
-/// An account on the server: its keyring and a token per device.
-struct LiveAccount {
-    url: String,
-    api_key: String,
-    keyring_json: String,
-}
-
-impl LiveAccount {
-    async fn create() -> Self {
-        let url = server_url();
-        let created = call(&url, Method::Post, "/accounts", None, json!({}))
-            .await
-            .expect("the server answers POST /accounts");
-        let keyring = Keyring::generate().unwrap();
-        Self {
-            url,
-            api_key: created["api_key"].as_str().unwrap().to_owned(),
-            keyring_json: String::from_utf8(keyring.encode().unwrap()).unwrap(),
-        }
-    }
-
-    async fn enrol(&self, device_id: &str) -> LiveDevice {
-        let body = json!({ "api_key": self.api_key, "device_id": device_id });
-        let enrolled = call(&self.url, Method::Post, "/auth/enrol", None, body)
-            .await
-            .expect("the server enrols the device");
-        LiveDevice {
-            url: self.url.clone(),
-            token: enrolled["token"].as_str().unwrap().to_owned(),
-            keyring_json: self.keyring_json.clone(),
-            location: temporary_location(),
-        }
-    }
-}
-
-/// One device: a database file, and the account opened over it on demand,
-/// so a test can close it and open it again as a restarted process would.
-struct LiveDevice {
-    url: String,
-    token: String,
-    keyring_json: String,
-    location: String,
-}
-
-impl LiveDevice {
-    fn open(&self) -> Account {
-        self.open_at(&self.url)
-    }
-
-    fn open_at(&self, base_url: &str) -> Account {
-        let storage = Storage::open(&self.location).unwrap();
-        let server = ServerConfig {
-            base_url: base_url.to_owned(),
-            token: self.token.clone(),
-            app_version: APP_VERSION.to_owned(),
-        };
-        Account::open(storage, &self.keyring_json, server).unwrap()
-    }
-
-    /// The same device's database, copied as it is now: a second process
-    /// that owes exactly what this one owes.
-    fn copied(&self) -> LiveDevice {
-        let location = temporary_location();
-        std::fs::copy(&self.location, &location).unwrap();
-        LiveDevice {
-            url: self.url.clone(),
-            token: self.token.clone(),
-            keyring_json: self.keyring_json.clone(),
-            location,
-        }
-    }
-
-    /// Every row the server returns to a device reading from the start.
-    async fn log(&self) -> Vec<Value> {
-        let mut rows = Vec::new();
-        let mut cursor = "0".to_owned();
-        loop {
-            let body = json!({ "cursor": { "value": cursor } });
-            let page = call(
-                &self.url,
-                Method::Post,
-                "/sync/pull",
-                Some(&self.token),
-                body,
-            )
-            .await
-            .expect("the server answers a pull");
-            let snapshots = page["snapshots"].as_array().unwrap().clone();
-            let next = page["next_cursor"]["value"].as_str().unwrap();
-            if snapshots.is_empty() || next == cursor {
-                return rows;
-            }
-            rows.extend(snapshots);
-            cursor = next.to_owned();
-        }
-    }
-}
 
 /// Sets a key and closes the record, so the next pass seals it at once
 /// rather than after the cadence.
@@ -151,47 +38,6 @@ fn get(account: &mut Account, key: &str) -> Option<String> {
 
 async fn pass(account: &mut Account) {
     assert_eq!(account.sync_pass().await.unwrap(), PassOutcome::Completed);
-}
-
-async fn call(
-    url: &str,
-    method: Method,
-    path: &str,
-    token: Option<&str>,
-    body: Value,
-) -> Option<Value> {
-    let mut headers = vec![
-        ("Keepclone-Api-Version".to_owned(), "1".to_owned()),
-        ("Content-Type".to_owned(), "application/json".to_owned()),
-    ];
-    if let Some(token) = token {
-        headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
-    }
-    let request = Request {
-        method,
-        url: format!("{url}{path}"),
-        headers,
-        body: serde_json::to_vec(&body).unwrap(),
-    };
-    let response = NativeHttp::new().send(request).await.ok()?;
-    assert!(
-        (200..300).contains(&response.status),
-        "{path} answered {}",
-        response.status
-    );
-    serde_json::from_slice(&response.body).ok()
-}
-
-static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
-
-fn temporary_location() -> String {
-    let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf = std::env::temp_dir().join(format!(
-        "keepclone-live-{}-{number}.sqlite",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&path);
-    path.to_str().unwrap().to_owned()
 }
 
 #[tokio::test]

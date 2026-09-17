@@ -1,17 +1,32 @@
 //! The account a shell syncs: its records on this device, and the engine
 //! that keeps them in step with the server.
 //!
+//! ```text
+//! account.rs         open, the settings record, the passes, status
+//! account/notes.rs   notes: create, list, open a session, edit, close
+//! account/labels.rs  labels and device names; the copies a fork made
+//! ```
+//!
 //! Native only for now: the engine sends through `reqwest`, and the
 //! browser's `fetch` adapter comes with the web shell (F099). Every async
 //! method must be awaited inside a tokio runtime, which `reqwest` needs.
 
+mod labels;
+mod notes;
+
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use keepclone_crypto::keyring::Keyring;
-use keepclone_document::{MapRecord, MapValue};
-use keepclone_sync::{
-    Clock, NativeHttp, RecordType, SyncConfig, SyncEngine, SyncError,
+use keepclone_document::{
+    DocumentError, LoroDocument, MapRecord, MapValue, Session, Timestamp,
 };
+use keepclone_sync::{
+    Clock, Http, NativeHttp, RecordType, SyncConfig, SyncEngine, SyncError,
+};
+
+pub use labels::ForkNotice;
+pub use notes::{NoteListing, NoteOperation};
 
 use crate::storage::{Storage, StorageError};
 
@@ -27,8 +42,8 @@ pub struct ServerConfig {
     pub app_version: String,
 }
 
-/// One value of the settings record. What a key means is the settings
-/// type's (F098); the facade stores what it is given.
+/// One value of the settings record. What a key means is the document
+/// crate's `Settings` view; the facade stores what it is given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingValue {
     Text(String),
@@ -36,14 +51,24 @@ pub enum SettingValue {
     Bool(bool),
 }
 
-/// The account on this device: its database, its keyring and the engine.
-pub struct Account {
-    engine: SyncEngine<NativeHttp, SystemClock>,
-    settings_id: String,
+/// The account on this device: its database, its keyring, the engine,
+/// and the notes a shell has open.
+///
+/// `H` and `C` are the ports the engine sends and tells time through: a
+/// shell takes the defaults through [`Account::open`], a test hands in a
+/// fake server and a clock it sets.
+pub struct Account<
+    H: Http = NativeHttp,
+    C: Clock + Clone + 'static = SystemClock,
+> {
+    engine: SyncEngine<H, C>,
+    clock: C,
+    open_notes: BTreeMap<String, Session<LoroDocument>>,
 }
 
 impl Account {
-    /// Opens the account over `storage`, migrated here if it is not yet.
+    /// Opens the account over `storage`, migrated here if it is not yet,
+    /// syncing through `reqwest` on the system clock.
     ///
     /// `keyring_json` is the document [`crate::unlock`] returned.
     pub fn open(
@@ -51,9 +76,26 @@ impl Account {
         keyring_json: &str,
         server: ServerConfig,
     ) -> Result<Self, AccountError> {
+        Self::open_with(
+            storage,
+            keyring_json,
+            server,
+            NativeHttp::new(),
+            SystemClock,
+        )
+    }
+}
+
+impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
+    /// Opens the account as [`Account::open`] does, over the ports given.
+    pub fn open_with(
+        storage: Storage,
+        keyring_json: &str,
+        server: ServerConfig,
+        http: H,
+        clock: C,
+    ) -> Result<Self, AccountError> {
         let keyring = Keyring::decode(keyring_json.as_bytes())
-            .map_err(|_| AccountError::Keyring)?;
-        let settings_id = crate::settings_id(&keyring.id_key)
             .map_err(|_| AccountError::Keyring)?;
         let config = SyncConfig {
             base_url: server.base_url,
@@ -65,26 +107,28 @@ impl Account {
             storage.into_inner(),
             keyring,
             config,
-            NativeHttp::new(),
-            SystemClock,
+            http,
+            clock.clone(),
         )?;
         Ok(Self {
             engine,
-            settings_id,
+            clock,
+            open_notes: BTreeMap::new(),
         })
     }
 
     /// The settings record's id, for [`Account::close_record`] and
     /// [`Account::delete_record`].
     pub fn settings_id(&self) -> &str {
-        &self.settings_id
+        self.engine.settings_id()
     }
 
     pub fn settings_get(
         &mut self,
         key: &str,
     ) -> Result<Option<SettingValue>, AccountError> {
-        let record = self.engine.read_map(&self.settings_id)?;
+        let id = self.settings_id().to_owned();
+        let record = self.engine.read_map(&id)?;
         Ok(record
             .and_then(|record| record.get(key))
             .map(SettingValue::from))
@@ -98,13 +142,10 @@ impl Account {
         key: &str,
         value: Option<SettingValue>,
     ) -> Result<(), AccountError> {
-        let mut record =
-            self.engine.read_map(&self.settings_id)?.unwrap_or_default();
-        let seconds = SystemClock.now_millis() / 1000;
-        record
-            .set(key, value.map(MapValue::from), seconds)
-            .map_err(|error| AccountError::Record(error.to_string()))?;
-        self.write_settings(&record)
+        let id = self.settings_id().to_owned();
+        let mut record = self.engine.read_map(&id)?.unwrap_or_default();
+        record.set(key, value.map(MapValue::from), self.seconds())?;
+        Ok(self.engine.write_map(&id, RecordType::Settings, &record)?)
     }
 
     /// The record is closed: an edit it owes is due now.
@@ -123,31 +164,50 @@ impl Account {
         Ok(self.engine.delete_record(record_id)?)
     }
 
-    /// One pass: what is due goes out, what the account has comes in.
+    /// Binds a fresh device to the account: the settings record and the
+    /// labels and devices records it points at arrive before the rest,
+    /// then a pass. On a device already bound, a pass.
+    pub async fn bootstrap(&mut self) -> Result<PassOutcome, AccountError> {
+        let outcome = self.engine.bootstrap().await?;
+        self.refresh_open_notes()?;
+        Ok(outcome.into())
+    }
+
+    /// One pass: what is due goes out, what the account has comes in, and
+    /// an open note shows what arrived.
     pub async fn sync_pass(&mut self) -> Result<PassOutcome, AccountError> {
-        Ok(self.engine.sync_pass().await?.into())
+        let outcome = self.engine.sync_pass().await?;
+        self.refresh_open_notes()?;
+        Ok(outcome.into())
     }
 
     /// The process is ending: every owed edit is sealed now and sent.
     pub async fn flush_on_exit(&mut self) -> Result<PassOutcome, AccountError> {
-        Ok(self.engine.flush_on_exit().await?.into())
+        let outcome = self.engine.flush_on_exit().await?;
+        self.refresh_open_notes()?;
+        Ok(outcome.into())
     }
 
     pub fn status(&mut self) -> Result<AccountStatus, AccountError> {
         Ok(self.engine.status()?.into())
     }
 
-    /// Hands the database back, for a shell to close.
+    /// Hands the database back, for a shell to close. An open note's
+    /// edits are already stored.
     pub fn close(self) -> Storage {
         Storage::from_inner(self.engine.into_storage())
     }
 
-    fn write_settings(
-        &mut self,
-        record: &MapRecord,
-    ) -> Result<(), AccountError> {
-        let id = self.settings_id.clone();
-        Ok(self.engine.write_map(&id, RecordType::Settings, record)?)
+    /// Now, in the Unix seconds a document stamps its changes with.
+    fn seconds(&self) -> Timestamp {
+        self.clock.now_millis() / 1000
+    }
+
+    /// The settings record as this device holds it, empty when it holds
+    /// none.
+    fn settings_record(&mut self) -> Result<MapRecord, AccountError> {
+        let id = self.settings_id().to_owned();
+        Ok(self.engine.read_map(&id)?.unwrap_or_default())
     }
 }
 
@@ -219,6 +279,14 @@ pub enum AccountError {
     Record(String),
     #[error("the record is deleted on this device")]
     RecordDeleted,
+    /// The platform refused random bytes for a new record's id.
+    #[error("no random bytes for a new id")]
+    Random,
+    #[error("no note with this id on this device")]
+    NoSuchNote,
+    /// An edit or an anchor asked of a note no session holds open.
+    #[error("the note is not open")]
+    NoteNotOpen,
     /// The server answered with a status or a body this build cannot
     /// read: a server of another version, or not this server at all.
     #[error("the server's answer is not one this build reads: {0}")]
@@ -237,9 +305,16 @@ impl From<SyncError> for AccountError {
     }
 }
 
+impl From<DocumentError> for AccountError {
+    fn from(error: DocumentError) -> Self {
+        Self::Record(error.to_string())
+    }
+}
+
 /// The device's clock. A wrong one shifts when edits are sealed and what
-/// a settings entry says it was changed at; it never reorders the log.
-struct SystemClock;
+/// a change says it was made at; it never reorders the log.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now_millis(&self) -> i64 {

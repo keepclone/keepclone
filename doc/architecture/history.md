@@ -27,12 +27,34 @@ The server decides none of it by reading a row. It compares `kind`, `seq`
 and the position a checkpoint push names, and the position is used by that
 push and never stored ([`wire-contract.md`](wire-contract.md)). When a
 record gets a checkpoint is the client's call: in the core a record's first
-row sealed in a sync that pulled is one, and a policy seam is asked about
-every later row — the tail-size rule that fills it is F098's
-([`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md)).
+row sealed in a sync that pulled is one, and so is a later row once the
+deltas this device pushed since the newest checkpoint it knows of weigh
+what that checkpoint weighs — one rule for every record, so a fresh device
+reads at most about twice a checkpoint and a record nobody edits is never
+rewritten ([`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md)).
 
-An edit is sealed after 5 seconds of quiet — the default cadence — and at
-once when its record is closed. The schedule is written to the device's
+## A note keeps ninety days of history
+
+**What a checkpoint holds differs by type.** An account record's checkpoint
+carries its whole history: the maps are small. A note's is cut at the
+**horizon**, ninety days before its writer's clock, a constant in the core
+rather than a setting: it holds the note's state and every change made
+since the newest point before the horizon, so a delta from a device up to
+ninety days behind still merges into a device that opened it. A device
+further behind forks the note ([`sync-loop.md`](sync-loop.md#forks-a-device-back-after-the-horizon-keeps-its-edit-as-a-copy)).
+The cut bounds a checkpoint's size where a full history would grow with
+every edit ever made
+([state size](../adr/0039-a-note-is-a-crdt-document-of-our-own/state-size.md)).
+
+**A device keeps no more than the account does.** Once a note's checkpoint
+is stored, the device replaces its own copy of the note by the same cut,
+so text deleted more than ninety days ago is gone from the device as well
+as the server. A note open in the editor keeps its history, and its undo,
+until it is closed.
+
+An edit is sealed after 5 seconds of quiet — the default cadence, which the
+account's `snapshot_cadence_seconds` overrides — and at once when its
+record is closed. The schedule is written to the device's
 database with the edit, so a process the system kills inside the quiet
 window resumes owing the row rather than losing it. When the process ends,
 the exit flush seals every owed edit whatever its schedule and sends it

@@ -230,7 +230,7 @@ fn open_device(
     server: &Server,
 ) -> Result<LoroDocument, DocumentError> {
     if session == 0 {
-        return Ok(LoroDocument::new());
+        return Ok(LoroDocument::new(1_700_000_000));
     }
     if !session.is_multiple_of(2) {
         return replayed(server);

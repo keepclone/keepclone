@@ -130,6 +130,18 @@ pub struct SyncStatus {
     pub last_completed_pass: Option<i64>,
 }
 
+/// A copy a device behind the horizon made of a note (ADR-0027): the
+/// user is told, never asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkNotice {
+    /// The note, now as the account holds it.
+    pub note_id: String,
+    /// The copy, holding what this device had of the note.
+    pub copy_id: String,
+    /// Why the copy was made: `horizon`.
+    pub cause: String,
+}
+
 /// The error types a quarantined row carries: short constants, never a
 /// message derived from the row.
 pub mod error_types {
@@ -140,8 +152,9 @@ pub mod error_types {
     pub const TYPE_MISMATCH: &str = "type-mismatch";
     pub const NEWER_PAYLOAD_GENERATION: &str = "newer-payload-generation";
     pub const MALFORMED_PAYLOAD: &str = "malformed-payload";
-    /// A delta older than the checkpoint the record was opened from; for
-    /// a note that is F098's horizon fork, and nothing here resolves it.
+    /// A delta older than the checkpoint the record was opened from: its
+    /// writer pushed without pulling. Held, never forked: only the device
+    /// behind makes a copy.
     pub const BEHIND_CHECKPOINT: &str = "behind-checkpoint";
     pub const BEHIND_A_HELD_VERSION: &str = "behind-a-held-version";
     /// A push the server refused as a whole, naming no row.

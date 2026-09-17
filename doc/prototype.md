@@ -43,8 +43,8 @@ how it's built.
       CRDT document
       ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
       and a device back past the horizon keeps its side as a copy
-      ([ADR-0027](adr/0027-fork-detection-and-resolution.md)); built for
-      settings in the core, notes are F098
+      ([ADR-0027](adr/0027-fork-detection-and-resolution.md)); built in
+      the core for every record, and reaches the app with its shells
 - [x] End-to-end encryption, on for every account, with no switch and no
       per-note choice — see [`encryption.md`](encryption.md)
 - [x] A passphrase, and a recovery kit any signed-in device can show again

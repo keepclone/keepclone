@@ -123,8 +123,10 @@ above include that price.
 - **The checkpoint carries no history.** A document opened from it reads
   the same and cannot merge a delta written against a version before it:
   that import is refused as `BehindCheckpoint`, and
-  `tests/sync_surface.rs` holds it. Placing the horizon further back is
-  F098's to ask for.
+  `tests/sync_surface.rs` holds it. The checkpoint sync carries is cut
+  at the horizon instead (`export_checkpoint_at`), so it lies between
+  this row and the full snapshot, by how much of the history is younger
+  than ninety days; this table does not measure it.
 
 To re-take: run the command, replace the table and the history block,
 and restate the verdict. A failed gate reopens ADR-0039's choice of

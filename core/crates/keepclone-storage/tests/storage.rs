@@ -97,7 +97,7 @@ fn a_file_migrated_to_step_one_reaches_the_sync_tables_and_keeps_its_rows() {
     }
     let mut storage = Storage::open(&location).unwrap();
 
-    assert_eq!(storage.migrate().unwrap(), 2);
+    assert_eq!(storage.migrate().unwrap(), LATEST_VERSION);
 
     let tables: Vec<String> = storage
         .transaction(|transaction| {
@@ -113,6 +113,7 @@ fn a_file_migrated_to_step_one_reaches_the_sync_tables_and_keeps_its_rows() {
         tables,
         [
             "sync_cursor",
+            "sync_notices",
             "sync_outbox",
             "sync_quarantine",
             "sync_records"

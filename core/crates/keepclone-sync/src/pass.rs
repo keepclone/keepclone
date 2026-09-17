@@ -4,13 +4,20 @@
 //! 1 retry the quarantine     oldest first, no network
 //! 2 send deletes             a record deleted here is purged there
 //! 3 pull to drain            page by page, each page's effects and the
-//!                            cursor in one transaction
-//! 4 seal what is due         each owed edit as a checkpoint or a delta
-//! 5 gate                     hold what may not be sent
-//! 6 push                     one batch; on a full account only what can
+//!                            cursor in one transaction; a note behind the
+//!                            horizon forks
+//! 4 fetch forked notes       every row the server holds of a reset note
+//! 5 keep account records     republish a labels or devices record the
+//!                            settings do not point at; collapse labels
+//!                            sharing a name
+//! 6 seal what is due         each owed edit as a checkpoint or a delta
+//! 7 gate                     hold what may not be sent
+//! 8 push                     one batch; on a full account only what can
 //!                            free room
-//! 7 echo                     skip this device's own rows when nothing
+//! 9 echo                     skip this device's own rows when nothing
 //!                            interleaved
+//! 10 compact                 notes whose checkpoint is stored, and which
+//!                            nothing owes or holds open
 //! ```
 //!
 //! **Pull before a checkpoint.** A checkpoint names the position its
@@ -36,7 +43,8 @@ const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
 /// How long a device may go without reading the log before a delta it
 /// writes may build on history the account has compacted away: ADR-0040's
-/// horizon. Owned here until F098 builds the horizon itself.
+/// horizon. A note's checkpoint keeps its history back to it, and a device
+/// keeps no more of a note than that.
 pub const HORIZON_MILLIS: i64 = 90 * DAY_MILLIS;
 
 /// How far inside [`HORIZON_MILLIS`] the last completed pull must be for
@@ -60,6 +68,10 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         if let ControlFlow::Break(ended) = self.pull_to_drain().await? {
             return Ok(ended);
         }
+        if let ControlFlow::Break(ended) = self.refetch_reset_notes().await? {
+            return Ok(ended);
+        }
+        self.keep_account_records()?;
         let now = self.clock.now_millis();
         self.seal_owed(Some(now), Checkpoints::Allowed)?;
         self.gate()?;
@@ -68,6 +80,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         {
             return Ok(ended);
         }
+        self.compact_idle_notes()?;
         self.last_completed_pass = Some(now);
         Ok(PassOutcome::Completed)
     }
@@ -86,7 +99,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             return Ok(stopped);
         }
         if !self.pulled_recently()? {
-            if let ControlFlow::Break(ended) = self.pull_to_drain().await? {
+            let mut pulled = self.pull_to_drain().await?;
+            if pulled.is_continue() {
+                pulled = self.refetch_reset_notes().await?;
+            }
+            if let ControlFlow::Break(ended) = pulled {
                 self.seal_owed(None, Checkpoints::Forbidden)?;
                 return Ok(ended);
             }
@@ -114,7 +131,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         Ok(last_pull.is_some_and(|at| now - at < window))
     }
 
-    fn stopped(&mut self) -> Result<Option<PassOutcome>, SyncError> {
+    pub(crate) fn stopped(&mut self) -> Result<Option<PassOutcome>, SyncError> {
         let state = self.storage.transaction(store::cursor)?.account_state;
         Ok(match state {
             AccountState::UpgradeRequired => Some(PassOutcome::UpgradeRequired),
@@ -127,8 +144,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let reader = Reader {
             keyring: &self.keyring,
             app_version: &self.config.app_version,
+            now_millis: self.clock.now_millis(),
         };
-        self.storage.transaction(|db| reader.retry_quarantine(db))
+        let resets = &mut self.reset_records;
+        self.storage
+            .transaction(|db| reader.retry_quarantine(db, resets))
     }
 
     async fn send_deletes(&mut self) -> Result<Step, SyncError> {
@@ -205,11 +225,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let reader = Reader {
             keyring: &self.keyring,
             app_version: &self.config.app_version,
+            now_millis: self.clock.now_millis(),
         };
         let own_sequences = &mut self.own_sequences;
+        let resets = &mut self.reset_records;
         self.storage.transaction(|db| {
             for row in &page.snapshots {
-                reader.apply_pulled(db, row, own_sequences)?;
+                reader.apply_pulled(db, row, own_sequences, resets)?;
             }
             let mut cursor = store::cursor(db)?;
             cursor.cursor = cursor.cursor.max(next);

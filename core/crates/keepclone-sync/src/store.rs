@@ -1,5 +1,5 @@
-//! The four sync tables, read and written inside a transaction the
-//! caller holds. The schema is migration 0002 in `keepclone-storage`;
+//! The sync tables, read and written inside a transaction the caller
+//! holds. The schema is migrations 0002 and 0003 in `keepclone-storage`;
 //! what every column means is here.
 //!
 //! ```yaml
@@ -8,14 +8,19 @@
 //!                  exported through the newest queued row and the one
 //!                  the server has stored, whether the log holds a
 //!                  checkpoint of it, when an edit is due, a delete not
-//!                  yet sent, an import waiting on a dependency, and the
-//!                  newest applied row's min_write
+//!                  yet sent, an import waiting on a dependency, the
+//!                  newest applied row's min_write; the padded size of
+//!                  the newest checkpoint this device knows of and of the
+//!                  deltas it pushed since; whether this device created
+//!                  the record; and a note owing a compaction or a fetch
+//!                  of its rows
 //! sync_outbox:     rows sealed and not yet stored, in position order;
 //!                  queued, or held with a reason
 //! sync_quarantine: rows from the server this device could not apply,
 //!                  kept sealed, by seq
 //! sync_cursor:     one row: the cursor, when a pull last drained the
 //!                  log, and the account's state
+//! sync_notices:    a copy a fork made, until the shell acknowledges it
 //! ```
 
 use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
@@ -35,11 +40,49 @@ pub struct RecordRow {
     pub tombstoned: bool,
     pub pending_import: bool,
     pub newest_min_write: Option<u32>,
+    /// The envelope length of the newest checkpoint this device pushed or
+    /// pulled: what the checkpoint rule compares the deltas against.
+    pub checkpoint_bytes: Option<i64>,
+    /// The envelope lengths of the deltas this device pushed since then.
+    pub deltas_bytes: i64,
+    /// Created on this device rather than first read from the server.
+    pub created_here: bool,
+    /// A note checkpoint was stored: the local document may drop what
+    /// the horizon leaves out once nothing of it is owed or open.
+    pub compact_due: bool,
+    /// A fork reset the note from its checkpoint: every row the server
+    /// holds of it is fetched again, since rows pulled before the
+    /// checkpoint went with the state they were imported into.
+    pub refetch_due: bool,
+}
+
+impl RecordRow {
+    /// A record this device has no row of yet.
+    pub fn new(record_id: &str, record_type: &str) -> Self {
+        Self {
+            record_id: record_id.to_owned(),
+            record_type: record_type.to_owned(),
+            document: Vec::new(),
+            exported_version: None,
+            delivered_version: None,
+            has_checkpoint: false,
+            due_at: None,
+            tombstoned: false,
+            pending_import: false,
+            newest_min_write: None,
+            checkpoint_bytes: None,
+            deltas_bytes: 0,
+            created_here: false,
+            compact_due: false,
+            refetch_due: false,
+        }
+    }
 }
 
 const RECORD_COLUMNS: &str = "record_id, type, document, exported_version, \
      delivered_version, has_checkpoint, due_at, tombstoned, pending_import, \
-     newest_min_write";
+     newest_min_write, checkpoint_bytes, deltas_bytes, created_here, \
+     compact_due, refetch_due";
 
 fn record_from(
     row: &Row<'_>,
@@ -55,6 +98,11 @@ fn record_from(
         tombstoned: row.get(7)?,
         pending_import: row.get(8)?,
         newest_min_write: row.get(9)?,
+        checkpoint_bytes: row.get(10)?,
+        deltas_bytes: row.get(11)?,
+        created_here: row.get(12)?,
+        compact_due: row.get(13)?,
+        refetch_due: row.get(14)?,
     })
 }
 
@@ -86,6 +134,53 @@ pub fn records_owing(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Every record of `record_type` this device holds and has not deleted,
+/// in id order.
+pub fn records_of_type(
+    db: &Connection,
+    record_type: &str,
+) -> Result<Vec<RecordRow>, SyncError> {
+    let sql = format!(
+        "SELECT {RECORD_COLUMNS} FROM sync_records WHERE type = ?1 \
+         AND tombstoned = 0 ORDER BY record_id"
+    );
+    let mut statement = db.prepare(&sql)?;
+    let rows = statement.query_map(params![record_type], record_from)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Records owing a compaction, with nothing of them due or waiting.
+pub fn records_to_compact(
+    db: &Connection,
+) -> Result<Vec<RecordRow>, SyncError> {
+    let sql = format!(
+        "SELECT {RECORD_COLUMNS} FROM sync_records WHERE compact_due = 1 \
+         AND tombstoned = 0 AND due_at IS NULL AND pending_import = 0 \
+         ORDER BY record_id"
+    );
+    let mut statement = db.prepare(&sql)?;
+    let rows = statement.query_map([], record_from)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn records_to_refetch(db: &Connection) -> Result<Vec<String>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT record_id FROM sync_records WHERE refetch_due = 1 \
+         AND tombstoned = 0 ORDER BY record_id",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Whether this device holds any record at all.
+pub fn holds_records(db: &Connection) -> Result<bool, SyncError> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_records)",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn tombstoned_records(db: &Connection) -> Result<Vec<String>, SyncError> {
     let mut statement = db.prepare(
         "SELECT record_id FROM sync_records WHERE tombstoned = 1 \
@@ -102,8 +197,10 @@ pub fn save_record(
     db.execute(
         "INSERT INTO sync_records (record_id, type, document, \
              exported_version, delivered_version, has_checkpoint, due_at, \
-             tombstoned, pending_import, newest_min_write) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+             tombstoned, pending_import, newest_min_write, checkpoint_bytes, \
+             deltas_bytes, created_here, compact_due, refetch_due) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
+             ?14, ?15) \
          ON CONFLICT (record_id) DO UPDATE SET type = excluded.type, \
              document = excluded.document, \
              exported_version = excluded.exported_version, \
@@ -111,7 +208,12 @@ pub fn save_record(
              has_checkpoint = excluded.has_checkpoint, \
              due_at = excluded.due_at, tombstoned = excluded.tombstoned, \
              pending_import = excluded.pending_import, \
-             newest_min_write = excluded.newest_min_write",
+             newest_min_write = excluded.newest_min_write, \
+             checkpoint_bytes = excluded.checkpoint_bytes, \
+             deltas_bytes = excluded.deltas_bytes, \
+             created_here = excluded.created_here, \
+             compact_due = excluded.compact_due, \
+             refetch_due = excluded.refetch_due",
         params![
             record.record_id,
             record.record_type,
@@ -123,18 +225,41 @@ pub fn save_record(
             record.tombstoned,
             record.pending_import,
             record.newest_min_write,
+            record.checkpoint_bytes,
+            record.deltas_bytes,
+            record.created_here,
+            record.compact_due,
+            record.refetch_due,
         ],
     )?;
     Ok(())
 }
 
-/// A record gone from the account: its document, its outbox rows and
-/// what was held of it.
+/// A record gone from the account: its document, its outbox rows, what
+/// was held of it, and a notice naming it as a copy.
 pub fn forget_record(
     db: &Connection,
     record_id: &str,
 ) -> Result<(), SyncError> {
     for table in ["sync_records", "sync_outbox", "sync_quarantine"] {
+        db.execute(
+            &format!("DELETE FROM {table} WHERE record_id = ?1"),
+            params![record_id],
+        )?;
+    }
+    db.execute(
+        "DELETE FROM sync_notices WHERE copy_id = ?1",
+        params![record_id],
+    )?;
+    Ok(())
+}
+
+/// Every outbox row and held row of a record, and nothing else of it.
+pub fn forget_rows_of(
+    db: &Connection,
+    record_id: &str,
+) -> Result<(), SyncError> {
+    for table in ["sync_outbox", "sync_quarantine"] {
         db.execute(
             &format!("DELETE FROM {table} WHERE record_id = ?1"),
             params![record_id],
@@ -381,6 +506,43 @@ pub fn save_cursor(db: &Connection, row: &CursorRow) -> Result<(), SyncError> {
             row.baseline.and_then(|figure| figure.limit_bytes),
             row.last_pull_at,
         ],
+    )?;
+    Ok(())
+}
+
+pub struct NoticeRow {
+    pub copy_id: String,
+    pub note_id: String,
+    pub cause: String,
+}
+
+pub fn add_notice(db: &Connection, row: &NoticeRow) -> Result<(), SyncError> {
+    db.execute(
+        "INSERT INTO sync_notices (copy_id, note_id, cause) \
+         VALUES (?1, ?2, ?3) ON CONFLICT (copy_id) DO NOTHING",
+        params![row.copy_id, row.note_id, row.cause],
+    )?;
+    Ok(())
+}
+
+pub fn notices(db: &Connection) -> Result<Vec<NoticeRow>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT copy_id, note_id, cause FROM sync_notices ORDER BY rowid",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(NoticeRow {
+            copy_id: row.get(0)?,
+            note_id: row.get(1)?,
+            cause: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn remove_notice(db: &Connection, copy_id: &str) -> Result<(), SyncError> {
+    db.execute(
+        "DELETE FROM sync_notices WHERE copy_id = ?1",
+        params![copy_id],
     )?;
     Ok(())
 }

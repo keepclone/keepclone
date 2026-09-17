@@ -594,27 +594,35 @@ cd backend && python3 tool/smoke_test.py \
     --base-url http://localhost:8091 --web-url http://localhost:9091
 ```
 
-### `cd core && KEEPCLONE_SERVER_URL=<url> cargo test -p keepclone-core --test live_sync -- --ignored`
+### `cd core && KEEPCLONE_SERVER_URL=<url> cargo test -p keepclone-core --test live_sync --test live_convergence -- --ignored`
 
 **Who** both · **Reference**
 [`core/doc/architecture/sync.md`](../core/doc/architecture/sync.md#the-live-tests)
 
-The core's sync engine through the facade against a real backend: two
-devices converging on concurrent settings edits, a replayed push that
-stores nothing new, a fresh device reading a checkpoint and its tail, a
-record deleted on one device gone on the other. Each test creates its own
-account and a keyring generated locally. Every test is ignored without
-`--ignored`, and fails — never passes vacuously — when the variable is
-unset or the server does not answer.
+The core's sync engine through the facade against a real backend.
+`live_sync` drives the wire on the settings record: two devices converging
+on concurrent edits, a replayed push that stores nothing new, a fresh
+device reading a checkpoint and its tail, a record deleted on one device
+gone on the other. `live_convergence` drives every record as a document:
+each row of the convergence table (a pin while typing, lines added against
+a line edited, one line typed on both, a note open on both, the same and
+different checklist items dragged), a repair an import leaves, labels
+created and renamed on two devices, a device name, a fresh device's
+bootstrap, and a device back after the horizon against one behind within
+it. Each test creates its own account and a keyring generated locally.
+Every test is ignored without `--ignored`, and fails — never passes
+vacuously — when the variable is unset or the server does not answer.
+Either file runs alone with its one `--test`.
 
 Run it against a stack of your own, brought up from this branch, after a
-change to the engine, the wire or the backend's sync slice. Never against
-the shared stack: a branch that edits `V1__init.sql` cannot start on the
-shared stack's database volume.
+change to the engine, the document's sync surface, the facade, the wire or
+the backend's sync slice. Never against the shared stack: a branch that
+edits `V1__init.sql` cannot start on the shared stack's database volume.
 
 ```sh
 cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
-    cargo test -p keepclone-core --test live_sync -- --ignored
+    cargo test -p keepclone-core --test live_sync --test live_convergence \
+    -- --ignored
 ```
 
 ### `cd frontend && python3 tool/golden_path_check.py`

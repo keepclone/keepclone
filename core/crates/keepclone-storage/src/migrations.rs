@@ -63,6 +63,23 @@ const MIGRATIONS: &[&str] = &[
         baseline_limit_bytes INTEGER\
     ); \
     INSERT INTO sync_cursor (id) VALUES (1)",
+    // 0003: what records as documents need (keepclone-sync): the sizes the
+    // checkpoint rule compares, the records this device created, the notes
+    // owing a compaction or a fetch, and the copies a fork made.
+    "ALTER TABLE sync_records ADD COLUMN checkpoint_bytes INTEGER; \
+    ALTER TABLE sync_records \
+        ADD COLUMN deltas_bytes INTEGER NOT NULL DEFAULT 0; \
+    ALTER TABLE sync_records \
+        ADD COLUMN created_here INTEGER NOT NULL DEFAULT 0; \
+    ALTER TABLE sync_records \
+        ADD COLUMN compact_due INTEGER NOT NULL DEFAULT 0; \
+    ALTER TABLE sync_records \
+        ADD COLUMN refetch_due INTEGER NOT NULL DEFAULT 0; \
+    CREATE TABLE sync_notices (\
+        copy_id TEXT PRIMARY KEY, \
+        note_id TEXT NOT NULL, \
+        cause TEXT NOT NULL\
+    )",
 ];
 
 /// The version a freshly migrated file carries.

@@ -255,11 +255,11 @@ The body inside the padding is a header and then the document:
 
 ```text
 body = u16 BE header length ‖ header JSON ‖ document bytes
-{"type": "settings", "format": 1, "min_read": 1, "min_write": 1}
+{"type": "note", "format": 1, "min_read": 1, "min_write": 1}
 ```
 
-`type` is what the record is — `settings` in the core today; `labels`,
-`devices` and `note` are F098's — and the three generations are
+`type` is what the record is — `settings`, `labels`, `devices` or
+`note` — and the three generations are
 [ADR-0026](adr/0026-payload-format-versioning.md)'s rungs. A header with a
 field missing or generations out of order (`1 <= min_read <= min_write <=
 format`) is malformed, never defaulted. The document bytes are a CRDT

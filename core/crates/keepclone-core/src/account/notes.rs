@@ -1,0 +1,345 @@
+//! Notes through the account: a note is created and listed from what the
+//! device stores, and edited through a session a shell opens and closes.
+//! Every operation's result is stored at once; the engine seals it after
+//! the cadence, or when the note closes.
+
+use std::ops::Range;
+
+use keepclone_document::{
+    Anchor, Document, DocumentError, Edit, Heading, LoroDocument, Mark,
+    MetaKey, MetaValue, Note, Session, rank_between,
+};
+use keepclone_sync::{Clock, Http, RecordType, new_random_id};
+
+use super::{Account, AccountError};
+
+/// A note as the list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteListing {
+    pub id: String,
+    pub note: Note,
+}
+
+/// One operation of the note editor (`keepclone_document::Session`),
+/// named as the session names it. Positions are body positions in
+/// Unicode scalar values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoteOperation {
+    InsertText {
+        at: usize,
+        text: String,
+    },
+    DeleteText {
+        range: Range<usize>,
+    },
+    Backspace {
+        caret: usize,
+    },
+    DeleteForward {
+        caret: usize,
+    },
+    SplitLine {
+        at: usize,
+    },
+    JoinWithPrevious {
+        line: usize,
+    },
+    CaretMoved,
+    ToggleMark {
+        range: Range<usize>,
+        mark: Mark,
+    },
+    ClearMarks {
+        range: Range<usize>,
+    },
+    SetHeading {
+        line: usize,
+        heading: Heading,
+    },
+    ShowCheckboxes,
+    HideCheckboxes {
+        delete_checked: bool,
+    },
+    SetChecked {
+        line: usize,
+        checked: bool,
+    },
+    UncheckAll,
+    DeleteCheckedItems,
+    AppendItem,
+    Indent {
+        line: usize,
+    },
+    Outdent {
+        line: usize,
+    },
+    Drag {
+        line: usize,
+        gap: usize,
+    },
+    DeleteLine {
+        line: usize,
+    },
+    TitleInsert {
+        at: usize,
+        text: String,
+    },
+    TitleDelete {
+        range: Range<usize>,
+    },
+    /// Pinned, archived, colour, rank, trashed-at: the note's registers.
+    SetMeta {
+        key: MetaKey,
+        value: MetaValue,
+    },
+    AddLabel {
+        id: String,
+    },
+    RemoveLabel {
+        id: String,
+    },
+    Undo,
+    Redo,
+}
+
+impl NoteOperation {
+    fn run(
+        self,
+        session: &mut Session<LoroDocument>,
+    ) -> Result<Edit, DocumentError> {
+        use NoteOperation as Op;
+        match self {
+            Op::InsertText { at, text } => session.insert_text(at, &text),
+            Op::DeleteText { range } => session.delete_text(range),
+            Op::Backspace { caret } => session.backspace(caret),
+            Op::DeleteForward { caret } => session.delete_forward(caret),
+            Op::SplitLine { at } => session.split_line(at),
+            Op::JoinWithPrevious { line } => session.join_with_previous(line),
+            Op::CaretMoved => {
+                session.caret_moved();
+                Ok(Edit::unchanged())
+            }
+            Op::ToggleMark { range, mark } => session.toggle_mark(range, mark),
+            Op::ClearMarks { range } => session.clear_marks(range),
+            Op::SetHeading { line, heading } => {
+                session.set_heading(line, heading)
+            }
+            other => other.run_checklist_or_register(session),
+        }
+    }
+
+    fn run_checklist_or_register(
+        self,
+        session: &mut Session<LoroDocument>,
+    ) -> Result<Edit, DocumentError> {
+        use NoteOperation as Op;
+        match self {
+            Op::ShowCheckboxes => session.show_checkboxes(),
+            Op::HideCheckboxes { delete_checked } => {
+                session.hide_checkboxes(delete_checked)
+            }
+            Op::SetChecked { line, checked } => {
+                session.set_checked(line, checked)
+            }
+            Op::UncheckAll => session.uncheck_all(),
+            Op::DeleteCheckedItems => session.delete_checked_items(),
+            Op::AppendItem => session.append_item(),
+            Op::Indent { line } => session.indent(line),
+            Op::Outdent { line } => session.outdent(line),
+            Op::Drag { line, gap } => session.drag(line, gap),
+            Op::DeleteLine { line } => session.delete_line(line),
+            other => other.run_title_or_history(session),
+        }
+    }
+
+    fn run_title_or_history(
+        self,
+        session: &mut Session<LoroDocument>,
+    ) -> Result<Edit, DocumentError> {
+        use NoteOperation as Op;
+        let stepped = |changed| Edit {
+            changed,
+            ..Edit::default()
+        };
+        match self {
+            Op::TitleInsert { at, text } => session.title_insert(at, &text),
+            Op::TitleDelete { range } => session.title_delete(range),
+            Op::SetMeta { key, value } => session.set_meta(key, value),
+            Op::AddLabel { id } => session.add_label(&id),
+            Op::RemoveLabel { id } => session.remove_label(&id),
+            Op::Undo => session.undo().map(stepped),
+            Op::Redo => session.redo().map(stepped),
+            _ => Ok(Edit::unchanged()),
+        }
+    }
+}
+
+/// The session's clock for its typing step, from the account's clock.
+struct TypingClock<C>(C);
+
+impl<C: Clock> keepclone_document::Clock for TypingClock<C> {
+    fn now_milliseconds(&self) -> u64 {
+        u64::try_from(self.0.now_millis()).unwrap_or(0)
+    }
+}
+
+impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
+    /// Creates a note, first in the list (ADR-0015), and opens it: Keep
+    /// opens the editor on a new note.
+    pub fn create_note(&mut self) -> Result<String, AccountError> {
+        let now = self.seconds();
+        let id = new_random_id().map_err(|_| AccountError::Random)?;
+        let mut note = LoroDocument::new(now);
+        note.set_meta(MetaKey::CreatedAt, MetaValue::Integer(now))?;
+        if let Some(rank) = self.rank_above_every_note()? {
+            note.set_meta(MetaKey::Rank, MetaValue::Text(rank))?;
+        }
+        note.commit();
+        self.engine.write_note(&id, &note)?;
+        self.open_session(&id, note);
+        Ok(id)
+    }
+
+    /// Every note this device holds, trashed and archived ones included,
+    /// in id order: what a list shows and how it sorts is the shell's.
+    pub fn notes(&mut self) -> Result<Vec<NoteListing>, AccountError> {
+        let mut listed = Vec::new();
+        for id in self.engine.record_ids(RecordType::Note)? {
+            let note = self.note(&id)?;
+            listed.push(NoteListing { id, note });
+        }
+        Ok(listed)
+    }
+
+    /// The note as it reads now: the open session's, or the stored one.
+    pub fn note(&mut self, note_id: &str) -> Result<Note, AccountError> {
+        if let Some(session) = self.open_notes.get(note_id) {
+            return Ok(session.note());
+        }
+        Ok(self.stored_note(note_id)?.note())
+    }
+
+    /// Opens a session over the note; opening an open note does nothing.
+    pub fn open_note(&mut self, note_id: &str) -> Result<(), AccountError> {
+        if self.open_notes.contains_key(note_id) {
+            return Ok(());
+        }
+        let note = self.stored_note(note_id)?;
+        self.open_session(note_id, note);
+        Ok(())
+    }
+
+    /// Closes the session: what it owes is sealed on the next pass, and
+    /// its undo stack is gone.
+    pub fn close_note(&mut self, note_id: &str) -> Result<(), AccountError> {
+        self.open_notes.remove(note_id);
+        Ok(self.engine.close(note_id)?)
+    }
+
+    /// Runs one editor operation on an open note and stores the result.
+    pub fn edit_note(
+        &mut self,
+        note_id: &str,
+        operation: NoteOperation,
+    ) -> Result<Edit, AccountError> {
+        let now = self.seconds();
+        let session = self
+            .open_notes
+            .get_mut(note_id)
+            .ok_or(AccountError::NoteNotOpen)?;
+        session.stamp_commits_at(now);
+        let edit = operation.run(session)?;
+        self.engine.write_note(note_id, session.document())?;
+        Ok(edit)
+    }
+
+    /// A caret to hold across a pass: hand it back to
+    /// [`Account::note_resolve`] afterwards, never keep the offset.
+    pub fn note_anchor(
+        &self,
+        note_id: &str,
+        at: usize,
+    ) -> Result<Anchor, AccountError> {
+        Ok(self.open_session_of(note_id)?.anchor(at)?)
+    }
+
+    pub fn note_resolve(
+        &self,
+        note_id: &str,
+        anchor: &Anchor,
+    ) -> Result<usize, AccountError> {
+        Ok(self.open_session_of(note_id)?.resolve(anchor)?)
+    }
+
+    /// Brings every open note up to what the device stores after a pass:
+    /// the session imports what arrived, which keeps its anchors and may
+    /// write a repair of its own (a ticked item holding an unticked row),
+    /// stored like any edit. A note a fork reset is opened afresh, and one
+    /// deleted is closed.
+    pub(super) fn refresh_open_notes(&mut self) -> Result<(), AccountError> {
+        let reset = self.engine.take_reset_records();
+        let now = self.seconds();
+        let ids: Vec<String> = self.open_notes.keys().cloned().collect();
+        for id in ids {
+            let Some(stored) = self.engine.read_note(&id)? else {
+                self.open_notes.remove(&id);
+                continue;
+            };
+            if reset.contains(&id) {
+                self.open_session(&id, stored);
+                continue;
+            }
+            let Some(session) = self.open_notes.get_mut(&id) else {
+                continue;
+            };
+            let arrived = stored.export_delta(&session.document().version())?;
+            session.stamp_commits_at(now);
+            session.import(&arrived)?;
+            self.engine.write_note(&id, session.document())?;
+        }
+        Ok(())
+    }
+
+    fn open_session(&mut self, note_id: &str, note: LoroDocument) {
+        let clock = Box::new(TypingClock(self.clock.clone()));
+        let session = Session::new(note, clock);
+        self.open_notes.insert(note_id.to_owned(), session);
+        self.engine.open(note_id);
+    }
+
+    fn open_session_of(
+        &self,
+        note_id: &str,
+    ) -> Result<&Session<LoroDocument>, AccountError> {
+        self.open_notes
+            .get(note_id)
+            .ok_or(AccountError::NoteNotOpen)
+    }
+
+    pub(super) fn stored_note(
+        &mut self,
+        note_id: &str,
+    ) -> Result<LoroDocument, AccountError> {
+        self.engine
+            .read_note(note_id)?
+            .ok_or(AccountError::NoSuchNote)
+    }
+
+    /// A rank sorting before every note's. `None` when the lowest is a
+    /// rank this build cannot insert before: the note then has none, and
+    /// the shell's order places it.
+    fn rank_above_every_note(
+        &mut self,
+    ) -> Result<Option<String>, AccountError> {
+        let mut lowest: Option<String> = None;
+        for id in self.engine.record_ids(RecordType::Note)? {
+            let note = self.note(&id)?;
+            if let Some(MetaValue::Text(rank)) = note.meta.get(&MetaKey::Rank)
+                && lowest.as_ref().is_none_or(|current| rank < current)
+            {
+                lowest = Some(rank.clone());
+            }
+        }
+        Ok(rank_between(None, lowest.as_deref()).ok())
+    }
+}

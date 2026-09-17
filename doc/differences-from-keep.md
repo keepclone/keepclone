@@ -42,6 +42,19 @@ Keep:
   ([`document.md`](../core/doc/architecture/document.md), "What two
   devices converge to").
 
+## A device back after more than ninety days keeps its edits as a copy
+
+An account keeps ninety days of a note's history. **A device that edited
+a note offline, and comes back after the note's history has moved on by
+more than ninety days, does not merge that edit: it keeps its version of
+the note as a new note beside it**, carrying which note it was copied
+from, and the note itself reads as the account has it. The user is told
+and not asked. A device back sooner merges as any other does, and one
+that edited nothing while away just catches up. The ninety days bound
+what a note's checkpoint carries
+([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md);
+[`sync-loop.md`](architecture/sync-loop.md#forks-a-device-back-after-the-horizon-keeps-its-edit-as-a-copy)).
+
 ## Numbered lists: Enter, Enter, Backspace keeps the later number
 
 On "1. a / 2. b| / 3. c", pressing Enter makes "3. " and renumbers the

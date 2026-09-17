@@ -6,10 +6,7 @@ mod support;
 use keepclone_crypto::keyring::{Epoch, Keyring};
 use keepclone_crypto::record_envelope::seal_record;
 use keepclone_document::{MapRecord, MapValue, SyncSurface};
-use keepclone_sync::{
-    CheckpointPolicy, CheckpointQuestion, HoldReason, RecordType, RowKind,
-    error_types,
-};
+use keepclone_sync::{HoldReason, RecordType, RowKind, error_types};
 use support::*;
 
 /// A keyring of the same account holding a second, newer epoch.
@@ -124,14 +121,6 @@ fn a_held_row_freezes_its_record_inbound_and_outbound_until_released() {
     assert_eq!(laptop.get("language").as_deref(), Some("de"));
     assert_eq!(phone.get("font").as_deref(), Some("serif"));
     assert!(laptop.status().held.is_empty());
-}
-
-struct AlwaysCheckpoint;
-
-impl CheckpointPolicy for AlwaysCheckpoint {
-    fn wants_checkpoint(&self, _: &CheckpointQuestion<'_>) -> bool {
-        true
-    }
 }
 
 #[test]

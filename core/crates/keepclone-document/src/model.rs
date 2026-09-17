@@ -565,10 +565,15 @@ pub enum MetaKey {
     TrashedAt,
     CreatedAt,
     ShowCheckboxes,
+    /// Text: the id of the note this one is a copy of (ADR-0027).
+    ForkedFrom,
+    /// Text: why the copy was made; `horizon` for a device that came back
+    /// further behind than a checkpoint keeps (ADR-0040).
+    CopyCause,
 }
 
 impl MetaKey {
-    pub const ALL: [MetaKey; 7] = [
+    pub const ALL: [MetaKey; 9] = [
         MetaKey::Pinned,
         MetaKey::Archived,
         MetaKey::Colour,
@@ -576,6 +581,8 @@ impl MetaKey {
         MetaKey::TrashedAt,
         MetaKey::CreatedAt,
         MetaKey::ShowCheckboxes,
+        MetaKey::ForkedFrom,
+        MetaKey::CopyCause,
     ];
 
     /// The name the document stores the register under.
@@ -588,6 +595,8 @@ impl MetaKey {
             Self::TrashedAt => "trashed_at",
             Self::CreatedAt => "created_at",
             Self::ShowCheckboxes => "show_checkboxes",
+            Self::ForkedFrom => "forked_from",
+            Self::CopyCause => "copy_cause",
         }
     }
 }

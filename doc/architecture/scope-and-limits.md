@@ -23,15 +23,16 @@ it closes quietly.
 ## What is not built yet
 
 - **The app syncing through the core.** The core's engine syncs every
-  record as deltas and checkpoints, proven live with the settings record
+  record — notes, labels, device names and settings — as deltas and
+  checkpoints, proven live through the facade
   ([`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md));
   the Dart client under `frontend/lib/sync/` writes whole snapshots, which
   the server's wire does not accept, so the app does not sync until the
-  Flutter shell is re-plumbed onto the core (`F100`). Notes, labels and
-  device names as documents, the horizon and its copy are `F098`.
+  Flutter shell is re-plumbed onto the core (`F100`).
 - **Reviewing a copy.** The Dart client's screen compares the two sides and
   keeps both or one; merging by hand is declined rather than missing. The
-  core makes a copy only at the horizon, which `F098` builds.
+  core makes a copy only at the horizon, and tells the shell with a notice
+  no screen shows yet.
 - **Reconciling a signed-out device.** ADR-0003 and ADR-0013 specify what a
   client must do when it re-logs-in holding stale edits; the core's engine
   does not do it ([`sync-loop.md`](sync-loop.md)).
@@ -65,12 +66,11 @@ it closes quietly.
 - **Capturing audio and a drawing.** Pictures are attachable and the blob
   pipeline behind them is whole, per ADR-0014 — what is missing is the two
   other things a note can hold, which are `F073`, `F074` and `F075`.
-- **The checkpoint policy and the storage UI.** The server keeps a
-  record's three newest checkpoints and the deltas after the newest
-  checkpoint's pulled position
-  ([ADR-0016](../adr/0016-snapshot-cadence-and-retention.md)); when a
-  device writes a checkpoint beyond a record's first is `F098`'s rule, and
-  no screen shows what history costs.
+- **The storage UI.** The server keeps a record's three newest
+  checkpoints and the deltas after the newest checkpoint's pulled position
+  ([ADR-0016](../adr/0016-snapshot-cadence-and-retention.md)), and a device
+  writes a checkpoint once a record's deltas weigh what its last checkpoint
+  does ([`history.md`](history.md)); no screen shows what history costs.
 - **Live delivery.** Clients pull on every pass, and an edit is sealed
   after five seconds of quiet. WebSocket/SSE for
   foregrounded clients and FCM/APNs to wake backgrounded ones is the known

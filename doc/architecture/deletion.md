@@ -7,7 +7,7 @@ Two stages, easy to confuse
 *when* the note was trashed, not merely that it was. The server learns
 nothing special, every device picks it up through normal sync, and restoring
 during the trash window (7 days by default, a setting in the settings record)
-clears the stamp and keeps the note's full history.
+clears the stamp and keeps the note's history.
 
 Trashing is also what **discarding** an empty note is. Backing out of a note
 that was just created and never written in puts it in the trash and says so,

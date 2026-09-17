@@ -10,9 +10,10 @@ and [`editor-screen.md`](../../../frontend/doc/architecture/editor-screen.md)
 as that, wherever the two disagree with ADR-0039's model; they keep
 describing the Flutter tree that still runs AppFlowy.
 
-> **What is built.** The crate, its tests and the state-size measurement.
-> Nothing reaches it yet: the facade, the sync that carries its bytes
-> (ADR-0040) and the shells that render it are the tasks that follow.
+> **What is built.** The crate, its tests and the state-size measurement;
+> the facade edits a note through a session and the sync engine carries
+> its bytes ([`sync.md`](sync.md)). The shells that render it are the
+> tasks that follow.
 
 The crate is reviewed by hand and headless in the
 [document playground](playground.md); intended differences from Keep
@@ -315,7 +316,10 @@ config_text_style:     bold, italic, underline ExpandType::After (a
                        heading, checked, key, placement
                        ExpandType::None.
                        A style key containing ":" panics
-set_record_timestamp:  true; updated_at reads it (D8)
+set_record_timestamp:  false: every commit carries the caller's
+                       stamp (stamp_commits_at), and an unstamped one
+                       the newest the document holds; no clock is read.
+                       updated_at reads the stamps (D8)
 set_change_merge_interval: 0; see the next heading
 ```
 
@@ -363,7 +367,7 @@ trap:
     - core/crates/keepclone-document/src/loro/document.rs
 ```
 
-`LoroDocument::new()` writes the body's final `\n` under its own peer.
+`LoroDocument::new(at)` writes the body's final `\n` under its own peer.
 Importing another device's bytes into it gives the body **two** final
 `\n`s from two peers, and an extra empty line on both devices once they
 sync. What another device's checkpoint or deltas go into is
@@ -1199,7 +1203,9 @@ a whole line deleted on one while typed into on the other:
 ## The sync surface
 
 The crate hands out bytes and takes bytes. It knows no envelope, kind,
-padding or record id; ADR-0040's sync is the caller's.
+padding or record id; ADR-0040's sync is the caller's. `SyncSurface` is
+the same surface as a trait of its own, implemented for every `Document`
+and for `MapRecord`, which is what the sync crate names.
 
 ```yaml
 version() -> bytes:          the oplog version vector, encoded; moves with
@@ -1209,8 +1215,20 @@ export_delta(since) -> bytes: every change since that version (Loro
                              updates); an unchanged document's is ~22
                              bytes and imports as nothing;
                              MalformedVersion for bytes that are no version
-export_checkpoint() -> bytes: a shallow snapshot at the oplog frontier:
-                             the state and nothing of the history behind it
+export_checkpoint_at(horizon) -> bytes:
+                             a note: a shallow snapshot cut at the newest
+                             causally closed set of changes older than
+                             `horizon` (Unix seconds), so it holds the
+                             state and the history since the cut; with no
+                             such change, the whole history. A MapRecord:
+                             its full snapshot, whatever the horizon
+export_checkpoint() -> bytes: a shallow snapshot at the oplog frontier
+compact_to(horizon):         a note replaces itself by its checkpoint at
+                             `horizon`: same peer, text and attributes
+                             kept, undo emptied. Nothing on a MapRecord
+export_local() / from_local: what a device stores: Loro's full snapshot,
+                             every change the document holds (a compacted
+                             note's own shallow root included)
 from_checkpoint(bytes):      a blank document on a fresh peer, the bytes
                              imported, nothing to undo; MalformedBytes for
                              anything else
@@ -1222,12 +1240,26 @@ import(bytes) -> ImportOutcome {applied, pending}:
                              both
   a delta older than the checkpoint this document was opened from:
                              Err(BehindCheckpoint), nothing applied
+  a checkpoint cut after history this document does not hold:
+                             Err(BehindCut), nothing applied
   anything unreadable:       Err(MalformedBytes), nothing applied
+stamp_commits_at(at):        the Unix seconds every following commit
+                             carries, an undo's and an export's implicit
+                             one included; `Session` passes it through
 ```
 
 `pending` is what tells "waiting for a dependency" from "applied"
 (ADR-0040 r7). A line's attributes survive a checkpoint round trip
 (`a_line_attribute_survives_a_checkpoint_round_trip`).
+
+**The cut, found** (`src/loro/horizon.rs`): per peer, the run of changes
+stamped before the horizon, from the document's own shallow root; then
+shrunk until every included change's dependencies are included, since
+bytes from a peer are checked rather than trusted. Loro reduces the
+frontiers to a common ancestor, so the cut can sit further back than the
+horizon, never nearer. On the state-size example's note (40 lines, 63 KB
+of history) the walk and export take under a millisecond in a release
+build.
 
 ### A document opened from a checkpoint refuses a delta from before it
 
@@ -1238,17 +1270,51 @@ trap:
     - core/crates/keepclone-document/src/document.rs
 ```
 
-`export_checkpoint()` cuts the history at the current frontier. A device
-that opens it holds no history behind that point, so a delta written
-against an older version — an offline device's push arriving after the
-checkpoint — cannot be merged there: Loro refuses it
+A shallow checkpoint holds no history behind its cut, so a device that
+opens one cannot merge a delta written against an older version — an
+offline device's push arriving after the checkpoint: Loro refuses it
 (`ImportUpdatesThatDependsOnOutdatedVersion`), the crate reports
 `BehindCheckpoint`, and nothing is applied. A device that holds the
-history merges the same delta. Retrying never helps; the sync layer's
-answer is its path for a device behind the horizon (ADR-0040), and a
-checkpoint that has to accept ninety days of stragglers needs its
-history cut at the horizon rather than at the frontier, which the
-current signature cannot express. That checkpoint is F098's.
+history merges the same delta. Retrying never helps. This is why a note
+checkpoint is cut at the horizon and not at the frontier: a straggler
+from inside ninety days still merges into it
+(`a_horizon_checkpoint_merges_a_delta_written_inside_the_horizon`),
+and only a device behind the horizon is refused — which is the sync
+layer's fork, on the writer's own device (`sync.md`).
+
+### Loro parks a checkpoint cut after missing history as pending
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-document/src/loro/horizon.rs
+```
+
+Importing a shallow snapshot whose cut lies after history this document
+does not hold does not fail in Loro: it answers `Ok` with the import
+pending, the snapshot's changes parked inside the document waiting for
+dependencies no row will ever bring. `LoroDocument::import` therefore
+reads the blob's metadata first (`LoroDoc::decode_import_blob_meta`): a
+shallow snapshot whose start frontiers this document's version does not
+include is refused as `BehindCut` with nothing applied. A blank document,
+a delta and a full snapshot pass through. A device holding the history
+imports the same checkpoint
+(`full_history_imports_a_checkpoint_cut_at_the_horizon`).
+
+### Loro clamps a stamp older than the document's newest change
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+```
+
+A commit stamped earlier than the newest change the document holds is
+recorded at that change's time
+(`a_stamp_older_than_the_history_reads_as_its_newest`). A device whose
+clock is behind still writes a valid history, but a test that ages a
+device must write the aged edit before the device imports anything newer.
 
 ## Decisions taken with the crate
 
@@ -1358,8 +1424,9 @@ paste:  a paste with line breaks at an item's end copies the item's
 
 - **Search.** `plaintext()` is all it gets; an index the shells query
   belongs to a task of its own.
-- **The wire.** No envelope, no padding, no `format` constant, and no
-  checkpoint that keeps history back to a horizon (F098).
+- **The wire.** No envelope, no padding, no `format` constant, no record
+  type and no horizon constant: the sync crate owns them and hands the
+  horizon in.
 - **The notes list's order.** `rank` is a register and ADR-0015 stands;
   `rank_between` is public so the facade can mint it with the same
   function.

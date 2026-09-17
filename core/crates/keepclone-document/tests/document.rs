@@ -49,7 +49,7 @@ fn owned(pairs: &[(&str, Heading)]) -> Vec<(String, Heading)> {
 
 #[test]
 fn a_new_note_is_one_empty_line_with_nothing_to_undo() {
-    let document = LoroDocument::new();
+    let document = LoroDocument::new(1_700_000_000);
 
     assert_eq!(document.lines(), vec![plain("")]);
     assert!(!document.can_undo());
@@ -417,7 +417,7 @@ fn two_devices_minting_a_key_for_one_line_mint_the_same_key() {
 
 #[test]
 fn the_registers_read_back_what_was_written() {
-    let mut document = LoroDocument::new();
+    let mut document = LoroDocument::new(1_700_000_000);
     let written = [
         (MetaKey::Pinned, MetaValue::Bool(true)),
         (MetaKey::Archived, MetaValue::Bool(false)),
@@ -426,6 +426,8 @@ fn the_registers_read_back_what_was_written() {
         (MetaKey::TrashedAt, MetaValue::Integer(1_790_000_000)),
         (MetaKey::CreatedAt, MetaValue::Integer(1_780_000_000)),
         (MetaKey::ShowCheckboxes, MetaValue::Bool(true)),
+        (MetaKey::ForkedFrom, MetaValue::Text("note-7".into())),
+        (MetaKey::CopyCause, MetaValue::Text("horizon".into())),
     ];
     for (key, value) in &written {
         document.set_meta(*key, value.clone()).unwrap();
@@ -441,7 +443,7 @@ fn the_registers_read_back_what_was_written() {
 
 #[test]
 fn the_note_renders_every_field_of_the_model() {
-    let mut document = LoroDocument::new();
+    let mut document = LoroDocument::new(1_700_000_000);
     document.insert_title(0, "Groceries").unwrap();
     document
         .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
@@ -497,7 +499,7 @@ fn a_blank_document_never_written_has_no_updated_at_and_no_lines() {
 
 #[test]
 fn a_removed_label_is_gone_and_a_re_added_one_is_back() {
-    let mut document = LoroDocument::new();
+    let mut document = LoroDocument::new(1_700_000_000);
     document.add_label("a").unwrap();
     document.add_label("a/b").unwrap();
     document.remove_label("a").unwrap();
@@ -510,7 +512,7 @@ fn a_removed_label_is_gone_and_a_re_added_one_is_back() {
 
 #[test]
 fn an_attachment_added_twice_reads_its_newest_reference() {
-    let mut document = LoroDocument::new();
+    let mut document = LoroDocument::new(1_700_000_000);
     let first = AttachmentRef {
         hash: "cd".repeat(32),
         mime: "image/png".into(),

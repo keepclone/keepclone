@@ -15,10 +15,13 @@
 //!           the typing step)
 //! loro      LoroDocument, the one implementation; MapRecord, an
 //!           account record as a map of scalars
+//! account   Settings, Labels, Devices: what an account record's entries
+//!           mean, over MapRecord
 //! ```
 //!
 //! The specification is `core/doc/architecture/document.md`.
 
+pub mod account;
 pub mod document;
 pub mod editor;
 mod loro;
@@ -28,6 +31,7 @@ pub mod rank;
 pub mod session;
 
 pub use self::loro::{LoroDocument, MapRecord, MapValue};
+pub use account::{Devices, LabelEntry, Labels, Settings};
 pub use document::{Document, DocumentError, ImportOutcome, SyncSurface};
 pub use editor::Edit;
 pub use model::{

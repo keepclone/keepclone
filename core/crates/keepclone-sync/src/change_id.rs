@@ -1,9 +1,10 @@
 use keepclone_crypto::RandomFailure;
 use keepclone_crypto::random;
 
-/// A fresh `client_change_id`: a random v4 UUID, the idempotency key the
-/// server stores a row under and hands back on every read.
-pub fn new_change_id() -> Result<String, RandomFailure> {
+/// A random v4 UUID: a `client_change_id`, the idempotency key the server
+/// stores a row under, or the id of a record this device creates, which
+/// the server accepts only in this shape.
+pub fn new_random_id() -> Result<String, RandomFailure> {
     let mut bytes = [0u8; 16];
     random::fill(&mut bytes)?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

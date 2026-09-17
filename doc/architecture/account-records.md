@@ -8,11 +8,11 @@ finds its way in, which is why the entry point is described here too.
 ([ADR-0018](../adr/0018-records-on-the-wire.md),
 [ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)):
 two devices setting different keys both keep theirs, and two setting the
-same key converge on one value. The core's engine syncs the settings record
-as such a map (`MapRecord`) and gives none of its keys a meaning; the
-entries below, the labels and device-name records and the rules each entry
-follows are F098's to build on that map. The Flutter client does not sync
-until F100.
+same key converge on one value, by Loro's order (Lamport clock, then peer).
+No timestamp is compared anywhere: there is one merge rule, the CRDT's.
+In the core each record is a `MapRecord` read through a view of the
+document crate — `Settings`, `Labels`, `Devices` — which gives the keys the
+meanings below. The Flutter client does not sync until F100.
 
 ## Finding records without reading everything
 
@@ -22,10 +22,25 @@ ids, and the settings record's id is **derived** — `HKDF(id_key, "settings")`,
 rendered as a version-4 UUID — so any client computes it without a lookup, and
 it is shaped like every other id in the account.
 
-Bootstrap: derive the settings id → fetch it → read the labels record id from
-inside it → fetch that → render the shell → stream the rest. The labels
-record id is random per account and appears only inside encrypted settings,
-which is the id actually worth hiding.
+Bootstrap: derive the settings id → fetch it → read the labels and devices
+record ids from inside it → fetch those → render the shell → stream the
+rest. A fetch that finds no settings is a new account, and writes nothing.
+The labels record id is random per account and appears only inside
+encrypted settings, which is the id actually worth hiding.
+
+### Two devices can each create the record a pointer names
+
+The labels and devices records get their random ids on the device that
+first needs one, and the pointer is written in the same local transaction.
+Two devices doing that before either syncs point the settings at two
+records, and the settings map keeps one pointer. **The first id a device
+sees stays**: a device whose own record lost merges its entries into the
+one the settings point at — same ids, and the maps merge by key — so no
+label and no name is lost. The losing record is forgotten if it never left
+the device; one the server already holds stays there, unread, rather than
+being deleted, since a third device may have written into it. Two devices
+creating an account's first label at the same moment is rare enough that
+nothing more is spent on it.
 
 The `id_key` is generated once per account and **never rotates**
 ([ADR-0020](../adr/0020-key-management.md)) — deriving from a key that could
@@ -60,15 +75,14 @@ behaviour. It lives in the client's local key/value storage, appears in no
 payload, and survives signing out — this record is scoped to *the account's*
 settings ([ADR-0018](../adr/0018-records-on-the-wire.md)).
 
-**`recovery_kit_saved` only ever goes false → true**, and is the one entry in
-any record whose merge is not the map's later writer. It records an *answer* — nothing can
-verify that a kit reached a safe place — so it belongs to the account rather
-than to a device, which is why it rides here instead of in local state:
-answering on one device stops the prompt on all of them. Making it monotonic
-is what stops a concurrent write of `false`, ordered after a device's
-answer, from reopening a question the user already settled; the rule is
-the settings type's, which `F098` builds on the core. Nothing in the
-app un-saves a kit, so there is no case the OR gets wrong.
+**`recovery_kit_saved` only ever goes false → true.** It records an
+*answer* — nothing can verify that a kit reached a safe place — so it
+belongs to the account rather than to a device, which is why it rides here
+instead of in local state: answering on one device stops the prompt on all
+of them. **Nothing ever writes `false`**: the settings view can mark the kit
+saved and has no way to unmark it, so the map's merge has only `true` to
+converge on, and no concurrent write can reopen a question the user already
+settled.
 
 ### An unpredictable id is not an anonymous one
 
@@ -87,15 +101,23 @@ to be indistinguishable in *form* from the ones around it, not just in value.
 
 ## Labels
 
-One record holds the whole label set, as a map from id to entry, and clients
-**merge** rather than overwrite it: union by id, and per entry the later
-writer by Lamport clock.
-Two devices creating labels concurrently produce different ids, so both
-survive.
+One record holds the whole label set, as a map from id to entry, and devices
+**merge** rather than overwrite it: union by id, and per entry one value by
+Loro's order. Two devices creating labels concurrently produce different
+ids, so both survive.
 
 An entry is `active(name)`, `trashed(name)`, `merged(<id>)` or `purged`, so
 **an id always resolves** — there is no missing-label state to mistake for a
-bug. Notes reference labels by id, which is what makes renaming one small
+bug. Each entry is one text value (`active:<name>`, `merged:<id>`, …), so a
+rename and a concurrent trash of one label settle on one whole entry rather
+than a name from one and a state from the other.
+
+**Two active labels with one name become one.** Two devices creating
+"work" offline leave two ids with that name; whichever device reads both
+first keeps the lowest id active and writes the other `merged:<lowest id>`,
+and every device picks the same one, so notes carrying either id show one
+label. Names match with case folded and `ß` read as `ss`; accents are not
+stripped, so "Café" and "Cafe" stay two labels. Notes reference labels by id, which is what makes renaming one small
 write rather than a rewrite of every note carrying it.
 
 Deleting a label is two steps. **Trashing** hides it from the drawer, the

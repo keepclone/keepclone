@@ -158,10 +158,11 @@ fn a_push_refused_as_a_whole_is_held_rather_than_retried() {
 }
 
 /// A device whose record has a stored checkpoint and some deltas, on an
-/// account whose limit is exactly what it stores.
-fn a_full_account() -> (Account, Device) {
+/// account whose limit is exactly what it stores. The deltas stay deltas
+/// whatever they weigh, so there is room a checkpoint can free.
+fn a_full_account() -> (Account, Device<FirstRowOnly>) {
     let account = Account::new();
-    let mut laptop = account.device();
+    let mut laptop = account.device().with_policy(FirstRowOnly);
     for value in ["a", "b", "c"] {
         laptop.set("theme", value);
         laptop.settle();

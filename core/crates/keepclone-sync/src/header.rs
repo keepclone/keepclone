@@ -18,16 +18,22 @@ pub const GENERATION: u32 = 1;
 
 const LENGTH_PREFIX: usize = 2;
 
-/// What a record is. F098 adds `labels`, `devices` and `note`.
+/// What a record is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RecordType {
     Settings,
+    Labels,
+    Devices,
+    Note,
 }
 
 impl RecordType {
     pub fn wire_name(self) -> &'static str {
         match self {
             Self::Settings => "settings",
+            Self::Labels => "labels",
+            Self::Devices => "devices",
+            Self::Note => "note",
         }
     }
 
@@ -36,6 +42,9 @@ impl RecordType {
     pub fn from_wire(name: &str) -> Option<Self> {
         match name {
             "settings" => Some(Self::Settings),
+            "labels" => Some(Self::Labels),
+            "devices" => Some(Self::Devices),
+            "note" => Some(Self::Note),
             _ => None,
         }
     }

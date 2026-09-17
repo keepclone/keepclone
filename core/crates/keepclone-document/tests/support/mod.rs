@@ -94,7 +94,7 @@ pub fn ranked(rank: &str, line: Line) -> Line {
 /// placed under the line [`nested`] or [`under`] names, which is given a
 /// key for it.
 pub fn document_with(lines: &[Line]) -> LoroDocument {
-    let mut document = LoroDocument::new();
+    let mut document = LoroDocument::new(1_700_000_000);
     write_lines(&mut document, lines);
     place_lines(&mut document, lines, false);
     document.commit();
@@ -176,7 +176,7 @@ fn write_lines(document: &mut LoroDocument, lines: &[Line]) {
 /// Then each nested line is placed under the line it names, keeping that
 /// rank among its siblings.
 pub fn checklist_document_with(lines: &[Line]) -> LoroDocument {
-    let mut document = LoroDocument::new();
+    let mut document = LoroDocument::new(1_700_000_000);
     write_lines(&mut document, lines);
     let flat: Vec<Line> = lines
         .iter()
@@ -195,7 +195,7 @@ pub fn checklist_document_with(lines: &[Line]) -> LoroDocument {
 
 /// A note whose body is empty, with checkboxes shown or not.
 pub fn empty_document(shows_checkboxes: bool) -> LoroDocument {
-    let mut document = LoroDocument::new();
+    let mut document = LoroDocument::new(1_700_000_000);
     document.delete_text(0..1).unwrap();
     if shows_checkboxes {
         let shown = MetaValue::Bool(true);
@@ -512,6 +512,9 @@ impl Document for Recording {
     fn commit_outside_undo(&mut self) {
         self.inner.commit_outside_undo()
     }
+    fn stamp_commits_at(&mut self, at: keepclone_document::Timestamp) {
+        self.inner.stamp_commits_at(at)
+    }
     fn newline_key(&self, line: usize) -> Result<Key, Error> {
         self.inner.newline_key(line)
     }
@@ -556,6 +559,24 @@ impl Document for Recording {
     }
     fn from_checkpoint(bytes: &[u8]) -> Result<Self, Error> {
         LoroDocument::from_checkpoint(bytes).map(Self::over)
+    }
+    fn export_checkpoint_at(
+        &self,
+        horizon: keepclone_document::Timestamp,
+    ) -> Result<Vec<u8>, Error> {
+        self.inner.export_checkpoint_at(horizon)
+    }
+    fn compact_to(
+        &mut self,
+        horizon: keepclone_document::Timestamp,
+    ) -> Result<(), Error> {
+        self.inner.compact_to(horizon)
+    }
+    fn export_local(&self) -> Result<Vec<u8>, Error> {
+        self.inner.export_local()
+    }
+    fn from_local(bytes: &[u8]) -> Result<Self, Error> {
+        LoroDocument::from_local(bytes).map(Self::over)
     }
     fn import(
         &mut self,

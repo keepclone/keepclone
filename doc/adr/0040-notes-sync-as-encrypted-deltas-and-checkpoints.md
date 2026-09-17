@@ -6,8 +6,8 @@ area: system
 status: accepted
 built: partial
 built_note: >-
-  the wire, compaction, the core's engine and the settings record are
-  built (F101); labels, devices, notes, the horizon and its fork are F098's
+  the history view is not built (F089); every record's rows, the
+  checkpoint policy, the horizon and its fork are, in the core
 decided: 2026-09-16
 revised: [2026-09-17]
 rationale:
@@ -334,6 +334,11 @@ may read, and on [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md),
 without whose document there is nothing to export a delta from.
 
 ## Revisions
+
+- **2026-09-17** — Built for every record in `F098`: a checkpoint once the
+  deltas since the last one weigh what it does, a note's checkpoint and
+  local history cut at a ninety-day horizon in the core, and the copy a
+  device behind it makes.
 
 - **2026-09-17** — The scope is every record, the maintainer's decision
   (r10, r11), and r8 is removed with it.
