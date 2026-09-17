@@ -55,6 +55,28 @@ what a note's checkpoint carries
 ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md);
 [`sync-loop.md`](architecture/sync-loop.md#forks-a-device-back-after-the-horizon-keeps-its-edit-as-a-copy)).
 
+## Text deleted from a note stays in its history for up to ninety days
+
+Neither app offers the user a history or a version view of a note: Keep
+has none
+([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md),
+"History"), and this app's ninety days are not a feature offered to the
+user either — they are what a far-behind device merges against, and past
+them that device forks a copy. **The difference is what that history
+holds while it lasts: text deleted from a note is still in the note until
+the horizon passes it, up to ninety days after it was deleted.** The
+server learns nothing from it, because what it stores is ciphertext it
+never reads ([ADR-0001](adr/0001-server-never-reads-note-content.md)) —
+but any device holding the account's keys can read the deleted text back
+out of the note it was deleted from
+([`history.md`](architecture/history.md)).
+
+Deleting a **label** for good is not like that: the name goes at once and
+completely, from the server's rows as well as the devices', because that
+removal is a promise made to the user where editing text is not
+([`security.md`](security.md), "Deleting a label for good removes its
+name").
+
 ## Numbered lists: Enter, Enter, Backspace keeps the later number
 
 On "1. a / 2. b| / 3. c", pressing Enter makes "3. " and renumbers the
