@@ -1,7 +1,8 @@
 # Storage on two targets
 
 `keepclone-storage` is one `Storage` over SQLite: `open`, `migrate`,
-`schema_version`, `get`/`set` on the `meta` table, `close`, `vfs_name`.
+`schema_version`, `get`/`set` on the `meta` table, `transaction`,
+`close`, `vfs_name`.
 The same type on a phone and in a browser worker; what differs is where
 the file lives, and that is settled before `open` is called.
 
@@ -38,8 +39,14 @@ from `user_version` `n - 1` to `n` inside its own transaction, and
 refused (`SchemaAhead`), never rewritten. Migration 0001 creates
 `meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)` — not a probe to be
 deleted later: a schema needs a place for its own bookkeeping, and the
-tables that follow land beside it. A step once committed is never
-edited, only followed by another.
+tables that follow land beside it. Migration 0002 is the sync engine's
+four tables (`sync_records`, `sync_outbox`, `sync_quarantine`,
+`sync_cursor`); their SQL is here so one `user_version` orders every
+step, and what their columns mean is `keepclone-sync`'s
+([`sync.md`](sync.md)). Another crate writes its tables through
+`Storage::transaction`, which hands it a `rusqlite` connection inside one
+transaction. A step once committed is never edited, only followed by
+another.
 
 ## The OPFS VFS exists only in a dedicated worker
 
@@ -67,7 +74,7 @@ this reason, and a shell that spawns a fresh worker installs again.
 
 Both browsers, headless, served with the headers parsed from
 `frontend/nginx.conf`: `crossOriginIsolated: true` on the page and in
-the worker, the VFS `opfs-sahpool`, migrated to 1, and a counter row
+the worker, the VFS `opfs-sahpool`, migrated to `LATEST_VERSION`, and a counter row
 written by one worker read back at the old value plus one by a fresh
 worker after the first was terminated. Firefox 153.0.4 and Chromium
 153.0.8010.12; Safari was not run, as `F090` did not run it. The command

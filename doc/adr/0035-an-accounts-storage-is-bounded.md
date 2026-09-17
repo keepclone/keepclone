@@ -6,6 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-09-12
+revised: [2026-09-17]
 rationale:
   - id: r1
     kind: logical
@@ -130,6 +131,12 @@ gets back under; and `PUT /account/key-material`, because an account
 without its keyring is not an account and 16 KiB is not a quota (r2). A
 ceiling that could refuse any of these would have no exit.
 
+**A checkpoint push is a way out too, when it frees what it adds.** Its
+compaction deletes the record's deltas behind it
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)), so
+a full account stores a checkpoint whose record holds no more bytes after
+the push than before, and charges one that grows it only for the growth.
+
 **5. The request rate is the proxy's.** `backend/README.md` already
 requires a TLS-terminating reverse proxy for anything publicly reachable;
 its `limit_req` equivalent is where a per-IP and per-token rate bound
@@ -162,3 +169,9 @@ Built by `F035`, and the delete §4 names by `F084`. `StorageCeiling` in
 `account/` is the check, and `backend/doc/architecture/api.md` describes both
 refusals, the calls that never ask, and the fields `GET /account/storage`
 gained.
+
+## Revisions
+
+- **2026-09-17** — A checkpoint whose compaction frees at least what it
+  adds is stored on a full account (`F101`), because refusing it would
+  leave the account unable to shrink its own history.

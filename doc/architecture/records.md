@@ -4,9 +4,9 @@ The vocabulary every other page here uses: what a record is, what a payload
 carries, and what a note is made of. Nothing on this page is about *moving*
 one — that is [`wire-contract.md`](wire-contract.md).
 
-## One note, one snapshot
+## One note, one record
 
-A note syncs as a single snapshot carrying both its metadata (title,
+A note syncs as a single record whose document carries both its metadata (title,
 pinned, archived, labels, `colour`, rank, `trashed_at`, and — for a note the
 client kept as a copy of another — `forked_from` and `copy_cause`) and its
 document content ([ADR-0011](../adr/0011-one-snapshot-per-note.md)).
@@ -17,20 +17,25 @@ the notes list reads note state without touching document blobs, and
 on the wire.** Anyone tempted to "fix" the inconsistency should read
 ADR-0011 first; it is deliberate.
 
-Snapshots, not editor operations: an operation only means something against
-the exact document state that produced it, and reconciling two devices'
-operations is OT or a CRDT — deferred
-([ADR-0002](../adr/0002-notes-sync-as-whole-snapshots.md)). AppFlowy
-transactions stay local, driving undo/redo and telling the repository *when*
-to queue.
+A note's rows are its CRDT document's changes, never the editor's
+operations: the core's document is what merges
+([ADR-0039](../adr/0039-a-note-is-a-crdt-document-of-our-own.md),
+[ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
+The Dart client under `frontend/lib/` writes whole snapshots, and its
+AppFlowy transactions stay local, driving undo/redo and telling its
+repository *when* to queue; it does not sync against this wire until the
+Flutter shell is re-plumbed onto the core (`F100`).
 
 ## Everything is a record
 
 A note is a record. The account's labels are a record. Its settings are a
-record, and so are its device names. The server has **one** concept — an
-opaque id and an opaque blob — and the *kind lives inside the encrypted
-payload*, so it cannot tell them apart
-([ADR-0018](../adr/0018-records-on-the-wire.md)).
+record, and so are its device names. Each is a CRDT document synced as
+deltas and checkpoints
+([ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
+The server has **one** concept — an opaque id and opaque rows, each a
+`checkpoint` or a `delta` — and *what a record is lives inside the
+encrypted payload*, so it cannot tell them apart: every type writes both
+kinds of row ([ADR-0018](../adr/0018-records-on-the-wire.md)).
 
 Opaque, but not shapeless: a record id is a lowercase v4 UUID, so that no id
 stands out from the rest. The client rejects anything else where records
@@ -40,15 +45,16 @@ already stored can become unreachable. It is a tripwire against our own bugs
 rather than a defence against a hostile client;
 [`doc/security.md`](../security.md) says why.
 
-Inside the ciphertext, every payload carries a small envelope beside its
-content: `kind` (which domain owns it), `format` with `min_read`/`min_write`
-(which payload generation wrote it and how an older reader may treat it,
-[ADR-0026](../adr/0026-payload-format-versioning.md)), and `parent_change_id`
-(the version this edit was based on,
-[ADR-0027](../adr/0027-fork-detection-and-resolution.md)). The server sees
-none of these fields, deliberately. What a reader does with the format pair is
-[`versioning.md`](versioning.md); what `parent_change_id` is compared against
-is [`sync-loop.md`](sync-loop.md).
+Inside the ciphertext, every row carries a small header in front of the
+document's bytes: `type` (what the record is), and `format` with
+`min_read`/`min_write` (which payload generation wrote it and how an older
+reader may treat it, [ADR-0026](../adr/0026-payload-format-versioning.md)).
+No parent is named: a CRDT document's own version says what an edit builds
+on. The server sees none of these fields, deliberately, and the padding
+around them keeps their size from saying anything either
+([ADR-0041](../adr/0041-note-payloads-are-padded.md)). What a reader does
+with the format pair is [`versioning.md`](versioning.md); the frame itself
+is [`doc/encryption.md`](../encryption.md#the-sealed-body).
 
 The client is not so abstract: it keeps real `notes`, `documents`, `labels`,
 `note_labels` and `settings` tables, with a note's labels as an ordinary
@@ -56,13 +62,14 @@ relation. The record view exists only at the wire boundary, which is the only
 place that must not understand anything — a note's labels are an array inside
 its payload there, and nowhere else.
 
-## Kinds
+## Types
 
-Every payload names its own kind — `note`, `labels`, `settings`, `devices` —
-and that is the only thing that says what a record is. A payload with no kind,
-or one this build does not recognise, is **held** rather than guessed at, so a
-record type added later waits on an older client instead of being applied as
-the wrong thing.
+Every payload names its own type — `note`, `labels`, `settings`, `devices`
+— and that is the only thing that says what a record is. A payload with no
+type, or one this build does not recognise, is **held** rather than guessed
+at, so a record type added later waits on an older client instead of being
+applied as the wrong thing. The core's engine knows `settings` alone; the
+other three are F098's.
 
 Held, not skipped, because the cursor is forward-only: a record passed over is
 a record lost, and the upgrade that would understand it never sees it again
@@ -71,7 +78,7 @@ selects the feature that owns the record — in both directions, through one
 gateway — rather than a branch in the sync layer
 ([ADR-0023](../adr/0023-records-route-to-their-domain.md)). Both are built.
 
-The three kinds that are not notes have their own page:
+The three types that are not notes have their own page:
 [`account-records.md`](account-records.md).
 
 ## Colour
@@ -141,10 +148,10 @@ and nothing draws one.
 
 **Order** is a lexicographic rank string in the note's metadata, so the
 server never learns it, and inserting between two notes rewrites one note
-rather than the tail — which matters because every reorder rewrites a whole
-snapshot ([ADR-0015](../adr/0015-ordering-via-rank-strings.md)). Bootstrap
-pulls the latest snapshot per note by `seq` as a best-effort order and sorts
-locally once decrypted.
+rather than the tail — a reorder is one register written in one note's
+document ([ADR-0015](../adr/0015-ordering-via-rank-strings.md)). Bootstrap
+reads each note's newest checkpoint and the deltas after it by `seq`, as a
+best-effort order, and sorts locally once decrypted.
 
 **`rank` is required, and generation 1 means a note payload that carries
 one.** Every note has a rank from the moment it is created, so a payload

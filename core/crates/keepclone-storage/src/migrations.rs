@@ -14,6 +14,55 @@ const MIGRATIONS: &[&str] = &[
         key TEXT PRIMARY KEY, \
         value TEXT NOT NULL\
     )",
+    // 0002: the sync engine's (keepclone-sync). Its SQL lives here so one
+    // user_version orders every step; what the rows mean is that crate's.
+    "CREATE TABLE sync_records (\
+        record_id TEXT PRIMARY KEY, \
+        type TEXT NOT NULL, \
+        document BLOB NOT NULL, \
+        exported_version BLOB, \
+        delivered_version BLOB, \
+        has_checkpoint INTEGER NOT NULL DEFAULT 0, \
+        due_at INTEGER, \
+        tombstoned INTEGER NOT NULL DEFAULT 0, \
+        pending_import INTEGER NOT NULL DEFAULT 0, \
+        newest_min_write INTEGER\
+    ); \
+    CREATE TABLE sync_outbox (\
+        position INTEGER PRIMARY KEY AUTOINCREMENT, \
+        client_change_id TEXT NOT NULL UNIQUE, \
+        record_id TEXT NOT NULL, \
+        kind TEXT NOT NULL CHECK (kind IN ('checkpoint', 'delta')), \
+        envelope TEXT NOT NULL, \
+        exported_version BLOB NOT NULL, \
+        pulled_through_seq INTEGER, \
+        status TEXT NOT NULL CHECK (status IN ('queued', 'held')), \
+        hold_reason TEXT, \
+        error_type TEXT\
+    ); \
+    CREATE INDEX sync_outbox_record ON sync_outbox (record_id); \
+    CREATE TABLE sync_quarantine (\
+        seq INTEGER PRIMARY KEY, \
+        record_id TEXT NOT NULL, \
+        client_change_id TEXT NOT NULL, \
+        kind TEXT, \
+        record_type TEXT, \
+        envelope TEXT NOT NULL, \
+        error_type TEXT NOT NULL, \
+        app_version TEXT NOT NULL\
+    ); \
+    CREATE INDEX sync_quarantine_record ON sync_quarantine (record_id); \
+    CREATE TABLE sync_cursor (\
+        id INTEGER PRIMARY KEY CHECK (id = 1), \
+        cursor INTEGER NOT NULL DEFAULT 0, \
+        account_state TEXT NOT NULL DEFAULT 'ok' CHECK (account_state IN \
+            ('ok', 'full', 'upgrade_required', 'signed_out')), \
+        state_app_version TEXT, \
+        last_pull_at INTEGER, \
+        baseline_total_bytes INTEGER, \
+        baseline_limit_bytes INTEGER\
+    ); \
+    INSERT INTO sync_cursor (id) VALUES (1)",
 ];
 
 /// The version a freshly migrated file carries.

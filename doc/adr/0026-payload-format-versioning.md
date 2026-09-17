@@ -6,6 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-09
+revised: [2026-09-17]
 rationale:
   - id: r1
     kind: logical
@@ -68,6 +69,7 @@ binds:
   - frontend/lib/sync/domain/payload_format.dart
   - frontend/lib/sync/data/applied_record_formats_table.dart
   - doc/architecture/versioning.md
+  - core/crates/keepclone-sync/src/header.rs
 detail:
   - doc/architecture.md
   - doc/security.md
@@ -87,16 +89,17 @@ would make every release look like a break and hold records needlessly.
 
 ## What is decided
 
-**1. The envelope declares its format and its compatibility.** Beside
-`kind`, inside the encrypted payload, every record carries:
+**1. The payload declares its format and its compatibility.** In a header
+sealed in front of the document's bytes, beside the record's `type`, every
+row carries:
 
 ```
-format:   the generation this payload was written in
-minRead:  oldest generation that can safely display it
-minWrite: oldest generation that can safely edit and re-push it
+format:    the generation this payload was written in
+min_read:  oldest generation that can safely display it
+min_write: oldest generation that can safely edit and re-push it
 ```
 
-with `minRead <= minWrite <= format`. A writer can only declare *backward*
+with `min_read <= min_write <= format`. A writer can only declare *backward*
 bounds — the future is unknowable at write time. The fields are required
 from the first shipped release, starting at `format: 1`. There is no
 production data yet, so there is no legacy absent-field generation to
@@ -110,9 +113,9 @@ generation `M` handles a record as:
 | Condition | Rung | Behaviour |
 |---|---|---|
 | `M >= format` | native | apply; write current format on next edit |
-| `minWrite <= M < format` | edit | apply; round-trip unknown fields |
-| `minRead <= M < minWrite` | read-only | show it; its outbox is frozen |
-| `M < minRead` | hold | quarantine per ADR-0024; wait for upgrade |
+| `min_write <= M < format` | edit | apply; round-trip unknown fields |
+| `min_read <= M < min_write` | read-only | show it; its outbox is frozen |
+| `M < min_read` | hold | quarantine per ADR-0024; wait for upgrade |
 
 The hold rung reuses ADR-0024's machinery and semantics exactly — frozen in
 both directions, this device's own last state shown read-only, retried on
@@ -125,7 +128,7 @@ edit rung preserves payload fields it does not understand, byte for byte,
 through read → edit → write. That is what lets a mixed fleet keep editing
 across additive changes without a version bump. Its limit is declared by
 the writer: where a new field couples to known fields such that a blind
-carry-through could corrupt the record, the writer raises `minWrite` and
+carry-through could corrupt the record, the writer raises `min_write` and
 older readers drop to read-only. Only the writer can know this, which is
 why it is a declaration on the record and not a rule in the reader.
 
@@ -206,6 +209,13 @@ keeps old formats arriving forever — which is why §4's decoders are never
 deleted.
 
 ## Revisions
+
+- **2026-09-17** — The rungs live in the header the core seals in front of
+  every row's document bytes, `{type, format, min_read, min_write}`, inside
+  the padding (`F101`); generation 1 stands. A row whose `min_read` is above
+  the reader's generation, or whose `type` it does not know, is held, and a
+  record whose newest row's `min_write` is above it is held
+  `needs-a-newer-writer`.
 
 - **2026-08-13** — The sentence §2's cost section owes is on screen (task
   `F046`).

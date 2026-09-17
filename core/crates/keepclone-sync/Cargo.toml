@@ -1,0 +1,33 @@
+[package]
+name = "keepclone-sync"
+description = "Every record as sealed deltas and checkpoints: the sync engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The document crate is reached through `SyncSurface` and `MapRecord`;
+# the CRDT behind them is never named here.
+[dependencies]
+keepclone-crypto = { workspace = true }
+keepclone-document = { workspace = true }
+keepclone-storage = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+# The native `Http`: HTTP/1.1 and TLS without writing either, at the cost
+# of tokio and hyper in the native build. The browser's adapter is
+# `fetch`, and F099's.
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+reqwest = { workspace = true }
+
+[dev-dependencies]
+keepclone-crypto = { workspace = true }
+keepclone-document = { workspace = true }
+keepclone-storage = { workspace = true }
+serde_json = { workspace = true }

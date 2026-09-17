@@ -4,9 +4,12 @@ kind: decision
 title: Concurrent edits fork and are kept — never silently lost
 area: system
 status: accepted
-built: full
+built: partial
+built_note: >-
+  the Dart client's gate and keep-both are built; in the core nothing
+  forks, and the fork of a device behind the horizon is F098's
 decided: 2026-08-09
-revised: [2026-09-16]
+revised: [2026-09-16, 2026-09-17]
 rationale:
   - id: r1
     kind: empirical
@@ -19,17 +22,16 @@ rationale:
   - id: r2
     kind: logical
     claim: >-
-      The parent is a change id rather than a `seq`, because a device
-      editing offline chains snapshots whose predecessors have no seq
-      yet. Change ids are client-minted before push, already unique, and
-      already a plaintext column the server dedupes on.
+      The parent is never a `seq`, because a device editing offline
+      chains rows whose predecessors have no seq yet. It is the
+      document's own version, which the device holds before any push and
+      which stays inside the ciphertext.
   - id: r3
     kind: logical
     claim: >-
-      The conflict is resolved before the row exits the device, so a
-      forked row is never pushed as the record's newest version. The
-      symmetric check on pull is defence in depth against a client
-      without the gate.
+      A fork is resolved on the device, so a row nobody can import is
+      never pushed: a device whose edit depends on history behind the
+      horizon makes it a copy rather than a delta.
   - id: r4
     kind: logical
     claim: >-
@@ -66,7 +68,6 @@ depends_on: [ADR-0016, ADR-0013, ADR-0023]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0027
 binds:
-  - backend/src/main/kotlin/com/keepclone/backend/sync/SyncService.kt
   - doc/architecture/wire-contract.md
   - frontend/lib/sync/domain/fork_outcome.dart
   - frontend/lib/sync/data/record_heads_table.dart
@@ -251,6 +252,11 @@ trash as the undo that makes cleanup reversible, and on
 §3 hands resolution to.
 
 ## Revisions
+
+- **2026-09-17** — No push names the `seq` it supersedes and the server
+  refuses no record for a moved head, because every row merges; keep-both
+  is the fork of a device behind the horizon alone, `F098`'s to build. The
+  backend push path leaves this record's binds (`F101`).
 
 - **2026-09-16** — The `refines` edge to ADR-0002 is dropped with that record's supersession; the
   prose above still says what this record retired from it, which is the

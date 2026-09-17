@@ -11,9 +11,12 @@ over it, and what is proven on each target.
 > set, SQLite on both targets with a migration mechanism, and a facade
 > both bindings expose — the two claims ADR-0038 could sink on, proven.
 > The note document is a crate of its own, specified in
-> [`core/doc/architecture/document.md`](architecture/document.md) and not
-> yet reached by the facade; the wire, the five ports and the shells
-> arrive with the tasks that follow.
+> [`core/doc/architecture/document.md`](architecture/document.md), and
+> the sync engine another ([`architecture/sync.md`](architecture/sync.md)):
+> every record as sealed deltas and checkpoints, proven live with the
+> settings record through the facade's native `Account`, which no binding
+> exposes yet. Notes through the engine, the browser's HTTP adapter and
+> the shells arrive with the tasks that follow.
 
 ```text
 CD  the workspace                                 (dashed: generated)
@@ -23,29 +26,35 @@ CD  the workspace                                 (dashed: generated)
    frb_generated.rs ┄┄┄┼┄┄┐       │
                        ▼  ┆       ▼
                 crates/keepclone-core            the facade: unlock,
-                       │  ┆       │              stretch, the primitives,
-            ┌──────────┘  ┆       └──────────┐   Storage
-            ▼             ┆                  ▼
- crates/keepclone-crypto  ┆       crates/keepclone-storage
-   aead-1, keyring,       ┆         rusqlite on both targets;
-   record ids, vectors/   ┆         OPFS VFS in a browser worker
-                          ┆
- frontend/packages/keepclone_core/lib/src/rust/ ┄┘
-   the Dart half of the Flutter binding, generated, committed
-
- crates/keepclone-document        a note as a CRDT document: model,
-   editor, session, loro/         editor, undo; no shell reaches it yet
-          ▲
- playground/                      the document in a page, for review;
-   src/lib.rs, www/, driver/      a developer tool, not a shell
+                 │     │  ┆       │  │           stretch, the primitives,
+                 │     │  ┆       │  │           Storage; natively the
+                 │     │  ┆       │  │           Account (settings, sync)
+                 │  ┌──┘  ┆       └──┼───────┐
+                 │  ▼     ┆          ▼       ▼
+                 │ crates/keepclone-crypto  crates/keepclone-storage
+                 │   aead-1, keyring, record  rusqlite on both targets;
+                 │   ids, envelope, padding   OPFS VFS in a browser worker
+                 ▼            ▲                  ▲
+ crates/keepclone-sync ───────┴──────────────────┘
+   the engine: rows sealed,    ──────┐
+   pulled, pushed; NativeHttp        ▼
+                          crates/keepclone-document
+ frontend/packages/         a note as a CRDT document: model, editor,
+ keepclone_core/lib/src/    undo; an account record as a map
+ rust/ ┄┄ the Dart half of        ▲
+ the Flutter binding,             │
+ generated, committed      playground/   the document in a page, for
+                             src/lib.rs, www/, driver/   review; a
+                                                         developer tool
 ```
 
 | Page | What you will find there |
 |---|---|
-| [How the core is cut](slices/README.md) | Seven slices — four crates, two bindings and the playground — what each owns, the edges Cargo enforces and the registry maps, and why the Dart package under `frontend/` is the core's |
+| [How the core is cut](slices/README.md) | Eight slices — five crates, two bindings and the playground — what each owns, the edges Cargo enforces and the registry maps, and why the Dart package under `frontend/` is the core's |
 | [The crypto crate](architecture/crypto.md) | `aead-1` against `doc/encryption.md`: the surface and how it mirrors the Dart suite, the six vector files and where they come from, what the vectors forced on the Rust API, and the pin on `p` restated for Rust |
 | [Storage on two targets](architecture/storage.md) | One `rusqlite` on both, where the file lives on each, the OPFS pool VFS and why it exists only in a worker, the migration list, the two build-time facts a wasm build fails on, and the fallback that was not taken |
 | [The note document](architecture/document.md) | The specification of a note and every edit on it: the model as built, how it sits in Loro and why, each operation and its rule, undo, what two devices converge to and the anomalies accepted, the sync surface, and the decisions taken with it |
+| [The sync engine](architecture/sync.md) | `keepclone-sync`: the sealed body and its header, the four tables, the pass and the exit flush, a full account, how a status is classified, the native adapter and its runtime, the live tests, and what is F098's |
 | [The document playground](architecture/playground.md) | Two sessions of the note document in a page and a headless driver for the maintainer's scenarios: how to build, serve and drive it, what it does not prove, and why it is a workspace member |
 | [The two bindings](architecture/bindings.md) | `wasm-bindgen` and `flutter_rust_bridge` over one facade, what is committed and why, how each is built and checked, the browser check and what it proves, and the version pins that have to agree |
 
@@ -55,7 +64,9 @@ CD  the workspace                                 (dashed: generated)
 crates depend on the facade alone; the crypto and storage crates are not
 re-exported. What the facade does not expose does not exist for a shell,
 and today it exposes the unlock, the stretch a shell times, the `aead-1`
-primitives one by one, a `Storage` handle and a version string. The
+primitives one by one, a `Storage` handle, a version string and —
+natively only — the `Account` that edits the settings record and syncs
+it. The
 primitives are there so the conformance vectors pass through each
 binding and a failing one names what moved, not because a shell seals
 anything itself.
@@ -101,6 +112,8 @@ Every command has a row in [`doc/toolbox.md`](../../doc/toolbox.md);
 heading that states the claim and carrying the paths it is about:
 `getrandom` and the C compiler on [`storage.md`](architecture/storage.md),
 the generator's demands on [`bindings.md`](architecture/bindings.md),
+a checkpoint without a pull, the behind-checkpoint retry, local bytes
+and the adapter's runtime on [`sync.md`](architecture/sync.md),
 the pin on `p` on [`crypto.md`](architecture/crypto.md), Loro's marks,
 undo, maps, cursors, merge intervals and checkpoints on
 [`document.md`](architecture/document.md). `cairn context

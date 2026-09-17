@@ -6,15 +6,15 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-09
-revised: [2026-09-16]
+revised: [2026-09-16, 2026-09-17]
 rationale:
   - id: r1
     kind: logical
     claim: >-
-      Three different reasons make a queued snapshot unsafe or impossible
-      to push — a fork, a permanent rejection, an inbound hold — and they
-      are one problem: a row the gate must not release. One seam answers
-      all three.
+      Three different reasons make a queued row unsafe or impossible to
+      push — a permanent rejection, an inbound hold, a record a newer
+      writer declared read-only here — and they are one problem: a row the
+      gate must not release. One seam answers all three.
   - id: r2
     kind: logical
     claim: >-
@@ -24,10 +24,10 @@ rationale:
   - id: r3
     kind: logical
     claim: >-
-      Push is atomic per record rather than per snapshot, because a batch
-      can carry several versions of one record. Storing v3 while refusing
-      v2 would leave a sibling pulling a parent that does not exist,
-      which the fork rule would read as an anomaly.
+      Push is atomic per record rather than per row, because a batch can
+      carry several rows of one record. Storing a later delta while
+      refusing an earlier one would leave a sibling holding a delta whose
+      dependency never arrives.
   - id: r4
     kind: logical
     claim: >-
@@ -38,9 +38,10 @@ rationale:
   - id: r5
     kind: logical
     claim: >-
-      A snapshot is assembled from the domain tables, so the next edit of
-      the same record supersedes a held row. That is what makes
-      discarding one safe the moment a newer row exists.
+      A row is exported from the record's document, so the next edit of
+      the same record is exported from the last row the server stored and
+      carries everything a held row did. That is what makes discarding one
+      safe the moment a newer row exists.
 alternatives:
   - name: Refusing the whole push request and naming the offending rows
     rejected_because: >-
@@ -59,7 +60,6 @@ alternatives:
       WebDAV-flavoured for a plain JSON API. A 200 with a `rejected` list
       says the same thing, and part of the request did succeed.
 refines: [ADR-0021, ADR-0024, ADR-0012]
-depends_on: [ADR-0027]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0028
 binds:
@@ -67,6 +67,8 @@ binds:
   - frontend/lib/sync/domain/sync_engine.dart
   - frontend/lib/sync/domain/sync_failure.dart
   - frontend/doc/architecture/outbox-gate.md
+  - core/crates/keepclone-sync/src/seal.rs
+  - core/crates/keepclone-sync/src/push.rs
 detail:
   - doc/architecture.md
 ---
@@ -76,9 +78,10 @@ detail:
 Three different reasons can make a queued snapshot unsafe or impossible to
 push, and before this decision the system had an answer to none of them:
 
-- **A fork.** The row is based on a version that is no longer the record's
-  head ([ADR-0027](0027-fork-detection-and-resolution.md)); pushing it
-  blind-overwrites content this device saw arrive.
+- **A record from a newer writer.** The record's newest row declares a
+  `min_write` above this build's generation
+  ([ADR-0026](0026-payload-format-versioning.md)); this device may show it
+  and must not re-push it.
 - **A permanent rejection.** The server will never accept the row — the
   size cap gave push its first permanent 400, and any future assembly bug
   lands in the same place. The whole queue goes in one request and the
@@ -99,18 +102,18 @@ all three.
 releases it or sets it aside with a typed reason:
 
 ```
-conflict                 (ADR-0027: parent is not the record's head)
 rejected-permanently     (the server said never; see classification)
 frozen-by-quarantine     (ADR-0024: the record is quarantined on pull)
-frozen-by-owning-domain  (ADR-0030: its domain is holding a version)
 needs-a-newer-writer     (ADR-0026: the record's read-only rung)
 ```
 
 The catch never widens beyond these. A reason is a fact about the row,
-recorded on the row. The fourth was added when the ladder was built and the
-fifth when the surface was; see the 2026-08-12 and 2026-08-13 revisions
-below for why each is its own reason rather than another cause of an
-existing one.
+recorded on the row. **A held row freezes its record's checkpoints too**:
+a checkpoint names the position its writer had pulled through, and the
+server deletes the record's deltas at or below it
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)), so
+a checkpoint sealed while a row of the record is held or waits inside the
+document would claim to cover a row it lacks.
 
 **An attachment is not a reason.** A note is pushed whether or not the
 server has its attachments' bytes yet, which move on a loop of their own
@@ -138,10 +141,17 @@ stops sync entirely rather than blaming a row.
 something about the account: the same bytes are accepted the moment there
 is room, and waiting alone never makes room. So it is one state of the
 account rather than a hold on each refused row. While it stands, nothing
-that adds bytes is sent. Everything that frees space still goes out, and
-the user is told the account is full and how to free space. The client
+that adds bytes is sent. Everything that frees space still goes out — a
+checkpoint whose compaction frees at least what it adds among it, so each
+record with deltas waiting is folded into one checkpoint — and the user is
+told the account is full and how to free space. The client
 learns there is room again from the account's storage figures, not by
 sending the refused writes again.
+
+**A checkpoint refused as behind is neither permanent nor temporary.**
+`pulled_through_seq_behind_checkpoint` says its writer had not pulled the
+record's newest checkpoint: the device pulls, seals the record again and
+pushes once more, holding nothing.
 
 **4. A rejected record does not take the batch with it.** Push becomes
 **atomic per record** rather than per request: the server groups a batch by
@@ -151,14 +161,12 @@ by `clientChangeId`, so the client holds exactly those rows and nothing
 else. Request order within an accepted group is preserved, as it always
 was ([ADR-0012](0012-blind-append-only-log.md)).
 
-Per *record* and not per *snapshot*, because a batch can carry several
-versions of one record — the outbox accumulates a row per flush, so an
-offline stretch leaves a chain. Storing v3 while refusing v2 would leave a
-sibling pulling v3 with a `parentChangeId` naming a version that does not
-exist, which [ADR-0027](0027-fork-detection-and-resolution.md) would read
-as a fork anomaly. Grouping by record makes that unrepresentable, and it
-asks nothing of the server beyond the grouping: no chain reasoning, no
-parents, no versions. Records are independent by
+Per *record* and not per *row*, because a batch can carry several rows of
+one record — the outbox accumulates a row per flush, so an offline stretch
+leaves a chain. Storing a later delta while refusing an earlier one would
+leave a sibling holding a delta whose dependency never arrives. Grouping by
+record makes that unrepresentable, and it asks nothing of the server beyond
+the grouping: no chain reasoning, no versions. Records are independent by
 [ADR-0024](0024-unapplicable-records-are-quarantined.md) §3 — nothing in
 apply reads across them — so a mixed outcome is exactly what an ordinary
 cursor scan already delivers.
@@ -185,10 +193,10 @@ response is a **200 with a `rejected` list** rather than a 400, because
 part of the request succeeded; 207 was considered and left alone as
 WebDAV-flavoured for a plain JSON API.
 
-**5. Recovery leans on what snapshots already are.** A snapshot is
-assembled from the domain tables, so **the next edit of the same record
-supersedes a held row**, making "discard the held row" safe the moment a
-newer row exists. The offered actions are: retry (re-assemble and try
+**5. Recovery leans on what a row is.** A row is exported from the
+record's document, and the next edit is exported from the last row the
+server stored, so **the next edit of the same record supersedes a held
+row**, making "discard the held row" safe the moment a newer row exists. The offered actions are: retry (re-assemble and try
 again), discard when superseded, and report — with sanitized detail per
 [ADR-0024](0024-unapplicable-records-are-quarantined.md) §9: record id,
 kind, reason, error type, never the payload.
@@ -221,8 +229,9 @@ The gate itself is client-only. The push contract is not: decision 4
 changes it from per-request to per-record atomicity, recorded in
 [ADR-0012](0012-blind-append-only-log.md), and reverting that would strand
 clients that expect a partial answer. Removing the gate reverts to: one
-permanent rejection wedges all outgoing sync, forked pushes silently
-overwrite, and ADR-0024's outbox freeze has no mechanism. Name which of
+permanent rejection wedges all outgoing sync, a checkpoint lets the server
+delete a row this device could not read, and ADR-0024's outbox freeze has
+no mechanism. Name which of
 those is being accepted back before touching it.
 
 ## Relations
@@ -237,6 +246,14 @@ and [ADR-0012](0012-blind-append-only-log.md), whose push contract decision
 4 changes from per-request to per-record atomicity.
 
 ## Revisions
+
+- **2026-09-17** — The core's gate holds for three reasons,
+  `rejected-permanently`, `frozen-by-quarantine` and `needs-a-newer-writer`
+  (`F101`): nothing forks at the gate, so the edge to ADR-0027 is dropped,
+  and no domain holds a version. The freeze keeps a checkpoint from
+  claiming to cover a held row, a full account still sends the checkpoint
+  that frees room, and a checkpoint refused as behind is pulled for and
+  sent again.
 
 - **2026-09-16** — [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
   removes one hold reason for notes: a stale parent has nothing to hold

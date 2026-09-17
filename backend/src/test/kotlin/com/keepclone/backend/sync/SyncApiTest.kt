@@ -40,14 +40,6 @@ class SyncApiTest @Autowired constructor(
 
     private fun newAccountDevice(): String = api.enrolNewAccount("device-x")
 
-    /**
-     * Distinguishable payloads, so a chain and a sibling's write can be told
-     * apart in the log.
-     */
-    private val editedOnce = """{\"v\":\"2\"}"""
-    private val editedTwice = """{\"v\":\"3\"}"""
-    private val siblingEdit = """{\"v\":\"b\"}"""
-
     private fun pushBody(
         recordId: String,
         clientChangeId: UUID = UUID.randomUUID(),
@@ -56,7 +48,7 @@ class SyncApiTest @Autowired constructor(
         {
           "snapshots": [
             {"client_change_id": "$clientChangeId", "record_id": "$recordId",
-             "content_json": "$contentJson"}
+             "content_json": "$contentJson", "kind": "delta"}
           ]
         }
     """.trimIndent()
@@ -71,47 +63,12 @@ class SyncApiTest @Autowired constructor(
         contentJson: String = """{\"document\":\"v1\"}""",
     ) = """
         {"client_change_id": "$clientChangeId", "record_id": "$recordId",
-         "content_json": "$contentJson"}
+         "content_json": "$contentJson", "kind": "delta"}
     """.trimIndent()
 
-    /**
-     * A batch body, optionally naming what each record is superseding.
-     *
-     * The claim is left out entirely when the map is empty, which is what an
-     * old client's request looks like on the wire.
-     */
-    private fun batchBody(
-        vararg snapshots: String,
-        expectedSeqByRecordId: Map<String, Long> = emptyMap(),
-    ): String {
-        val claims = expectedSeqByRecordId.entries.joinToString(",") {
-            """"${it.key}": ${it.value}"""
-        }
-        val expectation = if (claims.isEmpty()) {
-            ""
-        } else {
-            ""","expected_seq_by_record_id":{$claims}"""
-        }
-        val rows = snapshots.joinToString(",")
-        return """{"snapshots": [$rows]$expectation}"""
-    }
-
-    /** The sequence a single-snapshot push was given. */
-    private fun seqOf(ack: JsonNode, clientChangeId: UUID): Long =
-        ack["seq_by_client_change_id"][clientChangeId.toString()].asLong()
-
-    /** Pushes one version of [recordId] and says where it landed. */
-    private fun pushVersion(
-        token: String,
-        recordId: String,
-        contentJson: String = """{\"document\":\"v1\"}""",
-    ): Long {
-        val clientChangeId = UUID.randomUUID()
-        val ack = api.readJson(
-            api.push(token, pushBody(recordId, clientChangeId, contentJson)),
-        )
-        return seqOf(ack, clientChangeId)
-    }
+    /** A batch body carrying [snapshots] in order. */
+    private fun batchBody(vararg snapshots: String): String =
+        """{"snapshots": [${snapshots.joinToString(",")}]}"""
 
     private fun pulledSnapshots(token: String, cursor: String? = null) =
         api.readJson(api.pull(token, cursor))["snapshots"]
@@ -146,9 +103,8 @@ class SyncApiTest @Autowired constructor(
 
     @Test
     fun `a pulled version says which change it was pushed as`() {
-        // A client names the version an edit was based on by its change id,
-        // so a device can only recognise a parent if the pull says which
-        // version is which.
+        // A device whose push ack was lost recognises its own row by change
+        // id when the pull brings it back.
         val recordId = UUID.randomUUID().toString()
         val clientChangeId = UUID.randomUUID()
         api.push(deviceA, pushBody(recordId, clientChangeId))
@@ -410,15 +366,19 @@ class SyncApiTest @Autowired constructor(
     }
 
     @Test
-    fun `fetching by id returns only the newest version`() {
+    fun `fetching a record of deltas alone returns every row in order`() {
+        // Deltas alone are only a record together: without a checkpoint
+        // there is no single row a fresh device could start from.
         val recordId = UUID.randomUUID().toString()
         push(deviceA, recordId, "one")
         push(deviceA, recordId, "two")
 
         val result = api.readJson(api.fetchRecords(deviceB, listOf(recordId)))
 
-        assertThat(result["snapshots"]).hasSize(1)
-        assertThat(result["snapshots"][0]["content_json"].asString()).isEqualTo("two")
+        assertThat(result["snapshots"]).hasSize(2)
+        val contents = result["snapshots"].values()
+            .map { it["content_json"].asString() }
+        assertThat(contents).containsExactly("one", "two")
     }
 
     @Test
@@ -613,8 +573,8 @@ class SyncApiTest @Autowired constructor(
 
     @Test
     fun `a refused record keeps its whole chain out of the log`() {
-        // Storing the version that passes would leave a sibling pulling a
-        // chain with a hole in it, which fork detection reads as an anomaly.
+        // Storing the row that passes would leave a sibling importing a
+        // delta whose predecessor never arrives.
         val recordId = UUID.randomUUID().toString()
         val valid = UUID.randomUUID()
         val oversized = UUID.randomUUID()
@@ -677,260 +637,6 @@ class SyncApiTest @Autowired constructor(
         assertThat(second.has("first_seq")).isFalse()
         assertThat(second["rejected"]).hasSize(1)
         assertThat(pulledSnapshots(deviceB)).hasSize(1)
-    }
-
-    @Test
-    fun `a push naming the record's newest version is stored`() {
-        val recordId = UUID.randomUUID().toString()
-        val head = pushVersion(deviceA, recordId)
-        val edit = UUID.randomUUID()
-
-        val ack = api.readJson(
-            api.push(
-                deviceA,
-                batchBody(
-                    snapshotJson(recordId, edit, editedOnce),
-                    expectedSeqByRecordId = mapOf(recordId to head),
-                ),
-            ),
-        )
-
-        assertThat(ack["rejected"]).isEmpty()
-        assertThat(seqOf(ack, edit)).isGreaterThan(head)
-    }
-
-    @Test
-    fun `a push naming a version another device replaced is refused`() {
-        // The race the check exists for: A pulled, B pushed in the gap, and
-        // A is about to overwrite a version it never saw.
-        val recordId = UUID.randomUUID().toString()
-        val whatAsaw = pushVersion(deviceA, recordId)
-        pushVersion(deviceB, recordId, siblingEdit)
-
-        val ack = api.readJson(
-            api.push(
-                deviceA,
-                batchBody(
-                    snapshotJson(recordId, UUID.randomUUID(), editedOnce),
-                    expectedSeqByRecordId = mapOf(recordId to whatAsaw),
-                ),
-            ),
-        )
-
-        assertThat(ack["rejected"]).hasSize(1)
-        assertThat(ack["rejected"][0]["reason"].asString())
-            .isEqualTo("record_version_moved")
-        // No field is named: what was refused is where the group would sit
-        // in the log, not anything in its bytes.
-        assertThat(ack["rejected"][0].has("field")).isFalse()
-        assertThat(ack["seq_by_client_change_id"]).isEmpty()
-    }
-
-    @Test
-    fun `a record refused for racing takes its whole chain with it`() {
-        // A device that edited offline pushes a chain. Storing part of it
-        // would put the local branch on the account's copy anyway, which is
-        // the thing per-record atomicity exists to prevent.
-        val recordId = UUID.randomUUID().toString()
-        val whatAsaw = pushVersion(deviceA, recordId)
-        pushVersion(deviceB, recordId, siblingEdit)
-        val first = UUID.randomUUID()
-        val second = UUID.randomUUID()
-
-        val ack = api.readJson(
-            api.push(
-                deviceA,
-                batchBody(
-                    snapshotJson(recordId, first, editedOnce),
-                    snapshotJson(recordId, second, editedTwice),
-                    expectedSeqByRecordId = mapOf(recordId to whatAsaw),
-                ),
-            ),
-        )
-
-        assertThat(ack["rejected"]).hasSize(2)
-        assertThat(ack["rejected"][0]["reason"].asString())
-            .isEqualTo("record_version_moved")
-        assertThat(ack["rejected"][1]["reason"].asString())
-            .isEqualTo("record_version_moved")
-        assertThat(ack["seq_by_client_change_id"]).isEmpty()
-    }
-
-    @Test
-    fun `a record refused for racing leaves the rest of the batch stored`() {
-        val raced = UUID.randomUUID().toString()
-        val other = UUID.randomUUID().toString()
-        val whatAsaw = pushVersion(deviceA, raced)
-        pushVersion(deviceB, raced, siblingEdit)
-        val kept = UUID.randomUUID()
-
-        val ack = api.readJson(
-            api.push(
-                deviceA,
-                batchBody(
-                    snapshotJson(raced, UUID.randomUUID(), editedOnce),
-                    snapshotJson(other, kept),
-                    expectedSeqByRecordId =
-                        mapOf(raced to whatAsaw, other to 0),
-                ),
-            ),
-        )
-
-        assertThat(ack["rejected"]).hasSize(1)
-        assertThat(seqOf(ack, kept)).isPositive()
-    }
-
-    @Test
-    fun `a record's first version names zero and is stored`() {
-        // Zero is the position before the first sequence, so a root and an
-        // existing record go through one comparison.
-        val recordId = UUID.randomUUID().toString()
-        val root = UUID.randomUUID()
-
-        val ack = api.readJson(
-            api.push(
-                deviceA,
-                batchBody(
-                    snapshotJson(recordId, root),
-                    expectedSeqByRecordId = mapOf(recordId to 0),
-                ),
-            ),
-        )
-
-        assertThat(ack["rejected"]).isEmpty()
-        assertThat(seqOf(ack, root)).isPositive()
-    }
-
-    @Test
-    fun `naming zero for a record that already has a version is refused`() {
-        // A device that minted a record id another device has already
-        // pushed under, or one whose local state was rebuilt.
-        val recordId = UUID.randomUUID().toString()
-        pushVersion(deviceB, recordId)
-
-        val ack = api.readJson(
-            api.push(
-                deviceA,
-                batchBody(
-                    snapshotJson(recordId, UUID.randomUUID(), editedOnce),
-                    expectedSeqByRecordId = mapOf(recordId to 0),
-                ),
-            ),
-        )
-
-        assertThat(ack["rejected"][0]["reason"].asString())
-            .isEqualTo("record_version_moved")
-    }
-
-    @Test
-    fun `a device's own chain is stored in one batch`() {
-        // The batch's own versions are excluded from the comparison, so the
-        // second and third rows are not refused for the first one landing.
-        val recordId = UUID.randomUUID().toString()
-        val head = pushVersion(deviceA, recordId)
-        val second = UUID.randomUUID()
-        val third = UUID.randomUUID()
-
-        val ack = api.readJson(
-            api.push(
-                deviceA,
-                batchBody(
-                    snapshotJson(recordId, second, editedOnce),
-                    snapshotJson(recordId, third, editedTwice),
-                    expectedSeqByRecordId = mapOf(recordId to head),
-                ),
-            ),
-        )
-
-        assertThat(ack["rejected"]).isEmpty()
-        assertThat(seqOf(ack, second)).isLessThan(seqOf(ack, third))
-    }
-
-    @Test
-    fun `a push replayed after its ack was lost is still stored`() {
-        // The trap this design is shaped around: after the first attempt the
-        // record's newest version is *above* the expectation the retry names,
-        // and only excluding the batch's own change ids keeps idempotency.
-        val recordId = UUID.randomUUID().toString()
-        val head = pushVersion(deviceA, recordId)
-        val body = batchBody(
-            snapshotJson(recordId, UUID.randomUUID(), editedOnce),
-            expectedSeqByRecordId = mapOf(recordId to head),
-        )
-        val first = api.readJson(api.push(deviceA, body))
-
-        val second = api.readJson(api.push(deviceA, body))
-
-        assertThat(second["rejected"]).isEmpty()
-        assertThat(second["seq_by_client_change_id"])
-            .isEqualTo(first["seq_by_client_change_id"])
-        assertThat(second.has("first_seq")).isFalse()
-    }
-
-    @Test
-    fun `replaying a partly stored batch names the same expectations`() {
-        // Half the batch landed, so a retry meets versions of its own above
-        // one expectation and nothing above the other.
-        val stored = UUID.randomUUID().toString()
-        val oversized = UUID.randomUUID().toString()
-        val body = batchBody(
-            snapshotJson(stored, UUID.randomUUID()),
-            snapshotJson(oversized, UUID.randomUUID(), "x".repeat(1_048_577)),
-            expectedSeqByRecordId = mapOf(stored to 0, oversized to 0),
-        )
-        val first = api.readJson(api.push(deviceA, body))
-
-        val second = api.readJson(api.push(deviceA, body))
-
-        assertThat(second["seq_by_client_change_id"])
-            .isEqualTo(first["seq_by_client_change_id"])
-        assertThat(second.has("first_seq")).isFalse()
-        // Still the oversized snapshot, and still for its own fault.
-        assertThat(second["rejected"]).hasSize(1)
-        assertThat(second["rejected"][0]["reason"].asString())
-            .isEqualTo("content_too_large")
-    }
-
-    @Test
-    fun `a push that names no expectation is checked against nothing`() {
-        // What a build predating the field sends. It must push exactly as it
-        // did before, or the field would not be additive.
-        val recordId = UUID.randomUUID().toString()
-        pushVersion(deviceB, recordId)
-        val edit = UUID.randomUUID()
-
-        val ack = api.readJson(
-            api.push(
-                deviceA,
-                batchBody(snapshotJson(recordId, edit, editedOnce)),
-            ),
-        )
-
-        assertThat(ack["rejected"]).isEmpty()
-        assertThat(seqOf(ack, edit)).isPositive()
-    }
-
-    @Test
-    fun `a tombstone does not refuse a push that follows it`() {
-        // A tombstone is not a version of the record's content. Counting one
-        // would refuse an edit from a device that has not pulled the
-        // deletion yet -- and that edit is then dropped outright when the
-        // tombstone arrives, which is a silent loss.
-        val recordId = UUID.randomUUID().toString()
-        val whatAsaw = pushVersion(deviceA, recordId)
-        api.purgeRecord(deviceB, recordId)
-
-        val ack = api.readJson(
-            api.push(
-                deviceA,
-                batchBody(
-                    snapshotJson(recordId, UUID.randomUUID(), editedOnce),
-                    expectedSeqByRecordId = mapOf(recordId to whatAsaw),
-                ),
-            ),
-        )
-
-        assertThat(ack["rejected"]).isEmpty()
     }
 
     @Test

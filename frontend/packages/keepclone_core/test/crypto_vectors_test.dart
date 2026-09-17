@@ -14,6 +14,9 @@ import 'package:keepclone_core/keepclone_core.dart';
 /// The library is the host build `cd core && cargo build -p
 /// keepclone-flutter` writes; `KEEPCLONE_CORE_LIB` names another file.
 /// The test fails, not skips, when it is not there.
+/// keepclone-storage's `LATEST_VERSION`: a migration step moves both.
+const _schemaVersion = 2;
+
 void main() {
   setUpAll(() async {
     final path = Platform.environment['KEEPCLONE_CORE_LIB'] ?? _hostLibrary;
@@ -231,12 +234,12 @@ void main() {
     test('a meta row survives closing and reopening the file', () async {
       final location = _temporaryLocation('reopen');
       final storage = await Storage.open(location: location);
-      check(await storage.migrate()).equals(1);
+      check(await storage.migrate()).equals(_schemaVersion);
       await storage.metaSet(key: 'counter', value: '41');
       await storage.close();
 
       final reopened = await Storage.open(location: location);
-      check(await reopened.schemaVersion()).equals(1);
+      check(await reopened.schemaVersion()).equals(_schemaVersion);
       check(await reopened.metaGet(key: 'counter')).equals('41');
       check(await reopened.metaGet(key: 'never set')).isNull();
       await reopened.close();

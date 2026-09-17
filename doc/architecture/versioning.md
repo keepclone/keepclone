@@ -7,8 +7,9 @@ server can read only the second.
 
 ## The payload format generation
 
-Every payload carries `format` with `min_read`/`min_write` in its envelope,
-beside the kind ([`records.md`](records.md)).
+Every payload carries `format` with `min_read`/`min_write` in the header
+sealed in front of its document, beside its `type`
+([`records.md`](records.md)).
 
 **The format generation is one project-wide integer, currently 1**; it bumps
 only on a change that breaks decoding, additive changes ride the round-trip
@@ -21,13 +22,13 @@ bump.
 The three format fields are **required on every payload**, from the first
 release, so that "absent" never has to be given a meaning: a payload without
 them is malformed and is held rather than guessed at. A reader compares them
-against the generation its decoders for *that kind* were written for and
+against the generation its decoders for *that type* were written for and
 lands on one of four rungs — apply natively, apply and carry the writer's
 unknown fields through the next edit, apply read-only with the record's
 outbox frozen, or hold and wait for the app upgrade. What each rung costs and
-why is [ADR-0026](../adr/0026-payload-format-versioning.md); how the client does
-it is in
-[`frontend/doc/architecture/sync-engine.md`](../../frontend/doc/architecture/sync-engine.md).
+why is [ADR-0026](../adr/0026-payload-format-versioning.md); how the core's
+engine does it is in
+[`core/doc/architecture/sync.md`](../../core/doc/architecture/sync.md).
 **The hold is the only warning** — devices do not announce their generations
 to each other, for the reason recorded in that ADR's revisions — so a held
 record names itself and its remedy, and the sync-status surface presents it.
@@ -52,8 +53,8 @@ sync loop if one arrives mid-session — below-floor is a stop, never a retry,
 and it blames no queued row.
 
 **A field the server checks only when a client sends it does not move the
-floor.** A push's `expected_seq_by_record_id` is the standing example: a
-record nobody claimed is checked against nothing, so a build predating the
-field pushes exactly as it did before ([`wire-contract.md`](wire-contract.md)).
-Making the claim mandatory would refuse every such build, which is what the
-additive rule exists to prevent.
+floor**; a field it requires refuses every build predating it, which is what
+the additive rule exists to prevent. A push row's `kind` and a
+checkpoint's `pulled_through_seq` ([`wire-contract.md`](wire-contract.md))
+are required at floor 1 all the same, because no build without them
+shipped.

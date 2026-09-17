@@ -6,6 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-05
+revised: [2026-09-17]
 rationale:
   - id: r1
     kind: logical
@@ -26,10 +27,10 @@ rationale:
     kind: logical
     claim: >-
       A quarantined record must be frozen outbound too. This device's
-      queued snapshot was built from tables that provably exclude the
-      held version, so pushing it wins under last-write-wins and drops
-      content this device never saw — permanently, for the kinds that
-      keep only their newest version.
+      state of it provably excludes the held row, and a checkpoint sealed
+      from that state would name a position past the row; the server
+      deletes the deltas at or below that position, so the held row would
+      be gone from the account while the checkpoint lacks it.
   - id: r4
     kind: logical
     claim: >-
@@ -66,6 +67,7 @@ binds:
   - frontend/lib/sync/domain/sync_engine.dart
   - frontend/lib/sync/domain/unreadable_record.dart
   - frontend/doc/architecture/sync-engine.md
+  - core/crates/keepclone-sync/src/apply.rs
 detail:
   - frontend/doc/architecture.md
   - doc/encryption.md
@@ -114,27 +116,25 @@ local state" recovery unnecessary rather than merely unpleasant.
 it are held rather than applied, which preserves per-record order. Queued
 outbox rows for it are not pushed.
 
-Blocking the outbox is the part that looks over-cautious and is not. A
-snapshot is the whole record, and this device's queued snapshot was built
-from domain tables that provably exclude the held version — it could not
-read it. Pushing wins under last-write-wins and drops content this device
-never saw. For notes that is recoverable, because every version is
-retained server-side ([ADR-0016](0016-snapshot-cadence-and-retention.md)).
-For the kinds where `keepsOnlyNewestVersion` holds it is not: the purge that
-follows a push deletes the predecessor
-([ADR-0018](0018-records-on-the-wire.md)). The "only history breaks"
-defence therefore fails exactly where the damage is permanent.
+Blocking the outbox is the part that looks over-cautious and is not. This
+device's state of the record provably excludes the held row — it could not
+read it. A checkpoint sealed from that state names the position this device
+has pulled through, which lies past the held row, and the server deletes
+the record's deltas at or below that position
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)): the
+held row would be gone from the account, and the checkpoint that let it go
+does not contain it. So no row of a quarantined record is pushed, and none
+is sealed as a checkpoint while the hold stands.
 
 **3. Order is per record, not global.** Nothing in apply reads across
-records: notes and settings are blind whole-record overwrites, so order
-matters only among versions of one record, and labels and devices merge,
-which is order-insensitive by construction. So a hold on one record does not
+records: every record is a document whose rows are its own deltas and
+checkpoints, so order matters only among rows of one record. So a hold on one record does not
 require holding anything else, and replay never needs a global reset.
 
-**4. The hold keeps the chain, not just the newest version.** For a merged
-kind an intermediate version can carry entries the newest does not — a
-device that was offline pushes a set assembled without ever having seen
-them. Keeping only the latest would silently drop those entries on replay.
+**4. The hold keeps the chain, not just the newest version.** A delta
+carries only its own changes, so an intermediate row holds what no later
+row repeats. Keeping only the latest would silently drop those changes on
+replay.
 
 **5. Not every failure is a poison record.** The owning domain declares it:
 a handler that cannot read what it was given throws a typed "unreadable",
@@ -323,3 +323,10 @@ lock — a device that syncs while locked reads nothing it cannot yet decrypt
   ledger stores a constant naming the failure and nothing else, and the
   reportable shape (`QuarantineDetail`) is a separate type from the replay
   shape, with no field that could carry a payload.
+
+- **2026-09-17** — §2's outbound freeze rests on compaction
+  ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)): a
+  checkpoint sealed without the held row would let the server delete it.
+  Built in the core's engine (`F101`) for every record, with the hold
+  reasons `frozen-by-quarantine`, `rejected-permanently` and
+  `needs-a-newer-writer`.

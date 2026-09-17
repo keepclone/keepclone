@@ -127,7 +127,8 @@ class DeviceCursorReconciliationTest @Autowired constructor(
         api.push(
             deviceA,
             """{"snapshots":[{"client_change_id":"${UUID.randomUUID()}",
-               "record_id":"${UUID.randomUUID()}","content_json":"{}"}]}""",
+               "record_id":"${UUID.randomUUID()}","content_json":"{}",
+               "kind":"delta"}]}""",
         )
         val ahead = api.readJson(api.pull(deviceA))["next_cursor"]["value"].asString()
 

@@ -6,15 +6,16 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-01
-revised: [2026-08-09]
+revised: [2026-08-09, 2026-09-17]
 rationale:
   - id: r1
     kind: logical
     claim: >-
       The server may record what it observed, never what a client
       asserted — and then only when something actually depends on it.
-      That is what leaves the row at six columns with no device id, no
-      timestamps and no change type.
+      That is what leaves the row at seven columns with no device id, no
+      timestamps and no record type; `kind` says only whether a row is a
+      checkpoint or a delta, which the server needs to read and compact.
   - id: r2
     kind: logical
     claim: >-
@@ -57,6 +58,11 @@ alternatives:
     rejected_because: >-
       It walks backwards the moment a note is purged and reissues numbers
       already handed out.
+  - name: Storing a checkpoint's pulled position on the row
+    rejected_because: >-
+      A dump would hold how far behind each writer was, row by row; the
+      push needs the position once, to compact, and the pull cursor
+      already told the server as much in transit.
   - name: Keeping a device id on the log row
     rejected_because: >-
       Nothing needs it. A client that drains pull before pushing never
@@ -79,10 +85,13 @@ The change-log `sync_snapshots` is owned by `sync` domain
 ([ADR-0025](0025-backend-slices-own-their-tables.md)) and a row is:
 
 ```sql
-seq, account_id, record_id, content_json, deleted, client_change_id
+seq, account_id, record_id, content_json, deleted, client_change_id, kind
 ```
 
-No device id. No timestamps. No change type. The guiding rule is that **the
+No device id. No timestamps. No record type: `kind` is `checkpoint` or
+`delta`, null on a tombstone, and says what `seq` already implied about
+size, nothing about what a record is
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)). The guiding rule is that **the
 server may record what it observed, never what a client asserted** — and
 then only when something actually depends on it.
 
@@ -128,6 +137,20 @@ state an ordinary cursor scan already produces.
 
 Contiguity survives both: the stored groups occupy one range allocated
 under the account lock, so the echo-suppression check below stays exact.
+
+## What a push may delete
+
+**Compaction, inside the push that stores a checkpoint, and nothing
+else.** A checkpoint push carries `pulled_through_seq`, the position its
+writer had pulled through; in the same transaction the server deletes that
+record's deltas at or below it and all but its three newest checkpoints.
+The position is used and never stored. A push is refused for its record
+alone when `kind` is missing or unknown, when a checkpoint lacks the
+position or a delta carries one, when the position is negative or above
+the account's `last_seq`, and when it is below the record's newest stored
+checkpoint (`pulled_through_seq_behind_checkpoint`). No push names the
+version it supersedes: every row merges, so the server checks no claim
+about a record's head.
 
 ## A ceiling on `content_json`
 
@@ -214,6 +237,12 @@ naive `DateTime` unparseable by the server.
   cannot be entirely device-blind; it is only the *log* that is.
 
 ## Revisions
+
+- **2026-09-17** — The row gains `kind`, and a checkpoint push carries a
+  pulled position it compacts by and never stores (`F101`,
+  [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
+  Compaction behind that position is the one deletion a push makes, and
+  no push carries a per-record expected `seq`.
 
 - **2026-08-12** — Per-record atomicity is built (task `F043`).
 

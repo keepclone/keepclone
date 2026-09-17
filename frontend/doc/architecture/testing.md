@@ -69,14 +69,9 @@ looking like the app did nothing:
   gesture](#a-sideways-swipe-near-the-notes-gutter-is-the-systems-back-gesture),
   so it never reaches the app at all.
 
-`test_live/live_backend_sync_test.dart` runs the real sync stack against a
-real backend, driving two simulated devices through push and cross-device
-pull. It's the only check that catches the client and server disagreeing
-about the wire format, since everything else stubs the network out — and it
-is deliberately not in this suite. It lives outside `test/`, which is the
-only directory `flutter test` collects, so it runs when somebody asks for
-it (`cd frontend && fvm flutter test test_live/`) and fails rather than
-skips when the stack it needs is missing or older than the branch.
+Nothing here checks the wire against a real backend: everything stubs the
+network out. The client's sync belongs to the Rust core, which carries its
+own live check.
 
 ## `await subscription.cancel()` never resumes under a fake clock
 
@@ -221,7 +216,6 @@ address is still dialled for real.
 trap:
   binds:
     - frontend/test/**
-    - frontend/test_live/**
 ```
 
 Not only the widget tests. `test/flutter_test_config.dart` initialises the
@@ -238,12 +232,12 @@ the wire (`F011`). It was shielded there by a `flutter_test_config.dart` of
 its own that initialised nothing, since the tool takes the *nearest* config
 walking up and stops at the first it finds.
 
-**The shield is now the address rather than a file.** That check lives in
-`test_live/`, and the walk from there reaches `pubspec.yaml` without
-passing a config at all, so nothing installs a binding and real HTTP works
-(`T021`). Read the two consequences together before adding either kind of
-file: a `flutter_test_config.dart` at `frontend/`'s root would be found
-from *both* trees and would put the override back over the live check,
+**The shield is the address rather than a file.** A check that needs real
+HTTP belongs in a test root of its own beside `test/`, where the walk
+reaches `pubspec.yaml` without passing a config at all, so nothing installs
+a binding (`T021`). Read the two consequences together before adding either
+kind of file: a `flutter_test_config.dart` at `frontend/`'s root would be
+found from *both* trees and would put the override back over such a check,
 and a VM test that needs the network is in the wrong tree if it is under
 `test/`.
 
@@ -253,7 +247,6 @@ and a VM test that needs the network is in the wrong tree if it is under
 trap:
   binds:
     - frontend/test/**
-    - frontend/test_live/**
 ```
 
 The obvious way to keep a check out of the default suite is `@Tags(['live'])`
@@ -272,10 +265,10 @@ becomes unrunnable rather than opt-in.
 What does work is the directory. `flutter test` with no path scans `test/`
 and only `test/`, taking files that end `_test.dart`; a path given outright
 is passed through whatever it is called, because `test_core` applies its
-filename glob only when expanding a directory. That is why the live check
-lives in `test_live/` (`T021`) — and why `integration_test/` is not an
-option for it, since flutter reads that name as device-driven tests and
-would try to run them on a device.
+filename glob only when expanding a directory. That is why a live check
+belongs in a directory of its own (`T021`) — and why `integration_test/` is
+not an option for it, since flutter reads that name as device-driven tests
+and would try to run them on a device.
 
 ## Argon2id never completes inside `testWidgets`, at any `p`
 

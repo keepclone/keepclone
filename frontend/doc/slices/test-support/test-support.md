@@ -17,8 +17,8 @@ database, a session, a keyring — and recording each of those as a published
 port would turn the registry into a list of fixtures.
 
 It is registered all the same, because ownership has no exemptions: every
-tracked file under either test root — `frontend/test` and
-`frontend/test_live` — belongs to exactly one slice.
+tracked file under the test root, `frontend/test`, belongs to exactly one
+slice.
 
 ## What a change here obliges
 
@@ -38,6 +38,6 @@ hang into a named failure.
 widget tests, because the binding it initialises installs an
 `HttpOverrides` answering 400 to everything
 ([`testing.md`](../../architecture/testing.md#the-bindings-httpoverrides-reaches-every-file-in-the-suite)).
-The live backend check is out of its reach by living in `frontend/test_live`
-— a second test root, owned by the sync slice — and a config placed at
+A check that has to reach a real server therefore cannot live under
+`frontend/test`; it needs a test root of its own, and a config placed at
 `frontend/`'s root would be found from both trees and undo that.

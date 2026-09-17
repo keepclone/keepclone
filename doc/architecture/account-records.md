@@ -4,6 +4,16 @@ Three records belong to the account rather than to any note: its settings,
 its label set, and its device names. Between them they are how a fresh device
 finds its way in, which is why the entry point is described here too.
 
+**On the wire each is a map document, merged per key by the CRDT**
+([ADR-0018](../adr/0018-records-on-the-wire.md),
+[ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)):
+two devices setting different keys both keep theirs, and two setting the
+same key converge on one value. The core's engine syncs the settings record
+as such a map (`MapRecord`) and gives none of its keys a meaning; the
+entries below, the labels and device-name records and the rules each entry
+follows are F098's to build on that map. The Flutter client does not sync
+until F100.
+
 ## Finding records without reading everything
 
 `pull` is a cursor scan, so a fresh device would otherwise decrypt a whole
@@ -28,12 +38,12 @@ does not expose is in [`doc/security.md`](../security.md).
 The pointer record, and the account's own two settings: where the label set
 lives, where device names live, whether the recovery kit has been saved, how
 long a trashed note is kept (`trash_window_days`, 7 by default) and how long
-a record stays quiet before its snapshot is taken
+a record stays quiet before its edit is sealed
 (`snapshot_cadence_seconds`, 5 by default). Each pointer is **absent until
 the thing it points at exists**, and each setting is absent until somebody
-changes it; a snapshot that omits a field leaves this device's own alone
-rather than clearing it — so a build predating one cannot delete the
-account's pointers or reset its settings.
+changes it; a row carries only the keys its edit set or removed, so one
+that does not name a key leaves it alone — and a build predating a key
+cannot delete the account's pointers or reset its settings.
 
 **The record is still not written until something changes it.** Reading a
 setting returns the default over a missing row and writes nothing, and
@@ -50,13 +60,14 @@ behaviour. It lives in the client's local key/value storage, appears in no
 payload, and survives signing out — this record is scoped to *the account's*
 settings ([ADR-0018](../adr/0018-records-on-the-wire.md)).
 
-**`recovery_kit_saved` only ever goes false → true**, and is the one field in
-any record that does not last-write-wins. It records an *answer* — nothing can
+**`recovery_kit_saved` only ever goes false → true**, and is the one entry in
+any record whose merge is not the map's later writer. It records an *answer* — nothing can
 verify that a kit reached a safe place — so it belongs to the account rather
 than to a device, which is why it rides here instead of in local state:
 answering on one device stops the prompt on all of them. Making it monotonic
-is what stops an older snapshot, arriving after a device answered but before
-it pushed, from reopening a question the user already settled. Nothing in the
+is what stops a concurrent write of `false`, ordered after a device's
+answer, from reopening a question the user already settled; the rule is
+the settings type's, which `F098` builds on the core. Nothing in the
 app un-saves a kit, so there is no case the OR gets wrong.
 
 ### An unpredictable id is not an anonymous one
@@ -77,7 +88,8 @@ to be indistinguishable in *form* from the ones around it, not just in value.
 ## Labels
 
 One record holds the whole label set, as a map from id to entry, and clients
-**merge** rather than overwrite it: union by id, last-write-wins per entry.
+**merge** rather than overwrite it: union by id, and per entry the later
+writer by Lamport clock.
 Two devices creating labels concurrently produce different ids, so both
 survive.
 

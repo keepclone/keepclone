@@ -21,7 +21,6 @@ doc/
 android/
 linux/
 test/
-test_live/
 tool/
 
 # Generated in the image from the sources, never taken from the checkout,

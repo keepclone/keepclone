@@ -79,7 +79,8 @@ verdict:                    # what exit 0 means
   workerIsolated: true        and inside the worker
   bothWorkersFinished: true
   onOpfsVfs: true             vfs: "opfs-sahpool"
-  migratedToOne: true
+  migratedToLatest: true     migratedTo: 2, the storage crate's
+                              LATEST_VERSION, pinned in check.mjs
   rowSurvivedWorkerReload: true   counterBefore: 1, counterAfter: 2
                                   in the second worker
   everyVectorFilePassed: true

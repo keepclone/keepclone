@@ -245,3 +245,55 @@ pub trait Document {
     /// cannot read; either way nothing is applied.
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError>;
 }
+
+/// The bytes a sync layer carries (ADR-0040), and all it reads of a
+/// record: a version, the changes since one, a checkpoint, and importing
+/// either. What a note offers through [`Document`]'s sync surface, named
+/// on its own so that a record which is not a note — a settings map —
+/// travels the same way, and the sync crate reads this and no editing
+/// surface.
+///
+/// Every [`Document`] is one, through the impl below, and the methods
+/// are declared on `Document` as well: code that holds a note and names
+/// `Document` alone calls them without importing a second trait.
+pub trait SyncSurface {
+    /// An opaque version, to hand back to [`SyncSurface::export_delta`].
+    fn version(&self) -> Vec<u8>;
+
+    /// Every change this record holds that `since` does not.
+    fn export_delta(&self, since: &[u8]) -> Result<Vec<u8>, DocumentError>;
+
+    /// The record's state as one row; what it keeps of the history is the
+    /// type's to say.
+    fn export_checkpoint(&self) -> Result<Vec<u8>, DocumentError>;
+
+    /// A record holding what a checkpoint holds, with nothing to undo.
+    fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError>
+    where
+        Self: Sized;
+
+    /// Applies a delta or a checkpoint, as [`Document::import`] says.
+    fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError>;
+}
+
+impl<D: Document> SyncSurface for D {
+    fn version(&self) -> Vec<u8> {
+        Document::version(self)
+    }
+
+    fn export_delta(&self, since: &[u8]) -> Result<Vec<u8>, DocumentError> {
+        Document::export_delta(self, since)
+    }
+
+    fn export_checkpoint(&self) -> Result<Vec<u8>, DocumentError> {
+        Document::export_checkpoint(self)
+    }
+
+    fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError> {
+        <D as Document>::from_checkpoint(bytes)
+    }
+
+    fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError> {
+        Document::import(self, bytes)
+    }
+}

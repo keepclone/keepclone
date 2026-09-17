@@ -17,13 +17,6 @@ no client involved; that one drives the client on a device, and enrols it on
 *this* server — so a backend has to be up for it to run at all, and between
 them the wire is exercised from both ends.
 
-On the client side, `frontend/test_live/live_backend_sync_test.dart` runs
-the *real* client sync stack against this backend and is the only check that
-can catch the two sides disagreeing about the wire format. It is not part of
-the client's default suite: it lives outside `frontend/test/`, is run on
-purpose, and fails rather than skips when the stack it needs is missing or
-older than the branch it is checking.
-
 ## Constructor injection in a test class wants `@Autowired` on the constructor
 
 ```yaml

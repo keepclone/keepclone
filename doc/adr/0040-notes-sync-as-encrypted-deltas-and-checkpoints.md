@@ -1,11 +1,15 @@
 ---
 id: ADR-0040
 kind: decision
-title: Notes sync as encrypted CRDT deltas with checkpoints; the log stays blind and linear
+title: Every record syncs as encrypted CRDT deltas with checkpoints; the log stays blind and linear
 area: system
 status: accepted
-built: none
+built: partial
+built_note: >-
+  the wire, compaction, the core's engine and the settings record are
+  built (F101); labels, devices, notes, the horizon and its fork are F098's
 decided: 2026-09-16
+revised: [2026-09-17]
 rationale:
   - id: r1
     kind: logical
@@ -19,8 +23,8 @@ rationale:
     kind: logical
     claim: >-
       Deltas commute, so a concurrent push is appended, never refused.
-      The compare-and-swap and the outbox gate's stale-parent hold have
-      no job for notes.
+      No push names the version it supersedes, and the outbox gate has
+      no stale-parent hold.
   - id: r3
     kind: logical
     claim: >-
@@ -28,7 +32,8 @@ rationale:
       note's whole log. A checkpoint, the full state, every so many
       deltas or at a size ratio, lets fetch return one checkpoint and the
       tail after it. It costs one plaintext `kind` per row, which says
-      nothing seq did not.
+      nothing seq did not, and on a checkpoint push the position its
+      writer had pulled through, which the push uses and never stores.
   - id: r4
     kind: logical
     claim: >-
@@ -40,9 +45,10 @@ rationale:
     kind: logical
     claim: >-
       History moves into the document. Retention on the server becomes a
-      recovery window rather than a history: checkpoints are kept to a
-      depth and deltas behind the newest retained checkpoint are
-      compacted, which a blind server can do because `kind` is plaintext.
+      recovery window rather than a history: a checkpoint push deletes its
+      record's deltas at or below the position its writer had pulled
+      through and all but the newest three checkpoints, which a blind
+      server can do because `kind` and the position are plaintext.
   - id: r6
     kind: logical
     claim: >-
@@ -56,18 +62,33 @@ rationale:
       A delta whose dependency has not arrived waits in the document for
       it; one that never can be applied is quarantined (ADR-0024).
       Neither stalls the loop.
-  - id: r8
-    kind: logical
-    claim: >-
-      Labels, settings and device names stay plain records with
-      last-writer-wins, as ADR-0018 has them. None of them is a document,
-      and a register per field is enough.
   - id: r9
     kind: preference
     owner: user
     claim: >-
       Deltas with checkpoints over full state per push, and a
       ninety-day horizon as the default.
+  - id: r10
+    kind: preference
+    owner: user
+    claim: >-
+      Every record is a document, not notes alone: labels, settings and
+      device names sync as deltas and checkpoints too.
+  - id: r11
+    kind: logical
+    claim: >-
+      A map document merges per key, which is the per-entry merge the
+      account records need. Porting the hand-written merges would build a
+      second sync path; one wire shape, one engine and one set of tests
+      serve every record.
+  - id: r12
+    kind: logical
+    claim: >-
+      A checkpoint lets go only of what its writer had pulled. A checkpoint
+      whose position is below its record's newest stored checkpoint is
+      refused, because its writer had not read that one and a fresh device
+      reading the newer checkpoint alone would lose what it held; the
+      writer pulls, seals again and pushes once more.
 alternatives:
   - name: Full CRDT state on every push, nothing on the server changes
     rejected_because: >-
@@ -88,6 +109,15 @@ alternatives:
       Every concurrent edit, including pinning while typing, is a copy
       the user reconciles; a note open on two devices holds one editor.
       Right without a merge, unnecessary with one.
+  - name: Whole-record last-writer-wins rows for labels, settings and devices beside deltas for notes
+    rejected_because: >-
+      Two sync paths, two wire shapes and two sets of tests, where a map
+      document gives the per-entry merge through the one engine.
+  - name: Storing the writer's pulled position on each checkpoint row
+    rejected_because: >-
+      A dump would hold a per-row history of how far behind each writer
+      was, and in transit it says nothing the pull cursor did not; the
+      push needs it once, to compact.
   - name: A hand-rolled block-granular merge over snapshots
     rejected_because: >-
       Merges lines, not a line; forks on the same block; a merge of our
@@ -113,6 +143,7 @@ binds:
   - frontend/lib/sync/**
   - frontend/lib/notes/domain/note_snapshot.dart
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
+  - core/crates/keepclone-sync/**
   - doc/architecture/records.md
   - doc/architecture/wire-contract.md
   - doc/architecture/sync-loop.md
@@ -122,13 +153,14 @@ detail:
   - doc/design-notes/2026-09-16-one-core-thin-shells.md
 ---
 
-# ADR-0040: Notes sync as encrypted CRDT deltas with checkpoints
+# ADR-0040: Every record syncs as encrypted CRDT deltas with checkpoints
 
-What crosses the wire for a note is the encrypted delta since this
-device's last push, and every so often the encrypted full state instead,
-a checkpoint. The server's log stays append-only, blind and linear;
-`seq` still orders it and a cursor still reads it. A new device fetches a
-note's latest checkpoint and the tail after it, not its history.
+What crosses the wire for a record — a note, the labels, the settings, the
+device names — is the encrypted delta since this device's last push, and
+every so often the encrypted full state instead, a checkpoint. The
+server's log stays append-only, blind and linear; `seq` still orders it
+and a cursor still reads it. A new device fetches a record's latest
+checkpoint and the tail after it, not its history.
 
 ```text
 OD  one note's log, as the blind server sees it
@@ -163,10 +195,13 @@ because parents inside the ciphertext would leave a blind server unable
 to name a record's current version. A CRDT does not ask it to: order is
 `seq`, convergence is the client's, and the server hands out rows.
 
-The one thing added is `kind`, checkpoint or delta, in the plaintext
-envelope beside the record id. The server reads it for two purposes and
-no other: to answer a fetch with one checkpoint and its tail, and to
-compact. It learns nothing new from it. It already sees every push and
+The one thing added is `kind`, checkpoint or delta, a plaintext field
+beside the record id and outside the envelope. The server reads it for two
+purposes and no other: to answer a fetch with one checkpoint and its tail,
+and to compact. It learns nothing new from it, and nothing about what a
+record is, because every record writes both. A checkpoint push also
+carries `pulled_through_seq`, the log position its writer had pulled
+through; the push compacts by it and stores it nowhere. It already sees every push and
 its size, and [ADR-0041](0041-note-payloads-are-padded.md) is what keeps
 the size from saying more than it did.
 
@@ -199,9 +234,29 @@ right answer without a merge and has no job with one.
 losing write stayed recoverable. A CRDT loses no write, and the document
 carries its own history to the horizon. The server therefore keeps
 checkpoints to a depth, for disaster recovery and for a history view that
-reaches past the horizon, and compacts deltas behind the newest retained
-checkpoint. It can do that blind because `kind` is plaintext and it never
-has to judge a version. The cadence is unchanged: five seconds of quiet,
+reaches past the horizon. In the transaction that stores a checkpoint it
+deletes the record's deltas at or below the checkpoint's
+`pulled_through_seq` and all but the three newest checkpoints
+(`keepclone.sync.checkpoints-kept`); tombstones stay. A read returns a
+record's newest checkpoint, the deltas still stored and its tombstone. It
+can do that blind because `kind` and the position are plaintext and it
+never has to judge a version.
+
+**A checkpoint lets go only of what its writer had pulled.** A delta
+another device pushed between a writer's pull and its checkpoint sits
+above the position and survives. A checkpoint whose position is below its
+record's newest stored checkpoint is refused
+`pulled_through_seq_behind_checkpoint`: that writer never read the newer
+one, which may already have let go of deltas the older state lacks, and a
+fresh device reading only the newest checkpoint would lose them. The
+writer pulls, seals again and pushes once more; a replay of a stored
+checkpoint is acknowledged, not refused.
+
+**A checkpoint is a way out of a full account.**
+[ADR-0035](0035-an-accounts-storage-is-bounded.md) never refuses a way
+out, and a checkpoint whose compaction frees at least what it adds is one:
+the server stores it on a full account, and the engine folds a record's
+queued deltas into one checkpoint while the account is full. The cadence is unchanged: five seconds of quiet,
 a commit on close, the flush on the app leaving, and the schedule written
 down so a killed process owes what it never delivered.
 
@@ -216,12 +271,18 @@ meanwhile. Past the horizon, the server's retained checkpoints are
 fetched and decrypted. Keep has no history view; this one owes nothing to
 it.
 
-## What stays a plain record
+## Every record is a document
 
-Labels, settings and device names are records with last-writer-wins and
-one live row each, as [ADR-0018](0018-records-on-the-wire.md) and
-ADR-0016's second retention rule have them. None is a document, and none
-gains a `kind`: their one row is its own checkpoint.
+The maintainer's call (r10): labels, settings and device names are CRDT
+documents as notes are, each a map merged per key. Two devices setting
+different keys both keep theirs; two setting the same key converge on one
+value. That is the per-entry merge
+[ADR-0018](0018-records-on-the-wire.md) wrote by hand for labels and
+devices, given by the document, so there is one wire shape, one engine and
+one set of tests (r11). What a record is travels as `type` in a header
+sealed in front of the document's bytes, so `kind` says only checkpoint or
+delta. An account record is tiny, so its checkpoint carries its whole
+history and it has no horizon; the horizon is a note's.
 
 ## Cost accepted
 
@@ -229,8 +290,8 @@ A number in the middle of the design: the horizon decides how far behind
 a device may be and still merge, how much deleted text a document
 carries, and how far history reaches offline. A device further behind
 forks. Checkpoint and compaction policy are two more numbers. The server
-gains a column, a fetch shape and a compaction job, and its sync slice is
-small.
+gains a column, a read shape, a refusal and a compaction inside the push
+that stores a checkpoint, and its sync slice is small.
 
 ## To change
 
@@ -245,15 +306,16 @@ Refines [ADR-0012](0012-blind-append-only-log.md) with one plaintext
 column and a compaction the log's blindness permits.
 Refines [ADR-0016](0016-snapshot-cadence-and-retention.md): the cadence
 and the written-down schedule stand, retention becomes a window.
-Refines [ADR-0018](0018-records-on-the-wire.md): a note is the one kind
-whose rows are deltas; the other kinds are unchanged.
+Refines [ADR-0018](0018-records-on-the-wire.md): every record's rows are
+deltas and checkpoints, and a map document is the per-entry merge.
 Refines [ADR-0024](0024-unapplicable-records-are-quarantined.md): a delta
 that never can be applied is what quarantine holds.
 Refines [ADR-0027](0027-fork-detection-and-resolution.md): keep-both
 survives as the horizon fallback, and the parent inside the payload
 becomes the document's own version vector.
-Refines [ADR-0028](0028-outbox-gate.md): the gate loses its stale-parent
-reason for notes and keeps every other.
+Refines [ADR-0028](0028-outbox-gate.md): the gate has no stale-parent
+reason, and its outbound freeze keeps a checkpoint from claiming a row it
+lacks.
 Refines [ADR-0034](0034-attachments-are-a-list-on-the-note-record.md): the
 list is a set in the document's metadata, still outside the text.
 
@@ -270,3 +332,12 @@ Depends on [ADR-0001](0001-server-never-reads-note-content.md), whose
 blindness is why the server folds nothing and why `kind` is the most it
 may read, and on [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md),
 without whose document there is nothing to export a delta from.
+
+## Revisions
+
+- **2026-09-17** — The scope is every record, the maintainer's decision
+  (r10, r11), and r8 is removed with it.
+  Built in `F101` as the server stores it — `kind` on the row, compaction
+  by a position the push carries and never stores, and the
+  `pulled_through_seq_behind_checkpoint` refusal (r12) — with the settings
+  record the first type; notes and the horizon are `F098`'s.

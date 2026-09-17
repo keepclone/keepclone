@@ -1,11 +1,15 @@
 ---
 id: ADR-0041
 kind: decision
-title: Note payloads are padded to a 512-byte floor and Padmé above it
+title: Record payloads are padded to a 512-byte floor and Padmé above it
 area: encryption
 status: accepted
-built: none
+built: full
+built_note: >-
+  in the core's record envelope (`keepclone-crypto`), for every row the
+  sync engine seals; the Dart client pads nothing (ADR-0038)
 decided: 2026-09-16
+revised: [2026-09-17]
 rationale:
   - id: r1
     kind: logical
@@ -38,8 +42,8 @@ rationale:
     kind: preference
     owner: user
     claim: >-
-      Every note payload is padded, delta and checkpoint alike, with the
-      floor at 512 bytes.
+      Every record payload is padded, delta and checkpoint alike, with
+      the floor at 512 bytes.
 alternatives:
   - name: No padding
     rejected_because: >-
@@ -52,24 +56,30 @@ alternatives:
   - name: Padding deltas only
     rejected_because: >-
       A checkpoint's length tracks the note's length, and one rule for
-      every note payload is simpler than two.
+      every record payload is simpler than two.
+  - name: Padding note payloads only
+    rejected_because: >-
+      Every record is a document with deltas (ADR-0040), so a label's or
+      a setting's delta has an edit-shaped length too, and one rule is
+      simpler than a list of types.
 depends_on:
   - ADR-0040
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0041
 binds:
-  - frontend/lib/core/crypto/**
-  - frontend/lib/sync/data/**
+  - core/crates/keepclone-crypto/src/padding.rs
+  - core/crates/keepclone-crypto/src/record_envelope.rs
+  - core/crates/keepclone-crypto/vectors/padding.json
   - doc/encryption.md
   - doc/security.md
 detail:
   - doc/encryption.md
 ---
 
-# ADR-0041: Note payloads are padded to a 512-byte floor and Padmé above it
+# ADR-0041: Record payloads are padded to a 512-byte floor and Padmé above it
 
-Before a note payload is sealed, its plaintext is padded: to 512 bytes if
-it is shorter, and to the Padmé length otherwise. The true length is
+Before a record payload is sealed, its plaintext is padded: to 512 bytes
+if it is shorter, and to the Padmé length otherwise. The true length is
 recoverable from inside the ciphertext. The server sees the padded
 length and nothing else about the size.
 
@@ -83,6 +93,10 @@ a label added. Typing a few words is a different size and a paste is a
 third. Unpadded, the server could count ticks and tell a paste from
 typing. Under snapshots it could tell only how long a note was, and that
 was the accepted row in `security.md`.
+
+The same holds for every record, because every record is a document
+whose rows are deltas: renaming a label or flipping a setting is an edit
+of fixed shape too.
 
 The floor is what closes the new leak: everything below 512 bytes has one
 length. Padmé above it keeps a checkpoint from saying the note's length
@@ -102,6 +116,15 @@ exactly, at a bounded cost, with no table of buckets to keep.
 The server still sees when a push arrived, how many there were, and for
 which record. Those rows in the threat model stand as they are.
 
+## The frame
+
+What is padded is `u32 BE body length ‖ body ‖ zeros`, to the padded
+length of four bytes plus the body; the body is the sealed header and the
+document's bytes ([ADR-0026](0026-payload-format-versioning.md)). A reader
+refuses a length prefix beyond the plaintext or fill that is not zero.
+`vectors/padding.json` beside the crypto crate pins the floor, the Padmé
+lengths across several buckets and the padded bytes of a few bodies.
+
 ## The number
 
 512 bytes is the size below which a delta says nothing. It is worth
@@ -118,4 +141,12 @@ has to know how to strip them.
 ## Relations
 
 Depends on [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md):
-the leak this record closes exists only once rows are deltas.
+the leak this record closes exists only once rows are deltas, and it
+reaches every record because that record makes every record a document.
+
+## Revisions
+
+- **2026-09-17** — The rule covers every record payload, not notes alone,
+  because ADR-0040 makes every record a document; the frame is written
+  down above. Built in the core's record envelope (`F101`), with the
+  vector pinning the floor and the Padmé lengths.

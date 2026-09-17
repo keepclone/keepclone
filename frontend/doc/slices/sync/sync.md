@@ -57,8 +57,6 @@ and none of them fails loudly.
 client has to keep reading what it can and quarantine what it cannot
 ([ADR-0024](../../../../doc/adr/0024-unapplicable-records-are-quarantined.md)).
 
-**The live backend check is this slice's**, and it is not in the default
-suite: `test_live/` is a test root of its own, outside the directory
-`flutter test` collects. A change that touches the wire is the reason to
-run it — `cd frontend && fvm flutter test test_live/`, against a stack
-built from the branch — because nothing else here will.
+**This engine does not speak the server's wire.** The server's rows are
+deltas and checkpoints, and the client's sync belongs to the Rust core
+(F100); nothing here is checked against a live server.

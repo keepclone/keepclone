@@ -3,10 +3,13 @@
 //! `wasm32-unknown-unknown` the same `rusqlite` runs over `sqlite-wasm-rs`,
 //! and the file lives in the origin private file system behind the
 //! synchronous-access-handle pool VFS (ADR-0038 r5). What a caller sees is
-//! the same on both: open, migrate, read and write the `meta` table, close.
+//! the same on both: open, migrate, read and write the `meta` table, run a
+//! transaction, close.
 //!
 //! The schema is versioned in `PRAGMA user_version` and grows only through
-//! [`migrations`]; nothing here reads a note, because there is no note yet.
+//! [`migrations`]. The sync tables are created there too, and written by
+//! the sync crate through [`Storage::transaction`]; nothing here reads what
+//! a row means.
 
 mod migrations;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -22,6 +25,9 @@ use web as backend;
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub use migrations::LATEST_VERSION;
+/// Re-exported so a crate writing its own tables names the one `rusqlite`
+/// this crate links, rather than a second copy of its own.
+pub use rusqlite;
 
 /// An open database.
 pub struct Storage {
@@ -75,6 +81,24 @@ impl Storage {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    /// Runs `work` on the connection inside one transaction: committed
+    /// when it returns `Ok`, rolled back when it returns `Err` or panics. What a crate other than
+    /// this one writes, it writes through here, so its effects land
+    /// together or not at all.
+    pub fn transaction<T, E>(
+        &mut self,
+        work: impl FnOnce(&Connection) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<StorageError>,
+    {
+        let transaction =
+            self.connection.transaction().map_err(StorageError::from)?;
+        let value = work(&transaction)?;
+        transaction.commit().map_err(StorageError::from)?;
+        Ok(value)
     }
 
     /// Closes the connection, reporting what SQLite could not flush.

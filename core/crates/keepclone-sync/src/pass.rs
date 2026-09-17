@@ -1,0 +1,243 @@
+//! The pass, in the order it runs:
+//!
+//! ```text
+//! 1 retry the quarantine     oldest first, no network
+//! 2 send deletes             a record deleted here is purged there
+//! 3 pull to drain            page by page, each page's effects and the
+//!                            cursor in one transaction
+//! 4 seal what is due         each owed edit as a checkpoint or a delta
+//! 5 gate                     hold what may not be sent
+//! 6 push                     one batch; on a full account only what can
+//!                            free room
+//! 7 echo                     skip this device's own rows when nothing
+//!                            interleaved
+//! ```
+//!
+//! **Pull before a checkpoint.** A checkpoint names the position its
+//! writer had pulled through, and the server deletes the record's deltas
+//! up to it; only a pull in the same sync makes "everything of this
+//! record up to here is in me" true. A delta needs no such claim: it
+//! merges wherever it lands, which is what lets the exit flush send one
+//! without pulling first.
+
+use std::ops::ControlFlow;
+
+use crate::SyncError;
+use crate::apply::Reader;
+use crate::engine::{CheckpointPolicy, SyncEngine};
+use crate::http::Exchange;
+use crate::ports::{Clock, Http, Method};
+use crate::seal::Checkpoints;
+use crate::status::{AccountState, PassOutcome};
+use crate::store;
+use crate::wire::{Cursor, PULL_PATH, PullRequest, PullResponse, RECORDS_PATH};
+
+const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
+/// How long a device may go without reading the log before a delta it
+/// writes may build on history the account has compacted away: ADR-0040's
+/// horizon. Owned here until F098 builds the horizon itself.
+pub const HORIZON_MILLIS: i64 = 90 * DAY_MILLIS;
+
+/// How far inside [`HORIZON_MILLIS`] the last completed pull must be for
+/// the exit flush to push deltas without pulling first. Wide, because
+/// the clock is the device's and a device clock can be wrong by days.
+pub const EXIT_WITHOUT_PULL_MARGIN_MILLIS: i64 = 30 * DAY_MILLIS;
+
+pub(crate) type Step = ControlFlow<PassOutcome>;
+
+impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
+    /// One pass: everything owed that is due goes out, everything the
+    /// account has that this device lacks comes in.
+    pub async fn sync_pass(&mut self) -> Result<PassOutcome, SyncError> {
+        if let Some(stopped) = self.stopped()? {
+            return Ok(stopped);
+        }
+        self.retry_quarantine()?;
+        if let ControlFlow::Break(ended) = self.send_deletes().await? {
+            return Ok(ended);
+        }
+        if let ControlFlow::Break(ended) = self.pull_to_drain().await? {
+            return Ok(ended);
+        }
+        let now = self.clock.now_millis();
+        self.seal_owed(Some(now), Checkpoints::Allowed)?;
+        self.gate()?;
+        if let ControlFlow::Break(ended) =
+            self.push(Checkpoints::Allowed).await?
+        {
+            return Ok(ended);
+        }
+        self.last_completed_pass = Some(now);
+        Ok(PassOutcome::Completed)
+    }
+
+    /// The process is ending: every owed edit is sealed now, whatever its
+    /// schedule, and sent.
+    ///
+    /// When the last completed pull is well inside the horizon the edits
+    /// go out as deltas without a pull, so closing the app does not wait
+    /// on reading the log. Otherwise the log is pulled first, and a pull
+    /// that does not complete leaves the edits sealed as deltas and
+    /// queued for the next start. No checkpoint is written without a
+    /// pull in the same flush.
+    pub async fn flush_on_exit(&mut self) -> Result<PassOutcome, SyncError> {
+        if let Some(stopped) = self.stopped()? {
+            return Ok(stopped);
+        }
+        if !self.pulled_recently()? {
+            if let ControlFlow::Break(ended) = self.pull_to_drain().await? {
+                self.seal_owed(None, Checkpoints::Forbidden)?;
+                return Ok(ended);
+            }
+            return self.seal_gate_and_push(Checkpoints::Allowed).await;
+        }
+        self.seal_gate_and_push(Checkpoints::Forbidden).await
+    }
+
+    async fn seal_gate_and_push(
+        &mut self,
+        checkpoints: Checkpoints,
+    ) -> Result<PassOutcome, SyncError> {
+        self.seal_owed(None, checkpoints)?;
+        self.gate()?;
+        match self.push(checkpoints).await? {
+            ControlFlow::Break(ended) => Ok(ended),
+            ControlFlow::Continue(()) => Ok(PassOutcome::Completed),
+        }
+    }
+
+    fn pulled_recently(&mut self) -> Result<bool, SyncError> {
+        let now = self.clock.now_millis();
+        let last_pull = self.storage.transaction(store::cursor)?.last_pull_at;
+        let window = HORIZON_MILLIS - EXIT_WITHOUT_PULL_MARGIN_MILLIS;
+        Ok(last_pull.is_some_and(|at| now - at < window))
+    }
+
+    fn stopped(&mut self) -> Result<Option<PassOutcome>, SyncError> {
+        let state = self.storage.transaction(store::cursor)?.account_state;
+        Ok(match state {
+            AccountState::UpgradeRequired => Some(PassOutcome::UpgradeRequired),
+            AccountState::SignedOut => Some(PassOutcome::SignedOut),
+            AccountState::Ok | AccountState::Full => None,
+        })
+    }
+
+    fn retry_quarantine(&mut self) -> Result<(), SyncError> {
+        let reader = Reader {
+            keyring: &self.keyring,
+            app_version: &self.config.app_version,
+        };
+        self.storage.transaction(|db| reader.retry_quarantine(db))
+    }
+
+    async fn send_deletes(&mut self) -> Result<Step, SyncError> {
+        let deleted = self.storage.transaction(store::tombstoned_records)?;
+        for record_id in deleted {
+            let path = format!("{RECORDS_PATH}/{record_id}");
+            match self.exchange(Method::Delete, &path, Vec::new()).await? {
+                Exchange::Ended(ended) => return Ok(ControlFlow::Break(ended)),
+                // A refused id is one the server never stored.
+                Exchange::Answered(_) | Exchange::Refused(_) => {
+                    self.storage.transaction(|db| {
+                        store::forget_record(db, &record_id)
+                    })?;
+                }
+            }
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// Pulls page after page until one comes back empty, and writes down
+    /// when the log was last read to its end.
+    pub(crate) async fn pull_to_drain(&mut self) -> Result<Step, SyncError> {
+        loop {
+            let cursor = self.storage.transaction(store::cursor)?.cursor;
+            let page = match self.pull_page(cursor).await? {
+                ControlFlow::Continue(page) => page,
+                ControlFlow::Break(ended) => {
+                    return Ok(ControlFlow::Break(ended));
+                }
+            };
+            let next = page
+                .next_cursor
+                .value
+                .as_deref()
+                .and_then(|value| value.parse::<i64>().ok())
+                .ok_or(SyncError::UnreadableResponse)?;
+            self.apply_page(&page, next)?;
+            // A page that does not move the cursor would be asked for
+            // forever; the server advances it even past an empty page.
+            if page.snapshots.is_empty() || next <= cursor {
+                break;
+            }
+        }
+        self.finish_pull()?;
+        Ok(ControlFlow::Continue(()))
+    }
+
+    async fn pull_page(
+        &mut self,
+        cursor: i64,
+    ) -> Result<ControlFlow<PassOutcome, PullResponse>, SyncError> {
+        let request = PullRequest {
+            cursor: Cursor {
+                value: Some(cursor.to_string()),
+            },
+        };
+        let body = to_json(&request)?;
+        match self.exchange(Method::Post, PULL_PATH, body).await? {
+            Exchange::Answered(answer) => {
+                Ok(ControlFlow::Continue(from_json(&answer)?))
+            }
+            Exchange::Ended(ended) => Ok(ControlFlow::Break(ended)),
+            Exchange::Refused(status) => {
+                Err(SyncError::UnexpectedStatus { status })
+            }
+        }
+    }
+
+    fn apply_page(
+        &mut self,
+        page: &PullResponse,
+        next: i64,
+    ) -> Result<(), SyncError> {
+        let reader = Reader {
+            keyring: &self.keyring,
+            app_version: &self.config.app_version,
+        };
+        let own_sequences = &mut self.own_sequences;
+        self.storage.transaction(|db| {
+            for row in &page.snapshots {
+                reader.apply_pulled(db, row, own_sequences)?;
+            }
+            let mut cursor = store::cursor(db)?;
+            cursor.cursor = cursor.cursor.max(next);
+            store::save_cursor(db, &cursor)
+        })
+    }
+
+    fn finish_pull(&mut self) -> Result<(), SyncError> {
+        let now = self.clock.now_millis();
+        let cursor = self.storage.transaction(|db| {
+            let mut cursor = store::cursor(db)?;
+            cursor.last_pull_at = Some(now);
+            store::save_cursor(db, &cursor)?;
+            Ok::<_, SyncError>(cursor.cursor)
+        })?;
+        self.own_sequences.retain(|seq| *seq > cursor);
+        Ok(())
+    }
+}
+
+pub(crate) fn to_json(
+    value: &impl serde::Serialize,
+) -> Result<Vec<u8>, SyncError> {
+    serde_json::to_vec(value).map_err(|_| SyncError::UnreadableResponse)
+}
+
+pub(crate) fn from_json<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+) -> Result<T, SyncError> {
+    serde_json::from_slice(bytes).map_err(|_| SyncError::UnreadableResponse)
+}

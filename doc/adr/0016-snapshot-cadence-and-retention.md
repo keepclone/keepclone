@@ -6,10 +6,11 @@ area: system
 status: accepted
 built: partial
 built_note: >-
-  the retention policy is deferred, deliberately and by name; the metrics
-  it was to be chosen from are built
+  the server's retention is built — three checkpoints per record and
+  compaction behind a checkpoint's pulled position (F101); the history
+  view and the horizon are F098's
 decided: 2026-08-01
-revised: [2026-09-10, 2026-09-12, 2026-09-16]
+revised: [2026-09-10, 2026-09-12, 2026-09-16, 2026-09-17]
 rationale:
   - id: r1
     kind: preference
@@ -22,9 +23,9 @@ rationale:
   - id: r2
     kind: logical
     claim: >-
-      The server cannot compact. It cannot read a version, and each row
-      is already a complete note, so supersession is not a judgement it
-      is able to make.
+      The server cannot judge a version. It compacts only by what it can
+      read — `kind`, `seq` and the position a checkpoint push carries —
+      so supersession is never a judgement it makes.
   - id: r3
     kind: empirical
     claim: >-
@@ -76,6 +77,9 @@ derives_from: [ADR-0001]
 Note history is a product requirement: every retained snapshot stays until
 the user or a cleanup job removes it. There is **no supersession
 compaction** — the server never decides that one version replaces another.
+What it deletes is positional: the deltas a checkpoint's writer had pulled,
+once that checkpoint is stored, and checkpoints beyond the newest three
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
 
 ## Cadence
 
@@ -135,7 +139,18 @@ The server **refuses to delete the highest `seq` for any record**. The purge
 list is chosen by client-side logic, and that rail makes "a buggy client
 deletes a record's only remaining content" structurally impossible.
 
+The core's sync engine calls `DELETE /sync/records/{recordId}` and never
+`POST /sync/snapshots:purge`: no record purges a predecessor, because
+compaction behind a checkpoint is what bounds a record's rows. The
+endpoint stays on the server.
+
 ## Revisions
+
+- **2026-09-17** — Retention is built on the server (`F101`): a checkpoint
+  push deletes its record's deltas at or below the position it carries and
+  all but three checkpoints, a server setting. The second retention rule
+  below has no job, since labels and settings are documents whose rows
+  compact the same way, and the core never purges a predecessor.
 
 - **2026-09-16** — [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)
   re-cuts retention. History moves into the CRDT document, to a horizon;

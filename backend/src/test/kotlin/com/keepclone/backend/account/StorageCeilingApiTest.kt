@@ -321,6 +321,52 @@ class StorageCeilingApiTest @Autowired constructor(
      * bound from here and the trap about pgjdbc and `Instant` does not
      * apply.
      */
+    @Test
+    fun `a full account accepts a checkpoint that frees more than it adds`() {
+        val recordId = newRecordId()
+        pushed(snapshotOf(payload(10), recordId))
+        val position = pushed(snapshotOf(payload(10), recordId))["last_seq"]
+        limitTo(20)
+
+        val ack = pushed(checkpoint(recordId, payload(15), position.asLong()))
+
+        // Refusing it would leave a full account without the one write that
+        // shrinks it (ADR-0035 §4).
+        assertThat(ack["rejected"]).isEmpty()
+        assertThat(totalBytes()).isEqualTo(15)
+    }
+
+    @Test
+    fun `a full account refuses a checkpoint that frees less than it adds`() {
+        val recordId = newRecordId()
+        pushed(snapshotOf(payload(16)))
+        val position = pushed(snapshotOf(payload(4), recordId))["last_seq"]
+        limitTo(20)
+        val grows = checkpoint(recordId, payload(10), position.asLong())
+
+        val ack = pushed(grows)
+
+        assertThat(refusals(ack).map { it.second })
+            .containsExactly("account_full")
+        // Measuring it stored nothing and deleted nothing: the delta it
+        // holds is still there.
+        assertThat(totalBytes()).isEqualTo(20)
+        assertThat(api.readJson(api.pull(deviceB))["snapshots"]).hasSize(2)
+    }
+
+    @Test
+    fun `a delta to a full account is still refused`() {
+        val recordId = newRecordId()
+        pushed(snapshotOf(payload(20), recordId))
+        limitTo(20)
+
+        val ack = pushed(snapshotOf(payload(1), recordId))
+
+        assertThat(refusals(ack).map { it.second })
+            .containsExactly("account_full")
+        assertThat(totalBytes()).isEqualTo(20)
+    }
+
     private fun limitTo(bytes: Long, lapsingIn: Duration? = null) {
         val until = if (lapsingIn == null) {
             "null"
@@ -363,7 +409,19 @@ class StorageCeilingApiTest @Autowired constructor(
         "client_change_id" to clientChangeId.toString(),
         "record_id" to recordId,
         "content_json" to contentJson,
+        "kind" to "delta",
     )
+
+    /** A checkpoint of [recordId] whose writer had pulled [position]. */
+    private fun checkpoint(
+        recordId: String,
+        contentJson: String,
+        position: Long,
+    ): Map<String, Any> =
+        snapshot(recordId, UUID.randomUUID(), contentJson) + mapOf(
+            "kind" to "checkpoint",
+            "pulled_through_seq" to position,
+        )
 
     private fun batch(vararg snapshots: Map<String, Any>): String =
         objectMapper.writeValueAsString(

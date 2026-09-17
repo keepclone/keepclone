@@ -196,7 +196,7 @@ and the app says so before the repair runs
 }
 ```
 
-Every record version gets a **fresh random content key**, and
+Every row gets a **fresh random content key**, and
 `wrapped_keys` is a *list* so sharing can add one entry per recipient without
 re-encrypting content. One entry today.
 
@@ -211,21 +211,61 @@ anyway.
 All binary fields are base64url without padding.
 
 `enc: "none"` stays a legal value and an `aead-1` client still opens those
-envelopes. That is not a downgrade path — nothing writes them any more — but
-an account whose history predates encryption must not become unreadable the
+envelopes. That is not a downgrade path — nothing writes them — but an
+account whose history predates encryption must not become unreadable the
 day its device upgrades. An envelope naming any *other* suite is refused
 rather than guessed at, and the record it belongs to is held for a later
 pass rather than skipped or allowed to stall the sync loop
 ([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)).
 
-`sync_codec.dart` is the reference implementation.
+`core/crates/keepclone-crypto/src/record_envelope.rs` implements it, with
+the padding below; `sync_codec.dart` writes the same envelope without
+padding and does not sync against this wire until the Flutter shell is put
+onto the core (F100).
 
-Decided and not yet built: a note's `data` is padded before it is sealed,
-to 512 bytes or the Padmé length, with the true length recoverable inside
-the ciphertext ([ADR-0041](adr/0041-note-payloads-are-padded.md)), and the
-plaintext envelope gains a `kind`, `checkpoint` or `delta`, for a note's
-rows ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
-Both arrive under a format generation of their own.
+**Whether a row is a checkpoint or a delta is not in the envelope.** It is
+`kind`, a plaintext field beside `record_id` on the push and the pull
+([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
+because the server needs it to compact a record and to answer a read. It
+says nothing of what the record is: every record type writes both.
+
+### The padding
+
+**Every record body is padded before it is sealed**
+([ADR-0041](adr/0041-note-payloads-are-padded.md)), so a row's length says
+a size bucket and not what the edit was:
+
+```text
+frame  = u32 BE body length ‖ body ‖ zeros
+length = 512                          when 4 + body length <= 512
+       = Padmé(4 + body length)       above it:
+           E = floor(log2 n), S = floor(log2 E) + 1,
+           mask = 2^(E - S) - 1, (n + mask) & ~mask
+```
+
+Below the floor every row seals to one length; above it Padmé keeps the
+overhead under 12% with no table of buckets. Opening refuses a length
+prefix beyond the frame and fill that is not zero, as a malformed envelope.
+`core/crates/keepclone-crypto/vectors/padding.json` pins the lengths
+around the floor and across several buckets.
+
+### The sealed body
+
+The body inside the padding is a header and then the document:
+
+```text
+body = u16 BE header length ‖ header JSON ‖ document bytes
+{"type": "settings", "format": 1, "min_read": 1, "min_write": 1}
+```
+
+`type` is what the record is — `settings` in the core today; `labels`,
+`devices` and `note` are F098's — and the three generations are
+[ADR-0026](adr/0026-payload-format-versioning.md)'s rungs. A header with a
+field missing or generations out of order (`1 <= min_read <= min_write <=
+format`) is malformed, never defaulted. The document bytes are a CRDT
+delta or checkpoint as the record's document exports it; which one the row
+carries is its `kind`. Generation 1 stands: nothing was written in another
+shape.
 
 ## The blob envelope
 
@@ -359,20 +399,21 @@ unsynced notes on the device can only be read with it.
 Today the app treats a session with no keyring as *not enrolled* and sends the
 user back to the gate, which is recoverable — the recovery kit re-derives
 everything. The stronger "locked but still syncing" behaviour the biometric
-gate wants is **not built**, but what stood in its way is: this client
-decrypts at the transport boundary, so a device that skipped what it could not
-read advanced its cursor permanently past records it could have read once
+gate wants is **not built**. What it needs is in place: a row a device
+cannot read never moves its cursor past a record it could read once
 unlocked.
 
-Undecryptable snapshots are now **quarantined**
+Undecryptable rows are **quarantined**
 ([ADR-0024](adr/0024-unapplicable-records-are-quarantined.md)): the envelope
 is kept exactly as it arrived, the record is frozen in both directions
-meanwhile — so a push cannot overwrite content this device could not read —
+meanwhile — so no checkpoint is sealed that would let the server delete a
+row this device could not read —
 and every flush tries to open what is held again, which is what makes a
 keyring arriving repair the account with nothing to press. The quarantine
-keeps the whole chain of a frozen record's versions, and it never stores or
+keeps the whole chain of a frozen record's rows, and it never stores or
 logs anything out of a payload: what it can say is the record, the `seq`, the
-kind, the failing app version, and a constant naming the failure.
+row's kind, the record's type once known, the failing app version, and a
+constant naming the failure.
 
 ## The recovery kit
 
@@ -390,8 +431,8 @@ therefore never be encryption key material.**
 Whether the kit has been saved is an *answer*, not a fact — nothing can verify
 that anything was written down. It lives in the settings record, so answering
 on one device stops the prompt on all of them, and it only ever goes from
-false to true: an older snapshot arriving must not reopen a question the user
-already answered.
+false to true: a concurrent `false` arriving must not reopen a question the
+user already answered.
 
 ## Rotation
 

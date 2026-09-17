@@ -17,13 +17,13 @@ fn temporary_location(name: &str) -> String {
 fn a_meta_row_survives_closing_and_reopening_the_file() {
     let location = temporary_location("reopen");
     let mut storage = Storage::open(&location).unwrap();
-    assert_eq!(storage.migrate().unwrap(), 1);
+    let migrated = storage.migrate().unwrap();
     storage.meta_set("counter", "41").unwrap();
     storage.close().unwrap();
 
     let mut reopened = Storage::open(&location).unwrap();
-    assert_eq!(reopened.schema_version().unwrap(), 1);
-    assert_eq!(reopened.migrate().unwrap(), 1);
+    assert_eq!(reopened.schema_version().unwrap(), migrated);
+    assert_eq!(reopened.migrate().unwrap(), migrated);
     assert_eq!(reopened.meta_get("counter").unwrap().as_deref(), Some("41"));
     let _ = std::fs::remove_file(&location);
 }

@@ -111,17 +111,27 @@ create index idx_auth_devices_created_at on auth_devices (created_at);
 -- The snapshot log: one row per record version, sync's own table
 -- (doc/adr/0025-backend-slices-own-their-tables.md).
 --
--- A *record* is whatever a client puts in it -- a note carrying its metadata
--- and document content, the account's whole label set, its settings. The
--- kind lives inside the encrypted payload, so nothing here can tell them
--- apart, and nothing here should ever be written as though it could
--- (doc/adr/0018-records-on-the-wire.md).
+-- A *record* is whatever a client puts in it -- a note, the account's
+-- labels, its settings. What a record is lives inside the encrypted payload,
+-- so nothing here can tell them apart, and nothing here should ever be
+-- written as though it could (doc/adr/0018-records-on-the-wire.md).
 --
 -- Note what is absent. No device id -- suppressing its own echo is the
 -- client's job, and idempotency is keyed on a client-generated UUID that
 -- needs no device qualifier. No timestamp -- ordering comes from seq, and a
 -- per-write time is a precise activity timeline that buys the design
--- nothing. No kind discriminator -- that is the whole point.
+-- nothing. No record type -- that is the whole point.
+--
+-- What is present beyond the envelope is `kind`
+-- (doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md): whether
+-- a row is a document's full state or a change to it, which its size and
+-- its place in seq already implied. It says nothing about what the record
+-- is.
+--
+-- No pull position either. A checkpoint push says how far its writer had
+-- pulled, and the push uses that to delete the deltas the checkpoint holds;
+-- stored, it would be a per-row history of how far behind each writer was,
+-- which a dump could read and nothing after the push needs.
 create table sync_snapshots (
     seq              bigint      not null,
     account_id       uuid        not null references accounts (id) on delete cascade,
@@ -132,17 +142,31 @@ create table sync_snapshots (
     -- Makes push retries idempotent: a push whose ack was lost in transit can
     -- be replayed verbatim without duplicating rows or consuming a sequence.
     client_change_id uuid        not null,
+    -- 'checkpoint' or 'delta'. Null only on a tombstone, which is neither.
+    kind             varchar(10),
     primary key (account_id, seq),
     constraint uq_sync_snapshots_idempotency unique (account_id, client_change_id),
     -- A tombstone carries no content, and content never sits on a deleted row.
     constraint ck_sync_snapshots_tombstone_is_empty
-        check (deleted = (content_json is null))
+        check (deleted = (content_json is null)),
+    constraint ck_sync_snapshots_kind
+        check (kind in ('checkpoint', 'delta')),
+    constraint ck_sync_snapshots_tombstone_has_no_kind
+        check (deleted = (kind is null))
 );
 
 -- Covers the keyset scan in pull, the group-by used to find each record's
 -- head, and fetch-by-id at bootstrap.
 create index idx_sync_snapshots_account_record
     on sync_snapshots (account_id, record_id, seq);
+
+-- Serves the question pull and records:fetch ask of every checkpoint -- is
+-- there a later checkpoint of this record -- and the newest-checkpoint
+-- lookup push makes. Checkpoints are a small fraction of the log, so the
+-- partial index holds them alone.
+create index idx_sync_snapshots_checkpoints
+    on sync_snapshots (account_id, record_id, seq)
+    where kind = 'checkpoint';
 
 -- Narrows "which accounts could possibly have a tombstone to collect" from a
 -- scan of the whole log to a scan of the tombstones, which are a tiny and

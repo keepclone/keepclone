@@ -42,6 +42,16 @@ impl Storage {
     pub fn close(self) -> Result<(), StorageError> {
         Ok(self.0.close()?)
     }
+
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    pub(crate) fn into_inner(self) -> keepclone_storage::Storage {
+        self.0
+    }
+
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    pub(crate) fn from_inner(storage: keepclone_storage::Storage) -> Self {
+        Self(storage)
+    }
 }
 
 /// Installs the OPFS VFS in this worker, once, before the first `open`.

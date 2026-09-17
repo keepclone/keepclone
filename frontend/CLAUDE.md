@@ -27,7 +27,6 @@ cd frontend                          # only the frontend uses fvm!
 fvm flutter pub get
 fvm flutter analyze                  # static analysis; keep it at zero issues
 fvm flutter test                     # unit + widget tests
-fvm flutter test test_live/          # the wire, against a real backend
 fvm dart run build_runner build
 fvm dart format .
 ```
@@ -145,12 +144,12 @@ the root `CLAUDE.md`. Dart specifics:
   implementing the real interface. No `mockito`/`mocktail`.
 * **Network:** inject an `http.Client` and use `package:http/testing.dart`'s
   `MockClient`. Never let a unit test reach the network.
-* **Cross-boundary tests** live in `test_live/` as ordinary VM tests, and
-  that directory is not `test/` on purpose: `fvm flutter test` collects
-  `test/` and only `test/`, so they run when somebody asks for them
-  (`fvm flutter test test_live/`) and never because a container happened
-  to be up. They fail rather than skip when the stack they need is missing
-  or older than the branch. They deliberately do *not* use
+* **Cross-boundary tests** never go under `test/`: `fvm flutter test`
+  collects `test/` and only `test/`, so a check that needs a running stack
+  belongs in a test root of its own, run when somebody asks for it and
+  never because a container happened to be up. It fails rather than skips
+  when the stack it needs is missing or older than the branch. Such a check
+  deliberately does *not* use
   `package:integration_test`, which is for device-driven UI runs and would
   force the whole suite to need a device — and for the same reason the
   directory must never be called `integration_test/`, which flutter reads

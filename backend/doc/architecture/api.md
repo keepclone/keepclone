@@ -18,9 +18,9 @@ bridges them via one property in `application.yml`).
 | `POST /account/key-material:restore` | put back a keyring the server lost, from a device that still holds it |
 | `PUT /account/key-material` | replace it, after a passphrase change |
 | `GET /account/storage` | what the account is storing: snapshots, blobs, their sum, and the limit it is held to |
-| `POST /sync/push` | store snapshots, get back the `seq` range they occupied and what was refused |
-| `POST /sync/pull` | get snapshots after a cursor |
-| `POST /sync/records:fetch` | get named records by id, for bootstrap, with what each one's history costs |
+| `POST /sync/push` | store rows — deltas and checkpoints — get back the `seq` range they occupied and what was refused, and compact the record of a stored checkpoint |
+| `POST /sync/pull` | get the rows after a cursor, less checkpoints a later checkpoint supersedes |
+| `POST /sync/records:fetch` | get named records by id as their newest checkpoint and stored deltas, for bootstrap, with what each one's history costs |
 | `DELETE /sync/records/{recordId}` | purge a record: all its rows, plus a tombstone |
 | `POST /sync/snapshots:purge` | purge specific versions by `seq` |
 | `PUT /attachment/blobs/{hash}` | store an encrypted blob at the address its ciphertext hashes to |
@@ -90,63 +90,69 @@ with their own cursor to skip their own writes without the server filtering
 by device — see
 [the root architecture doc on echo suppression](../../../doc/architecture/sync-loop.md).
 
-**Reads hand back `client_change_id`.** It is the idempotency key the
-pushing device minted, and it comes back on both read paths because clients
-name the version an edit was based on by it: without it a device cannot map
-a payload's parent onto a version it has actually seen, and every concurrent
-edit looks like a fork
-([ADR-0027](../../../doc/adr/0027-fork-detection-and-resolution.md)). It is a
-plaintext column the server already stores and already deduplicates on, so
-returning it reveals nothing new. Both paths answer with the same shape on
-purpose — a record must apply identically whether it arrived by cursor scan
-or by id.
+**Reads hand back `client_change_id` and `kind`.** The change id is the
+idempotency key the pushing device minted, and it comes back so a device
+whose ack was lost recognises its own row; `kind` is what the pusher sent,
+absent on a tombstone. Both are plaintext columns the server already
+stores, so returning them reveals nothing new. Both paths answer with the
+same shape on purpose — a record must apply identically whether it arrived
+by cursor scan or by id.
 
 **A push is atomic per record, not per request.** The batch is walked once
 in request order — so request order becomes `seq` order exactly — and every
 snapshot of a record that has any invalid snapshot in the batch is stepped
-over, including the ones that would pass on their own, so a version chain is
+over, including the ones that would pass on their own, so a record's rows are
 never half stored. The answer is a **200** carrying
 `rejected: [{client_change_id, field, reason}]`, because part of the request
 succeeded and the client holds precisely the rows named
 ([ADR-0028](../../../doc/adr/0028-outbox-gate.md)). `seq_by_client_change_id`,
 `first_seq` and `last_seq` describe the stored snapshots only.
 
-**A push also names, per record, the version it believes it is
-superseding.** `expected_seq_by_record_id` sits beside `snapshots`: one key
-per record, whose value is the `seq` that device thinks is the record's
-newest, and `0` when it thinks the account has none yet. Under the advisory
-lock `push` already takes, and before anything is stored, a record is
-refused when a **non-deleted** version of it above the named `seq` exists
-that this batch did not write — under `reason: "record_version_moved"` and
-no `field`, through the same per-record channel. That closes the gap between
-a client's pull and its push, which its own outbox gate cannot see into
-([ADR-0027](../../../doc/adr/0027-fork-detection-and-resolution.md)).
+**Every pushed row says its `kind`, and a checkpoint how far its writer had
+pulled.** `kind` is `checkpoint` or `delta`; `pulled_through_seq` is required
+on a checkpoint and refused on a delta. The refusals are per record, with
+the field named: `kind_invalid`, `pulled_through_seq_missing`,
+`pulled_through_seq_unexpected`, and `pulled_through_seq_out_of_range` for a
+position below zero or above the account's `last_seq` as it stood before
+this push — read under the advisory lock, so a checkpoint can never claim a
+row stored after it was taken — and `pulled_through_seq_behind_checkpoint`
+for a new checkpoint whose position is below its record's newest stored
+checkpoint. That one is not permanent: its writer pulls and checkpoints
+again. A replayed checkpoint is not checked against it, so a lost ack is
+acknowledged whatever landed since. There is no claim about the version a
+push supersedes: rows are CRDT changes that merge wherever they land
+([ADR-0040](../../../doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
 
-Three parts of that formula each carry their weight. **Shape faults are
-decided first**, because a malformed or oversized snapshot is one the server
-will never accept and the client must not be told to retry with a fresher
-number. **Tombstones are excluded**, so what a purge and a resurrecting push
-do to each other is exactly what it was
-([ADR-0013](../../../doc/adr/0013-deletion-via-tombstone-and-purge.md)). And
-**the batch's own `client_change_id`s are excluded**, which is what keeps a
-replay storable: a client whose ack was lost retries verbatim, its rows are
-already stored, and without the exclusion the record's newest version would
-sit above the expectation the retry names — see the trap on
-[the wire contract](../../../doc/architecture/wire-contract.md). A record
-absent from the map is checked against nothing, so the field is additive and
-the API floor did not move
-([ADR-0029](../../../doc/adr/0029-api-version-negotiation.md)).
+**`pulled_through_seq` is never stored.** The push reads it to compact and
+drops it with the request. Kept on the row it would be a history of how far
+behind each writer was, readable from a dump (`doc/security.md`); in
+transit it says nothing the pull's own cursor did not.
 
-The check reads `seq` and `client_change_id`, both plaintext columns the
-server already stores, and never the parent inside the payload
-([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md)). It is
-a coordination mechanism and not a security control: a client may name any
-sequence it likes, exactly as `RECORD_ID_PATTERN` already says of itself.
+**A push that stores a checkpoint compacts its record, and both read paths
+send a record as its newest checkpoint and the deltas still stored.**
+Compaction runs inside the push's transaction for each record it stored a
+new checkpoint of — a replay stores none, so it deletes nothing — and
+deletes that record's deltas at or below the checkpoint's
+`pulled_through_seq` and all but the `keepclone.sync.checkpoints-kept`
+newest checkpoints (default 3). Tombstones stay. The older checkpoints kept
+are history: pull and `records:fetch` leave out a checkpoint a later one of
+its record supersedes, through the one `SUPERSEDED` predicate in
+`SnapshotsRepository`. All of it reads `kind` and `seq` and never the
+payload ([ADR-0001](../../../doc/adr/0001-server-never-reads-note-content.md));
+[the wire contract](../../../doc/architecture/wire-contract.md) carries the
+trap on why the checkpoint's own `seq` is not the boundary.
+
+`pull`'s page limit counts the rows it returns, not the ones it steps over,
+and its cursor still advances past a superseded checkpoint: the checkpoint
+that supersedes it lies past the cursor too. `records:fetch` returns each
+named record's rows in `seq` order — a delta pushed between a writer's pull
+and its checkpoint comes before the checkpoint.
 
 **Push is therefore the one endpoint that does not validate at the binding
 edge.** `@Valid` can refuse a request or nothing, which is the opposite of
-what per-record atomicity needs, so the two snapshot rules — the record-id
-shape and the content ceiling — moved into `SyncService`. The constants stay
+what per-record atomicity needs, so the snapshot rules — the record-id
+shape, the content ceiling, `kind` and the position — live in
+`SyncService`. The constants stay
 in `SyncDtos.kt` with the reasoning that argues them, and the service
 imports them, so there is one definition rather than two that can drift.
 
@@ -185,12 +191,24 @@ PUT  /attachment/blobs/…  507 {"error": "account_full"}, nothing stored
 
 A push refuses **per record**, for the reason any refusal there is per
 record ([ADR-0028](../../../doc/adr/0028-outbox-gate.md)): room is checked
-after shape and after the version claim, group by group in request order,
+after shape, group by group in request order,
 each against the figure plus what the push has already accepted — so a
 smaller group behind a refused one may still be stored. An upload has only
 a status, and 507 rather than 413 because 413 already means "these bytes
 will never be accepted" to the client; the same bytes are accepted the
 moment the account frees room.
+
+**A checkpoint is charged net of the compaction it triggers.** A group that
+does not fit on what it adds but carries a checkpoint is stored and
+compacted inside a JDBC savepoint, its record's bytes read before and after,
+and rolled back (`Savepoints`); it is charged the growth, and nothing when
+compaction frees at least what it adds. So a checkpoint that shrinks a full
+account is stored however full it is — a way out, which the ceiling never
+refuses — while one that would grow it past the limit, and every delta, is
+refused as `account_full`. The measurement runs the push's own statements
+under the lock push holds, so a replay or a concurrent push cannot make it
+and the write disagree, and it runs only on an account already out of
+room.
 
 **What adds nothing is never refused.** A snapshot whose `client_change_id`
 is already stored is not counted, so a replay after a lost ack is

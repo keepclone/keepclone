@@ -24,6 +24,9 @@ cd core && cargo clippy --all-targets -- -D warnings   # must be clean
 cd core && cargo test
 ```
 
+`cargo test` touches no network. The live sync tests are `#[ignore]`d
+and run against a backend of your own (`doc/toolbox.md`, `doc/architecture/sync.md`).
+
 The wasm build, the browser check and the Flutter binding's build, test
 and regeneration each have a row in `doc/toolbox.md`; none is part of
 the three lines above, and `doc/architecture/bindings.md` beside this
@@ -32,9 +35,13 @@ file says when each is the question.
 ## Layout
 
 ```text
-crates/keepclone-crypto    aead-1: the primitives, the keyring, record ids
+crates/keepclone-crypto    aead-1: the primitives, the keyring, record ids,
+                           the record envelope and its padding
 crates/keepclone-storage   one Storage over SQLite; a backend per target
-crates/keepclone-document  a note as a CRDT document, its editor and undo
+crates/keepclone-document  a note as a CRDT document, its editor and undo;
+                           an account record as a map
+crates/keepclone-sync      every record as sealed deltas and checkpoints:
+                           the engine, its ports, the native HTTP adapter
 crates/keepclone-core      the facade a shell sees; depends on the crates
 bindings/                  one crate per shell, over keepclone-core only
 playground/                the note document in a page, for review, and

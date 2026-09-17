@@ -121,9 +121,8 @@ two ports, so a stack with only the backend moved serves an app pointed at
 the shared stack's API. `--build` rebuilds the web image as well, which is
 cached unless `frontend/` changed. Everything that talks to a server takes
 an address, so point the check at it — `smoke_test.py --base-url` and
-`--web-url`, `golden_path_check.py --server-url`, and the client's live
-sync check through its `--dart-define`. Take it down with the same project
-name, and `-v` so its database goes with it:
+`--web-url`, and `golden_path_check.py --server-url`. Take it down with
+the same project name, and `-v` so its database goes with it:
 
 ```shell
 docker compose -p keepclone-mine down -v

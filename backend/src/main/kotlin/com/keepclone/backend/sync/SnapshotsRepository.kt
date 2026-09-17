@@ -12,11 +12,59 @@ data class Snapshot(
     val contentJson: String?,
     val deleted: Boolean,
     val clientChangeId: UUID,
+    val kind: String?,
 )
 
 /**
- * The `sync_snapshots` table: the append-only snapshot log, and the
- * backend's actual job.
+ * A row as a push hands it over, before the log has given it a sequence.
+ *
+ * [kind] is `checkpoint` or `delta`; `SyncService.push` checks it before
+ * building one, and the table's constraint refuses anything it missed. A
+ * checkpoint's `pulled_through_seq` is not here: the push uses it to compact
+ * and the log never holds it.
+ */
+data class NewSnapshot(
+    val recordId: String,
+    val contentJson: String,
+    val clientChangeId: UUID,
+    val kind: String,
+)
+
+/**
+ * The columns both read paths select, in one place so they cannot drift.
+ */
+private const val SNAPSHOT_COLUMNS =
+    "s.seq, s.record_id, s.content_json, s.deleted, s.client_change_id, s.kind"
+
+/**
+ * True when the row aliased `s` is a checkpoint a later checkpoint of the
+ * same record supersedes.
+ *
+ * The one thing both read paths leave out. A record is its newest
+ * checkpoint and the deltas still stored: compaction deleted every delta
+ * the newest checkpoint holds, and a checkpoint is only stored when its
+ * writer had pulled the one before it (`SyncService.positionRefusal`), so
+ * the older checkpoints kept beside it are history a device never needs to
+ * rebuild the record. Reads `kind` and `seq` and nothing else
+ * (`doc/adr/0001-server-never-reads-note-content.md`).
+ *
+ * Safe across pages: a checkpoint left out lies before the one that
+ * supersedes it, which the caller reaches on a later page or finds
+ * superseded in turn by one it reaches.
+ */
+private const val SUPERSEDED = """
+    (s.kind = 'checkpoint' and exists (
+        select 1 from sync_snapshots c
+        where c.account_id = s.account_id
+          and c.record_id = s.record_id
+          and c.kind = 'checkpoint'
+          and c.seq > s.seq
+    ))
+"""
+
+/**
+ * The `sync_snapshots` table: the snapshot log, and the backend's actual
+ * job. Append-only but for the purges and [compact].
  *
  * Plain SQL rather than JPA because the operations it needs are ones JPA
  * cannot express: `insert ... on conflict do nothing returning` in one round
@@ -79,23 +127,24 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
     fun appendSnapshot(
         accountId: UUID,
         seq: Long,
-        recordId: String,
-        contentJson: String,
-        clientChangeId: UUID,
+        row: NewSnapshot,
     ): Long? = jdbc.sql(
         """
         insert into sync_snapshots
-            (seq, account_id, record_id, content_json, deleted, client_change_id)
-        values (:seq, :accountId, :recordId, :contentJson, false, :clientChangeId)
+            (seq, account_id, record_id, content_json, deleted,
+             client_change_id, kind)
+        values (:seq, :accountId, :recordId, :contentJson, false,
+                :clientChangeId, :kind)
         on conflict (account_id, client_change_id) do nothing
         returning seq
         """.trimIndent(),
     )
         .param("seq", seq)
         .param("accountId", accountId)
-        .param("recordId", recordId)
-        .param("contentJson", contentJson)
-        .param("clientChangeId", clientChangeId)
+        .param("recordId", row.recordId)
+        .param("contentJson", row.contentJson)
+        .param("clientChangeId", row.clientChangeId)
+        .param("kind", row.kind)
         .query(Long::class.java)
         .optional()
         .orElse(null)
@@ -114,74 +163,25 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         .orElse(null)
 
     /**
-     * Whether a content version of [recordId] above [seq] exists that this
-     * push did not itself write.
-     *
-     * The compare-and-swap under `push`: a device names the version it
-     * believes it is superseding, and this answers whether the account moved
-     * past it in the gap between that device's pull and its push
-     * (`doc/adr/0027-fork-detection-and-resolution.md`). Both exclusions are
-     * load-bearing:
-     *
-     * - **`deleted = false`** keeps a tombstone out of the comparison. A
-     *   tombstone is not a version of the record's content, and counting one
-     *   would refuse an edit from a device that has not pulled the deletion
-     *   yet -- an edit that then goes for good when the tombstone arrives
-     *   and takes the record's rows with it
-     *   (`doc/adr/0013-deletion-via-tombstone-and-purge.md`).
-     * - **[exceptClientChangeIds]** are this batch's own changes for this
-     *   record. A client whose ack was lost replays verbatim; its rows are
-     *   already stored, so the record's newest version sits *above* the
-     *   expectation it names, and without this the retry would be refused
-     *   and the guarantee that a replayed push stores nothing new would be
-     *   gone. By change id rather than "is the newest one ours", so a batch
-     *   that was only partly stored replays too.
-     *
-     * [exceptClientChangeIds] is never empty: a record reaches this question
-     * only because the batch carries snapshots for it.
-     */
-    fun hasVersionAbove(
-        accountId: UUID,
-        recordId: String,
-        seq: Long,
-        exceptClientChangeIds: Collection<UUID>,
-    ): Boolean {
-        require(exceptClientChangeIds.isNotEmpty()) {
-            "a record is only checked when the batch carries snapshots for it"
-        }
-        return jdbc.sql(
-            """
-            select exists(
-                select 1 from sync_snapshots
-                where account_id = :accountId
-                  and record_id = :recordId
-                  and deleted = false
-                  and seq > :seq
-                  and client_change_id not in (:exceptClientChangeIds)
-            )
-            """.trimIndent(),
-        )
-            .param("accountId", accountId)
-            .param("recordId", recordId)
-            .param("seq", seq)
-            .param("exceptClientChangeIds", exceptClientChangeIds)
-            .query(Boolean::class.java)
-            .single()
-    }
-
-    /**
-     * Snapshots an account has accumulated past [afterSeq].
+     * Rows an account has accumulated past [afterSeq], less the checkpoints
+     * a later checkpoint supersedes.
      *
      * Notably this does *not* filter out the caller's own writes. Echo
      * suppression is the client's job now: it drains `pull` before pushing
      * and then skips its own range, which is cheaper than the server
      * knowing which device wrote what.
+     *
+     * A superseded checkpoint is left out even when the later one lies past
+     * this page: that one is past [afterSeq] too, so the caller reaches it
+     * on a later page ([SUPERSEDED]). [limit] counts the rows returned, not
+     * the rows stepped over.
      */
     fun after(accountId: UUID, afterSeq: Long, limit: Int): List<Snapshot> = jdbc.sql(
         """
-        select seq, record_id, content_json, deleted, client_change_id from sync_snapshots
-        where account_id = :accountId and seq > :afterSeq
-        order by seq
+        select $SNAPSHOT_COLUMNS from sync_snapshots s
+        where s.account_id = :accountId and s.seq > :afterSeq
+          and not $SUPERSEDED
+        order by s.seq
         limit :limit
         """.trimIndent(),
     )
@@ -192,20 +192,23 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         .list()
 
     /**
-     * The newest version of each named record.
-     *
-     * `distinct on` picks one row per record without a self-join; the
-     * ordering is what makes it the newest. Used only by bootstrap, which
-     * wants current state rather than history.
+     * The named records as a device rebuilds them, in log order: each one's
+     * newest checkpoint, its deltas still stored -- a delta pushed between a
+     * writer's pull and its checkpoint sits before the checkpoint -- and a
+     * tombstone. Log order because that is the order the rows are applied
+     * in, exactly as a pull delivers them.
      */
-    fun latestByRecordIds(accountId: UUID, recordIds: List<String>): List<Snapshot> {
+    fun currentByRecordIds(
+        accountId: UUID,
+        recordIds: List<String>,
+    ): List<Snapshot> {
         if (recordIds.isEmpty()) return emptyList()
         return jdbc.sql(
             """
-            select distinct on (record_id) seq, record_id, content_json, deleted, client_change_id
-            from sync_snapshots
-            where account_id = :accountId and record_id in (:recordIds)
-            order by record_id, seq desc
+            select $SNAPSHOT_COLUMNS from sync_snapshots s
+            where s.account_id = :accountId and s.record_id in (:recordIds)
+              and not $SUPERSEDED
+            order by s.seq
             """.trimIndent(),
         )
             .param("accountId", accountId)
@@ -289,6 +292,65 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
         .param("accountId", accountId)
         .query(Long::class.java)
         .single()
+
+    /**
+     * The sequence of [recordId]'s newest stored checkpoint, or null when it
+     * has none.
+     */
+    fun newestCheckpointSeq(accountId: UUID, recordId: String): Long? =
+        jdbc.sql(
+            """
+            select seq from sync_snapshots
+            where account_id = :accountId and record_id = :recordId
+              and kind = 'checkpoint'
+            order by seq desc
+            limit 1
+            """.trimIndent(),
+        )
+            .param("accountId", accountId)
+            .param("recordId", recordId)
+            .query(Long::class.java)
+            .optional()
+            .orElse(null)
+
+    /**
+     * Deletes [recordId]'s deltas at or below [pulledThroughSeq] and all but
+     * its [checkpointsKept] newest checkpoints; the caller holds the account
+     * lock and has just stored a checkpoint whose writer had pulled through
+     * [pulledThroughSeq].
+     *
+     * The one deletion ordinary work performs. A delta at or below the
+     * position was in the log when the writer pulled, so the checkpoint
+     * holds it. A delta above it -- pushed between that pull and the
+     * checkpoint -- is not in the checkpoint and is never touched here.
+     * Tombstones are neither kind and stay.
+     */
+    fun compact(
+        accountId: UUID,
+        recordId: String,
+        pulledThroughSeq: Long,
+        checkpointsKept: Int,
+    ): Int = jdbc.sql(
+        """
+        delete from sync_snapshots
+        where account_id = :accountId and record_id = :recordId
+          and (
+              (kind = 'delta' and seq <= :pulledThroughSeq)
+              or (kind = 'checkpoint' and seq not in (
+                  select seq from sync_snapshots
+                  where account_id = :accountId and record_id = :recordId
+                    and kind = 'checkpoint'
+                  order by seq desc
+                  limit :checkpointsKept
+              ))
+          )
+        """.trimIndent(),
+    )
+        .param("accountId", accountId)
+        .param("recordId", recordId)
+        .param("pulledThroughSeq", pulledThroughSeq)
+        .param("checkpointsKept", checkpointsKept)
+        .update()
 
     /**
      * Drops a note's content versions, leaving any existing tombstone alone.
@@ -408,12 +470,6 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
 }
 
 /**
- * The two read paths return the same columns and must keep returning the
- * same ones: a field added to one and forgotten in the other is a record
- * that behaves differently depending on whether a client reached it by
- * cursor scan or by id.
- */
-/**
  * The two aggregates answer the same pair of numbers and read it the same
  * way, so the column aliases above are a contract between them rather than
  * decoration.
@@ -429,4 +485,5 @@ private fun ResultSet.toSnapshot() = Snapshot(
     contentJson = getString("content_json"),
     deleted = getBoolean("deleted"),
     clientChangeId = getObject("client_change_id", UUID::class.java),
+    kind = getString("kind"),
 )

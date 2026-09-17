@@ -233,17 +233,23 @@ def decode(body: bytes) -> str:
     return body.decode("utf-8", "replace")
 
 
-def push_payload(record_id: str, change_id: str, content: str) -> dict:
-    """One whole-note snapshot, shaped like the client sends it."""
-    return {
-        "snapshots": [
-            {
-                "client_change_id": change_id,
-                "record_id": record_id,
-                "content_json": content,
-            }
-        ]
+def push_payload(
+    record_id: str,
+    change_id: str,
+    content: str,
+    pulled_through_seq: int | None = None,
+) -> dict:
+    """One row, shaped like the client sends it: a delta, or a checkpoint
+    when it names how far its writer had pulled."""
+    row = {
+        "client_change_id": change_id,
+        "record_id": record_id,
+        "content_json": content,
+        "kind": "delta" if pulled_through_seq is None else "checkpoint",
     }
+    if pulled_through_seq is not None:
+        row["pulled_through_seq"] = pulled_through_seq
+    return {"snapshots": [row]}
 
 
 def ciphertext(marker: str) -> bytes:
@@ -400,9 +406,8 @@ def run(api: Api, web: Api, storage_default_bytes: int | None) -> Checks:
         bool(snapshots) and snapshots[0]["content_json"] == content,
         snapshots[0]["content_json"] if snapshots else "",
     )
-    # Clients name the version an edit was based on by its change id, so a
-    # pull that does not say which version is which makes a parent
-    # unmatchable and every concurrent edit look like a fork.
+    # A device whose ack was lost recognises its own row by change id when
+    # the pull brings it back.
     check(
         "a pulled version says which change it was pushed as",
         bool(snapshots) and snapshots[0].get("client_change_id") == change_one,
@@ -602,11 +607,13 @@ def run(api: Api, web: Api, storage_default_bytes: int | None) -> Checks:
                     "client_change_id": refused_change,
                     "record_id": refused_record,
                     "content_json": "x" * (1024 * 1024 + 1),
+                    "kind": "delta",
                 },
                 {
                     "client_change_id": stored_change,
                     "record_id": stored_record,
                     "content_json": json.dumps({"v": "fuenf"}),
+                    "kind": "delta",
                 },
             ]
         },
@@ -632,49 +639,87 @@ def run(api: Api, web: Api, storage_default_bytes: int | None) -> Checks:
         json.dumps(after_partial),
     )
 
-    print("9b. a push that raced another device")
-    # The gap the client's own gate cannot see into: it pulled, its parent
-    # was the head, and another device wrote before its push arrived. The
-    # server closes it over `seq`, which is its own plaintext column.
-    raced_record = str(uuid.uuid4())
-    _, first = api.post(
-        "/sync/push",
-        push_payload(raced_record, str(uuid.uuid4()), json.dumps({"v": "eins"})),
-        token_a,
-    )
-    seen_by_a = list(first["seq_by_client_change_id"].values())[0]
-    # B moves the record on while A still believes it is at `seen_by_a`.
+    print("9b. checkpoints and compaction")
+    # A checkpoint push says how far its writer had pulled, and the server
+    # deletes only the deltas that position reaches. A delta another device
+    # pushed after that pull is behind the checkpoint in the log without
+    # being in it, and must survive
+    # (doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md).
+    compacted_record = str(uuid.uuid4())
     api.post(
         "/sync/push",
-        push_payload(raced_record, str(uuid.uuid4()), json.dumps({"v": "zwei"})),
+        push_payload(compacted_record, str(uuid.uuid4()), "delta a"),
+        token_a,
+    )
+    _, pulled_by_a = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
+    position = int(pulled_by_a["next_cursor"]["value"])
+    api.post(
+        "/sync/push",
+        push_payload(compacted_record, str(uuid.uuid4()), "delta b"),
         token_b,
     )
-    stale_change = str(uuid.uuid4())
-    stale = push_payload(raced_record, stale_change, json.dumps({"v": "drei"}))
-    stale["expected_seq_by_record_id"] = {raced_record: seen_by_a}
-    status, refusal = api.post("/sync/push", stale, token_a)
-    refusal = refusal or {}
+    status, checkpointed = api.post(
+        "/sync/push",
+        push_payload(compacted_record, str(uuid.uuid4()), "checkpoint a", position),
+        token_a,
+    )
     check(
-        "a push naming a version another device replaced is refused by name",
+        "a checkpoint naming its writer's pull position is stored",
+        status == 200 and not checkpointed.get("rejected"),
+        f"status={status} ack={json.dumps(checkpointed)}",
+    )
+    _, record = api.post(
+        "/sync/records:fetch", {"record_ids": [compacted_record]}, token_b
+    )
+    rows = [(s["content_json"], s.get("kind")) for s in record["snapshots"]]
+    check(
+        "the record is the delta pushed after that pull and the checkpoint",
+        rows == [("delta b", "delta"), ("checkpoint a", "checkpoint")],
+        json.dumps(rows),
+    )
+    check(
+        "the delta the checkpoint holds was deleted",
+        record["storage_by_record_id"][compacted_record]["snapshot_count"] == 2,
+        json.dumps(record["storage_by_record_id"]),
+    )
+    check(
+        "the position is not handed back",
+        all("pulled_through_seq" not in s for s in record["snapshots"]),
+        json.dumps(record["snapshots"]),
+    )
+    status, behind = api.post(
+        "/sync/push",
+        push_payload(compacted_record, str(uuid.uuid4()), "checkpoint b", position),
+        token_b,
+    )
+    check(
+        "a checkpoint whose writer missed the newest one is refused by name",
         status == 200
-        and [r["reason"] for r in refusal.get("rejected", [])]
-        == ["record_version_moved"]
-        and stale_change not in refusal.get("seq_by_client_change_id", {}),
-        f"status={status} rejected={json.dumps(refusal.get('rejected', []))}",
+        and [r["reason"] for r in (behind or {}).get("rejected", [])]
+        == ["pulled_through_seq_behind_checkpoint"],
+        f"status={status} body={json.dumps(behind)}",
     )
-    # The same body again, now naming where the record actually is: the
-    # client learns the number by pulling, which it was about to do anyway.
-    fresh = push_payload(raced_record, stale_change, json.dumps({"v": "drei"}))
-    _, current = api.post("/sync/pull", {"cursor": {"value": None}}, token_a)
-    newest = max(
-        s["seq"] for s in current["snapshots"] if s["record_id"] == raced_record
+    status, misplaced = api.post(
+        "/sync/push",
+        {
+            "snapshots": [
+                {
+                    "client_change_id": str(uuid.uuid4()),
+                    "record_id": str(uuid.uuid4()),
+                    "content_json": "{}",
+                    "kind": "delta",
+                    "pulled_through_seq": 0,
+                }
+            ]
+        },
+        token_a,
     )
-    fresh["expected_seq_by_record_id"] = {raced_record: newest}
-    status, accepted = api.post("/sync/push", fresh, token_a)
     check(
-        "and lands once it names the version that won",
-        status == 200 and stale_change in accepted.get("seq_by_client_change_id", {}),
-        f"status={status} ack={json.dumps(accepted)}",
+        "a delta carrying a position is refused by name",
+        status == 200
+        and [r["reason"] for r in (misplaced or {}).get("rejected", [])]
+        == ["pulled_through_seq_unexpected"],
+        f"status={status} body={json.dumps(misplaced)}",
     )
 
     print("9c. attachments")

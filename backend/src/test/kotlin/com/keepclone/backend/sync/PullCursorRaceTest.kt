@@ -144,7 +144,8 @@ class PullCursorRaceTest @Autowired constructor(
         {
           "snapshots": [
             {"client_change_id": "${UUID.randomUUID()}",
-             "record_id": "$recordId", "content_json": "{}"}
+             "record_id": "$recordId", "content_json": "{}",
+             "kind": "delta"}
           ]
         }
     """.trimIndent()

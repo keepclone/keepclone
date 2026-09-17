@@ -146,7 +146,8 @@ class AccountStorageApiTest @Autowired constructor(
             token,
             """
             {"snapshots":[{"client_change_id":"${UUID.randomUUID()}",
-              "record_id":"$recordId","content_json":"$contentJson"}]}
+              "record_id":"$recordId","content_json":"$contentJson",
+              "kind":"delta"}]}
             """.trimIndent(),
         )
         return recordId

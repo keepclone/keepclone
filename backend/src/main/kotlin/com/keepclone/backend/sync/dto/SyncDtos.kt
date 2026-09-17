@@ -56,56 +56,53 @@ const val RECORD_ID_PATTERN =
  */
 const val SNAPSHOT_CONTENT_MAX_LENGTH = 1_048_576
 
+/** A row that is a document's full state. */
+const val KIND_CHECKPOINT = "checkpoint"
+
+/** A row that is a change to a document, since some earlier state. */
+const val KIND_DELTA = "delta"
+
 /**
- * One whole-note snapshot: metadata and document content together, in a
- * single opaque envelope.
+ * One row of a record's history: a checkpoint or a delta, in a single
+ * opaque envelope
+ * (`doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md`).
  *
  * [clientChangeId] is the client's own identifier for the queued change, not
  * a server identifier. It is the idempotency key for `(account, id)`, which
  * is what makes a retried push safe. It is a UUID rather than a row counter
  * so it needs no device qualifier -- see
  * `doc/adr/0012-blind-append-only-log.md`.
+ *
+ * [kind] is [KIND_CHECKPOINT] or [KIND_DELTA], stored in plaintext beside
+ * the envelope because the server needs it to answer a pull with the newest
+ * checkpoint and the deltas after it; what the record *is* stays inside the
+ * envelope. [pulledThroughSeq] is set on a checkpoint and on nothing else:
+ * the cursor its writer had pulled through, which says which deltas the
+ * checkpoint holds. It is used by the push that carries it to delete those
+ * deltas and is never stored -- kept, it would be a history of how far
+ * behind each writer was, which a dump could read (`doc/security.md`); in
+ * transit it says nothing the pull's own cursor did not. Both are nullable
+ * here and checked in `SyncService.push`, so a row missing one is refused
+ * for its record rather than failing the whole request at the binding edge.
  */
 data class SnapshotDto(
     val clientChangeId: UUID,
     val recordId: String,
     val contentJson: String,
+    val kind: String? = null,
+    val pulledThroughSeq: Long? = null,
 )
 
 /**
- * A batch, and per record the version this device believes it is
- * superseding.
+ * A batch of rows, stored in request order.
  *
- * [expectedSeqByRecordId] is a claim, checked under the same account lock
- * the batch is stored under: the `seq` of the version the pusher thinks is
- * that record's newest, with `0` for "the account has no version of this
- * record yet". Zero is the position before the first sequence -- what
- * `accounts.last_seq` starts at and what an unset pull cursor means -- so a
- * record's first version and its hundredth go through one comparison with no
- * null branch. It closes the gap between a device's pull and its push, in
- * which another device can land a version the pusher would then overwrite
- * without ever having seen it
- * (`doc/adr/0027-fork-detection-and-resolution.md`).
- *
- * The claim is over `seq`, never over the parent named inside the payload:
- * `seq` is the server's own plaintext column, so checking it teaches this
- * side nothing it did not already store
- * (`doc/adr/0001-server-never-reads-note-content.md`).
- *
- * **A key nobody sent is a claim nobody made.** A record absent from the map
- * is unchecked, and a client that sends no map at all pushes exactly as it
- * did before this field existed -- which is what makes it additive and why
- * the API version did not move (`doc/adr/0029-api-version-negotiation.md`).
- *
- * **A coordination mechanism, not a security control.** A client may name
- * any sequence it likes and a large one passes everything, exactly as it may
- * write a payload claiming a parent it never read. A blind server cannot
- * tell the two apart; what this closes is the race between honest devices,
- * not a device that lies (`doc/security.md`).
+ * There is no claim about what the pusher last saw. A record's rows are
+ * CRDT changes that merge wherever they land, so a write between a device's
+ * pull and its push is not a version to refuse over; what a checkpoint
+ * contains is said by its own [SnapshotDto.pulledThroughSeq].
  */
 data class PushRequest(
     val snapshots: List<SnapshotDto> = emptyList(),
-    val expectedSeqByRecordId: Map<String, Long> = emptyMap(),
 )
 
 /**
@@ -126,27 +123,45 @@ const val SNAPSHOT_CONTENT_TOO_LARGE = "content_too_large"
  */
 const val RECORD_GROUP_REFUSED = "record_group_refused"
 
+/** A row whose `kind` is absent or neither `checkpoint` nor `delta`. */
+const val SNAPSHOT_KIND_INVALID = "kind_invalid"
+
+/** A checkpoint that does not say how far its writer had pulled. */
+const val PULLED_THROUGH_SEQ_MISSING = "pulled_through_seq_missing"
+
 /**
- * The reason carried by every snapshot of a record the account moved past
- * the version this push named in [PushRequest.expectedSeqByRecordId].
- *
- * Another device wrote between this one's pull and its push, so the branch
- * is based on a version the account has already left behind. **The one
- * refusal that is not permanent**: the client pulls the winning version,
- * finds the same fork its own gate would have found, and resolves it
- * (`doc/adr/0027-fork-detection-and-resolution.md`).
+ * A delta carrying a position. Only a checkpoint claims to contain earlier
+ * rows; a position on a delta would be a claim nothing reads, and accepting
+ * it would let a client believe it had said something.
  */
-const val RECORD_VERSION_MOVED = "record_version_moved"
+const val PULLED_THROUGH_SEQ_UNEXPECTED = "pulled_through_seq_unexpected"
+
+/**
+ * A checkpoint naming a position below zero or above the account's last
+ * sequence before this push. A writer cannot have pulled a row that did not
+ * exist yet, and compaction would delete deltas pushed after the checkpoint
+ * was taken that it does not hold.
+ */
+const val PULLED_THROUGH_SEQ_OUT_OF_RANGE = "pulled_through_seq_out_of_range"
+
+/**
+ * A checkpoint whose writer had not pulled through its record's newest
+ * stored checkpoint. That checkpoint's compaction deleted deltas this one
+ * does not hold, so storing it as the newest would lose them. Not
+ * permanent: the writer pulls, and its next checkpoint passes.
+ */
+const val PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT =
+    "pulled_through_seq_behind_checkpoint"
 
 /**
  * One snapshot the server refused, named so the client can hold its row.
  *
  * [field] is the DTO field that failed, and is null whenever no field is at
  * fault: a snapshot that is fine on its own and went down with its record's
- * group -- a push is atomic per record, so a version chain is never half
- * stored (`doc/adr/0028-outbox-gate.md`) -- and a record the account moved
- * on, where what was refused is the whole group's position in the log rather
- * than anything in the bytes. [reason] is a stable code rather than prose:
+ * group -- a push is atomic per record, so a record's rows are never half
+ * stored (`doc/adr/0028-outbox-gate.md`) -- and a record that would not fit
+ * the account, where what was refused is the group's cost rather than
+ * anything in the bytes. [reason] is a stable code rather than prose:
  * the client stores it on the held row and shows it in a report, and a
  * message that varied would be an error type nothing could match on.
  */
@@ -194,19 +209,17 @@ data class PullRequest(
 )
 
 /**
- * A snapshot another device stored.
+ * A row some device stored, the caller included.
  *
  * [contentJson] is null exactly when [deleted] is true: a tombstone carries
- * no content, only the fact that this note is gone. Being null, it is
+ * no content, only the fact that this record is gone. Being null, it is
  * omitted from the JSON entirely, so clients should branch on [deleted]
- * rather than on the field being present.
+ * rather than on the field being present. [kind] is absent on a tombstone
+ * for the same reason.
  *
- * [clientChangeId] is handed back rather than kept private because clients
- * name the version an edit was based on by it, and a device can only map
- * that name onto a version it pulled if the pull says which one it is
- * (`doc/adr/0027-fork-detection-and-resolution.md`). It is the same
- * idempotency key the pusher minted, and reading it teaches the server
- * nothing it did not already store.
+ * [clientChangeId] is handed back so a device can recognise a row of its
+ * own whose ack it lost. It is the same idempotency key the pusher minted,
+ * and reading it teaches the server nothing it did not already store.
  */
 data class RemoteSnapshotDto(
     val seq: Long,
@@ -214,6 +227,7 @@ data class RemoteSnapshotDto(
     val contentJson: String?,
     val deleted: Boolean,
     val clientChangeId: UUID,
+    val kind: String?,
 )
 
 /**
@@ -255,10 +269,13 @@ data class RecordStorageDto(
  * the way `push` answers with `seq_by_client_change_id`.
  *
  * Its keys are exactly the records [snapshots] carries: both come from the
- * ids the caller named, and a record with a row has a head. The count may
- * sit one version ahead of that head under a concurrent push, since the two
- * statements take their own snapshots -- a figure that is momentarily
- * generous, never one that is wrong about a record.
+ * ids the caller named, and a record's newest row is never left out, so a
+ * record with a row is answered with at least that one. The figures count
+ * every stored row, the older checkpoints included -- they are what the
+ * record costs, not what the answer sends. They may differ from the rows
+ * answered by a concurrent push or compaction, since the two statements take
+ * their own snapshots -- a figure that is momentarily off by what that write
+ * changed, never one that is wrong about a record.
  */
 data class PullResponse(
     val snapshots: List<RemoteSnapshotDto>,

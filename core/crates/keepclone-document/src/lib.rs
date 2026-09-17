@@ -5,14 +5,16 @@
 //! ```text
 //! model     the note as plain values a shell renders: lines, marks,
 //!           the checklist view
-//! document  trait Document: the primitive surface a CRDT provides
+//! document  trait Document: the primitive surface a CRDT provides;
+//!           trait SyncSurface: the bytes a sync layer carries
 //! editor    the editing rules, written once over the trait
 //! marker    list markers after leading spaces, and their arithmetic
 //! rank      ADR-0015's rank strings: the checklist's order
 //! session   Session<D>: what a shell drives, and what lives only while
 //!           a note is open (a pending mark, an armed automatic edit,
 //!           the typing step)
-//! loro      LoroDocument, the one implementation
+//! loro      LoroDocument, the one implementation; MapRecord, an
+//!           account record as a map of scalars
 //! ```
 //!
 //! The specification is `core/doc/architecture/document.md`.
@@ -25,8 +27,8 @@ pub mod model;
 pub mod rank;
 pub mod session;
 
-pub use self::loro::LoroDocument;
-pub use document::{Document, DocumentError, ImportOutcome};
+pub use self::loro::{LoroDocument, MapRecord, MapValue};
+pub use document::{Document, DocumentError, ImportOutcome, SyncSurface};
 pub use editor::Edit;
 pub use model::{
     Anchor, AttachmentRef, Checklist, ChecklistItem, Heading, Key, Line,

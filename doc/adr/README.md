@@ -64,9 +64,9 @@ record's `## Revisions` section and in git.
 | [0013](0013-deletion-via-tombstone-and-purge.md) | Deletion converges through trashed state; purge is a separate act | System | Accepted, built |
 | [0014](0014-attachments-as-content-addressed-blobs.md) | Attachments are content-addressed blobs, each belonging to one note | System | Accepted, built |
 | [0015](0015-ordering-via-rank-strings.md) | Note ordering is client-side rank strings | System | Accepted, partly built; minting, the manual order and the drag that writes it all ship; the rebalance in "Rebalancing" is not built and no task exists for it |
-| [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | System | Accepted, partly built; the retention policy is deferred, deliberately and by name; the metrics it was to be chosen from are built |
+| [0016](0016-snapshot-cadence-and-retention.md) | Full history is kept; cadence is 5s plus a commit on close | System | Accepted, partly built; the server's retention is built, the history view and the horizon are F098's |
 | [0017](0017-labels-are-entities.md) | Labels are entities locally; label sync is deferred | System | Superseded by [0018](0018-records-on-the-wire.md) |
-| [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | System | Accepted, built |
+| [0018](0018-records-on-the-wire.md) | Records on the wire; notes, labels and settings are all records | System | Accepted, partly built; the settings record syncs from the core, labels and devices are F098's |
 | [0019](0019-api-keys-not-passwords.md) | Accounts authenticate with an API key, not email and password | Auth | Accepted, built |
 | [0020](0020-key-management.md) | A passphrase-wrapped keyring, one recovery kit, no escrow | Encryption | Accepted, partly built; sharing and key rotation are designed and deliberately not built |
 | [0021](0021-foreground-sync-and-best-effort-delivery.md) | Sync runs in the foreground; delivery is best-effort on the way out | System | Accepted, partly built; platform-scheduled background delivery is deferred, not rejected |
@@ -75,7 +75,7 @@ record's `## Revisions` section and in git.
 | [0024](0024-unapplicable-records-are-quarantined.md) | A record that cannot be applied is quarantined, not skipped | System | Accepted, built |
 | [0025](0025-backend-slices-own-their-tables.md) | A backend slice owns its tables and is reached by a named call | Backend | Accepted, built |
 | [0026](0026-payload-format-versioning.md) | Payload formats are versioned; readers degrade deliberately | System | Accepted, built |
-| [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | System | Accepted, built |
+| [0027](0027-fork-detection-and-resolution.md) | Concurrent edits fork and are kept — never silently lost | System | Accepted, partly built; the fork behind the horizon is F098's |
 | [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | System | Accepted, built |
 | [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | System | Accepted, built |
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | System | Superseded by [0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md) |
@@ -88,5 +88,5 @@ record's `## Revisions` section and in git.
 | [0037](0037-web-is-a-supported-target.md) | Web is a supported target, best-effort by construction | Client | Superseded by [0038](0038-one-rust-core-and-a-shell-per-platform.md) |
 | [0038](0038-one-rust-core-and-a-shell-per-platform.md) | One Rust core, a DOM shell for the browser and desktop, a Flutter shell for phones | Client | Accepted, partly built; the workspace, the crypto suite and SQLite on both targets are; the document, sync, the ports and both shells are not |
 | [0039](0039-a-note-is-a-crdt-document-of-our-own.md) | A note is a CRDT document of our own, and the core is its editor | Client | Accepted, partly built; the document crate is, on one body text with per-line attributes and a key and placement per checklist line; the facade, sync and the shells that reach it are not |
-| [0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md) | Notes sync as encrypted CRDT deltas with checkpoints; the log stays blind and linear | System | Accepted, not built |
-| [0041](0041-note-payloads-are-padded.md) | Note payloads are padded to a 512-byte floor and Padmé above it | Encryption | Accepted, not built |
+| [0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md) | Every record syncs as encrypted CRDT deltas with checkpoints; the log stays blind and linear | System | Accepted, partly built; notes and the horizon are F098's |
+| [0041](0041-note-payloads-are-padded.md) | Record payloads are padded to a 512-byte floor and Padmé above it | Encryption | Accepted, built |

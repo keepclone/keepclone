@@ -24,6 +24,8 @@ const PKG = path.join(HERE, '..', 'pkg');
 const VECTORS = path.join(REPO, 'core', 'crates', 'keepclone-crypto', 'vectors');
 const NGINX_CONF = path.join(REPO, 'frontend', 'nginx.conf');
 const TIMEOUT_MS = 240_000;
+// keepclone-storage's LATEST_VERSION: a migration step moves both.
+const SCHEMA_VERSION = 2;
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -155,7 +157,7 @@ function judge(result) {
     workerIsolated: first.crossOriginIsolated === true && second.crossOriginIsolated === true,
     bothWorkersFinished: result.first?.ok === true && result.second?.ok === true,
     onOpfsVfs: typeof first.vfs === 'string' && first.vfs.includes('opfs'),
-    migratedToOne: first.migratedTo === 1 && second.migratedTo === 1,
+    migratedToLatest: first.migratedTo === SCHEMA_VERSION && second.migratedTo === SCHEMA_VERSION,
     rowSurvivedWorkerReload: second.counterBefore !== null && second.counterBefore === first.counterAfter,
     everyVectorFilePassed: vectorFiles.length === 6 && vectorFiles.every((v) => v === 'passed'),
     unlockTimed: Number.isFinite(first.unlockMs),

@@ -5,7 +5,6 @@ owns:
   - frontend/lib/sync/**
   - frontend/lib/_gen/sync/**
   - frontend/test/sync/**
-  - frontend/test_live/**
 
 may_depend_on:
   - slice: core

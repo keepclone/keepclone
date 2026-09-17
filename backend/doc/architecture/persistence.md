@@ -6,7 +6,7 @@
 | `account_key_material` | `account/` | the account's wrapped keyring, one opaque document per account |
 | `account_keys`         | `auth/` | hashed API keys, one-to-many per account |
 | `auth_devices`         | `auth/` | one row per installation; hashed bearer token, last seen, which key enrolled it — deliberately no name, and no sync state |
-| `sync_snapshots`       | `sync/` | the append-only log: one row per record version, each carrying its own size |
+| `sync_snapshots`       | `sync/` | the log: one row per delta or checkpoint of a record, each carrying its own size and no writer's pull position; append-only but for the purges and compaction in a checkpoint's push |
 | `sync_device_cursors`  | `sync/` | how far each device has pulled |
 | `sync_maintenance`     | `sync/` | one row: where the daily pass last looked for new devices |
 | `attachment_blobs`     | `attachment/` | one row per encrypted attachment, or the marker a deleted one leaves, keyed by the hash of its own ciphertext — no note id, no reference count, ever |

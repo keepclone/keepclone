@@ -106,6 +106,7 @@ class StorageCeilingDefaultApiTest @Autowired constructor(
             "client_change_id" to UUID.randomUUID().toString(),
             "record_id" to UUID.randomUUID().toString(),
             "content_json" to contentJson,
+            "kind" to "delta",
         )
         val body = mapOf("snapshots" to listOf(snapshot))
         return api.readJson(

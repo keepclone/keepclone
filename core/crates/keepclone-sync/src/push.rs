@@ -1,0 +1,304 @@
+//! The push, what its answer does to the outbox and the cursor, and the
+//! account's storage while it is full.
+
+use std::ops::ControlFlow;
+
+use crate::SyncError;
+use crate::apply::retire;
+use crate::engine::{CheckpointPolicy, SyncEngine};
+use crate::http::Exchange;
+use crate::pass::{Step, from_json, to_json};
+use crate::ports::{Clock, Http, Method};
+use crate::seal::Checkpoints;
+use crate::status::{AccountState, HoldReason, PassOutcome, error_types};
+use crate::store::{self, OutboxRow};
+use crate::wire::{
+    ACCOUNT_FULL, PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT, PUSH_PATH, PushRequest,
+    PushResponse, PushedRow, RowKind, STORAGE_PATH, StorageFigure,
+};
+
+/// How often a full account's storage is read while nothing frees room
+/// on this device: often enough to notice room made on another, and no
+/// push of what cannot fit on every pass.
+pub const READ_WHILE_FULL_EVERY_MILLIS: i64 = 60_000;
+
+impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
+    /// Sends what the gate released, as one batch in the order it was
+    /// sealed. On a full account, and only once a storage read is due and
+    /// shows no room, what goes is each waiting record folded into one
+    /// checkpoint — when this sync has pulled, since a checkpoint needs it.
+    pub(crate) async fn push(
+        &mut self,
+        checkpoints: Checkpoints,
+    ) -> Result<Step, SyncError> {
+        let only_checkpoints = match self.room().await? {
+            Room::Some => false,
+            Room::NoneAndReadNotDue => return Ok(ControlFlow::Continue(())),
+            Room::None if checkpoints == Checkpoints::Forbidden => {
+                return Ok(ControlFlow::Continue(()));
+            }
+            Room::None => {
+                self.fold_queued_into_checkpoints()?;
+                true
+            }
+        };
+        let queued: Vec<OutboxRow> = self
+            .storage
+            .transaction(store::outbox)?
+            .into_iter()
+            .filter(|row| row.hold.is_none())
+            .filter(|row| !only_checkpoints || row.kind == RowKind::Checkpoint)
+            .collect();
+        if queued.is_empty() {
+            return Ok(ControlFlow::Continue(()));
+        }
+        let behind = match self.deliver(&queued).await? {
+            Delivered::Ended(ended) => return Ok(ControlFlow::Break(ended)),
+            Delivered::Done { behind } => behind,
+        };
+        if behind.is_empty() || checkpoints == Checkpoints::Forbidden {
+            return Ok(ControlFlow::Continue(()));
+        }
+        self.retry_behind_checkpoint(&behind).await
+    }
+
+    /// A checkpoint refused as behind the record's newest one: pull what
+    /// it missed, seal the record again, and send once more.
+    async fn retry_behind_checkpoint(
+        &mut self,
+        record_ids: &[String],
+    ) -> Result<Step, SyncError> {
+        if let ControlFlow::Break(ended) = self.pull_to_drain().await? {
+            return Ok(ControlFlow::Break(ended));
+        }
+        self.reseal_after_pull(record_ids)?;
+        self.gate()?;
+        let queued: Vec<OutboxRow> = self
+            .storage
+            .transaction(store::outbox)?
+            .into_iter()
+            .filter(|row| row.hold.is_none())
+            .filter(|row| record_ids.contains(&row.record_id))
+            .collect();
+        if queued.is_empty() {
+            return Ok(ControlFlow::Continue(()));
+        }
+        match self.deliver(&queued).await? {
+            Delivered::Ended(ended) => Ok(ControlFlow::Break(ended)),
+            Delivered::Done { .. } => Ok(ControlFlow::Continue(())),
+        }
+    }
+
+    async fn deliver(
+        &mut self,
+        queued: &[OutboxRow],
+    ) -> Result<Delivered, SyncError> {
+        let body = to_json(&push_request(queued))?;
+        let answer = match self.exchange(Method::Post, PUSH_PATH, body).await? {
+            Exchange::Answered(answer) => answer,
+            Exchange::Ended(ended) => return Ok(Delivered::Ended(ended)),
+            Exchange::Refused(_) => {
+                self.hold_whole_request(queued)?;
+                return Ok(Delivered::Done { behind: Vec::new() });
+            }
+        };
+        let ack: PushResponse = from_json(&answer)?;
+        let refusals = Refusals::of(queued, &ack);
+        self.record_ack(queued, &ack, &refusals)?;
+        if refusals.full {
+            self.read_storage().await?;
+        }
+        Ok(Delivered::Done {
+            behind: refusals.behind_checkpoint,
+        })
+    }
+
+    /// Retires what the server stored, holds what it refused for good,
+    /// skips the echo. A record refused for want of room, or for a
+    /// checkpoint behind the newest, keeps its rows queued: the same
+    /// record is stored once there is room, or after a pull.
+    fn record_ack(
+        &mut self,
+        queued: &[OutboxRow],
+        ack: &PushResponse,
+        refusals: &Refusals,
+    ) -> Result<(), SyncError> {
+        let own_sequences = &mut self.own_sequences;
+        self.storage.transaction(|db| {
+            for row in queued {
+                let id = &row.client_change_id;
+                if ack.seq_by_client_change_id.contains_key(id) {
+                    retire(db, row)?;
+                }
+            }
+            for (id, reason) in &refusals.for_good {
+                let hold = Some(HoldReason::RejectedPermanently);
+                store::set_hold(db, id, hold, Some(reason))?;
+            }
+            let mut cursor = store::cursor(db)?;
+            match (ack.first_seq, ack.last_seq) {
+                // Contiguous with the cursor: nothing interleaved, so the
+                // cursor steps over this device's own rows.
+                (Some(first), Some(last)) if first == cursor.cursor + 1 => {
+                    cursor.cursor = last;
+                }
+                _ => own_sequences
+                    .extend(ack.seq_by_client_change_id.values().copied()),
+            }
+            if refusals.full {
+                cursor.account_state = AccountState::Full;
+                cursor.baseline = None;
+            }
+            store::save_cursor(db, &cursor)
+        })
+    }
+
+    fn hold_whole_request(
+        &mut self,
+        queued: &[OutboxRow],
+    ) -> Result<(), SyncError> {
+        let hold = Some(HoldReason::RejectedPermanently);
+        let reason = Some(error_types::REFUSED_WHOLE_REQUEST);
+        self.storage.transaction(|db| {
+            for row in queued {
+                store::set_hold(db, &row.client_change_id, hold, reason)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Whether what adds bytes may go out: always, unless the account is
+    /// full; then only once a storage read that is due shows room.
+    async fn room(&mut self) -> Result<Room, SyncError> {
+        if self.account_state()? != AccountState::Full {
+            return Ok(Room::Some);
+        }
+        let now = self.clock.now_millis();
+        let read_is_due = self
+            .last_storage_read
+            .is_none_or(|last| now - last >= READ_WHILE_FULL_EVERY_MILLIS);
+        if !read_is_due {
+            return Ok(Room::NoneAndReadNotDue);
+        }
+        self.read_storage().await?;
+        Ok(match self.account_state()? {
+            AccountState::Full => Room::None,
+            _ => Room::Some,
+        })
+    }
+
+    fn account_state(&mut self) -> Result<AccountState, SyncError> {
+        Ok(self.storage.transaction(store::cursor)?.account_state)
+    }
+
+    /// Reads the account's storage and judges it: the first read after a
+    /// refusal is the baseline, a later one with room ends the full
+    /// state. A read that does not come back changes nothing.
+    async fn read_storage(&mut self) -> Result<(), SyncError> {
+        self.last_storage_read = Some(self.clock.now_millis());
+        let answer = self.exchange(Method::Get, STORAGE_PATH, Vec::new());
+        let Exchange::Answered(answer) = answer.await? else {
+            return Ok(());
+        };
+        let Ok(figure) = serde_json::from_slice::<StorageFigure>(&answer)
+        else {
+            return Ok(());
+        };
+        self.storage.transaction(|db| {
+            let mut cursor = store::cursor(db)?;
+            if cursor.account_state != AccountState::Full {
+                return Ok(());
+            }
+            match cursor.baseline {
+                None => cursor.baseline = Some(figure),
+                Some(baseline) if figure.has_room_since(&baseline) => {
+                    cursor.account_state = AccountState::Ok;
+                    cursor.baseline = None;
+                }
+                Some(_) => return Ok(()),
+            }
+            store::save_cursor(db, &cursor)
+        })
+    }
+}
+
+enum Delivered {
+    Ended(PassOutcome),
+    /// The records whose checkpoint was refused as behind the newest.
+    Done {
+        behind: Vec<String>,
+    },
+}
+
+/// A push's refusals, sorted by what they ask of the device.
+struct Refusals {
+    /// Rows held `rejected-permanently`, with the server's reason.
+    for_good: Vec<(String, String)>,
+    full: bool,
+    behind_checkpoint: Vec<String>,
+}
+
+impl Refusals {
+    /// A record is refused whole, the row at fault under its reason and
+    /// the rest as `record_group_refused`; what the record's refusal asks
+    /// is the reason of the row at fault.
+    fn of(queued: &[OutboxRow], ack: &PushResponse) -> Self {
+        let record_of = |id: &str| {
+            queued
+                .iter()
+                .find(|row| row.client_change_id == id)
+                .map(|row| row.record_id.clone())
+        };
+        let mut waiting: Vec<String> = Vec::new();
+        let mut refusals = Self {
+            for_good: Vec::new(),
+            full: false,
+            behind_checkpoint: Vec::new(),
+        };
+        for refused in &ack.rejected {
+            let Some(record_id) = record_of(&refused.client_change_id) else {
+                continue;
+            };
+            match refused.reason.as_str() {
+                ACCOUNT_FULL => refusals.full = true,
+                PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT => {
+                    refusals.behind_checkpoint.push(record_id.clone());
+                }
+                _ => continue,
+            }
+            waiting.push(record_id);
+        }
+        for refused in &ack.rejected {
+            let record_id = record_of(&refused.client_change_id);
+            if record_id.is_some_and(|id| waiting.contains(&id)) {
+                continue;
+            }
+            let id = refused.client_change_id.clone();
+            refusals.for_good.push((id, refused.reason.clone()));
+        }
+        refusals.behind_checkpoint.sort();
+        refusals.behind_checkpoint.dedup();
+        refusals
+    }
+}
+
+enum Room {
+    Some,
+    None,
+    NoneAndReadNotDue,
+}
+
+fn push_request(queued: &[OutboxRow]) -> PushRequest<'_> {
+    PushRequest {
+        snapshots: queued
+            .iter()
+            .map(|row| PushedRow {
+                client_change_id: &row.client_change_id,
+                record_id: &row.record_id,
+                content_json: &row.envelope,
+                kind: row.kind,
+                pulled_through_seq: row.pulled_through_seq,
+            })
+            .collect(),
+    }
+}

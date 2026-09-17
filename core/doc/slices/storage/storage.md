@@ -2,7 +2,8 @@
 
 ```text
 src/lib.rs          Storage: open, migrate, schema_version, get, set,
-                    close, vfs_name; StorageError
+                    transaction, close, vfs_name; StorageError; the
+                    rusqlite it links, re-exported
 src/migrations.rs   the ordered steps; PRAGMA user_version is the cursor
 src/native.rs       rusqlite with SQLite compiled in; the platform's VFS
 src/web.rs          rusqlite over sqlite-wasm-rs; the OPFS pool VFS,
@@ -12,9 +13,13 @@ src/web.rs          rusqlite over sqlite-wasm-rs; the OPFS pool VFS,
 ## The rule that makes it a slice
 
 **It knows the schema's shape and nothing about what the rows mean.**
-`meta` is the one table so far, and it is the schema's own bookkeeping,
-not a probe; later tasks add tables beside it through `migrations.rs`,
-and a step once committed is never edited.
+`meta` is the schema's own bookkeeping, not a probe. Step 0002 adds the
+sync engine's four tables beside it — `sync_records`, `sync_outbox`,
+`sync_quarantine`, `sync_cursor` — whose meaning is `keepclone-sync`'s
+`src/store.rs`; that crate writes them through `transaction`, which runs
+its work on the connection and commits only when the work returns `Ok`.
+Every table's SQL is in `migrations.rs`, so one `user_version` orders
+them all, and a step once committed is never edited.
 
 ## Where the cut runs
 

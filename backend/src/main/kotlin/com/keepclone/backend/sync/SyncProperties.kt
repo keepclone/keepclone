@@ -27,4 +27,22 @@ data class SyncProperties(
      * and it is nearly free -- seeding does nothing on conflict.
      */
     val seedWindowOverlap: Duration = Duration.ofHours(1),
-)
+
+    /**
+     * How many checkpoints of one record survive compaction, newest first.
+     *
+     * The newest is what every read sends; the ones behind it are history,
+     * never pulled, left to fall back to if a client ever wrote a checkpoint
+     * it cannot read back
+     * (`doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md`).
+     * The newest checkpoint and the deltas still stored are the whole
+     * record, so lowering this costs recovery depth and never a change.
+     */
+    val checkpointsKept: Int = 3,
+) {
+    init {
+        require(checkpointsKept >= 1) {
+            "keepclone.sync.checkpoints-kept must keep at least the newest"
+        }
+    }
+}

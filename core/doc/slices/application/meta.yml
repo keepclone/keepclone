@@ -20,6 +20,19 @@ may_depend_on:
       `meta` rows, close — and in a browser the VFS install that has to
       precede the first open.
 
+  - slice: document
+    via:
+      - core/crates/keepclone-document/src/lib.rs
+    why: >-
+      `MapRecord` and `MapValue`, the settings record the account reads
+      and edits before handing it to the engine.
+  - slice: sync
+    via:
+      - core/crates/keepclone-sync/src/lib.rs
+    why: >-
+      The engine behind `Account`, its native `Http` adapter, and the
+      status and outcomes the facade restates in its own types.
+
 approved_exceptions: []
 
 doc:

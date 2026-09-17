@@ -3,7 +3,7 @@
 Two stages, easy to confuse
 ([ADR-0013](../adr/0013-deletion-via-tombstone-and-purge.md)):
 
-**Trashing** is an ordinary snapshot with `trashed_at` inside the payload —
+**Trashing** is an ordinary edit that sets `trashed_at` inside the note —
 *when* the note was trashed, not merely that it was. The server learns
 nothing special, every device picks it up through normal sync, and restoring
 during the trash window (7 days by default, a setting in the settings record)
@@ -12,15 +12,15 @@ clears the stamp and keeps the note's full history.
 Trashing is also what **discarding** an empty note is. Backing out of a note
 that was just created and never written in puts it in the trash and says so,
 the way Keep does; it is a client behaviour with no mechanism of its own,
-because the snapshot it produces is an ordinary trashed one that converges
-and is purged like any other.
+because the edit it produces is an ordinary trashing that converges and is
+purged like any other.
 
 The window runs from that stamp, and this is a place to be careful: every
 device runs its own timer, so the clock has to be a property of the note that
-they all read out of the same snapshot. `updated_at` looks like it would do
+they all read out of the same converged document. `updated_at` looks like it would do
 and does not — it means *last edited*, so unlinking a label from a trashed
 note, or the rewrite that deleting a label for good forces, would quietly
-grant it another seven days. **A payload with no `trashed_at` is a live
+grant it another seven days. **A note with no `trashed_at` is a live
 note**; absence is the only way a live note is expressed, so nothing else is
 read into it.
 
@@ -37,7 +37,7 @@ re-reads the log from the start and finds the deletion by absence, so the
 tombstone was never its evidence.
 
 Correctness never depends on the purge running. Deletion converges through
-the trashed snapshot; the purge is garbage collection. That is also what
+the trashed note; the purge is garbage collection. That is also what
 makes the window safe to change: between one device shortening it and another
 pulling the settings record, the two disagree about when a note comes due,
 and nothing rests on their agreeing. Shortening asks first, naming how many
@@ -50,8 +50,9 @@ under new UUIDs — never silently discarding them, never silently undoing a
 delete. It restores rather than asking, and says afterwards how many notes
 it affected: what it would be asking about is a choice this decision has
 already made either way, and a modal in front of someone who has just signed
-back in would leave the edits in limbo until they answered. See
-[`sync-loop.md`](sync-loop.md) for how the rejoin pass decides which is which.
+back in would leave the edits in limbo until they answered. The Dart
+client's rejoin pass does this; the core's engine does not
+([`sync-loop.md`](sync-loop.md)).
 
 ## A nearby timestamp is not the timestamp
 

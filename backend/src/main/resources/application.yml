@@ -95,6 +95,11 @@ keepclone:
     # commits, so it can surface bearing a timestamp an earlier pass swept
     # past; overlapping is what stops it being skipped for good.
     seed-window-overlap: 1h
+    # How many checkpoints per record a push that stores a new one keeps,
+    # newest first; older ones are deleted in the same transaction, along
+    # with the deltas the new checkpoint holds. Only the newest is ever sent
+    # to a device, so the rest are history.
+    checkpoints-kept: 3
   attachment:
     # The largest single blob this server stores, refused before any of it is
     # kept. Bounds the heap one upload can occupy, which is the accepted cost

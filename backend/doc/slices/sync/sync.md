@@ -13,10 +13,25 @@ slice stores and hands back — never parsed, validated, indexed or logged
 ([ADR-0001](../../../../doc/adr/0001-server-never-reads-note-content.md)).
 Anything that would need the plaintext belongs on the client.
 
-**The log is append-only, with one exception.** Rows are deleted only
-through the two purge endpoints, and `snapshots:purge` refuses to delete a
-note's highest `seq` — the rail that stops a buggy client deleting a note's
-only remaining content.
+**The log is append-only, with two exceptions.** Rows are deleted through
+the two purge endpoints, and `snapshots:purge` refuses to delete a record's
+highest `seq` — the rail that stops a buggy client deleting a record's only
+remaining content. And a push that stores a checkpoint deletes its record's
+deltas at or below the checkpoint's `pulled_through_seq` and all but the
+`keepclone.sync.checkpoints-kept` newest checkpoints; a delta above the
+position was pushed after the writer's pull and is never touched. Pull and
+`records:fetch` send a record as its newest checkpoint and the deltas still
+stored, leaving out the older checkpoints through the one `SUPERSEDED`
+predicate in `SnapshotsRepository`
+([ADR-0040](../../../../doc/adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
+
+**A row's `kind` and a checkpoint's `pulled_through_seq` are checked in
+`SyncService`, per record**, beside the id shape and the content ceiling.
+The position may not pass the account's `last_seq` before the push, and a
+new checkpoint's may not fall below its record's newest stored checkpoint:
+that checkpoint's compaction already deleted deltas the new one lacks.
+**The position is never stored**; kept, it would record how far behind each
+writer was.
 
 **A push is idempotent**, on `(account_id, client_change_id)` with
 `on conflict do nothing returning`, and it answers with the `seq` range it
@@ -28,14 +43,15 @@ occupied so a client can tell its own writes from a sibling's.
 refused**, as `account_full` with no field, and every group that fits is
 stored beside it
 ([ADR-0035](../../../../doc/adr/0035-an-accounts-storage-is-bounded.md)).
-The check is the third in `refusedRecords`, after shape and after the
-version claim, under the advisory lock push already holds. Groups are
-checked in request order against the figure plus what this push has
-already accepted, so a smaller group behind a refused one may still fit.
-A group is charged only for its snapshots whose `client_change_id` is not
-stored yet — the exclusion `movedPast` already makes, and for the same
-reason: a replay is in the figure already. Its bytes are measured on the
-request as UTF-8, which is what `content_bytes` stores, and asking
+The check is the second in `refusedRecords`, after shape, under the
+advisory lock push already holds. A group carrying a checkpoint that does
+not fit is measured net of its compaction inside a savepoint and charged
+only its growth, so a checkpoint that frees at least what it adds is stored
+on a full account. Groups are checked in request order against the figure
+plus what this push has already accepted, so a smaller group behind a
+refused one may still fit. A group is charged only for its snapshots whose
+`client_change_id` is not stored yet, because a replay is in the figure
+already. Its bytes are measured on the request as UTF-8, which is what `content_bytes` stores, and asking
 `StorageCeiling` holds the account row until push commits
 ([`../account/account.md`](../account/account.md)).
 

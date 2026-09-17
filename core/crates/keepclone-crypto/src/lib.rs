@@ -5,8 +5,9 @@
 //! `doc/encryption.md` at the repository root is the specification. The
 //! Dart client is the reference implementation until the Flutter shell is
 //! re-plumbed (ADR-0038 r7), and `vectors/` holds what it produced; the
-//! tests in `tests/` are what keeps this crate equal to it. Nothing here
-//! knows about the wire: the record and blob envelopes are another crate's.
+//! tests in `tests/` are what keeps this crate equal to it. The record
+//! envelope and its padding are here; what a record's body holds, and the
+//! wire it travels on, are the sync crate's.
 
 pub mod aead;
 pub mod encoding;
@@ -14,7 +15,9 @@ mod error;
 pub mod identity;
 pub mod kdf;
 pub mod keyring;
+pub mod padding;
 pub mod random;
+pub mod record_envelope;
 pub mod record_ids;
 pub mod recovery_code;
 pub mod vault;

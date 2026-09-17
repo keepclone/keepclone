@@ -15,7 +15,20 @@ keepclone-crypto = { workspace = true }
 keepclone-storage = { workspace = true }
 thiserror = { workspace = true }
 
+# The account and its engine; the browser's adapter is F099's, so the
+# facade reaches them natively only.
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+keepclone-document = { workspace = true }
+keepclone-sync = { workspace = true }
+
 [dev-dependencies]
 base64 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+# The live tests: a runtime for the account's passes, and the native
+# adapter to create an account and enrol devices with.
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dev-dependencies]
+keepclone-crypto = { workspace = true }
+keepclone-sync = { workspace = true }
+tokio = { workspace = true }

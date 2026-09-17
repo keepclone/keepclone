@@ -6,6 +6,12 @@ import com.keepclone.backend.account.StorageFigures
 import com.keepclone.backend.auth.AuthenticatedDevice
 import com.keepclone.backend.auth.DeviceDirectory
 import com.keepclone.backend.sync.dto.FetchRecordsRequest
+import com.keepclone.backend.sync.dto.KIND_CHECKPOINT
+import com.keepclone.backend.sync.dto.KIND_DELTA
+import com.keepclone.backend.sync.dto.PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT
+import com.keepclone.backend.sync.dto.PULLED_THROUGH_SEQ_MISSING
+import com.keepclone.backend.sync.dto.PULLED_THROUGH_SEQ_OUT_OF_RANGE
+import com.keepclone.backend.sync.dto.PULLED_THROUGH_SEQ_UNEXPECTED
 import com.keepclone.backend.sync.dto.PullRequest
 import com.keepclone.backend.sync.dto.PullResponse
 import com.keepclone.backend.sync.dto.PurgeResponse
@@ -15,13 +21,13 @@ import com.keepclone.backend.sync.dto.PushResponse
 import com.keepclone.backend.sync.dto.RECORD_GROUP_REFUSED
 import com.keepclone.backend.sync.dto.RECORD_ID_MALFORMED
 import com.keepclone.backend.sync.dto.RECORD_ID_PATTERN
-import com.keepclone.backend.sync.dto.RECORD_VERSION_MOVED
 import com.keepclone.backend.sync.dto.RecordStorageDto
 import com.keepclone.backend.sync.dto.RejectedSnapshotDto
 import com.keepclone.backend.sync.dto.RemoteSnapshotDto
 import com.keepclone.backend.sync.dto.SNAPSHOT_CONTENT_BLANK
 import com.keepclone.backend.sync.dto.SNAPSHOT_CONTENT_MAX_LENGTH
 import com.keepclone.backend.sync.dto.SNAPSHOT_CONTENT_TOO_LARGE
+import com.keepclone.backend.sync.dto.SNAPSHOT_KIND_INVALID
 import com.keepclone.backend.sync.dto.SnapshotDto
 import com.keepclone.backend.sync.dto.SyncCursorDto
 import org.springframework.stereotype.Service
@@ -43,16 +49,17 @@ class SyncService(
     private val devices: DeviceDirectory,
     private val ceiling: StorageCeiling,
     private val syncProperties: SyncProperties,
+    private val savepoints: Savepoints,
 ) {
 
     /**
-     * Stores a batch, assigning each new snapshot a sequence, and names what
-     * it refused.
+     * Stores a batch, assigning each new snapshot a sequence, names what it
+     * refused, and compacts every record it stored a checkpoint of.
      *
      * **A push is atomic per record, not per request**
      * (`doc/adr/0028-outbox-gate.md`). A record with any invalid snapshot in
      * the batch is refused whole -- including its snapshots that would pass
-     * on their own, so a version chain is never half stored -- while every
+     * on their own, so a record's rows are never half stored -- while every
      * other record is stored and the answer stays a 200. Refusing the whole
      * request instead would let one snapshot the server will never accept
      * block every other record's delivery for as long as the client kept
@@ -66,18 +73,17 @@ class SyncService(
      * A replayed push stores nothing new and consumes no sequence: the
      * existing row's sequence is looked up and returned unchanged, so a
      * client that lost an ack can retry verbatim. That lookup happens before
-     * allocation precisely so a retry does not leave a hole.
+     * allocation precisely so a retry does not leave a hole. A replayed
+     * checkpoint compacts nothing either: compaction follows a checkpoint
+     * this push stored, and its `pulled_through_seq` exists only for the
+     * push that carries it -- it is never written down.
      *
-     * A record is also refused when the account has moved past the version
-     * the push named for it
-     * (`PushRequest.expectedSeqByRecordId`), which is what closes the gap
-     * between a device's pull and its push. The comparison runs under the
-     * advisory lock taken above and before anything is stored, so two pushes
-     * racing each other cannot both find the record where they left it.
-     *
-     * And a record is refused when storing it would carry the account past
-     * its storage limit, under the same lock
-     * (`doc/adr/0035-an-accounts-storage-is-bounded.md`).
+     * A record is refused when storing it would carry the account past its
+     * storage limit, under the lock taken below
+     * (`doc/adr/0035-an-accounts-storage-is-bounded.md`). A group carrying
+     * a new checkpoint is charged what it adds net of what its compaction
+     * frees ([chargeFor]), so a checkpoint that shrinks a full account is a
+     * way out and is never refused.
      */
     @Transactional
     fun push(caller: AuthenticatedDevice, request: PushRequest): PushResponse {
@@ -86,13 +92,17 @@ class SyncService(
         val refused = refusedRecords(caller.accountId, request)
         val seqByClientChangeId = mutableMapOf<UUID, Long>()
         val allocated = mutableListOf<Long>()
+        val checkpointed = mutableListOf<SnapshotDto>()
 
         for (snapshot in request.snapshots) {
             if (refused.containsKey(snapshot.recordId)) continue
             val stored = store(caller.accountId, snapshot) ?: continue
             seqByClientChangeId[snapshot.clientChangeId] = stored.seq
-            if (stored.wasAllocated) allocated += stored.seq
+            if (!stored.wasAllocated) continue
+            allocated += stored.seq
+            if (snapshot.kind == KIND_CHECKPOINT) checkpointed += snapshot
         }
+        compact(caller.accountId, checkpointed)
 
         return PushResponse(
             seqByClientChangeId = seqByClientChangeId,
@@ -103,23 +113,41 @@ class SyncService(
     }
 
     /**
+     * Deletes, for each checkpoint this push stored, its record's deltas up
+     * to the checkpoint's `pulled_through_seq` and all but the newest
+     * checkpoints, in the push's own transaction.
+     *
+     * Here rather than in the daily maintenance pass because what a pull
+     * answers -- the newest checkpoint and the deltas still stored -- is
+     * then complete in the same commit that made the checkpoint visible, and
+     * storage does not grow between passes. The position is read from the
+     * request and dropped with it.
+     */
+    private fun compact(accountId: UUID, checkpoints: List<SnapshotDto>) {
+        for (checkpoint in checkpoints) {
+            snapshots.compact(
+                accountId = accountId,
+                recordId = checkpoint.recordId,
+                pulledThroughSeq = checkNotNull(checkpoint.pulledThroughSeq),
+                checkpointsKept = syncProperties.checkpointsKept,
+            )
+        }
+    }
+
+    /**
      * The records this request may not store, each with every one of its
      * snapshots named.
      *
      * Grouping is by `record_id` rather than per snapshot because a batch can
-     * carry several versions of one record: storing v3 while refusing v2
-     * would leave a sibling pulling a version whose parent does not exist,
-     * which fork detection reads as an anomaly
-     * (`doc/adr/0027-fork-detection-and-resolution.md`). Every snapshot of a
-     * refused record is named so the client can hold exactly those rows.
+     * carry several rows of one record, and storing a later delta while
+     * refusing the one it follows would leave a sibling importing a change
+     * whose predecessor never arrives. Every snapshot of a refused record is
+     * named so the client can hold exactly those rows.
      *
-     * **Shape first, expectation second, room last.** A malformed or
-     * oversized snapshot is one the server will never accept, and a client
-     * has to hear that rather than "try again with a fresher expectation",
-     * which it would obey forever. And a record that raced another writer is
-     * told so before it is told the account is full: its bytes are about to
-     * change when the fork is resolved, and freeing room for them first
-     * would be work spent on a version that will not be stored.
+     * **Shape first, then the checkpoint's position, room last.** A
+     * malformed or oversized snapshot is one the server will never accept,
+     * and a client has to hear that rather than "the account is full",
+     * which it would wait out forever.
      *
      * Room is checked group by group in request order, each against what
      * the account holds plus what this push has already accepted. A group
@@ -132,39 +160,122 @@ class SyncService(
         request: PushRequest,
     ): Map<String, List<RejectedSnapshotDto>> {
         val refused = linkedMapOf<String, List<RejectedSnapshotDto>>()
+        val lastSeq = snapshots.maxSeq(accountId)
         var acceptedBytes = 0L
         val groups = request.snapshots.groupBy(SnapshotDto::recordId)
         for ((recordId, group) in groups) {
-            val refusal = group.shapeRefusal()
-                ?: versionRefusal(accountId, recordId, group, request)
+            val refusal = group.shapeRefusal(lastSeq)
+                ?: positionRefusal(accountId, recordId, group)
             if (refusal != null) {
                 refused[recordId] = refusal
                 continue
             }
-            val bytes = bytesAdded(accountId, group)
-            if (ceiling.roomFor(accountId, acceptedBytes + bytes)) {
-                acceptedBytes += bytes
-            } else {
+            val charge = chargeFor(accountId, recordId, group, acceptedBytes)
+            if (charge == null) {
                 refused[recordId] = group.refusedAll(ACCOUNT_FULL)
+            } else {
+                acceptedBytes += charge
             }
         }
         return refused
     }
 
     /**
-     * Every snapshot of [recordId] refused as moved, or null when the push
-     * named no expectation for it or the account has not moved past it.
+     * Every snapshot of [group] refused when a checkpoint in it has not
+     * pulled through its record's newest stored checkpoint; null otherwise.
+     *
+     * The rule that keeps deletion safe. Pull answers a record with its
+     * newest checkpoint and the deltas still stored, and compaction has
+     * already deleted the deltas an older checkpoint held. A checkpoint
+     * whose writer never pulled that older one does not hold them either,
+     * so storing it as the newest would lose them for every device that
+     * reads the record afresh. Its writer pulls and tries again.
+     *
+     * Only for a checkpoint not stored yet: a replay is acknowledged as it
+     * stands, whatever landed after it.
      */
-    private fun versionRefusal(
+    private fun positionRefusal(
         accountId: UUID,
         recordId: String,
         group: List<SnapshotDto>,
-        request: PushRequest,
     ): List<RejectedSnapshotDto>? {
-        val expected = request.expectedSeqByRecordId[recordId] ?: return null
-        if (!movedPast(accountId, recordId, group, expected)) return null
-        return group.refusedAll(RECORD_VERSION_MOVED)
+        val newest = snapshots.newestCheckpointSeq(accountId, recordId)
+            ?: return null
+        val behind = group.filter {
+            it.kind == KIND_CHECKPOINT &&
+                checkNotNull(it.pulledThroughSeq) < newest &&
+                snapshots.findSeq(accountId, it.clientChangeId) == null
+        }
+        if (behind.isEmpty()) return null
+        return group.map {
+            if (it in behind) {
+                it.refusal(
+                    PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT,
+                    "pulledThroughSeq",
+                )
+            } else {
+                it.refusal(RECORD_GROUP_REFUSED, field = null)
+            }
+        }
     }
+
+    /**
+     * What [group] is charged against the account's room, or null when it
+     * does not fit behind the [acceptedBytes] this push already took.
+     *
+     * A group that fits on what it adds is charged that. One that does not,
+     * but carries a checkpoint, is measured instead: stored and compacted
+     * inside a savepoint, the record's bytes read before and after, and
+     * rolled back. What the account would hold after the push is the
+     * figure, so a checkpoint whose compaction frees at least what it adds
+     * is charged nothing and stored however full the account is -- it is a
+     * way out, which the ceiling never refuses (ADR-0035 §4). Measured by
+     * running the same statements the push will run, under the lock it
+     * already holds, so a replay or a concurrent push cannot make the
+     * estimate and the write disagree. Only on a full account, so an
+     * ordinary push never stores twice.
+     */
+    private fun chargeFor(
+        accountId: UUID,
+        recordId: String,
+        group: List<SnapshotDto>,
+        acceptedBytes: Long,
+    ): Long? {
+        val bytes = bytesAdded(accountId, group)
+        if (ceiling.roomFor(accountId, acceptedBytes + bytes)) return bytes
+        if (group.none { it.kind == KIND_CHECKPOINT }) return null
+        val growth = growthAfterCompaction(accountId, recordId, group)
+        if (growth <= 0) return 0
+        return growth.takeIf { ceiling.roomFor(accountId, acceptedBytes + it) }
+    }
+
+    /**
+     * How many bytes [recordId] would hold more after storing [group] and
+     * compacting behind it -- negative when compaction frees more -- with
+     * nothing of it kept.
+     */
+    private fun growthAfterCompaction(
+        accountId: UUID,
+        recordId: String,
+        group: List<SnapshotDto>,
+    ): Long = savepoints.undone {
+        val before = recordBytes(accountId, recordId)
+        storeAndCompact(accountId, group)
+        recordBytes(accountId, recordId) - before
+    }
+
+    private fun storeAndCompact(accountId: UUID, group: List<SnapshotDto>) {
+        val checkpointed = group.filter {
+            store(accountId, it)?.wasAllocated == true &&
+                it.kind == KIND_CHECKPOINT
+        }
+        compact(accountId, checkpointed)
+    }
+
+    private fun recordBytes(accountId: UUID, recordId: String): Long =
+        snapshots
+            .storageFiguresByRecordId(accountId, listOf(recordId))[recordId]
+            ?.bytes ?: 0
 
     /**
      * What storing [group] would add to the account's figure.
@@ -172,9 +283,8 @@ class SyncService(
      * A snapshot already stored adds nothing, so it is not counted: a
      * replay after a lost ack is already in the figure, and counting it
      * again would refuse the pusher's own retry and leave the client holding
-     * rows that are stored (ADR-0035 r4). By change id, as [movedPast]
-     * excludes them, so a batch that was only partly stored is charged for
-     * the part that was not.
+     * rows that are stored (ADR-0035 r4). By change id, so a batch that was
+     * only partly stored is charged for the part that was not.
      *
      * Measured as UTF-8 octets because that is what `octet_length` stores
      * beside each row, so the figure moves by exactly what was checked. Not
@@ -188,26 +298,6 @@ class SyncService(
             .sumOf { it.contentJson.toByteArray(Charsets.UTF_8).size.toLong() }
 
     /**
-     * Whether another writer has moved [recordId] past [expected] since the
-     * pusher last looked.
-     *
-     * The batch's own changes for the record are excluded, which is what
-     * keeps a replay storable: a retry names the same expectation as the
-     * push whose ack was lost, and the versions above it are its own.
-     */
-    private fun movedPast(
-        accountId: UUID,
-        recordId: String,
-        group: List<SnapshotDto>,
-        expected: Long,
-    ): Boolean = snapshots.hasVersionAbove(
-        accountId = accountId,
-        recordId = recordId,
-        seq = expected,
-        exceptClientChangeIds = group.map(SnapshotDto::clientChangeId),
-    )
-
-    /**
      * Stores one snapshot, or finds where a replay of it already sits.
      *
      * Null when the row could be neither stored nor found, which a concurrent
@@ -219,13 +309,9 @@ class SyncService(
         if (existing != null) return StoredSnapshot(existing, wasAllocated = false)
 
         val seq = snapshots.nextSeq(accountId)
-        val stored = snapshots.appendSnapshot(
-            accountId = accountId,
-            seq = seq,
-            recordId = snapshot.recordId,
-            contentJson = snapshot.contentJson,
-            clientChangeId = snapshot.clientChangeId,
-        ) ?: snapshots.findSeq(accountId, snapshot.clientChangeId) ?: return null
+        val stored = snapshots.appendSnapshot(accountId, seq, snapshot.toRow())
+            ?: snapshots.findSeq(accountId, snapshot.clientChangeId)
+            ?: return null
 
         return StoredSnapshot(stored, wasAllocated = stored == seq)
     }
@@ -238,10 +324,12 @@ class SyncService(
      * which device wrote each row, which it deliberately does not. A client
      * recognises its own writes from the sequences `push` handed back.
      *
-     * The cursor returned never passes a row this call did not deliver. It
-     * may lag the log, never lead it: whatever sits above it is still
-     * waiting, and since a cursor only moves forward, leading it once would
-     * lose that change for good.
+     * The cursor returned never passes a row this call did not deliver,
+     * except a checkpoint a later checkpoint of its record supersedes: that
+     * one is left out on purpose, and the later one is past the cursor too.
+     * Otherwise it may lag the log, never lead it: whatever sits above it is
+     * still waiting, and since a cursor only moves forward, leading it once
+     * would lose that change for good.
      */
     @Transactional
     fun pull(caller: AuthenticatedDevice, request: PullRequest): PullResponse {
@@ -316,8 +404,10 @@ class SyncService(
      *
      * Bootstrap needs this: a fresh device derives its settings record id and
      * fetches it directly, rather than decrypting the whole account before it
-     * can render anything. Only the newest version of each is returned --
-     * nothing here is interested in history.
+     * can render anything. Each record comes back as its newest checkpoint
+     * and the deltas still stored, in log order, which is what rebuilds it;
+     * the older checkpoints kept beside the newest are history and are not
+     * sent.
      *
      * The figures are the exception, and they are about the history this
      * call declines to send: how many versions the record holds and what
@@ -334,7 +424,7 @@ class SyncService(
         request: FetchRecordsRequest,
     ): PullResponse {
         val accountId = caller.accountId
-        val rows = snapshots.latestByRecordIds(accountId, request.recordIds)
+        val rows = snapshots.currentByRecordIds(accountId, request.recordIds)
         val figures =
             snapshots.storageFiguresByRecordId(accountId, request.recordIds)
         return PullResponse(
@@ -433,8 +523,10 @@ private val recordIdShape = Regex(RECORD_ID_PATTERN)
  * Every snapshot of a group refused, each with its own fault or as having
  * gone down with the group; null when none of them is at fault.
  */
-private fun List<SnapshotDto>.shapeRefusal(): List<RejectedSnapshotDto>? {
-    val faults = map { it to it.fault() }
+private fun List<SnapshotDto>.shapeRefusal(
+    lastSeq: Long,
+): List<RejectedSnapshotDto>? {
+    val faults = map { it to it.fault(lastSeq) }
     if (faults.none { (_, fault) -> fault != null }) return null
     return faults.map { (row, fault) ->
         fault ?: row.refusal(RECORD_GROUP_REFUSED, field = null)
@@ -452,23 +544,58 @@ private fun List<SnapshotDto>.refusedAll(reason: String) =
 /**
  * What is wrong with this snapshot, or null when nothing is.
  *
- * Both rules are about shape, never about content: an id that is not a
- * lowercase v4 UUID (`doc/adr/0018-records-on-the-wire.md`) and an envelope
- * past the ceiling (`doc/adr/0012-blind-append-only-log.md`). Measuring a
- * string is the furthest this server may go into one -- anything that reads
- * *inside* `contentJson` belongs on the client, whatever it would buy.
+ * Every rule is about shape, never about content: an id that is not a
+ * lowercase v4 UUID (`doc/adr/0018-records-on-the-wire.md`), an envelope
+ * past the ceiling (`doc/adr/0012-blind-append-only-log.md`), and a `kind`
+ * and position that do not agree ([positionFault]). Measuring a string is
+ * the furthest this server may go into one -- anything that reads *inside*
+ * `contentJson` belongs on the client, whatever it would buy.
  *
  * Checked here rather than by bean validation at the binding edge, because
  * `@Valid` can only refuse the whole request and this has to refuse one
  * record and store the rest (`doc/adr/0028-outbox-gate.md`).
  */
-private fun SnapshotDto.fault(): RejectedSnapshotDto? = when {
+private fun SnapshotDto.fault(lastSeq: Long): RejectedSnapshotDto? =
+    envelopeFault() ?: positionFault(lastSeq)
+
+private fun SnapshotDto.envelopeFault(): RejectedSnapshotDto? = when {
     !recordIdShape.matches(recordId) -> refusal(RECORD_ID_MALFORMED, "recordId")
     contentJson.isBlank() -> refusal(SNAPSHOT_CONTENT_BLANK, "contentJson")
     contentJson.length > SNAPSHOT_CONTENT_MAX_LENGTH ->
         refusal(SNAPSHOT_CONTENT_TOO_LARGE, "contentJson")
     else -> null
 }
+
+/**
+ * What is wrong with this row's `kind` and position, given the account's
+ * last sequence before this push.
+ *
+ * A position above [lastSeq] is refused because compaction trusts it: a
+ * checkpoint claiming rows that did not exist when it was taken would
+ * delete deltas pushed after it that it does not contain. A replayed
+ * checkpoint still passes, since the account's last sequence only grows.
+ */
+private fun SnapshotDto.positionFault(lastSeq: Long): RejectedSnapshotDto? =
+    when (kind) {
+        KIND_DELTA -> pulledThroughSeq?.let {
+            refusal(PULLED_THROUGH_SEQ_UNEXPECTED, "pulledThroughSeq")
+        }
+        KIND_CHECKPOINT -> when (pulledThroughSeq) {
+            null -> refusal(PULLED_THROUGH_SEQ_MISSING, "pulledThroughSeq")
+            !in 0..lastSeq ->
+                refusal(PULLED_THROUGH_SEQ_OUT_OF_RANGE, "pulledThroughSeq")
+            else -> null
+        }
+        else -> refusal(SNAPSHOT_KIND_INVALID, "kind")
+    }
+
+/** Only called once [fault] found nothing, so `kind` is known to be set. */
+private fun SnapshotDto.toRow() = NewSnapshot(
+    recordId = recordId,
+    contentJson = contentJson,
+    clientChangeId = clientChangeId,
+    kind = checkNotNull(kind),
+)
 
 private fun SnapshotDto.refusal(reason: String, field: String?) =
     RejectedSnapshotDto(
@@ -494,4 +621,5 @@ private fun Snapshot.toDto() = RemoteSnapshotDto(
     contentJson = contentJson,
     deleted = deleted,
     clientChangeId = clientChangeId,
+    kind = kind,
 )

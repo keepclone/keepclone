@@ -4,9 +4,12 @@ kind: decision
 title: Records on the wire; notes, labels and settings are all records
 area: system
 status: accepted
-built: full
+built: partial
+built_note: >-
+  the settings record is a map document synced by the core (F101); labels
+  and device names as map documents, and the note, are F098's
 decided: 2026-08-01
-revised: [2026-09-16]
+revised: [2026-09-16, 2026-09-17]
 rationale:
   - id: r1
     kind: logical
@@ -39,8 +42,8 @@ rationale:
   - id: r5
     kind: logical
     claim: >-
-      The labels record is a map merged by union with last-write-wins per
-      entry, because two devices creating labels concurrently produce
+      The labels record is a map document merged per key, one register
+      per entry, because two devices creating labels concurrently produce
       different ids and both must survive — which a single
       last-write-wins blob would clobber.
 alternatives:
@@ -89,8 +92,11 @@ The sync log stores **records**: an opaque id and an opaque blob. A note is a
 record. The account's labels are a record. The account's settings are a
 record. The server has exactly one concept and cannot tell them apart.
 
-The **kind lives inside the encrypted payload**. Nothing on the row says what
-it is.
+The **type lives inside the encrypted payload**, as `type` in the header
+sealed in front of the document's bytes. Nothing on the row says what a
+record is; the row's `kind` says only whether it is a checkpoint or a delta,
+and every record writes both
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
 
 ```sql
 seq, account_id, record_id, content_json, deleted, client_change_id
@@ -149,17 +155,16 @@ stale, client pulls, merges, retries) is a sound design. It was rejected:
   currently reads from one place.
 - **It would detect a conflict the merge already resolves.** With
   pull-before-push and a mergeable payload, a stale write converges without
-  anyone being told it happened. *True for the kinds whose apply is a merge
-  (labels, devices); for whole-snapshot kinds a stale push is a blind
-  overwrite, and the client-side gate of
-  [ADR-0027](0027-fork-detection-and-resolution.md) is what catches it.
+  anyone being told it happened. *True for every record: each is a CRDT
+  document, so a stale write merges
+  ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
+  and no type is a whole snapshot a stale push could blindly overwrite.
   Server-side optimistic concurrency stays rejected for the reasons above.*
 
-The legibility cost is paid down directly: a client **purges the predecessor
-in the same flush that pushes a new version** of a mutable-shaped record, so
-the steady state is exactly one row per record. It looks like a mutable
-entity because in practice it is one; the append underneath shows only
-between push and purge.
+The legibility cost is paid down by compaction: a checkpoint push lets go
+of the record's deltas its writer had pulled, so a small record's steady
+state is a checkpoint and a short tail
+([ADR-0016](0016-snapshot-cadence-and-retention.md)).
 
 ## Finding records without downloading everything
 
@@ -232,17 +237,18 @@ One record holds every label, rather than one record per label. A label set
 is tiny (20 labels ≈ 1 KB), so rewriting it on a rename is free, and one
 record means no discovery problem — there is nothing to enumerate.
 
-It is a **map from id to entry**, and a client **merges** it on apply rather
-than overwriting:
+It is a **map from id to entry**, a CRDT map document, so two devices'
+edits **merge** rather than overwrite:
 
 ```
-merge(a, b) = union by id; per id, take the entry with the higher updatedAt
+merge(a, b) = union by id; per id, one register — the later writer by
+              Lamport clock, the peer id breaking a tie
 ```
 
-Union by id, last-write-wins per entry. Two devices creating labels
+Union by id, last-writer-wins per entry. Two devices creating labels
 concurrently produce different ids, so **both survive** — which is the
-clobbering that a single last-write-wins blob would have caused, and the
-reason this is not simply an LWW payload like a note.
+clobbering that a single last-write-wins blob would cause, and the
+reason the set is a map rather than one register.
 
 An entry is in exactly one of four states:
 
@@ -316,7 +322,7 @@ happening — unless doing so injects invisible changes into retained history.*
 
 - `select` in psql carries a record-id predicate; the schema no longer
   documents the domain.
-- Every kind pays append-plus-purge, including ones with no history
+- Every record pays append-plus-compaction, including ones with no history
   requirement.
 - Bootstrap needs two round trips before the first render.
 - A note may reference a label id that resolves through an alias chain, so
@@ -329,6 +335,14 @@ server would learn the shape of the data model permanently. Do not reach for
 it to make ad-hoc SQL nicer; build the decrypting replica instead.
 
 ## Revisions
+
+- **2026-09-17** — Every record is a CRDT document (the maintainer's
+  decision, [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)):
+  a map document gives labels, settings and device names their per-entry
+  merge, compaction behind a checkpoint bounds their rows, and no client
+  purges a predecessor. The record's type is `type` in the sealed header;
+  the settings record is built in the core (`F101`), labels and devices are
+  `F098`'s.
 
 - **2026-09-16** — [ADR-0011](0011-one-snapshot-per-note.md) is superseded by
   [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md), and

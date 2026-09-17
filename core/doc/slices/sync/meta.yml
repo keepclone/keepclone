@@ -1,0 +1,32 @@
+id: sync
+title: The sync engine — every record as sealed deltas and checkpoints, against a server behind a port
+
+owns:
+  - core/crates/keepclone-sync/**
+
+may_depend_on:
+  - slice: crypto
+    via:
+      - core/crates/keepclone-crypto/src/lib.rs
+    why: >-
+      `seal_record` and `open_record` around every row, the keyring they
+      take, and the random bytes a change id is drawn from.
+  - slice: document
+    via:
+      - core/crates/keepclone-document/src/lib.rs
+    why: >-
+      `SyncSurface` — a version, a delta since one, a checkpoint, an
+      import — and `MapRecord`, the document behind a settings record.
+      Never the CRDT behind them.
+  - slice: storage
+    via:
+      - core/crates/keepclone-storage/src/lib.rs
+    why: >-
+      `Storage::transaction`, inside which the engine reads and writes the
+      four sync tables migration 0002 creates, and the `rusqlite` the
+      storage crate re-exports.
+
+approved_exceptions: []
+
+doc:
+  - core/doc/slices/sync/sync.md

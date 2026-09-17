@@ -70,13 +70,12 @@ cd frontend && fvm flutter analyze
 [`frontend/README.md`](../frontend/README.md#testing)
 
 Unit and widget tests, and the only gate on this page whose answer
-depends on nothing but the tree. It reaches no network and no container:
-the one check that talks to a real server lives outside `test/` and is
-[run on purpose](#cd-frontend--fvm-flutter-test-test_live), so which
-containers a developer happens to have running cannot move this result.
+depends on nothing but the tree. It reaches no network and no container,
+so which containers a developer happens to have running cannot move this
+result.
 
 A green suite therefore does not mean the wire was checked. It never
-did; the difference is that it no longer means the opposite either.
+did.
 
 ```sh
 cd frontend && fvm flutter test
@@ -213,7 +212,8 @@ vector files under `core/crates/keepclone-crypto/vectors/`, so a green
 run says the Rust `aead-1` agrees with what the Dart client produced —
 the vectors are the contract between the two, not a fixture. It reaches
 no network and no browser; the wasm half of the same suite is a check of
-its own.
+its own. The live sync tests are `#[ignore]`d, so they are not part of
+it; they have a row of their own below.
 
 One test runs Argon2id at the settled cost of 64 MiB and takes about a
 second; the rest run at a cheap cost, so a slow suite is a regression
@@ -543,46 +543,6 @@ curl localhost:8080/actuator/health
 curl -sI localhost:9090/
 ```
 
-### `cd frontend && fvm flutter test test_live/`
-
-**Who** both · **Reference**
-[`frontend/README.md`](../frontend/README.md#testing)
-
-The only check that catches the client and the server disagreeing about
-the wire format: the real client sync stack, two simulated devices, push
-and cross-device pull against a running backend. Everything else in the
-client stubs the network out.
-
-**Run it whenever a change touches the wire contract** — an endpoint, a
-payload shape, the version header, what a push claims. Nothing else will:
-it is not in `fvm flutter test`, which collects `frontend/test` and only
-that, and `test_live/` is deliberately outside it.
-
-It fails rather than skips on every state that is not "the wire agrees",
-including a stack that answers but predates the branch. Where the stack on
-`:8080` is not built from your branch, give it one of its own rather than
-rebuilding the shared one.
-
-**A full account needs a second run, against a bounded stack.** Every other
-case would meet the ceiling first, so the run that is told a limit checks
-what a full account does and nothing else, and the ordinary run checks the
-rest. Each asserts the stack it was pointed at is the kind it was told, so
-a run against the wrong one fails instead of passing on nothing. The limit
-goes in twice — the stack's own variable, and the define that tells the
-check — and has to be the same figure.
-
-```sh
-cd frontend && fvm flutter test test_live/
-cd frontend && fvm flutter test test_live/ \
-    --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8091
-
-KEEPCLONE_ACCOUNT_STORAGE_DEFAULT_BYTES=4096 WEB_PORT=9092 BACKEND_PORT=8092 \
-    docker compose -p keepclone-bounded up --build -d
-cd frontend && fvm flutter test test_live/ \
-    --dart-define=KEEPCLONE_SERVER_URL=http://localhost:8092 \
-    --dart-define=KEEPCLONE_STORAGE_LIMIT_BYTES=4096
-```
-
 ### `WEB_PORT=<port> BACKEND_PORT=<port> docker compose -p <project> up --build -d`
 
 **Who** both · **Reference**
@@ -600,10 +560,9 @@ stack with only the backend moved would serve an app pointed at the shared
 stack's API and a backend allowing the shared stack's origin.
 
 Reach for it when a check has to run against *this* branch's server, which
-is most often the live sync check above. Every check that talks to a server
-takes an address: `--base-url`, `--web-url`, `--server-url`,
-`--dart-define`. Take it down with the same project name, and `-v` so its
-database goes too.
+is most often the smoke test below. Every check that talks to a server
+takes an address: `--base-url`, `--web-url`, `--server-url`. Take it down
+with the same project name, and `-v` so its database goes too.
 
 ```sh
 WEB_PORT=9091 BACKEND_PORT=8091 \
@@ -633,6 +592,29 @@ stack of your own when it is not the shared one.
 cd backend && python3 tool/smoke_test.py
 cd backend && python3 tool/smoke_test.py \
     --base-url http://localhost:8091 --web-url http://localhost:9091
+```
+
+### `cd core && KEEPCLONE_SERVER_URL=<url> cargo test -p keepclone-core --test live_sync -- --ignored`
+
+**Who** both · **Reference**
+[`core/doc/architecture/sync.md`](../core/doc/architecture/sync.md#the-live-tests)
+
+The core's sync engine through the facade against a real backend: two
+devices converging on concurrent settings edits, a replayed push that
+stores nothing new, a fresh device reading a checkpoint and its tail, a
+record deleted on one device gone on the other. Each test creates its own
+account and a keyring generated locally. Every test is ignored without
+`--ignored`, and fails — never passes vacuously — when the variable is
+unset or the server does not answer.
+
+Run it against a stack of your own, brought up from this branch, after a
+change to the engine, the wire or the backend's sync slice. Never against
+the shared stack: a branch that edits `V1__init.sql` cannot start on the
+shared stack's database volume.
+
+```sh
+cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
+    cargo test -p keepclone-core --test live_sync -- --ignored
 ```
 
 ### `cd frontend && python3 tool/golden_path_check.py`

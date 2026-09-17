@@ -33,11 +33,18 @@ how it's built.
       Keep, or 14 or 30 — before it is purged everywhere
 - [x] Offline-first: works fully with no server, survives app restart
 - [x] Local undo/redo, scoped to the current editing session
-- [x] Sync in both directions: queued changes push, and remote changes
-      pull and are applied to local state
-- [x] Concurrent edits fork rather than overwrite — both sides are kept,
-      the second as a copy
-      ([ADR-0027](adr/0027-fork-detection-and-resolution.md))
+- [ ] Sync in both directions: queued changes push, and remote changes
+      pull and are applied to local state. The core's engine does it for
+      the settings record
+      ([`core/doc/architecture/sync.md`](../core/doc/architecture/sync.md));
+      the app's Dart sync writes whole snapshots the server's wire does not
+      accept, so the app syncs again once its shell runs on the core (F100)
+- [ ] Concurrent edits merge rather than overwrite — every record is a
+      CRDT document
+      ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
+      and a device back past the horizon keeps its side as a copy
+      ([ADR-0027](adr/0027-fork-detection-and-resolution.md)); built for
+      settings in the core, notes are F098
 - [x] End-to-end encryption, on for every account, with no switch and no
       per-note choice — see [`encryption.md`](encryption.md)
 - [x] A passphrase, and a recovery kit any signed-in device can show again
@@ -55,7 +62,7 @@ how it's built.
       the order the app starts on, and it is offered on the main list alone
       ([ADR-0015](adr/0015-ordering-via-rank-strings.md))
 - [x] Settings: theme (light, dark or system), how long the trash keeps a
-      note, and how much quiet earns a version snapshot
+      note, and how much quiet passes before an edit is sealed
 - [x] Checkboxes — one document with a rendering mode on top, so every line
       gains a checkbox when the toggle is on
       ([ADR-0007](adr/0007-checklists-are-a-view.md)). Showing them, ticking

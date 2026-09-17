@@ -35,7 +35,7 @@ The distinction that matters most, and the one easiest to blur:
 |---|---|---|---|
 | Read note content | No | No | No |
 | Tell a note from a label from settings | No | **Yes**, by traffic pattern | Yes |
-| Count records, see their sizes | Yes | Yes | Yes |
+| Count records, see their size buckets | Yes | Yes | Yes |
 | Withhold, roll back or reorder records | No | No | **Yes** |
 | Serve modified client code (web) | No | No | **Yes — fatal** |
 
@@ -46,7 +46,21 @@ self-hosted deployment that adversary is you, which is the point.
 
 ## What the server knows anyway
 
-- **How many records exist**, and how large each one is.
+- **How many records exist**, and how large each row is — to a size
+  bucket, not a byte count. Every sealed payload is padded to a 512-byte
+  floor and to Padmé above it
+  ([ADR-0041](adr/0041-note-payloads-are-padded.md)), so two rows below the
+  floor are one length whatever they hold, and a larger row's length says
+  its size to within a handful of buckets. A small edit and a large one
+  below the floor look the same; a checkbox tick has no length of its own.
+  Padding hides a length and nothing else: when rows are written, and how
+  many, stay in the sequence bullet below.
+- **Whether a row is a checkpoint or a delta.** `kind` travels and is
+  stored in plaintext beside the record id, because pull answers a record
+  with its newest checkpoint and the deltas after it, and the push that
+  stores a checkpoint compacts behind it
+  ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
+  It does not say what type a record is: every record is written as both.
 - **The sequence**: the order writes happened in, and therefore how much
   activity there was between any two pulls.
 - **Device liveness**: how many devices, when each last synced, and how far
@@ -69,9 +83,17 @@ so "work laptop" is not something the server gets to read.
 ## What it deliberately does not know
 
 - **Content** of any record.
-- **What kind** a record is. The kind lives inside the encrypted payload
-  ([ADR-0018](adr/0018-records-on-the-wire.md)), and there is one table, so a
-  note, a label set and a settings blob are indistinguishable rows.
+- **What type** a record is. The type lives in a header inside the
+  encrypted, padded payload ([ADR-0018](adr/0018-records-on-the-wire.md)),
+  and there is one table, so a note, a label set and a settings blob are
+  indistinguishable rows: each is a document whose rows are checkpoints
+  and deltas alike.
+- **How far behind a writer was.** A checkpoint push carries
+  `pulled_through_seq`, the log position its writer had pulled through, so
+  the push can compact the record's deltas at or below it. The push uses it
+  and nothing stores it: a dump holds no per-row trace of how current each
+  writer was, and a host logging requests learns nothing from it that the
+  same device's pull cursor did not already tell it.
 - **When a change was made.** No timestamp is stored on a log row at all
   ([ADR-0012](adr/0012-blind-append-only-log.md)) — a per-write timestamp is
   a precise activity timeline (working hours, sleep, timezone, holidays) and
@@ -139,14 +161,16 @@ absent on an account that has never changed one. Note the trap: decoys can never
 purged, because whichever record survives a cleanup is the real one.
 
 **Everything the payload knows about itself stays inside the ciphertext.**
-The envelope grew fields beyond `kind`: a format generation with
-compatibility bounds ([ADR-0026](adr/0026-payload-format-versioning.md)),
-the causal parent of each version, and fork provenance on conflict copies
-([ADR-0027](adr/0027-fork-detection-and-resolution.md)). All of them are
-encrypted. Outside the ciphertext any one of these is a fingerprint — which
-app version wrote each record, which version begat which, which notes are
-related — handed to the host row by row. The server can act on none of
-them, so it carries none of them.
+A sealed row is a header — the record's type, its format generation and
+compatibility bounds ([ADR-0026](adr/0026-payload-format-versioning.md)) —
+followed by the document's bytes, whose own version vectors say which
+change builds on which; fork provenance on a copy
+([ADR-0027](adr/0027-fork-detection-and-resolution.md)) goes there too.
+All of it is encrypted and padded. Outside the ciphertext any one of these
+is a fingerprint — which app version wrote each record, which version
+begat which, which notes are related — handed to the host row by row. The
+server can act on none of them, so it carries none of them. The one thing
+about a row it does carry in the clear, `kind`, it acts on.
 
 **What the server does learn per request is the client's API version**, a
 `Keepclone-Api-Version` header ([ADR-0029](adr/0029-api-version-negotiation.md))
@@ -258,14 +282,6 @@ out remotely keeps its local data — deleting it would destroy unsynced work in
 the legitimate case while achieving nothing in the hostile one.
 
 ## Still to build
-
-- **Padded note payloads.** Once a note's rows are CRDT deltas
-  ([ADR-0040](adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)),
-  a row's length would say what kind of edit it was — a checkbox tick has
-  one length, every time. [ADR-0041](adr/0041-note-payloads-are-padded.md)
-  pads every note payload to a 512-byte floor and Padmé above it, so a
-  length below the floor says nothing and a checkpoint's says the note's
-  size to a handful of buckets. Timing and count stay in the row above.
 
 - **Encryption at rest on the device**, per the section above.
 - **Integrity.** Nothing currently detects a host that withholds or rolls

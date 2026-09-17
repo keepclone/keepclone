@@ -11,7 +11,7 @@ built_note: >-
   the document, sync, search, the five ports, the DOM shell, the
   re-plumbed Flutter shell, and the deletion of the Dart underside.
 decided: 2026-09-16
-revised: [2026-09-16]
+revised: [2026-09-16, 2026-09-17]
 rationale:
   - id: r1
     kind: preference
@@ -230,9 +230,11 @@ this decision; the rewrite is the one-off.
 
 The client is restarted. The Dart domain is rewritten in Rust, the
 Flutter presentation is re-plumbed and partly emptied, and a DOM shell is
-built from nothing. What is carried over untouched: the backend, the wire,
-the design at the repository root, and what the Dart client knows about
-Keep, which it teaches the core as the specification until step three.
+built from nothing. What is carried over: the backend and its wire, which
+change only as the sync decisions they carry do
+([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)), the
+design at the repository root, and what the Dart client knows about Keep,
+which it teaches the core as the specification until step three.
 
 ## To change
 
@@ -262,6 +264,11 @@ keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
 
 ## Revisions
+
+- **2026-09-17** — The core gained its sync engine and the facade an
+  account over it (`F101`), speaking ADR-0040's wire at API version 1; the
+  Dart client stops syncing until the Flutter
+  shell is re-plumbed (`F100`), which r7's order already allows.
 
 - **2026-09-16** — `F096` stood the core up and proved the two claims it
   could sink on. r5 held as written: SQLite runs in a Web Worker over the

@@ -79,7 +79,8 @@ class TombstoneCollectionTest @Autowired constructor(
         api.push(
             deviceA,
             """{"snapshots":[{"client_change_id":"${UUID.randomUUID()}",
-               "record_id":"$recordId","content_json":"{}"}]}""",
+               "record_id":"$recordId","content_json":"{}",
+               "kind":"delta"}]}""",
         )
         api.purgeRecord(deviceA, recordId)
         return recordId

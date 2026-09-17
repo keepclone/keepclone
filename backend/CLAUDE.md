@@ -38,15 +38,28 @@ enough to launch Gradle — do not add a system JDK requirement.
   thing to break without noticing. If a feature seems to need the plaintext,
   that feature belongs on the client (ADR-0001).
 - **Store only what the server must know.** No device id, no client
-  timestamps, no change-type discriminator on a log row. Before adding a
-  column, name what breaks without it (ADR-0012).
+  timestamps, nothing on a log row that says what a record is, and no
+  writer's pull position. A row's `kind` (`checkpoint` or `delta`) is there
+  because pull cannot answer with the newest checkpoint without it
+  (ADR-0040); a checkpoint push's `pulled_through_seq` is used by that push
+  and never stored, since kept it would record how far behind each writer
+  was. Before adding a column, name what breaks without it (ADR-0012).
 - **The account comes from the authenticated principal, never from a
   request body.** Take it from `AuthenticatedDevice`. Every query filters by
   `account_id`. Isolation must not be a filter someone can forget.
-- **The snapshot log is append-only, with one exception.** Never update a row,
-  and never delete *part* of a note's history as a side effect of ordinary
-  work. Deleting rows is legitimate only through the two explicit purge
-  endpoints, which are atomic server-side (ADR-0013, ADR-0016).
+- **The snapshot log is append-only, with two exceptions.** Never update a
+  row. Deleting rows is legitimate through the two explicit purge endpoints,
+  which are atomic server-side (ADR-0013, ADR-0016), and through the one
+  deletion ordinary work may do: compaction, in the push that stores a
+  checkpoint. Nothing else deletes part of a record's history.
+- **Compaction deletes a delta only at or below the checkpoint's
+  `pulled_through_seq`** — never up to the checkpoint's own `seq`, which
+  would drop a delta pushed between its writer's pull and the checkpoint —
+  and a checkpoint whose position is below its record's newest stored
+  checkpoint is refused, because pull answers a record with its newest
+  checkpoint and the deltas still stored, and that older checkpoint's
+  compaction already deleted deltas the new one lacks
+  (`doc/architecture/wire-contract.md`).
 - **`snapshots:purge` must refuse to delete the highest `seq` for a note.**
   The purge list comes from client-side logic; this rail is what stops a
   buggy client from deleting a note's only remaining content.

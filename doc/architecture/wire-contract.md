@@ -9,12 +9,13 @@ learns from it. The client-side ordering that drives these calls is
 
 ```sql
 seq, account_id, record_id, content_json, deleted, client_change_id,
-content_bytes
+kind, content_bytes
 ```
 
-Seven columns, and the server's knowledge of a record is exhausted by its
-identity and its size
-([ADR-0012](../adr/0012-blind-append-only-log.md)).
+Eight columns, and the server's knowledge of a record is exhausted by its
+identity, its size, and whether a row is a document's full state or a
+change to it ([ADR-0012](../adr/0012-blind-append-only-log.md),
+[ADR-0040](../adr/0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)).
 
 - **`seq` is per-account**, allocated by a counter on `accounts` under the
   account's advisory lock. Per-account because a server-wide sequence leaks
@@ -28,8 +29,16 @@ identity and its size
 - **No timestamps.** Order comes from `seq`. A per-write timestamp is a
   precise activity timeline and buys nothing the design needs. Times the UI
   wants travel inside the payload.
+- **`kind` is `checkpoint` or `delta`**, absent on a tombstone. What a
+  record *is* stays in the envelope; `kind` says what a row's size and place
+  in `seq` already implied.
+- **No pull position.** A checkpoint push carries `pulled_through_seq`, the
+  cursor its writer had pulled through, and the push uses it to compact.
+  Stored, it would be a per-row history of how far behind each writer was,
+  which a dump could read; in transit it says nothing the pull's own cursor
+  did not ([`doc/security.md`](../security.md)).
 - **`content_bytes` is generated, not sent.** Postgres computes it from
-  `content_json` and stores it, so it is not a seventh thing a client tells
+  `content_json` and stores it, so it is not one more thing a client tells
   the server — it is the size the server could always have measured, written
   down once so that summing it never touches the envelope
   ([ADR-0016](../adr/0016-snapshot-cadence-and-retention.md)). It is what
@@ -40,16 +49,19 @@ identity and its size
 ## Content is opaque
 
 Everything leaves the device in an envelope — `{"v":1,"enc":"aead-1",…}`,
-written by `SyncCodec` — and the server stores it without opening it
-([ADR-0001](../adr/0001-server-never-reads-note-content.md)). Every account is
-encrypted, with no switch and no per-note choice
+sealed by the core's `seal_record` — and the server stores it without
+opening it ([ADR-0001](../adr/0001-server-never-reads-note-content.md)).
+Every account is encrypted, with no switch and no per-note choice
 ([ADR-0005](../adr/0005-end-to-end-encryption-is-always-on.md)); the format and
 the key hierarchy are specified in [`doc/encryption.md`](../encryption.md).
 
-That the codec is the *only* thing that changed to get here is the point of
-the envelope: the server stores the same opaque string it always did, and the
-one interface change on the client was passing the record id in, because it is
-bound as additional authenticated data.
+What is sealed is a small header — the record's `type` and its format
+generation — and then the document's bytes, padded to 512 bytes or the
+Padmé length above it
+([ADR-0041](../adr/0041-note-payloads-are-padded.md)). So `content_json`
+says a row's size to a bucket and nothing of what the record is; the
+record id is bound as additional authenticated data, so a row cannot be
+moved onto another record.
 
 `enc: "none"` remains a legal value and older records still open, but nothing
 writes them. Readable server-side data therefore comes from a **decrypting
@@ -58,75 +70,77 @@ replica** — which is just another device — rather than from a mode in the ap
 ## A push is atomic per record
 
 **A push is atomic per record, and preserves the batch's order.** The server
-groups a batch by record and rejects a group whole if any snapshot in it is
+groups a batch by record and rejects a group whole if any row in it is
 invalid, storing the rest and naming what it refused — a 200 carrying
 `rejected: [{client_change_id, field, reason}]`, since part of the request
 succeeded ([ADR-0012](../adr/0012-blind-append-only-log.md)). So a record the
 server will never accept — one over the size ceiling — costs that record its
 delivery and costs no other record anything. Per record rather than per
-snapshot, so a version chain is never half stored. The batch is walked once
+row, so a record's rows are never half stored. The batch is walked once
 in the order it arrived and refused records are stepped over, so request
 order becomes `seq` order exactly, interleaved records included. The client
 deletes only the rows the ack named: on this contract "the push succeeded"
-is no longer a single fact.
+is not a single fact.
 
-## A push names what it supersedes
+## A push is checked for shape and position, never for a race
 
-**A push claims, per record, the version it believes it is superseding, and
-the server refuses a record another writer has moved past it.** The claim is
-`expected_seq_by_record_id`, a map beside `snapshots`: one key per record in
-the batch, whose value is the `seq` that device thinks is the record's newest
-and `0` when it thinks the account has no version of it yet. Zero is the
-position before the first sequence — what `accounts.last_seq` starts at and
-what an unset pull cursor means — so a record's first version and its
-hundredth go through one comparison.
+**A row carries its `kind`, and a checkpoint its `pulled_through_seq`.** A row
+is refused, through the same per-record channel, under a stable code naming
+the field: `kind_invalid` when `kind` is absent or neither value,
+`pulled_through_seq_missing` on a checkpoint without a position,
+`pulled_through_seq_unexpected` on a delta with one,
+`pulled_through_seq_out_of_range` for a position below zero or above the
+account's last `seq` before this push, and
+`pulled_through_seq_behind_checkpoint` for a new checkpoint whose position
+is below its record's newest stored checkpoint. The last is not permanent:
+the core's engine answers it by pulling, sealing the record again from what
+it now holds and pushing once more, in the same pass, holding nothing. A
+replay is never checked against it, so a lost ack is still acknowledged.
 
-A record is refused when the log holds a version of it above the named `seq`
-that this batch did not write, ignoring tombstones. The refusal comes back
-through the same per-record channel as any other, under
-`reason: "record_version_moved"` and no `field`, since nothing in the bytes
-is at fault; every other record in the batch is stored and the answer stays a
-200.
+There is no claim about the version a push supersedes and no refusal for
+racing another writer. A record's rows are CRDT changes that merge wherever
+they land, so a write between a device's pull and its push is not something
+to refuse over.
 
-**A record nobody claimed is checked against nothing.** A client that sends
-no map pushes exactly as it did before the field existed, which is why it is
-additive and why the API floor did not move
-([ADR-0029](../adr/0029-api-version-negotiation.md)).
+## A checkpoint push compacts its record; reads send the newest checkpoint
 
-This closes the gap the client's own outbox gate cannot see into: the gate
-reads the record's head, and the push that follows is a second round trip, in
-which another device can land a version
-([ADR-0027](../adr/0027-fork-detection-and-resolution.md)). The claim is over
-`seq` and never over the parent inside the payload — `seq` is the server's
-own plaintext column, so checking it teaches a blind server nothing it did
-not already store ([ADR-0001](../adr/0001-server-never-reads-note-content.md)).
+**In the push that stores a checkpoint**, the server deletes that record's
+deltas with `seq` at or below the checkpoint's `pulled_through_seq`, and all
+but the `keepclone.sync.checkpoints-kept` newest checkpoints (three by
+default). Tombstones stay.
 
-**A coordination mechanism, not a security control**, the same shape the
-record id pattern already states about itself: a client may name any sequence
-it likes and a large one passes everything, exactly as it may write a payload
-claiming a parent it never read. What this closes is the race between honest
-devices (`doc/security.md`).
+**`/sync/pull` and `/sync/records:fetch` send a record as its newest
+checkpoint and the deltas still stored.** A checkpoint a later checkpoint of
+its record supersedes is left out; the older ones kept are history and are
+never sent. The cursor still advances past what was left out, since the
+checkpoint that supersedes it lies past the cursor too. `records:fetch`
+returns each named record's rows in `seq` order, and its
+`storage_by_record_id` counts every stored row.
 
-## A stale expectation must not refuse the pusher's own replay
+## A checkpoint holds only what its writer had pulled
 
 ```yaml
 trap:
   binds:
     - backend/src/main/kotlin/com/keepclone/backend/sync/**
-    - frontend/lib/sync/**
+    - core/crates/keepclone-sync/src/**
 ```
 
-The obvious implementation compares the claimed `seq` against the record's
-newest one. That breaks idempotent retry the first time a client loses an
-ack: its rows are already stored, so the record's newest version is *above*
-the expectation the retry names — written by the retrying device itself — and
-the push is refused for racing nobody.
+The obvious rule — a checkpoint supersedes every row of its record before it
+in the log — loses edits. A device pulls through `seq` 40, another device
+pushes a delta at 41, and the first device's checkpoint lands at 42: the
+delta is behind the checkpoint in the log and not in it. Only the position
+the writer names says which deltas the checkpoint holds, so compaction
+deletes up to `pulled_through_seq` and never up to the checkpoint's own
+`seq`, and a position above the account's last `seq` is refused because it
+would delete deltas pushed after the checkpoint was taken.
 
-The comparison must therefore exclude the batch's own `client_change_id`s for
-that record. By change id rather than by "is the newest one ours", so a batch
-that was only partly stored replays too. Without it, "a replayed push stores
-nothing new and consumes no sequence" is gone, and with it every client that
-ever loses a response is wedged.
+The same holds between checkpoints. A device that pulled through 40 and
+checkpoints after another device's checkpoint at 45 compacted up to 44
+would store a newest checkpoint without the deltas 41–44, which are already
+gone — so a checkpoint whose position is below its record's newest stored
+checkpoint is refused, and the newest checkpoint plus the deltas still
+stored is always the whole record.
 
 ## Attachments
 
@@ -198,25 +212,33 @@ and draws the note without the picture
 with `account_full`**
 ([ADR-0035](../adr/0035-an-accounts-storage-is-bounded.md)). On a push it
 comes back through the per-record channel like every other refusal —
-`rejected` names each snapshot of the record, no `field`, and the status
+`rejected` names each row of the record, no `field`, and the status
 stays 200 while every record that fits is stored. On an upload it is a
 **507** `{"error": "account_full"}`. A fresh code rather than
 `content_too_large` or `blob_too_large`, because it says nothing about the
 bytes: the same record or blob is accepted the moment the account frees
 room, where the other two never will be.
 
+**A checkpoint is charged net of the compaction it triggers.** A record's
+rows that do not fit on what they add are still stored when they carry a
+checkpoint whose compaction frees at least what they add, and are charged
+only their growth otherwise — a checkpoint is how a full account shrinks
+its own history, and the ceiling never refuses a way out.
+
 **The client treats it as a state of the account, not a refusal of a row**
 ([ADR-0028](../adr/0028-outbox-gate.md) §3). Either answer makes the
 account full: the refused rows stay queued and hold nothing, and until
-there is room no push and no upload goes out, while deletes, both purges,
-pulls and downloads carry on. It reads `GET /account/storage` right after
+there is room no upload goes out and the only rows pushed are checkpoints —
+the core's engine folds each record's queued deltas into one, once a
+storage read shows no room — while deletes, both purges, pulls and
+downloads carry on. It reads `GET /account/storage` right after
 the refusal and takes that figure as the baseline; room is a later read with
 less stored, a higher limit or no limit, and what waited then goes out on
 its own. A picture refused `blob_too_large` is marked on the device and not
 sent again until the user asks for a sync
 ([`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md#a-full-account-and-a-picture-too-large)).
 
-Only what adds bytes can be refused. A replayed snapshot is not counted —
+Only what adds bytes can be refused. A replayed row is not counted —
 it is stored already — and neither is an upload of a blob the account
 holds, so a retry after a lost ack is answered exactly as it would have been.
 The two purges, deleting a blob and replacing key material never ask at
@@ -237,6 +259,6 @@ trap:
     - backend/src/main/kotlin/com/keepclone/backend/sync/**
 ```
 
-A client with a naive `DateTime` was unparseable by the server for that
-reason. Retired by ADR-0012 — no timestamp crosses the wire any more — but
-worth knowing if one is ever reintroduced.
+A client with a naive `DateTime` is unparseable by a server expecting an
+offset. ADR-0012 puts no timestamp on the wire, so nothing trips over it
+today; it is worth knowing if one is ever introduced.

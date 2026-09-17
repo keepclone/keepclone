@@ -50,7 +50,8 @@ class KeyMaterialApiTest @Autowired constructor(
     /** One push, so the account's `last_seq` leaves 0. */
     private fun aSnapshot(): String = """
         {"snapshots":[{"client_change_id":"${UUID.randomUUID()}",
-           "record_id":"${UUID.randomUUID()}","content_json":"{}"}]}
+           "record_id":"${UUID.randomUUID()}","content_json":"{}",
+           "kind":"delta"}]}
     """.trimIndent()
 
     /** Shaped like the real thing, so a round trip proves something. */
