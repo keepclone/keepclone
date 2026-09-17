@@ -30,7 +30,7 @@ use crate::records::RecordDocument;
 use crate::status::error_types;
 use crate::store::{self, OutboxRow, QuarantineRow, RecordRow};
 use crate::wire::{PulledRow, RowKind};
-use crate::{fork, rebuild};
+use crate::{account_records, fork, rebuild};
 
 /// Why a row was held, and what it turned out to be if it got that far.
 pub(crate) struct Unapplied {
@@ -49,19 +49,23 @@ pub(crate) fn unapplied(
 }
 
 /// What reading a row needs: the keys, the app version a hold is stamped
-/// with, and the time a copy a fork makes is stamped with.
+/// with, the time a copy a fork makes is stamped with, and the settings
+/// record's id, which says which account record a tombstone's entries
+/// belong in.
 pub struct Reader<'a> {
     pub keyring: &'a Keyring,
     pub app_version: &'a str,
     pub now_millis: i64,
+    pub settings_id: &'a str,
 }
 
 impl Reader<'_> {
-    /// One row of a pull page. A tombstone forgets its record; a row
-    /// carrying one of this device's change ids retires that outbox row
-    /// (its ack was lost) and is not imported, and neither is a row whose
-    /// `seq` this process pushed. A note a fork resets is added to
-    /// `resets`.
+    /// One row of a pull page. A tombstone forgets its record, after
+    /// merging a labels or devices record the settings do not point at
+    /// into the one they do. A row carrying one of this device's change
+    /// ids retires that outbox row (its ack was lost) and is not
+    /// imported, and neither is a row whose `seq` this process pushed. A
+    /// note a fork resets is added to `resets`.
     pub fn apply_pulled(
         &self,
         db: &Connection,
@@ -70,6 +74,12 @@ impl Reader<'_> {
         resets: &mut BTreeSet<String>,
     ) -> Result<(), SyncError> {
         if row.deleted {
+            account_records::merge_deleted_into_adopted(
+                db,
+                &row.record_id,
+                self.settings_id,
+                self.now_millis,
+            )?;
             return store::forget_record(db, &row.record_id);
         }
         if own_sequences.remove(&row.seq) {

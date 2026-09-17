@@ -386,6 +386,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             keyring: &self.keyring,
             app_version: &self.config.app_version,
             now_millis: self.clock.now_millis(),
+            settings_id: &self.settings_id,
         };
         let resets = &mut self.reset_records;
         self.storage

@@ -19,6 +19,12 @@ fn temporary_location() -> String {
     path.to_str().unwrap().to_owned()
 }
 
+fn holds(bytes: &[u8], needle: &str) -> bool {
+    bytes
+        .windows(needle.len())
+        .any(|at| at == needle.as_bytes())
+}
+
 #[test]
 fn a_row_written_before_closing_is_read_after_reopening() {
     let location = temporary_location();
@@ -32,6 +38,34 @@ fn a_row_written_before_closing_is_read_after_reopening() {
         reopened.get("device_name").unwrap().as_deref(),
         Some("the laptop")
     );
+    let _ = std::fs::remove_file(&location);
+}
+
+/// The value is big enough to spill out of its page and is overwritten by
+/// a later session, because that is what leaves bytes behind: content
+/// freed inside a page goes with the page that is rewritten over it, while
+/// the overflow pages a shrinking value releases keep what they held
+/// unless `secure_delete` zeroes them. A record's document is exactly such
+/// a value, and it shrinks in a session long after the one that wrote it.
+#[test]
+fn a_value_overwritten_is_not_left_in_the_database_file() {
+    let location = temporary_location();
+    let mut storage = Storage::open(&location).unwrap();
+    storage.migrate().unwrap();
+    let removed = "Taxes-and-what-they-cost-";
+    storage.set("labels", &removed.repeat(500)).unwrap();
+    storage.close().unwrap();
+
+    let mut storage = Storage::open(&location).unwrap();
+    storage.set("labels", "Groceries").unwrap();
+    storage.close().unwrap();
+
+    let file = std::fs::read(&location).unwrap();
+
+    assert!(!holds(&file, removed));
+    // The same search finds what the row holds now, so it cannot pass by
+    // looking for something the file could never carry in the clear.
+    assert!(holds(&file, "Groceries"));
     let _ = std::fs::remove_file(&location);
 }
 

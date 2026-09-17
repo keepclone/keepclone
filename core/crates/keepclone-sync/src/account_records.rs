@@ -3,10 +3,23 @@
 //! **Adopt and republish.** The labels and devices records have random
 //! ids behind a pointer in the settings record (`doc/encryption.md`), so
 //! two devices creating one at the same time each point the settings at
-//! their own, and the settings map keeps one pointer. A device whose
-//! record lost republishes its entries into the one the settings point
-//! at; the maps merge by key. A record that never left the device is
-//! forgotten, one the server holds stays there unread.
+//! their own, and the settings map keeps one pointer. A device holding a
+//! record the settings do not point at republishes its entries into the
+//! one they do — whoever created it — and then deletes it from the
+//! account: its rows carry names, and a name the account removed may not
+//! survive in a record nobody reads. A record that never left the device
+//! is forgotten instead; one the server holds is tombstoned, and the next
+//! pass sends the DELETE.
+//!
+//! **A merge writes the losing record's entries, not its changes.** They
+//! are replayed into the adopted record through the record type's own
+//! rules, as a rebuild replays what a cut does not hold, so what the
+//! adopted record takes in is this device's own writes and none of the
+//! losing record's history. Importing that history instead would survive
+//! the cut that follows: a cut keeps the change each peer has at the
+//! record's frontier, and a merged history sits exactly there. The merge
+//! marks the adopted record `cut_due` all the same — writing an entry
+//! back can itself put a `purged` over a name (ADR-0040).
 //!
 //! **One active label per name.** Two devices creating the same name
 //! leave two active labels; whichever device reads them first aliases
@@ -17,7 +30,7 @@
 //! writes `purged` back over it — a write that removes a name, so the
 //! record owes a cut and the rename's own history leaves the account.
 
-use keepclone_document::{Labels, MapRecord, SyncSurface};
+use keepclone_document::{Devices, Labels, MapRecord, SyncSurface};
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
@@ -25,7 +38,7 @@ use crate::engine::{CheckpointPolicy, Edited, SyncEngine, merge_edit};
 use crate::fetch::stored_settings;
 use crate::header::RecordType;
 use crate::ports::{Clock, Http};
-use crate::store;
+use crate::store::{self, RecordRow};
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// Republishes and collapses, each write due now so this pass seals
@@ -49,8 +62,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 }
 
-/// Merges every record of `record_type` this device created, other than
-/// the one `adopted`, into that one.
+/// Merges every record of `record_type` this device holds other than
+/// `adopted` into that one, and deletes each from the account.
 fn republish(
     db: &Connection,
     record_type: RecordType,
@@ -60,29 +73,122 @@ fn republish(
     let Some(adopted) = adopted else {
         return Ok(());
     };
-    // Until the adopted record's rows have arrived there is nothing to
-    // merge into; a later pass does it.
-    if store::record(db, adopted)?.is_none_or(|record| record.tombstoned) {
-        return Ok(());
-    }
-    for mut own in store::records_of_type(db, record_type.wire_name())? {
-        if !own.created_here || own.record_id == adopted {
+    for losing in store::records_of_type(db, record_type.wire_name())? {
+        if losing.record_id == adopted {
             continue;
         }
-        let entries = MapRecord::from_local(&own.document)?;
-        let edited = match record_type {
-            RecordType::Labels => Edited::Labels(&entries),
-            _ => Edited::Devices(&entries),
-        };
-        merge_edit(db, adopted, &edited, now)?;
-        let never_sent = !own.has_checkpoint && own.delivered_version.is_none();
-        if never_sent {
-            store::forget_record(db, &own.record_id)?;
-        } else {
-            own.created_here = false;
-            store::save_record(db, &own)?;
+        if !merge_into(db, adopted, record_type, &losing.document, now)? {
+            continue;
         }
+        delete_from_account(db, &losing)?;
     }
+    Ok(())
+}
+
+/// Replays a record the settings do not point at into the one they do,
+/// and answers whether the losing record may now be deleted.
+///
+/// Until the adopted record's own rows have arrived there is nothing to
+/// merge into, so nothing is deleted either; the pass that brings them
+/// does it. A merge that changed the adopted record leaves it owing a cut.
+fn merge_into(
+    db: &Connection,
+    adopted: &str,
+    record_type: RecordType,
+    document: &[u8],
+    now: i64,
+) -> Result<bool, SyncError> {
+    let Some(record) = store::record(db, adopted)? else {
+        return Ok(false);
+    };
+    if record.tombstoned {
+        return Ok(false);
+    }
+    if document.is_empty() {
+        return Ok(true);
+    }
+    let replayed = MapRecord::from_local(document)?
+        .entries()
+        .into_iter()
+        .map(|(key, value)| (key, Some(value)))
+        .collect();
+    let into = if record.document.is_empty() {
+        MapRecord::new()
+    } else {
+        MapRecord::from_local(&record.document)?
+    };
+    let at = now / 1000;
+    let written = match record_type {
+        RecordType::Labels => {
+            let mut labels = Labels::over(into);
+            labels.replay(&replayed, at)?;
+            merge_edit(db, adopted, &Edited::Labels(labels.record()), now)?
+        }
+        _ => {
+            let mut devices = Devices::over(into);
+            devices.replay(&replayed, at)?;
+            merge_edit(db, adopted, &Edited::Devices(devices.record()), now)?
+        }
+    };
+    if written {
+        store::mark_cut_due(db, adopted)?;
+    }
+    Ok(true)
+}
+
+/// The merged record leaves the account: forgotten outright when the
+/// server holds no row of it, tombstoned otherwise so the next pass sends
+/// the DELETE. Nothing of its document is kept either way — it carries the
+/// names the adopted record now holds.
+fn delete_from_account(
+    db: &Connection,
+    losing: &RecordRow,
+) -> Result<(), SyncError> {
+    let never_sent = losing.created_here
+        && !losing.has_checkpoint
+        && losing.delivered_version.is_none();
+    store::forget_record(db, &losing.record_id)?;
+    if never_sent {
+        return Ok(());
+    }
+    let tombstone = RecordRow {
+        tombstoned: true,
+        created_here: losing.created_here,
+        ..RecordRow::new(&losing.record_id, &losing.record_type)
+    };
+    store::save_record(db, &tombstone)
+}
+
+/// A record the account has deleted, merged into the adopted one before
+/// this device forgets it: another device may have written into it, and
+/// that write is not the account's to lose. Anything but a labels or
+/// devices record the settings do not point at is nothing to merge, and
+/// the caller forgets it as it always did.
+pub(crate) fn merge_deleted_into_adopted(
+    db: &Connection,
+    record_id: &str,
+    settings_id: &str,
+    now: i64,
+) -> Result<(), SyncError> {
+    let Some(losing) = store::record(db, record_id)? else {
+        return Ok(());
+    };
+    let record_type = RecordType::from_wire(&losing.record_type);
+    let Some(record_type) = record_type else {
+        return Ok(());
+    };
+    let Some(settings) = stored_settings(db, settings_id)? else {
+        return Ok(());
+    };
+    let adopted = match record_type {
+        RecordType::Labels => settings.labels_record_id(),
+        RecordType::Devices => settings.devices_record_id(),
+        RecordType::Note | RecordType::Settings => return Ok(()),
+    };
+    let Some(adopted) = adopted.filter(|id| id != record_id) else {
+        return Ok(());
+    };
+    merge_into(db, &adopted, record_type, &losing.document, now)?;
     Ok(())
 }
 

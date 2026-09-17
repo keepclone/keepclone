@@ -163,6 +163,88 @@ fn labels_records_created_on_two_devices_converge_on_the_adopted_one() {
     assert_eq!(on_phone, on_laptop);
 }
 
+/// The id of the record of `record_type` the settings point at, and the
+/// other of the two ids, which they do not.
+fn adopted_and_losing(
+    device: &mut Device,
+    first: &str,
+    second: &str,
+) -> (String, String) {
+    let settings_id = device.settings_id();
+    let settings = Settings::over(device.record(&settings_id).unwrap());
+    let adopted = settings.labels_record_id().unwrap();
+    let losing = if adopted == first { second } else { first };
+    assert_ne!(adopted, losing);
+    (adopted, losing.to_owned())
+}
+
+/// No row the server holds of the record carries a document: a tombstone
+/// is all that is left of it, or it never got there.
+fn no_document_is_left(account: &Account, record_id: &str) -> bool {
+    account
+        .server
+        .rows_of(record_id)
+        .iter()
+        .all(|row| row.content_json.is_none())
+}
+
+/// The server holds the record's tombstone and nothing else.
+fn only_a_tombstone_is_left(account: &Account, record_id: &str) -> bool {
+    let rows = account.server.rows_of(record_id);
+    rows.len() == 1 && rows[0].deleted
+}
+
+#[test]
+fn a_labels_record_the_settings_left_leaves_the_server_and_every_device() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    let (from_laptop, _) = create_label(&mut laptop, "Work");
+    let (from_phone, _) = create_label(&mut phone, "Home");
+
+    laptop.settle();
+    phone.settle();
+    laptop.settle();
+    phone.settle();
+    laptop.settle();
+
+    let (adopted, losing) =
+        adopted_and_losing(&mut laptop, &from_laptop, &from_phone);
+    assert!(no_document_is_left(&account, &losing));
+    for device in [&mut laptop, &mut phone] {
+        assert!(device.record(&losing).is_none());
+        let mut names: Vec<String> = entries_of(device, &adopted)
+            .iter()
+            .map(|entry| format!("{entry:?}"))
+            .collect();
+        names.sort();
+        assert!(names.iter().any(|name| name.contains("Work")), "{names:?}");
+        assert!(names.iter().any(|name| name.contains("Home")), "{names:?}");
+        assert_nothing_is_kept_sealed(device);
+    }
+}
+
+#[test]
+fn the_cut_a_merge_owes_is_written_once_and_the_passes_go_quiet() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    create_label(&mut laptop, "Work");
+    create_label(&mut phone, "Home");
+    laptop.settle();
+    phone.settle();
+    laptop.settle();
+    phone.settle();
+    laptop.settle();
+    let pushed = account.server.pushes();
+
+    phone.settle();
+    laptop.settle();
+    phone.settle();
+
+    assert_eq!(account.server.pushes(), pushed);
+}
+
 #[test]
 fn labels_created_with_one_name_on_two_devices_collapse_to_one() {
     let account = Account::new();
@@ -563,6 +645,85 @@ fn a_cut_whose_push_did_not_land_still_cuts_when_it_does() {
     assert_eq!(kinds_of(&account, &labels_id), ["checkpoint"]);
     assert!(!server_holds(&account, &labels_id, "Taxes"));
     assert!(server_holds(&account, &labels_id, "Spare"));
+}
+
+/// A labels record another device created, injected as its whole history:
+/// one label named `name`, deleted for good where `purged` says so, which
+/// leaves the name in the history the row carries.
+fn a_labels_record_on_the_server(
+    account: &Account,
+    name: &str,
+    purged: bool,
+) -> (String, String) {
+    let record_id = new_random_id().unwrap();
+    let label_id = new_random_id().unwrap();
+    let mut labels = Labels::over(MapRecord::new());
+    labels.create(&label_id, name, 1).unwrap();
+    if purged {
+        labels.purge(&label_id, 2).unwrap();
+    }
+    let document = labels.record().export_checkpoint().unwrap();
+    let envelope =
+        sealed_row(&account.keyring, &record_id, RecordType::Labels, &document);
+    account.server.inject(&record_id, "checkpoint", &envelope);
+    (record_id, label_id)
+}
+
+/// A merge takes in the losing record's history, names the account
+/// removed included, so the adopted record owes a cut of its own.
+#[test]
+fn a_merge_cuts_the_adopted_record_so_a_name_it_brings_in_does_not_stay() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let (labels_id, _) = create_label(&mut laptop, "Work");
+    laptop.settle();
+    let (orphan, taxes) =
+        a_labels_record_on_the_server(&account, "Taxes", true);
+    assert!(server_holds(&account, &orphan, "Taxes"));
+
+    laptop.settle();
+    laptop.settle();
+
+    assert!(only_a_tombstone_is_left(&account, &orphan));
+    assert!(!server_holds(&account, &labels_id, "Taxes"));
+    assert!(!stored_holds(&mut laptop, &labels_id, "Taxes"));
+    assert_eq!(
+        Labels::over(laptop.record(&labels_id).unwrap()).entry(&taxes),
+        Some(LabelEntry::Purged)
+    );
+}
+
+/// The write a device made into a record it did not create reaches the
+/// adopted record through the tombstone: the deleting device merged what
+/// it held, which was not that write, so the merge the tombstone asks for
+/// is what keeps it.
+#[test]
+fn a_tombstone_carries_a_record_the_settings_left_into_the_adopted_one() {
+    let account = Account::new();
+    let mut tablet = account.device();
+    let (orphan, _) = a_labels_record_on_the_server(&account, "Taxes", false);
+    tablet.pass();
+    assert!(tablet.record(&orphan).is_some());
+    // Written while the tablet is offline, so the deleting device never
+    // sees it and only the merge the tombstone asks for can keep it.
+    add_label(&mut tablet, &orphan, "Trips");
+
+    let mut laptop = account.device();
+    let (labels_id, _) = create_label(&mut laptop, "Work");
+    laptop.settle();
+    laptop.settle();
+    tablet.settle();
+
+    assert!(tablet.record(&orphan).is_none());
+    assert!(only_a_tombstone_is_left(&account, &orphan));
+    let mut names: Vec<String> = entries_of(&mut tablet, &labels_id)
+        .iter()
+        .map(|entry| format!("{entry:?}"))
+        .collect();
+    names.sort();
+    for name in ["Taxes", "Trips", "Work"] {
+        assert!(names.iter().any(|shown| shown.contains(name)), "{names:?}");
+    }
 }
 
 /// A device that had not seen the purge writes the name into a whole

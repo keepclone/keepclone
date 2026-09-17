@@ -41,6 +41,12 @@ impl Storage {
     /// [`web::install_vfs`] must have installed in this worker first.
     pub fn open(location: &str) -> Result<Self, StorageError> {
         let connection = backend::open(location)?;
+        // A page SQLite frees keeps whatever it held until something else
+        // is written over it, so a label's name outlives the record that
+        // dropped it (ADR-0040's cut). `secure_delete` zeroes what is
+        // freed instead. It is a property of the connection, not of the
+        // file, so every `open` sets it rather than a migration once.
+        connection.pragma_update(None, "secure_delete", "ON")?;
         Ok(Self { connection })
     }
 
