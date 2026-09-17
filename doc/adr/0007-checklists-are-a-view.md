@@ -6,7 +6,7 @@ area: client
 status: superseded
 built: full
 decided: 2026-07-31
-revised: [2026-08-25, 2026-09-16]
+revised: [2026-08-25, 2026-09-16, 2026-09-17]
 rationale:
   - id: r1
     kind: empirical
@@ -275,6 +275,18 @@ function, and an edge would need reasoning this record does not make.
   order because there is one list and a sink is a move. The reasoning here
   describes the seam AppFlowy did not have, and the four attributes it kept
   inside `data` become fields of the block.
+
+  Revised the same day: ADR-0039 now holds a note's body as one text with
+  attributes per line, so the paragraph above describes a model that was
+  built once and then replaced. A checklist is again a mode over lines,
+  a register on the note; a tick sets an attribute and moves nothing, and
+  the checked section is a view, so the rank this record needed has no
+  job there either.
+
+  Revised on 2026-09-17: ADR-0039 gives each checklist line a rank
+  again, for another job than this record's. A drag rewrites ranks and
+  never the text, so the same item dragged on two devices comes out
+  once and an edit stays with it; `order` returns as `rank`.
 
 - **2026-08-25** — Written up from what `F008`, `F009` and `F010` actually
   built. The record settled the model and said nothing about the shape it

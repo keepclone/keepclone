@@ -1,0 +1,61 @@
+# document — a note, its editor and its bytes
+
+```text
+src/model.rs         the note as plain values: Line, Heading, Key,
+                     LineAttribute, Mark, RichText, Note, Order (keys,
+                     placements, the one-level view), Checklist (the
+                     view), Anchor, AttachmentRef, MetaKey
+src/rank.rs          ADR-0015's rank_between, ported from the Dart client
+src/document.rs      trait Document: reads, primitive writes on the body,
+                     a key minted from a newline, commit, undo groups,
+                     anchors, the sync surface; DocumentError,
+                     ImportOutcome
+src/editor.rs        the editing rules over &mut D, one commit each;
+  editor/text.rs       characters, marks, the bullet, the title,
+                       registers, the sets
+  editor/lines.rs      return, markers continued and renumbered,
+                       backspace at a line's start, forward delete,
+                       headings
+  editor/checklist.rs  checkboxes, the tick, indent, the drag, the cross,
+                       a nested row as one item
+  editor/ranks.rs      placements: ranks where lines are placed, ties
+                       apart
+src/marker.rs        markers after leading spaces, their arithmetic
+src/session.rs       Session<D>: the pending toggle, the armed automatic
+                     edit, the typing step over an injected Clock,
+                     anchors; what a shell drives
+src/loro/            LoroDocument, the one implementation, and body.rs,
+                     how a line's attributes sit on its \n; the only
+                     module that names `loro`
+tests/               operations, checklist, rank, session, undo,
+                     convergence, sync_surface, document; support/ builds
+                     notes and pairs of devices
+examples/state_size  ADR-0039's size gate, printed as a table
+```
+
+## The rule that makes it a slice
+
+**It knows what a note is and nothing about where one goes.** No wire, no
+envelope, no padding, no record id, no storage: the crate hands out bytes
+and takes bytes, and ADR-0040's sync is the caller's. No plaintext index
+either; `Note::plaintext()` is all a search gets.
+
+## Where the cut runs inside it
+
+**The editing rules are written once, over the trait.** `editor` and
+`session` never name the CRDT, so a second implementation behind
+`Document` is a sibling of `src/loro/` and not a second editor
+(ADR-0039 r6). The Cargo manifest is the only other place `loro` is
+named. `cairn arch check` does not open `.rs` files, so this registry
+cannot hold that line; `grep -rlE '(^|[^:[:alnum:]_])loro::'` over the
+crate's `src/`, outside `src/loro/`, returning nothing is what does.
+
+## What reaches it
+
+No shell yet. `may_depend_on` is empty because the crate depends on no
+other slice; the facade (`application`) wiring it in is F098's and
+F099's, and that edge is written on the facade's slice when it lands.
+The `playground` slice reaches it, as a developer tool for reviewing it.
+
+The specification of the document and every operation is
+[`../../architecture/document.md`](../../architecture/document.md).

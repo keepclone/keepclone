@@ -1,5 +1,13 @@
 # The note editor screen
 
+> **The operations here have a successor.** ADR-0039 moves every edit
+> into the Rust core, and
+> [`core/doc/architecture/document.md`](../../../core/doc/architecture/document.md)
+> is to be their specification: a note's body is one text with
+> attributes per line there, a marker stays text on the line and showing
+> checkboxes is a register on the note. The layout, the controls and the
+> traps below still describe the app that runs.
+
 The layout, the controls and the one gesture that attaches a label. The state
 behind all of it is [`editor.md`](editor.md).
 

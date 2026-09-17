@@ -1,0 +1,17 @@
+[package]
+name = "keepclone-document"
+description = "A note as a CRDT document: the model, the operations, undo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+# ADR-0039: the one CRDT crate, pinned exactly (ADR-0010). Only this
+# manifest and src/loro/ may name it; the editor speaks to the trait.
+loro = "=1.16.0"

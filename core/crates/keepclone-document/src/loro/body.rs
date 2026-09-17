@@ -1,0 +1,314 @@
+//! How the body sits in Loro: one root `LoroText`, lines on its `\n`s.
+//!
+//! ```text
+//! character marks  bold, italic, underline: value true, ExpandType::After
+//! line attributes  heading, checked, key, placement: a mark over exactly
+//!                  the \n that ends the line, ExpandType::None, whose
+//!                  value is {value, line: "<counter>@<peer>"}, the id of
+//!                  that \n
+//! ```
+//!
+//! **Why a line attribute's value names its `\n`.** A mark's two anchors
+//! are elements of the sequence beside the `\n`. Text another device
+//! inserts at either boundary *concurrently* with the mark interleaves
+//! with those anchors by peer id, so it can land inside the range: a
+//! return typed at the start of the next line while this device ticks
+//! the line above came out ticked on both devices (F097, step 3). So a
+//! value is read per key over each maximal run of characters carrying
+//! it: a run holding one `\n` gives that `\n` the value, and a run
+//! holding several gives it only to the `\n` whose id the value names.
+//!
+//! **Why a mark and not a map from the `\n`'s id.** Loro's undo
+//! re-inserts a deleted `\n` under a new id, and restores the marks it
+//! carried. A map keyed by id would lose the attributes of every line an
+//! undone join, delete or drag brings back; a mark keeps them, and the
+//! one-`\n` rule above reads the restored `\n` whatever its id now is.
+//!
+//! A default is written as a value (`0`, `false`, `0` for no key, and a
+//! placement of parent `0` and rank `""`) and never as an unmark, so a range left over
+//! from an earlier value cannot speak for a `\n` that is not its own. Characters that are not `\n` are never read
+//! for a line attribute.
+
+use std::collections::HashMap;
+
+use loro::cursor::{PosType, Side};
+use loro::{
+    ExpandType, LoroText, LoroValue, StyleConfig, StyleConfigMap, TextDelta,
+};
+
+use crate::model::{
+    Heading, Key, Line, LineAttribute, Mark, Marks, RichText, Span,
+};
+use crate::rank;
+
+const HEADING: &str = "heading";
+const CHECKED: &str = "checked";
+const KEY: &str = "key";
+const PLACEMENT: &str = "placement";
+const PARENT: &str = "parent";
+const RANK: &str = "rank";
+const LINE_KEYS: [&str; 4] = [HEADING, CHECKED, KEY, PLACEMENT];
+const VALUE: &str = "value";
+const LINE: &str = "line";
+
+/// The expand rule of every key the body uses. Loro does not store it,
+/// so every document this crate opens is configured with it.
+pub fn styles() -> StyleConfigMap {
+    let mut styles = StyleConfigMap::new();
+    for mark in Mark::ALL {
+        // After: a character typed at the end of a bold run is bold, on
+        // this device and on one that receives it.
+        let expand = ExpandType::After;
+        styles.insert(mark.key().into(), StyleConfig { expand });
+    }
+    for key in LINE_KEYS {
+        // None: a line's attribute never reaches text typed beside its
+        // \n (but see the module doc for text typed concurrently).
+        let expand = ExpandType::None;
+        styles.insert(key.into(), StyleConfig { expand });
+    }
+    styles
+}
+
+/// The key an attribute is stored under.
+pub fn key_of(attribute: &LineAttribute) -> &'static str {
+    match attribute {
+        LineAttribute::Heading(_) => HEADING,
+        LineAttribute::Checked(_) => CHECKED,
+        LineAttribute::Key(_) => KEY,
+        LineAttribute::Placement { .. } => PLACEMENT,
+    }
+}
+
+/// The mark value that gives the `\n` named `line` the attribute.
+pub fn attribute_value(attribute: LineAttribute, line: String) -> LoroValue {
+    let value = match attribute {
+        LineAttribute::Heading(heading) => LoroValue::I64(heading.level()),
+        LineAttribute::Checked(checked) => LoroValue::Bool(checked),
+        LineAttribute::Key(key) => LoroValue::I64(stored_key(key)),
+        LineAttribute::Placement { parent, rank } => {
+            let mut placement: HashMap<String, LoroValue> = HashMap::new();
+            placement.insert(PARENT.into(), LoroValue::I64(stored_key(parent)));
+            let rank = LoroValue::from(rank.unwrap_or_default());
+            placement.insert(RANK.into(), rank);
+            LoroValue::from(placement)
+        }
+    };
+    let mut fields: HashMap<String, LoroValue> = HashMap::new();
+    fields.insert(VALUE.into(), value);
+    fields.insert(LINE.into(), LoroValue::from(line));
+    LoroValue::from(fields)
+}
+
+/// The id of the body character at Unicode position `at`, spelled
+/// `<counter>@<peer>`.
+pub fn character_id(text: &LoroText, at: usize) -> Option<String> {
+    let (peer, counter) = character_identity(text, at)?;
+    Some(format!("{counter}@{peer}"))
+}
+
+/// The key minted from the body character at `at`: FNV-1a over its peer
+/// and counter, little-endian, so every platform mints the same one.
+pub fn minted_key(text: &LoroText, at: usize) -> Option<Key> {
+    let (peer, counter) = character_identity(text, at)?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let bytes = peer.to_le_bytes().into_iter().chain(counter.to_le_bytes());
+    for byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Some(hash.max(1))
+}
+
+fn character_identity(text: &LoroText, at: usize) -> Option<(u64, i32)> {
+    let event = text.convert_pos(at, PosType::Unicode, PosType::Event)?;
+    let id = text.get_cursor(event, Side::Middle)?.id?;
+    Some((id.peer, id.counter))
+}
+
+/// A key as the document stores it: its bits as an i64, 0 for none.
+fn stored_key(key: Option<Key>) -> i64 {
+    i64::from_ne_bytes(key.unwrap_or(0).to_ne_bytes())
+}
+
+fn read_key(stored: i64) -> Option<Key> {
+    Some(u64::from_ne_bytes(stored.to_ne_bytes())).filter(|key| *key != 0)
+}
+
+/// The Unicode position of the `\n` that ends line `line`, if the body
+/// has one there.
+pub fn newline_of(body: &str, line: usize) -> Option<usize> {
+    body.chars()
+        .enumerate()
+        .filter(|(_, character)| *character == '\n')
+        .nth(line)
+        .map(|(at, _)| at)
+}
+
+/// The attributes one segment of the delta carries.
+type Attributes = HashMap<String, LoroValue>;
+
+/// The run of characters that carry one identical value of one key.
+#[derive(Default)]
+struct Run {
+    value: Option<LoroValue>,
+    /// The run's `\n`s: (line index, body position).
+    newlines: Vec<(usize, usize)>,
+}
+
+/// Reads the body into lines. See the module doc for the rule a line
+/// attribute is read by.
+pub fn read_lines(text: &LoroText) -> Vec<Line> {
+    let mut reader = Reader::default();
+    for item in text.to_delta() {
+        if let TextDelta::Insert { insert, attributes } = item {
+            let attributes: Attributes =
+                attributes.into_iter().flatten().collect();
+            reader.segment(text, &insert, &attributes);
+        }
+    }
+    reader.finish(text)
+}
+
+#[derive(Default)]
+struct Reader {
+    lines: Vec<Line>,
+    spans: Vec<Span>,
+    runs: [Run; 4],
+    position: usize,
+}
+
+impl Reader {
+    fn segment(&mut self, text: &LoroText, insert: &str, attrs: &Attributes) {
+        for (key, run) in LINE_KEYS.iter().zip(0..) {
+            let value = attrs
+                .get(*key)
+                .filter(|value| !matches!(value, LoroValue::Null))
+                .cloned();
+            if value != self.runs[run].value {
+                self.close(text, run);
+                self.runs[run].value = value;
+            }
+        }
+        let marks = marks_of(attrs);
+        let mut pieces = insert.split('\n').peekable();
+        while let Some(piece) = pieces.next() {
+            self.push_text(piece, marks);
+            if pieces.peek().is_some() {
+                self.end_line();
+            }
+        }
+    }
+
+    fn push_text(&mut self, piece: &str, marks: Marks) {
+        if piece.is_empty() {
+            return;
+        }
+        self.position += piece.chars().count();
+        self.spans.push(Span {
+            text: piece.to_owned(),
+            marks,
+        });
+    }
+
+    fn end_line(&mut self) {
+        let index = self.lines.len();
+        for run in &mut self.runs {
+            run.newlines.push((index, self.position));
+        }
+        let spans = std::mem::take(&mut self.spans);
+        self.lines.push(Line {
+            text: RichText::from_spans(spans),
+            ..Line::default()
+        });
+        self.position += 1;
+    }
+
+    fn close(&mut self, text: &LoroText, run: usize) {
+        let closed = std::mem::take(&mut self.runs[run]);
+        let Some((value, line_id)) = closed.value.as_ref().and_then(unpack)
+        else {
+            return;
+        };
+        let owners: Vec<usize> = match closed.newlines.as_slice() {
+            [(index, _)] => vec![*index],
+            several => several
+                .iter()
+                .filter(|(_, at)| {
+                    character_id(text, *at).as_deref() == Some(line_id)
+                })
+                .map(|(index, _)| *index)
+                .collect(),
+        };
+        for index in owners {
+            if let Some(line) = self.lines.get_mut(index) {
+                apply(line, LINE_KEYS[run], value);
+            }
+        }
+    }
+
+    fn finish(mut self, text: &LoroText) -> Vec<Line> {
+        for run in 0..LINE_KEYS.len() {
+            self.close(text, run);
+        }
+        // An empty body has no lines. Characters after the last \n (the
+        // only line's \n deleted on one device while typed into on the
+        // other, or a final \n not delivered yet) are a line all the
+        // same, with no attributes; the next body write adds its \n.
+        if !self.spans.is_empty() {
+            let spans = std::mem::take(&mut self.spans);
+            self.lines.push(Line {
+                text: RichText::from_spans(spans),
+                ..Line::default()
+            });
+        }
+        self.lines
+    }
+}
+
+/// The stored value and the `\n` id of a line attribute's mark value.
+fn unpack(value: &LoroValue) -> Option<(&LoroValue, &str)> {
+    let LoroValue::Map(fields) = value else {
+        return None;
+    };
+    let Some(LoroValue::String(line)) = fields.get(LINE) else {
+        return None;
+    };
+    Some((fields.get(VALUE)?, line.as_str()))
+}
+
+fn apply(line: &mut Line, key: &str, value: &LoroValue) {
+    match (key, value) {
+        (HEADING, LoroValue::I64(level)) => {
+            line.heading = Heading::from_level(*level);
+        }
+        (CHECKED, LoroValue::Bool(checked)) => line.checked = *checked,
+        (KEY, LoroValue::I64(key)) => line.key = read_key(*key),
+        (PLACEMENT, LoroValue::Map(placement)) => {
+            line.parent = match placement.get(PARENT) {
+                Some(LoroValue::I64(key)) => read_key(*key),
+                _ => None,
+            };
+            // A value rank_between would refuse as a bound reads as no
+            // rank, so nothing malformed reaches it.
+            line.rank = match placement.get(RANK) {
+                Some(LoroValue::String(rank)) => Some(rank.to_string())
+                    .filter(|r| !r.is_empty() && rank::is_insertable(r)),
+                _ => None,
+            };
+        }
+        _ => {}
+    }
+}
+
+/// A mark is on only where its value is `true`; an unmark stores null.
+fn marks_of(attributes: &Attributes) -> Marks {
+    let mut marks = Marks::default();
+    for (key, value) in attributes {
+        let on = matches!(value, LoroValue::Bool(true));
+        if let Some(mark) = Mark::ALL.iter().find(|m| m.key() == key) {
+            marks = marks.with(*mark, on);
+        }
+    }
+    marks
+}

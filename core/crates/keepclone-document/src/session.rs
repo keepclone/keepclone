@@ -1,0 +1,465 @@
+//! What a shell drives while a note is open.
+//!
+//! Three pieces of state live here and never in the document, because
+//! the document cannot tell them apart from nothing:
+//!
+//! - **the pending toggle.** Bold pressed under a caret changes what
+//!   the next keystroke at that caret carries, and nothing else.
+//! - **the armed automatic edit.** `* ` becoming `• `, or the marker a
+//!   return writes on a marked line, is taken back by the backspace that
+//!   immediately follows it. Every other operation disarms it, and so
+//!   does [`Session::caret_moved`], which the shell calls for a caret
+//!   move no operation caused.
+//! - **the typing step** (D13). Typing and deleting characters is one
+//!   undo step until [`TYPING_STEP_MILLISECONDS`] have passed since the
+//!   step's first edit, any other operation runs, the caret moves, or an
+//!   import changes the body. The [`Clock`] is given, so a test decides
+//!   what time it is.
+//!
+//! The backspace takes the automatic edit back through the document's
+//! undo, so it is exactly one undo step, and the editor ends the typing
+//! step before writing it so the two never merge.
+
+use std::ops::Range;
+
+use crate::document::{Document, DocumentError, ImportOutcome};
+use crate::editor::{self, Body, Edit};
+use crate::model::{
+    Anchor, AttachmentRef, Checklist, Heading, Mark, MetaKey, MetaValue, Note,
+};
+
+/// How long a run of typing stays one undo step, from its first edit.
+pub const TYPING_STEP_MILLISECONDS: u64 = 1000;
+
+/// What time it is, in milliseconds from any fixed origin.
+pub trait Clock {
+    fn now_milliseconds(&self) -> u64;
+}
+
+/// A toggle pressed under a caret, for the next insert at that caret.
+struct PendingMarks {
+    at: usize,
+    marks: Vec<(Mark, bool)>,
+}
+
+/// One open note: the document, and what lives only while it is open.
+pub struct Session<D: Document> {
+    document: D,
+    clock: Box<dyn Clock>,
+    pending: Option<PendingMarks>,
+    armed: bool,
+    typing_since: Option<u64>,
+}
+
+impl<D: Document> Session<D> {
+    pub fn new(document: D, clock: Box<dyn Clock>) -> Self {
+        Self {
+            document,
+            clock,
+            pending: None,
+            armed: false,
+            typing_since: None,
+        }
+    }
+
+    pub fn document(&self) -> &D {
+        &self.document
+    }
+
+    pub fn into_document(self) -> D {
+        self.document
+    }
+
+    pub fn note(&self) -> Note {
+        self.document.note()
+    }
+
+    pub fn checklist(&self) -> Checklist {
+        Checklist::of(&self.document.lines())
+    }
+
+    pub fn shows_checkboxes(&self) -> bool {
+        Body::shows_checkboxes(&self.document)
+    }
+
+    pub fn plaintext(&self) -> String {
+        self.note().plaintext()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.note().is_empty()
+    }
+
+    /// Forgets the pending toggle, disarms the automatic edit and ends
+    /// the typing step: the caret went somewhere no operation took it.
+    pub fn caret_moved(&mut self) {
+        self.pending = None;
+        self.armed = false;
+        self.end_typing_step();
+    }
+
+    fn end_typing_step(&mut self) {
+        if self.typing_since.take().is_some() {
+            self.document.end_undo_group();
+        }
+    }
+
+    /// Runs an operation that is not typing: whatever was pending, armed
+    /// or being typed belonged to the caret before it.
+    fn run(
+        &mut self,
+        operation: impl FnOnce(&mut D) -> Result<Edit, DocumentError>,
+    ) -> Result<Edit, DocumentError> {
+        self.caret_moved();
+        let edit = operation(&mut self.document)?;
+        self.armed = edit.automatic;
+        Ok(edit)
+    }
+
+    /// Runs a character edit inside the typing step, opening a new step
+    /// when there is none or the current one has run its time.
+    fn type_in(
+        &mut self,
+        operation: impl FnOnce(&mut D) -> Result<Edit, DocumentError>,
+    ) -> Result<Edit, DocumentError> {
+        self.armed = false;
+        let now = self.clock.now_milliseconds();
+        let current = self.typing_since.filter(|since| {
+            now.saturating_sub(*since) < TYPING_STEP_MILLISECONDS
+        });
+        if current.is_none() {
+            self.end_typing_step();
+            self.document.begin_undo_group()?;
+            self.typing_since = Some(now);
+        }
+        let edit = operation(&mut self.document)?;
+        if edit.automatic {
+            // The editor ended the step before the automatic commit.
+            self.typing_since = None;
+            self.armed = true;
+        }
+        Ok(edit)
+    }
+
+    // ---- typing ------------------------------------------------------
+
+    pub fn insert_text(
+        &mut self,
+        at: usize,
+        text: &str,
+    ) -> Result<Edit, DocumentError> {
+        let pending = match self.pending.take() {
+            Some(p) if p.at == at => p.marks,
+            _ => Vec::new(),
+        };
+        self.type_in(|document| {
+            editor::insert_text(document, at, text, &pending)
+        })
+    }
+
+    pub fn delete_text(
+        &mut self,
+        range: Range<usize>,
+    ) -> Result<Edit, DocumentError> {
+        self.pending = None;
+        self.type_in(|document| editor::delete_text(document, range))
+    }
+
+    /// Backspace with a collapsed caret at body position `caret`: takes
+    /// the armed automatic edit back if there is one, joins at a line's
+    /// start, and deletes the character before the caret otherwise.
+    pub fn backspace(&mut self, caret: usize) -> Result<Edit, DocumentError> {
+        if self.armed {
+            self.caret_moved();
+            let undone = self.document.undo()?;
+            return Ok(Edit {
+                changed: undone,
+                ..Edit::default()
+            });
+        }
+        let body = Body::read(&self.document);
+        if body.is_empty() {
+            return match caret {
+                0 => Ok(Edit::unchanged()),
+                _ => Err(DocumentError::RangeOutOfBounds {
+                    start: caret,
+                    end: caret,
+                    len: 0,
+                }),
+            };
+        }
+        let line = body.line_at(caret);
+        if caret == body.start(line) {
+            return self.join_with_previous(line);
+        }
+        self.delete_text(caret - 1..caret)
+    }
+
+    /// Forward delete with a collapsed caret at body position `caret`
+    /// ([`editor::delete_forward`]). A character it deletes is typing, as
+    /// a backspace's is; at a line's end it runs as the join a backspace
+    /// runs. Either way the armed automatic edit is disarmed, which only a
+    /// backspace takes back.
+    pub fn delete_forward(
+        &mut self,
+        caret: usize,
+    ) -> Result<Edit, DocumentError> {
+        let body = Body::read(&self.document);
+        let inside = caret < body.editable_len()
+            && caret < body.end(body.line_at(caret));
+        if inside {
+            self.pending = None;
+            return self.type_in(|d| editor::delete_forward(d, caret));
+        }
+        self.run(|document| editor::delete_forward(document, caret))
+    }
+
+    pub fn split_line(&mut self, at: usize) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::split_line(document, at))
+    }
+
+    pub fn join_with_previous(
+        &mut self,
+        line: usize,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::join_with_previous(document, line))
+    }
+
+    // ---- marks and headings ------------------------------------------
+
+    /// Over a range, toggles the mark in the document. Under a caret
+    /// (an empty range), toggles what the next insert there carries.
+    pub fn toggle_mark(
+        &mut self,
+        range: Range<usize>,
+        mark: Mark,
+    ) -> Result<Edit, DocumentError> {
+        if !range.is_empty() {
+            let run = |d: &mut D| editor::toggle_mark(d, range, mark);
+            return self.run(run);
+        }
+        let on = !self.mark_is_on(range.clone(), mark)?;
+        self.armed = false;
+        let mut marks = match self.pending.take() {
+            Some(p) if p.at == range.start => p.marks,
+            _ => Vec::new(),
+        };
+        marks.retain(|(other, _)| *other != mark);
+        marks.push((mark, on));
+        let at = range.start;
+        self.pending = Some(PendingMarks { at, marks });
+        Ok(Edit::unchanged())
+    }
+
+    /// What the mark's button shows. Over a range: whether every
+    /// character of it but its `\n`s carries the mark. Under a caret: the
+    /// pending toggle if there is one, else the mark of the character
+    /// before the caret.
+    pub fn mark_is_on(
+        &self,
+        range: Range<usize>,
+        mark: Mark,
+    ) -> Result<bool, DocumentError> {
+        let body = Body::read(&self.document);
+        let len = body.editable_len();
+        if range.start > range.end || range.end > len {
+            let (start, end) = (range.start, range.end);
+            return Err(DocumentError::RangeOutOfBounds { start, end, len });
+        }
+        if !range.is_empty() {
+            let runs = body.character_runs(range);
+            let carries = |at| body.marks_at(at).is_some_and(|m| m.has(mark));
+            return Ok(!runs.is_empty()
+                && runs.into_iter().all(|run| run.clone().all(carries)));
+        }
+        let pending = self.pending.as_ref().filter(|p| p.at == range.start);
+        if let Some((_, on)) = pending
+            .and_then(|p| p.marks.iter().find(|(other, _)| *other == mark))
+        {
+            return Ok(*on);
+        }
+        Ok(body.marks_before(range.start).has(mark))
+    }
+
+    pub fn clear_marks(
+        &mut self,
+        range: Range<usize>,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::clear_marks(document, range))
+    }
+
+    pub fn set_heading(
+        &mut self,
+        line: usize,
+        heading: Heading,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::set_heading(document, line, heading))
+    }
+
+    // ---- checklists --------------------------------------------------
+
+    pub fn show_checkboxes(&mut self) -> Result<Edit, DocumentError> {
+        self.run(editor::show_checkboxes)
+    }
+
+    pub fn hide_checkboxes(
+        &mut self,
+        delete_checked: bool,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|d| editor::hide_checkboxes(d, delete_checked))
+    }
+
+    pub fn set_checked(
+        &mut self,
+        line: usize,
+        checked: bool,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::set_checked(document, line, checked))
+    }
+
+    pub fn uncheck_all(&mut self) -> Result<Edit, DocumentError> {
+        self.run(editor::uncheck_all)
+    }
+
+    pub fn delete_checked_items(&mut self) -> Result<Edit, DocumentError> {
+        self.run(editor::delete_checked_items)
+    }
+
+    pub fn append_item(&mut self) -> Result<Edit, DocumentError> {
+        self.run(editor::append_item)
+    }
+
+    pub fn indent(&mut self, line: usize) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::indent(document, line))
+    }
+
+    pub fn outdent(&mut self, line: usize) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::outdent(document, line))
+    }
+
+    pub fn drag(
+        &mut self,
+        line: usize,
+        gap: usize,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::drag(document, line, gap))
+    }
+
+    pub fn delete_line(&mut self, line: usize) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::delete_line(document, line))
+    }
+
+    // ---- title, registers, sets --------------------------------------
+
+    pub fn title_insert(
+        &mut self,
+        at: usize,
+        text: &str,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::title_insert(document, at, text))
+    }
+
+    pub fn title_delete(
+        &mut self,
+        range: Range<usize>,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::title_delete(document, range))
+    }
+
+    pub fn set_meta(
+        &mut self,
+        key: MetaKey,
+        value: MetaValue,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::set_meta(document, key, value))
+    }
+
+    pub fn add_label(&mut self, id: &str) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::add_label(document, id))
+    }
+
+    pub fn remove_label(&mut self, id: &str) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::remove_label(document, id))
+    }
+
+    pub fn add_attachment(
+        &mut self,
+        reference: &AttachmentRef,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::add_attachment(document, reference))
+    }
+
+    pub fn remove_attachment(
+        &mut self,
+        hash: &str,
+    ) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::remove_attachment(document, hash))
+    }
+
+    // ---- undo, anchors and sync --------------------------------------
+
+    /// Reverts this device's newest step, then keeps ticked items whole
+    /// ([`Session::keep_ticked_items_whole`]): a step taken back can tick
+    /// an item again that a row added since sits under unticked.
+    pub fn undo(&mut self) -> Result<bool, DocumentError> {
+        self.caret_moved();
+        let undone = self.document.undo()?;
+        self.keep_ticked_items_whole()?;
+        Ok(undone)
+    }
+
+    pub fn redo(&mut self) -> Result<bool, DocumentError> {
+        self.caret_moved();
+        let redone = self.document.redo()?;
+        self.keep_ticked_items_whole()?;
+        Ok(redone)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.document.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.document.can_redo()
+    }
+
+    /// A caret to hold across an import (D14): hand it back to
+    /// [`Session::resolve`] afterwards, never keep the offset.
+    pub fn anchor(&self, at: usize) -> Result<Anchor, DocumentError> {
+        self.document.anchor(at)
+    }
+
+    pub fn resolve(&self, anchor: &Anchor) -> Result<usize, DocumentError> {
+        self.document.resolve(anchor)
+    }
+
+    /// Applies what another device wrote. The pending toggle and the
+    /// armed edit stay, since a remote edit is not something this user
+    /// did; an import that changes the body ends the typing step, as the
+    /// CRDT's own undo grouping does. Then keeps ticked items whole
+    /// ([`Session::keep_ticked_items_whole`]).
+    pub fn import(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<ImportOutcome, DocumentError> {
+        let before = self.typing_since.map(|_| self.document.lines());
+        let outcome = self.document.import(bytes)?;
+        if before.is_some_and(|lines| lines != self.document.lines()) {
+            self.end_typing_step();
+        }
+        self.keep_ticked_items_whole()?;
+        Ok(outcome)
+    }
+
+    /// Unticks every ticked item holding an unticked row, in a commit of
+    /// its own that is no undo step of this device. The unticks follow
+    /// from the lines alone, so every device importing the same changes
+    /// writes the same ones, and two equal writes converge.
+    fn keep_ticked_items_whole(&mut self) -> Result<(), DocumentError> {
+        let document = &mut self.document;
+        if editor::untick_items_holding_unticked_rows(document)? {
+            document.commit_outside_undo();
+        }
+        Ok(())
+    }
+}

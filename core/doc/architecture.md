@@ -10,8 +10,10 @@ over it, and what is proven on each target.
 > **What is built.** The workspace, the crypto suite against one vector
 > set, SQLite on both targets with a migration mechanism, and a facade
 > both bindings expose — the two claims ADR-0038 could sink on, proven.
-> Nothing here knows what a note is yet; the document, the wire, the
-> five ports and the shells arrive with the tasks that follow.
+> The note document is a crate of its own, specified in
+> [`core/doc/architecture/document.md`](architecture/document.md) and not
+> yet reached by the facade; the wire, the five ports and the shells
+> arrive with the tasks that follow.
 
 ```text
 CD  the workspace                                 (dashed: generated)
@@ -30,13 +32,21 @@ CD  the workspace                                 (dashed: generated)
                           ┆
  frontend/packages/keepclone_core/lib/src/rust/ ┄┘
    the Dart half of the Flutter binding, generated, committed
+
+ crates/keepclone-document        a note as a CRDT document: model,
+   editor, session, loro/         editor, undo; no shell reaches it yet
+          ▲
+ playground/                      the document in a page, for review;
+   src/lib.rs, www/, driver/      a developer tool, not a shell
 ```
 
 | Page | What you will find there |
 |---|---|
-| [How the core is cut](slices/README.md) | Five slices — three crates and two bindings — what each owns, the edges Cargo enforces and the registry maps, and why the Dart package under `frontend/` is the core's |
+| [How the core is cut](slices/README.md) | Seven slices — four crates, two bindings and the playground — what each owns, the edges Cargo enforces and the registry maps, and why the Dart package under `frontend/` is the core's |
 | [The crypto crate](architecture/crypto.md) | `aead-1` against `doc/encryption.md`: the surface and how it mirrors the Dart suite, the six vector files and where they come from, what the vectors forced on the Rust API, and the pin on `p` restated for Rust |
 | [Storage on two targets](architecture/storage.md) | One `rusqlite` on both, where the file lives on each, the OPFS pool VFS and why it exists only in a worker, the migration list, the two build-time facts a wasm build fails on, and the fallback that was not taken |
+| [The note document](architecture/document.md) | The specification of a note and every edit on it: the model as built, how it sits in Loro and why, each operation and its rule, undo, what two devices converge to and the anomalies accepted, the sync surface, and the decisions taken with it |
+| [The document playground](architecture/playground.md) | Two sessions of the note document in a page and a headless driver for the maintainer's scenarios: how to build, serve and drive it, what it does not prove, and why it is a workspace member |
 | [The two bindings](architecture/bindings.md) | `wasm-bindgen` and `flutter_rust_bridge` over one facade, what is committed and why, how each is built and checked, the browser check and what it proves, and the version pins that have to agree |
 
 ## The boundary
@@ -91,7 +101,9 @@ Every command has a row in [`doc/toolbox.md`](../../doc/toolbox.md);
 heading that states the claim and carrying the paths it is about:
 `getrandom` and the C compiler on [`storage.md`](architecture/storage.md),
 the generator's demands on [`bindings.md`](architecture/bindings.md),
-the pin on `p` on [`crypto.md`](architecture/crypto.md). `cairn context
+the pin on `p` on [`crypto.md`](architecture/crypto.md), Loro's marks,
+undo, maps, cursors, merge intervals and checkpoints on
+[`document.md`](architecture/document.md). `cairn context
 <path>` is what finds them, and
 [`doc/architecture/traps/schema.yml`](../../doc/architecture/traps/schema.yml)
 is the format.

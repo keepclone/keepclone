@@ -61,13 +61,14 @@ registries:
     source_roots: [backend/src/main]
     test_roots: [backend/src/test]
 
-  # The Rust core and the two bindings over it. The Dart half of the
+  # The Rust core, the two bindings over it, and the document playground,
+  # a workspace member that is a developer tool. The Dart half of the
   # Flutter binding lives under frontend/ because `fvm` runs only there,
   # and is this registry's all the same: it is generated from the core's
   # crate and nothing under frontend/lib imports it.
   core:
     directory: core/doc/slices/
-    source_roots: [core/crates, core/bindings,
+    source_roots: [core/crates, core/bindings, core/playground,
                    frontend/packages/keepclone_core/lib]
     test_roots: [frontend/packages/keepclone_core/test]
 

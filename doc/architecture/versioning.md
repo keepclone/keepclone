@@ -13,7 +13,10 @@ beside the kind ([`records.md`](records.md)).
 **The format generation is one project-wide integer, currently 1**; it bumps
 only on a change that breaks decoding, additive changes ride the round-trip
 rule instead, and the bump is recorded here and in
-[ADR-0026](../adr/0026-payload-format-versioning.md).
+[ADR-0026](../adr/0026-payload-format-versioning.md). A note's payload in
+generation 1 is the CRDT document of ADR-0039, not a snapshot before it:
+no production data was written in the older shape, so nothing needed a
+bump.
 
 The three format fields are **required on every payload**, from the first
 release, so that "absent" never has to be given a meaning: a payload without

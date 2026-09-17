@@ -1,0 +1,247 @@
+//! The one seam between the editing rules and the CRDT (ADR-0039 r6).
+//!
+//! [`Document`] is the primitive surface a CRDT provides: read the note,
+//! insert and delete body characters, put a character mark on or off,
+//! set one attribute of one line, commit, export and import, undo. It
+//! carries no editing rule. What a return does on a marked line, or which
+//! lines a tick carries with it, is written once in [`crate::editor`]
+//! over this trait, so a second CRDT behind it is a second
+//! implementation of this file's methods and nothing more.
+//!
+//! Body positions count characters (Unicode scalar values) from the
+//! start of the body, `\n`s included. Every write stays pending until
+//! [`Document::commit`]; one commit is one step of [`Document::undo`]
+//! unless an undo group is open, which is what lets an operation made of
+//! several primitives, or a run of typing, come back as one.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use crate::model::{
+    Anchor, AttachmentRef, Key, Line, LineAttribute, Mark, MetaKey, MetaValue,
+    Note, Timestamp,
+};
+
+/// What can go wrong between an operation and the document.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum DocumentError {
+    #[error("range {start}..{end} lies outside a text of {len} characters")]
+    RangeOutOfBounds {
+        start: usize,
+        end: usize,
+        len: usize,
+    },
+    #[error("no line {line} in a body of {lines} lines")]
+    NoSuchLine { line: usize, lines: usize },
+    #[error("gap {gap} is not one of the {gaps} gaps this line may land in")]
+    NoSuchGap { gap: usize, gaps: usize },
+    #[error("the anchor was not made by a document of this note")]
+    MalformedAnchor,
+    #[error("the version bytes are not a version this document wrote")]
+    MalformedVersion,
+    #[error("the bytes are neither a delta nor a checkpoint of a note")]
+    MalformedBytes,
+    /// A delta that builds on history this document does not hold: it
+    /// was opened from a checkpoint newer than what the delta's writer
+    /// last saw. Nothing was applied, and waiting will not help; the
+    /// sync layer's answer is its fallback for a device behind the
+    /// horizon (ADR-0040), never a retry.
+    #[error("the delta builds on history from before this checkpoint")]
+    BehindCheckpoint,
+    /// The CRDT refused something the rules above did not catch. The
+    /// message is for a person; a caller has nothing to branch on.
+    #[error("the document refused the write: {0}")]
+    Refused(String),
+}
+
+/// What an import did with the bytes it was given.
+///
+/// `pending` is what a sync layer reads to tell "waiting for a
+/// dependency" from "applied" (ADR-0040 r7): a delta whose predecessor
+/// has not arrived is held inside the document and applied on its own
+/// once the predecessor does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportOutcome {
+    pub applied: bool,
+    pub pending: bool,
+}
+
+/// A note as a CRDT sees it: reads, primitive writes, commit, the sync
+/// surface and local undo. See the module doc for what is deliberately
+/// not here.
+pub trait Document {
+    // ---- reads --------------------------------------------------------
+
+    fn title(&self) -> String;
+
+    /// The body's lines in text order. Empty for an empty body; every
+    /// other body ends in the `\n` of its last line.
+    fn lines(&self) -> Vec<Line>;
+
+    fn meta(&self, key: MetaKey) -> Option<MetaValue>;
+
+    fn labels(&self) -> BTreeSet<String>;
+
+    fn attachments(&self) -> Vec<AttachmentRef>;
+
+    /// The newest change's timestamp, `None` on a note never written.
+    fn updated_at(&self) -> Option<Timestamp>;
+
+    /// The whole note at once, assembled from the reads above.
+    fn note(&self) -> Note {
+        let meta: BTreeMap<MetaKey, MetaValue> = MetaKey::ALL
+            .iter()
+            .filter_map(|key| self.meta(*key).map(|value| (*key, value)))
+            .collect();
+        Note {
+            title: self.title(),
+            meta,
+            labels: self.labels(),
+            attachments: self.attachments(),
+            lines: self.lines(),
+            updated_at: self.updated_at(),
+        }
+    }
+
+    // ---- title and registers -----------------------------------------
+
+    /// Inserts `text` verbatim; the one-line rule is the editor's.
+    fn insert_title(
+        &mut self,
+        at: usize,
+        text: &str,
+    ) -> Result<(), DocumentError>;
+
+    fn delete_title(
+        &mut self,
+        range: Range<usize>,
+    ) -> Result<(), DocumentError>;
+
+    fn set_meta(
+        &mut self,
+        key: MetaKey,
+        value: MetaValue,
+    ) -> Result<(), DocumentError>;
+
+    // ---- the two sets, add-wins (D2) ---------------------------------
+
+    fn add_label(&mut self, id: &str) -> Result<(), DocumentError>;
+
+    fn remove_label(&mut self, id: &str) -> Result<(), DocumentError>;
+
+    fn add_attachment(
+        &mut self,
+        reference: &AttachmentRef,
+    ) -> Result<(), DocumentError>;
+
+    fn remove_attachment(&mut self, hash: &str) -> Result<(), DocumentError>;
+
+    // ---- the body -----------------------------------------------------
+
+    /// Inserts `text` at body position `at`, verbatim: a `\n` in it is a
+    /// new line with whatever attributes the CRDT gives it, which the
+    /// editor then sets. Characters inserted take the character marks
+    /// the CRDT's expansion gives them, likewise.
+    fn insert_text(
+        &mut self,
+        at: usize,
+        text: &str,
+    ) -> Result<(), DocumentError>;
+
+    /// Deletes the body characters in `range`, `\n`s included. Which
+    /// `\n`s may go is the editor's to decide.
+    fn delete_text(&mut self, range: Range<usize>)
+    -> Result<(), DocumentError>;
+
+    /// Puts `mark` on the body characters in `range`, or takes it off.
+    fn set_mark(
+        &mut self,
+        range: Range<usize>,
+        mark: Mark,
+        on: bool,
+    ) -> Result<(), DocumentError>;
+
+    /// Gives line `line` the attribute's value, on the `\n` that ends it.
+    fn set_line_attribute(
+        &mut self,
+        line: usize,
+        attribute: LineAttribute,
+    ) -> Result<(), DocumentError>;
+
+    /// A key minted from the identity of the `\n` that ends line `line`
+    /// (D19): every device holding that `\n` mints the same key, and no
+    /// other `\n` mints it. Never 0. Minting writes nothing; the editor
+    /// stores the key as the line's attribute, which is what survives an
+    /// undo that re-creates the `\n` under another identity.
+    fn newline_key(&self, line: usize) -> Result<Key, DocumentError>;
+
+    /// A stable name for the body character at `at`, or for the end of
+    /// the body when `at` is its length.
+    fn anchor(&self, at: usize) -> Result<Anchor, DocumentError>;
+
+    /// Where the anchored character stands now, after whatever this
+    /// document or an import did since. A deleted character resolves to
+    /// the place it was deleted from.
+    fn resolve(&self, anchor: &Anchor) -> Result<usize, DocumentError>;
+
+    // ---- commit and undo ---------------------------------------------
+
+    /// Closes the pending writes into one change and one undo step.
+    /// Nothing pending, nothing written.
+    fn commit(&mut self);
+
+    /// Closes the pending writes into one change that is no undo step of
+    /// this device, the way an import is not: for a write every device
+    /// makes alike from the state it reads, such as unticking an item an
+    /// import left holding an unticked row. The steps already on the undo
+    /// and redo stacks stay, taken over it. Nothing pending, nothing
+    /// written.
+    fn commit_outside_undo(&mut self);
+
+    /// Opens an undo group: every commit until [`end_undo_group`] is one
+    /// step. An import touching what the group touched ends it early.
+    /// Opening one ends any group still open.
+    ///
+    /// [`end_undo_group`]: Document::end_undo_group
+    fn begin_undo_group(&mut self) -> Result<(), DocumentError>;
+
+    /// Ends the open undo group, if there is one.
+    fn end_undo_group(&mut self);
+
+    /// Reverts this device's newest step and leaves what other devices
+    /// wrote in between (ADR-0039 r9). `Ok(false)` when there is none.
+    fn undo(&mut self) -> Result<bool, DocumentError>;
+
+    fn redo(&mut self) -> Result<bool, DocumentError>;
+
+    fn can_undo(&self) -> bool;
+
+    fn can_redo(&self) -> bool;
+
+    // ---- the sync surface (ADR-0040 reads these; nothing else) -------
+
+    /// An opaque version, to hand back to [`Document::export_delta`].
+    fn version(&self) -> Vec<u8>;
+
+    /// Every change this document holds that `since` does not.
+    fn export_delta(&self, since: &[u8]) -> Result<Vec<u8>, DocumentError>;
+
+    /// The state with the history behind it cut off at this version; a
+    /// document built from it reads the same and starts fresh.
+    fn export_checkpoint(&self) -> Result<Vec<u8>, DocumentError>;
+
+    /// A document holding what a checkpoint holds, with nothing to undo.
+    fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError>
+    where
+        Self: Sized;
+
+    /// Applies a delta or a checkpoint another document exported.
+    ///
+    /// Bytes already held import as a no-op (`applied` and `pending`
+    /// both false). A delta whose predecessor is missing is held and
+    /// reports `pending`. Fails with [`DocumentError::BehindCheckpoint`]
+    /// for a delta older than the checkpoint this document was opened
+    /// from, and [`DocumentError::MalformedBytes`] for anything else it
+    /// cannot read; either way nothing is applied.
+    fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError>;
+}

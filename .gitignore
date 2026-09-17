@@ -15,3 +15,7 @@ core/target/
 core/bindings/wasm/pkg/
 core/bindings/wasm/check/node_modules/
 frontend/packages/keepclone_core/.dart_tool/
+
+# The document playground's wasm build and its driver's Playwright
+core/playground/www/pkg/
+core/playground/driver/node_modules/

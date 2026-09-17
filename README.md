@@ -26,6 +26,9 @@ core/       Rust core both future shells consume (ADR-0038). Crypto and
   decisions fall out of
 - [`doc/design-notes/`](doc/design-notes/) — the thinking that has not
   settled yet, dated, each ending in what became of it
+- [`doc/differences-from-keep.md`](doc/differences-from-keep.md) — where
+  keepclone behaves differently from Google Keep on purpose, and what
+  belongs on that list
 - [`doc/security.md`](doc/security.md) — threat model: what a host can and
   cannot learn, and what is deliberately not defended against
 - [`doc/encryption.md`](doc/encryption.md) — how keys are made, stored and

@@ -1,0 +1,24 @@
+[package]
+name = "keepclone-playground"
+description = "Two sessions of the note document in a page, for reviewing its editing by hand and headless"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+keepclone-document = { path = "../crates/keepclone-document" }
+serde_json = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+# A developer tool: the unoptimised module loads as fast, and wasm-pack
+# then needs no binaryen download.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false

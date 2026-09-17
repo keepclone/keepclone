@@ -1,0 +1,1374 @@
+# The note document
+
+`keepclone-document` is a note as a CRDT document of this project's own
+model ([ADR-0039](../../../doc/adr/0039-a-note-is-a-crdt-document-of-our-own.md)):
+the model, every editing operation Keep's editor needs, local undo, and
+the deltas and checkpoints a sync layer carries. **This page is the
+specification of the document and its operations.** It succeeds
+[`frontend/doc/architecture/editor.md`](../../../frontend/doc/architecture/editor.md)
+and [`editor-screen.md`](../../../frontend/doc/architecture/editor-screen.md)
+as that, wherever the two disagree with ADR-0039's model; they keep
+describing the Flutter tree that still runs AppFlowy.
+
+> **What is built.** The crate, its tests and the state-size measurement.
+> Nothing reaches it yet: the facade, the sync that carries its bytes
+> (ADR-0040) and the shells that render it are the tasks that follow.
+
+The crate is reviewed by hand and headless in the
+[document playground](playground.md); intended differences from Keep
+are listed in [`doc/differences-from-keep.md`](../../../doc/differences-from-keep.md).
+
+```text
+CD  the crate, and what reaches what
+
+  model      Note, Line, Heading, Key, LineAttribute, RichText, Mark,
+             Order, Checklist (a view), Anchor, MetaKey/MetaValue,
+             AttachmentRef                             plain values
+  rank       rank_between, RankError: ADR-0015's rank strings
+  document   trait Document: reads, primitive writes on the body,
+             commit, undo groups, the sync surface     no editing rule
+  editor     every operation below, over &mut D        the rules, once
+  marker     markers after leading spaces, their arithmetic
+  session    Session<D>: pending toggle, armed automatic edit, the
+             typing step, anchors; what a shell drives
+  loro/      LoroDocument, the one implementation      the only module
+                                                       naming `loro`
+
+  session ──▶ editor ──▶ document ◀── loro/            (trait impl)
+     └──────────┴───────────┴──▶ model ──▶ rank ◀── editor
+```
+
+**The editing rules are written once, over the trait** (ADR-0039 r6).
+What a return does on a marked line or which lines a tick carries lives
+in `editor`; `Document` is only what a CRDT provides: insert and delete
+body characters, a character mark on or off, one attribute of one line,
+commit, undo, bytes. A second CRDT behind the trait is a sibling of
+`src/loro/`, not a second editor.
+
+## The model, as built
+
+```yaml
+Note:
+  title:        String; one line, no marks
+  meta:         pinned Bool, archived Bool, colour Text, rank Text,
+                trashed_at Integer, created_at Integer,
+                show_checkboxes Bool                       # registers
+  labels:       set of label ids, add-wins
+  attachments:  set of AttachmentRef {hash, mime, width?, height?},
+                add-wins, keyed by hash
+  lines:        Vec<Line>, in text order; empty for an empty body
+  updated_at:   Option<i64> seconds; read, never written (D8)
+Line:           the characters before a \n, and what that \n carries
+  text:         RichText: spans, each {text, marks {bold, italic, underline}}
+  heading:      None | One | Two
+  checked:      bool
+  key:          Option<u64>: what lines placed under this one name it by
+                (D19); None while checkboxes are hidden
+  parent:       Option<u64>: the key of the line this one is placed under;
+                None for a flat line
+  rank:         Option<String>: its place among the lines under the same
+                parent (D16). parent and rank are one attribute, the
+                placement; None while checkboxes are hidden
+Order::of(lines): the checklist's order (below): the sequence, the flat
+                lines, each line's parent, children and family head
+Checklist:      a view read off the lines in the order, never stored (D6)
+  unchecked:    [ChecklistItem {line, parent?, context}]; parent is the
+                flat line whose family a nested row renders in
+  checked:      [ChecklistItem {line, parent?, context}]; a context row
+                shows an unticked parent above its ticked nested lines
+Anchor:         an opaque caret that survives an import (D14)
+reads:
+  Note::plaintext():  the lines joined by \n, the final \n left off;
+                      markers included; all search gets (D10)
+  Note::is_empty():   no title, no characters, no attachment; labels,
+                      pin, colour and empty lines are not content
+                      (Keep's discard rule)
+```
+
+**Every line ends in its own `\n`**, the last one included, so a body
+is either empty, with no lines, or ends in `\n`. A line's attributes
+belong to the `\n` that ends it. A new note's body is `"\n"`: one empty
+line. An empty body is what removing the last item leaves (D12).
+
+**Positions are body positions** counting Unicode scalar values from
+the start of the body, `\n`s included, on the trait and in every
+operation. A caret stands at most before the final `\n`, at 0 in an
+empty body, so no text operation can reach or delete it: a range past
+it is `RangeOutOfBounds` and writes nothing. **Whole-line writes touch
+only their own lines**: a line deleted takes its characters and its own
+`\n`, a line inserted after the last goes after the final `\n`.
+
+**A nested line names the line it is placed under** (D19), by that
+line's key, in its placement. A flat line's **family** is itself and
+every line rendered nested under it, ticked or not; a nested row's
+family is itself (D24).
+
+**A register is last-writer-wins by Loro's own order**, Lamport clock
+then peer id (ADR-0039 r15). Every device resolves a concurrent write
+the same way; a write made later by wall clock, on a device that had
+seen less, can lose.
+
+## Why one text
+
+The first pass built a movable list of blocks, each with its own text.
+ADR-0039's 2026-09-16 revision replaced it, and the evidence is in
+[`one-text.md`](../../../doc/adr/0039-a-note-is-a-crdt-document-of-our-own/one-text.md):
+
+```yaml
+merge:     Keep merges characters across lines; one text does too, and
+           the block model lost every edit made to a line joined away
+editable:  one text is one native editable, so selection, composition
+           and spellcheck are the platform's (r12)
+undo:      Loro's undo broke over several container moves in one step;
+           with a tick that moves nothing, only a drag moves, and a rank
+           on each line serves it without a movable list (r13)
+```
+
+**The price is that a line has no identity beyond its characters and,
+while checkboxes show, its key.** Its place in a checklist is a
+placement, so a drag moves no text; the one edit that moves text into
+that order is hiding checkboxes, which is where its accepted anomaly
+comes from (below). Do not add a movable list back to buy identity: it
+is the structure whose undo broke.
+
+## How a note sits in Loro
+
+```yaml
+root containers, reached by name (shared by construction):
+  title:        LoroText
+  meta:         LoroMap, register name -> value
+  labels:       LoroMap, "<label id>/<tag>" -> true
+  attachments:  LoroMap, "<hash>/<tag>" -> {mime, width?, height?}
+  body:         LoroText
+body marks:
+  bold, italic, underline:   value true; ExpandType::After
+  heading, checked, key, placement:
+                             over exactly one \n; ExpandType::None;
+                             value {value, line: "<counter>@<peer>"}
+                             where value is 0|1|2, a bool, the key's
+                             i64 bits (0 for none), and a map {parent:
+                             i64 key or 0, rank: string or ""}
+token:  "<lamport:010>.<peer>.<n>"    a set tag (src/loro/tags.rs): the
+        lamport it is written at, zero-padded so string order is
+        lamport order; the peer; a counter keeping two tokens of one
+        change apart
+```
+
+`LoroDocument::new()` commits the body's `"\n"` before its undo stack
+exists, so a new note has nothing to undo. `set_peer(u64)` fixes the
+peer id for tests that must run both orders of a tie, and restarts the
+undo stack, which is bound to the peer. `export_snapshot()` is inherent
+and not on the trait: only the state-size measurement reads it.
+
+### A line attribute is a mark on its `\n` that names that `\n`
+
+This is the carrier as built, and the two traps below are why it has
+this shape. **Writing** an attribute marks the one `\n` that ends the
+line with `{value, line}`, `line` being that `\n`'s own character id.
+A default is written as a value (`0`, `false`, `""`) and never as an
+unmark, and the editor writes only the attributes that differ.
+
+**Reading** goes per key over each maximal run of characters that carry
+one identical value:
+
+```yaml
+a run holding one \n:       that \n takes the value, whatever its id
+                            (the case an undo-restored \n reaches)
+a run holding several \n:   only the \n whose id the value names takes
+                            it; the others read the default
+characters that are not \n: never read for a line attribute
+absent or null:             the default
+a rank rank_between refuses as a bound (outside a-z, ending in a, ""):
+                            no rank, so nothing malformed is minted from.
+                            Test data ranked "a" lands by the unreadable
+                            read, not where it was written
+```
+
+Removing the id check makes
+`text_typed_beside_a_newline_while_it_is_marked_elsewhere_stays_plain`
+fail; removing the one-`\n` case makes the undone-join, undone-deletion
+and undone-hide tests of `tests/undo.rs` fail (a drag no longer deletes
+text, so its undo does not reach that case). The one case it misreads
+is two anomalies at once: a `\n` inserted concurrently inside a mark
+whose own `\n` was later deleted, or restored by an undo while so
+disturbed. It is accepted.
+
+### A mark's range takes in text typed concurrently at its edge
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/body.rs
+```
+
+`ExpandType::None` holds only for text typed *after* the mark is seen.
+A mark's two anchors are elements of the sequence beside the range, and
+an insert made concurrently at either boundary interleaves with them by
+peer id, so it can land inside. Probed on Loro 1.16.0 from `"ab\ncd\n"`
+with `heading` on the first `\n`, in both peer orders:
+
+```text
+b inserts "new\n" at the start of line 2    "\nnew\n" all read heading 1
+b inserts "Q" at the start of line 2        "\nQ" marked
+b inserts "P" at the end of line 1          "P\n" marked
+```
+
+**So a plain mark on the `\n` is not a line attribute**: a return typed
+at the start of a line while the other device ticks the line above
+comes out ticked on both devices. That is why the value names its `\n`
+and a run holding several reads only for that one. Characters that are
+not `\n` never matter, since nothing reads them for a line key.
+
+### Loro's undo re-inserts deleted text under new ids, marks included
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/body.rs
+    - core/crates/keepclone-document/src/editor.rs
+```
+
+Deleting a `\n` and undoing it gives back a `\n` with a *new* character
+id (`2@peer` became `9@peer` in the probe), carrying the marks the old
+one had, their values unchanged. **So a map from a `\n`'s id to its
+attributes, the plan's named fallback, loses the attributes of every
+line an undone join, line deletion or drag brings back.** A mark comes
+back with the text, and the one-`\n`-per-run rule reads the restored
+`\n` even though its value names the old id. Do not key anything
+durable by a character id that an undo can re-create.
+
+### An undo's restoring mark spills onto a `\n` typed concurrently at its edge
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/body.rs
+```
+
+Loro undoes a mark by writing a mark: `null` where the key was absent,
+the old value where it was not (inferred from the probe, not read in
+Loro's source). That write interleaves with a concurrent edge insert
+like any other mark. In
+`an_undone_join_restores_its_lines_against_a_return_typed_at_the_seam`
+the phone joins "rope" onto "pegs", the laptop imports it and types a
+return and "s" at the seam, the phone undoes. Both devices converge
+and "pegs" and "rope" are restored, but the laptop's new line read
+`("s", None, checked, flat)` with the phone on peer 1 and
+`("", Two, checked, nested)` on peer 2: a key the undo re-wrote can
+read its default on the new line. The test asserts the two restored
+lines and not the new one.
+
+**Writing a default onto every new `\n` would not fix it**: Loro's
+delta shows one winner per key, so a spilled *value* hides the new
+`\n`'s own value the same way. No fix inside that was found; it is an
+accepted anomaly (below).
+
+### Loro's Map is last-writer-wins per key, so a set is never one key per id
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/sets.rs
+    - core/crates/keepclone-document/src/loro/tags.rs
+```
+
+A `LoroMap` delete is a value like any other, ordered against a
+concurrent set by lamport and peer. One key per label would make an add
+on one device against a remove on the other a coin toss; ADR-0039 says
+the sets are add-wins. So a set is an **observed-remove set of tagged
+keys** (D2):
+
+```text
+add(id)      one new key "<id>/<tag>", the tag a fresh token
+member(id)   some key "<id>/…" exists; split on the last "/", so an id
+             may itself contain "/"
+remove(id)   delete every "<id>/…" key this document holds now, read
+             from its own state and never from a caller
+```
+
+No two writers share a key, so the per-key rule never decides anything:
+a concurrent add carries a tag the remover never saw and survives.
+Deleting a key the remover has not observed would make it remove-wins.
+An attachment's add carries its reference as the value; a hash added
+twice with different dimensions is one member reading its newest add
+(the largest tag), and the list reads in the order of each hash's first
+add (D2a).
+
+### Mark expansion and timestamps are not saved in the document
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-document/src/loro/body.rs
+```
+
+Three settings are runtime configuration Loro does not serialise, so
+`configure()` applies them to every `LoroDoc` the crate opens, new,
+blank or imported. A document opened any other way expands marks, and
+so edits, differently from one that was.
+
+```yaml
+config_text_style:     bold, italic, underline ExpandType::After (a
+                       character typed at the end of a bold run is
+                       bold, here and on the device receiving it);
+                       heading, checked, key, placement
+                       ExpandType::None.
+                       A style key containing ":" panics
+set_record_timestamp:  true; updated_at reads it (D8)
+set_change_merge_interval: 0; see the next heading
+```
+
+An `unmark` stores `null`, so a character mark is read as on only where
+its value is `true`, and a line key's `null` reads as the default.
+
+### Loro merges a peer's changes within an interval under the first timestamp
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+```
+
+Consecutive changes of one peer within the change merge interval —
+1,000 seconds by default — become one change stamped with the *first*
+change's timestamp. `updated_at` is the newest timestamp over the oplog
+frontier, so at the default it would lag an edit by up to that long.
+The crate sets the interval to 0, which still merges changes inside the
+same second. The price is more, smaller change headers; the state-size
+measurement runs with it on. This is not the undo manager's merge
+interval, which is a different setting (see Undo).
+
+### Loro's cursor positions are event indices, not characters
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-document/src/loro/body.rs
+```
+
+`LoroText::get_cursor` takes and `LoroDoc::get_cursor_pos` returns an
+*event* index. That equals a Unicode index only while Loro's `wasm`
+feature is off. Every position crossing a cursor goes through
+`convert_pos(…, PosType::Unicode, PosType::Event)` and back, in
+`anchor`, `resolve` and `character_id`; a raw index would pass every
+native test and still be wrong in a build with the feature on.
+
+### A received note opens blank, never as a new note
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+```
+
+`LoroDocument::new()` writes the body's final `\n` under its own peer.
+Importing another device's bytes into it gives the body **two** final
+`\n`s from two peers, and an extra empty line on both devices once they
+sync. What another device's checkpoint or deltas go into is
+`LoroDocument::blank()`, which writes nothing; `from_checkpoint` uses
+it. Its body is empty until they arrive, and typing into it writes a
+`\n` of its own, as typing into any empty body does.
+
+## The operations
+
+Every operation is a function in `editor` over `&mut D` and a method of
+the same name on `Session`, returning `Edit {changed, automatic,
+caret}`; `caret` is set where the operation decides where the caret
+goes. Four rules hold for all of them:
+
+- **One operation, one commit, one undo step.** The two exceptions are
+  the automatic edits below, each a second commit of its own. The
+  session's untick of a ticked item holding an unticked row (Checkboxes)
+  is no operation: a commit outside undo, after an import, undo or redo.
+- **An operation that would change nothing writes nothing** — no commit,
+  no undo step — because every change is a delta another device has to
+  receive.
+- **Validate before writing.** An error (`RangeOutOfBounds`,
+  `NoSuchLine`, `NoSuchGap`, …) means nothing was written.
+- **A line is placed by one write.** Wherever an operation puts a line
+  in the checklist, it writes that line's placement whole, and the key
+  of the line it goes under first where that line has none.
+
+A shell drives the `Session`, never `editor::*` directly: the session
+holds the state below that the document cannot.
+
+### Text and marks
+
+```yaml
+insert_text(at, text):  the characters at the caret, carrying the marks
+                        of the character before (expansion), with the
+                        session's pending toggle forced over the typed
+                        range in the same commit. A \n in the text
+                        splits the line as a return does, without a
+                        marker's continuation; a \n carries no mark
+delete_text(range):     empty range writes nothing. A \n in the range
+                        joins its lines, and the line left keeps the
+                        FIRST line's attributes (D7). A row a deleted
+                        line's key named reads by the unreadable read,
+                        which can put it under a ticked item; that item
+                        is unticked in the same commit (Checkboxes)
+toggle_mark(range, mark): on unless every character of the range
+                        carries it, then off; \n passed over. An empty
+                        range is the session's pending toggle
+clear_marks(range):     every mark off; plain text writes nothing
+```
+
+**Deleting a whole line selected from its start hands its attributes
+on.** The range starts in that line, so it is the first line of the
+join: selecting "eggs\n" in a checklist and deleting it leaves the next
+line ticked if "eggs" was. That is the join rule read literally, and
+unconfirmed as product behaviour. A selection over an empty line's `\n`
+keeps it too; only the backspace and forward delete below let an empty
+line simply go.
+
+**No character mark is read on a `\n`**, and typing at the end of a bold
+run is bold while the next line's first character is not.
+
+**The pending toggle** is the session's, never the document's. Bold
+pressed under a caret changes what the next insert at that caret
+carries, forced on or off whatever expansion gives; the insert after it
+follows expansion, so it stays bold. Any other operation and
+`caret_moved()` forget it. A button's state (`mark_is_on`) is, over a
+range, whether every character of it but its `\n`s carries the mark;
+under a caret, the pending toggle if there is one, else the mark of the
+character before.
+
+### Return: `split_line(at)`
+
+```text
+anywhere                   the line before the caret keeps its
+                           attributes
+  inside the characters    both lines take the line's heading (D22, F
+                           5.1), in either mode
+  at the very end          the new line has no heading (confirmed on Keep)
+  checkboxes hidden        the new line has no other attribute
+  checkboxes shown         the new line is ticked when the item is (the
+                           maintainer, as Keep), with a key of its own
+                           and a placement next to the item (below); at
+                           offset 0 the line above alike
+at offset 0 of a line      the empty line goes above with no heading; the
+  with characters          line keeps its own attributes
+"  - " and nothing else    the spaces and the marker go, no line is
+  (any marker, any caret)  inserted: the list ends, caret at the line's
+                           start (D4)
+"  2. two|three", caret    two commits: the return alone; then,
+  at or past the marker    automatic, the leading spaces, the next marker
+                           and the renumbering below
+"- milk", caret inside     an ordinary return: "-" / " milk"
+  the marker
+checkboxes shown           markers are not read: always the first rows
+an empty body              the first line's \n is written first, in the
+                           same commit
+```
+
+**Where the new line is placed while checkboxes show** (4.1, C, D20):
+
+```text
+at the very end of an item   the new \n goes after the item's \n, which is
+                             not written; the new line takes a key and a
+                             placement:
+  with lines under it (C)      first under the item, so it renders right
+                               below it, above its first nested row
+  otherwise (4.1)              right after the item among its siblings,
+                               under its parent: nested after a nested
+                               row, flat after a flat one
+inside an item               the item's attributes, key included, go onto
+                             the inserted \n before the caret; the tail,
+                             on the item's own \n, takes a key derived
+                             from the inserted \n's and is placed as at
+                             the end
+at offset 0                  the empty line above takes a key and is
+                             placed right before the item among its
+                             siblings; the item is not written
+```
+
+A pasted `\n` (`insert_text` with a line break) makes its lines the same
+way, placed one after the other, each a key of its own, and inside a
+heading's characters each keeps the heading. Pasted at the end of an
+item with lines under it, the first pasted line extends the item and
+each further one becomes a nested item at the top of its nested items,
+in the order pasted (the maintainer).
+
+```text
+2. two|three               2. two          undo ▶  2. two
+3. four       ──return▶    3. three                three
+  3. other                 4. four                 3. four
+                             3. other                3. other
+                                           undo ▶  2. twothree / …
+```
+
+### Markers, and the backspace that takes an automatic edit back
+
+**Markers are text on the line** (D4, `editor-screen.md`: "A list marker
+is text on the line"). `• `, `* `, `- ` and `N. ` are recognised after
+any number of leading spaces, not tabs, and never while checkboxes are
+shown.
+
+```yaml
+continued:     "• ", "* ", "- " as the same glyph; "N. " as N+1, with
+               "007. " read as 7; the new line starts with the same
+               leading spaces
+renumbering:   the consecutive lines below numbered at the same leading
+               spaces are walked from the new number (E): a line whose
+               number is not past the one above it, as renumbered, counts
+               one further on; the first whose number already is stops
+               the walk, as does the first line not numbered at those
+               spaces. "9. a|" above "10. b" gives "10. ", "11. b";
+               "2. b|" above "4. c" gives "3. " and leaves "4. c"
+ended:         the backspace right after a continuation, or a return on a
+               line of only spaces and a marker, removes the spaces and
+               the marker together and leaves an empty line (the
+               maintainer, 2026-09-17)
+after commit:  numbers are only text. Deleting a line from the middle
+               of a numbered run leaves the gap, as Keep does
+```
+
+**Enter, Enter, Backspace after a numbered item keeps the later
+number**, an intended difference from Keep (B4.1,
+`enter_enter_backspace_after_a_numbered_item_keeps_the_later_number`):
+
+```text
+1. a              1. a             1. a            1. a
+2. b|  ──Enter▶   2. b   ──Enter▶  2. b  ──Bksp▶   2. b|
+3. c              3. |             |               4. c
+                  4. c             4. c
+                                                   Keep: 1. a / 2. b /
+                                                   3. / (empty) / 4. c
+```
+
+An automatic edit is a change the user did not type. There are two,
+each committed separately from what triggered it:
+
+```text
+"*" then " ", only spaces     commit 1: the space, as typed
+  before the star             commit 2 (automatic): "*" becomes "•"
+                              "- " and "1. " stay as typed; a pasted
+                              "* " is not converted
+return continuing a marker    commit 1: the return alone
+                              commit 2 (automatic): the leading spaces,
+                              the marker and the renumbering below
+```
+
+`Session::backspace(caret)` with a collapsed caret:
+
+```text
+armed               undo() once, disarm
+caret at line start join_with_previous
+otherwise           delete the character before the caret (typing)
+empty body          caret 0 writes nothing; any other is RangeOutOfBounds
+```
+
+**Every other operation disarms**, and so do `caret_moved()`, which a
+shell calls for a caret move no operation caused, and a typed
+character. The state lives in the session because the document cannot
+tell it from nothing: type a character and delete it, and the note
+reads the same.
+
+```text
+"  *" then " "        ▶ "  • |"                 backspace ▶ "  * |"
+"  * hello|" return   ▶ "  * hello" / "  * |"   backspace ▶ "  * hello" / "|"
+"  * hello" / "  * |" return                              ▶ "  * hello" / "|"
+"1. milk|" return     ▶ "1. milk" / "2. |"      backspace ▶ "1. milk" / "|"
+"• |", caret moved    backspace ▶ an ordinary backspace
+```
+
+After the backspace the empty line stays; one more undo rejoins the
+lines.
+
+**The backspace leaves a redo**: being an undo, it puts the automatic
+edit on the redo stack, and a redo re-applies it (the spaces, the marker
+and the renumbering, never the return). Dropping that entry would need
+the undo manager's callbacks; nothing observed makes it worth it.
+
+### Backspace at a line's start: `join_with_previous(line)`
+
+```text
+checkboxes hidden   joins onto the line above: its \n is deleted and the
+                    survivor, which ends on the joined line's \n, is
+                    given the first line's attributes (D7). The first
+                    line writes nothing
+  the line above    that line simply goes: its \n is deleted, no
+    has no          attribute is written, and this line keeps its own
+    characters      (F 5.2, D7)
+checkboxes shown:
+  a ticked line     nothing, flat or nested, empty or not
+  an unticked       outdents, and nothing else
+    nested line
+  an unticked flat  joins onto the item above it in the unchecked view,
+    line            read in the order (D15); none above writes nothing
+    that item is    the join above; the survivor takes that line's
+    the line above  attributes, its key and placement included
+    in text
+    otherwise       a cut: this line's characters, marks kept, are
+                    deleted with its \n and re-inserted at the end of
+                    that item, in one commit; that item keeps its
+                    attributes
+  lines under the   placed under the family head of the line left,
+    removed line    after the lines already there (D23)
+```
+
+```text
+H1 Title         H1 Title                  (F 5.2, confirmed on Keep;
+H1 |       ──▶   text                       Delete at the empty line's
+text                                        end gives the same)
+```
+
+Keep was observed on an empty ticked item: selecting its text and
+backspacing leaves it, and further backspaces do not remove it; its X
+does. That a ticked line with characters writes nothing either is a
+maintainer-confirmed default. The cut is not character-level under
+concurrency: an edit made at the same time to the cut line lands where
+the line was.
+
+### Forward delete: `delete_forward(caret)`
+
+`Session::delete_forward(caret)`, the Delete key under a collapsed caret
+(D21):
+
+```text
+inside a line                      deletes the next character, as typing:
+                                   grouped into the typing step
+at a line's end, checkboxes shown  nothing, whatever the next item, ticked
+                                   or not
+at a line's end, checkboxes hidden joins the next line onto this one, as
+                                   the backspace at the next line's start
+                                   does: this line's attributes, or, when
+                                   this line has no characters, it goes
+                                   and the next keeps its own (F 5.2)
+at the body's end, or empty        nothing
+```
+
+A join or a no-op runs as an operation: it ends the typing step and
+disarms the armed automatic edit, which only a backspace takes back.
+
+### Headings: `set_heading(line, level)`
+
+The markup row's H1, H2 and Aa. **Pressing the level a line has returns
+it to none**, so a heading is a switch; `Heading::None` on a line with
+none writes nothing. A heading survives showing and hiding checkboxes
+(`editor-screen.md`, "The box is additive").
+
+### The checklist's order: keys and placements
+
+**While checkboxes show, a checklist reads in the order its keys and
+placements give** (D16, D19, ADR-0039 r19-r21). Each line carries a key
+and a placement on the carrier above; `src/rank.rs` ports the Dart
+client's `rankBetween`, examples, refusals and properties included
+(`tests/rank.rs`).
+
+```yaml
+a key:         64 bits, minted from the identity of the line's own \n
+               (FNV-1a over its peer and counter, never 0), so two
+               devices showing checkboxes offline mint equal keys and no
+               random source enters the crate. The tail of a split inside
+               an item takes a key derived (splitmix64's finaliser) from
+               the key of the \n the split inserted, since the item's key
+               may have been minted from the \n the tail now stands on
+a placement:   {parent, rank}: the key of the line it is placed under, or
+               none; a rank among the lines placed under the same parent
+the order:     model::Order::of(lines). Flat lines by (rank, text index);
+               after each, depth first, every line placed under it, each
+               set of siblings by (rank, text index). Total, the same on
+               every device, every line exactly once
+unreadable:    a line with no rank, or whose parent no line holds, takes
+               the placement of the nearest readable line above it in
+               text and sorts right after it; none above: flat at ""
+a shared key:  names the first line in text holding it; the other reads
+               as holding none (two returns inside one item on two
+               devices copy the key)
+a cycle:       lines naming each other round: the first of them in text
+               reads as flat
+the view:      one level. Every line under a flat line is a nested row of
+               that line's family, whatever depth the data gives it;
+               ChecklistItem.parent is that flat line (Order::head)
+one reader:    Body reads the order for every checklist rule: family,
+               the item above, the drag's rows, indent's line above, a
+               return's neighbours. Indices on the API stay text indices
+hidden:        with checkboxes hidden Body::order is the text order and
+               nothing reads or mints a key or a placement
+minting:       a rank between the two neighbours among the siblings, by
+               rank_between; several are spread by halving
+ties:          two devices minting between the same neighbours write
+               equal ranks. The operation that next places a line between
+               tied (or rankless) lines re-ranks them, in order, together
+               with what it places, between the last rank below and the
+               first above, in the same commit
+```
+
+### A line's placement is one value
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/editor/ranks.rs
+    - core/crates/keepclone-document/src/loro/body.rs
+```
+
+**Parent and rank are one mark value, a map, written whole.** Two
+devices placing one line concurrently resolve that one value by Loro's
+order, so the line lands at one of the two places with that place's
+parent: `two_placements_of_one_line_at_once_resolve_to_one_whole`
+shows a map value resolving whole, on Loro 1.16.0. Written as two
+attributes, a parent from one device could meet a rank from the other,
+and a family whose members were each re-parented could split; the
+third round held a family together only by every drag writing the same
+keys in the same sequence. Do not split the placement into two marks,
+and do not write the members of a moved family: **moving a family
+writes its head's placement alone**, and the lines under it follow by
+key. With equal histories two placements tie on the Lamport clock and
+the higher peer wins
+(`a_family_nested_on_one_device_and_dragged_flat_on_the_other_stays_whole`):
+which device that is has nothing to do with which one was offline.
+
+### The data nests deeper than the view
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/model.rs
+    - core/crates/keepclone-document/src/editor/checklist.rs
+```
+
+**A family nested on a drop keeps its lines under its head**, since
+only the head's placement is written, so the data can hold a line under
+a nested line while the view shows one level. Anything that asks "which
+lines are under this row" has to say which it means: `Body::children`
+and `Body::carried` read the data, `Body::family` and
+`ChecklistItem.parent` the view. **An operation on a nested row treats it
+as one item** (D24, the maintainer): before a drag, a tick or untick, an
+outdent (the backspace that outdents included) or the X acts on a nested
+row that has lines under it in the data, `as_one_item` places those lines
+under the row's own parent right after it, in their rendered order, in
+the same commit. Without it, dragging the row would take rows the user
+sees as its siblings along. An operation added later that acts on one
+row has to call it.
+
+### Checkboxes
+
+**Showing checkboxes is a register on the note (D5), and a tick moves
+nothing (D6).** Every hard line is one item; a soft-wrapped line
+belongs to its item. The checked section is a view over the order, so
+an untick finds the line where it always was.
+
+```yaml
+show_checkboxes():         sets the register and, in the same commit,
+                           gives every line the order reads no rank for a
+                           key and a placement between its neighbours (so
+                           a note that never showed them reads in text
+                           order), and ties apart; no visible order
+                           changes. An empty body writes the register
+                           alone
+hide_checkboxes(delete_checked):
+                           one commit: with delete_checked the ticked
+                           lines go first; the lines out of the order are
+                           cut and reinserted so the text reads in it
+                           (the longest run already in order stays put);
+                           every tick, key and placement is cleared, and
+                           the register. Headings stay. Asking is the
+                           shell's
+set_checked(line, on):     only while shown. Nothing moves. A flat line
+                           ticks or unticks its family with it; a nested
+                           row only itself (D24), except that unticking
+                           a nested row whose flat line is ticked unticks
+                           that line too, in the same commit (D6)
+untick_items_holding_unticked_rows():
+                           unticks every ticked flat line with an unticked
+                           row rendered under it; says whether it wrote;
+                           does not commit. The session runs it (above)
+checklist():               unticked lines, then ticked lines, each in the
+                           order, each with its text index; a nested row
+                           names the flat line of its family
+uncheck_all():             unticks every line where it stands
+delete_checked_items():    deletes every ticked line; an unticked line
+                           placed under a ticked one (defensive: no
+                           operation leaves one), takes the place of the
+                           highest ticked line above it in the data,
+                           under that line's parent (D23). May leave an
+                           empty body
+append_item():             "add item": only while shown. An empty,
+                           unticked, flat line with a key, placed among
+                           the flat lines after the family of the last
+                           unticked line in the order (its ticked nested
+                           lines included), and in the text right after
+                           that line; on an empty body, the first item.
+                           Caret at it
+indent(line):              only while shown: a flat, unticked line whose
+                           flat line above it in the order exists and is
+                           unticked (4.3). One placement write: under
+                           that line's key (written first if missing),
+                           after what is placed there. Its own nested
+                           lines keep naming it and render nested too.
+                           The first item writes nothing
+outdent(line):             only while shown: a nested, unticked row. Its
+                           key if missing; its placement, flat, right
+                           after its family's head; then each row below
+                           it in that family not already following it,
+                           placed under it. Nothing moves on screen (D23)
+delete_line(line):         the X on an item (D17): a flat row and every
+                           row rendered nested under it, ticked ones
+                           included, in either mode, each its characters
+                           and its own \n, in one commit, so one undo
+                           brings all back with their placements (the
+                           maintainer's rule, as Keep). A nested row goes
+                           alone (D24). No other line's text or attribute
+                           is written, except the lines the data keeps
+                           under a nested row; the last item leaves an
+                           empty body
+```
+
+**A ticked item holds only ticked nested items** (D6, the maintainer,
+as Keep). Ticking a flat line ticks its family; unticking a nested row
+whose flat line is ticked unticks that flat line as well, and no other
+row, in one commit and so one undo step. The flat line is the one the
+row renders under, never a line the data keeps it under (D24). The
+converse does not hold: a flat line stays unticked when its last
+unticked nested row is ticked.
+
+**Two devices can break it without either writing it**: one ticks an
+item while the other adds a row under it or unticks one. The session
+mends it (the maintainer): right after every import, undo and redo,
+while checkboxes show, `untick_items_holding_unticked_rows` unticks each
+ticked flat line with an unticked row rendered under it, and nothing
+else, and commits that with `commit_outside_undo`. The unticks follow
+from the lines alone, so every device importing the same changes writes
+the same ones, and equal writes of one attribute converge. The commit is
+no undo step of the device that made it, as an import is not; an undo
+of the device's own tick afterwards leaves no ticked item holding an
+unticked row, and an undo that ticks an item again over a row added
+since is mended the same way.
+
+```text
+phone: tick food          laptop: return after bread, "salt"
+food    ✓                 food
+  bread ✓                   bread
+  cheese ✓                  salt
+                            cheese
+after both import:        food, salt unticked; bread, cheese ticked
+```
+
+**No local operation leaves that state.** A return or each line break
+of a paste on a ticked item makes a ticked item (the maintainer, as
+Keep; a paste is an intended difference, on
+[`differences-from-keep.md`](../../../doc/differences-from-keep.md)), and
+a selection deleted across items unticks an item the unreadable read put
+an unticked row under, in the same commit. Indent, the drag, "add item",
+the joins and outdent place an unticked row only under an unticked item.
+A randomized run of every checklist operation found no break with these
+in place, and breaks in return, paste and selection delete without
+them. What remains is a document a session opened as it was written,
+until its next import, undo or redo: `delete_checked_items` keeping an
+unticked row under a ticked one (D23) is defensive code for that, not a
+case a user reaches.
+
+**The checked section shows context** (D18, 4.4). Before a ticked nested
+row whose flat line is unticked, the checked section holds one row for
+that flat line with `context: true`, once per run of such rows under it;
+the flat line also stands in the unticked section. A ticked flat line
+gets no context row. Where a context row is tapped is the shell's.
+
+```text
+food                     unchecked: food, salt, tent
+  bread  ✓               checked:   (food)  context
+  cheese ✓                            bread
+  salt                                cheese
+  oil    ✓                            oil
+map      ✓                          map
+  pins   ✓                            pins
+tent
+```
+
+**An empty checklist is an empty body** (D12). Removing the last item
+leaves no lines, the checklist has no items and nothing renders; the
+shell offers "add item", which creates the first. With checkboxes hidden
+the empty body is an empty note, and a character typed, a return or a
+paste writes the first line's `\n` in the same commit.
+
+**A ticked line is not draggable and cannot be outdented** while ticked.
+
+### The drag: `drag(line, gap)`
+
+**A drag writes placements, never text** (D11). No move primitive exists
+on the trait.
+
+```text
+the rows       the gap counts rows of the unchecked view, in the order:
+               gap 0 above the first, gap n below the last
+what moves     a flat line and every line placed under it, ticked ones
+               included, by key; a nested row alone (D24)
+own gaps       the gaps above, between and below the moved rows write
+               nothing
+level (4.2)    the line takes the level of the unticked row below the
+               gap, flat at the end. So a family dropped right after a
+               flat item with children, or between two nested items,
+               comes out wholly nested; after the last nested item of the
+               last family, or between two flat items, flat
+a flat         among the flat lines, right after the family of the row
+  landing      above, ticked members included, so nothing is taken from
+               its parent
+a nested       under the line the row below the gap is placed under,
+  landing      right before that row among its siblings; that line's key
+               written first where it has none
+writes         for a nested row with lines under it, as_one_item first;
+               the line's placement; then any re-ranking of tied
+               neighbours. No text, and no member of a moved family
+a ticked line  has no handle: writes nothing
+a gap past n   NoSuchGap; while checkboxes are hidden, nothing
+```
+
+```text
+rows before        drag "food" to gap 1       drag "food" to gap 5
+tent               tent                       tent
+  pegs               food     (nested)          pegs
+food                 bread    (nested)        map
+  bread              pegs                     food
+map                map                          bread
+```
+
+The text is unchanged in both: `tent / pegs / food / bread / map`. In
+the middle column the data keeps "bread" under "food", which is itself
+under "tent"; dragging "food" again moves "food" alone, and "bread"
+stays under "tent" where it rendered.
+
+### Title, registers, sets
+
+```yaml
+title_insert(at, text):   "\r\n", "\n", "\r" each become a space: a
+                          pasted paragraph reads as one line. There is
+                          no mark operation on the title
+title_delete(range):      empty range writes nothing
+set_meta(key, value):     the same value again writes nothing
+add_label / remove_label: a member added, or a non-member removed,
+                          writes nothing
+add_attachment(ref):      an identical reference writes nothing; the
+                          same hash with other dimensions is a new add
+remove_attachment(hash):  every add of that hash
+```
+
+### Anchors: a caret across an import
+
+**A shell never keeps a raw offset across an import** (D14). It asks
+the session for `anchor(at)`, imports, and turns it back with
+`resolve(anchor)`: the anchor names the character, so the offset
+follows it through whatever the other device inserted before it. A
+deleted character resolves to where it was deleted from. An anchor
+from another text is `MalformedAnchor`. It is Loro's cursor, encoded;
+F099 and F100 are its readers.
+
+## Undo
+
+**Loro's `UndoManager`, local-only** (ADR-0039 r9): it reverts this
+device's steps and never what an import brought. Its own merge interval
+stays 0; steps are grouped by the session.
+
+**Typing is grouped into steps** (D13, ADR-0039 r16). A character edit
+(`insert_text`, `delete_text`, a backspace that deletes a character)
+opens an undo group, or extends the open one, and the step ends:
+
+```yaml
+- when TYPING_STEP_MILLISECONDS (1000) have passed since the step's
+  FIRST edit, at the next character edit
+- at any operation that is not a character edit: a mark, a tick, a
+  return, a heading, a register
+- at caret_moved(), undo and redo; a toggle under the caret does not
+  end it, since it writes nothing
+- before an automatic edit, which is a step of its own
+- at an import that changes the lines; a remote pin leaves the step
+```
+
+The time comes from a `Clock` the session is given, so tests move it by
+hand; there is no default clock, because `std::time` panics on
+`wasm32-unknown-unknown`.
+
+```text
+"* milk", typed          three steps: "* ", the bullet, "milk"
+"abcd" at 250 ms each,   two steps: "abcd", "ef" (the step ends a
+  then "ef"              full second after "a")
+typing, bold, typing     three steps
+```
+
+### Loro's undo merge interval folds whatever lands inside it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/session.rs
+    - core/crates/keepclone-document/src/loro/document.rs
+```
+
+`UndoManager::set_merge_interval(ms)` looks like typing groups for
+free, and is not. A local commit within the interval of the current
+step's *first* commit merges into that step, whatever it is: an
+automatic marker edit typed within a second of the text before it
+would fold into the typing, and the backspace that takes the automatic
+edit back would take the typing too. `record_new_checkpoint` does not
+split a step inside the interval. So the interval stays 0 and the
+session groups explicitly.
+
+### An undo group ends on an import, and cannot be opened twice
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/session.rs
+    - core/crates/keepclone-document/src/loro/document.rs
+```
+
+`group_start` while a group is open fails (`UndoGroupAlreadyStarted`),
+so `begin_undo_group` ends any open group first. An import that
+touches a container the group touched ends the group inside Loro; with
+one body text, any remote body edit ends a typing step. The session
+tracks that by comparing the lines before and after an import and
+ending its own step when they differ, so its idea of an open step never
+outlives Loro's.
+
+### A write the session makes on its own has to be kept out of undo
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/session.rs
+    - core/crates/keepclone-document/src/loro/document.rs
+```
+
+Every local commit is an undo step to Loro's `UndoManager`, including
+the untick the session writes after an import. Recorded, it becomes the
+device's newest step: the user's next undo takes back the untick and
+ticks the item over its unticked row again, and the step the user meant
+needs a second undo. `commit_outside_undo` commits with an origin the
+manager is told to exclude (`add_exclude_origin_prefix`), and Loro then
+composes the change into both stacks the way it does an import, without
+clearing redo. The exclusion is registered on the manager, so a new
+manager (`set_peer`) has to register it again; `undo_manager` in
+`loro/document.rs` is the one place both go through. Pending writes of
+an operation must be committed before the repair writes, or the origin
+takes them out of undo too: every path into the repair (import, undo,
+redo) commits first.
+
+**What else undo does:**
+
+- **A remote edit in between survives** an undo and the redo after it;
+  undoing a typing step leaves the characters the other device typed
+  inside it.
+- **Undone line edits restore their attributes on both devices.** An
+  undone join, deletion across lines, drag of a family, drag of a
+  nested line, nesting drop, family indent, outdent, the X and hide each
+  bring back every line's heading, tick, key and placement, and the
+  other device reads the same after importing
+  the undo and the redo (`tests/undo.rs`, both peer orders). The hide's
+  undo re-inserts the lines it moved under new ids; the carrier's
+  one-`\n` rule is what gives them their attributes back (plan risk R4).
+- **Redo is there only directly after an undo**; any new operation
+  clears it.
+- **Undo lives for the session.** A document opened over imported bytes
+  or from a checkpoint has nothing to undo, and neither has a new note.
+- **Loro skips steps that changed nothing** when a real step lies below
+  them; `undo()` returns `false` only when none does.
+
+## What two devices converge to
+
+Each claim is a test in `tests/convergence.rs`, `tests/document.rs` or
+`tests/undo.rs`, run on both peer orders of a tie and both arrival
+orders of the deltas.
+
+```yaml
+pin on one while typing on the other:     both survive
+lines added on one, a line edited on the
+  other:                                  merged
+the same line typed on both:              both insertions, one order on
+                                          both; which comes first
+                                          follows the peer ids
+one types, the other imports each delta:  live; the watcher's undo stack
+                                          stays its own
+a line joined away on one, typed into on
+  the other (the maintainer's Keep
+  experiment):                            "line1\nline2\nline3" gives
+                                          "Aliane1aBxb\nClicne3c" on
+                                          both: every typed character
+                                          kept, where line 2 was
+a join on one, typing into both lines on
+  the other:                              every character; the first
+                                          line's heading
+a tick on one, typing at both ends of the
+  line on the other:                      both; checked; nothing moved
+an item ticked on one, a row added under
+  it or a nested row unticked on the
+  other:                                  the item unticked on both, by
+                                          each device's own repair; the
+                                          other rows as each wrote them
+the same item dragged to two places:      once, at one of the two places,
+                                          the same on both; a family of
+                                          three lands whole, also when the
+                                          two devices' histories differ in
+                                          length
+Bug 6, a line added under an item's
+  nested lines while the item is dragged
+  elsewhere:                              the line follows the item:
+                                          line1, line3, line2, 2.1, 2.2,
+                                          a, 2.3 on both
+a family nested on a drop on one, dragged
+  flat on the other:                      whole, at one of the two places
+                                          by Loro's order (higher peer on
+                                          equal histories)
+a family indented on one, dragged on the
+  other:                                  whole, at one of the two places
+a nested row dragged alone on one, its
+  family's head dragged on the other:     both stand, every line once
+checkboxes shown on both offline, then an
+  indent on each:                         both indents stand (equal keys)
+the X on an item, a line added under it
+  on the other:                           the added line once, by the
+                                          unreadable read
+two returns inside one item on both:      every line once, by the
+                                          shared-key read
+an edit to an item dragged on the other
+  device, either way round:               the edit is in the item at its
+                                          new place
+a drag on one, then hide on the other:    both hold the text in the
+                                          dragged order
+two returns on one item on both:          one total order; the next line
+                                          placed between the tied lines
+                                          re-ranks them apart
+the only item removed on one, typed into
+  on the other:                           the typed characters, as one
+                                          line without attributes
+the X on one, a tick of the line above
+  on the other:                           the tick stands
+typing into an empty body on both:        a line each
+a tick of the JOINED line against a join: the tick stands on the
+                                          survivor, with the first
+                                          line's heading
+two attributes of one line, one device
+  each:                                   both stand
+one attribute written on both:            one value on both
+text typed beside a \n concurrently with
+  its mark:                               stays plain (the carrier)
+labels and attachments:                   add-wins in all four cases:
+                                          add vs remove, remove after an
+                                          observed add, two removes, a
+                                          remove and re-add vs a remove;
+                                          added on both is one member
+```
+
+### Accepted anomalies
+
+What one text without line identity does under concurrency, and what
+was accepted rather than built around. Every one converges; the devices
+agree on the result, which is not the one either user intended.
+
+```yaml
+an edit concurrent to a hide:
+  what:  the hide cuts and reinserts the lines out of order; characters
+         the other device typed into a moved line stay where it was
+  who:   the maintainer (ADR-0039 r17)
+an edit concurrent to a D15 cut:
+  what:  the cut lands; the typed characters stay where the line was
+  who:   the maintainer (2026-09-17 review)
+a first line typed into an empty body on both devices:
+  what:  each device writes a \n of its own, so the two first lines
+         stay two lines, in peer order
+  who:   follows from the empty body (D12); not asked
+Keep's dropped "x":
+  what:  an insert inside a range the other device deleted survives
+         here ("Aliane1aBxb") where Keep drops it ("Aliane1aBb");
+         dropping it needs each character's insertion origin, which
+         Loro does not expose (one-text.md)
+  who:   the maintainer, accepted for now
+a tick of the UPPER line against a join:
+  what:  the join deletes the first line's \n, which is the one the
+         tick marked, so the tick is lost on both: "milk" ticked while
+         "eggs" is joined onto it gives an unticked "milkeggs"
+  who:   the maintainer (2026-09-17 review)
+which of two concurrent placements of one family wins:
+  what:  Loro's order (Lamport clock, then peer id) picks one whole
+         placement; Keep let the device that was offline win
+  who:   the orchestrator, from the maintainer's check on Keep
+         (2026-09-17); listed in doc/differences-from-keep.md
+a return typed at the seam of a concurrently undone join:
+  what:  the undo restores both lines, and the new line may read the
+         default for a key the undo re-wrote, differently by peer
+         order (trap above)
+  who:   the maintainer (2026-09-17 review); no fix found inside
+         Loro's delta
+a whole line deleted on one while typed into on the other:
+  what:  the typed characters stay, joined to the line that followed
+  who:   the maintainer (D7), the same character-level rule as r11
+```
+
+## The sync surface
+
+The crate hands out bytes and takes bytes. It knows no envelope, kind,
+padding or record id; ADR-0040's sync is the caller's.
+
+```yaml
+version() -> bytes:          the oplog version vector, encoded; moves with
+                             a local commit and an applied import, not
+                             with a pending one
+export_delta(since) -> bytes: every change since that version (Loro
+                             updates); an unchanged document's is ~22
+                             bytes and imports as nothing;
+                             MalformedVersion for bytes that are no version
+export_checkpoint() -> bytes: a shallow snapshot at the oplog frontier:
+                             the state and nothing of the history behind it
+from_checkpoint(bytes):      a blank document on a fresh peer, the bytes
+                             imported, nothing to undo; MalformedBytes for
+                             anything else
+import(bytes) -> ImportOutcome {applied, pending}:
+  bytes already held:        applied false, pending false
+  a delta ahead of its predecessor:
+                             pending true, applied false, version()
+                             unchanged; the predecessor's import applies
+                             both
+  a delta older than the checkpoint this document was opened from:
+                             Err(BehindCheckpoint), nothing applied
+  anything unreadable:       Err(MalformedBytes), nothing applied
+```
+
+`pending` is what tells "waiting for a dependency" from "applied"
+(ADR-0040 r7). A line's attributes survive a checkpoint round trip
+(`a_line_attribute_survives_a_checkpoint_round_trip`).
+
+### A document opened from a checkpoint refuses a delta from before it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-document/src/document.rs
+```
+
+`export_checkpoint()` cuts the history at the current frontier. A device
+that opens it holds no history behind that point, so a delta written
+against an older version — an offline device's push arriving after the
+checkpoint — cannot be merged there: Loro refuses it
+(`ImportUpdatesThatDependsOnOutdatedVersion`), the crate reports
+`BehindCheckpoint`, and nothing is applied. A device that holds the
+history merges the same delta. Retrying never helps; the sync layer's
+answer is its path for a device behind the horizon (ADR-0040), and a
+checkpoint that has to accept ninety days of stragglers needs its
+history cut at the horizon rather than at the frontier, which the
+current signature cannot express. That checkpoint is F098's.
+
+## Decisions taken with the crate
+
+The plan's D-items, as built. *maintainer* is a call the maintainer
+made on 2026-09-16 or 2026-09-17; *orchestrator* the orchestrating
+session's design on the maintainer's instruction; *prep* was taken in
+the task's preparation or execution without the maintainer and is open
+to veto.
+
+```yaml
+D1:  loro = "=1.16.0", in this crate's manifest only (ADR-0010)
+D2:  labels and attachments add-wins, tagged keys (above)
+D2a: an attachment's reference is its add's value; the newest add wins
+D3:  the payload generation stays 1: the CRDT note is what generation 1
+     means for a note (doc/architecture/versioning.md)
+D4:  markers are text after leading spaces; "* " on the space becomes
+     "• "; a return continues with the spaces and the next marker, those
+     being the automatic commit, renumbering up to the first number
+     already past the new one (E); the backspace right after, or a
+     return on a line of only spaces and a marker, removes both and
+     leaves an empty line; Enter Enter Backspace keeping the later
+     number an intended difference (B4.1)               # maintainer
+D5:  show_checkboxes is a register; showing mints the missing keys and
+     placements; hiding orders the text, moving only the lines out of
+     order, and clears ticks, keys and placements in one commit,
+     optionally deleting ticked lines first               # maintainer
+D6:  a tick moves nothing; the checked section is a view in the order;
+     a ticked line is not draggable; ticking a flat line ticks its
+     family                                               # maintainer
+     a ticked item holds only ticked nested items: unticking a nested
+     row unticks its ticked flat line in the same commit; not the
+     converse (2026-09-17, checked on Keep); after an import, undo or
+     redo the session unticks a ticked item holding an unticked row, in
+     a commit outside undo                                # maintainer
+D7:  a join keeps the first line's attributes; characters merge across
+     lines; Keep's dropped "x" a known difference; an upper line with
+     no characters simply goes (F 5.2)                    # maintainer
+     that for any lower line, not only a heading                # prep
+D8:  updated_at is the newest change's timestamp, not a register
+D9:  the state-size gate: a checkpoint at most 4x the body's UTF-8, a
+     keystroke's delta at most 512 bytes. Passes with keys and
+     placements: 1.36x and 103 bytes (doc/adr/0039-a-note-is-a-crdt-
+     document-of-our-own/state-size.md); a note grown large is copied
+                                                          # maintainer
+D10: plaintext() and nothing more for search; no index here
+D11: a drag carries a flat line's family, ticked members included, by
+     key; it writes placements, never text; the line takes the level of
+     the row below its gap (4.2); rows of the unchecked view  # maintainer
+     one placement per moved line, never a member's       # orchestrator
+     a nested landing right before the row below the gap        # prep
+D12: registers by Lamport then peer id; an empty checklist is an empty
+     body, "add item" creating the first item after the last unticked
+     family; one empty line becoming one item on show     # maintainer
+D13: typing grouped into steps, an automatic edit its own; the session's
+     group, an injected clock, 1000 ms from the first edit # maintainer
+D14: a caret crosses an import as an anchor               # maintainer
+D15: backspace at an unticked flat item's start joins the item above in
+     the unchecked view, as a cut where it is not the line above; an
+     unticked nested line outdents; a ticked line's backspace writes
+     nothing                                              # maintainer
+D16: a rank orders a line among its siblings; ADR-0015's function ported
+     (src/rank.rs); the rankless sort and tie re-ranking  # maintainer
+D17: the X on a top-level row removes it and every row nested under it
+     on screen, one commit, one undo                       # maintainer
+D18: a ticked nested row under an unticked flat line follows a context
+     row for that line in the checked section             # maintainer
+     the row's shape (ChecklistItem.context, once per run)      # prep
+D19: a checklist line has a key; a nested line names its parent's key;
+     parent and rank are one placement, written whole; concurrent moves
+     of one family never split it                          # orchestrator,
+                                                           # on the maintainer's objection
+     keys minted from a \n's id; the unreadable, shared-key and cycle
+     reads                                                      # prep
+D20: return at the end of an item with lines under it makes the first of
+     them (C)                                             # maintainer
+     a return inside such an item makes its tail the first      # prep
+D21: forward delete at a checklist row's end writes nothing # maintainer
+     a character it deletes is typing; a join or no-op an operation
+                                                                # prep
+D22: a return inside a line's characters gives both halves its heading
+     (F 5.1); at the end the new line is plain            # maintainer
+     the same with checkboxes shown; a paste's line breaks alike  # prep
+     a return or each pasted line break on a ticked item makes a ticked
+     item; a paste unlike Keep, for consistency           # maintainer
+D23: outdent places the rows below it in its family under it, and may
+     change the checked section's context rows for ticked ones;
+     delete_checked_items places a deleted line's unticked lines where
+     it stood, defensive: no local operation leaves that state  # prep
+     a join or cut removing a line places the lines under it under the
+     survivor's family head, after the lines already there, also when
+     the survivor is a nested row                         # maintainer
+D24: a checklist shows one level; an operation on a nested row treats it
+     as one item: before a drag, tick, untick, outdent or the X, the
+     lines the data keeps under it go under its parent where they render
+                                                          # maintainer
+carrier: a line attribute is a mark on its \n whose value names that
+     \n (above)                                           # maintainer
+paste:  a paste with line breaks at an item's end copies the item's
+     attributes onto the inserted \n before the caret, as a return inside
+     does                                                       # prep
+     at the end of an item with lines under it, the first pasted line
+     extends the item and each further one is a nested item at the top
+     of its nested items, in order                        # maintainer
+```
+
+## What is deliberately not here
+
+- **Search.** `plaintext()` is all it gets; an index the shells query
+  belongs to a task of its own.
+- **The wire.** No envelope, no padding, no `format` constant, and no
+  checkpoint that keeps history back to a horizon (F098).
+- **The notes list's order.** `rank` is a register and ADR-0015 stands;
+  `rank_between` is public so the facade can mint it with the same
+  function.
+- **Line identity beyond the checklist.** No block, no id per line, no
+  movable list, no move primitive, no `updated_at` register. A key names
+  a checklist line to the lines placed under it, exists only while
+  checkboxes show, and nothing outside the checklist reads it.
+- **A whole line selected from its start handing its attributes on**
+  (Text and marks, above): an open follow-up.
+
+The commands — the tests, the wasm build, the state-size example, the
+playground — each have a row in [`doc/toolbox.md`](../../../doc/toolbox.md).

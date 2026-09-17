@@ -1,0 +1,20 @@
+id: playground
+title: The document playground — two sessions of the note document in a page, and the driver that runs the maintainer's scenarios headless
+
+owns:
+  - core/playground/**
+
+may_depend_on:
+  - slice: document
+    via:
+      - core/crates/keepclone-document/src/lib.rs
+    why: >-
+      `src/lib.rs` wraps `Session<LoroDocument>` for the page: every
+      operation, the note as JSON, deltas between the two panes. It
+      names the crate's public items and never `loro`.
+
+approved_exceptions: []
+
+doc:
+  - core/doc/slices/playground/playground.md
+  - core/doc/architecture/playground.md

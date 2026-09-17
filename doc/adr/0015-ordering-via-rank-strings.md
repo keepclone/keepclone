@@ -44,6 +44,7 @@ alternatives:
 #   cairn adr graph ADR-0015
 binds:
   - frontend/lib/core/util/rank_between.dart
+  - core/crates/keepclone-document/src/rank.rs
   - frontend/lib/notes/domain/note_sort_order.dart
   - frontend/lib/notes/domain/note_service.dart
   - frontend/lib/notes/data/note_repository.dart

@@ -143,8 +143,8 @@ linked natively. Flutter web and Flutter Linux are dropped.
 CD  the shape                                   (dashed: a generated binding)
 
  browser, and desktop as the installed page      Android, iOS
-   DOM shell: React, ProseMirror as input          Flutter shell: widgets, block editor,
-   router, PWA, WebCrypto-wrapped origin store     keychain, pickers, lifecycle
+   DOM shell: React, one editable body as input    Flutter shell: widgets, text fields
+   router, PWA, WebCrypto-wrapped origin store     over the body, keychain, pickers, lifecycle
         ┆ postMessage to a Web Worker                    ┆ flutter_rust_bridge
         ▼ wasm-bindgen                                   ▼ .xcframework, .so per ABI
  ┌────────────────────── keepclone-core (Rust) ──────────────────────┐

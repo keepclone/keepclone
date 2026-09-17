@@ -1,0 +1,9 @@
+{
+  "name": "keepclone-playground-driver",
+  "private": true,
+  "description": "Drives the document playground headless through its scenarios",
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "1.63.0"
+  }
+}

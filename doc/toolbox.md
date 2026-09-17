@@ -224,6 +224,25 @@ cd core && cargo test
 cd core && cargo test -p keepclone-crypto
 ```
 
+### `cd core && cargo run -p keepclone-document --release --example state_size`
+
+**Who** both · **Reference**
+[`state-size.md`](adr/0039-a-note-is-a-crdt-document-of-our-own/state-size.md)
+
+How big a note gets as a CRDT document: it replays a realistic editing
+history of a 20,000-character note across several devices, and prints
+the body's UTF-8 length, the full snapshot, the checkpoint, the delta
+stream and the delta of one keystroke and one tick, with the gate
+ADR-0039 is held to. Run it when the document's encoding, its
+configuration or the pinned CRDT version changes, and write the new
+table into the page above; a failed gate is a decision to reopen, not a
+number to update. Release, because the history is tens of thousands of
+commits; the sizes do not depend on the build or the target.
+
+```sh
+cd core && cargo run -p keepclone-document --release --example state_size
+```
+
 ### `cd frontend && CRYPTO_VECTORS_WRITE=1 fvm flutter test test/core/crypto_vectors_test.dart`
 
 **Who** both · **Reference**
@@ -326,6 +345,66 @@ and in the result of the task that did it. Needs the network once.
 
 ```sh
 npx playwright@1.63.0 install chromium
+```
+
+The document playground's driver drives that same Chromium through
+`playwright-core` 1.63.0, pinned exactly in
+`core/playground/driver/package.json`; a bump moves both.
+
+### `cd core && wasm-pack build playground --release --target web --out-dir www/pkg`
+
+**Who** both · **Reference**
+[`core/doc/architecture/playground.md`](../core/doc/architecture/playground.md)
+
+The note document compiled into the playground: two sessions of the
+crate in a page, for reviewing its editing by hand or headless. Output
+goes to `core/playground/www/pkg/` (ignored). Run it after any change to
+`keepclone-document` or `core/playground/src/` that the page should
+show; the native `cargo` lines already build and lint the crate, since
+it is a workspace member. It needs neither `clang` nor `wasm-opt`: the
+document crate has no C, and the playground's release profile skips the
+optimiser.
+
+```sh
+(cd core && wasm-pack build playground --release --target web --out-dir www/pkg)
+```
+
+### `python3 -m http.server 8765 --bind 127.0.0.1 --directory core/playground/www`
+
+**Who** both · **Reference**
+[`core/doc/architecture/playground.md`](../core/doc/architecture/playground.md)
+
+Serves the playground at `http://127.0.0.1:8765/`, on the loopback
+only. A module script and its wasm do not load from `file://`, so the
+page needs a server, and it needs no headers: nothing in it uses
+`SharedArrayBuffer` or OPFS. It serves whatever the build above last
+wrote; reload the page after a rebuild.
+
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1 --directory core/playground/www
+```
+
+### `node core/playground/driver/scenarios.mjs http://127.0.0.1:8765/`
+
+**Who** both · **Reference**
+[`core/playground/driver/scenarios.mjs`](../core/playground/driver/scenarios.mjs)
+
+Runs the maintainer's scenarios against the served page, headless,
+through its keyboard, mouse and handle drags: the Keep merge experiment,
+Bug 6, a nesting drop against a drag, a nested row dragged alone, the X
+on a parent and its undo, renumbering, Enter Enter Backspace, a return
+inside a heading, an empty line above a heading, forward delete at a
+row's end, a return at a parent's end, and the first item typed on two
+devices. It prints each one's observation with PASS or FAIL and exits 0
+only when all passed and the page logged no error. A pass is a review
+aid, not a test; the claims are the crate's named tests. `npm ci`
+installs the pinned `playwright-core` once; the Chromium is the row
+above's unless `--executable` names another.
+
+```sh
+(cd core/playground/driver && npm ci)
+node core/playground/driver/scenarios.mjs http://127.0.0.1:8765/
+node core/playground/driver/scenarios.mjs http://127.0.0.1:8765/ --only bug-6
 ```
 
 ### `cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked`

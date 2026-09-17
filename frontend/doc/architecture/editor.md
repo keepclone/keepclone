@@ -1,5 +1,13 @@
 # The editor's two domains, and one session
 
+> **This page has a successor.** ADR-0039 makes a note a CRDT document
+> the Rust core owns, and
+> [`core/doc/architecture/document.md`](../../../core/doc/architecture/document.md)
+> is now the specification of the document and every operation on it.
+> Until the Flutter shell is re-plumbed, what is described here is still
+> what the app runs; where the two disagree, the core's page is the
+> target.
+
 What is on screen when a note is open is [`editor-screen.md`](editor-screen.md);
 this page is the state behind it.
 

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document playground</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --ink:#202124; --muted:#6b6b6b;
+          --line:#ddd; --accent:#1a73e8; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg);
+         color:var(--ink); }
+  header { padding:10px 16px; display:flex; gap:12px; align-items:center;
+           flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header .hint { color:var(--muted); font-size:12px; }
+  main { display:grid; grid-template-columns:1fr 1fr; gap:16px;
+         padding:0 16px 16px; }
+  @media (max-width:800px) { main { grid-template-columns:1fr; } }
+  .pane { background:var(--card); border:1px solid var(--line);
+          border-radius:8px; padding:10px; min-width:0; }
+  .pane.offline { border-style:dashed; background:#fafafa; }
+  .pane h2 { font-size:14px; margin:0 0 6px; display:flex; gap:10px;
+             align-items:center; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center;
+             padding-bottom:8px; border-bottom:1px solid var(--line);
+             font-size:13px; }
+  .toolbar button { font:inherit; padding:2px 8px; }
+  .toolbar button.mark { width:28px; }
+  .title { font-size:18px; font-weight:600; padding:6px 4px; outline:none;
+           min-height:1.45em; border-bottom:1px dashed var(--line); }
+  .title:empty::before { content:"Title"; color:#aaa; }
+  .body { outline:none; padding:6px 2px; white-space:pre-wrap;
+          word-break:break-word; min-height:4em; }
+  .body:focus { background:#fbfcff; }
+  .line { min-height:1.45em; }
+  .h1 { font-size:24px; font-weight:600; }
+  .h2 { font-size:19px; font-weight:600; }
+  .row { display:flex; align-items:flex-start; gap:6px; padding:1px 0; }
+  .row.nested { padding-left:28px; }
+  .row { position:relative; }
+  .row.drop-before::before, .row.drop-after::after { content:"";
+    position:absolute; left:0; right:0; height:3px; background:var(--accent); }
+  .row.drop-before::before { top:-2px; }
+  .row.drop-after::after { bottom:-2px; }
+  .row.drop-nested::before { left:28px; }
+  .row.context { color:#aaa; pointer-events:none; }
+  .row.context .ctx { flex:1; font-style:italic; }
+  .add-item { margin:4px 0 0 20px; border:0; background:none;
+              color:var(--muted); cursor:pointer; font:inherit; }
+  .handle { cursor:grab; color:#999; user-select:none; width:14px; }
+  .row input { margin:4px 0 0; }
+  .item { flex:1; outline:none; min-height:1.45em; white-space:pre-wrap;
+          word-break:break-word; }
+  .item:focus { background:#f1f5fe; }
+  .row.checked .item { text-decoration:line-through; color:var(--muted); }
+  .row .del { visibility:hidden; border:0; background:none; color:#999; }
+  .row:hover .del { visibility:visible; }
+  .checked-section summary { color:var(--muted); font-size:13px;
+                             margin-top:6px; }
+  .b { font-weight:700; } .i { font-style:italic; }
+  .u { text-decoration:underline; }
+  .status { font:12px ui-monospace, monospace; color:var(--muted);
+            margin-top:6px; }
+  .error { color:#b00020; font:12px ui-monospace, monospace; min-height:1em; }
+  details pre { font:11px/1.35 ui-monospace, monospace; background:#f3f3f3;
+                padding:6px; overflow:auto; max-height:360px; }
+  .missing { color:var(--muted); font-size:12px; padding:0 16px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>keepclone-document playground</h1>
+  <button id="reset">reset</button>
+  <span class="hint">Two Session&lt;LoroDocument&gt; panes. Ctrl/Cmd-Z undo,
+    Ctrl/Cmd-Shift-Z redo, Ctrl/Cmd-B/I/U marks, Delete forward, Tab/Shift-Tab indent (checklist).</span>
+</header>
+<main id="panes"></main>
+<div class="missing">
+  Not offered: a selection spanning checklist rows; clear_marks has no
+  button. A developer tool over the crate, not the web shell.
+</div>
+<template id="pane-template">
+  <section class="pane">
+    <h2><span class="name"></span>
+      <label><input type="checkbox" class="online" checked> online</label>
+    </h2>
+    <div class="toolbar">
+      <select class="heading" title="heading of the caret's line">
+        <option value="0">Aa</option>
+        <option value="1">H1</option>
+        <option value="2">H2</option>
+      </select>
+      <label><input type="checkbox" class="checkboxes"> show checkboxes</label>
+      <button class="undo">undo</button>
+      <button class="redo">redo</button>
+      <button class="mark" data-mark="bold"><b>B</b></button>
+      <button class="mark" data-mark="italic"><i>I</i></button>
+      <button class="mark" data-mark="underline"><u>U</u></button>
+      <button class="uncheck-all list-only">uncheck all</button>
+      <button class="delete-checked list-only">delete checked</button>
+    </div>
+    <div class="title" contenteditable="true" spellcheck="false"></div>
+    <div class="editor"></div>
+    <div class="error"></div>
+    <div class="status"></div>
+    <details><summary>state</summary><pre class="state"></pre></details>
+  </section>
+</template>
+<script type="module" src="app.js"></script>
+</body>
+</html>

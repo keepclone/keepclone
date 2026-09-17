@@ -1,0 +1,405 @@
+//! Characters, marks, the title, the registers and the two sets.
+
+use std::ops::Range;
+
+use super::checklist::untick_items_holding_unticked_rows;
+use super::ranks::place;
+use super::{
+    Body, Edit, check_range, finish, give_attributes, insert_pieces, mint_key,
+    writable,
+};
+use crate::document::{Document, DocumentError};
+use crate::marker::{self, BULLET};
+use crate::model::{
+    AttachmentRef, Heading, Key, Line, LineAttribute, Mark, Marks, MetaKey,
+    MetaValue,
+};
+
+/// Types `text` at body position `at`. `pending` is the session's toggle
+/// under the caret: each mark it names is forced on or off over what was
+/// typed, in the same commit, whatever expansion gave. A `\n` never
+/// carries a character mark.
+///
+/// A `\n` in `text` splits the line the way a return does, without a
+/// marker's continuation (see [`super::split_line`]).
+///
+/// A space typed after a `*` that only spaces precede turns the star into
+/// `• `: the typing is committed first, and the bullet is a second,
+/// automatic commit, so the backspace that takes it back leaves `* ` as
+/// typed. Not while the note shows its checkboxes.
+pub fn insert_text<D: Document>(
+    document: &mut D,
+    at: usize,
+    text: &str,
+    pending: &[(Mark, bool)],
+) -> Result<Edit, DocumentError> {
+    check_range(&(at..at), Body::read(document).editable_len())?;
+    if text.is_empty() {
+        return Ok(Edit::unchanged());
+    }
+    let body = writable(document)?;
+    let line = body.line_at(at);
+    let offset = at - body.start(line);
+    let before = body.lines[line].clone();
+    let marks = pending
+        .iter()
+        .fold(body.marks_before(at), |marks, (mark, on)| {
+            marks.with(*mark, *on)
+        });
+    insert_pieces(document, at, &typed_pieces(text, marks))?;
+    let breaks = text.chars().filter(|c| *c == '\n').count();
+    if breaks > 0 {
+        split_attributes(document, &body, line, offset, breaks)?;
+    }
+    document.commit();
+    let caret = at + text.chars().count();
+    let head: String = before.text.to_plain().chars().take(offset).collect();
+    let converts =
+        breaks == 0 && !body.shows() && marker::becomes_bullet(&head, text);
+    if !converts {
+        return Ok(Edit::changed().with_caret(caret));
+    }
+    document.end_undo_group();
+    document.delete_text(at - 1..at)?;
+    document.insert_text(at - 1, BULLET)?;
+    document.commit();
+    Ok(Edit {
+        automatic: true,
+        ..Edit::changed().with_caret(caret)
+    })
+}
+
+/// `text` as pieces: its characters with `marks`, its `\n`s with none.
+fn typed_pieces(text: &str, marks: Marks) -> Vec<(String, Marks)> {
+    let mut pieces = Vec::new();
+    let mut parts = text.split('\n').peekable();
+    while let Some(part) = parts.next() {
+        pieces.push((part.to_owned(), marks));
+        if parts.peek().is_some() {
+            pieces.push(("\n".to_owned(), Marks::default()));
+        }
+    }
+    pieces
+}
+
+/// After `breaks` new `\n`s were typed into `line` at `offset` of `body`
+/// (the body as it was before), gives the lines they made their
+/// attributes.
+///
+/// ```text
+/// checkboxes hidden   the item keeps its attributes: the line before the
+///                     caret, or at offset 0 of a line with characters the
+///                     line after the new ones. A new line starts with none,
+///                     except inside the item's characters, where every
+///                     line made takes the item's heading (F, D22)
+/// checkboxes shown:
+///   at offset 0 of    the new lines above take keys and are placed before
+///   a line with       the item among its siblings, ticked as the item is;
+///   characters        the item is not written
+///   anywhere else     the line before the caret, on an inserted `\n`, takes
+///                     the item's attributes, key included; each line after
+///                     it starts ticked as the item is, with a key of its
+///                     own, with the
+///                     item's heading inside its characters and none at its
+///                     end, and is placed after the item ([`place_after`])
+/// ```
+///
+/// The last new line stands on the item's own `\n`, whose identity the
+/// item's key may have been minted from, so its key is derived from the
+/// `\n` the head now stands on instead.
+pub(super) fn split_attributes<D: Document>(
+    document: &mut D,
+    body: &Body,
+    line: usize,
+    offset: usize,
+    breaks: usize,
+) -> Result<(), DocumentError> {
+    let item = body.lines[line].clone();
+    let above = offset == 0 && !item.text.is_empty();
+    let inside = offset > 0 && offset < item.text.len();
+    let heading = if inside { item.heading } else { Heading::None };
+    if !body.shows() {
+        let item_at = if above { line + breaks } else { line };
+        for made in line..=line + breaks {
+            let wanted = if made == item_at {
+                item.clone()
+            } else {
+                Line {
+                    heading,
+                    ..Line::default()
+                }
+            };
+            give_attributes(document, made, &wanted)?;
+        }
+        return Ok(());
+    }
+    if above {
+        let new: Vec<usize> = (line..line + breaks).collect();
+        for made in &new {
+            mint_key(document, *made)?;
+            tick_like(document, *made, &item)?;
+        }
+        return place_before(document, body, line, &new);
+    }
+    give_attributes(document, line, &item)?;
+    let tail = line + breaks;
+    for made in line + 1..=tail {
+        let key = if made == tail {
+            derived_key(document.newline_key(line)?)
+        } else {
+            document.newline_key(made)?
+        };
+        start_fresh(document, made, key, heading, item.checked)?;
+    }
+    place_after(document, body, line, breaks)
+}
+
+/// A key for a line from another line's key, never equal to it and never
+/// 0: splitmix64's finaliser.
+fn derived_key(key: Key) -> Key {
+    let mut mixed = key.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)).max(1)
+}
+
+/// Gives `line` `heading`, the tick `checked` and `key`, writing only
+/// what differs.
+fn start_fresh<D: Document>(
+    document: &mut D,
+    line: usize,
+    key: Key,
+    heading: Heading,
+    checked: bool,
+) -> Result<(), DocumentError> {
+    let current = Body::read(document).line(line)?.clone();
+    if current.heading != heading {
+        let wanted = LineAttribute::Heading(heading);
+        document.set_line_attribute(line, wanted)?;
+    }
+    if current.checked != checked {
+        let wanted = LineAttribute::Checked(checked);
+        document.set_line_attribute(line, wanted)?;
+    }
+    document.set_line_attribute(line, LineAttribute::Key(Some(key)))
+}
+
+/// Ticks `line`, a line a return or a paste just made, when `item`, the
+/// line it was made from, is ticked: a return on a ticked item makes a
+/// ticked item (the maintainer, as Keep), so a ticked item never gains an
+/// unticked row.
+pub(super) fn tick_like<D: Document>(
+    document: &mut D,
+    line: usize,
+    item: &Line,
+) -> Result<(), DocumentError> {
+    if item.checked {
+        document.set_line_attribute(line, LineAttribute::Checked(true))?;
+    }
+    Ok(())
+}
+
+/// Places `new`, lines inserted right above `item` in the text, before
+/// `item` among its siblings, under its parent.
+fn place_before<D: Document>(
+    document: &mut D,
+    body: &Body,
+    item: usize,
+    new: &[usize],
+) -> Result<(), DocumentError> {
+    let parent = body.parent(item).and_then(|parent| body.key(parent));
+    let siblings = body.siblings(item);
+    let gap = siblings.iter().position(|s| *s == item).unwrap_or(0);
+    let placement = place(body, siblings, gap, new.len(), parent)?;
+    placement.write_placed(document, new)?;
+    let count = new.len();
+    let shift = |l: usize| if l >= item { l + count } else { l };
+    placement.write_reranked_shifted(document, shift)
+}
+
+/// Places the `count` lines inserted right after `item` in the text
+/// (4.1, C, D20):
+///
+/// ```text
+/// an item with lines placed under it   the new lines go first among them,
+///                                      so they render right below it
+/// any other item                       right after it among its siblings,
+///                                      under its parent: nested after a
+///                                      nested row, flat after a flat one
+/// ```
+pub(super) fn place_after<D: Document>(
+    document: &mut D,
+    body: &Body,
+    item: usize,
+    count: usize,
+) -> Result<(), DocumentError> {
+    let children = body.children(item);
+    let placement = if children.is_empty() {
+        let parent = body.parent(item).and_then(|parent| body.key(parent));
+        let siblings = body.siblings(item);
+        let gap = siblings
+            .iter()
+            .position(|s| *s == item)
+            .map_or(0, |at| at + 1);
+        place(body, siblings, gap, count, parent)?
+    } else {
+        place(body, children, 0, count, body.key(item))?
+    };
+    let new: Vec<usize> = (item + 1..=item + count).collect();
+    placement.write_placed(document, &new)?;
+    let shift = |l: usize| if l > item { l + count } else { l };
+    placement.write_reranked_shifted(document, shift)
+}
+
+/// Deletes the body characters in `range`. A `\n` among them joins its
+/// lines, and the line left keeps the attributes of the first (D7).
+pub fn delete_text<D: Document>(
+    document: &mut D,
+    range: Range<usize>,
+) -> Result<Edit, DocumentError> {
+    let body = Body::read(document);
+    check_range(&range, body.editable_len())?;
+    if range.is_empty() {
+        return Ok(Edit::unchanged());
+    }
+    let first = body.line_at(range.start);
+    let joins = body.line_at(range.end) != first;
+    let attributes = body.lines[first].clone();
+    document.delete_text(range.clone())?;
+    if joins {
+        give_attributes(document, first, &attributes)?;
+        untick_items_holding_unticked_rows(document)?;
+    }
+    Ok(finish(document, true).with_caret(range.start))
+}
+
+/// Turns `mark` on over `range` unless every character of it already
+/// carries it, in which case it goes off. `\n`s are passed over. An empty
+/// range is the session's: a caret toggles what the next keystroke
+/// carries, not the document.
+pub fn toggle_mark<D: Document>(
+    document: &mut D,
+    range: Range<usize>,
+    mark: Mark,
+) -> Result<Edit, DocumentError> {
+    let body = Body::read(document);
+    check_range(&range, body.editable_len())?;
+    let runs = body.character_runs(range);
+    if runs.is_empty() {
+        return Ok(Edit::unchanged());
+    }
+    let carries = |at: usize| body.marks_at(at).is_some_and(|m| m.has(mark));
+    let on = !runs.iter().all(|run| run.clone().all(carries));
+    for run in runs {
+        if run.clone().any(|at| carries(at) != on) {
+            document.set_mark(run, mark, on)?;
+        }
+    }
+    Ok(finish(document, true))
+}
+
+/// Takes every mark off `range`; writes nothing where none is on.
+pub fn clear_marks<D: Document>(
+    document: &mut D,
+    range: Range<usize>,
+) -> Result<Edit, DocumentError> {
+    let body = Body::read(document);
+    check_range(&range, body.editable_len())?;
+    let mut changed = false;
+    for run in body.character_runs(range) {
+        for mark in Mark::ALL {
+            let carries = |at| body.marks_at(at).is_some_and(|m| m.has(mark));
+            if run.clone().any(carries) {
+                document.set_mark(run.clone(), mark, false)?;
+                changed = true;
+            }
+        }
+    }
+    Ok(finish(document, changed))
+}
+
+/// Types into the title, which is one line: every line break becomes a
+/// space, so a pasted paragraph reads as one line and nothing is lost.
+/// There is no mark operation on the title, by design.
+pub fn title_insert<D: Document>(
+    document: &mut D,
+    at: usize,
+    text: &str,
+) -> Result<Edit, DocumentError> {
+    let one_line = text.replace("\r\n", " ").replace(['\n', '\r'], " ");
+    check_range(&(at..at), document.title().chars().count())?;
+    if one_line.is_empty() {
+        return Ok(Edit::unchanged());
+    }
+    document.insert_title(at, &one_line)?;
+    Ok(finish(document, true))
+}
+
+pub fn title_delete<D: Document>(
+    document: &mut D,
+    range: Range<usize>,
+) -> Result<Edit, DocumentError> {
+    check_range(&range, document.title().chars().count())?;
+    if range.is_empty() {
+        return Ok(Edit::unchanged());
+    }
+    document.delete_title(range)?;
+    Ok(finish(document, true))
+}
+
+pub fn set_meta<D: Document>(
+    document: &mut D,
+    key: MetaKey,
+    value: MetaValue,
+) -> Result<Edit, DocumentError> {
+    if document.meta(key).as_ref() == Some(&value) {
+        return Ok(Edit::unchanged());
+    }
+    document.set_meta(key, value)?;
+    Ok(finish(document, true))
+}
+
+pub fn add_label<D: Document>(
+    document: &mut D,
+    id: &str,
+) -> Result<Edit, DocumentError> {
+    if document.labels().contains(id) {
+        return Ok(Edit::unchanged());
+    }
+    document.add_label(id)?;
+    Ok(finish(document, true))
+}
+
+pub fn remove_label<D: Document>(
+    document: &mut D,
+    id: &str,
+) -> Result<Edit, DocumentError> {
+    if !document.labels().contains(id) {
+        return Ok(Edit::unchanged());
+    }
+    document.remove_label(id)?;
+    Ok(finish(document, true))
+}
+
+/// Adds a blob reference; the same reference again writes nothing.
+pub fn add_attachment<D: Document>(
+    document: &mut D,
+    reference: &AttachmentRef,
+) -> Result<Edit, DocumentError> {
+    if document.attachments().contains(reference) {
+        return Ok(Edit::unchanged());
+    }
+    document.add_attachment(reference)?;
+    Ok(finish(document, true))
+}
+
+pub fn remove_attachment<D: Document>(
+    document: &mut D,
+    hash: &str,
+) -> Result<Edit, DocumentError> {
+    if !document.attachments().iter().any(|a| a.hash == hash) {
+        return Ok(Edit::unchanged());
+    }
+    document.remove_attachment(hash)?;
+    Ok(finish(document, true))
+}

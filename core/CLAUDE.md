@@ -34,8 +34,11 @@ file says when each is the question.
 ```text
 crates/keepclone-crypto    aead-1: the primitives, the keyring, record ids
 crates/keepclone-storage   one Storage over SQLite; a backend per target
+crates/keepclone-document  a note as a CRDT document, its editor and undo
 crates/keepclone-core      the facade a shell sees; depends on the crates
 bindings/                  one crate per shell, over keepclone-core only
+playground/                the note document in a page, for review, and
+                           the driver that runs its scenarios headless
 doc/                       architecture.md (the index), architecture/,
                            slices/ (the registry `cairn arch check` reads)
 ```
