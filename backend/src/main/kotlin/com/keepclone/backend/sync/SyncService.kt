@@ -5,6 +5,7 @@ import com.keepclone.backend.account.StorageCeiling
 import com.keepclone.backend.account.StorageFigures
 import com.keepclone.backend.auth.AuthenticatedDevice
 import com.keepclone.backend.auth.DeviceDirectory
+import com.keepclone.backend.sync.dto.CUTS_HISTORY_UNEXPECTED
 import com.keepclone.backend.sync.dto.FetchRecordsRequest
 import com.keepclone.backend.sync.dto.KIND_CHECKPOINT
 import com.keepclone.backend.sync.dto.KIND_DELTA
@@ -122,6 +123,16 @@ class SyncService(
      * then complete in the same commit that made the checkpoint visible, and
      * storage does not grow between passes. The position is read from the
      * request and dropped with it.
+     *
+     * A checkpoint that says `cuts_history` is kept alone, which is the
+     * whole of what the flag does on this side: the checkpoints retained
+     * beside it are history of a record whose writer has just declared it
+     * has none, so there is nothing left for them to hold. Expressed as a
+     * depth of one rather than a second statement, so a cut and an ordinary
+     * push delete by the same rule and only the number differs. Like the
+     * position, the flag is read from the request and dropped with it -- a
+     * stored one would tell a dump which records had dropped a history, and
+     * the server stores no such fact (ADR-0012).
      */
     private fun compact(accountId: UUID, checkpoints: List<SnapshotDto>) {
         for (checkpoint in checkpoints) {
@@ -129,10 +140,14 @@ class SyncService(
                 accountId = accountId,
                 recordId = checkpoint.recordId,
                 pulledThroughSeq = checkNotNull(checkpoint.pulledThroughSeq),
-                checkpointsKept = syncProperties.checkpointsKept,
+                checkpointsKept = checkpointsKeptFor(checkpoint),
             )
         }
     }
+
+    /** One for a checkpoint that cuts, the configured depth otherwise. */
+    private fun checkpointsKeptFor(checkpoint: SnapshotDto): Int =
+        if (checkpoint.cutsHistory) 1 else syncProperties.checkpointsKept
 
     /**
      * The records this request may not store, each with every one of its
@@ -556,7 +571,7 @@ private fun List<SnapshotDto>.refusedAll(reason: String) =
  * record and store the rest (`doc/adr/0028-outbox-gate.md`).
  */
 private fun SnapshotDto.fault(lastSeq: Long): RejectedSnapshotDto? =
-    envelopeFault() ?: positionFault(lastSeq)
+    envelopeFault() ?: positionFault(lastSeq) ?: cutFault()
 
 private fun SnapshotDto.envelopeFault(): RejectedSnapshotDto? = when {
     !recordIdShape.matches(recordId) -> refusal(RECORD_ID_MALFORMED, "recordId")
@@ -587,6 +602,21 @@ private fun SnapshotDto.positionFault(lastSeq: Long): RejectedSnapshotDto? =
             else -> null
         }
         else -> refusal(SNAPSHOT_KIND_INVALID, "kind")
+    }
+
+/**
+ * A delta claiming to cut history, or null when nothing is wrong.
+ *
+ * Reached only once [positionFault] has found `kind` valid, so the claim is
+ * either a checkpoint's -- where it is the whole point -- or a delta's, which
+ * is refused rather than ignored: a client that believed it had cut would
+ * leave the history it meant to drop on the server for good.
+ */
+private fun SnapshotDto.cutFault(): RejectedSnapshotDto? =
+    if (cutsHistory && kind == KIND_DELTA) {
+        refusal(CUTS_HISTORY_UNEXPECTED, "cutsHistory")
+    } else {
+        null
     }
 
 /** Only called once [fault] found nothing, so `kind` is known to be set. */

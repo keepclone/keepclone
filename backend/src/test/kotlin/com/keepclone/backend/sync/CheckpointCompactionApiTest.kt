@@ -21,7 +21,8 @@ import java.util.UUID
  *
  * A push that stores a checkpoint deletes its record's deltas at or below
  * the checkpoint's `pulled_through_seq` and all but the newest three
- * checkpoints; pull and `records:fetch` answer a record with its newest
+ * checkpoints -- or all but that one, when it says `cuts_history`; pull and
+ * `records:fetch` answer a record with its newest
  * checkpoint and the deltas still stored. Every test reads the log back the
  * way a device does -- a pull drained page by page from a cursor -- and the
  * page size is one, so every omission is exercised across a page boundary.
@@ -201,23 +202,109 @@ class CheckpointCompactionApiTest @Autowired constructor(
     }
 
     @Test
+    fun `a checkpoint that cuts leaves its record that one checkpoint`() {
+        linearHistory(checkpoints = 3)
+        delta(writerB, "a delta of its own")
+
+        cuttingCheckpoint(writerA, "the cut", drainedCursor(writerA))
+
+        // The three checkpoints kept as history each hold the name the cut
+        // exists to drop, so keeping any of them would keep it.
+        assertThat(storedContents()).containsExactly("the cut")
+        assertThat(pulledContents(freshDevice)).containsExactly("the cut")
+    }
+
+    @Test
+    fun `a checkpoint that cuts leaves another record's history alone`() {
+        val other = UUID.randomUUID().toString()
+        linearHistory(checkpoints = 3, recordId = other)
+        linearHistory(checkpoints = 3)
+
+        cuttingCheckpoint(writerA, "the cut", drainedCursor(writerA))
+
+        assertThat(storedContents(other)).containsExactly(
+            "checkpoint 0", "checkpoint 1", "checkpoint 2",
+        )
+    }
+
+    @Test
+    fun `a checkpoint that cuts keeps a delta pushed above its position`() {
+        delta(writerA, "a1")
+        val pulledByA = drainedCursor(writerA)
+        delta(writerB, "b1")
+
+        cuttingCheckpoint(writerA, "cut through a1", pulledByA)
+
+        // The cut drops history, never a change it does not hold: b1 was
+        // pushed after its writer pulled, so the cut is not behind it.
+        assertThat(storedContents()).containsExactly("b1", "cut through a1")
+        assertThat(pulledContents(freshDevice))
+            .containsExactly("b1", "cut through a1")
+    }
+
+    @Test
+    fun `a replayed cut deletes nothing the log gained since`() {
+        delta(writerA, "d1")
+        val body = rowBody(
+            content = "the cut",
+            pulledThroughSeq = drainedCursor(writerA),
+            cutsHistory = true,
+        )
+        api.push(writerA, body)
+        checkpoint(writerB, "after the cut", drainedCursor(writerB))
+
+        val replay = api.readJson(api.push(writerA, body))
+
+        // Compaction follows a checkpoint this push stored, and a replay
+        // stores none -- so the newer checkpoint is not compacted away by a
+        // retry whose depth of one would now name it.
+        assertThat(replay["rejected"]).isEmpty()
+        assertThat(storedContents())
+            .containsExactly("the cut", "after the cut")
+    }
+
+    @Test
+    fun `a delta claiming to cut history is refused for its record only`() {
+        assertRefusedAlone(
+            rowJson(kind = "delta", cutsHistory = true),
+            reason = "cuts_history_unexpected",
+            field = "cutsHistory",
+        )
+    }
+
+    @Test
+    fun `a delta saying it cuts nothing is stored`() {
+        val ack = pushRow(writerA, rowBody(content = "d1", cutsHistory = false))
+
+        assertThat(ack["rejected"]).isEmpty()
+        assertThat(pulledContents(freshDevice)).containsExactly("d1")
+    }
+
+    @Test
+    fun `a dump of sync_snapshots holds no cuts_history`() {
+        delta(writerA, "d1")
+        cuttingCheckpoint(writerA, "the cut", drainedCursor(writerA))
+
+        val dump = dumpedRows()
+        val columns = snapshotColumns()
+
+        // The flag is used by the push that carries it and written down
+        // nowhere: a stored one would tell a dump which records had dropped
+        // a history (ADR-0012).
+        assertThat(dump).isNotEmpty()
+        assertThat(dump).noneMatch { it!!.contains("cuts_history") }
+        assertThat(columns).noneMatch { it!!.contains("cuts_history") }
+        assertThat(pulledRows(freshDevice)).noneMatch { it.has("cuts_history") }
+    }
+
+    @Test
     fun `a dump of sync_snapshots holds no pulled_through_seq`() {
         delta(writerA, "d1")
         delta(writerB, "d2")
         checkpoint(writerA, "c1", drainedCursor(writerA))
 
-        val dump = jdbc.sql(
-            """
-            select row_to_json(s)::text from sync_snapshots s
-            where record_id = :recordId
-            """.trimIndent(),
-        ).param("recordId", recordId).query(String::class.java).list()
-        val columns = jdbc.sql(
-            """
-            select column_name from information_schema.columns
-            where table_name = 'sync_snapshots'
-            """.trimIndent(),
-        ).query(String::class.java).list()
+        val dump = dumpedRows()
+        val columns = snapshotColumns()
 
         assertThat(dump).isNotEmpty()
         assertThat(dump).noneMatch { it!!.contains("pulled_through") }
@@ -335,15 +422,28 @@ class CheckpointCompactionApiTest @Autowired constructor(
      * Pushes deltas and checkpoints alternately, each checkpoint taken by a
      * writer that had pulled everything: `delta i`, `checkpoint i`.
      */
-    private fun linearHistory(checkpoints: Int) {
+    private fun linearHistory(
+        checkpoints: Int,
+        recordId: String = this.recordId,
+    ) {
         repeat(checkpoints) {
-            delta(writerA, "delta $it")
-            checkpoint(writerA, "checkpoint $it", drainedCursor(writerA))
+            delta(writerA, "delta $it", recordId)
+            pushRow(
+                writerA,
+                rowBody(
+                    recordId = recordId,
+                    content = "checkpoint $it",
+                    pulledThroughSeq = drainedCursor(writerA),
+                ),
+            )
         }
     }
 
-    private fun delta(token: String, content: String) =
-        pushRow(token, rowBody(content = content))
+    private fun delta(
+        token: String,
+        content: String,
+        recordId: String = this.recordId,
+    ) = pushRow(token, rowBody(recordId = recordId, content = content))
 
     private fun checkpoint(
         token: String,
@@ -352,6 +452,20 @@ class CheckpointCompactionApiTest @Autowired constructor(
     ) = pushRow(
         token,
         rowBody(content = content, pulledThroughSeq = pulledThroughSeq),
+    )
+
+    /** A checkpoint that says its record's history goes with it. */
+    private fun cuttingCheckpoint(
+        token: String,
+        content: String,
+        pulledThroughSeq: Long,
+    ) = pushRow(
+        token,
+        rowBody(
+            content = content,
+            pulledThroughSeq = pulledThroughSeq,
+            cutsHistory = true,
+        ),
     )
 
     private fun pushRow(token: String, body: String): JsonNode {
@@ -365,6 +479,7 @@ class CheckpointCompactionApiTest @Autowired constructor(
         recordId: String = this.recordId,
         content: String,
         pulledThroughSeq: Long? = null,
+        cutsHistory: Boolean? = null,
     ): String {
         val row = mutableMapOf<String, Any>(
             "client_change_id" to UUID.randomUUID().toString(),
@@ -373,19 +488,25 @@ class CheckpointCompactionApiTest @Autowired constructor(
             "kind" to if (pulledThroughSeq == null) "delta" else "checkpoint",
         )
         pulledThroughSeq?.let { row["pulled_through_seq"] = it }
+        cutsHistory?.let { row["cuts_history"] = it }
         return objectMapper.writeValueAsString(
             mapOf("snapshots" to listOf(row)),
         )
     }
 
     /** One row of this test's record as it sits inside a batch. */
-    private fun rowJson(kind: String, pulledThroughSeq: Long? = null): String {
+    private fun rowJson(
+        kind: String,
+        pulledThroughSeq: Long? = null,
+        cutsHistory: Boolean? = null,
+    ): String {
         val position = pulledThroughSeq
             ?.let { """, "pulled_through_seq": $it""" }
             ?: ""
+        val cut = cutsHistory?.let { """, "cuts_history": $it""" } ?: ""
         return """{"client_change_id": "${UUID.randomUUID()}",
             "record_id": "$recordId", "content_json": "x",
-            "kind": "$kind"$position}"""
+            "kind": "$kind"$position$cut}"""
     }
 
     private fun String.rowOnly(): String =
@@ -424,8 +545,10 @@ class CheckpointCompactionApiTest @Autowired constructor(
     private fun contentsOf(answer: JsonNode): List<String> =
         answer["snapshots"].values().map { it["content_json"].asString() }
 
-    /** What the log holds for this test's record, in sequence order. */
-    private fun storedContents(): List<String?> = jdbc.sql(
+    /** What the log holds for a record, in sequence order. */
+    private fun storedContents(
+        recordId: String = this.recordId,
+    ): List<String?> = jdbc.sql(
         """
         select content_json from sync_snapshots
         where record_id = :recordId order by seq
@@ -434,4 +557,19 @@ class CheckpointCompactionApiTest @Autowired constructor(
         .param("recordId", recordId)
         .query(String::class.java)
         .list()
+
+    /** Every stored row of this test's record, as JSON text. */
+    private fun dumpedRows(): List<String?> = jdbc.sql(
+        """
+        select row_to_json(s)::text from sync_snapshots s
+        where record_id = :recordId
+        """.trimIndent(),
+    ).param("recordId", recordId).query(String::class.java).list()
+
+    private fun snapshotColumns(): List<String?> = jdbc.sql(
+        """
+        select column_name from information_schema.columns
+        where table_name = 'sync_snapshots'
+        """.trimIndent(),
+    ).query(String::class.java).list()
 }

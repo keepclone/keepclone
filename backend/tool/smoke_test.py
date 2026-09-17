@@ -238,9 +238,11 @@ def push_payload(
     change_id: str,
     content: str,
     pulled_through_seq: int | None = None,
+    cuts_history: bool = False,
 ) -> dict:
     """One row, shaped like the client sends it: a delta, or a checkpoint
-    when it names how far its writer had pulled."""
+    when it names how far its writer had pulled. A checkpoint that cuts
+    carries its record's state without the history behind it."""
     row = {
         "client_change_id": change_id,
         "record_id": record_id,
@@ -249,7 +251,19 @@ def push_payload(
     }
     if pulled_through_seq is not None:
         row["pulled_through_seq"] = pulled_through_seq
+    if cuts_history:
+        row["cuts_history"] = True
     return {"snapshots": [row]}
+
+
+def drained_cursor(api: Api, token: str) -> int:
+    """Pulls until the log is drained and says where the cursor ended."""
+    cursor = None
+    while True:
+        _, page = api.post("/sync/pull", {"cursor": {"value": cursor}}, token)
+        cursor = page["next_cursor"]["value"]
+        if not page["snapshots"]:
+            return int(cursor)
 
 
 def ciphertext(marker: str) -> bytes:
@@ -720,6 +734,42 @@ def run(api: Api, web: Api, storage_default_bytes: int | None) -> Checks:
         and [r["reason"] for r in (misplaced or {}).get("rejected", [])]
         == ["pulled_through_seq_unexpected"],
         f"status={status} body={json.dumps(misplaced)}",
+    )
+    # A checkpoint whose writer dropped the record's history says so, and
+    # then the checkpoints the server keeps beside it hold nothing it lacks.
+    status, cut = api.post(
+        "/sync/push",
+        push_payload(
+            compacted_record,
+            str(uuid.uuid4()),
+            "checkpoint c",
+            drained_cursor(api, token_a),
+            cuts_history=True,
+        ),
+        token_a,
+    )
+    _, after_cut = api.post(
+        "/sync/records:fetch", {"record_ids": [compacted_record]}, token_b
+    )
+    check(
+        "a checkpoint that cuts history leaves its record that one row",
+        status == 200
+        and not (cut or {}).get("rejected")
+        and after_cut["storage_by_record_id"][compacted_record]["snapshot_count"]
+        == 1,
+        f"status={status} storage={json.dumps(after_cut['storage_by_record_id'])}",
+    )
+    status, cutting_delta = api.post(
+        "/sync/push",
+        push_payload(str(uuid.uuid4()), str(uuid.uuid4()), "{}", cuts_history=True),
+        token_a,
+    )
+    check(
+        "a delta claiming to cut history is refused by name",
+        status == 200
+        and [r["reason"] for r in (cutting_delta or {}).get("rejected", [])]
+        == ["cuts_history_unexpected"],
+        f"status={status} body={json.dumps(cutting_delta)}",
     )
 
     print("9c. attachments")

@@ -324,6 +324,10 @@ class SnapshotsRepository(private val jdbc: JdbcClient) {
      * holds it. A delta above it -- pushed between that pull and the
      * checkpoint -- is not in the checkpoint and is never touched here.
      * Tombstones are neither kind and stay.
+     *
+     * [checkpointsKept] is one when the stored checkpoint said it cuts its
+     * record's history, and the deployment's depth otherwise; deleting the
+     * older checkpoints is the same statement either way.
      */
     fun compact(
         accountId: UUID,

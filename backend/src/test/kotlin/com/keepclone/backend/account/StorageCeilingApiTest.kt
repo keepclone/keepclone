@@ -337,6 +337,25 @@ class StorageCeilingApiTest @Autowired constructor(
     }
 
     @Test
+    fun `a full account accepts a checkpoint that cuts its record's history`() {
+        val recordId = newRecordId()
+        val first = pushed(checkpoint(recordId, payload(10), 0))
+        val second = pushed(checkpoint(recordId, payload(10), seqOf(first)))
+        limitTo(20)
+
+        val ack = pushed(
+            checkpoint(recordId, payload(15), seqOf(second), cutsHistory = true),
+        )
+
+        // The two it replaces are 20 bytes the cut frees, so the charge is
+        // negative and the account has room for a write 5 bytes larger than
+        // what it already refuses (ADR-0035 §4). The figure falling to the
+        // cut's own size is what says the older checkpoints are gone.
+        assertThat(ack["rejected"]).isEmpty()
+        assertThat(totalBytes()).isEqualTo(15)
+    }
+
+    @Test
     fun `a full account refuses a checkpoint that frees less than it adds`() {
         val recordId = newRecordId()
         pushed(snapshotOf(payload(16)))
@@ -412,15 +431,20 @@ class StorageCeilingApiTest @Autowired constructor(
         "kind" to "delta",
     )
 
-    /** A checkpoint of [recordId] whose writer had pulled [position]. */
+    /**
+     * A checkpoint of [recordId] whose writer had pulled [position], and
+     * which with [cutsHistory] leaves its record no older checkpoint.
+     */
     private fun checkpoint(
         recordId: String,
         contentJson: String,
         position: Long,
+        cutsHistory: Boolean = false,
     ): Map<String, Any> =
         snapshot(recordId, UUID.randomUUID(), contentJson) + mapOf(
             "kind" to "checkpoint",
             "pulled_through_seq" to position,
+            "cuts_history" to cutsHistory,
         )
 
     private fun batch(vararg snapshots: Map<String, Any>): String =

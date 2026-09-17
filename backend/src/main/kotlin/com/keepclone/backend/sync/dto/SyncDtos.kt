@@ -84,6 +84,16 @@ const val KIND_DELTA = "delta"
  * transit it says nothing the pull's own cursor did not. Both are nullable
  * here and checked in `SyncService.push`, so a row missing one is refused
  * for its record rather than failing the whole request at the binding edge.
+ *
+ * [cutsHistory] is a checkpoint's claim that it carries its record's state
+ * without the history behind it, so the checkpoints kept beside it hold
+ * nothing it lacks and may go. The push that carries it compacts that record
+ * to this one checkpoint; like [pulledThroughSeq] it is never stored, and
+ * for the same reason. It is a boolean beside [kind] and nothing opens the
+ * envelope to check it: what a checkpoint contains is the client's claim,
+ * and the server only acts on it
+ * (`doc/adr/0001-server-never-reads-note-content.md`). Absent means false,
+ * so a row that says nothing says the ordinary thing.
  */
 data class SnapshotDto(
     val clientChangeId: UUID,
@@ -91,6 +101,7 @@ data class SnapshotDto(
     val contentJson: String,
     val kind: String? = null,
     val pulledThroughSeq: Long? = null,
+    val cutsHistory: Boolean = false,
 )
 
 /**
@@ -152,6 +163,14 @@ const val PULLED_THROUGH_SEQ_OUT_OF_RANGE = "pulled_through_seq_out_of_range"
  */
 const val PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT =
     "pulled_through_seq_behind_checkpoint"
+
+/**
+ * A delta claiming to cut its record's history. Only a checkpoint carries a
+ * record's whole state, so only a checkpoint can stand in for the history
+ * behind it; acting on the claim would delete checkpoints holding changes the
+ * delta does not have.
+ */
+const val CUTS_HISTORY_UNEXPECTED = "cuts_history_unexpected"
 
 /**
  * One snapshot the server refused, named so the client can hold its row.
