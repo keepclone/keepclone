@@ -29,6 +29,11 @@ pub const ACCOUNT_FULL: &str = "account_full";
 pub const PULLED_THROUGH_SEQ_BEHIND_CHECKPOINT: &str =
     "pulled_through_seq_behind_checkpoint";
 
+/// A delta claiming to cut its record's history, which only a checkpoint
+/// can do. Refused rather than ignored: a client that believed it had cut
+/// would leave the history it meant to drop on the server for good.
+pub const CUTS_HISTORY_UNEXPECTED: &str = "cuts_history_unexpected";
+
 /// Whether a row is a record's whole state or a change to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +72,16 @@ pub struct PushedRow<'a> {
     pub kind: RowKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pulled_through_seq: Option<i64>,
+    /// A checkpoint carrying its record's state with nothing behind it:
+    /// the push that stores it keeps it as that record's only checkpoint
+    /// and the older ones go, so a name a change wrote leaves the
+    /// account. Absent says the ordinary thing, as on the server.
+    #[serde(skip_serializing_if = "is_false")]
+    pub cuts_history: bool,
+}
+
+fn is_false(flag: &bool) -> bool {
+    !flag
 }
 
 #[derive(Deserialize)]

@@ -12,10 +12,11 @@
 //!                  newest applied row's min_write; the padded size of
 //!                  the newest checkpoint this device knows of and of the
 //!                  deltas it pushed since; whether this device created
-//!                  the record; and a note owing a compaction or a fetch
-//!                  of its rows
+//!                  the record; a note owing a compaction or a fetch of
+//!                  its rows; and an account record owing a cut
 //! sync_outbox:     rows sealed and not yet stored, in position order;
-//!                  queued, or held with a reason
+//!                  queued, or held with a reason; a checkpoint that
+//!                  cuts its record's history says so
 //! sync_quarantine: rows from the server this device could not apply,
 //!                  kept sealed, by seq
 //! sync_cursor:     one row: the cursor, when a pull last drained the
@@ -54,6 +55,10 @@ pub struct RecordRow {
     /// holds of it is fetched again, since rows pulled before the
     /// checkpoint went with the state they were imported into.
     pub refetch_due: bool,
+    /// A write removed a name from this account record: the next
+    /// checkpoint it seals carries the state with nothing behind it, and
+    /// its push takes the older rows off the server.
+    pub cut_due: bool,
 }
 
 impl RecordRow {
@@ -75,6 +80,7 @@ impl RecordRow {
             created_here: false,
             compact_due: false,
             refetch_due: false,
+            cut_due: false,
         }
     }
 }
@@ -82,7 +88,7 @@ impl RecordRow {
 const RECORD_COLUMNS: &str = "record_id, type, document, exported_version, \
      delivered_version, has_checkpoint, due_at, tombstoned, pending_import, \
      newest_min_write, checkpoint_bytes, deltas_bytes, created_here, \
-     compact_due, refetch_due";
+     compact_due, refetch_due, cut_due";
 
 fn record_from(
     row: &Row<'_>,
@@ -103,6 +109,7 @@ fn record_from(
         created_here: row.get(12)?,
         compact_due: row.get(13)?,
         refetch_due: row.get(14)?,
+        cut_due: row.get(15)?,
     })
 }
 
@@ -163,6 +170,27 @@ pub fn records_to_compact(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Every account record owing a cut, in id order: a write removed a name
+/// from it and no checkpoint has carried the cut to the server yet.
+pub fn records_cutting(db: &Connection) -> Result<Vec<RecordRow>, SyncError> {
+    let sql = format!(
+        "SELECT {RECORD_COLUMNS} FROM sync_records WHERE cut_due = 1 \
+         AND tombstoned = 0 ORDER BY record_id"
+    );
+    let mut statement = db.prepare(&sql)?;
+    let rows = statement.query_map([], record_from)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The record owes a cut, whatever else is stored about it.
+pub fn mark_cut_due(db: &Connection, record_id: &str) -> Result<(), SyncError> {
+    db.execute(
+        "UPDATE sync_records SET cut_due = 1 WHERE record_id = ?1",
+        params![record_id],
+    )?;
+    Ok(())
+}
+
 pub fn records_to_refetch(db: &Connection) -> Result<Vec<String>, SyncError> {
     let mut statement = db.prepare(
         "SELECT record_id FROM sync_records WHERE refetch_due = 1 \
@@ -198,9 +226,10 @@ pub fn save_record(
         "INSERT INTO sync_records (record_id, type, document, \
              exported_version, delivered_version, has_checkpoint, due_at, \
              tombstoned, pending_import, newest_min_write, checkpoint_bytes, \
-             deltas_bytes, created_here, compact_due, refetch_due) \
+             deltas_bytes, created_here, compact_due, refetch_due, \
+             cut_due) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
-             ?14, ?15) \
+             ?14, ?15, ?16) \
          ON CONFLICT (record_id) DO UPDATE SET type = excluded.type, \
              document = excluded.document, \
              exported_version = excluded.exported_version, \
@@ -213,7 +242,8 @@ pub fn save_record(
              deltas_bytes = excluded.deltas_bytes, \
              created_here = excluded.created_here, \
              compact_due = excluded.compact_due, \
-             refetch_due = excluded.refetch_due",
+             refetch_due = excluded.refetch_due, \
+             cut_due = excluded.cut_due",
         params![
             record.record_id,
             record.record_type,
@@ -230,6 +260,7 @@ pub fn save_record(
             record.created_here,
             record.compact_due,
             record.refetch_due,
+            record.cut_due,
         ],
     )?;
     Ok(())
@@ -275,18 +306,22 @@ pub struct OutboxRow {
     pub envelope: String,
     pub exported_version: Vec<u8>,
     pub pulled_through_seq: Option<i64>,
+    /// A checkpoint carrying its record's state with nothing behind it:
+    /// the push that stores it keeps it as that record's only one.
+    pub cuts_history: bool,
     pub hold: Option<HoldReason>,
     pub error_type: Option<String>,
 }
 
 const OUTBOX_COLUMNS: &str = "client_change_id, record_id, kind, envelope, \
-     exported_version, pulled_through_seq, hold_reason, error_type";
+     exported_version, pulled_through_seq, cuts_history, hold_reason, \
+     error_type";
 
 fn outbox_from(
     row: &Row<'_>,
 ) -> keepclone_storage::rusqlite::Result<OutboxRow> {
     let kind: String = row.get(2)?;
-    let hold: Option<String> = row.get(6)?;
+    let hold: Option<String> = row.get(7)?;
     Ok(OutboxRow {
         client_change_id: row.get(0)?,
         record_id: row.get(1)?,
@@ -294,16 +329,18 @@ fn outbox_from(
         envelope: row.get(3)?,
         exported_version: row.get(4)?,
         pulled_through_seq: row.get(5)?,
+        cuts_history: row.get(6)?,
         hold: hold.as_deref().and_then(HoldReason::from_name),
-        error_type: row.get(7)?,
+        error_type: row.get(8)?,
     })
 }
 
 pub fn queue(db: &Connection, row: &OutboxRow) -> Result<(), SyncError> {
     db.execute(
         "INSERT INTO sync_outbox (client_change_id, record_id, kind, \
-             envelope, exported_version, pulled_through_seq, status) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued')",
+             envelope, exported_version, pulled_through_seq, cuts_history, \
+             status) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'queued')",
         params![
             row.client_change_id,
             row.record_id,
@@ -311,6 +348,7 @@ pub fn queue(db: &Connection, row: &OutboxRow) -> Result<(), SyncError> {
             row.envelope,
             row.exported_version,
             row.pulled_through_seq,
+            row.cuts_history,
         ],
     )?;
     Ok(())

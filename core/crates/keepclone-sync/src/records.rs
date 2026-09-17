@@ -3,16 +3,30 @@
 //! a type is mapped to the document that holds it.
 
 use keepclone_document::{
-    DocumentError, ImportOutcome, LoroDocument, MapRecord, SyncSurface,
-    Timestamp,
+    Devices, DocumentError, ImportOutcome, Labels, LoroDocument, MapRecord,
+    Rebuild, ReplayedEntries, Settings, SyncSurface, Timestamp,
 };
 
+use crate::SyncError;
 use crate::header::RecordType;
 
 /// The document behind a record: a note, or an account record's map.
 pub enum RecordDocument {
     Map(MapRecord),
     Note(LoroDocument),
+}
+
+/// An account record rebuilt on a cut it could not merge.
+pub struct Rebuilt {
+    pub document: RecordDocument,
+    /// The version the cut alone is at: what the server holds of the
+    /// record, and where a delta carrying the replay starts.
+    pub at_cut: Vec<u8>,
+    /// Whether the replay wrote. It did when this device held a value the
+    /// cut's own state does not, so the cut's state — which the rebuilt
+    /// record now carries as the history behind it — holds what the
+    /// replay wrote over, and the record owes a cut of its own.
+    pub wrote: bool,
 }
 
 impl RecordDocument {
@@ -76,6 +90,41 @@ impl RecordDocument {
         self.surface_mut().import(bytes)
     }
 
+    /// Cuts an account record's history: the checkpoint bytes carrying
+    /// its state with nothing behind it, and this document replaced by
+    /// those same bytes, so the caller stores what it pushes. A note
+    /// never cuts — the horizon is a note's (ADR-0040).
+    pub fn cut(&mut self) -> Result<Vec<u8>, SyncError> {
+        match self {
+            Self::Map(record) => Ok(record.cut()?),
+            Self::Note(_) => Err(SyncError::TypeMismatch),
+        }
+    }
+
+    /// Rebuilds an account record on a cut it cannot merge: the cut
+    /// alone, plus this device's own value for every key the cut holds no
+    /// change for, written back through the record type's own rules so a
+    /// purge stays a purge and a pointer stays adopted.
+    pub fn rebuild_on_cut(
+        &self,
+        record_type: RecordType,
+        cut: &[u8],
+        at: Timestamp,
+    ) -> Result<Rebuilt, SyncError> {
+        let Self::Map(record) = self else {
+            return Err(SyncError::TypeMismatch);
+        };
+        let Rebuild { record, replayed } = record.rebuild(cut)?;
+        let at_cut = SyncSurface::version(&record);
+        let record = replay(record_type, record, &replayed, at)?;
+        let wrote = SyncSurface::version(&record) != at_cut;
+        Ok(Rebuilt {
+            document: Self::Map(record),
+            at_cut,
+            wrote,
+        })
+    }
+
     fn surface(&self) -> &dyn Surface {
         match self {
             Self::Map(record) => record,
@@ -132,6 +181,34 @@ impl<S: SyncSurface> Surface for S {
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError> {
         SyncSurface::import(self, bytes)
     }
+}
+
+/// Writes `replayed` back through the view that owns the record type.
+/// A note has no view here; it never rebuilds.
+fn replay(
+    record_type: RecordType,
+    record: MapRecord,
+    replayed: &ReplayedEntries,
+    at: Timestamp,
+) -> Result<MapRecord, SyncError> {
+    Ok(match record_type {
+        RecordType::Labels => {
+            let mut view = Labels::over(record);
+            view.replay(replayed, at)?;
+            view.into_record()
+        }
+        RecordType::Devices => {
+            let mut view = Devices::over(record);
+            view.replay(replayed, at)?;
+            view.into_record()
+        }
+        RecordType::Settings => {
+            let mut view = Settings::over(record);
+            view.replay(replayed, at)?;
+            view.into_record()
+        }
+        RecordType::Note => return Err(SyncError::TypeMismatch),
+    })
 }
 
 /// The version a record holding nothing is at: where a re-export starts

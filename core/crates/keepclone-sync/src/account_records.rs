@@ -11,6 +11,11 @@
 //! **One active label per name.** Two devices creating the same name
 //! leave two active labels; whichever device reads them first aliases
 //! the others to the lowest id, and every device picks the same one.
+//!
+//! **A purge is final.** A rename written on a device that had not seen
+//! the purge leaves a name under a purged id. Whichever device reads both
+//! writes `purged` back over it — a write that removes a name, so the
+//! record owes a cut and the rename's own history leaves the account.
 
 use keepclone_document::{Labels, MapRecord, SyncSurface};
 use keepclone_storage::rusqlite::Connection;
@@ -37,7 +42,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             let devices = settings.devices_record_id();
             republish(db, RecordType::Devices, devices.as_deref(), now)?;
             if let Some(labels) = labels {
-                collapse_duplicate_labels(db, &labels, now)?;
+                keep_labels(db, &labels, now)?;
             }
             Ok(())
         })
@@ -81,7 +86,10 @@ fn republish(
     Ok(())
 }
 
-fn collapse_duplicate_labels(
+/// Writes back what a purge another device made asks of this one, and
+/// aliases away active labels sharing a name. The repair runs first: a
+/// purged id is no active label, so what it writes is never collapsed.
+fn keep_labels(
     db: &Connection,
     labels_id: &str,
     now: i64,
@@ -93,8 +101,13 @@ fn collapse_duplicate_labels(
         return Ok(());
     }
     let mut labels = Labels::over(MapRecord::from_local(&record.document)?);
-    if labels.collapse_duplicate_names(now / 1000)? {
+    let repaired = labels.repair_purged(now / 1000)?;
+    let collapsed = labels.collapse_duplicate_names(now / 1000)?;
+    if repaired || collapsed {
         merge_edit(db, labels_id, &Edited::Labels(labels.record()), now)?;
+    }
+    if repaired {
+        store::mark_cut_due(db, labels_id)?;
     }
     Ok(())
 }

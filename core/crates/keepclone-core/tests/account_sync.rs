@@ -210,6 +210,40 @@ fn purging_a_label_takes_it_off_every_note_carrying_it() {
     }
 }
 
+/// Whether any row the server holds carries `name` once opened. It finds
+/// one in a record that has not cut, so a clean answer says something.
+fn a_row_carries(fixture: &Fixture, name: &str) -> bool {
+    fixture.server.log().iter().any(|row| {
+        row.content_json.is_some()
+            && support::opened_document(&fixture.keyring, row)
+                .windows(name.len())
+                .any(|at| at == name.as_bytes())
+    })
+}
+
+#[test]
+fn a_label_the_shell_deletes_for_good_leaves_no_row_carrying_its_name() {
+    let fixture = Fixture::new();
+    let mut laptop = fixture.shell();
+    let mut phone = fixture.shell();
+    let debts = laptop.create_label("Schulden").unwrap().unwrap();
+    fixture.clock.advance(support::CADENCE);
+    pass(&mut laptop);
+    pass(&mut phone);
+    assert!(a_row_carries(&fixture, "Schulden"));
+
+    laptop.purge_label(&debts).unwrap();
+    fixture.clock.advance(support::CADENCE);
+    pass(&mut laptop);
+    pass(&mut phone);
+
+    assert!(!a_row_carries(&fixture, "Schulden"));
+    for shell in [&mut laptop, &mut phone] {
+        let labels = shell.labels().unwrap();
+        assert_eq!(labels.get(&debts), Some(&LabelEntry::Purged));
+    }
+}
+
 #[test]
 fn a_label_renamed_and_a_device_named_on_one_device_reach_the_other() {
     let fixture = Fixture::new();

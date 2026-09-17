@@ -6,6 +6,7 @@
 //! pass     the pass and the exit flush, in the order they run; pull
 //! fetch    records:fetch: bootstrap, and a forked note's rows again
 //! fork     a note behind the horizon: a copy, a reset, a notice
+//! rebuild  an account record built again on a cut it cannot merge
 //! account_records  adopt and republish; one active label per name
 //! seal     owed edits sealed as rows; the gate
 //! push     the push, its answer, and a full account
@@ -36,6 +37,7 @@ mod http;
 mod pass;
 pub mod ports;
 mod push;
+mod rebuild;
 mod records;
 mod seal;
 mod status;

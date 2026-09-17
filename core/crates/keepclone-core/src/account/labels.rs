@@ -64,19 +64,26 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// Renames a label; `false` for an empty name or one another label
-    /// answers to.
+    /// answers to. The write removes the name that was there, so it cuts
+    /// the record's history.
     pub fn rename_label(
         &mut self,
         label_id: &str,
         name: &str,
     ) -> Result<bool, AccountError> {
         let now = self.seconds();
-        self.edit_labels(|labels| labels.rename(label_id, name, now))
+        self.edit_labels(Write::RemovesAName, |labels| {
+            labels.rename(label_id, name, now)
+        })
     }
 
+    /// Trashing keeps the name on purpose: it is reversible, and the
+    /// label comes back under it.
     pub fn trash_label(&mut self, label_id: &str) -> Result<(), AccountError> {
         let now = self.seconds();
-        self.edit_labels(|labels| labels.trash(label_id, now))
+        self.edit_labels(Write::KeepsEveryName, |labels| {
+            labels.trash(label_id, now)
+        })
     }
 
     pub fn restore_label(
@@ -84,11 +91,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         label_id: &str,
     ) -> Result<(), AccountError> {
         let now = self.seconds();
-        self.edit_labels(|labels| labels.restore(label_id, now))
+        self.edit_labels(Write::KeepsEveryName, |labels| {
+            labels.restore(label_id, now)
+        })
     }
 
     /// Purges a label, and takes it and its aliases off every note that
-    /// carries them, open ones included, in one write.
+    /// carries them, open ones included, in one write. The label's name
+    /// is gone from the entry, so the write cuts the labels record's
+    /// history and the name is in no row the account keeps.
     pub fn purge_label(&mut self, label_id: &str) -> Result<(), AccountError> {
         let now = self.seconds();
         let (Some(labels_id), mut labels) = self.labels_view()? else {
@@ -125,7 +136,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
                 edits.push((note_id, Edited::Note(session.document())));
             }
         }
-        Ok(self.engine.write_records(&edits)?)
+        let cutting = [labels_id.as_str()];
+        Ok(self
+            .engine
+            .write_records_removing_a_name(&edits, &cutting)?)
     }
 
     /// Every device's name, by device id.
@@ -140,7 +154,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// Names a device; the first name creates the devices record and
-    /// points the settings at it in the same write.
+    /// points the settings at it in the same write. The write removes the
+    /// name that was there, so it cuts the record's history.
     pub fn rename_device(
         &mut self,
         device_id: &str,
@@ -153,10 +168,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         let mut devices = Devices::over(self.map_or_empty(&devices_id)?);
         devices.rename(device_id, name, now)?;
         let settings_id = self.settings_id().to_owned();
-        Ok(self.engine.write_records(&[
-            (&settings_id, Edited::Settings(settings.record())),
-            (&devices_id, Edited::Devices(devices.record())),
-        ])?)
+        Ok(self.engine.write_records_removing_a_name(
+            &[
+                (&settings_id, Edited::Settings(settings.record())),
+                (&devices_id, Edited::Devices(devices.record())),
+            ],
+            &[devices_id.as_str()],
+        )?)
     }
 
     /// The copies forks made on this device, until acknowledged.
@@ -205,9 +223,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// Applies `edit` to the labels record the settings point at and
-    /// stores it; nothing when there is none.
+    /// stores it; nothing when there is none. A write that takes a name
+    /// out of the record cuts its history.
     fn edit_labels<T: Default>(
         &mut self,
+        write: Write,
         edit: impl FnOnce(
             &mut Labels,
         ) -> Result<T, keepclone_document::DocumentError>,
@@ -216,11 +236,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             return Ok(T::default());
         };
         let answer = edit(&mut labels)?;
-        self.engine.write_map(
-            &labels_id,
-            RecordType::Labels,
-            labels.record(),
-        )?;
+        let edits = [(labels_id.as_str(), Edited::Labels(labels.record()))];
+        let cutting: &[&str] = match write {
+            Write::RemovesAName => &[labels_id.as_str()],
+            Write::KeepsEveryName => &[],
+        };
+        self.engine.write_records_removing_a_name(&edits, cutting)?;
         Ok(answer)
     }
 
@@ -230,6 +251,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ) -> Result<MapRecord, AccountError> {
         Ok(self.engine.read_map(record_id)?.unwrap_or_default())
     }
+}
+
+/// Whether a write takes a name out of the record it writes. One that
+/// does cuts the record's history, so the name is in no row the account
+/// keeps ([`keepclone_sync::SyncEngine::write_records_removing_a_name`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Write {
+    RemovesAName,
+    KeepsEveryName,
 }
 
 /// Takes every id in `carried` off a stored note, in one commit; answers

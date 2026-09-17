@@ -11,6 +11,12 @@
 //! A checkpoint whose position is below the record's newest stored
 //! checkpoint is refused `pulled_through_seq_behind_checkpoint`: stored,
 //! it would become the newest and hide what that one held.
+//!
+//! A checkpoint saying `cuts_history` is kept as its record's only one,
+//! which is the whole of what the flag does here; on a delta the flag is
+//! refused `cuts_history_unexpected`, and only when it is true, since
+//! absent and false say the same thing. The flag is stored nowhere and no
+//! read answers it.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -229,6 +235,17 @@ struct Pushed {
     content_json: String,
     kind: Option<String>,
     pulled_through_seq: Option<i64>,
+    cuts_history: bool,
+}
+
+impl Pushed {
+    fn checkpoints_kept(&self) -> usize {
+        if self.cuts_history {
+            1
+        } else {
+            CHECKPOINTS_KEPT
+        }
+    }
 }
 
 impl State {
@@ -304,20 +321,9 @@ impl State {
                 continue;
             }
             let newest = self.newest_checkpoint(record_id).unwrap_or(0);
-            let reason = match (row.kind.as_deref(), row.pulled_through_seq) {
-                (Some("checkpoint"), None) => "pulled_through_seq_missing",
-                (Some("delta"), Some(_)) => "pulled_through_seq_unexpected",
-                (Some("checkpoint"), Some(p))
-                    if p < 0 || p > last_seq_before =>
-                {
-                    "pulled_through_seq_out_of_range"
-                }
-                (Some("checkpoint"), Some(p)) if p < newest => {
-                    "pulled_through_seq_behind_checkpoint"
-                }
-                (Some("checkpoint" | "delta"), _) => continue,
-                _ => "kind_invalid",
-            };
+            let fault = position_fault(row, last_seq_before, newest)
+                .or_else(|| cut_fault(row));
+            let Some(reason) = fault else { continue };
             return Some((row.client_change_id.clone(), reason.to_owned()));
         }
         let limit = self.limit_bytes?;
@@ -376,14 +382,19 @@ impl State {
             kind: row.kind.clone(),
         });
         if let Some(position) = row.pulled_through_seq {
-            self.compact(&row.record_id, position);
+            self.compact(&row.record_id, position, row.checkpoints_kept());
         }
         seq
     }
 
     /// The record's deltas up to `position` go, and every checkpoint but
-    /// the newest three.
-    fn compact(&mut self, record_id: &str, position: i64) {
+    /// the newest `checkpoints_kept` — one for a checkpoint that cuts.
+    fn compact(
+        &mut self,
+        record_id: &str,
+        position: i64,
+        checkpoints_kept: usize,
+    ) {
         self.log.retain(|row| {
             !(row.record_id == record_id
                 && row.is_delta()
@@ -397,7 +408,7 @@ impl State {
             .collect();
         checkpoints.sort_unstable_by(|a, b| b.cmp(a));
         let kept: Vec<i64> =
-            checkpoints.into_iter().take(CHECKPOINTS_KEPT).collect();
+            checkpoints.into_iter().take(checkpoints_kept).collect();
         self.log.retain(|row| {
             !(row.record_id == record_id
                 && row.is_checkpoint()
@@ -504,7 +515,36 @@ fn pushed_from(row: &Value) -> Pushed {
         content_json: row["content_json"].as_str().unwrap_or("").to_owned(),
         kind: row["kind"].as_str().map(str::to_owned),
         pulled_through_seq: row["pulled_through_seq"].as_i64(),
+        cuts_history: row["cuts_history"].as_bool().unwrap_or(false),
     }
+}
+
+/// What `kind` and `pulled_through_seq` say together, or nothing when the
+/// two are a shape the server stores.
+fn position_fault(
+    row: &Pushed,
+    last_seq_before: i64,
+    newest_checkpoint: i64,
+) -> Option<&'static str> {
+    match (row.kind.as_deref(), row.pulled_through_seq) {
+        (Some("checkpoint"), None) => Some("pulled_through_seq_missing"),
+        (Some("delta"), Some(_)) => Some("pulled_through_seq_unexpected"),
+        (Some("checkpoint"), Some(p)) if p < 0 || p > last_seq_before => {
+            Some("pulled_through_seq_out_of_range")
+        }
+        (Some("checkpoint"), Some(p)) if p < newest_checkpoint => {
+            Some("pulled_through_seq_behind_checkpoint")
+        }
+        (Some("checkpoint" | "delta"), _) => None,
+        _ => Some("kind_invalid"),
+    }
+}
+
+/// Read after the shape and the position, so a delta carrying both a
+/// position and the flag comes back for the position.
+fn cut_fault(row: &Pushed) -> Option<&'static str> {
+    (row.cuts_history && row.kind.as_deref() == Some("delta"))
+        .then_some("cuts_history_unexpected")
 }
 
 fn row_json(row: &StoredRow) -> Value {

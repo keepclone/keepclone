@@ -261,13 +261,41 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         &mut self,
         edits: &[(&str, Edited<'_>)],
     ) -> Result<(), SyncError> {
+        self.write_all(edits, &[])
+    }
+
+    /// Stores edits as [`SyncEngine::write_records`] does, and marks every
+    /// record in `removing_a_name` that the merge changed as owing a cut:
+    /// deleting a label for good, renaming a label and renaming a device
+    /// each take a name out of the record they write, and a CRDT cannot
+    /// drop the change that put it there. The next checkpoint the record
+    /// seals therefore carries its state with nothing behind it.
+    ///
+    /// The mark is written in the transaction that stores the edit, so a
+    /// process that dies between the two still cuts.
+    pub fn write_records_removing_a_name(
+        &mut self,
+        edits: &[(&str, Edited<'_>)],
+        removing_a_name: &[&str],
+    ) -> Result<(), SyncError> {
+        self.write_all(edits, removing_a_name)
+    }
+
+    fn write_all(
+        &mut self,
+        edits: &[(&str, Edited<'_>)],
+        removing_a_name: &[&str],
+    ) -> Result<(), SyncError> {
         let now = self.clock.now_millis();
         let default_cadence = self.config.cadence_millis;
         let settings_id = self.settings_id.clone();
         self.storage.transaction(|db| {
             let cadence = cadence_millis(db, &settings_id, default_cadence)?;
             for (record_id, edited) in edits {
-                merge_edit(db, record_id, edited, now + cadence)?;
+                let changed = merge_edit(db, record_id, edited, now + cadence)?;
+                if changed && removing_a_name.contains(record_id) {
+                    store::mark_cut_due(db, record_id)?;
+                }
             }
             Ok(())
         })

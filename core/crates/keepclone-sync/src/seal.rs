@@ -1,4 +1,13 @@
 //! Owed edits sealed into outbox rows, and the gate over those rows.
+//!
+//! **A record owing a cut seals a checkpoint that cuts.** A write that
+//! removed a name marks its record `cut_due`; the first seal in a sync
+//! that has pulled drops what the record has queued, exports a checkpoint
+//! carrying the state with nothing behind it, and stores those same bytes
+//! as the record's document. Without a pull no checkpoint may be written
+//! at all, so the edit goes as a delta and the record stays `cut_due` for
+//! the next pass. A cut row dropped before the server stored it hands the
+//! cut back to the record, so whatever replaces it cuts instead.
 
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::{RecordSealError, seal_record};
@@ -43,6 +52,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             for record in store::records_owing(db, due_by)? {
                 sealer.seal(db, record)?;
             }
+            if checkpoints == Checkpoints::Allowed {
+                for record in store::records_cutting(db)? {
+                    sealer.seal_carried_cut(db, record)?;
+                }
+            }
             Ok(())
         })
     }
@@ -84,13 +98,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 horizon,
             };
             for record_id in records_with_queued_deltas(db)? {
-                let Some(record) = store::record(db, &record_id)? else {
+                let Some(mut record) = store::record(db, &record_id)? else {
                     continue;
                 };
                 if sealer.frozen(db, &record)? {
                     continue;
                 }
                 for row in store::outbox_rows_of(db, &record_id)? {
+                    record.cut_due |= row.cuts_history;
                     store::delete_outbox_row(db, &row.client_change_id)?;
                 }
                 sealer.seal_as(db, record, RowKind::Checkpoint, Vec::new())?;
@@ -122,13 +137,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 horizon,
             };
             for record_id in record_ids {
-                let Some(record) = store::record(db, record_id)? else {
+                let Some(mut record) = store::record(db, record_id)? else {
                     continue;
                 };
                 for row in store::outbox_rows_of(db, record_id)? {
-                    if row.hold.is_none() {
-                        store::delete_outbox_row(db, &row.client_change_id)?;
+                    if row.hold.is_some() {
+                        continue;
                     }
+                    record.cut_due |= row.cuts_history;
+                    store::delete_outbox_row(db, &row.client_change_id)?;
                 }
                 let record_type = record_type_of(&record)?;
                 let delivered = record.delivered_version.clone();
@@ -170,6 +187,26 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         self.seal_as(db, record, kind, since)
     }
 
+    /// Seals a record owing a cut but no edit: an exit flush sent the
+    /// edit as a delta, or the row carrying the cut was dropped before the
+    /// server stored it. Nothing is sealed while no checkpoint may be
+    /// written — a frozen record waits for the row that freezes it, and
+    /// sealing a delta here would queue a row saying nothing on every
+    /// pass.
+    fn seal_carried_cut(
+        &self,
+        db: &Connection,
+        record: RecordRow,
+    ) -> Result<(), SyncError> {
+        let record_type = record_type_of(&record)?;
+        if record.due_at.is_some()
+            || self.kind_for(db, &record, record_type)? != RowKind::Checkpoint
+        {
+            return Ok(());
+        }
+        self.seal_as(db, record, RowKind::Checkpoint, Vec::new())
+    }
+
     fn seal_as(
         &self,
         db: &Connection,
@@ -178,13 +215,18 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         since: Vec<u8>,
     ) -> Result<(), SyncError> {
         let record_type = record_type_of(&record)?;
-        let document =
+        let mut document =
             RecordDocument::from_local(record_type, &record.document)?;
-        let exported = match kind {
-            RowKind::Checkpoint => {
-                document.export_checkpoint_at(self.horizon)?
+        let cutting = kind == RowKind::Checkpoint && record.cut_due;
+        let exported = if cutting {
+            cut(db, &record.record_id, &mut document)?
+        } else {
+            match kind {
+                RowKind::Checkpoint => {
+                    document.export_checkpoint_at(self.horizon)?
+                }
+                RowKind::Delta => document.export_delta(&since)?,
             }
-            RowKind::Delta => document.export_delta(&since)?,
         };
         let body = header::frame(record_type, &exported)?;
         let envelope = seal_record(self.keyring, &record.record_id, &body)?;
@@ -202,20 +244,26 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
                 envelope,
                 exported_version: version.clone(),
                 pulled_through_seq,
+                cuts_history: cutting,
                 hold: None,
                 error_type: None,
             },
         )?;
+        if cutting {
+            record.document = document.to_local()?;
+            record.cut_due = false;
+        }
         record.exported_version = Some(version);
         record.due_at = None;
         store::save_record(db, &record)
     }
 
-    /// A checkpoint when this sync has pulled and the log holds none of
-    /// the record and none is queued, or when the policy asks — never
-    /// while a row of the record is held or waits inside its document,
-    /// since the server lets go of the deltas the checkpoint says it
-    /// holds, and those rows are not in it.
+    /// A checkpoint when this sync has pulled and the record owes a cut,
+    /// or the log holds none of it and none is queued, or the policy
+    /// asks — never while a row of the record is held or waits inside its
+    /// document, since the server lets go of the deltas the checkpoint
+    /// says it holds, and those rows are not in it. A record owing a cut
+    /// therefore keeps owing it until nothing of it is frozen.
     fn kind_for(
         &self,
         db: &Connection,
@@ -237,7 +285,7 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
             deltas_bytes: record.deltas_bytes,
         };
         let asked = self.policy.wants_checkpoint(&question);
-        Ok(if checkpoint_owed || asked {
+        Ok(if record.cut_due || checkpoint_owed || asked {
             RowKind::Checkpoint
         } else {
             RowKind::Delta
@@ -252,6 +300,20 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         Ok(record.pending_import
             || store::is_quarantined(db, &record.record_id)?)
     }
+}
+
+/// The record's history cut: every row it has queued is superseded by
+/// the cut and goes, and `document` becomes the bytes the cut answers, so
+/// what is pushed is what this device keeps.
+fn cut(
+    db: &Connection,
+    record_id: &str,
+    document: &mut RecordDocument,
+) -> Result<Vec<u8>, SyncError> {
+    for row in store::outbox_rows_of(db, record_id)? {
+        store::delete_outbox_row(db, &row.client_change_id)?;
+    }
+    document.cut()
 }
 
 /// Where a delta starts: after the newest row sealed, or — when a row of

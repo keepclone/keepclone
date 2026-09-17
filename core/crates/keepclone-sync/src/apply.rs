@@ -6,6 +6,16 @@
 //! the quarantine and tried again on every pass (ADR-0024). A record with
 //! a held row is frozen inbound — a later row of it is held behind it, so
 //! rows apply in the order they were written — and outbound, by the gate.
+//!
+//! **One row is let go rather than held**: an account record's row
+//! written against history a cut of that record has dropped. That is a
+//! delta from a device that had not pulled the cut — and a checkpoint
+//! from one, too, since a record that has cut refuses a whole history as
+//! it refuses a delta reaching behind its own. No later row can ever
+//! supply what such a row depends on, so quarantining it would freeze the
+//! record on every receiver for good; its writer still holds that history
+//! and replays it after its own rebuild. The receiver owes a cut, which
+//! is what takes the row off the server (ADR-0040 refines ADR-0024).
 
 use std::collections::BTreeSet;
 
@@ -15,12 +25,12 @@ use keepclone_document::DocumentError;
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
-use crate::fork;
 use crate::header::{self, GENERATION, RecordType};
 use crate::records::RecordDocument;
 use crate::status::error_types;
 use crate::store::{self, OutboxRow, QuarantineRow, RecordRow};
 use crate::wire::{PulledRow, RowKind};
+use crate::{fork, rebuild};
 
 /// Why a row was held, and what it turned out to be if it got that far.
 pub(crate) struct Unapplied {
@@ -151,13 +161,21 @@ impl Reader<'_> {
         match import(db, &arriving)? {
             Imported::Applied => Ok(None),
             Imported::Held(reason) => Ok(Some(reason)),
-            Imported::BehindCut(record) => {
+            Imported::NoteBehindHorizon(note) => {
                 let now = self.now_millis;
-                let outcome = fork::behind_horizon(db, record, &arriving, now)?;
+                let outcome = fork::behind_horizon(db, note, &arriving, now)?;
                 if outcome.is_none() {
                     resets.insert(row.record_id.clone());
                 }
                 Ok(outcome)
+            }
+            Imported::RecordBehindCut(record) => {
+                rebuild::on_cut(db, record, &arriving, self.now_millis)?;
+                Ok(None)
+            }
+            Imported::WrittenBeforeCut(record_id) => {
+                store::mark_cut_due(db, &record_id)?;
+                Ok(None)
             }
         }
     }
@@ -180,7 +198,14 @@ enum Imported {
     Held(Unapplied),
     /// A note's checkpoint cut after the history this device holds of it:
     /// the device is behind the horizon, and the note forks.
-    BehindCut(RecordRow),
+    NoteBehindHorizon(RecordRow),
+    /// An account record's checkpoint whose history starts where this
+    /// device's does not: the record is rebuilt on it.
+    RecordBehindCut(RecordRow),
+    /// An account record's row written against history a cut of that
+    /// record has dropped: it is let go, and this device owes a cut of
+    /// its own so the row leaves the server.
+    WrittenBeforeCut(String),
 }
 
 fn held(
@@ -213,13 +238,25 @@ fn import(
     let outcome = match document.import(arriving.document) {
         Ok(outcome) => outcome,
         Err(DocumentError::BehindCheckpoint) => {
-            return held(error_types::BEHIND_CHECKPOINT, record_type);
-        }
-        Err(DocumentError::BehindCut) if record_type == RecordType::Note => {
-            if let Some(record) = existing {
-                return Ok(Imported::BehindCut(record));
+            // Only a record that has cut refuses this way, and only an
+            // account record cuts, so a note's is the ordinary hold. A
+            // checkpoint reaches here as a delta does: a whole history
+            // written without the cut reaches behind this record's root.
+            if record_type == RecordType::Note || existing.is_none() {
+                return held(error_types::BEHIND_CHECKPOINT, record_type);
             }
-            return held(error_types::MALFORMED_PAYLOAD, record_type);
+            let record_id = arriving.record_id.to_owned();
+            return Ok(Imported::WrittenBeforeCut(record_id));
+        }
+        Err(DocumentError::BehindCut) => {
+            let Some(record) = existing else {
+                return held(error_types::MALFORMED_PAYLOAD, record_type);
+            };
+            return Ok(if record_type == RecordType::Note {
+                Imported::NoteBehindHorizon(record)
+            } else {
+                Imported::RecordBehindCut(record)
+            });
         }
         Err(_) => return held(error_types::MALFORMED_PAYLOAD, record_type),
     };

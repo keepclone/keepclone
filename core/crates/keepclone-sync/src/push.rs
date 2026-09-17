@@ -298,6 +298,7 @@ fn push_request(queued: &[OutboxRow]) -> PushRequest<'_> {
                 content_json: &row.envelope,
                 kind: row.kind,
                 pulled_through_seq: row.pulled_through_seq,
+                cuts_history: row.cuts_history,
             })
             .collect(),
     }

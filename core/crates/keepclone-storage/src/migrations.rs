@@ -80,6 +80,13 @@ const MIGRATIONS: &[&str] = &[
         note_id TEXT NOT NULL, \
         cause TEXT NOT NULL\
     )",
+    // 0004: what cutting an account record's history needs
+    // (keepclone-sync): the records a write removed a name from, and the
+    // sealed row that carries the cut to the server.
+    "ALTER TABLE sync_records \
+        ADD COLUMN cut_due INTEGER NOT NULL DEFAULT 0; \
+    ALTER TABLE sync_outbox \
+        ADD COLUMN cuts_history INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// The version a freshly migrated file carries.
