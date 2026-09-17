@@ -1,5 +1,5 @@
 use crate::document::DocumentError;
-use crate::loro::{MapRecord, MapValue};
+use crate::loro::{MapRecord, MapValue, ReplayedEntries};
 use crate::model::Timestamp;
 
 const LABELS_RECORD_ID: &str = "labels_record_id";
@@ -126,6 +126,41 @@ impl Settings {
         }
         let value = Some(MapValue::Bool(true));
         self.record.set(RECOVERY_KIT_SAVED, value, at)
+    }
+
+    /// Writes back what a rebuild took off this device: what it chose for
+    /// every key the cut does not hold a change for. Each value goes
+    /// through the method that owns the key, so a pointer the cut already
+    /// carries stays adopted and the recovery kit is never unmarked.
+    ///
+    /// The settings hold no name and so are never cut; a cut arriving for
+    /// them is rebuilt like any other map.
+    pub fn replay(
+        &mut self,
+        replayed: &ReplayedEntries,
+        at: Timestamp,
+    ) -> Result<(), DocumentError> {
+        for (key, value) in replayed {
+            match (key.as_str(), value) {
+                (LABELS_RECORD_ID, Some(MapValue::Text(id))) => {
+                    self.adopt_labels_record_id(id, at)?;
+                }
+                (DEVICES_RECORD_ID, Some(MapValue::Text(id))) => {
+                    self.adopt_devices_record_id(id, at)?;
+                }
+                (TRASH_WINDOW_DAYS, Some(MapValue::Integer(days))) => {
+                    self.set_trash_window_days(*days, at)?;
+                }
+                (SNAPSHOT_CADENCE_SECONDS, Some(MapValue::Integer(sec))) => {
+                    self.set_snapshot_cadence_seconds(*sec, at)?;
+                }
+                (RECOVERY_KIT_SAVED, Some(MapValue::Bool(true))) => {
+                    self.mark_recovery_kit_saved(at)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn adopt(

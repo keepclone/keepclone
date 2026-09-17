@@ -1,8 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::document::DocumentError;
-use crate::loro::{MapRecord, MapValue};
+use crate::loro::{MapRecord, MapValue, ReplayedEntries};
 use crate::model::Timestamp;
+
+/// What a purged id's marker key is prefixed with. The marker is written
+/// `true` and never written false, the shape `recovery_kit_saved` has, so
+/// every device converges on purged whatever else it holds for that id.
+/// A key carrying it is a marker and never a label id.
+const PURGED_MARKER: &str = "purged/";
 
 /// One label, in exactly one of four states. An id always resolves to
 /// something, so a note may carry a label that has left the set without
@@ -66,6 +72,13 @@ impl LabelEntry {
 /// The account's label set: label id -> [`LabelEntry`]. An entry is never
 /// removed from the map, only moved between states, so a device holding an
 /// older state cannot bring a label back.
+///
+/// A purge is final: beside the entry it sets a marker key nothing ever
+/// clears, and an id whose marker is set reads [`LabelEntry::Purged`]
+/// whatever its entry says. That is what a rename made on a device that
+/// had not seen the purge runs into — the map's last writer would
+/// otherwise win, and the label would come back under a name the account
+/// asked to be rid of.
 pub struct Labels {
     record: MapRecord,
 }
@@ -83,19 +96,39 @@ impl Labels {
         self.record
     }
 
-    /// Every entry this build can read, in id order.
+    /// Every entry this build can read, in id order. A marker key is no
+    /// entry, so the set of labels is what it was before purging kept
+    /// one.
     pub fn entries(&self) -> BTreeMap<String, LabelEntry> {
-        self.record
-            .entries()
+        let stored = self.record.entries();
+        stored
             .iter()
+            .filter(|(key, _)| marked_id(key).is_none())
             .filter_map(|(id, value)| {
-                LabelEntry::decode(value).map(|entry| (id.clone(), entry))
+                let entry = if self.is_purged(id) {
+                    LabelEntry::Purged
+                } else {
+                    LabelEntry::decode(value)?
+                };
+                Some((id.clone(), entry))
             })
             .collect()
     }
 
     pub fn entry(&self, id: &str) -> Option<LabelEntry> {
+        if marked_id(id).is_some() {
+            return None;
+        }
+        if self.is_purged(id) {
+            return Some(LabelEntry::Purged);
+        }
         LabelEntry::decode(&self.record.get(id)?)
+    }
+
+    /// Whether this id's purge marker is set. Reading it is how a purge
+    /// beats a rename that was made without it.
+    fn is_purged(&self, id: &str) -> bool {
+        self.record.get(&marker_for(id)) == Some(MapValue::Bool(true))
     }
 
     /// Where `id` ends up: its entry, or the end of its chain of aliases,
@@ -141,7 +174,11 @@ impl Labels {
     }
 
     /// Renames a label, and makes it active. `false`, writing nothing, for
-    /// an empty name or one another label already answers to.
+    /// an empty name, one another label already answers to, and a label
+    /// deleted for good — a purge is final.
+    ///
+    /// The write removes the name that was there, so the caller cuts the
+    /// record's history after it.
     pub fn rename(
         &mut self,
         id: &str,
@@ -149,7 +186,7 @@ impl Labels {
         at: Timestamp,
     ) -> Result<bool, DocumentError> {
         let name = name.trim();
-        if name.is_empty() {
+        if name.is_empty() || self.is_purged(id) {
             return Ok(false);
         }
         if self
@@ -190,6 +227,10 @@ impl Labels {
     /// carry for it — the label's own and its aliases' — for the caller to
     /// strip from the notes in the same transaction. Empty when `id`
     /// resolves to nothing.
+    ///
+    /// The write removes a name, so the caller cuts the record's history
+    /// after it: the marker and the bare entry are what stays, and the
+    /// name is in no row the account keeps.
     pub fn purge(
         &mut self,
         id: &str,
@@ -205,8 +246,64 @@ impl Labels {
                 self.resolve(other).is_some_and(|(end, _)| end == target)
             })
             .collect();
+        let marker = Some(MapValue::Bool(true));
+        self.record.set(&marker_for(&target), marker, at)?;
         self.write(&target, LabelEntry::Purged, at)?;
         Ok(carried)
+    }
+
+    /// Writes `purged` back over an entry left under a purged id by a
+    /// device that had not seen the purge. Answers whether it wrote; a
+    /// second run over what the first left writes nothing.
+    ///
+    /// The write removes a name, so it is one more cut of the record —
+    /// which is what takes the rename's own history off the account.
+    pub fn repair_purged(
+        &mut self,
+        at: Timestamp,
+    ) -> Result<bool, DocumentError> {
+        let stale: Vec<String> = self
+            .record
+            .entries()
+            .into_iter()
+            .filter(|(key, _)| marked_id(key).is_none())
+            .filter(|(id, value)| {
+                self.is_purged(id)
+                    && LabelEntry::decode(value) != Some(LabelEntry::Purged)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in &stale {
+            self.write(id, LabelEntry::Purged, at)?;
+        }
+        Ok(!stale.is_empty())
+    }
+
+    /// Writes back what a rebuild took off this device: the value it held
+    /// under every key the cut does not hold. A purged id keeps the
+    /// purge, and an entry is never removed (ADR-0018), so a key the
+    /// device no longer holds is left as the cut has it.
+    pub fn replay(
+        &mut self,
+        replayed: &ReplayedEntries,
+        at: Timestamp,
+    ) -> Result<(), DocumentError> {
+        // The markers first: a purge this device made beyond the cut has
+        // to be in force before its own bare entry is written back.
+        for (key, value) in replayed {
+            if marked_id(key).is_some() && value == &Some(MapValue::Bool(true))
+            {
+                self.record.set(key, value.clone(), at)?;
+            }
+        }
+        for (id, value) in replayed {
+            let Some(entry) = value.as_ref().and_then(LabelEntry::decode)
+            else {
+                continue;
+            };
+            self.write(id, entry, at)?;
+        }
+        Ok(())
     }
 
     /// Aliases away active labels sharing a name, which two devices
@@ -250,12 +347,19 @@ impl Labels {
         })
     }
 
+    /// Writes an entry. A purged id takes nothing but the purge, and a
+    /// marker key takes no entry at all: every write path goes through
+    /// here, so no path brings a purged label back under a name.
     fn write(
         &mut self,
         id: &str,
         entry: LabelEntry,
         at: Timestamp,
     ) -> Result<(), DocumentError> {
+        let purged = entry == LabelEntry::Purged;
+        if marked_id(id).is_some() || (self.is_purged(id) && !purged) {
+            return Ok(());
+        }
         let value = Some(MapValue::Text(entry.encode()));
         self.record.set(id, value, at)
     }
@@ -265,6 +369,16 @@ fn active(name: &str) -> LabelEntry {
     LabelEntry::Active {
         name: name.to_owned(),
     }
+}
+
+/// The key marking `id` purged.
+fn marker_for(id: &str) -> String {
+    format!("{PURGED_MARKER}{id}")
+}
+
+/// The id a marker key marks, `None` for a key that is no marker.
+fn marked_id(key: &str) -> Option<&str> {
+    key.strip_prefix(PURGED_MARKER)
 }
 
 /// Whether two names are one name: case folded, and `ß` read as `ss`.

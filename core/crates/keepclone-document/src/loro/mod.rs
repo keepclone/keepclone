@@ -11,4 +11,4 @@ mod sets;
 mod tags;
 
 pub use document::LoroDocument;
-pub use map_record::{MapRecord, MapValue};
+pub use map_record::{MapRecord, MapValue, Rebuild, ReplayedEntries};

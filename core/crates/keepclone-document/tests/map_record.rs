@@ -1,12 +1,21 @@
 //! An account record as a map (F101): what two devices writing it
-//! converge to, and that its rows travel as a note's do.
+//! converge to, that its rows travel as a note's do, and what a cut of
+//! its history leaves behind.
 
 #![allow(clippy::unwrap_used)]
 
-use keepclone_document::{MapRecord, MapValue, SyncSurface};
+use keepclone_document::{DocumentError, MapRecord, MapValue, SyncSurface};
 
 fn text(value: &str) -> Option<MapValue> {
     Some(MapValue::Text(value.to_owned()))
+}
+
+/// Whether `bytes` carry `needle` anywhere: what a host holding a row, or
+/// a device holding a file, could read out of it.
+fn holds(bytes: &[u8], needle: &str) -> bool {
+    bytes
+        .windows(needle.len())
+        .any(|at| at == needle.as_bytes())
 }
 
 /// Two devices that start from one record, on fixed peer ids.
@@ -148,4 +157,98 @@ fn bytes_that_are_no_row_of_a_record_are_refused() {
         refused,
         Err(keepclone_document::DocumentError::MalformedBytes)
     );
+}
+
+// ---- the cut ------------------------------------------------------------
+
+#[test]
+fn a_cut_carries_the_state_and_no_value_the_state_has_dropped() {
+    let mut record = MapRecord::new();
+    record.set("l1", text("active:Confidential"), 100).unwrap();
+    record.set("l1", text("purged"), 200).unwrap();
+    let uncut = record.export_checkpoint().unwrap();
+
+    let cut = record.cut().unwrap();
+
+    assert!(holds(&uncut, "Confidential"));
+    assert!(!holds(&cut, "Confidential"));
+    assert!(!holds(&record.export_local().unwrap(), "Confidential"));
+    assert_eq!(record.get("l1"), text("purged"));
+}
+
+#[test]
+fn a_record_holding_other_history_refuses_a_cut_and_takes_its_own_back() {
+    let (mut laptop, mut phone) = two_devices();
+    laptop.set("theme", text("dark"), 300).unwrap();
+
+    let cut = laptop.cut().unwrap();
+
+    assert_eq!(phone.import(&cut), Err(DocumentError::BehindCut));
+    assert_eq!(phone.get("theme"), text("light"));
+    let echoed = laptop.import(&cut).unwrap();
+    assert!(!echoed.applied && !echoed.pending);
+    let opened = MapRecord::from_checkpoint(&cut).unwrap();
+    assert_eq!(opened.get("theme"), text("dark"));
+}
+
+#[test]
+fn a_record_rebuilt_on_a_cut_refuses_a_delta_written_before_it() {
+    let (mut laptop, mut phone) = two_devices();
+    let before = phone.version();
+    phone
+        .set("cadence", Some(MapValue::Integer(5)), 200)
+        .unwrap();
+    let written_before = phone.export_delta(&before).unwrap();
+    laptop.set("theme", text("dark"), 300).unwrap();
+    let cut = laptop.cut().unwrap();
+    laptop.set("sort", text("by_name"), 400).unwrap();
+    let written_after = laptop.export_delta(&cut_version(&cut)).unwrap();
+
+    let mut rebuilt = phone.rebuild(&cut).unwrap().record;
+
+    assert_eq!(
+        rebuilt.import(&written_before),
+        Err(DocumentError::BehindCheckpoint)
+    );
+    assert!(rebuilt.import(&written_after).unwrap().applied);
+    assert_eq!(rebuilt.get("sort"), text("by_name"));
+}
+
+#[test]
+fn a_rebuild_keeps_the_changes_the_cut_lacks_and_undoes_none_it_holds() {
+    let (mut laptop, mut phone) = two_devices();
+    phone
+        .set("cadence", Some(MapValue::Integer(5)), 200)
+        .unwrap();
+    laptop.set("theme", text("dark"), 300).unwrap();
+    let cut = laptop.cut().unwrap();
+
+    let rebuild = phone.rebuild(&cut).unwrap();
+    let mut rebuilt = rebuild.record;
+    for (key, value) in &rebuild.replayed {
+        rebuilt.set(key, value.clone(), 400).unwrap();
+    }
+
+    let replayed: Vec<&String> = rebuild.replayed.keys().collect();
+    assert_eq!(replayed, ["cadence"]);
+    assert_eq!(rebuilt.get("cadence"), Some(MapValue::Integer(5)));
+    assert_eq!(rebuilt.get("theme"), text("dark"));
+}
+
+#[test]
+fn a_record_with_nothing_of_its_own_rebuilds_to_the_cut_alone() {
+    let (mut laptop, phone) = two_devices();
+    laptop.set("theme", text("dark"), 300).unwrap();
+    let cut = laptop.cut().unwrap();
+
+    let rebuild = phone.rebuild(&cut).unwrap();
+
+    assert!(rebuild.replayed.is_empty());
+    assert_eq!(rebuild.record.entries(), laptop.entries());
+}
+
+/// The version a record opened from `cut` is at: what a delta written
+/// after the cut is exported since.
+fn cut_version(cut: &[u8]) -> Vec<u8> {
+    MapRecord::from_checkpoint(cut).unwrap().version()
 }

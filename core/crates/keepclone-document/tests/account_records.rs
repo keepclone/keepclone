@@ -7,7 +7,8 @@
 use std::collections::BTreeSet;
 
 use keepclone_document::{
-    Devices, LabelEntry, Labels, MapRecord, Settings, SyncSurface, Timestamp,
+    Devices, LabelEntry, Labels, MapRecord, MapValue, Settings, SyncSurface,
+    Timestamp,
 };
 
 const AT: Timestamp = 1_790_000_000;
@@ -305,7 +306,7 @@ fn a_chain_of_aliases_resolves_to_its_end() {
 fn an_alias_loop_resolves_to_none() {
     let mut record = MapRecord::new();
     for (from, to) in [("l1", "l2"), ("l2", "l1")] {
-        let value = keepclone_document::MapValue::Text(format!("merged:{to}"));
+        let value = MapValue::Text(format!("merged:{to}"));
         record.set(from, Some(value), AT).unwrap();
     }
 
@@ -368,4 +369,201 @@ fn a_device_renamed_on_two_devices_reads_one_name_on_both() {
         let (laptop, phone) = (Devices::over(laptop), Devices::over(phone));
         assert_eq!(laptop.names(), phone.names(), "{peers:?}");
     }
+}
+
+// ---- a purge is final, and the record is cut ----------------------------
+
+/// Whether `bytes` carry `needle` anywhere: what a host holding a row, or
+/// a device holding a file, could read out of it.
+fn holds(bytes: &[u8], needle: &str) -> bool {
+    bytes
+        .windows(needle.len())
+        .any(|at| at == needle.as_bytes())
+}
+
+#[test]
+fn a_rename_made_without_the_purge_leaves_the_label_purged_on_both() {
+    for peers in PEER_ORDERS {
+        let (mut laptop, mut phone) = shared_label(peers, "Work");
+        laptop.purge("l1", AT).unwrap();
+        phone.rename("l1", "Personal", AT).unwrap();
+
+        let (laptop, phone) = exchange_labels(laptop, phone);
+
+        for labels in [&laptop, &phone] {
+            assert_eq!(
+                labels.entry("l1"),
+                Some(LabelEntry::Purged),
+                "{peers:?}"
+            );
+            assert_eq!(labels.resolve("l1"), None, "{peers:?}");
+            assert_eq!(labels.entries().len(), 1, "{peers:?}");
+        }
+    }
+}
+
+#[test]
+fn a_name_left_under_a_purged_id_is_written_back_once() {
+    // What a rename that never saw the purge leaves, whichever of the
+    // two the map's last writer turns out to be.
+    let mut record = MapRecord::new();
+    let marker = Some(MapValue::Bool(true));
+    record.set("purged/l1", marker, AT).unwrap();
+    let renamed = Some(MapValue::Text("active:Personal".into()));
+    record.set("l1", renamed, AT).unwrap();
+    let mut labels = Labels::over(record);
+    let before = labels.record().version();
+
+    let repaired = labels.repair_purged(AT).unwrap();
+    let written = labels.record().version();
+    let again = labels.repair_purged(AT).unwrap();
+
+    assert!(repaired && !again);
+    assert_ne!(written, before);
+    assert_eq!(labels.record().version(), written);
+    assert_eq!(labels.entry("l1"), Some(LabelEntry::Purged));
+    let stored = labels.into_record().get("l1");
+    assert_eq!(stored, Some(MapValue::Text("purged".into())));
+}
+
+#[test]
+fn nothing_writes_a_label_back_under_a_purged_id() {
+    let mut labels = Labels::over(MapRecord::new());
+    labels.create("l1", "Work", AT).unwrap();
+    labels.purge("l1", AT).unwrap();
+    let version = labels.record().version();
+
+    let renamed = labels.rename("l1", "Personal", AT).unwrap();
+    labels.restore("l1", AT).unwrap();
+    labels.trash("l1", AT).unwrap();
+    let created = labels.create("l1", "Personal", AT).unwrap();
+    let collapsed = labels.collapse_duplicate_names(AT).unwrap();
+
+    assert!(!renamed && !collapsed);
+    assert_eq!(created.as_deref(), Some("l1"));
+    assert_eq!(labels.record().version(), version);
+    assert_eq!(labels.entry("l1"), Some(LabelEntry::Purged));
+}
+
+#[test]
+fn a_purged_labels_name_is_in_no_byte_of_the_cut_record() {
+    let mut labels = Labels::over(MapRecord::new());
+    labels.create("l1", "Confidential", AT).unwrap();
+    labels.create("l2", "Home", AT).unwrap();
+    labels.purge("l1", AT).unwrap();
+    let mut record = labels.into_record();
+    let uncut = record.export_checkpoint().unwrap();
+
+    let cut = record.cut().unwrap();
+
+    assert!(holds(&uncut, "Confidential"));
+    assert!(!holds(&cut, "Confidential"));
+    assert!(!holds(&record.export_local().unwrap(), "Confidential"));
+    assert!(holds(&cut, "Home"));
+    let labels = Labels::over(record);
+    assert_eq!(labels.entry("l1"), Some(LabelEntry::Purged));
+    assert_eq!(labels.resolve("l2"), Some(("l2".into(), active("Home"))));
+}
+
+#[test]
+fn an_old_name_is_in_no_byte_of_the_record_cut_after_a_rename() {
+    let mut labels = Labels::over(MapRecord::new());
+    labels.create("l1", "Confidential", AT).unwrap();
+    labels.rename("l1", "Errands", AT).unwrap();
+    let mut record = labels.into_record();
+
+    let cut = record.cut().unwrap();
+
+    assert!(!holds(&cut, "Confidential"));
+    assert!(holds(&cut, "Errands"));
+}
+
+#[test]
+fn a_device_name_is_in_no_byte_of_the_record_cut_after_its_rename() {
+    let mut devices = Devices::over(MapRecord::new());
+    devices.rename("d1", "Robert's phone", AT).unwrap();
+    devices.rename("d1", "Kitchen tablet", AT).unwrap();
+    let mut record = devices.into_record();
+
+    let cut = record.cut().unwrap();
+
+    assert!(!holds(&cut, "Robert's phone"));
+    assert!(holds(&cut, "Kitchen tablet"));
+}
+
+// ---- the rebuild, through each record's view ----------------------------
+
+#[test]
+fn a_rebuild_keeps_a_rename_made_before_the_cut_and_undoes_no_other() {
+    let (mut laptop, phone) = two_label_sets((1, 2));
+    laptop.create("l1", "Work", AT).unwrap();
+    laptop.create("l2", "Home", AT).unwrap();
+    let (mut laptop, mut phone) = exchange_labels(laptop, phone);
+    phone.rename("l1", "Office", AT).unwrap();
+    laptop.rename("l2", "House", AT).unwrap();
+    let cut = laptop.into_record().cut().unwrap();
+
+    let rebuild = phone.record().rebuild(&cut).unwrap();
+    let mut rebuilt = Labels::over(rebuild.record);
+    rebuilt.replay(&rebuild.replayed, AT).unwrap();
+
+    assert_eq!(rebuilt.resolve("l1"), Some(("l1".into(), active("Office"))));
+    assert_eq!(rebuilt.resolve("l2"), Some(("l2".into(), active("House"))));
+}
+
+#[test]
+fn a_purge_made_before_the_cut_survives_the_rebuild() {
+    let (mut laptop, phone) = two_label_sets((1, 2));
+    laptop.create("l1", "Work", AT).unwrap();
+    laptop.create("l2", "Home", AT).unwrap();
+    let (mut laptop, mut phone) = exchange_labels(laptop, phone);
+    phone.purge("l1", AT).unwrap();
+    laptop.rename("l2", "House", AT).unwrap();
+    let cut = laptop.into_record().cut().unwrap();
+
+    let rebuild = phone.record().rebuild(&cut).unwrap();
+    let mut rebuilt = Labels::over(rebuild.record);
+    rebuilt.replay(&rebuild.replayed, AT).unwrap();
+
+    assert_eq!(rebuilt.entry("l1"), Some(LabelEntry::Purged));
+    assert_eq!(rebuilt.resolve("l2"), Some(("l2".into(), active("House"))));
+    let stored = rebuilt.into_record().get("l1");
+    assert_eq!(stored, Some(MapValue::Text("purged".into())));
+}
+
+#[test]
+fn a_rebuilt_settings_record_keeps_the_pointer_the_cut_adopted() {
+    let (adopted, ours) = two_records((1, 2));
+    let mut adopted = Settings::over(adopted);
+    adopted.adopt_labels_record_id("labels-a", AT).unwrap();
+    adopted.set_trash_window_days(30, AT).unwrap();
+    let mut ours = Settings::over(ours);
+    ours.adopt_labels_record_id("labels-b", AT).unwrap();
+    ours.mark_recovery_kit_saved(AT).unwrap();
+    let cut = adopted.into_record().cut().unwrap();
+
+    let rebuild = ours.record().rebuild(&cut).unwrap();
+    let mut rebuilt = Settings::over(rebuild.record);
+    rebuilt.replay(&rebuild.replayed, AT).unwrap();
+
+    assert_eq!(rebuilt.labels_record_id().as_deref(), Some("labels-a"));
+    assert!(rebuilt.recovery_kit_saved());
+    assert_eq!(rebuilt.trash_window_days(), 30);
+}
+
+#[test]
+fn a_rebuilt_devices_record_keeps_a_name_written_before_the_cut() {
+    let (laptop, phone) = two_records((1, 2));
+    let mut laptop = Devices::over(laptop);
+    let mut phone = Devices::over(phone);
+    laptop.rename("d1", "Laptop", AT).unwrap();
+    phone.rename("d2", "Phone", AT).unwrap();
+    let cut = laptop.into_record().cut().unwrap();
+
+    let rebuild = phone.record().rebuild(&cut).unwrap();
+    let mut rebuilt = Devices::over(rebuild.record);
+    rebuilt.replay(&rebuild.replayed, AT).unwrap();
+
+    assert_eq!(rebuilt.name("d1").as_deref(), Some("Laptop"));
+    assert_eq!(rebuilt.name("d2").as_deref(), Some("Phone"));
 }

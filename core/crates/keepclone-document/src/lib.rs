@@ -30,7 +30,9 @@ pub mod model;
 pub mod rank;
 pub mod session;
 
-pub use self::loro::{LoroDocument, MapRecord, MapValue};
+pub use self::loro::{
+    LoroDocument, MapRecord, MapValue, Rebuild, ReplayedEntries,
+};
 pub use account::{Devices, LabelEntry, Labels, Settings};
 pub use document::{Document, DocumentError, ImportOutcome, SyncSurface};
 pub use editor::Edit;

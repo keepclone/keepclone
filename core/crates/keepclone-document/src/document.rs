@@ -48,11 +48,13 @@ pub enum DocumentError {
     /// horizon (ADR-0040), never a retry.
     #[error("the delta builds on history from before this checkpoint")]
     BehindCheckpoint,
-    /// A checkpoint cut after history this document does not hold: the
-    /// document is further behind than the checkpoint keeps (ADR-0040's
-    /// horizon). Nothing was applied, and no later row supplies what is
-    /// missing; the sync layer's answer is the copy a device behind the
-    /// horizon makes.
+    /// A checkpoint whose cut this document cannot take over: a note's,
+    /// cut after history the document does not hold (ADR-0040's
+    /// horizon), or an account record's, cut anywhere but where this
+    /// record's own history starts. Nothing was applied, and no later row
+    /// supplies what is missing; the sync layer's answer is the copy a
+    /// device behind the horizon makes for a note, and for an account
+    /// record the rebuild on the cut.
     #[error("the checkpoint is cut after history this document lacks")]
     BehindCut,
     /// The CRDT refused something the rules above did not catch. The

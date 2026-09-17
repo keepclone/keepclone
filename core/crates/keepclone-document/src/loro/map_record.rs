@@ -1,7 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use loro::{
-    ExportMode, LoroDoc, LoroError, LoroMap, LoroValue, ValueOrContainer,
+    EncodedBlobMode, ExportMode, JsonMapOp, JsonOpContent, LoroDoc, LoroError,
+    LoroMap, LoroValue, ValueOrContainer, VersionVector,
 };
 
 use crate::document::{DocumentError, ImportOutcome, SyncSurface};
@@ -16,6 +17,19 @@ pub enum MapValue {
     Text(String),
     Integer(i64),
     Bool(bool),
+}
+
+/// What a rebuild has to write back: this device's own value for every
+/// key whose changes the cut does not hold, `None` where this device has
+/// no value for it any more. The record's view writes them through its
+/// own rules, so a purge stays a purge and a pointer stays adopted.
+pub type ReplayedEntries = BTreeMap<String, Option<MapValue>>;
+
+/// A record rebuilt on a cut it could not merge: the cut alone, on this
+/// device's peer, and what the cut does not hold, for the view to replay.
+pub struct Rebuild {
+    pub record: MapRecord,
+    pub replayed: ReplayedEntries,
 }
 
 /// A record that is a map of string keys to scalars, merged per key: the
@@ -108,6 +122,73 @@ impl MapRecord {
             .max()
     }
 
+    /// Cuts the record's history: a checkpoint carrying the state with
+    /// nothing behind it, and this record replaced by those same bytes,
+    /// so a name an earlier change wrote is in no copy this device keeps.
+    /// The caller pushes what it answers, marked as cutting, and every
+    /// other device rebuilds on it.
+    pub fn cut(&mut self) -> Result<Vec<u8>, DocumentError> {
+        self.doc.commit();
+        let frontiers = self.doc.oplog_frontiers();
+        let bytes = self
+            .doc
+            .export(ExportMode::shallow_snapshot(&frontiers))
+            .map_err(refused)?;
+        let mut cut = Self::from_checkpoint(&bytes)?;
+        cut.set_peer(self.doc.peer_id())?;
+        *self = cut;
+        Ok(bytes)
+    }
+
+    /// A record rebuilt on a cut it cannot merge (`BehindCut`): the cut
+    /// alone, plus this device's own value for every key the cut's
+    /// version does not hold a change for.
+    ///
+    /// The keys come from the changes this record holds beyond the cut,
+    /// never from comparing the two states: a key another device wrote
+    /// and this one only read has no change here, so the cut's value for
+    /// it stands instead of being written back over.
+    pub fn rebuild(&self, cut: &[u8]) -> Result<Rebuild, DocumentError> {
+        let mut record = Self::from_checkpoint(cut)?;
+        record.set_peer(self.doc.peer_id())?;
+        let replayed = self
+            .keys_beyond(&record.doc.oplog_vv())
+            .into_iter()
+            .map(|key| {
+                let value = self.get(&key);
+                (key, value)
+            })
+            .collect();
+        Ok(Rebuild { record, replayed })
+    }
+
+    /// The keys touched by the changes this record holds that `held` does
+    /// not include, read from the changes themselves.
+    fn keys_beyond(&self, held: &VersionVector) -> BTreeSet<String> {
+        let ours = self.doc.oplog_vv();
+        let start = self.doc.shallow_since_vv().to_vv();
+        let mut from = VersionVector::new();
+        for (peer, end) in ours.iter() {
+            // This record holds neither what its own cut dropped nor
+            // anything past its tip, so `held` is read between the two.
+            let floor = start.get(peer).copied().unwrap_or(0);
+            let counter = held.get(peer).copied().unwrap_or(0);
+            from.insert(*peer, counter.clamp(floor, *end));
+        }
+        let updates = self.doc.export_json_updates(&from, &ours);
+        updates
+            .changes
+            .iter()
+            .flat_map(|change| &change.ops)
+            .filter_map(|op| match &op.content {
+                JsonOpContent::Map(JsonMapOp::Insert { key, .. }) => Some(key),
+                JsonOpContent::Map(JsonMapOp::Delete { key }) => Some(key),
+                _ => None,
+            })
+            .cloned()
+            .collect()
+    }
+
     fn entries_map(&self) -> LoroMap {
         self.doc.get_map(ENTRIES)
     }
@@ -126,9 +207,11 @@ impl SyncSurface for MapRecord {
             .map_err(refused)
     }
 
-    /// The whole history, not a shallow snapshot: an account record is a
-    /// handful of entries, so its history costs nothing worth cutting,
-    /// and a record opened from it accepts every delta ever written.
+    /// The state and every change this record still holds: an account
+    /// record is a handful of entries, so its history costs nothing worth
+    /// cutting, and a record opened from it accepts every delta written
+    /// against a version back to this record's own cut
+    /// ([`MapRecord::cut`]).
     fn export_checkpoint(&self) -> Result<Vec<u8>, DocumentError> {
         self.doc.export(ExportMode::Snapshot).map_err(refused)
     }
@@ -162,6 +245,11 @@ impl SyncSurface for MapRecord {
 
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError> {
         self.doc.commit();
+        match cuts_where_this_record_starts(&self.doc, bytes) {
+            None => return Err(DocumentError::MalformedBytes),
+            Some(false) => return Err(DocumentError::BehindCut),
+            Some(true) => {}
+        }
         let status = self.doc.import(bytes).map_err(|error| match error {
             LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
                 DocumentError::BehindCheckpoint
@@ -173,6 +261,24 @@ impl SyncSurface for MapRecord {
             pending: status.pending.is_some(),
         })
     }
+}
+
+/// Whether a checkpoint's cut is where this record's own history starts,
+/// `None` for bytes that are no row at all.
+///
+/// A record holding history from anywhere else has to be rebuilt on the
+/// cut rather than merge it: Loro merges what it can reach, which would
+/// leave this device holding the changes the cut exists to drop. A record
+/// holding nothing opens from any checkpoint, and a delta or a
+/// whole-history checkpoint carries no cut to compare.
+fn cuts_where_this_record_starts(doc: &LoroDoc, bytes: &[u8]) -> Option<bool> {
+    let meta = LoroDoc::decode_import_blob_meta(bytes, true).ok()?;
+    if meta.mode != EncodedBlobMode::ShallowSnapshot
+        || doc.oplog_vv().is_empty()
+    {
+        return Some(true);
+    }
+    Some(doc.shallow_since_frontiers() == meta.start_frontiers)
 }
 
 fn map_value(value: &LoroValue) -> Option<MapValue> {

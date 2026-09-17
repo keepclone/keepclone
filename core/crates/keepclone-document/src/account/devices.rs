@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::document::DocumentError;
-use crate::loro::{MapRecord, MapValue};
+use crate::loro::{MapRecord, MapValue, ReplayedEntries};
 use crate::model::Timestamp;
 
 /// The account's device names, keyed by device id. A name nothing on the
@@ -44,6 +44,9 @@ impl Devices {
     }
 
     /// Names a device, trimmed. The name already in force writes nothing.
+    ///
+    /// The write removes the name that was there, so the caller cuts the
+    /// record's history after it.
     pub fn rename(
         &mut self,
         device_id: &str,
@@ -52,5 +55,21 @@ impl Devices {
     ) -> Result<(), DocumentError> {
         let value = Some(MapValue::Text(name.trim().to_owned()));
         self.record.set(device_id, value, at)
+    }
+
+    /// Writes back what a rebuild took off this device: the name it held
+    /// for every device the cut does not hold a change for. An entry is
+    /// never removed, so a key with no name is left as the cut has it.
+    pub fn replay(
+        &mut self,
+        replayed: &ReplayedEntries,
+        at: Timestamp,
+    ) -> Result<(), DocumentError> {
+        for (device_id, value) in replayed {
+            if let Some(MapValue::Text(name)) = value {
+                self.rename(device_id, name, at)?;
+            }
+        }
+        Ok(())
     }
 }
