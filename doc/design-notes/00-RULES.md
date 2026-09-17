@@ -41,3 +41,7 @@ produced and what stayed open.
   shells consume, where the boundary sits, an editor backend of our own,
   the CRDT taken this time and why, deltas with checkpoints on the same
   blind log, and what padding a delta costs.
+- [`2026-09-17-account-records-and-the-causal-graph.md`](2026-09-17-account-records-and-the-causal-graph.md)
+  — what the document model buys an account record, why a name cannot
+  leave its history without cutting the whole record, and the per-key
+  registers that would not have that property at the price `r11` rejects.
