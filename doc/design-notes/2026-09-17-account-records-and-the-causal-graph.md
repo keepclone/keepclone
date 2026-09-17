@@ -55,6 +55,9 @@ was behind.
 Its cost is exactly the one `r11` rejects: a second sync path for account
 records, with its own wire shape, engine and tests.
 
+Replay-built checkpoints are the same shape of trade, weighed in
+[the peer-id note](2026-09-17-the-identity-a-change-carries.md).
+
 ## Not taken: a comparator that recovers intent
 
 Where a tie-break discards a concurrent write, no comparator recovers the
