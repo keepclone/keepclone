@@ -63,10 +63,21 @@ rationale:
   - id: r7
     kind: logical
     claim: >-
-      The order is core, then the DOM shell, then the Flutter shell.
-      Nothing has shipped, so there is no freeze to avoid; the Dart client
-      is the behavioural specification of the core until the Flutter
-      shell is re-plumbed, and is deleted then.
+      The order is core, then the Flutter shell, then the DOM shell.
+      Nothing has shipped and the Dart client does not speak the core's
+      wire, so re-plumbing the phone shell is the shortest way back to a
+      working app, and it exercises the core through use rather than
+      through tests. The core is proven without a shell: the sync engine
+      runs live against a backend, including every row of the
+      convergence table, and the document is driven in its playground.
+      What the Dart client knows about Keep is written down in the
+      core's own pages and in its tests, so its underside is deleted
+      when the shell is re-plumbed. The phone build chain — the Android
+      cross build, the C in `reqwest`'s TLS, the iOS framework — is the
+      least proven part of the plan, and its problems are cheaper found
+      early. Whichever shell runs first shapes the facade and the other
+      may move it; moving a facade is core work with tests behind it,
+      redoing a user interface is not.
 alternatives:
   - name: Keep Flutter web and make its shell web-shaped
     rejected_because: >-
@@ -234,7 +245,7 @@ built from nothing. What is carried over: the backend and its wire, which
 change only as the sync decisions they carry do
 ([ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md)), the
 design at the repository root, and what the Dart client knows about Keep,
-which it teaches the core as the specification until step three.
+which the core's own pages and tests carry.
 
 ## To change
 
@@ -264,6 +275,12 @@ keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
 
 ## Revisions
+
+- **2026-09-17** — r7 puts the Flutter shell (`F100`) ahead of the DOM
+  shell (`F099`): the phone shell is the shortest way back to an app
+  that runs, and its build chain is the least proven part of the plan,
+  while the core is proven by `F101`'s and `F098`'s live runs and
+  specified by its own pages rather than by the Dart client.
 
 - **2026-09-17** — The core gained its sync engine and the facade an
   account over it (`F101`), speaking ADR-0040's wire at API version 1; the
