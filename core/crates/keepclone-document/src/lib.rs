@@ -32,6 +32,7 @@ pub mod session;
 
 pub use self::loro::{
     LoroDocument, MapRecord, MapValue, Rebuild, ReplayedEntries,
+    peers_in_version,
 };
 pub use account::{Devices, LabelEntry, Labels, Settings};
 pub use document::{Document, DocumentError, ImportOutcome, SyncSurface};

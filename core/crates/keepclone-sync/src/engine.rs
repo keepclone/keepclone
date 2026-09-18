@@ -119,8 +119,8 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) clock: C,
     pub(crate) policy: P,
     pub(crate) settings_id: String,
-    /// The peer id every document this engine builds is constructed on
-    /// (`peer.rs`).
+    /// The peer id every document this engine builds is constructed on:
+    /// this device's, for this account, and nothing else's (`peer.rs`).
     pub(crate) peer: u64,
     pub(crate) own_sequences: BTreeSet<i64>,
     pub(crate) last_storage_read: Option<i64>,
@@ -131,6 +131,10 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
 
 impl<H: Http, C: Clock> SyncEngine<H, C> {
     /// An engine over `storage`, migrated here if it is not already.
+    ///
+    /// Its peer id comes from the account's own `meta` row, minted there
+    /// on the first open (`peer.rs`); the migration runs first because
+    /// the row cannot be read before the table exists.
     ///
     /// A 426 recorded by another app version is forgotten: an upgrade is
     /// what it was waiting for.
@@ -144,7 +148,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
         storage.migrate()?;
         let settings_id =
             settings_id(&keyring.id_key).map_err(|_| SyncError::Keyring)?;
-        let peer = peer::draw()?;
+        let peer = peer::read_or_mint(&mut storage, &settings_id)?;
         let mut engine = Self {
             storage,
             keyring,

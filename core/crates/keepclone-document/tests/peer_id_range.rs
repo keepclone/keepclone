@@ -9,8 +9,9 @@
 
 use keepclone_document::{
     Document, LoroDocument, MapRecord, MapValue, SyncSurface, Timestamp,
+    peers_in_version,
 };
-use loro::{LoroDoc, VersionVector};
+use loro::LoroDoc;
 
 const AT: Timestamp = 1_790_000_000;
 
@@ -21,10 +22,7 @@ const MINTABLE: [u64; 6] = [0, 1, 42, 1 << 32, u64::MAX >> 2, u64::MAX >> 1];
 
 /// The peers a version vector holds.
 fn peers_in(version: &[u8]) -> Vec<u64> {
-    let version = VersionVector::decode(version).unwrap();
-    let mut peers: Vec<u64> = version.keys().copied().collect();
-    peers.sort_unstable();
-    peers
+    peers_in_version(version).unwrap()
 }
 
 #[test]
