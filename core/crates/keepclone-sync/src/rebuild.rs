@@ -28,12 +28,13 @@ use crate::store::{self, RecordRow};
 /// which the rebuilt record carries as the history behind it.
 pub(crate) fn on_cut(
     db: &Connection,
+    peer: u64,
     record: RecordRow,
     arriving: &Arriving<'_>,
     now_millis: i64,
 ) -> Result<(), SyncError> {
     let record_type = arriving.record_type;
-    let held = RecordDocument::from_local(record_type, &record.document)?;
+    let held = RecordDocument::from_local(peer, record_type, &record.document)?;
     let rebuilt =
         held.rebuild_on_cut(record_type, arriving.document, now_millis / 1000)?;
     store::forget_rows_of(db, &record.record_id)?;

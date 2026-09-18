@@ -88,6 +88,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             app_version: &self.config.app_version,
             now_millis: self.clock.now_millis(),
             settings_id: &self.settings_id,
+            peer: self.peer,
         };
         let resets = &mut self.reset_records;
         self.storage.transaction(|db| {
@@ -121,6 +122,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 /// The settings record as the account holds it, when this device has it.
 pub(crate) fn stored_settings(
     db: &keepclone_storage::rusqlite::Connection,
+    peer: u64,
     settings_id: &str,
 ) -> Result<Option<Settings>, SyncError> {
     let Some(record) = store::record(db, settings_id)? else {
@@ -129,6 +131,6 @@ pub(crate) fn stored_settings(
     if record.tombstoned || record.document.is_empty() {
         return Ok(None);
     }
-    let map = MapRecord::from_local(&record.document)?;
+    let map = MapRecord::from_local(peer, &record.document)?;
     Ok(Some(Settings::over(map)))
 }

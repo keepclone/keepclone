@@ -1349,7 +1349,7 @@ fn hiding_checkboxes_and_deleting_the_ticked_lines_is_one_undo_step() {
 #[test]
 fn a_checklist_read_off_lines_without_the_register_is_the_same_view() {
     let lines = camping_out_of_order().note().lines;
-    let document = LoroDocument::new(1_700_000_000);
+    let document = LoroDocument::new(AUTHOR, 1_700_000_000);
 
     assert_eq!(Checklist::of(&lines), camping_out_of_order().checklist());
     assert!(Checklist::of(&document.lines()).unchecked.len() == 1);
@@ -1370,7 +1370,7 @@ fn raw(text: &str, key: Option<Key>, parent: Option<Key>, rank: &str) -> Line {
 /// A checklist holding exactly the lines given, keys and placements as
 /// written, nothing minted.
 fn checklist_raw(lines: &[Line]) -> Tested {
-    let mut document = LoroDocument::new(1_700_000_000);
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
     let text: Vec<String> = lines.iter().map(|l| l.text.to_plain()).collect();
     document.insert_text(0, &text.join("\n")).unwrap();
     for (index, line) in lines.iter().enumerate() {

@@ -42,12 +42,16 @@ pub struct LoroDocument {
 }
 
 impl LoroDocument {
-    /// A new note created at `at`, on a fresh random peer id: its body is
-    /// the one `\n` every body ends in, written before the undo stack
-    /// exists, so there is nothing to undo. That first change and every
-    /// commit after it are stamped `at` until the caller says otherwise.
-    pub fn new(at: Timestamp) -> Self {
-        let doc = open();
+    /// A new note created at `at`, on `peer`: its body is the one `\n`
+    /// every body ends in, written before the undo stack exists, so there
+    /// is nothing to undo. That first change and every commit after it
+    /// are stamped `at` until the caller says otherwise.
+    ///
+    /// `peer` is the peer id every change this device writes is stamped
+    /// with — one per account per device, chosen by the caller. Loro
+    /// refuses `u64::MAX` and no other value.
+    pub fn new(peer: u64, at: Timestamp) -> Self {
+        let doc = open(peer);
         // An insert into an empty text has nothing to fail on; were it
         // ever refused, the first body write adds the final \n instead
         // (`writable_body`), so the note is still whole.
@@ -61,9 +65,10 @@ impl LoroDocument {
 
     /// A document holding nothing, not even the body's final `\n`: what
     /// another device's checkpoint or deltas are imported into. Its body
-    /// is empty, and typing into it writes a `\n` of its own.
-    pub fn blank() -> Self {
-        Self::around(open())
+    /// is empty, and typing into it writes a `\n` of its own. `peer` is
+    /// as [`LoroDocument::new`] says.
+    pub fn blank(peer: u64) -> Self {
+        Self::around(open(peer))
     }
 
     fn around(doc: LoroDoc) -> Self {
@@ -74,17 +79,6 @@ impl LoroDocument {
             token_counter: 0,
             stamp: None,
         }
-    }
-
-    /// Fixes this document's peer id, and starts its undo stack afresh.
-    /// Peer ids are random and break ties between concurrent writes, so
-    /// a test that has to run both orders of a tie names them here.
-    pub fn set_peer(&mut self, peer: u64) -> Result<(), DocumentError> {
-        self.commit_stamped(CommitOptions::new());
-        self.doc.set_peer_id(peer).map_err(refused)?;
-        self.undo = undo_manager(&self.doc);
-        self.carry_stamp();
-        Ok(())
     }
 
     /// Commits what is pending under this document's stamp, and leaves
@@ -119,13 +113,8 @@ impl LoroDocument {
     /// takes this document's stamp over: what compaction opens in the
     /// document's place.
     fn reopened_as_self(&self, bytes: &[u8]) -> Result<Self, DocumentError> {
-        let mut reopened = Self::blank();
+        let mut reopened = Self::blank(self.doc.peer_id());
         reopened.import(bytes)?;
-        reopened
-            .doc
-            .set_peer_id(self.doc.peer_id())
-            .map_err(refused)?;
-        reopened.undo = undo_manager(&reopened.doc);
         reopened.token_counter = self.token_counter;
         reopened.stamp = self.stamp;
         reopened.carry_stamp();
@@ -158,8 +147,12 @@ impl LoroDocument {
     }
 }
 
-fn open() -> LoroDoc {
+fn open(peer: u64) -> LoroDoc {
     let doc = LoroDoc::new();
+    // A refused peer leaves the random one Loro drew, rather than a
+    // value this crate invents: `u64::MAX` is the only one refused, and
+    // it is not in the range a peer is minted from.
+    let _ = doc.set_peer_id(peer);
     configure(&doc);
     doc
 }
@@ -529,12 +522,12 @@ impl Document for LoroDocument {
         self.export_snapshot()
     }
 
-    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError> {
-        Self::from_checkpoint(bytes)
+    fn from_local(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError> {
+        Self::from_checkpoint(peer, bytes)
     }
 
-    fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError> {
-        let mut document = Self::blank();
+    fn from_checkpoint(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError> {
+        let mut document = Self::blank(peer);
         document.import(bytes)?;
         Ok(document)
     }

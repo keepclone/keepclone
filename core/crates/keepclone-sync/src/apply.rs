@@ -49,14 +49,16 @@ pub(crate) fn unapplied(
 }
 
 /// What reading a row needs: the keys, the app version a hold is stamped
-/// with, the time a copy a fork makes is stamped with, and the settings
+/// with, the time a copy a fork makes is stamped with, the settings
 /// record's id, which says which account record a tombstone's entries
-/// belong in.
+/// belong in, and this device's peer id, which every document a row
+/// opens is built on.
 pub struct Reader<'a> {
     pub keyring: &'a Keyring,
     pub app_version: &'a str,
     pub now_millis: i64,
     pub settings_id: &'a str,
+    pub peer: u64,
 }
 
 impl Reader<'_> {
@@ -76,6 +78,7 @@ impl Reader<'_> {
         if row.deleted {
             account_records::merge_deleted_into_adopted(
                 db,
+                self.peer,
                 &row.record_id,
                 self.settings_id,
                 self.now_millis,
@@ -168,19 +171,26 @@ impl Reader<'_> {
             envelope_bytes: envelope_bytes(&row.envelope),
             document,
         };
-        match import(db, &arriving)? {
+        match import(db, self.peer, &arriving)? {
             Imported::Applied => Ok(None),
             Imported::Held(reason) => Ok(Some(reason)),
             Imported::NoteBehindHorizon(note) => {
                 let now = self.now_millis;
-                let outcome = fork::behind_horizon(db, note, &arriving, now)?;
+                let outcome =
+                    fork::behind_horizon(db, self.peer, note, &arriving, now)?;
                 if outcome.is_none() {
                     resets.insert(row.record_id.clone());
                 }
                 Ok(outcome)
             }
             Imported::RecordBehindCut(record) => {
-                rebuild::on_cut(db, record, &arriving, self.now_millis)?;
+                rebuild::on_cut(
+                    db,
+                    self.peer,
+                    record,
+                    &arriving,
+                    self.now_millis,
+                )?;
                 Ok(None)
             }
             Imported::WrittenBeforeCut(record_id) => {
@@ -230,6 +240,7 @@ fn held(
 
 fn import(
     db: &Connection,
+    peer: u64,
     arriving: &Arriving<'_>,
 ) -> Result<Imported, SyncError> {
     let record_type = arriving.record_type;
@@ -241,9 +252,9 @@ fn import(
     }
     let mut document = match &existing {
         Some(record) => {
-            RecordDocument::from_local(record_type, &record.document)?
+            RecordDocument::from_local(peer, record_type, &record.document)?
         }
-        None => RecordDocument::blank(record_type),
+        None => RecordDocument::blank(peer, record_type),
     };
     let outcome = match document.import(arriving.document) {
         Ok(outcome) => outcome,

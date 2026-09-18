@@ -43,12 +43,10 @@ fn create_label<P: CheckpointPolicy>(
 ) -> (String, String) {
     let settings_id = device.settings_id();
     let now = device.seconds();
-    let mut settings =
-        Settings::over(device.record(&settings_id).unwrap_or_default());
+    let mut settings = Settings::over(device.record_or_empty(&settings_id));
     let candidate = new_random_id().unwrap();
     let labels_id = settings.adopt_labels_record_id(&candidate, now).unwrap();
-    let mut labels =
-        Labels::over(device.record(&labels_id).unwrap_or_default());
+    let mut labels = Labels::over(device.record_or_empty(&labels_id));
     let label_id = new_random_id().unwrap();
     let created = labels.create(&label_id, name, now).unwrap().unwrap();
     device
@@ -278,7 +276,7 @@ fn the_accounts_chosen_cadence_decides_when_an_edit_is_sealed() {
     let account = Account::new();
     let mut laptop = account.device();
     let settings_id = laptop.settings_id();
-    let mut settings = Settings::over(MapRecord::new());
+    let mut settings = Settings::over(MapRecord::new(laptop.peer()));
     settings
         .set_snapshot_cadence_seconds(60, laptop.seconds())
         .unwrap();
@@ -349,12 +347,10 @@ fn rename_device<P: CheckpointPolicy>(
 ) -> String {
     let settings_id = device.settings_id();
     let now = device.seconds();
-    let mut settings =
-        Settings::over(device.record(&settings_id).unwrap_or_default());
+    let mut settings = Settings::over(device.record_or_empty(&settings_id));
     let candidate = new_random_id().unwrap();
     let devices_id = settings.adopt_devices_record_id(&candidate, now).unwrap();
-    let mut devices =
-        Devices::over(device.record(&devices_id).unwrap_or_default());
+    let mut devices = Devices::over(device.record_or_empty(&devices_id));
     devices.rename(device_id, name, now).unwrap();
     device
         .engine

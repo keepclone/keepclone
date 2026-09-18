@@ -40,11 +40,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<(), SyncError> {
         let keyring = &self.keyring;
         let policy = &self.policy;
+        let peer = self.peer;
         let horizon = horizon_seconds(self.clock.now_millis());
         self.storage.transaction(|db| {
             let sealer = Sealer {
                 keyring,
                 policy,
+                peer,
                 cursor: store::cursor(db)?.cursor,
                 checkpoints,
                 horizon,
@@ -88,11 +90,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<(), SyncError> {
         let keyring = &self.keyring;
         let policy = &self.policy;
+        let peer = self.peer;
         let horizon = horizon_seconds(self.clock.now_millis());
         self.storage.transaction(|db| {
             let sealer = Sealer {
                 keyring,
                 policy,
+                peer,
                 cursor: store::cursor(db)?.cursor,
                 checkpoints: Checkpoints::Allowed,
                 horizon,
@@ -127,11 +131,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     ) -> Result<(), SyncError> {
         let keyring = &self.keyring;
         let policy = &self.policy;
+        let peer = self.peer;
         let horizon = horizon_seconds(self.clock.now_millis());
         self.storage.transaction(|db| {
             let sealer = Sealer {
                 keyring,
                 policy,
+                peer,
                 cursor: store::cursor(db)?.cursor,
                 checkpoints: Checkpoints::Allowed,
                 horizon,
@@ -149,8 +155,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 }
                 let record_type = record_type_of(&record)?;
                 let delivered = record.delivered_version.clone();
-                let since =
-                    delivered.unwrap_or_else(|| empty_version(record_type));
+                let since = delivered
+                    .unwrap_or_else(|| empty_version(peer, record_type));
                 let kind = sealer.kind_for(db, &record, record_type)?;
                 sealer.seal_as(db, record, kind, since)?;
             }
@@ -163,6 +169,8 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 struct Sealer<'a, P> {
     keyring: &'a Keyring,
     policy: &'a P,
+    /// This device's peer id: every document a seal opens is built on it.
+    peer: u64,
     cursor: i64,
     checkpoints: Checkpoints,
     /// Unix seconds: a note's checkpoint keeps its history back to here.
@@ -182,7 +190,7 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         record: RecordRow,
     ) -> Result<(), SyncError> {
         let record_type = record_type_of(&record)?;
-        let since = superseding_base(db, &record, record_type)?;
+        let since = superseding_base(db, self.peer, &record, record_type)?;
         let kind = self.kind_for(db, &record, record_type)?;
         self.seal_as(db, record, kind, since)
     }
@@ -215,8 +223,11 @@ impl<P: CheckpointPolicy> Sealer<'_, P> {
         since: Vec<u8>,
     ) -> Result<(), SyncError> {
         let record_type = record_type_of(&record)?;
-        let mut document =
-            RecordDocument::from_local(record_type, &record.document)?;
+        let mut document = RecordDocument::from_local(
+            self.peer,
+            record_type,
+            &record.document,
+        )?;
         let cutting = kind == RowKind::Checkpoint && record.cut_due;
         let exported = if cutting {
             cut(db, &record.record_id, &mut document)?
@@ -322,6 +333,7 @@ fn cut(
 /// there carries everything those rows did.
 fn superseding_base(
     db: &Connection,
+    peer: u64,
     record: &RecordRow,
     record_type: RecordType,
 ) -> Result<Vec<u8>, SyncError> {
@@ -331,13 +343,13 @@ fn superseding_base(
         .any(|row| row.hold == Some(HoldReason::RejectedPermanently));
     if !rejected {
         let exported = record.exported_version.clone();
-        return Ok(exported.unwrap_or_else(|| empty_version(record_type)));
+        return Ok(exported.unwrap_or_else(|| empty_version(peer, record_type)));
     }
     for row in &outgoing {
         store::delete_outbox_row(db, &row.client_change_id)?;
     }
     let delivered = record.delivered_version.clone();
-    Ok(delivered.unwrap_or_else(|| empty_version(record_type)))
+    Ok(delivered.unwrap_or_else(|| empty_version(peer, record_type)))
 }
 
 fn records_with_queued_deltas(

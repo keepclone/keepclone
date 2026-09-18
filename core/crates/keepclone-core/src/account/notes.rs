@@ -189,7 +189,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     pub fn create_note(&mut self) -> Result<String, AccountError> {
         let now = self.seconds();
         let id = new_random_id().map_err(|_| AccountError::Random)?;
-        let mut note = LoroDocument::new(now);
+        let mut note = LoroDocument::new(self.engine.peer(), now);
         note.set_meta(MetaKey::CreatedAt, MetaValue::Integer(now))?;
         if let Some(rank) = self.rank_above_every_note()? {
             note.set_meta(MetaKey::Rank, MetaValue::Text(rank))?;

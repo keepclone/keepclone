@@ -58,16 +58,18 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     pub(crate) fn keep_account_records(&mut self) -> Result<(), SyncError> {
         let now = self.clock.now_millis();
         let settings_id = self.settings_id.clone();
+        let peer = self.peer;
         self.storage.transaction(|db| {
-            let Some(settings) = stored_settings(db, &settings_id)? else {
+            let Some(settings) = stored_settings(db, peer, &settings_id)?
+            else {
                 return Ok(());
             };
             let labels = settings.labels_record_id();
-            republish(db, RecordType::Labels, labels.as_deref(), now)?;
+            republish(db, peer, RecordType::Labels, labels.as_deref(), now)?;
             let devices = settings.devices_record_id();
-            republish(db, RecordType::Devices, devices.as_deref(), now)?;
+            republish(db, peer, RecordType::Devices, devices.as_deref(), now)?;
             if let Some(labels) = labels {
-                keep_labels(db, &labels, now)?;
+                keep_labels(db, peer, &labels, now)?;
             }
             Ok(())
         })
@@ -81,6 +83,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 /// one (see above); the entries are in the adopted record either way.
 fn republish(
     db: &Connection,
+    peer: u64,
     record_type: RecordType,
     adopted: Option<&str>,
     now: i64,
@@ -92,7 +95,7 @@ fn republish(
         if losing.record_id == adopted {
             continue;
         }
-        if !merge_into(db, adopted, record_type, &losing.document, now)? {
+        if !merge_into(db, peer, adopted, record_type, &losing.document, now)? {
             continue;
         }
         if !losing.created_here {
@@ -111,6 +114,7 @@ fn republish(
 /// does it. A merge that changed the adopted record leaves it owing a cut.
 fn merge_into(
     db: &Connection,
+    peer: u64,
     adopted: &str,
     record_type: RecordType,
     document: &[u8],
@@ -125,27 +129,39 @@ fn merge_into(
     if document.is_empty() {
         return Ok(true);
     }
-    let replayed = MapRecord::from_local(document)?
+    let replayed = MapRecord::from_local(peer, document)?
         .entries()
         .into_iter()
         .map(|(key, value)| (key, Some(value)))
         .collect();
     let into = if record.document.is_empty() {
-        MapRecord::new()
+        MapRecord::new(peer)
     } else {
-        MapRecord::from_local(&record.document)?
+        MapRecord::from_local(peer, &record.document)?
     };
     let at = now / 1000;
     let written = match record_type {
         RecordType::Labels => {
             let mut labels = Labels::over(into);
             labels.replay(&replayed, at)?;
-            merge_edit(db, adopted, &Edited::Labels(labels.record()), now)?
+            merge_edit(
+                db,
+                peer,
+                adopted,
+                &Edited::Labels(labels.record()),
+                now,
+            )?
         }
         _ => {
             let mut devices = Devices::over(into);
             devices.replay(&replayed, at)?;
-            merge_edit(db, adopted, &Edited::Devices(devices.record()), now)?
+            merge_edit(
+                db,
+                peer,
+                adopted,
+                &Edited::Devices(devices.record()),
+                now,
+            )?
         }
     };
     if written {
@@ -184,6 +200,7 @@ fn delete_from_account(
 /// the caller forgets it as it always did.
 pub(crate) fn merge_deleted_into_adopted(
     db: &Connection,
+    peer: u64,
     record_id: &str,
     settings_id: &str,
     now: i64,
@@ -195,7 +212,7 @@ pub(crate) fn merge_deleted_into_adopted(
     let Some(record_type) = record_type else {
         return Ok(());
     };
-    let Some(settings) = stored_settings(db, settings_id)? else {
+    let Some(settings) = stored_settings(db, peer, settings_id)? else {
         return Ok(());
     };
     let adopted = match record_type {
@@ -206,7 +223,7 @@ pub(crate) fn merge_deleted_into_adopted(
     let Some(adopted) = adopted.filter(|id| id != record_id) else {
         return Ok(());
     };
-    merge_into(db, &adopted, record_type, &losing.document, now)?;
+    merge_into(db, peer, &adopted, record_type, &losing.document, now)?;
     Ok(())
 }
 
@@ -215,6 +232,7 @@ pub(crate) fn merge_deleted_into_adopted(
 /// purged id is no active label, so what it writes is never collapsed.
 fn keep_labels(
     db: &Connection,
+    peer: u64,
     labels_id: &str,
     now: i64,
 ) -> Result<(), SyncError> {
@@ -224,11 +242,12 @@ fn keep_labels(
     if record.tombstoned || record.document.is_empty() {
         return Ok(());
     }
-    let mut labels = Labels::over(MapRecord::from_local(&record.document)?);
+    let mut labels =
+        Labels::over(MapRecord::from_local(peer, &record.document)?);
     let repaired = labels.repair_purged(now / 1000)?;
     let collapsed = labels.collapse_duplicate_names(now / 1000)?;
     if repaired || collapsed {
-        merge_edit(db, labels_id, &Edited::Labels(labels.record()), now)?;
+        merge_edit(db, peer, labels_id, &Edited::Labels(labels.record()), now)?;
     }
     if repaired {
         store::mark_cut_due(db, labels_id)?;

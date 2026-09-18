@@ -12,15 +12,14 @@ use keepclone_document::{
 };
 
 const AT: Timestamp = 1_790_000_000;
+
+/// The one device a test writes from where no second one is in play.
+const DEVICE: u64 = 1;
 const PEER_ORDERS: [(u64, u64); 2] = [(1, 2), (2, 1)];
 
 /// Two empty records of one account, one per device, on fixed peers.
 fn two_records(peers: (u64, u64)) -> (MapRecord, MapRecord) {
-    let mut laptop = MapRecord::new();
-    laptop.set_peer(peers.0).unwrap();
-    let mut phone = MapRecord::new();
-    phone.set_peer(peers.1).unwrap();
-    (laptop, phone)
+    (MapRecord::new(peers.0), MapRecord::new(peers.1))
 }
 
 /// Sends everything each record holds to the other.
@@ -59,7 +58,7 @@ fn active(name: &str) -> LabelEntry {
 
 #[test]
 fn reading_or_choosing_a_default_setting_writes_nothing() {
-    let mut settings = Settings::over(MapRecord::new());
+    let mut settings = Settings::over(MapRecord::new(DEVICE));
     let version = settings.record().version();
 
     let window = settings.trash_window_days();
@@ -109,7 +108,7 @@ fn a_recovery_kit_saved_on_one_device_reads_saved_on_both() {
 
 #[test]
 fn a_device_keeps_the_first_labels_record_id_it_sees() {
-    let mut settings = Settings::over(MapRecord::new());
+    let mut settings = Settings::over(MapRecord::new(DEVICE));
 
     let first = settings.adopt_labels_record_id("labels-a", AT).unwrap();
     let second = settings.adopt_labels_record_id("labels-b", AT).unwrap();
@@ -206,7 +205,7 @@ fn a_label_renamed_on_two_devices_reads_one_name_on_both() {
 
 #[test]
 fn a_rename_to_a_name_another_label_has_writes_nothing() {
-    let mut labels = Labels::over(MapRecord::new());
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
     labels.create("l1", "Work", AT).unwrap();
     labels.create("l2", "Home", AT).unwrap();
     let version = labels.record().version();
@@ -219,7 +218,7 @@ fn a_rename_to_a_name_another_label_has_writes_nothing() {
 
 #[test]
 fn a_trashed_label_resolves_and_comes_back_when_its_name_is_created() {
-    let mut labels = Labels::over(MapRecord::new());
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
     labels.create("l1", "Work", AT).unwrap();
 
     labels.trash("l1", AT).unwrap();
@@ -237,7 +236,7 @@ fn a_trashed_label_resolves_and_comes_back_when_its_name_is_created() {
 
 #[test]
 fn creating_a_name_an_active_label_has_creates_nothing() {
-    let mut labels = Labels::over(MapRecord::new());
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
     labels.create("l1", "Work", AT).unwrap();
 
     let created = labels.create("l2", "WORK", AT).unwrap();
@@ -249,7 +248,7 @@ fn creating_a_name_an_active_label_has_creates_nothing() {
 
 #[test]
 fn a_restored_label_is_active_again() {
-    let mut labels = Labels::over(MapRecord::new());
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
     labels.create("l1", "Work", AT).unwrap();
     labels.trash("l1", AT).unwrap();
 
@@ -258,9 +257,11 @@ fn a_restored_label_is_active_again() {
     assert_eq!(labels.resolve("l1"), Some(("l1".into(), active("Work"))));
 }
 
-/// Brings a label another device created into `labels`, and collapses.
-fn arrives(labels: Labels, id: &str, name: &str) -> Labels {
-    let mut other = Labels::over(MapRecord::new());
+/// Brings a label the device `peer` created into `labels`, and
+/// collapses. Every arrival is another device: two records writing under
+/// one peer would issue the same changes twice.
+fn arrives(labels: Labels, peer: u64, id: &str, name: &str) -> Labels {
+    let mut other = Labels::over(MapRecord::new(peer));
     other.create(id, name, AT).unwrap();
     let mut record = labels.into_record();
     record
@@ -273,10 +274,10 @@ fn arrives(labels: Labels, id: &str, name: &str) -> Labels {
 
 #[test]
 fn a_purged_label_resolves_to_none_and_names_every_id_notes_carry() {
-    let mut labels = Labels::over(MapRecord::new());
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
     labels.create("l1", "Work", AT).unwrap();
     labels.create("l2", "Home", AT).unwrap();
-    let mut labels = arrives(labels, "l3", "work");
+    let mut labels = arrives(labels, 2, "l3", "work");
 
     let carried = labels.purge("l3", AT).unwrap();
 
@@ -290,10 +291,10 @@ fn a_purged_label_resolves_to_none_and_names_every_id_notes_carry() {
 
 #[test]
 fn a_chain_of_aliases_resolves_to_its_end() {
-    let mut labels = Labels::over(MapRecord::new());
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
     labels.create("l1", "Work", AT).unwrap();
-    let labels = arrives(labels, "l2", "work");
-    let labels = arrives(labels, "l0", "WORK");
+    let labels = arrives(labels, 2, "l2", "work");
+    let labels = arrives(labels, 3, "l0", "WORK");
 
     let resolved = labels.resolve("l2");
 
@@ -304,7 +305,7 @@ fn a_chain_of_aliases_resolves_to_its_end() {
 
 #[test]
 fn an_alias_loop_resolves_to_none() {
-    let mut record = MapRecord::new();
+    let mut record = MapRecord::new(DEVICE);
     for (from, to) in [("l1", "l2"), ("l2", "l1")] {
         let value = MapValue::Text(format!("merged:{to}"));
         record.set(from, Some(value), AT).unwrap();
@@ -406,7 +407,7 @@ fn a_rename_made_without_the_purge_leaves_the_label_purged_on_both() {
 fn a_name_left_under_a_purged_id_is_written_back_once() {
     // What a rename that never saw the purge leaves, whichever of the
     // two the map's last writer turns out to be.
-    let mut record = MapRecord::new();
+    let mut record = MapRecord::new(DEVICE);
     let marker = Some(MapValue::Bool(true));
     record.set("purged/l1", marker, AT).unwrap();
     let renamed = Some(MapValue::Text("active:Personal".into()));
@@ -428,7 +429,7 @@ fn a_name_left_under_a_purged_id_is_written_back_once() {
 
 #[test]
 fn nothing_writes_a_label_back_under_a_purged_id() {
-    let mut labels = Labels::over(MapRecord::new());
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
     labels.create("l1", "Work", AT).unwrap();
     labels.purge("l1", AT).unwrap();
     let version = labels.record().version();
@@ -447,7 +448,7 @@ fn nothing_writes_a_label_back_under_a_purged_id() {
 
 #[test]
 fn a_purged_labels_name_is_in_no_byte_of_the_cut_record() {
-    let mut labels = Labels::over(MapRecord::new());
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
     labels.create("l1", "Confidential", AT).unwrap();
     labels.create("l2", "Home", AT).unwrap();
     labels.purge("l1", AT).unwrap();
@@ -467,7 +468,7 @@ fn a_purged_labels_name_is_in_no_byte_of_the_cut_record() {
 
 #[test]
 fn an_old_name_is_in_no_byte_of_the_record_cut_after_a_rename() {
-    let mut labels = Labels::over(MapRecord::new());
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
     labels.create("l1", "Confidential", AT).unwrap();
     labels.rename("l1", "Errands", AT).unwrap();
     let mut record = labels.into_record();
@@ -480,7 +481,7 @@ fn an_old_name_is_in_no_byte_of_the_record_cut_after_a_rename() {
 
 #[test]
 fn a_device_name_is_in_no_byte_of_the_record_cut_after_its_rename() {
-    let mut devices = Devices::over(MapRecord::new());
+    let mut devices = Devices::over(MapRecord::new(DEVICE));
     devices.rename("d1", "Robert's phone", AT).unwrap();
     devices.rename("d1", "Kitchen tablet", AT).unwrap();
     let mut record = devices.into_record();

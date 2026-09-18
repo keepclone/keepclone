@@ -172,11 +172,7 @@ impl<P: CheckpointPolicy> Device<P> {
         key: &str,
         value: Option<MapValue>,
     ) {
-        let mut record = self
-            .engine
-            .read_map(record_id)
-            .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_default();
+        let mut record = self.record_or_empty(record_id);
         let seconds = self.clock.now_millis() / 1000;
         record
             .set(key, value, seconds)
@@ -204,6 +200,20 @@ impl<P: CheckpointPolicy> Device<P> {
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
+    /// The record as this device holds it, an empty one on this device's
+    /// peer when it holds none.
+    pub fn record_or_empty(&mut self, record_id: &str) -> MapRecord {
+        let peer = self.peer();
+        self.record(record_id)
+            .unwrap_or_else(|| MapRecord::new(peer))
+    }
+
+    /// This device's peer id: what a document a test builds for it is
+    /// constructed on.
+    pub fn peer(&self) -> u64 {
+        self.engine.peer()
+    }
+
     pub fn pass(&mut self) -> PassOutcome {
         block_on(self.engine.sync_pass()).unwrap_or_else(|e| panic!("{e}"))
     }
@@ -229,7 +239,7 @@ impl<P: CheckpointPolicy> Device<P> {
     /// A new note holding `text`, created now, and its id.
     pub fn create_note(&mut self, text: &str) -> String {
         let id = new_random_id().unwrap_or_else(|e| panic!("{e}"));
-        let mut note = LoroDocument::new(self.seconds());
+        let mut note = LoroDocument::new(self.peer(), self.seconds());
         note.insert_text(0, text).unwrap_or_else(|e| panic!("{e}"));
         note.commit();
         self.write_note(&id, &note);
@@ -259,6 +269,17 @@ impl<P: CheckpointPolicy> Device<P> {
             .read_note(note_id)
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("no note {note_id}"))
+    }
+
+    /// The note as this device stores it, opened on `peer`: what another
+    /// device holding the same history writes from. Two documents writing
+    /// under one peer would issue the same changes twice, so a test that
+    /// writes beside the device passes a peer the device is not.
+    pub fn stored_note_as(&mut self, peer: u64, note_id: &str) -> LoroDocument {
+        let local = SyncSurface::export_local(&self.stored_note(note_id))
+            .unwrap_or_else(|e| panic!("{e}"));
+        <LoroDocument as SyncSurface>::from_local(peer, &local)
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     pub fn note(&mut self, note_id: &str) -> Note {
@@ -300,8 +321,16 @@ pub fn sealed_row(
     seal_record(keyring, record_id, &body).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// A note opened from `bytes`, as a fresh device would.
-pub fn note_from(bytes: &[u8]) -> LoroDocument {
-    <LoroDocument as SyncSurface>::from_checkpoint(bytes)
+/// The peer a test writes a document under by hand: a device other than
+/// the engines these tests drive, each of which draws its own.
+pub const ANOTHER_DEVICE: u64 = 1;
+
+/// A second peer a test writes a document under by hand, where one
+/// document beside the device is not enough.
+pub const A_THIRD_DEVICE: u64 = 2;
+
+/// A note opened from `bytes`, as the device `peer` would.
+pub fn note_from(peer: u64, bytes: &[u8]) -> LoroDocument {
+    <LoroDocument as SyncSurface>::from_checkpoint(peer, bytes)
         .unwrap_or_else(|e| panic!("{e}"))
 }

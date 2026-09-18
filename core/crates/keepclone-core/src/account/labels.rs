@@ -205,7 +205,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ) -> Result<(Option<String>, Labels), AccountError> {
         let settings = Settings::over(self.settings_record()?);
         let Some(labels_id) = settings.labels_record_id() else {
-            return Ok((None, Labels::over(MapRecord::new())));
+            let empty = MapRecord::new(self.engine.peer());
+            return Ok((None, Labels::over(empty)));
         };
         let labels = Labels::over(self.map_or_empty(&labels_id)?);
         Ok((Some(labels_id), labels))
@@ -249,7 +250,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         &mut self,
         record_id: &str,
     ) -> Result<MapRecord, AccountError> {
-        Ok(self.engine.read_map(record_id)?.unwrap_or_default())
+        let peer = self.engine.peer();
+        Ok(self
+            .engine
+            .read_map(record_id)?
+            .unwrap_or_else(|| MapRecord::new(peer)))
     }
 }
 

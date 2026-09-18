@@ -6,6 +6,14 @@
 
 use keepclone_document::{DocumentError, MapRecord, MapValue, SyncSurface};
 
+/// The devices these tests write from: a peer is a device, so no two
+/// records that exchange rows may share one.
+const LAPTOP: u64 = 1;
+const PHONE: u64 = 2;
+
+/// A device that only opens what the other two wrote.
+const THIRD: u64 = 3;
+
 fn text(value: &str) -> Option<MapValue> {
     Some(MapValue::Text(value.to_owned()))
 }
@@ -20,12 +28,10 @@ fn holds(bytes: &[u8], needle: &str) -> bool {
 
 /// Two devices that start from one record, on fixed peer ids.
 fn two_devices() -> (MapRecord, MapRecord) {
-    let mut laptop = MapRecord::new();
-    laptop.set_peer(1).unwrap();
+    let mut laptop = MapRecord::new(LAPTOP);
     laptop.set("theme", text("light"), 100).unwrap();
     let checkpoint = laptop.export_checkpoint().unwrap();
-    let mut phone = MapRecord::from_checkpoint(&checkpoint).unwrap();
-    phone.set_peer(2).unwrap();
+    let phone = MapRecord::from_checkpoint(PHONE, &checkpoint).unwrap();
     (laptop, phone)
 }
 
@@ -60,7 +66,7 @@ fn concurrent_sets_of_one_key_converge_whichever_arrives_first() {
     let from_phone = phone.export_delta(&laptop.version()).unwrap();
 
     let mut laptop_first =
-        MapRecord::from_checkpoint(&phone.export_checkpoint().unwrap())
+        MapRecord::from_checkpoint(THIRD, &phone.export_checkpoint().unwrap())
             .unwrap();
     laptop_first.import(&from_laptop).unwrap();
     laptop.import(&from_phone).unwrap();
@@ -108,7 +114,7 @@ fn a_checkpoint_opens_and_accepts_a_delta_written_before_it() {
     laptop.set("theme", text("dark"), 300).unwrap();
     let checkpoint = laptop.export_checkpoint().unwrap();
 
-    let mut fresh = MapRecord::from_checkpoint(&checkpoint).unwrap();
+    let mut fresh = MapRecord::from_checkpoint(THIRD, &checkpoint).unwrap();
     let outcome = fresh.import(&old_delta).unwrap();
 
     assert!(outcome.applied && !outcome.pending);
@@ -118,11 +124,11 @@ fn a_checkpoint_opens_and_accepts_a_delta_written_before_it() {
 
 #[test]
 fn the_timestamp_the_caller_passes_is_the_one_the_change_carries() {
-    let mut record = MapRecord::new();
+    let mut record = MapRecord::new(LAPTOP);
 
     record.set("theme", text("dark"), 1_700_000_000).unwrap();
     let opened =
-        MapRecord::from_checkpoint(&record.export_checkpoint().unwrap());
+        MapRecord::from_checkpoint(THIRD, &record.export_checkpoint().unwrap());
 
     assert_eq!(record.updated_at(), Some(1_700_000_000));
     assert_eq!(opened.unwrap().updated_at(), Some(1_700_000_000));
@@ -141,7 +147,7 @@ fn setting_the_value_a_key_holds_writes_no_change() {
 
 #[test]
 fn a_new_record_holds_nothing_and_was_never_written() {
-    let record = MapRecord::new();
+    let record = MapRecord::new(LAPTOP);
 
     assert!(record.entries().is_empty());
     assert_eq!(record.updated_at(), None);
@@ -149,7 +155,7 @@ fn a_new_record_holds_nothing_and_was_never_written() {
 
 #[test]
 fn bytes_that_are_no_row_of_a_record_are_refused() {
-    let mut record = MapRecord::new();
+    let mut record = MapRecord::new(LAPTOP);
 
     let refused = record.import(b"not a delta");
 
@@ -163,7 +169,7 @@ fn bytes_that_are_no_row_of_a_record_are_refused() {
 
 #[test]
 fn a_cut_carries_the_state_and_no_value_the_state_has_dropped() {
-    let mut record = MapRecord::new();
+    let mut record = MapRecord::new(LAPTOP);
     record.set("l1", text("active:Confidential"), 100).unwrap();
     record.set("l1", text("purged"), 200).unwrap();
     let uncut = record.export_checkpoint().unwrap();
@@ -187,7 +193,7 @@ fn a_record_holding_other_history_refuses_a_cut_and_takes_its_own_back() {
     assert_eq!(phone.get("theme"), text("light"));
     let echoed = laptop.import(&cut).unwrap();
     assert!(!echoed.applied && !echoed.pending);
-    let opened = MapRecord::from_checkpoint(&cut).unwrap();
+    let opened = MapRecord::from_checkpoint(THIRD, &cut).unwrap();
     assert_eq!(opened.get("theme"), text("dark"));
 }
 
@@ -250,5 +256,5 @@ fn a_record_with_nothing_of_its_own_rebuilds_to_the_cut_alone() {
 /// The version a record opened from `cut` is at: what a delta written
 /// after the cut is exported since.
 fn cut_version(cut: &[u8]) -> Vec<u8> {
-    MapRecord::from_checkpoint(cut).unwrap().version()
+    MapRecord::from_checkpoint(THIRD, cut).unwrap().version()
 }

@@ -29,11 +29,12 @@ pub const HORIZON_CAUSE: &str = "horizon";
 /// even into a blank note is held instead.
 pub(crate) fn behind_horizon(
     db: &Connection,
+    peer: u64,
     note: RecordRow,
     arriving: &Arriving<'_>,
     now_millis: i64,
 ) -> Result<Option<Unapplied>, SyncError> {
-    let mut reset = LoroDocument::blank();
+    let mut reset = LoroDocument::blank(peer);
     if reset.import(arriving.document).is_err() {
         let reason = error_types::MALFORMED_PAYLOAD;
         return unapplied(reason, Some(RecordType::Note));
@@ -41,7 +42,7 @@ pub(crate) fn behind_horizon(
     let owed = note.due_at.is_some()
         || !store::outbox_rows_of(db, &note.record_id)?.is_empty();
     if owed {
-        keep_as_copy(db, &note, now_millis)?;
+        keep_as_copy(db, peer, &note, now_millis)?;
     }
     store::forget_rows_of(db, &note.record_id)?;
     let version = reset.version();
@@ -64,10 +65,11 @@ pub(crate) fn behind_horizon(
 /// and ranked above every note, queued to push now, and its notice.
 fn keep_as_copy(
     db: &Connection,
+    peer: u64,
     note: &RecordRow,
     now_millis: i64,
 ) -> Result<(), SyncError> {
-    let mut copy = LoroDocument::from_local(&note.document)?;
+    let mut copy = LoroDocument::from_local(peer, &note.document)?;
     copy.stamp_commits_at(now_millis / 1000);
     let marks = [
         (MetaKey::ForkedFrom, note.record_id.clone()),
@@ -76,7 +78,7 @@ fn keep_as_copy(
     for (key, value) in marks {
         copy.set_meta(key, MetaValue::Text(value))?;
     }
-    if let Some(rank) = rank_above_every_note(db)? {
+    if let Some(rank) = rank_above_every_note(db, peer)? {
         copy.set_meta(MetaKey::Rank, MetaValue::Text(rank))?;
     }
     copy.commit();
@@ -101,10 +103,13 @@ fn keep_as_copy(
 /// A rank sorting before every note's (ADR-0015). `None` when the lowest
 /// is a rank this build cannot insert before: the copy then keeps the
 /// note's own rank and stands beside it.
-fn rank_above_every_note(db: &Connection) -> Result<Option<String>, SyncError> {
+fn rank_above_every_note(
+    db: &Connection,
+    peer: u64,
+) -> Result<Option<String>, SyncError> {
     let mut lowest: Option<String> = None;
     for row in store::records_of_type(db, RecordType::Note.wire_name())? {
-        let note = LoroDocument::from_local(&row.document)?;
+        let note = LoroDocument::from_local(peer, &row.document)?;
         if let Some(MetaValue::Text(rank)) = note.meta(MetaKey::Rank)
             && lowest.as_ref().is_none_or(|current| rank < *current)
         {

@@ -122,7 +122,7 @@ fn a_labels_record_pushes_a_checkpoint_by_the_same_rule() {
 
     let (deltas_below, checkpoints_at) =
         follow_the_rule(&account, labels, |round| {
-            let mut record = laptop.record(labels).unwrap_or_default();
+            let mut record = laptop.record_or_empty(labels);
             let value = MapValue::Text(format!("active:label {round}"));
             let seconds = laptop.seconds();
             record
@@ -144,20 +144,20 @@ fn a_note_checkpoint_keeps_history_back_to_the_horizon_and_no_further() {
     let mut laptop = account.device().with_policy(AlwaysCheckpoint);
     let id = laptop.create_note("milk");
     laptop.settle();
-    let mut early = laptop.stored_note(&id);
+    let mut early = laptop.stored_note_as(ANOTHER_DEVICE, &id);
     let early_version = SyncSurface::version(&early);
     account.clock.advance(DAY);
     laptop.type_into(&id, " fresh");
     laptop.settle();
     account.clock.advance(100 * DAY);
-    let mut recent = laptop.stored_note(&id);
+    let mut recent = laptop.stored_note_as(A_THIRD_DEVICE, &id);
     let recent_version = SyncSurface::version(&recent);
 
     laptop.type_into(&id, " and eggs");
     laptop.settle();
 
     let checkpoint = account.newest_checkpoint(&id);
-    let mut opened = note_from(&checkpoint);
+    let mut opened = note_from(ANOTHER_DEVICE, &checkpoint);
     assert_eq!(opened.note().plaintext(), "milk fresh and eggs");
     early.insert_text(0, "oat ").unwrap();
     early.commit();
@@ -180,7 +180,7 @@ fn an_open_note_keeps_its_history_and_is_compacted_after_close() {
     let mut laptop = account.device().with_policy(AlwaysCheckpoint);
     let id = laptop.create_note("milk");
     laptop.settle();
-    let mut early = laptop.stored_note(&id);
+    let mut early = laptop.stored_note_as(ANOTHER_DEVICE, &id);
     let early_version = SyncSurface::version(&early);
     early.insert_text(0, "oat ").unwrap();
     early.commit();
@@ -312,7 +312,7 @@ fn a_delta_pushed_without_pulling_behind_a_checkpoint_is_held_not_forked() {
     let id = laptop.create_note("list");
     laptop.settle();
     phone.pass();
-    let mut writer = phone.stored_note(&id);
+    let mut writer = phone.stored_note_as(ANOTHER_DEVICE, &id);
     let since = SyncSurface::version(&writer);
     account.clock.advance(DAY);
     phone.type_into(&id, " milk");

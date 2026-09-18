@@ -12,6 +12,7 @@ use keepclone_storage::rusqlite::Connection;
 use crate::SyncError;
 use crate::apply::Reader;
 use crate::header::RecordType;
+use crate::peer;
 use crate::ports::{Clock, Http};
 use crate::records::RecordDocument;
 use crate::status::{
@@ -118,6 +119,9 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) clock: C,
     pub(crate) policy: P,
     pub(crate) settings_id: String,
+    /// The peer id every document this engine builds is constructed on
+    /// (`peer.rs`).
+    pub(crate) peer: u64,
     pub(crate) own_sequences: BTreeSet<i64>,
     pub(crate) last_storage_read: Option<i64>,
     pub(crate) last_completed_pass: Option<i64>,
@@ -140,6 +144,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
         storage.migrate()?;
         let settings_id =
             settings_id(&keyring.id_key).map_err(|_| SyncError::Keyring)?;
+        let peer = peer::draw()?;
         let mut engine = Self {
             storage,
             keyring,
@@ -148,6 +153,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             clock,
             policy: TailAsLargeAsCheckpoint,
             settings_id,
+            peer,
             own_sequences: BTreeSet::new(),
             last_storage_read: None,
             last_completed_pass: None,
@@ -173,6 +179,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             clock: self.clock,
             policy,
             settings_id: self.settings_id,
+            peer: self.peer,
             own_sequences: self.own_sequences,
             last_storage_read: self.last_storage_read,
             last_completed_pass: self.last_completed_pass,
@@ -188,6 +195,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// The settings record's id, derived from the keyring (ADR-0018).
     pub fn settings_id(&self) -> &str {
         &self.settings_id
+    }
+
+    /// This device's peer id: what a caller that builds a document of
+    /// its own constructs it on, so the engine and the caller write as
+    /// one device.
+    pub fn peer(&self) -> u64 {
+        self.peer
     }
 
     /// An account record's map as this device holds it, `None` when it
@@ -289,10 +303,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let now = self.clock.now_millis();
         let default_cadence = self.config.cadence_millis;
         let settings_id = self.settings_id.clone();
+        let peer = self.peer;
         self.storage.transaction(|db| {
-            let cadence = cadence_millis(db, &settings_id, default_cadence)?;
+            let cadence =
+                cadence_millis(db, peer, &settings_id, default_cadence)?;
             for (record_id, edited) in edits {
-                let changed = merge_edit(db, record_id, edited, now + cadence)?;
+                let changed =
+                    merge_edit(db, peer, record_id, edited, now + cadence)?;
                 if changed && removing_a_name.contains(record_id) {
                     store::mark_cut_due(db, record_id)?;
                 }
@@ -387,6 +404,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             app_version: &self.config.app_version,
             now_millis: self.clock.now_millis(),
             settings_id: &self.settings_id,
+            peer: self.peer,
         };
         let resets = &mut self.reset_records;
         self.storage
@@ -445,6 +463,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let record_type = RecordType::from_wire(&record.record_type)
             .ok_or(SyncError::TypeMismatch)?;
         Ok(Some(RecordDocument::from_local(
+            self.peer,
             record_type,
             &record.document,
         )?))
@@ -472,6 +491,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
 /// no row of is one it created.
 pub(crate) fn merge_edit(
     db: &Connection,
+    peer: u64,
     record_id: &str,
     edited: &Edited<'_>,
     due_at: i64,
@@ -491,9 +511,9 @@ pub(crate) fn merge_edit(
         return Err(SyncError::TypeMismatch);
     }
     let mut document = if record.document.is_empty() {
-        RecordDocument::blank(record_type)
+        RecordDocument::blank(peer, record_type)
     } else {
-        RecordDocument::from_local(record_type, &record.document)?
+        RecordDocument::from_local(peer, record_type, &record.document)?
     };
     let edit = edited.export_delta(&document.version())?;
     if !document.import(&edit)?.applied {
@@ -509,6 +529,7 @@ pub(crate) fn merge_edit(
 /// record holds one, the host's otherwise.
 fn cadence_millis(
     db: &Connection,
+    peer: u64,
     settings_id: &str,
     default_millis: i64,
 ) -> Result<i64, SyncError> {
@@ -518,7 +539,8 @@ fn cadence_millis(
     if record.document.is_empty() || record.tombstoned {
         return Ok(default_millis);
     }
-    let settings = Settings::over(MapRecord::from_local(&record.document)?);
+    let settings =
+        Settings::over(MapRecord::from_local(peer, &record.document)?);
     Ok(settings
         .chosen_snapshot_cadence_seconds()
         .map_or(default_millis, |seconds| seconds.saturating_mul(1000)))

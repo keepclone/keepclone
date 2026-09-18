@@ -30,23 +30,26 @@ pub struct Rebuilt {
 }
 
 impl RecordDocument {
-    /// A document holding nothing, for a record's first row to import
-    /// into.
-    pub fn blank(record_type: RecordType) -> Self {
+    /// A document holding nothing, on this device's peer, for a record's
+    /// first row to import into.
+    pub fn blank(peer: u64, record_type: RecordType) -> Self {
         match record_type {
-            RecordType::Note => Self::Note(LoroDocument::blank()),
-            _ => Self::Map(MapRecord::new()),
+            RecordType::Note => Self::Note(LoroDocument::blank(peer)),
+            _ => Self::Map(MapRecord::new(peer)),
         }
     }
 
-    /// The document from the bytes this device stored.
+    /// The document from the bytes this device stored, on its peer.
     pub fn from_local(
+        peer: u64,
         record_type: RecordType,
         bytes: &[u8],
     ) -> Result<Self, DocumentError> {
         Ok(match record_type {
-            RecordType::Note => Self::Note(LoroDocument::from_local(bytes)?),
-            _ => Self::Map(MapRecord::from_local(bytes)?),
+            RecordType::Note => {
+                Self::Note(LoroDocument::from_local(peer, bytes)?)
+            }
+            _ => Self::Map(MapRecord::from_local(peer, bytes)?),
         })
     }
 
@@ -213,6 +216,6 @@ fn replay(
 
 /// The version a record holding nothing is at: where a re-export starts
 /// when the server has stored none of it.
-pub fn empty_version(record_type: RecordType) -> Vec<u8> {
-    RecordDocument::blank(record_type).version()
+pub fn empty_version(peer: u64, record_type: RecordType) -> Vec<u8> {
+    RecordDocument::blank(peer, record_type).version()
 }

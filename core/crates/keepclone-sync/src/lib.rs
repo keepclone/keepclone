@@ -35,6 +35,7 @@ mod fork;
 pub mod header;
 mod http;
 mod pass;
+mod peer;
 pub mod ports;
 mod push;
 mod rebuild;

@@ -21,6 +21,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// document still exports from.
     pub(crate) fn compact_idle_notes(&mut self) -> Result<(), SyncError> {
         let horizon = horizon_seconds(self.clock.now_millis());
+        let peer = self.peer;
         let open = &self.open_records;
         self.storage.transaction(|db| {
             for mut record in store::records_to_compact(db)? {
@@ -33,8 +34,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 }
                 let record_type = RecordType::from_wire(&record.record_type)
                     .ok_or(SyncError::TypeMismatch)?;
-                let mut document =
-                    RecordDocument::from_local(record_type, &record.document)?;
+                let mut document = RecordDocument::from_local(
+                    peer,
+                    record_type,
+                    &record.document,
+                )?;
                 document.compact_to(horizon)?;
                 record.document = document.to_local()?;
                 record.compact_due = false;

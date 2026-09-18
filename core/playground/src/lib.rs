@@ -119,12 +119,16 @@ fn mark(name: &str) -> Result<Mark, JsError> {
         .ok_or_else(|| JsError::new(&format!("no mark {name}")))
 }
 
+/// The peer the seeded history is written under, so that what both
+/// panes start from is attributable to neither of them.
+const SEED_PEER: u64 = 0;
+
 /// The bytes of a note whose body is `body`, as a delta from nothing, so
 /// both panes start from one history.
 #[wasm_bindgen]
 pub fn seed(body: &str) -> Result<Vec<u8>, JsError> {
-    let empty = LoroDocument::blank().version();
-    let mut document = LoroDocument::new(now_seconds());
+    let empty = LoroDocument::blank(SEED_PEER).version();
+    let mut document = LoroDocument::new(SEED_PEER, now_seconds());
     document.insert_text(0, body).map_err(error)?;
     document.commit();
     document.export_delta(&empty).map_err(error)
@@ -141,8 +145,7 @@ pub struct Pane {
 impl Pane {
     #[wasm_bindgen(constructor)]
     pub fn new(seed: &[u8], peer: u64) -> Result<Pane, JsError> {
-        let mut document = LoroDocument::blank();
-        document.set_peer(peer).map_err(error)?;
+        let mut document = LoroDocument::blank(peer);
         document.import(seed).map_err(error)?;
         let session = Session::new(document, Box::new(BrowserClock));
         Ok(Pane {

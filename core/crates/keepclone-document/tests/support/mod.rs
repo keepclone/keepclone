@@ -16,6 +16,14 @@ use keepclone_document::{
 
 pub type Tested = Session<LoroDocument>;
 
+/// The peer a fixture's own history is written under.
+pub const AUTHOR: u64 = 7;
+
+/// The peer of a document a test opens over a fixture [`AUTHOR`] wrote.
+/// The two devices [`devices_over`] opens are peers 1 and 2: a peer is a
+/// device, so no two documents that exchange rows share one.
+pub const OBSERVER: u64 = 8;
+
 /// A clock a test sets by hand; clones share the time.
 #[derive(Clone, Default)]
 pub struct ManualClock(Rc<Cell<u64>>);
@@ -94,7 +102,7 @@ pub fn ranked(rank: &str, line: Line) -> Line {
 /// placed under the line [`nested`] or [`under`] names, which is given a
 /// key for it.
 pub fn document_with(lines: &[Line]) -> LoroDocument {
-    let mut document = LoroDocument::new(1_700_000_000);
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
     write_lines(&mut document, lines);
     place_lines(&mut document, lines, false);
     document.commit();
@@ -176,7 +184,7 @@ fn write_lines(document: &mut LoroDocument, lines: &[Line]) {
 /// Then each nested line is placed under the line it names, keeping that
 /// rank among its siblings.
 pub fn checklist_document_with(lines: &[Line]) -> LoroDocument {
-    let mut document = LoroDocument::new(1_700_000_000);
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
     write_lines(&mut document, lines);
     let flat: Vec<Line> = lines
         .iter()
@@ -195,7 +203,7 @@ pub fn checklist_document_with(lines: &[Line]) -> LoroDocument {
 
 /// A note whose body is empty, with checkboxes shown or not.
 pub fn empty_document(shows_checkboxes: bool) -> LoroDocument {
-    let mut document = LoroDocument::new(1_700_000_000);
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
     document.delete_text(0..1).unwrap();
     if shows_checkboxes {
         let shown = MetaValue::Bool(true);
@@ -207,7 +215,7 @@ pub fn empty_document(shows_checkboxes: bool) -> LoroDocument {
 
 pub fn reopened(document: &LoroDocument) -> LoroDocument {
     let checkpoint = document.export_checkpoint().unwrap();
-    LoroDocument::from_checkpoint(&checkpoint).unwrap()
+    LoroDocument::from_checkpoint(OBSERVER, &checkpoint).unwrap()
 }
 
 pub fn session_over(document: LoroDocument) -> (Tested, ManualClock) {
@@ -343,9 +351,7 @@ pub struct Devices {
 pub fn devices_over(document: LoroDocument, phone_peer: u64) -> Devices {
     let base = document.export_checkpoint().unwrap();
     let open = |peer: u64| {
-        let mut document = LoroDocument::from_checkpoint(&base).unwrap();
-        document.set_peer(peer).unwrap();
-        session_over(document)
+        session_over(LoroDocument::from_checkpoint(peer, &base).unwrap())
     };
     let (phone, phone_clock) = open(phone_peer);
     let (laptop, laptop_clock) = open(3 - phone_peer);
@@ -374,14 +380,15 @@ impl Devices {
         self.laptop.import(&from_phone).unwrap();
         let note = self.phone.note();
         assert_eq!(self.laptop.note(), note, "the two devices differ");
-        let base_version =
-            LoroDocument::from_checkpoint(&self.base).unwrap().version();
+        let base_version = LoroDocument::from_checkpoint(OBSERVER, &self.base)
+            .unwrap()
+            .version();
         let phone_all = self.phone.document().export_delta(&base_version);
         let laptop_all = self.laptop.document().export_delta(&base_version);
         let (phone_all, laptop_all) = (phone_all.unwrap(), laptop_all.unwrap());
         for order in [[&phone_all, &laptop_all], [&laptop_all, &phone_all]] {
             let mut observer =
-                LoroDocument::from_checkpoint(&self.base).unwrap();
+                LoroDocument::from_checkpoint(OBSERVER, &self.base).unwrap();
             for delta in order {
                 observer.import(delta).unwrap();
             }
@@ -557,8 +564,8 @@ impl Document for Recording {
     fn export_checkpoint(&self) -> Result<Vec<u8>, Error> {
         self.inner.export_checkpoint()
     }
-    fn from_checkpoint(bytes: &[u8]) -> Result<Self, Error> {
-        LoroDocument::from_checkpoint(bytes).map(Self::over)
+    fn from_checkpoint(peer: u64, bytes: &[u8]) -> Result<Self, Error> {
+        LoroDocument::from_checkpoint(peer, bytes).map(Self::over)
     }
     fn export_checkpoint_at(
         &self,
@@ -575,8 +582,8 @@ impl Document for Recording {
     fn export_local(&self) -> Result<Vec<u8>, Error> {
         self.inner.export_local()
     }
-    fn from_local(bytes: &[u8]) -> Result<Self, Error> {
-        LoroDocument::from_local(bytes).map(Self::over)
+    fn from_local(peer: u64, bytes: &[u8]) -> Result<Self, Error> {
+        LoroDocument::from_local(peer, bytes).map(Self::over)
     }
     fn import(
         &mut self,

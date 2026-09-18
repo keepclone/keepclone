@@ -70,7 +70,8 @@ fn a_checkpoint_and_the_deltas_after_it_read_as_the_whole_history_does() {
     let tail = devices.phone.document().export_delta(&at_checkpoint);
     let everything = devices.phone.document().export_delta(&from_base);
 
-    let mut caught_up = LoroDocument::from_checkpoint(&checkpoint).unwrap();
+    let mut caught_up =
+        LoroDocument::from_checkpoint(OBSERVER, &checkpoint).unwrap();
     caught_up.import(&tail.unwrap()).unwrap();
     devices.laptop.import(&everything.unwrap()).unwrap();
 
@@ -107,7 +108,8 @@ fn a_device_opened_from_a_newer_checkpoint_refuses_a_delta_from_before_it() {
     let checkpoint = devices.phone.document().export_checkpoint().unwrap();
     typed(&mut devices.laptop, " and cake");
     let stale = devices.laptop.document().export_delta(&base_version);
-    let mut fresh = LoroDocument::from_checkpoint(&checkpoint).unwrap();
+    let mut fresh =
+        LoroDocument::from_checkpoint(OBSERVER, &checkpoint).unwrap();
     let before = fresh.note();
 
     let refused = fresh.import(&stale.unwrap());
@@ -134,7 +136,7 @@ fn bytes_that_are_no_delta_are_refused_and_change_nothing() {
 
 #[test]
 fn a_version_that_is_no_version_is_refused() {
-    let document = LoroDocument::new(1_700_000_000);
+    let document = LoroDocument::new(AUTHOR, 1_700_000_000);
 
     let refused = document.export_delta(b"\xff\xff\xff not a version");
 
@@ -143,7 +145,7 @@ fn a_version_that_is_no_version_is_refused() {
 
 #[test]
 fn a_checkpoint_that_is_no_checkpoint_opens_nothing() {
-    let refused = LoroDocument::from_checkpoint(b"garbage");
+    let refused = LoroDocument::from_checkpoint(OBSERVER, b"garbage");
 
     assert!(matches!(refused, Err(DocumentError::MalformedBytes)));
 }
@@ -154,7 +156,7 @@ fn a_checkpoint_carries_the_state_and_what_it_was_last_written_at() {
     typed(&mut session, "stamped");
     let checkpoint = session.document().export_checkpoint().unwrap();
 
-    let opened = LoroDocument::from_checkpoint(&checkpoint).unwrap();
+    let opened = LoroDocument::from_checkpoint(OBSERVER, &checkpoint).unwrap();
 
     assert_eq!(opened.note(), session.note());
     assert!(opened.updated_at().is_some());
@@ -165,20 +167,13 @@ fn a_checkpoint_carries_the_state_and_what_it_was_last_written_at() {
 const DAY: Timestamp = 86_400;
 const START: Timestamp = 20_000 * DAY;
 
-/// A document on peer `peer` stamped `at`, in a session.
-fn stamped_session(document: LoroDocument, peer: u64) -> Tested {
-    let mut document = document;
-    document.set_peer(peer).unwrap();
-    session_over(document).0
-}
-
 /// A note typed on the laptop at `START`, and a phone holding its whole
 /// history on a peer of its own.
 fn stamped_devices(first: &str) -> (Tested, Tested) {
-    let mut laptop = stamped_session(LoroDocument::new(START), 2);
+    let mut laptop = session_over(LoroDocument::new(2, START)).0;
     typed_at(&mut laptop, START, first);
     let local = laptop.document().export_local().unwrap();
-    let phone = stamped_session(LoroDocument::from_local(&local).unwrap(), 1);
+    let phone = session_over(LoroDocument::from_local(1, &local).unwrap()).0;
     (laptop, phone)
 }
 
@@ -233,7 +228,7 @@ const HORIZON: Timestamp = START + 50 * DAY;
 fn aged_note() -> Aged {
     let (mut laptop, mut phone) = stamped_devices("tea");
     let local = laptop.document().export_local().unwrap();
-    let tablet = stamped_session(LoroDocument::from_local(&local).unwrap(), 3);
+    let tablet = session_over(LoroDocument::from_local(3, &local).unwrap()).0;
     let tablet_saw = tablet.document().version();
     typed_at(&mut phone, START + 10 * DAY, " with milk");
     typed_at(&mut phone, START + 60 * DAY, " and cake");
@@ -259,7 +254,8 @@ fn a_horizon_checkpoint_merges_a_delta_written_inside_the_horizon() {
     typed_at(&mut aged.laptop, START + 95 * DAY, " for two");
     let delta = aged.laptop.document().export_delta(&aged.laptop_saw);
     let mut fresh =
-        LoroDocument::from_checkpoint(&horizon_checkpoint(&aged)).unwrap();
+        LoroDocument::from_checkpoint(OBSERVER, &horizon_checkpoint(&aged))
+            .unwrap();
 
     let outcome = fresh.import(&delta.unwrap()).unwrap();
 
@@ -274,7 +270,8 @@ fn a_horizon_checkpoint_refuses_a_delta_written_before_the_horizon() {
     typed_at(&mut aged.tablet, START + 5 * DAY, " for two");
     let delta = aged.tablet.document().export_delta(&aged.tablet_saw);
     let mut fresh =
-        LoroDocument::from_checkpoint(&horizon_checkpoint(&aged)).unwrap();
+        LoroDocument::from_checkpoint(OBSERVER, &horizon_checkpoint(&aged))
+            .unwrap();
     let before = fresh.note();
 
     let refused = fresh.import(&delta.unwrap());
@@ -342,7 +339,8 @@ fn a_checkpoint_with_nothing_older_than_the_horizon_keeps_all_history() {
     typed_at(&mut aged.tablet, START + 5 * DAY, " for two");
     let delta = aged.tablet.document().export_delta(&aged.tablet_saw);
     let checkpoint = aged.phone.document().export_checkpoint_at(START).unwrap();
-    let mut fresh = LoroDocument::from_checkpoint(&checkpoint).unwrap();
+    let mut fresh =
+        LoroDocument::from_checkpoint(OBSERVER, &checkpoint).unwrap();
 
     let outcome = fresh.import(&delta.unwrap()).unwrap();
 
@@ -352,7 +350,7 @@ fn a_checkpoint_with_nothing_older_than_the_horizon_keeps_all_history() {
 
 #[test]
 fn every_commit_is_stamped_with_the_time_the_caller_gave() {
-    let mut session = stamped_session(LoroDocument::new(START), 1);
+    let mut session = session_over(LoroDocument::new(1, START)).0;
 
     typed_at(&mut session, START + 3 * DAY, "late");
     let after_typing = session.note().updated_at;
@@ -365,7 +363,7 @@ fn every_commit_is_stamped_with_the_time_the_caller_gave() {
 
 #[test]
 fn a_stamp_older_than_the_history_reads_as_its_newest() {
-    let mut session = stamped_session(LoroDocument::new(START), 1);
+    let mut session = session_over(LoroDocument::new(1, START)).0;
     typed_at(&mut session, START + 3 * DAY, "late");
 
     typed_at(&mut session, START + DAY, " and later");
@@ -378,7 +376,7 @@ fn a_local_export_keeps_the_history_a_delta_is_exported_from() {
     let aged = aged_note();
     let local = aged.phone.document().export_local().unwrap();
 
-    let reopened = LoroDocument::from_local(&local).unwrap();
+    let reopened = LoroDocument::from_local(OBSERVER, &local).unwrap();
     let delta = reopened.export_delta(&aged.tablet_saw).unwrap();
     let mut tablet = aged.tablet;
     tablet.import(&delta).unwrap();

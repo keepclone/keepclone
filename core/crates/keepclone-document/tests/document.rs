@@ -18,11 +18,8 @@ const HEADING_ONE: LineAttribute = LineAttribute::Heading(Heading::One);
 /// on the other one of 1 and 2.
 fn pair(lines: &[keepclone_document::Line], first: u64) -> [LoroDocument; 2] {
     let base = document_with(lines).export_checkpoint().unwrap();
-    [first, 3 - first].map(|peer| {
-        let mut document = LoroDocument::from_checkpoint(&base).unwrap();
-        document.set_peer(peer).unwrap();
-        document
-    })
+    [first, 3 - first]
+        .map(|peer| LoroDocument::from_checkpoint(peer, &base).unwrap())
 }
 
 fn exchange(one: &mut LoroDocument, other: &mut LoroDocument) {
@@ -49,7 +46,7 @@ fn owned(pairs: &[(&str, Heading)]) -> Vec<(String, Heading)> {
 
 #[test]
 fn a_new_note_is_one_empty_line_with_nothing_to_undo() {
-    let document = LoroDocument::new(1_700_000_000);
+    let document = LoroDocument::new(AUTHOR, 1_700_000_000);
 
     assert_eq!(document.lines(), vec![plain("")]);
     assert!(!document.can_undo());
@@ -417,7 +414,7 @@ fn two_devices_minting_a_key_for_one_line_mint_the_same_key() {
 
 #[test]
 fn the_registers_read_back_what_was_written() {
-    let mut document = LoroDocument::new(1_700_000_000);
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
     let written = [
         (MetaKey::Pinned, MetaValue::Bool(true)),
         (MetaKey::Archived, MetaValue::Bool(false)),
@@ -443,7 +440,7 @@ fn the_registers_read_back_what_was_written() {
 
 #[test]
 fn the_note_renders_every_field_of_the_model() {
-    let mut document = LoroDocument::new(1_700_000_000);
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
     document.insert_title(0, "Groceries").unwrap();
     document
         .set_meta(MetaKey::Pinned, MetaValue::Bool(true))
@@ -491,7 +488,7 @@ fn the_note_renders_every_field_of_the_model() {
 
 #[test]
 fn a_blank_document_never_written_has_no_updated_at_and_no_lines() {
-    let blank = LoroDocument::blank();
+    let blank = LoroDocument::blank(AUTHOR);
 
     assert_eq!(blank.updated_at(), None);
     assert!(blank.lines().is_empty());
@@ -499,7 +496,7 @@ fn a_blank_document_never_written_has_no_updated_at_and_no_lines() {
 
 #[test]
 fn a_removed_label_is_gone_and_a_re_added_one_is_back() {
-    let mut document = LoroDocument::new(1_700_000_000);
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
     document.add_label("a").unwrap();
     document.add_label("a/b").unwrap();
     document.remove_label("a").unwrap();
@@ -512,7 +509,7 @@ fn a_removed_label_is_gone_and_a_re_added_one_is_back() {
 
 #[test]
 fn an_attachment_added_twice_reads_its_newest_reference() {
-    let mut document = LoroDocument::new(1_700_000_000);
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
     let first = AttachmentRef {
         hash: "cd".repeat(32),
         mime: "image/png".into(),

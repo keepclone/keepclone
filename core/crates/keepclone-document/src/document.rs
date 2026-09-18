@@ -248,8 +248,9 @@ pub trait Document {
     /// [`Document::export_checkpoint_at`] instead.
     fn export_checkpoint(&self) -> Result<Vec<u8>, DocumentError>;
 
-    /// A document holding what a checkpoint holds, with nothing to undo.
-    fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError>
+    /// A document holding what a checkpoint holds, on `peer`, with
+    /// nothing to undo.
+    fn from_checkpoint(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError>
     where
         Self: Sized;
 
@@ -274,9 +275,9 @@ pub trait Document {
     /// exports.
     fn export_local(&self) -> Result<Vec<u8>, DocumentError>;
 
-    /// A document holding what [`Document::export_local`] exported, with
-    /// nothing to undo.
-    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError>
+    /// A document holding what [`Document::export_local`] exported, on
+    /// `peer`, with nothing to undo.
+    fn from_local(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError>
     where
         Self: Sized;
 
@@ -314,8 +315,9 @@ pub trait SyncSurface {
     /// type's to say.
     fn export_checkpoint(&self) -> Result<Vec<u8>, DocumentError>;
 
-    /// A record holding what a checkpoint holds, with nothing to undo.
-    fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError>
+    /// A record holding what a checkpoint holds, on `peer`, with nothing
+    /// to undo.
+    fn from_checkpoint(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError>
     where
         Self: Sized;
 
@@ -334,8 +336,9 @@ pub trait SyncSurface {
     /// What a device stores: the state and every change the record holds.
     fn export_local(&self) -> Result<Vec<u8>, DocumentError>;
 
-    /// A record holding what [`SyncSurface::export_local`] exported.
-    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError>
+    /// A record holding what [`SyncSurface::export_local`] exported, on
+    /// `peer`.
+    fn from_local(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError>
     where
         Self: Sized;
 
@@ -356,8 +359,8 @@ impl<D: Document> SyncSurface for D {
         Document::export_checkpoint(self)
     }
 
-    fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError> {
-        <D as Document>::from_checkpoint(bytes)
+    fn from_checkpoint(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError> {
+        <D as Document>::from_checkpoint(peer, bytes)
     }
 
     fn export_checkpoint_at(
@@ -375,8 +378,8 @@ impl<D: Document> SyncSurface for D {
         Document::export_local(self)
     }
 
-    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError> {
-        <D as Document>::from_local(bytes)
+    fn from_local(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError> {
+        <D as Document>::from_local(peer, bytes)
     }
 
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError> {

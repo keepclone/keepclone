@@ -43,18 +43,19 @@ pub struct MapRecord {
     doc: LoroDoc,
 }
 
-impl Default for MapRecord {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl MapRecord {
-    /// An empty record on a fresh random peer id, holding no change: what
-    /// a first edit writes into, and what another device's rows import
-    /// into.
-    pub fn new() -> Self {
+    /// An empty record on `peer`, holding no change: what a first edit
+    /// writes into, and what another device's rows import into.
+    ///
+    /// `peer` is the peer id every change this device writes is stamped
+    /// with — one per account per device, chosen by the caller. Loro
+    /// refuses `u64::MAX` and no other value.
+    pub fn new(peer: u64) -> Self {
         let doc = LoroDoc::new();
+        // A refused peer leaves the random one Loro drew, rather than a
+        // value this crate invents: `u64::MAX` is the only one refused,
+        // and it is not in the range a peer is minted from.
+        let _ = doc.set_peer_id(peer);
         // Every change is stamped by `set`; Loro reads no clock.
         doc.set_record_timestamp(false);
         // As for a note (`LoroDocument`): Loro merges a peer's changes
@@ -62,12 +63,6 @@ impl MapRecord {
         // which would hold `updated_at` back.
         doc.set_change_merge_interval(0);
         Self { doc }
-    }
-
-    /// Fixes the peer id, so a test can run both orders of a tie.
-    pub fn set_peer(&mut self, peer: u64) -> Result<(), DocumentError> {
-        self.doc.commit();
-        self.doc.set_peer_id(peer).map_err(refused)
     }
 
     pub fn get(&self, key: &str) -> Option<MapValue> {
@@ -134,9 +129,7 @@ impl MapRecord {
             .doc
             .export(ExportMode::shallow_snapshot(&frontiers))
             .map_err(refused)?;
-        let mut cut = Self::from_checkpoint(&bytes)?;
-        cut.set_peer(self.doc.peer_id())?;
-        *self = cut;
+        *self = Self::from_checkpoint(self.doc.peer_id(), &bytes)?;
         Ok(bytes)
     }
 
@@ -149,8 +142,7 @@ impl MapRecord {
     /// and this one only read has no change here, so the cut's value for
     /// it stands instead of being written back over.
     pub fn rebuild(&self, cut: &[u8]) -> Result<Rebuild, DocumentError> {
-        let mut record = Self::from_checkpoint(cut)?;
-        record.set_peer(self.doc.peer_id())?;
+        let record = Self::from_checkpoint(self.doc.peer_id(), cut)?;
         let replayed = self
             .keys_beyond(&record.doc.oplog_vv())
             .into_iter()
@@ -216,8 +208,8 @@ impl SyncSurface for MapRecord {
         self.doc.export(ExportMode::Snapshot).map_err(refused)
     }
 
-    fn from_checkpoint(bytes: &[u8]) -> Result<Self, DocumentError> {
-        let mut record = Self::new();
+    fn from_checkpoint(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError> {
+        let mut record = Self::new(peer);
         record.import(bytes)?;
         Ok(record)
     }
@@ -239,8 +231,8 @@ impl SyncSurface for MapRecord {
         self.export_checkpoint()
     }
 
-    fn from_local(bytes: &[u8]) -> Result<Self, DocumentError> {
-        Self::from_checkpoint(bytes)
+    fn from_local(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError> {
+        Self::from_checkpoint(peer, bytes)
     }
 
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError> {

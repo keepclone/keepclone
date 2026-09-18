@@ -82,9 +82,11 @@ fn a_session_opened_over_the_same_bytes_has_nothing_to_undo() {
     let document = session.into_document();
     let checkpoint = document.export_checkpoint().unwrap();
 
-    let reopened =
-        session_over(LoroDocument::from_checkpoint(&checkpoint).unwrap()).0;
-    let mut caught_up = session_over(LoroDocument::blank()).0;
+    let reopened = session_over(
+        LoroDocument::from_checkpoint(OBSERVER, &checkpoint).unwrap(),
+    )
+    .0;
+    let mut caught_up = session_over(LoroDocument::blank(OBSERVER)).0;
     caught_up.import(&checkpoint).unwrap();
 
     assert_eq!(texts(&reopened), ["typed"]);

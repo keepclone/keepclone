@@ -14,7 +14,8 @@
 //!                ticked (where it stands), unticked
 //!                and dragged, which rewrites its placement; every eighth
 //!                a heading, and a bold stretch in each
-//! devices        five sessions, each a new document on a new peer:
+//! devices        five sessions, each a new document on a device of its
+//!                own:
 //!                the first on a new note, then alternately opened from
 //!                the delta stream and from the last checkpoint
 //! pushes         a delta every PUSH_EVERY operations, as a sync layer
@@ -38,6 +39,15 @@ use keepclone_document::{
 };
 
 const SESSIONS: usize = 5;
+
+/// The device a session is worked on: each session is a device of its
+/// own, so the history carries five peers.
+fn device_peer(session: usize) -> u64 {
+    session as u64 + 1
+}
+
+/// The peer of a document opened only to read what the sessions wrote.
+const READER: u64 = SESSIONS as u64 + 1;
 const LINES: usize = 40;
 const CHECK_ITEM_EVERY: usize = 10;
 const HEADING_EVERY: usize = 8;
@@ -204,7 +214,7 @@ fn main() -> Result<ExitCode, DocumentError> {
     for session in 0..SESSIONS {
         let document = open_device(session, &server)?;
         let pushed = if session == 0 {
-            LoroDocument::blank().version()
+            LoroDocument::blank(READER).version()
         } else {
             document.version()
         };
@@ -229,17 +239,18 @@ fn open_device(
     session: usize,
     server: &Server,
 ) -> Result<LoroDocument, DocumentError> {
+    let peer = device_peer(session);
     if session == 0 {
-        return Ok(LoroDocument::new(1_700_000_000));
+        return Ok(LoroDocument::new(peer, 1_700_000_000));
     }
     if !session.is_multiple_of(2) {
-        return replayed(server);
+        return replayed(peer, server);
     }
-    LoroDocument::from_checkpoint(&server.checkpoint)
+    LoroDocument::from_checkpoint(peer, &server.checkpoint)
 }
 
-fn replayed(server: &Server) -> Result<LoroDocument, DocumentError> {
-    let mut document = LoroDocument::blank();
+fn replayed(peer: u64, server: &Server) -> Result<LoroDocument, DocumentError> {
+    let mut document = LoroDocument::blank(peer);
     for delta in &server.deltas {
         document.import(delta)?;
     }
@@ -382,8 +393,8 @@ fn edit_earlier_lines(
 }
 
 fn measure(server: &Server) -> Result<ExitCode, DocumentError> {
-    let from_deltas = replayed(server)?;
-    let mut last = LoroDocument::from_checkpoint(&server.checkpoint)?;
+    let from_deltas = replayed(READER, server)?;
+    let mut last = LoroDocument::from_checkpoint(READER, &server.checkpoint)?;
     if from_deltas.note() != last.note() {
         return Err(DocumentError::Refused(
             "the delta stream and the checkpoint read differently".into(),

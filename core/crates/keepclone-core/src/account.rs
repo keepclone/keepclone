@@ -143,7 +143,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         value: Option<SettingValue>,
     ) -> Result<(), AccountError> {
         let id = self.settings_id().to_owned();
-        let mut record = self.engine.read_map(&id)?.unwrap_or_default();
+        let peer = self.engine.peer();
+        let mut record = self
+            .engine
+            .read_map(&id)?
+            .unwrap_or_else(|| MapRecord::new(peer));
         record.set(key, value.map(MapValue::from), self.seconds())?;
         Ok(self.engine.write_map(&id, RecordType::Settings, &record)?)
     }
@@ -207,7 +211,11 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// none.
     fn settings_record(&mut self) -> Result<MapRecord, AccountError> {
         let id = self.settings_id().to_owned();
-        Ok(self.engine.read_map(&id)?.unwrap_or_default())
+        let peer = self.engine.peer();
+        Ok(self
+            .engine
+            .read_map(&id)?
+            .unwrap_or_else(|| MapRecord::new(peer)))
     }
 }
 

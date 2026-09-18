@@ -52,7 +52,7 @@ fn body(header: &str, document: &[u8]) -> Vec<u8> {
 }
 
 fn a_settings_checkpoint() -> Vec<u8> {
-    let mut record = MapRecord::new();
+    let mut record = MapRecord::new(ANOTHER_DEVICE);
     record
         .set("theme", Some(MapValue::Text("dark".into())), 1)
         .unwrap();
