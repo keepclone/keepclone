@@ -582,3 +582,59 @@ fn undoing_an_untick_after_a_row_was_added_under_the_item_keeps_it_unticked() {
     devices.phone.redo().unwrap();
     assert!(ticked_items_are_whole(&devices.phone));
 }
+
+// ---- undo over a truncated history ------------------------------------
+//
+// An undo stack stands on the history behind it, and a checkpoint leaves
+// part of that history out. Both of these abort the process on Loro
+// 1.16.0 if the stack outlives the truncation, and only with the marks a
+// checklist writes — `core/doc/architecture/document.md`.
+
+/// The moment a truncated note's history is written at.
+const TRUNCATED_AT: keepclone_document::Timestamp = 1_790_000_000;
+
+/// A checklist body: the marks its checkboxes write are what sends an
+/// undo reading back past a cut.
+fn checklist_note(peer: u64) -> LoroDocument {
+    let mut note = LoroDocument::new(peer, TRUNCATED_AT);
+    note.insert_text(0, "food\nbread\nmap\npins").unwrap();
+    note.commit();
+    keepclone_document::editor::show_checkboxes(&mut note).unwrap();
+    note.commit();
+    note
+}
+
+#[test]
+fn a_compacted_note_undoes_only_what_was_written_after_the_compaction() {
+    let mut note = checklist_note(AUTHOR);
+    note.stamp_commits_at(TRUNCATED_AT + 10);
+    Document::compact_to(&mut note, TRUNCATED_AT + 5).unwrap();
+    note.delete_text(2..9).unwrap();
+    note.commit();
+    assert_eq!(line_texts(&note.note()), ["fod", "map", "pins"]);
+
+    assert!(note.undo().unwrap());
+
+    assert_eq!(line_texts(&note.note()), ["food", "bread", "map", "pins"]);
+    assert!(!note.can_undo(), "the compacted history is not undoable");
+}
+
+#[test]
+fn a_checkpoint_reopened_on_its_own_peer_undoes_only_what_came_after() {
+    let note = checklist_note(AUTHOR);
+    let checkpoint = Document::export_checkpoint(&note).unwrap();
+
+    let mut reopened =
+        <LoroDocument as Document>::from_checkpoint(AUTHOR, &checkpoint)
+            .unwrap();
+    reopened.delete_text(2..9).unwrap();
+    reopened.commit();
+
+    assert!(reopened.undo().unwrap());
+
+    assert_eq!(
+        line_texts(&reopened.note()),
+        ["food", "bread", "map", "pins"]
+    );
+    assert!(!reopened.can_undo(), "the checkpoint is not undoable");
+}

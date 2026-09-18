@@ -113,12 +113,29 @@ impl LoroDocument {
     /// takes this document's stamp over: what compaction opens in the
     /// document's place.
     fn reopened_as_self(&self, bytes: &[u8]) -> Result<Self, DocumentError> {
-        let mut reopened = Self::blank(self.doc.peer_id());
-        reopened.import(bytes)?;
+        let mut reopened = Self::opened_over(self.doc.peer_id(), bytes)?;
         reopened.token_counter = self.token_counter;
         reopened.stamp = self.stamp;
         reopened.carry_stamp();
         Ok(reopened)
+    }
+
+    /// A document on `peer` holding what `bytes` carry, with its undo
+    /// stack put over the history only once that history is there.
+    ///
+    /// The order is the whole point: an undo stack records where this
+    /// peer's history stood when the stack was made, and undoes back to
+    /// it. Made over a blank document it stands at counter 0, so the
+    /// first local edit after the import is recorded as reaching back
+    /// over every imported change — and `bytes` may be a checkpoint,
+    /// whose history begins after that. Undoing then reads changes the
+    /// checkpoint dropped and Loro aborts the process
+    /// (`core/doc/architecture/document.md`).
+    fn opened_over(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError> {
+        let mut document = Self::blank(peer);
+        document.import(bytes)?;
+        document.undo = undo_manager(&document.doc);
+        Ok(document)
     }
 
     fn title_text(&self) -> LoroText {
@@ -527,9 +544,7 @@ impl Document for LoroDocument {
     }
 
     fn from_checkpoint(peer: u64, bytes: &[u8]) -> Result<Self, DocumentError> {
-        let mut document = Self::blank(peer);
-        document.import(bytes)?;
-        Ok(document)
+        Self::opened_over(peer, bytes)
     }
 
     fn import(&mut self, bytes: &[u8]) -> Result<ImportOutcome, DocumentError> {

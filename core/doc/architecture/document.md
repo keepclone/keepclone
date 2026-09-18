@@ -1050,6 +1050,39 @@ an operation must be committed before the repair writes, or the origin
 takes them out of undo too: every path into the repair (import, undo,
 redo) commits first.
 
+### An undo stack may not outlive the history it stands on
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-sync/src/compact.rs
+    - core/crates/keepclone-core/src/account/notes.rs
+```
+
+`UndoManager::new` reads where this peer's history stands and undoes
+back to that mark. Over a blank document the mark is counter 0, so the
+first local edit after an import is recorded as a step reaching back
+over everything imported. When the import was a checkpoint, the
+changes before its cut are not in the document: `split_span_based_on_deps`
+unwraps a DAG node that is not there (`oplog.rs:806` in loro 1.16.0)
+and the process **aborts** — not a `Result`, not a catchable panic, and
+a destructor panicking during the unwind makes it non-unwinding. Only a
+body carrying marks reaches it; a plain-text note undoes across the cut
+without complaint, which is why a checklist is what any test of this
+has to build.
+
+So the stack is put over the document only once its history is there:
+`opened_over` imports first and installs the manager after, and every
+path that truncates history — `from_checkpoint`, `from_local` and the
+reopen `compact_to` does — goes through it. A device therefore holds an
+undo stack no deeper than the document it is looking at.
+
+Nothing a user can see is dropped by this. Undo belongs to an editing
+session, as it does in Keep, where reopening a note offers nothing to
+undo; and `compact_idle_notes` skips every record a shell has opened
+(`SyncEngine::open`), so a note is compacted only between sessions.
+
 **What else undo does:**
 
 - **A remote edit in between survives** an undo and the redo after it;

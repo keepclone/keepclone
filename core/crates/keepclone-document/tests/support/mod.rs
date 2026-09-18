@@ -19,9 +19,10 @@ pub type Tested = Session<LoroDocument>;
 /// The peer a fixture's own history is written under.
 pub const AUTHOR: u64 = 7;
 
-/// The peer of a document a test opens over a fixture [`AUTHOR`] wrote.
-/// The two devices [`devices_over`] opens are peers 1 and 2: a peer is a
-/// device, so no two documents that exchange rows share one.
+/// The peer of the third document [`Devices::sync`] replays both sides'
+/// deltas into, to check the order of arrival did not matter. The two
+/// devices [`devices_over`] opens are peers 1 and 2: a peer is a device,
+/// so no two documents that exchange rows share one.
 pub const OBSERVER: u64 = 8;
 
 /// A clock a test sets by hand; clones share the time.
@@ -215,7 +216,7 @@ pub fn empty_document(shows_checkboxes: bool) -> LoroDocument {
 
 pub fn reopened(document: &LoroDocument) -> LoroDocument {
     let checkpoint = document.export_checkpoint().unwrap();
-    LoroDocument::from_checkpoint(OBSERVER, &checkpoint).unwrap()
+    LoroDocument::from_checkpoint(AUTHOR, &checkpoint).unwrap()
 }
 
 pub fn session_over(document: LoroDocument) -> (Tested, ManualClock) {
