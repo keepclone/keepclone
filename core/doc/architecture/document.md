@@ -155,11 +155,13 @@ token:  "<lamport:010>.<peer>.<n>"    a set tag (src/loro/tags.rs): the
         change apart
 ```
 
-`LoroDocument::new()` commits the body's `"\n"` before its undo stack
-exists, so a new note has nothing to undo. `set_peer(u64)` fixes the
-peer id for tests that must run both orders of a tie, and restarts the
-undo stack, which is bound to the peer. `export_snapshot()` is inherent
-and not on the trait: only the state-size measurement reads it.
+`LoroDocument::new(peer, at)` commits the body's `"\n"` before its undo
+stack exists, so a new note has nothing to undo. The peer id is a required
+constructor parameter on both document types, so no operation can be
+stamped before the identity exists; a test that has to run both orders
+of a tie passes the ids it wants, like every other caller.
+`export_snapshot()` is inherent and not on the trait: only the
+state-size measurement reads it.
 
 ### A line attribute is a mark on its `\n` that names that `\n`
 
@@ -367,13 +369,58 @@ trap:
     - core/crates/keepclone-document/src/loro/document.rs
 ```
 
-`LoroDocument::new(at)` writes the body's final `\n` under its own peer.
-Importing another device's bytes into it gives the body **two** final
+`LoroDocument::new(peer, at)` writes the body's final `\n` under its own
+peer. Importing another device's bytes into it gives the body **two** final
 `\n`s from two peers, and an extra empty line on both devices once they
 sync. What another device's checkpoint or deltas go into is
-`LoroDocument::blank()`, which writes nothing; `from_checkpoint` uses
+`LoroDocument::blank(peer)`, which writes nothing; `from_checkpoint` uses
 it. Its body is empty until they arrive, and typing into it writes a
 `\n` of its own, as typing into any empty body does.
+
+### A peer id is minted once per device and never leaves it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-document/src/loro/map_record.rs
+    - core/crates/keepclone-sync/src/peer.rs
+    - core/crates/keepclone-sync/src/engine.rs
+```
+
+Loro draws a random peer per `LoroDoc`, and a device that took it would
+appear as a new peer on every load that writes: the version vector grows
+by an entry per edit session, and nothing reclaims one — a cut and a
+note's horizon compaction both carry the whole peer set through. So the
+peer is a random `u64` minted once per account per device, kept in that
+account's local `meta` row (`crates/keepclone-sync/src/peer.rs`) and read
+by the engine at open. The row reads `"<settings id> <decimal peer>"`: it
+names the account it was minted for, and an account that finds another
+account's row there mints a fresh peer rather than adopting it.
+
+Four ways to "tidy" this are wrong, and all four look like fixes.
+**Restoring a random peer per document** — dropping the parameter, or
+defaulting it — reinstates unbounded growth on every record on the wire
+and on the server. **Deriving it instead**, from the account's `id_key`,
+from the device id or from the token, looks tidier and is the worst of
+the four: the reader this is measured against holds the account's keys
+and its data, and the devices record maps a device id to a device *name*,
+so a derivable peer lets them attribute every operation in every note to
+a named device. **Dropping the account tag from the row**, which reads
+like a redundant prefix on a value that never leaves the device, lets a
+second account on that device write under the first one's peer and
+correlates the two — the one thing a per-account peer exists to prevent.
+**Publishing the peer-to-device link** in the devices record, to let the
+UI name which device won a tie, hands the attribution over by another
+route. A device knows its own peer and no other, and that is the point:
+the accepted cost is a pseudonym, not a name. So a UI may say *this
+device* or *another device*, and can name neither; naming one is a
+product decision for a later task, weighed on its own, and nothing here
+enables it. It is a cost raised rather
+than a defence — evidence from outside the account attributes a peer
+anyway — and [`doc/security.md`](../../../doc/security.md), "Known
+residuals", is where that is written down; do not restate it more
+strongly here or anywhere else.
 
 ## The operations
 
@@ -1043,10 +1090,11 @@ ticks the item over its unticked row again, and the step the user meant
 needs a second undo. `commit_outside_undo` commits with an origin the
 manager is told to exclude (`add_exclude_origin_prefix`), and Loro then
 composes the change into both stacks the way it does an import, without
-clearing redo. The exclusion is registered on the manager, so a new
-manager (`set_peer`) has to register it again; `undo_manager` in
-`loro/document.rs` is the one place both go through. Pending writes of
-an operation must be committed before the repair writes, or the origin
+clearing redo. The exclusion is registered on the manager, and
+`undo_manager` in `loro/document.rs` is the one place a manager is ever
+built, so nothing can hold one that has not registered it. Pending
+writes of an operation must be committed before the repair writes, or
+the origin
 takes them out of undo too: every path into the repair (import, undo,
 redo) commits first.
 
@@ -1262,8 +1310,8 @@ cut() -> bytes:              a MapRecord replaces itself by a shallow
                              same bytes: the row and the stored document
                              are the one cut. Only an account record cuts
 rebuild(&cut) -> Rebuild {record, replayed}:
-                             a blank MapRecord on this device's peer with
-                             `cut` imported, plus the key and this
+                             a blank MapRecord on the record's own peer,
+                             with `cut` imported, plus the key and this
                              device's value for every key whose changes
                              the cut does not hold. A view's `replay`
                              writes those back under its own rules
@@ -1273,9 +1321,9 @@ compact_to(horizon):         a note replaces itself by its checkpoint at
 export_local() / from_local: what a device stores: Loro's full snapshot,
                              every change the document holds (a compacted
                              note's own shallow root included)
-from_checkpoint(bytes):      a blank document on a fresh peer, the bytes
-                             imported, nothing to undo; MalformedBytes for
-                             anything else
+from_checkpoint(bytes):      a blank document on the peer the caller
+                             passes, the bytes imported, nothing to undo;
+                             MalformedBytes for anything else
 import(bytes) -> ImportOutcome {applied, pending}:
   bytes already held:        applied false, pending false
   a delta ahead of its predecessor:

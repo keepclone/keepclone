@@ -202,6 +202,44 @@ logging requests sees a checkpoint push marked `cuts_history` — that some
 record dropped its history, never which record or what it said; a dump
 sees nothing, because the flag is used by the push and stored nowhere.
 
+**A device writes under one peer id, and it is a durable pseudonym.**
+Every CRDT operation carries the peer id of the device that made it. That
+id is a random value the device mints once, when the account first opens on
+it, and keeps only in its own local database: it is never synced, never
+written into a record, and cannot be computed from anything that leaves the
+device — not from the keyring, not from the device id the devices record
+names, not from the token. The row it is kept in names the account it was
+minted for, and an account that finds another account's row there mints a
+fresh peer rather than adopting it, so a device enrolled in two accounts
+writes under two unrelated values and nothing correlates them. The server
+never sees the value either: it is inside the ciphertext
+([ADR-0001](adr/0001-server-never-reads-note-content.md)), so a server
+breach does not expose it. It bites in one place: an attacker holding both
+the account's keys and the data reads how many devices the account has ever
+written from and which records each of them touched. Read the missing link
+as a **cost, not a defence** — it removes the trivial, computable
+attribution and nothing more. Evidence from outside the account still names
+a peer. The peer set is readable from the data, so **elimination** works:
+an attacker holding the user's devices reads the link off each one, and a
+peer none of them claims belongs to the one device left — a device whose
+app data was deleted most clearly of all, since wiping it is exactly what
+leaves its peer without a link to read. So does **pattern**: a peer that
+only ever edits one kind of note, that writes only in working hours, or
+that stops on the day a device was replaced identifies its writer with no
+identifier at all. Those are instances rather than a list; a backup,
+another service or knowing the person do the same. That class is not
+addressed here and is not meant to be: it is already inside the risk a user
+takes on by keeping and syncing notes digitally at all. **Removing a device
+does not take that back.** Its entries stay in every record's version
+vector, and neither an account record's cut nor a note's horizon compaction
+drops a peer ([`architecture/history.md`](architecture/history.md)) — so
+there is no sync round and no waiting period after which the traces are
+gone, and no screen may imply one. The only complete escape is manual:
+export the notes, delete the account, wipe the devices, and re-import into
+a fresh account. The trade is deliberate: the alternative is a fresh peer
+on every edit session, which grows every record without bound and is never
+reclaimed.
+
 **Registration is open by default** ([ADR-0004](adr/0004-registration-is-open.md)).
 Anyone who can reach the API can create an account unless the operator sets
 `keepclone.account.registration.open` to false. The deployment target is a

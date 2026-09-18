@@ -102,7 +102,22 @@ sync_cursor:     one row: the cursor, the account's state, the app version
                  storage baseline read after an account_full refusal
 sync_notices:    the copies a fork made, until the shell acknowledges
                  them: copy id, note id, cause
+meta:            the key/value table migration 0001 creates. One row is
+                 the engine's: peer_id, this device's CRDT peer id for
+                 this account
 ```
+
+The `peer_id` row is a random `u64` the engine mints on the first open
+and reads on every one after (`src/peer.rs`). It is device-local by
+construction — never synced, never inside a record, never derived from
+anything that travels — and every document the engine builds is
+constructed on it, which is what keeps a record's version vector growing
+with the devices that touched it rather than with the times they were
+opened ([`document.md`](document.md#a-peer-id-is-minted-once-per-device-and-never-leaves-it)).
+The row holds the account it was minted for beside the value,
+`"<settings id> <decimal peer>"`: this database is otherwise untied to an
+account, so a row naming another one is re-minted rather than adopted,
+and two accounts on one device can never share a peer.
 
 What lives only in memory is what must not outlive the process: the
 `seq`s of this process's own pushed rows still ahead of the cursor, when
