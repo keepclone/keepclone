@@ -221,7 +221,7 @@ fn clearing_the_account_data_empties_a_table_this_code_never_names() {
         })
         .unwrap();
 
-    storage.clear_account_data(&[]).unwrap();
+    storage.clear_account_data().unwrap();
 
     assert_eq!(row_count(&mut storage, "sync_records"), 0);
 }
@@ -231,7 +231,7 @@ fn clearing_the_account_data_leaves_the_schema_a_migration_would() {
     let mut storage = Storage::open(":memory:").unwrap();
     storage.migrate().unwrap();
 
-    storage.clear_account_data(&[]).unwrap();
+    storage.clear_account_data().unwrap();
 
     assert_eq!(storage.schema_version().unwrap(), LATEST_VERSION);
     // The step that creates the cursor seeds its one row, and the engine
@@ -240,17 +240,14 @@ fn clearing_the_account_data_leaves_the_schema_a_migration_would() {
 }
 
 #[test]
-fn clearing_the_account_data_keeps_the_meta_rows_it_is_given() {
+fn clearing_the_account_data_keeps_no_meta_row() {
     let mut storage = Storage::open(":memory:").unwrap();
     storage.migrate().unwrap();
     storage.set("device_id", "a-device").unwrap();
     storage.set("peer_id", "an-account 7").unwrap();
 
-    storage.clear_account_data(&["device_id"]).unwrap();
+    storage.clear_account_data().unwrap();
 
-    assert_eq!(
-        storage.get("device_id").unwrap().as_deref(),
-        Some("a-device")
-    );
+    assert_eq!(storage.get("device_id").unwrap(), None);
     assert_eq!(storage.get("peer_id").unwrap(), None);
 }

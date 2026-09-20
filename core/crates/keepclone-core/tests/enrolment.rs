@@ -11,9 +11,9 @@ mod support;
 
 use fake_server::FakeServer;
 use keepclone_core::{
-    Account, DEVICE_TOKEN_ENTRY, Enrolment, EnrolmentError, KEYRING_ENTRY,
-    NoteOperation, PassOutcome, SecretString, SecureStoreError, Storage,
-    account_settings_id, device_id, server_base_url, unlock,
+    Account, DEVICE_ID_KEY, DEVICE_TOKEN_ENTRY, Enrolment, EnrolmentError,
+    KEYRING_ENTRY, NoteOperation, PassOutcome, SecretString, SecureStoreError,
+    Storage, account_settings_id, device_id, server_base_url, unlock,
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_ids::settings_id;
@@ -523,12 +523,31 @@ fn what_a_device_owed_before_it_signed_in_again_still_reaches_the_server() {
 }
 
 #[test]
+fn a_first_enrolment_keeps_the_id_it_introduced_itself_with() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+
+    let enrolled = block_on(device.enrolment().enrol(
+        SERVER,
+        &server.mint_api_key(),
+        None,
+    ))
+    .unwrap();
+
+    assert_eq!(
+        device.storage().meta_get(DEVICE_ID_KEY).unwrap().as_deref(),
+        Some(enrolled.device_id.as_str()),
+        "the account lists this device under the id its database holds"
+    );
+    assert_eq!(server.enrolled_device_ids(), vec![enrolled.device_id]);
+}
+
+#[test]
 fn a_sign_out_leaves_nothing_a_later_launch_could_unlock() {
     let server = FakeServer::new();
     let device = Device::new(&server);
     let key = server.mint_api_key();
     block_on(device.enrolment().enrol(SERVER, &key, None)).unwrap();
-    let minted = device_id(&mut device.storage()).unwrap();
 
     block_on(async { device.enrolment().sign_out().await }).unwrap();
 
@@ -536,10 +555,90 @@ fn a_sign_out_leaves_nothing_a_later_launch_could_unlock() {
     assert_eq!(account_settings_id(&device.storage()).unwrap(), None);
     assert_eq!(server_base_url(&device.storage()).unwrap(), None);
     assert_eq!(
-        device_id(&mut device.storage()).unwrap(),
-        minted,
-        "the device the server knows is the one that signs in again"
+        device.storage().meta_get(DEVICE_ID_KEY).unwrap(),
+        None,
+        "the name this device answered to on the account goes with it"
     );
+}
+
+#[test]
+fn a_device_that_signs_out_and_enrols_again_is_a_new_device_to_the_server() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+    let first = block_on(device.enrolment().enrol(SERVER, &key, None)).unwrap();
+    let code = device.stored_keyring().unwrap().recovery_code.clone();
+
+    block_on(async { device.enrolment().sign_out().await }).unwrap();
+    let again =
+        block_on(device.enrolment().enrol(SERVER, &key, Some(&code))).unwrap();
+
+    assert_ne!(again.device_id, first.device_id);
+    assert_eq!(
+        server.enrolled_device_ids(),
+        vec![first.device_id, again.device_id],
+        "the row it signed out of and the one it signed in on"
+    );
+}
+
+#[test]
+fn a_device_that_signs_out_and_joins_another_account_brings_no_id_with_it() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let first = block_on(device.enrolment().enrol(
+        SERVER,
+        &server.mint_api_key(),
+        None,
+    ))
+    .unwrap();
+
+    block_on(async { device.enrolment().sign_out().await }).unwrap();
+    let other = FakeServer::new();
+    let (material, code) = foreign_material();
+    other.set_material(&material);
+    let joined = block_on(device.against(&other).enrolment().enrol(
+        SERVER,
+        &other.mint_api_key(),
+        Some(&code),
+    ))
+    .unwrap();
+
+    assert_ne!(joined.device_id, first.device_id);
+    assert_eq!(other.enrolled_device_ids(), vec![joined.device_id]);
+    assert_eq!(
+        server.enrolled_device_ids(),
+        vec![first.device_id],
+        "no id names this device on both accounts"
+    );
+}
+
+#[test]
+fn a_move_to_another_account_leaves_no_device_id_for_the_next_enrolment() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    block_on(
+        device
+            .enrolment()
+            .enrol(SERVER, &server.mint_api_key(), None),
+    )
+    .unwrap();
+
+    let other = FakeServer::new();
+    let (material, code) = foreign_material();
+    other.set_material(&material);
+    let moved = device.against(&other);
+    let key = other.mint_api_key();
+    let joined =
+        block_on(moved.enrolment().enrol(SERVER, &key, Some(&code))).unwrap();
+
+    assert_eq!(
+        moved.storage().meta_get(DEVICE_ID_KEY).unwrap(),
+        None,
+        "the id of the account whose tables were dropped went with them"
+    );
+    let again =
+        block_on(moved.enrolment().enrol(SERVER, &key, Some(&code))).unwrap();
+    assert_ne!(again.device_id, joined.device_id);
 }
 
 #[test]

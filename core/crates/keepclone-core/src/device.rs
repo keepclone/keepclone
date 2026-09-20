@@ -5,8 +5,8 @@
 //! proves this device to a server is a [`crate::SecureStore`] entry; the
 //! database holds the id the server calls this device by, the address it
 //! calls, and the fingerprint of the account these tables belong to.
-//! That split is what lets a sign-out empty the database and still leave
-//! the device the one the server already knows.
+//! Every one of them describes this device *on one account*, which is
+//! what lets a sign-out empty the database whole.
 
 use keepclone_crypto::record_ids::random_uuid_v4;
 
@@ -24,20 +24,15 @@ pub const ACCOUNT_SETTINGS_ID_KEY: &str = "account_settings_id";
 /// The server this device enrolled against, without a trailing slash.
 pub const SERVER_BASE_URL_KEY: &str = "server_base_url";
 
-/// The `meta` rows a sign-out keeps.
-///
-/// **Only the device id.** It authorizes nothing and the server has seen
-/// it already, so keeping it means one device row rather than a new one
-/// per sign-out. The account fingerprint has to go — the tables it
-/// describes are gone — and the address is something the person signing
-/// in again supplies with everything else.
-pub(crate) const KEPT_ON_SIGN_OUT: &[&str] = &[DEVICE_ID_KEY];
-
 /// This device's id: the stored one, or a fresh v4 UUID written there.
 ///
-/// Minted once and kept for the life of the database file, so the device
-/// a server lists after a sign-out and a new enrolment is the one it
-/// listed before rather than a second row for the same phone.
+/// Minted once for as long as the database holds the account it was
+/// minted on: a device coming back to that account reads the same row
+/// and stays one device on its list. A sign-out and a move to another
+/// account both take the row with the rest of the database, so the next
+/// enrolment draws a new id — one id on two accounts is one server able
+/// to tell that they are the same device, the correlation a per-account
+/// peer id is drawn to avoid as well.
 pub fn device_id(storage: &mut Storage) -> Result<String, DeviceError> {
     if let Some(stored) = storage.meta_get(DEVICE_ID_KEY)? {
         return Ok(stored);
@@ -45,6 +40,17 @@ pub fn device_id(storage: &mut Storage) -> Result<String, DeviceError> {
     let minted = random_uuid_v4().map_err(|_| DeviceError::NoRandomness)?;
     storage.meta_set(DEVICE_ID_KEY, &minted)?;
     Ok(minted)
+}
+
+/// Writes the id this device answers to on the account its database is
+/// being bound to, for the one caller that has to put it back: an
+/// enrolment onto an account this database held nothing of, whose clear
+/// takes the freshly minted row with everything else.
+pub(crate) fn set_device_id(
+    storage: &mut Storage,
+    device: &str,
+) -> Result<(), StorageError> {
+    storage.meta_set(DEVICE_ID_KEY, device)
 }
 
 /// The account whose records this database holds, `None` before any

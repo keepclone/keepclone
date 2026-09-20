@@ -25,8 +25,8 @@ use crate::api::{
 };
 pub use crate::api::{CreatedAccount, ServerInfo};
 use crate::device::{
-    DeviceError, KEPT_ON_SIGN_OUT, account_settings_id, device_id,
-    set_account_settings_id, set_server_base_url,
+    DeviceError, account_settings_id, device_id, set_account_settings_id,
+    set_device_id, set_server_base_url,
 };
 use crate::ports::{
     DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
@@ -38,7 +38,7 @@ use crate::storage::{Storage, StorageError};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Enrolled {
     pub account_id: String,
-    /// The id this device is listed under, kept across a sign-out.
+    /// The id this device is listed under on the account it just joined.
     pub device_id: String,
 }
 
@@ -124,7 +124,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         let device = device_id(&mut self.storage)?;
         let session = self.session(&base_url, api_key, &device).await?;
         let keyring = self.keyring_for(&base_url, &session, secret).await?;
-        self.bind(&base_url, &session, &keyring).await?;
+        self.bind(&base_url, &session, &keyring, &device).await?;
         Ok(Enrolled {
             account_id: session.account_id,
             device_id: device,
@@ -169,7 +169,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         {
             return Err(self.refused(refusal));
         }
-        self.bind(&base_url, &session, &keyring).await?;
+        self.bind(&base_url, &session, &keyring, &device).await?;
         Ok(Enrolled {
             account_id: session.account_id,
             device_id: device,
@@ -180,13 +180,15 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     /// table emptied, so nothing a later launch reads can open the
     /// account.
     ///
-    /// This is not a revocation. The server is not told, the device stays
-    /// on its list, and the device id survives so signing in again is the
-    /// same device rather than a second one.
+    /// This is not a revocation. The server is not told and the row it
+    /// listed stays on the account. The device id goes with the tables,
+    /// so enrolling again arrives as a device no server has seen: an id
+    /// held across a sign-out is one a server could find on two accounts
+    /// and read as one person.
     pub async fn sign_out(&mut self) -> Result<(), EnrolmentError> {
         self.secrets.remove(KEYRING_ENTRY).await?;
         self.secrets.remove(DEVICE_TOKEN_ENTRY).await?;
-        self.storage.clear_account_data(KEPT_ON_SIGN_OUT)?;
+        self.storage.clear_account_data()?;
         Ok(())
     }
 
@@ -360,7 +362,19 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     /// **A device coming back to the account it already holds keeps its
     /// records**, unsynced edits included, and reads the log again from
     /// the start; anything else is a different account, whose records
-    /// these tables must not be mixed with.
+    /// these tables must not be mixed with — and whose name for this
+    /// device they must not carry either, so the clear takes `device`
+    /// with them.
+    ///
+    /// **A database bound to nothing keeps the id this enrolment
+    /// presented**, which was minted for it a moment ago and is what
+    /// the account being joined lists this device as. The clear there is
+    /// over whatever an interrupted enrolment left behind.
+    ///
+    /// Which account this is can only be read off the keyring, and the
+    /// keyring needs the session, so a move is learned about after its
+    /// id has gone out: the account joined lists the one the previous
+    /// account knows, and the fresh id is the next enrolment's.
     ///
     /// **The token is written last**, after the keyring it belongs
     /// beside and after the database says which account these tables
@@ -371,17 +385,21 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         base_url: &str,
         session: &Session,
         keyring: &Keyring,
+        device: &str,
     ) -> Result<(), EnrolmentError> {
         let account = settings_id(&keyring.id_key)
             .map_err(|_| EnrolmentError::KeysUnusable)?;
         self.hold(keyring).await?;
-        let same = account_settings_id(&self.storage)?.as_deref()
-            == Some(account.as_str());
-        if same {
-            keepclone_sync::rejoin(self.storage.inner_mut())
-                .map_err(|error| EnrolmentError::Sync(error.to_string()))?;
-        } else {
-            self.storage.clear_account_data(KEPT_ON_SIGN_OUT)?;
+        match account_settings_id(&self.storage)?.as_deref() {
+            Some(bound) if bound == account => {
+                keepclone_sync::rejoin(self.storage.inner_mut())
+                    .map_err(|error| EnrolmentError::Sync(error.to_string()))?;
+            }
+            Some(_) => self.storage.clear_account_data()?,
+            None => {
+                self.storage.clear_account_data()?;
+                set_device_id(&mut self.storage, device)?;
+            }
         }
         set_account_settings_id(&mut self.storage, &account)?;
         set_server_base_url(&mut self.storage, base_url)?;

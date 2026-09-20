@@ -31,9 +31,10 @@ SecureStore, device_token:   the session. Revoked by the server, cleared
 SecureStore, keyring:        every key the account has, as the JSON
                              document `unlock` returns. It opens records
                              and authorizes nothing.
-meta, device_id:             a v4 UUID minted once per database and kept
-                             across a sign-out, so signing in again is
-                             the device the server already lists.
+meta, device_id:             a v4 UUID minted once for the account this
+                             database holds, and dropped with the rest of
+                             it — so no server finds one id on two
+                             accounts and reads them as one person.
 meta, account_settings_id:   the settings record id derived from the
                              account's `id_key` — what tells a rejoin
                              from a move to another account, and a name
@@ -47,9 +48,9 @@ session and keeps the keyring, because the unsynced notes on the device
 can only be read with it; a sign-out clears both. One entry holding the
 pair would make the first take the second with it.
 
-**Nothing in `meta` opens anything.** That is what lets a sign-out empty
-the database and still leave the device recognizable, and it is why the
-`meta` rows are not in the secret store: a keychain read may need the
+**Nothing in `meta` opens anything.** Every row describes this device on
+one account, which is why a sign-out can empty the database whole, and
+why the rows are not in the secret store: a keychain read may need the
 user present, and none of these facts is worth waking them for.
 
 ## A secret is a type here, and a plain field across the binding
@@ -188,11 +189,24 @@ same account:      the tables stay. The pull position goes back to zero
                    and a signed-out state is forgotten
                    (`keepclone_sync::rejoin`), so the log is read again
                    from the start.
-another account:   `clear_account_data` drops every table, builds the
-                   schema again and puts back the device id alone.
-no row yet:        the same clear — a database with no fingerprint is
-                   not this account's.
+another account:   `clear_account_data` drops every table, `meta` with
+                   them, and builds the schema again. Nothing is put
+                   back, the device id included.
+no row yet:        the same clear, over whatever an interrupted
+                   enrolment left — a database with no fingerprint is
+                   not this account's — and then the device id this
+                   enrolment presented, minted for it a moment earlier
+                   and already on the account's list, written back.
 ```
+
+**The id this enrolment sent is still the one the new account lists.**
+Which account it is can only be read off the keyring, and the keyring
+needs the session that `POST /auth/enrol` returns, so `bind` learns of
+the move after the id has gone out. What the clear settles is the
+enrolment after it: that one draws a fresh id, and the account it left
+and the account it joined hold no id in common from then on. A shell
+that offers a sign-out before a second account is what keeps even the
+first one apart.
 
 **There is no reconciler, deliberately.** A row the device has already
 applied merges into the same state (ADR-0040), and the engine's horizon,
@@ -203,17 +217,29 @@ wrong is a defect in the engine, not a gap here.
 ## A sign-out is not a revocation
 
 ```yaml
-sign-out:     this device's own act. Both entries cleared, every table
-              emptied, `device_id` kept. The server is not told and the
-              device stays on the account's list.
+sign-out:     this device's own act. Both entries cleared and every
+              table emptied, `device_id` with them. The server is not
+              told, so the row stays on the account's list until someone
+              revokes it, and enrolling again adds a second one beside
+              it.
 revocation:   the server's. The token stops working, the engine records
               `signed_out` on the 401, and the database and the keyring
               stay exactly as they are — the unsynced notes on this
               device can still be read.
 ```
 
+**A sign-out costs the device its id, and that is the point.** A device
+that kept it would hand the same string to the next account it enrolled
+on, and one server holding both accounts could read them as one person —
+the correlation the per-account peer id is drawn against as well
+([`document.md`](document.md)). A stale row and a device list that grows
+by one per sign-out are cheaper than that: a row nothing answers on is
+one the user can revoke, and the name they gave it stays with it, since
+the device that comes back is a new row with no name.
+
 Re-enrolling after a revocation is the rejoin above: the same account,
-the same tables, the cursor back to zero.
+the same tables, the cursor back to zero — the database was never
+cleared, so the id is the one the account already lists.
 
 ## The passphrase changes no key
 

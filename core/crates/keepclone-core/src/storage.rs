@@ -39,17 +39,15 @@ impl Storage {
         Ok(self.0.set(key, value)?)
     }
 
-    /// Empties every table, keeping the `meta` rows `keep_meta_keys`
-    /// names: what a sign-out leaves behind is what it lists there.
+    /// Empties every table, the `meta` rows with them: a sign-out leaves
+    /// nothing of the account behind, not even the id this device called
+    /// itself by on it.
     ///
     /// The crate's own, and deliberately: a shell that could empty the
     /// database while the secret store went on holding the keyring would
     /// have a way to strand an account no command of its own offers.
-    pub(crate) fn clear_account_data(
-        &mut self,
-        keep_meta_keys: &[&str],
-    ) -> Result<(), StorageError> {
-        Ok(self.0.clear_account_data(keep_meta_keys)?)
+    pub(crate) fn clear_account_data(&mut self) -> Result<(), StorageError> {
+        Ok(self.0.clear_account_data()?)
     }
 
     pub fn close(self) -> Result<(), StorageError> {

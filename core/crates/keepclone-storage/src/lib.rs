@@ -89,36 +89,21 @@ impl Storage {
         Ok(())
     }
 
-    /// Empties the database of everything but the `meta` rows
-    /// `keep_meta_keys` names, leaving a file in the shape a freshly
-    /// migrated one has. The database has to be migrated already.
+    /// Empties the database of everything, `meta` included, leaving a
+    /// file in the shape a freshly migrated one has. The database has to
+    /// be migrated already.
     ///
     /// **Every table is dropped and the schema built again, rather than
     /// a list of tables being emptied.** A table a later migration step
     /// adds is cleared by this code unchanged, and a step that seeds a
     /// row seeds it again — a `DELETE FROM` over the tables found would
     /// leave the seeded row gone and the next reader without it.
-    pub fn clear_account_data(
-        &mut self,
-        keep_meta_keys: &[&str],
-    ) -> Result<(), StorageError> {
-        let mut kept = Vec::new();
-        for key in keep_meta_keys {
-            if let Some(value) = self.get(key)? {
-                kept.push(((*key).to_owned(), value));
-            }
-        }
+    pub fn clear_account_data(&mut self) -> Result<(), StorageError> {
         let transaction = self.connection.transaction()?;
         for table in table_names(&transaction)? {
             transaction.execute_batch(&format!("DROP TABLE \"{table}\""))?;
         }
         migrations::rebuild(&transaction)?;
-        for (key, value) in &kept {
-            transaction.execute(
-                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
-                params![key, value],
-            )?;
-        }
         transaction.commit()?;
         Ok(())
     }
