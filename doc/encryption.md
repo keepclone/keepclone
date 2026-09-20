@@ -54,8 +54,10 @@ The only secret that matters. It never leaves a device unwrapped.
 
 ## What the server stores
 
-One row, `account_key_material`, keyed by account id, reached through
-`GET` and `PUT /account/key-material` — both requiring a device token. The
+One row, `account_key_material`, keyed by account id, reached through four
+calls — `GET` to read it, `POST` to adopt an account that has none,
+`POST …:restore` to put back keys a server lost, and `PUT` to replace it
+after a passphrase change — each requiring a device token. The
 server **never generates, reads or validates key material** — the first client
 creates it and uploads it, and the server stores an opaque JSON document:
 
@@ -368,7 +370,9 @@ pointers inside the settings payload.
 The client does all of it; the server only stores the result.
 
 1. Generate `id_key`, the identity keypair, epoch 1, and a recovery code.
-2. Wrap the keyring under the recovery code and `PUT` the key material.
+2. Wrap the keyring under the recovery code and `POST` the key material:
+   this is the adoption above, and a `PUT` would answer 404 on an account
+   that has none.
 3. Store the keyring in the platform keychain.
 
 **Nothing is prompted for.** No passphrase, no gate. The recovery kit exists

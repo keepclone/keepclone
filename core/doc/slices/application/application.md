@@ -5,7 +5,16 @@ src/lib.rs       version(); the re-exports that are the whole surface
 src/crypto.rs    unlock, stretch_passphrase, the primitives; CryptoError,
                  UnlockError, StretchError — strings and byte slices
 src/storage.rs   Storage over keepclone_storage::Storage; StorageError;
-                 install_web_storage (wasm32 only)
+                 clear_account_data; install_web_storage (wasm32 only)
+src/ports.rs     SecureStore, its two entry names and its error — the
+                 port a shell fills with the platform's secret store
+src/device.rs    what this device knows about itself, as `meta` rows:
+                 the device id it mints, the account it is bound to,
+                 the server it syncs with; KEPT_ON_SIGN_OUT
+src/api.rs       the account and auth endpoints over the Http port:
+                 one request builder, one place a status becomes a kind
+src/enrolment.rs Enrolment<H, S>: server info, create, enrol and its
+                 ladder, the repair, sign-out, and open_account
 src/account.rs   Account<H, C> (native only): open over the ports, the
                  settings record, bootstrap, a pass, the exit flush,
                  status; PassOutcome, AccountStatus, AccountError — the
@@ -14,11 +23,17 @@ src/account/notes.rs   notes: create, list, a session opened and closed,
                  NoteOperation, anchors; open notes refreshed after a pass
 src/account/labels.rs  labels (purge strips notes), device names,
                  ForkNotice
+src/account/keys.rs    the passphrase, the recovery kit and its flag
+src/account/devices.rs the account's devices and API keys, the server's
+                 list joined with the names record
 tests/           the facade against the vectors, a file that survives a
-                 close and a reopen, the account offline,
+                 close and a reopen, the account offline, device.rs and
+                 enrolment.rs and account_keys.rs over the lifecycle,
                  account_sync.rs against the engine's FakeServer, and
-                 live_sync.rs and live_convergence.rs against a
-                 server over live_support/ (every test ignored)
+                 live_sync.rs, live_convergence.rs and live_account.rs
+                 against a server over live_support/ (every test
+                 ignored). support/ holds the hand-written
+                 SecureStore fake every one of them shares
 ```
 
 ## The rule that makes it a slice
@@ -45,6 +60,14 @@ session writes on an import is stored and pushed like any edit.
 `Clock`, which is how `tests/account_sync.rs` drives the facade over the
 engine's `FakeServer` (included from `keepclone-sync/tests/support/` by
 path, so both crates test against one fake).
+
+**The lifecycle is on both targets; the `Account` behind it is not.**
+`Enrolment<H, S>` names no default type parameter, so the whole enrolment
+ladder compiles for `wasm32-unknown-unknown` — which is what proves its
+calls go through the `Http` port rather than through `reqwest`. Only
+`open_account`, which hands back an `Account`, carries that type's `cfg`.
+The `SecureStore` a shell fills is this crate's own port, because the
+lifecycle is the only caller with a secret to put anywhere.
 
 **`Account` is native only.** The engine sends through `reqwest`, which
 does not build for `wasm32-unknown-unknown`; the browser's `fetch`

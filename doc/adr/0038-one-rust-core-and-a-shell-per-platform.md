@@ -7,9 +7,13 @@ status: accepted
 built: partial
 built_note: >-
   The workspace, the crypto suite against one vector set, SQLite on both
-  targets and a facade both bindings expose are built (F096). Not built:
-  the document, sync, search, the five ports, the DOM shell, the
-  re-plumbed Flutter shell, and the deletion of the Dart underside.
+  targets and a facade both bindings expose are built (F096); the note
+  document and the sync engine behind the facade's account with them; and
+  the account's lifecycle — enrol, unlock, passphrase, recovery, devices —
+  over the `SecureStore` port a shell fills (F103), beside the `Http` and
+  `Clock` the engine already had. Not built: search, the `Lifecycle` and
+  `Image` ports, the DOM shell, the re-plumbed Flutter shell, and the
+  deletion of the Dart underside.
 decided: 2026-09-16
 revised: [2026-09-16, 2026-09-17]
 rationale:

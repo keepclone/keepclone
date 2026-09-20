@@ -1,31 +1,57 @@
-//! What the live tests share: an account created on a real server, its
-//! devices enrolled, each opened over a database file of its own.
+//! What the live tests share: an account created on a real server
+//! through the facade's own lifecycle, its devices enrolled the same
+//! way, each opened over a database file of its own.
+//!
+//! **Nothing here creates an account or a session by hand.** The
+//! commands a shell would call do it, so what these tests drive is what
+//! a shell gets. The raw HTTP that is left reads the server's log back,
+//! which is the one thing no client command does and no client needs.
 //!
 //! A test fails, rather than passing vacuously, when
-//! `KEEPCLONE_SERVER_URL` is unset or the server does not answer. Each
-//! account is created here with a keyring generated here; no key material
-//! reaches the server.
+//! `KEEPCLONE_SERVER_URL` is unset or the server does not answer. The
+//! keyring an account gets is the one its first device generated; no
+//! unwrapped key material reaches the server.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
+
+#[path = "../support/mod.rs"]
+mod support;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 
-use keepclone_core::{Account, Clock, ServerConfig, Storage};
+use keepclone_core::{
+    Account, Clock, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, ServerConfig,
+    Storage,
+};
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::open_record;
 use keepclone_sync::{Http, Method, NativeHttp, Request};
 use serde_json::{Value, json};
 
+pub use support::FakeSecureStore;
+
 const APP_VERSION: &str = "live-test";
 /// A port nothing listens on: a device offline.
 pub const UNREACHABLE_URL: &str = "http://127.0.0.1:1";
 
-fn server_url() -> String {
+/// The server these tests run against, without a trailing slash.
+pub fn server_url() -> String {
     std::env::var("KEEPCLONE_SERVER_URL")
         .expect("KEEPCLONE_SERVER_URL names the backend these tests run on")
         .trim_end_matches('/')
         .to_owned()
+}
+
+/// The lifecycle over a database of its own, as a launch of the app
+/// builds it: the native HTTP adapter, and a secret store in memory
+/// rather than the platform's — no test touches a keychain.
+pub fn enrolment(
+    location: &str,
+    secrets: &FakeSecureStore,
+) -> Enrolment<NativeHttp, FakeSecureStore> {
+    let storage = Storage::open(location).unwrap();
+    Enrolment::new(storage, NativeHttp::new(), secrets.clone()).unwrap()
 }
 
 /// A device's clock, set by the test. The server reads no client time, so
@@ -49,37 +75,61 @@ impl Clock for TestClock {
     }
 }
 
-/// An account on the server: its keyring and its enrolment key.
+/// An account on the server: the key every device enrols with, and the
+/// recovery code they unlock it by.
 pub struct LiveAccount {
     url: String,
     api_key: String,
+    recovery_code: String,
     keyring_json: String,
 }
 
 impl LiveAccount {
+    /// Creates the account and adopts it, through the facade: the first
+    /// device generates the keyring and uploads the wrap.
     pub async fn create() -> Self {
         let url = server_url();
-        let created = call(&url, Method::Post, "/accounts", None, json!({}))
+        let secrets = FakeSecureStore::new();
+        let location = temporary_location("first");
+        let mut lifecycle = enrolment(&location, &secrets);
+        let created = lifecycle
+            .create_account(&url)
             .await
-            .expect("the server answers POST /accounts");
-        let keyring = Keyring::generate().unwrap();
+            .expect("the server creates an account");
+        lifecycle
+            .enrol(&url, &created.api_key, None)
+            .await
+            .expect("the first device adopts the account");
+        let keyring_json = secrets
+            .peek(KEYRING_ENTRY)
+            .expect("the enrolment stored the keyring");
+        let keyring = Keyring::decode(keyring_json.as_bytes()).unwrap();
         Self {
             url,
-            api_key: created["api_key"].as_str().unwrap().to_owned(),
-            keyring_json: String::from_utf8(keyring.encode().unwrap()).unwrap(),
+            api_key: created.api_key,
+            recovery_code: keyring.recovery_code.clone(),
+            keyring_json,
         }
     }
 
-    pub async fn enrol(&self, device_id: &str) -> LiveDevice {
-        let body = json!({ "api_key": self.api_key, "device_id": device_id });
-        let enrolled = call(&self.url, Method::Post, "/auth/enrol", None, body)
+    /// Another device on the account, unlocked with the recovery code.
+    /// `name` is what the test calls it, and names its database file.
+    pub async fn enrol(&self, name: &str) -> LiveDevice {
+        let secrets = FakeSecureStore::new();
+        let location = temporary_location(name);
+        enrolment(&location, &secrets)
+            .enrol(&self.url, &self.api_key, Some(&self.recovery_code))
             .await
             .expect("the server enrols the device");
+        let token = secrets
+            .peek(DEVICE_TOKEN_ENTRY)
+            .expect("the enrolment stored the token");
         LiveDevice {
             url: self.url.clone(),
-            token: enrolled["token"].as_str().unwrap().to_owned(),
+            token,
             keyring_json: self.keyring_json.clone(),
-            location: temporary_location(),
+            location,
+            secrets,
         }
     }
 }
@@ -91,6 +141,7 @@ pub struct LiveDevice {
     token: String,
     keyring_json: String,
     location: String,
+    secrets: FakeSecureStore,
 }
 
 impl LiveDevice {
@@ -127,6 +178,22 @@ impl LiveDevice {
         .unwrap()
     }
 
+    /// This device's lifecycle, for a test about signing out or opening
+    /// the account the way a shell does.
+    pub fn enrolment(&self) -> Enrolment<NativeHttp, FakeSecureStore> {
+        enrolment(&self.location, &self.secrets)
+    }
+
+    pub fn secrets(&self) -> &FakeSecureStore {
+        &self.secrets
+    }
+
+    pub fn storage(&self) -> Storage {
+        let mut storage = Storage::open(&self.location).unwrap();
+        storage.migrate().unwrap();
+        storage
+    }
+
     fn server(&self, base_url: &str) -> ServerConfig {
         ServerConfig {
             base_url: base_url.to_owned(),
@@ -138,13 +205,14 @@ impl LiveDevice {
     /// The same device's database, copied as it is now: a second process
     /// that owes exactly what this one owes.
     pub fn copied(&self) -> LiveDevice {
-        let location = temporary_location();
+        let location = temporary_location("copy");
         std::fs::copy(&self.location, &location).unwrap();
         LiveDevice {
             url: self.url.clone(),
             token: self.token.clone(),
             keyring_json: self.keyring_json.clone(),
             location,
+            secrets: self.secrets.clone(),
         }
     }
 
@@ -173,6 +241,10 @@ impl LiveDevice {
     }
 
     /// Every row the server returns to a device reading from the start.
+    ///
+    /// The one call left here that a client command does not make: no
+    /// shell reads the raw log, and a test that checks what a name
+    /// survives in has to.
     pub async fn log(&self) -> Vec<Value> {
         let mut rows = Vec::new();
         let mut cursor = "0".to_owned();
@@ -229,10 +301,10 @@ async fn call(
 
 static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
 
-fn temporary_location() -> String {
+pub fn temporary_location(name: &str) -> String {
     let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
     let path: PathBuf = std::env::temp_dir().join(format!(
-        "keepclone-live-{}-{number}.sqlite",
+        "keepclone-live-{}-{name}-{number}.sqlite",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&path);

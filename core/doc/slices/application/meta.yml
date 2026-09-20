@@ -33,7 +33,10 @@ may_depend_on:
     why: >-
       The engine behind `Account`, its `Http` and `Clock` ports and native
       adapter, and the status, outcomes and fork notices the facade
-      restates in its own types.
+      restates in its own types. The `Http` port is why this edge is not
+      native-only: the account's lifecycle calls the server through it on
+      both targets, and `rejoin` puts a returning device's pull position
+      back without an engine.
 
 approved_exceptions: []
 
