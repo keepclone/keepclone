@@ -5,6 +5,7 @@ title: The client is one core and a shell per platform; only pixels and input ar
 area: client
 status: accepted
 decided: 2026-09-16
+revised: [2026-09-20]
 rationale:
   - id: r1
     kind: logical
@@ -26,11 +27,14 @@ rationale:
   - id: r3
     kind: logical
     claim: >-
-      Where a piece of logic sits is decided by one test: is it drawing
-      or reading input? If not, it is the core's. Layout, gestures,
-      theming, the editor's input layer and platform pickers are a
-      shell's; a screen's state, the commands it accepts and every rule
-      about notes, sync and keys are not.
+      Where a piece of logic sits is decided by one test: would it be
+      the same on every platform? If so it is the core's: every rule
+      about notes, sync and keys, what a view holds and in what order,
+      and the commands a screen accepts. What differs per platform is a
+      shell's: layout, gestures, theming, the editor's input layer,
+      platform pickers, and a screen's own view state — what is
+      selected, which sheet is open, where the focus is — held in the
+      platform's own state library. What a shell never holds is a rule.
 alternatives:
   - name: One specification, two or more clients kept in step by conformance tests
     rejected_because: >-
@@ -53,11 +57,12 @@ binds:
 
 # P001: The client is one core and a shell per platform
 
-Everything that is not drawing or reading input is written once, in a
-core every shell consumes natively. A shell renders the state the core
-hands it and sends back the commands the user made. There is one shell
-per platform whose users expect something different: a DOM client for the
-browser, and a native client for phones.
+Everything that would be the same on every platform is written once, in
+a core every shell consumes natively. A shell renders the state the core
+hands it, sends back the commands the user made, and keeps the state
+that is only its own: what is selected, which sheet is open, where the
+caret is. There is one shell per platform whose users expect something
+different: a DOM client for the browser, and a native client for phones.
 
 ## Why this is a frame and not a decision
 
@@ -80,3 +85,15 @@ there are. Those are decisions
 ([ADR-0038](../adr/0038-one-rust-core-and-a-shell-per-platform.md) is the
 first), and they can change under this frame. What cannot change under it
 is a shell that carries a rule of its own.
+
+Nor does it say a shell holds no state. A screen's view state is part of
+reading input, and a state library is how a platform holds it; ADR-0038
+names the three kinds of state and which of them a shell keeps.
+
+## Revisions
+
+- **2026-09-20** — r3's test asks whether a thing would be the same on
+  every platform, where it asked whether it draws or reads input. The
+  narrower test left a screen's own view state unplaced, and read
+  strictly it put a second state container library into the core;
+  ADR-0038's revision of the same day draws the line in full.
