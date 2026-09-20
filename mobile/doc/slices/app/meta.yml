@@ -1,0 +1,15 @@
+id: app
+title: The shell itself — the entry point, the screen it shows, and the checks over both
+
+owns:
+  - mobile/lib/**
+  - mobile/test/**
+  - mobile/tool/measure/**
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/app/app.md
+  - mobile/doc/architecture/android-build.md

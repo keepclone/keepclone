@@ -6,10 +6,10 @@ The Dart half of the Flutter binding to the Rust core in `core/`
 beside this file is the generator's config, and `doc/toolbox.md` at the
 repository root has the commands.
 
-The package lives under `frontend/` because `fvm` runs only there; it is
-owned by the core's slice registry, not the client's, and nothing under
-`frontend/lib` imports it yet — wiring the shell to it is a later task.
-Its test loads the host build of the binding
+The package lives under `mobile/` because `fvm` runs only where the
+Flutter pin is; it is owned by the core's slice registry, not the
+shell's, because it is the generated half of a seam whose other half is a
+Rust crate. Its test loads the host build of the binding
 (`core/target/debug/libkeepclone_flutter.so`) and drives the conformance
 vectors through it, so a green run says the bridge agrees with the Dart
 reference byte for byte.

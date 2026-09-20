@@ -6,7 +6,7 @@ core/bindings/flutter/
                            generator wants it
   src/frb_generated.rs     generated, committed
   src/lib.rs               `mod api`; the one `allow` on the generated module
-frontend/packages/keepclone_core/
+mobile/packages/keepclone_core/
   lib/src/rust/*.dart      generated, committed
   lib/keepclone_core.dart  the barrel: the api, RustLib, ExternalLibrary
   test/                    every vector file through the bridge, on the host
@@ -21,12 +21,13 @@ package's `fvm flutter test` need no generator installed. A change to
 `api.rs` is not done until both halves are regenerated, which the done
 gate of a task checks by hashing them before and after.
 
-## Why the Dart package is under `frontend/`
+## Why the Dart package is under `mobile/`
 
-`fvm` runs only inside `frontend/`, and the package is a Dart package
-with a native test, not yet a plugin: the Android and iOS build glue
-comes with the task that re-plumbs the shell. Nothing under
-`frontend/lib` imports it until then.
+`fvm` runs only where a Flutter pin is, and `mobile/` is the tree that
+has one and consumes the package. It is a Dart package with a native
+test, not a plugin: the Android glue that packs the `.so` and starts the
+TLS verifier is the shell's, in `mobile/android/`, and this package
+carries none of it.
 
 ## What is hand-written, and the shape the generator forces on it
 

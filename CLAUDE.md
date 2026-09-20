@@ -7,7 +7,9 @@ applyTo: "**"
 An offline-first, self-hosted notes app (a Google Keep alternative).
 
 ```
-frontend/   Flutter client (Android, web, Linux desktop)
+mobile/     Flutter shell on Android, over the core (ADR-0038)
+frontend/   Flutter client (Android, web, Linux desktop) — the shell
+            being replaced; a read-only reference until it goes
 backend/    Sync server (Spring Boot + Kotlin + Postgres)
 core/       Rust core both shells will consume (ADR-0038)
 ```
@@ -19,8 +21,8 @@ sibling directory — `roady roadmap store` prints it. A checkout without
 any of them still builds, and the pre-commit hook says so rather than
 blocking.
 
-Stack-specific rules live in `frontend/CLAUDE.md`, `backend/CLAUDE.md`
-and `core/CLAUDE.md`. Those load when you open files in those directories
+Stack-specific rules live in `mobile/CLAUDE.md`, `frontend/CLAUDE.md`,
+`backend/CLAUDE.md` and `core/CLAUDE.md`. Those load when you open files in those directories
 — read the relevant one before working there rather than assuming this
 file is the whole story.
 
@@ -52,9 +54,10 @@ belongs on the client.
 - **the store** — the single backlog, and in its `instructions.md` the
   workflow it runs on. `roady roadmap store` says where it is;
   `roady roadmap status` says what is on it
-- `frontend/doc/architecture.md`, `backend/doc/architecture.md`,
-  `core/doc/architecture.md` — how each component is built; each is an
-  index into an `architecture/` folder beside it
+- `mobile/doc/architecture.md`, `frontend/doc/architecture.md`,
+  `backend/doc/architecture.md`, `core/doc/architecture.md` — how each
+  component is built; each is an index into an `architecture/` folder
+  beside it
 
 Cross-cutting design lives at the repo root because nearly every decision
 here spans both sides of the wire; the sync model is described once, in
@@ -68,6 +71,10 @@ rest. From the repo root:
 
 ```bash
 cd backend  && ./gradlew test        # unit + integration; needs a Docker daemon
+cd mobile   && fvm dart format .
+cd mobile   && fvm flutter analyze   # must be clean before a change is done
+cd mobile   && fvm flutter test      # unit + widget tests; no core library
+cd mobile   && fvm flutter test tool/measure   # the real core, on the host
 cd frontend && fvm dart format .
 cd frontend && fvm dart run build_runner build
 cd frontend && fvm flutter analyze   # must be clean before a change is done
@@ -121,8 +128,9 @@ no test task: `backend/tool/smoke_test.py` over HTTP,
 - **Vertical slices.** Reduce complexity by proper scoping and reduced
   cross-cutting dependencies (think DDD) and inside a slice by layering.
   Which slices there are, what each owns and the port every dependency
-  goes through is data, not prose: `frontend/doc/slices/` and
-  `backend/doc/slices/`, checked by `cairn arch check`.
+  goes through is data, not prose: `mobile/doc/slices/`,
+  `frontend/doc/slices/`, `backend/doc/slices/` and `core/doc/slices/`,
+  checked by `cairn arch check`.
 - **Separation of concerns.** UI logic out of business logic, business logic
   out of storage.
 - **Meaningful names, no abbreviations.** One concept keeps one name across
@@ -285,6 +293,7 @@ commits:
     - auth
     - labels
     - settings
+    - mobile
     - frontend
     - backend
     - roadmap

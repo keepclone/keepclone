@@ -1,0 +1,26 @@
+name: keepclone
+description: "The keepclone shell over the Rust core, on Android"
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # The Dart half of the binding to the core, generated from
+  # core/bindings/flutter/src/api.rs and living beside this app because
+  # fvm runs only where the Flutter pin is (ADR-0010, ADR-0038).
+  keepclone_core:
+    path: packages/keepclone_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  checks: ^0.3.1
+
+flutter:
+  uses-material-design: true

@@ -135,13 +135,15 @@ derives_from:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0038
 binds:
+  - mobile/lib/**
+  - mobile/doc/architecture.md
   - frontend/lib/**
   - frontend/doc/architecture.md
   - frontend/Dockerfile
   - docker-compose.yml
   - doc/architecture/deployment.md
   - core/**
-  - frontend/packages/keepclone_core/**
+  - mobile/packages/keepclone_core/**
 detail:
   - doc/design-notes/2026-09-16-one-core-thin-shells.md
   - core/doc/architecture.md

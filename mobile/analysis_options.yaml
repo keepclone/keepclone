@@ -1,0 +1,13 @@
+# The analyzer's configuration for the shell. `fvm flutter analyze` must
+# be clean before a change here is done; a rule that is wrong for this
+# project is changed here rather than ignored at the call site.
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    unawaited_futures: true # Catch forgotten awaits on Futures
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**

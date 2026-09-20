@@ -7,9 +7,26 @@ use crate::ports::{Http, Method, Request, Response, Unreachable};
 
 /// Sends a request as given and reads the whole answer. Any status the
 /// server answers is a [`Response`]; only no answer is [`Unreachable`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct NativeHttp {
     client: reqwest::Client,
+}
+
+impl Default for NativeHttp {
+    /// Installs `ring` as the process's rustls provider before building
+    /// the client, because `reqwest` is on `rustls-no-provider` and
+    /// there is no default to fall back on (ADR-0042).
+    ///
+    /// It belongs here rather than in each shell's start-up: installing
+    /// twice is not an error — the second call returns `Err` and is
+    /// ignored — and a shell that forgot would find out at the first
+    /// request, on a phone, in a panic.
+    fn default() -> Self {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        Self {
+            client: reqwest::Client::default(),
+        }
+    }
 }
 
 impl NativeHttp {

@@ -21,7 +21,14 @@ base64 = "0.23"
 chacha20poly1305 = "0.11"
 getrandom = "0.4"
 hkdf = "0.13"
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# TLS is rustls on ring, with the platform's own trust decision behind
+# `rustls-platform-verifier` (ADR-0042). `rustls-no-provider` means the
+# process installs the provider itself — `NativeHttp::default()` does,
+# beside the client it is for.
+reqwest = { version = "0.13", default-features = false, features = [
+  "rustls-no-provider",
+] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 rusqlite = "0.40"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

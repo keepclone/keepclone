@@ -3,5 +3,13 @@
 # toolbox row starts with `cd core`.
 [toolchain]
 channel = "1.98.1"
-targets = ["wasm32-unknown-unknown"]
+# The browser's target, and the two Android ABIs the app ships
+# (ADR-0038, ADR-0042). A 32-bit ARM target is deliberately not here:
+# U007 cross-built one and nothing ever ran on it, so it would be a
+# toolchain download and a claim no check can fail.
+targets = [
+  "wasm32-unknown-unknown",
+  "aarch64-linux-android",
+  "x86_64-linux-android",
+]
 components = ["rustfmt", "clippy"]

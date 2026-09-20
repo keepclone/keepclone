@@ -463,8 +463,56 @@ reactor running". The engine itself needs no runtime — its tests poll the
 future by hand against `FakeServer` — so the requirement is the adapter's
 and every native shell's. The live tests use `#[tokio::test]`. What
 `reqwest` buys is HTTP/1.1 and TLS without writing either; what it costs
-is tokio, hyper and `aws-lc-rs` in every native build, the Flutter
-binding's included.
+is tokio, hyper and `ring` in every native build, the Flutter binding's
+included.
+
+## `rustls-no-provider` panics while a client is *built*
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/http/native.rs
+```
+
+`reqwest` is on `rustls-no-provider` (ADR-0042), which means exactly
+what it says: the process has no default crypto provider and has to
+install one. The failure is not a compile error and not a failure at the
+first request — `reqwest` panics with *"No rustls crypto provider is
+configured"* while **building** the client, so a constructor that looks
+infallible takes the whole caller down. It did: switching the feature
+took both `keepclone-core --test account` tests red, because
+`Account::open` builds a `NativeHttp` eagerly.
+
+The install therefore lives in `NativeHttp::default()`, beside the
+client it is for, and not in each shell's start-up. `new()` is
+`default()`, so one implementation covers both call sites; installing
+twice is not an error — the second call returns `Err` and is discarded —
+and a shell that forgot would find out on a phone, at the first request.
+
+## `dart:io` does not use the platform's trust store
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/**
+    - core/crates/keepclone-sync/src/ports.rs
+```
+
+`package:http` on Android and iOS is `dart:io`'s `HttpClient`, which
+links its own BoringSSL with its own root bundle. It reads neither the
+Android system or user store nor `android:networkSecurityConfig`, and
+neither the iOS trust store nor a profile-installed CA. A self-hosted
+server behind a private CA therefore fails with
+`CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`
+however the phone is configured.
+
+This is why the `Http` port is *not* filled from Dart on a phone
+(ADR-0042): reaching the person's own trust decision from Dart means
+reaching the platform's own HTTP client through a method channel, on
+every request, written once per platform. The shell opens no sockets;
+the core does, with its own TLS. On the web the shape is the other way
+round — `fetch` really does inherit the browser's trust — and the
+browser's adapter fills the same port.
 
 ## The ports return `impl Future`, not `async fn`
 

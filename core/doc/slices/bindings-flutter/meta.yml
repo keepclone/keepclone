@@ -3,8 +3,8 @@ title: The core for the Flutter shell — the flutter_rust_bridge crate, and the
 
 owns:
   - core/bindings/flutter/**
-  - frontend/packages/keepclone_core/lib/**
-  - frontend/packages/keepclone_core/test/**
+  - mobile/packages/keepclone_core/lib/**
+  - mobile/packages/keepclone_core/test/**
 
 may_depend_on:
   - slice: application

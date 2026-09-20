@@ -46,7 +46,7 @@ CD  the workspace                                 (dashed: generated)
    the engine: rows sealed,    ──────┐
    pulled, pushed; NativeHttp        ▼
                           crates/keepclone-document
- frontend/packages/         a note as a CRDT document: model, editor,
+ mobile/packages/         a note as a CRDT document: model, editor,
  keepclone_core/lib/src/    undo; an account record as a map
  rust/ ┄┄ the Dart half of        ▲
  the Flutter binding,             │
@@ -57,7 +57,7 @@ CD  the workspace                                 (dashed: generated)
 
 | Page | What you will find there |
 |---|---|
-| [How the core is cut](slices/README.md) | Eight slices — five crates, two bindings and the playground — what each owns, the edges Cargo enforces and the registry maps, and why the Dart package under `frontend/` is the core's |
+| [How the core is cut](slices/README.md) | Eight slices — five crates, two bindings and the playground — what each owns, the edges Cargo enforces and the registry maps, and why the Dart package under `mobile/` is the core's |
 | [The crypto crate](architecture/crypto.md) | `aead-1` against `doc/encryption.md`: the surface and how it mirrors the Dart suite, the six vector files and where they come from, what the vectors forced on the Rust API, and the pin on `p` restated for Rust |
 | [Storage on two targets](architecture/storage.md) | One `rusqlite` on both, where the file lives on each, the OPFS pool VFS and why it exists only in a worker, the migration list, the two build-time facts a wasm build fails on, and the fallback that was not taken |
 | [The note document](architecture/document.md) | The specification of a note and every edit on it: the model as built, how it sits in Loro and why, each operation and its rule, undo, what two devices converge to and the anomalies accepted, the sync surface, and the decisions taken with it |

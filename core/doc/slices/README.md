@@ -16,7 +16,7 @@ What the core *is* — one boundary, two bindings — is
 | [`storage`](storage/storage.md) | `crates/keepclone-storage/` | one `Storage` over SQLite, the migration list, a transaction another crate writes its tables through, a backend per target |
 | [`sync`](sync/sync.md) | `crates/keepclone-sync/` | the sync engine: every record as sealed deltas and checkpoints, the outbox, the quarantine, the pass, against a server behind a port |
 | [`application`](application/application.md) | `crates/keepclone-core/` | the facade — the only crate a binding sees |
-| [`bindings-flutter`](bindings-flutter/bindings-flutter.md) | `bindings/flutter/`, `frontend/packages/keepclone_core/` | the `flutter_rust_bridge` crate and the Dart package generated from it |
+| [`bindings-flutter`](bindings-flutter/bindings-flutter.md) | `bindings/flutter/`, `mobile/packages/keepclone_core/` | the `flutter_rust_bridge` crate and the Dart package generated from it |
 | [`bindings-wasm`](bindings-wasm/bindings-wasm.md) | `bindings/wasm/` | the `wasm-bindgen` crate, and the page and worker that check it in a browser |
 | [`playground`](playground/playground.md) | `playground/` | the note document in a page for review, and the driver that runs the maintainer's scenarios headless |
 
@@ -59,15 +59,20 @@ both — the facade, and the sync engine, which seals rows and stores them
 The registry's source roots hold `.rs`, `.js`, `.html` and `.toml`
 alongside the generated `.dart`. All of it is owned — a file landing in
 a place no slice claims is the finding worth having — and only the Dart
-is read. The Dart under `frontend/packages/keepclone_core/lib/` is
+is read. The Dart under `mobile/packages/keepclone_core/lib/` is
 generated and imports `package:flutter_rust_bridge` alone, so the scan
 finds no crossing there either.
 
-## Why the Dart package is here and not in the client's registry
+## Why the Dart package is here and not in the shell's registry
 
-`frontend/packages/keepclone_core/` sits under `frontend/` because `fvm`
-runs only there. It is the binding's Dart half, generated from
-`bindings/flutter/src/api.rs`, and nothing under `frontend/lib` imports
-it; the client's registry claims `frontend/lib` and `frontend/test`, and
-this package is neither. It is `bindings-flutter`'s for the same reason
+`mobile/packages/keepclone_core/` sits under `mobile/` because `fvm` runs
+only where the Flutter pin is. It is the binding's Dart half, generated
+from `bindings/flutter/src/api.rs`; the shell's registry claims
+`mobile/lib`, `mobile/test` and `mobile/tool/measure`, and this package
+is none of them. It is `bindings-flutter`'s for the same reason
 `frb_generated.rs` is: two halves of one generated seam.
+
+The shell importing `package:keepclone_core` is therefore not a crossing
+the check can see. Each registry's `package:` prefixes are built from its
+own source roots, and a prefix it does not own resolves to nothing — the
+crate graph is what holds this edge, as it does every other one here.

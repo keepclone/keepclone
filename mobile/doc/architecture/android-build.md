@@ -1,0 +1,231 @@
+# How the Android app is built and run
+
+The app is a Flutter shell around a Rust library. Three things have to
+be true before it does anything at all: the library is cross-compiled
+for the ABIs the app ships, Gradle packs it, and the TLS verifier is
+handed a JVM before the first request. Two of the three fail at run time
+rather than at build time, which is why each has a heading of its own
+below.
+
+```text
+CD  what produces what
+
+ core/bindings/flutter          cargo ndk        mobile/android/app/
+   src/api.rs         ───────▶  (by hand,   ───▶   src/main/jniLibs/
+   src/android.rs               a toolbox          arm64-v8a/…so
+                                 row)              x86_64/…so
+                                                        │
+ rustls-platform-verifier-android/maven                 │ Gradle packs
+   rustls:rustls-platform-verifier:0.1.1@aar ──┐        ▼
+                                               └──▶ app-release.apk
+                                                        │
+ MainActivity.onCreate ─ System.loadLibrary ─ initRustlsVerifier(context)
+ lib/main.dart ─ RustLib.init(ExternalLibrary.open('libkeepclone_flutter.so'))
+```
+
+## What is pinned, and where
+
+```yaml
+flutter:     mobile/.fvmrc — 3.41.9, the same pin frontend/ carries
+rust:        core/rust-toolchain.toml — 1.98.1 with
+             aarch64-linux-android and x86_64-linux-android
+cargo-ndk:   4.1.2, installed outside the repository (doc/toolbox.md)
+ndk:         28.2.13676358, named through ANDROID_NDK_HOME rather than
+             discovered — cargo-ndk otherwise takes the highest NDK under
+             $ANDROID_HOME/ndk, which is the right answer by accident
+abis:        arm64-v8a and x86_64. armeabi-v7a is neither pinned nor
+             shipped: U007 cross-built it and nothing ever ran on it
+minSdk:      24, which is Flutter's own floor — see the trap below; a
+             lower one cannot be held in this file
+r8:          off, and explicitly so — see the trap below
+verifier:    rustls:rustls-platform-verifier:0.1.1@aar, resolved out of
+             the crate through `cargo metadata`, never from a repository
+```
+
+All of it is ADR-0010's rule — the toolchain travels with the repository
+— and ADR-0042's choice of TLS.
+
+## Gradle does not drive cargo, and that is the trade
+
+`cargo ndk` is a line somebody runs; Gradle only packs whatever is in
+`jniLibs/` at that moment. The alternative — a Gradle task that shells
+out to cargo — was measured in U007 and does not buy a shorter loop: the
+Gradle step costs the same either way, and a cargo it drives adds a
+second place where the NDK version and the ABI list are configured.
+
+What it costs is that **`jniLibs/` is stale until the row is run**, and
+the app will run happily on the previous `.so` and tell you nothing. An
+edit in Rust reaches the device in about eleven seconds and restarts the
+app; Flutter's hot reload is Dart-only and never carries a Rust change.
+
+`jniLibs/` is `.gitignore`d. A committed `.so` is a six-megabyte binary
+in the history that the next build contradicts.
+
+## The release build is the one that proves anything
+
+A debug build of the core is about ten times slower and nineteen times
+larger than the release build, so a claim measured on one says nothing
+about the other. The `--release` APK is also the only one whose manifest
+is the shipped manifest: `flutter create` puts `INTERNET` in the *debug*
+and *profile* manifests only, so a release build of a stock app has no
+network at all and fails in a way that looks like a server problem. This
+app declares it in `src/main/AndroidManifest.xml`, and
+`aapt dump permissions` on the release APK is what answers whether the
+*merged* manifest really carries it.
+
+## A Flutter release build turns R8 on, and R8 deletes the verifier
+
+```yaml
+trap:
+  binds:
+    - mobile/android/app/build.gradle.kts
+```
+
+Flutter's own Gradle plugin sets `isMinifyEnabled = true` on the
+`release` build type — the Android plugin's default is `false`, so
+reading `build.gradle.kts` and finding no `isMinifyEnabled` line leads
+to the wrong conclusion. R8 then removes
+`org.rustls.platformverifier.**`, because nothing in Java or Kotlin
+references it: it is reached only from JNI.
+
+What that looks like is not a build failure. It is
+`init_with_env` returning 0, followed by every handshake failing with
+`Trust anchor for certification path not found`, with the AAR visibly
+resolved in the Gradle cache and no trace of it in `classes.dex`.
+`unzip -p app-release.apk classes.dex | strings | grep platformverifier`
+is the one-line check.
+
+This build type therefore sets `isMinifyEnabled = false` and
+`isShrinkResources = false` deliberately. Turning R8 back on means
+shipping `-keep, includedescriptorclasses class
+org.rustls.platformverifier.**` with it, and that pair is a task of its
+own.
+
+## The Flutter tool rewrites a `minSdk` below 24 in this file
+
+```yaml
+trap:
+  binds:
+    - mobile/android/app/build.gradle.kts
+```
+
+`flutter build` runs a migration over `android/app/build.gradle` that
+replaces any literal `minSdk` between 16 and 23 with
+`flutter.minSdkVersion` — in the file, on disk, on every build, printing
+only `Upgrading build.gradle.kts`. A floor below 24 cannot be held here:
+committing 23 means the next build edits the working tree and the value
+that ships is 24 anyway.
+
+`flutter.minSdkVersion` is 24 on Flutter 3.41.9, and the Gradle plugin's
+dependency checker errors below 23 and warns below 24. If this product
+ever wants Android 6, it needs a way of setting the floor the migration
+does not match, and a note saying why.
+
+## `--target-platform`, not `abiFilters`, decides what the APK carries
+
+```yaml
+trap:
+  binds:
+    - mobile/android/app/build.gradle.kts
+```
+
+`ndk { abiFilters }` governs what Gradle packs out of `jniLibs/` — the
+core's library. It does not govern Flutter's own `libflutter.so` and
+`libapp.so`, which the Flutter plugin adds for every platform it was
+asked to build. So the default `fvm flutter build apk --release`
+produces an APK with an `armeabi-v7a` slice carrying the engine and
+**no** `libkeepclone_flutter.so`: it installs on a 32-bit device and
+dies at the first call into the core.
+
+`--target-platform android-arm64,android-x64` is what makes the two
+halves agree, and every row in `doc/toolbox.md` carries it. The tell is
+`unzip -l app-release.apk | grep '\.so'` showing an ABI directory with
+two libraries in it instead of three.
+
+## `rustls-platform-verifier` needs a Kotlin component and a JNI call
+
+```yaml
+trap:
+  binds:
+    - mobile/android/app/build.gradle.kts
+    - core/bindings/flutter/src/android.rs
+```
+
+The crate reaches Android's `X509TrustManager` through
+`org.rustls.platformverifier.CertificateVerifier`, shipped as an AAR
+*inside the `rustls-platform-verifier-android` crate* rather than on
+Maven Central. Gradle has to add a `maven` repository pointing at
+`<crate>/maven`, located through `cargo metadata` — with
+`--filter-platform aarch64-linux-android`, because the crate is a
+dependency only under `cfg(target_os = "android")` and is otherwise not
+in the graph at all — and `metadataSources { artifact() }`, and the
+coordinate must end in `@aar`: without a POM to read packaging from,
+Gradle looks for a `.jar` and reports "Could not find".
+
+Then `android::init_with_env(&mut env, context)` has to run before any
+networking, which means a JNI entry point called from
+`Activity.onCreate` after `System.loadLibrary`. Neither half is a build
+error when it is missing; both are a handshake failure at run time,
+which is where somebody goes looking for a server or a certificate
+problem instead.
+
+## `rustls-platform-verifier` ignores `network_security_config`
+
+```yaml
+trap:
+  binds:
+    - mobile/android/app/src/main/AndroidManifest.xml
+```
+
+It builds its own `TrustManagerFactory` over a `KeyStore`, not the
+config-aware default the framework installs, so the app's declared trust
+anchors never reach it. Measured on API 36: with the app declaring
+`<certificates src="system" />` only, `HttpURLConnection` refused a
+user-installed CA and the core's rustls client accepted it.
+
+Two things follow. The app trusts a CA the person installed whether or
+not it asked to — which is the feature, for a self-hosted product
+(ADR-0042 r5). And narrowing trust — pinning, system roots only,
+per-domain rules — cannot be done in XML; it would have to be built
+inside rustls. This manifest therefore declares nothing about trust, and
+a `res/xml/network_security_config.xml` appearing here would be a claim
+the core does not honour.
+
+## A headless emulator boots with the user locked, and hides every app
+
+```yaml
+trap:
+  binds:
+    - mobile/android/app/src/main/AndroidManifest.xml
+```
+
+`emulator -no-window` on an API 36 image leaves user 0 in
+`RUNNING_LOCKED`, and while the user is locked the package manager hides
+every component that is not direct-boot-aware. `am start` then answers
+`Error type 3 / Activity class {…} does not exist` and `monkey` answers
+`No activities found to run`, although `dumpsys package` lists the
+activity and its `MAIN`/`LAUNCHER` filter — which sends you looking for
+a manifest bug that is not there.
+
+`adb shell dumpsys user | grep State:` is the tell. A `KEYCODE_WAKEUP`
+followed by keyevent 82 moves it to `RUNNING_UNLOCKED`, after which the
+same command works. Nothing about this is specific to this app: a stock
+`flutter create` app fails identically.
+
+## Running it
+
+```sh
+cd core && ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 \
+  cargo ndk -t arm64-v8a -t x86_64 \
+    -o ../mobile/android/app/src/main/jniLibs \
+    build --release -p keepclone-flutter
+cd mobile && fvm flutter build apk --release \
+  --target-platform android-arm64,android-x64
+adb install -r mobile/build/app/outputs/flutter-apk/app-release.apk
+adb logcat -d -s keepclone:*       # the verifier's init code
+```
+
+`arm64-v8a` is cross-built and its ELF checked; it is never executed
+here, because there is no arm64 system image on this machine and no arm
+device. `doc/toolbox.md` at the repository root carries each line with
+the question it answers.

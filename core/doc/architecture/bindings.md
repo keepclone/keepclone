@@ -12,7 +12,7 @@ bindings/wasm:      wasm-bindgen; crate-type cdylib; bytes as Uint8Array,
 bindings/flutter:   flutter_rust_bridge 2.13.0; crate-type cdylib +
                     staticlib; api.rs is what the generator reads,
                     frb_generated.rs what it wrote; the Dart half is
-                    frontend/packages/keepclone_core/lib/src/rust/
+                    mobile/packages/keepclone_core/lib/src/rust/
 ```
 
 ## What is committed, and why
@@ -41,12 +41,28 @@ wasm:
 flutter:
   build:  cd core && cargo build -p keepclone-flutter
           # core/target/debug/libkeepclone_flutter.so
-  test:   cd frontend/packages/keepclone_core && fvm flutter test
+  test:   cd mobile/packages/keepclone_core && fvm flutter test
           # opens the .so through ExternalLibrary.open; KEEPCLONE_CORE_LIB
           # names another file; fails, not skips, when it is not built
-  regen:  cd frontend/packages/keepclone_core \
+  regen:  cd mobile/packages/keepclone_core \
               && flutter_rust_bridge_codegen generate
+  phone:  cd core && ANDROID_NDK_HOME=… cargo ndk -t arm64-v8a -t x86_64 \
+              -o ../mobile/android/app/src/main/jniLibs \
+              build --release -p keepclone-flutter
+  lint:   cd core && ANDROID_NDK_HOME=… \
+              cargo ndk -t x86_64 clippy -p keepclone-flutter -- -D warnings
+          # the only line that compiles src/android.rs at all
 ```
+
+**The crate has an Android-only half.** `src/android.rs` is behind
+`#[cfg(target_os = "android")]` — the JNI entry point that hands
+`rustls-platform-verifier` a `JNIEnv` and the app `Context`
+(ADR-0042) — and no host line reaches it: `cargo clippy --all-targets`
+compiles it out and `cargo fmt` does not walk it. Its dependencies,
+`jni` and `rustls-platform-verifier`, are declared under the same `cfg`
+and are the one thing this crate names that is not the facade. Lint it
+with the `lint:` line above, or a warning in it surfaces for the first
+time in a cross build somebody runs later.
 
 The native `cargo` lines never see the wasm target: `cargo clippy
 --all-targets` compiles every binding crate for the host, so the Flutter
@@ -103,18 +119,18 @@ recorded beside the old number in
 trap:
   binds:
     - core/bindings/flutter/Cargo.toml
-    - frontend/packages/keepclone_core/pubspec.yaml
-    - frontend/packages/keepclone_core/pubspec.lock
+    - mobile/packages/keepclone_core/pubspec.yaml
+    - mobile/packages/keepclone_core/pubspec.lock
 ```
 
 The generator, the `flutter_rust_bridge` crate in
 `core/bindings/flutter/Cargo.toml` (`=2.13.0`) and the pub package in
-`frontend/packages/keepclone_core/pubspec.yaml` (`2.13.0`, no caret) have
+`mobile/packages/keepclone_core/pubspec.yaml` (`2.13.0`, no caret) have
 to agree, and the library refuses to start at run time when the Dart and
 Rust halves differ — so a caret on either side is a future failure the
 analyzer cannot see. The number is tied to the Flutter pin through the
 Dart package's SDK constraint: 2.13.0 needs Dart `>=3.9.2`, which Flutter
-3.41.9 (`frontend/.fvmrc`, ADR-0010) ships and 3.32.0 did not — the pin
+3.41.9 (`mobile/.fvmrc`, ADR-0010) ships and 3.32.0 did not — the pin
 moved to 2.13.0 with that Flutter bump. A bump moves all three in one
 commit, regenerates both halves, and follows — never precedes — a
 Flutter bump.
@@ -186,6 +202,40 @@ binding exposes is a struct with a plain `kind` enum and a `message` —
 `FrbException` that a caller switches on. `usize` crosses as `BigInt`
 unless the 64-bit option is on, so `hkdf_sha256` takes `length: u32`.
 
+## `flutter_rust_bridge` turns a failing Dart callback into a Rust panic
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/api.rs
+```
+
+An `impl Fn(T) -> DartFnFuture<U>` argument is assumed infallible. When
+the Dart side throws — or cannot answer because the isolate is going
+away, which happens on every app exit — the Rust future does not get an
+`Err`; it panics, and the caller sees `PanicException(Dart throws
+exception but Rust side assume it is not failable: …)`.
+
+Any callback that can fail has to carry its own result type in `U` and
+be mapped on the Rust side. It is half of why the core's `Http` port is
+not filled from Dart on a phone (ADR-0042): a port whose only failure is
+`Unreachable` cannot absorb a panic.
+
+## The bridge drops a callback written as a fully-qualified path
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/api.rs
+```
+
+`flutter_rust_bridge_codegen` matches `DartFnFuture` by name. Written as
+`flutter_rust_bridge::DartFnFuture<String>` the parameter is not
+recognised, and the generator **silently omits the whole function** from
+both halves — no warning, no error, an exit code of 0, and a missing
+Dart method discovered at the call site. `use
+flutter_rust_bridge::DartFnFuture;` and the bare name is the fix.
+
 ## The generated Rust needs `unsafe`, and the workspace forbids it
 
 ```yaml
@@ -225,7 +275,7 @@ so both write the same bytes.
 ```yaml
 trap:
   binds:
-    - frontend/packages/keepclone_core/**
+    - mobile/packages/keepclone_core/**
 ```
 
 `RustLib.kDefaultExternalLibraryLoaderConfig` points at

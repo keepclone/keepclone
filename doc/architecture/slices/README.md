@@ -1,12 +1,18 @@
 # The slice registries
 
-Three registries, one per component, and one schema over all of them:
+Four registries, one per component, and one schema over all of them:
 
 | Registry | Covers | Page |
 |---|---|---|
 | [`frontend/doc/slices/`](../../../frontend/doc/slices/README.md) | `frontend/lib`, `frontend/test` | how the client is cut |
 | [`backend/doc/slices/`](../../../backend/doc/slices/README.md) | `backend/src/main`, `backend/src/test` | how the server is cut |
-| [`core/doc/slices/`](../../../core/doc/slices/README.md) | `core/crates`, `core/bindings`, `frontend/packages/keepclone_core` | how the core is cut |
+| [`core/doc/slices/`](../../../core/doc/slices/README.md) | `core/crates`, `core/bindings`, `mobile/packages/keepclone_core` | how the core is cut |
+| [`mobile/doc/slices/`](../../../mobile/doc/slices/README.md) | `mobile/lib`, `mobile/test`, `mobile/tool/measure` | how the shell is cut |
+
+The Dart binding package sits under `mobile/` and belongs to the
+**core's** registry, not the shell's: it is the generated half of a seam
+whose other half is a Rust crate. Where a package lives says where `fvm`
+can run, not which component owns it.
 
 The format is [`schema.yml`](schema.yml) beside this page, and
 `cairn arch check` is what says a registry is still true — a field the

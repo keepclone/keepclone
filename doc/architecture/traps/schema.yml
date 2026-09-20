@@ -104,6 +104,7 @@ scanned:
 
   roots:
     - doc/
+    - mobile/doc/
     - frontend/doc/
     - backend/doc/
     - core/doc/

@@ -29,3 +29,13 @@ expect_used = "deny"
 # (`doc/toolbox.md`): the library refuses to start when the halves differ.
 flutter_rust_bridge = "=2.13.0"
 keepclone-core = { workspace = true }
+
+# The one thing the core cannot do for itself on a phone: hand the TLS
+# verifier a JVM (ADR-0042). `rustls-platform-verifier` is the same
+# crate `reqwest` verifies with, and `init_with_env` sets the context it
+# reads — so the version has to stay the one cargo unifies on, or the
+# call would fill a second crate's global and the first would still be
+# empty.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+rustls-platform-verifier = "0.7"

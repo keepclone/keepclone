@@ -4,12 +4,7 @@ kind: decision
 title: The phone's TLS is rustls on ring, with the platform verifier
 area: build
 status: accepted
-built: none
-built_note: >-
-  Nothing in the tree resolves this yet. The crate features, the
-  provider install, the verifier's Android component and the JNI call
-  before the first request land together with the build-chain unit of
-  `F100`.
+built: full
 decided: 2026-09-20
 rationale:
   - id: r1
@@ -105,10 +100,20 @@ A waiver reachable from a settings screen is worth more to whoever wants
 to read the traffic than to the person who owns the notes, and installing
 a CA is a step the OS already guides someone through.
 
-Plain `http://` is a different question and not TLS's business. The spike
-measured nothing about it — Android refuses cleartext by default, and
-whether a cleartext base URL reaches a server at all from the phone is
-for `U009` to confirm.
+Plain `http://` is a different question and not TLS's business, and the
+answer is that it works. Measured from a release build on API 36, with
+the app declaring neither `usesCleartextTraffic` nor a
+`networkSecurityConfig`: a `GET` through the core's own client to a
+plain `http://` server answered `200`. Android's cleartext policy binds
+the platform's own stacks — `HttpURLConnection`, `OkHttp`, WebView, and
+anything else that reads the network security configuration — and the
+core is not one of them: it opens its own sockets from Rust, as it does
+for TLS, and the same independence that makes ADR-0042's trust
+behaviour possible makes the cleartext policy miss it too.
+
+So nothing has to be declared for a `http://` base URL to reach a
+server, and nothing prevents one either. Whether the product *offers*
+one is a separate decision this record does not take.
 
 ## Why
 

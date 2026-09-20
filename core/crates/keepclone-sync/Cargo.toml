@@ -25,6 +25,10 @@ thiserror = { workspace = true }
 # `fetch`, and F099's.
 [target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
 reqwest = { workspace = true }
+# Named here and not only in the workspace root because the adapter
+# installs the provider itself: `rustls-no-provider` leaves the process
+# without one, and building a client without one panics (ADR-0042).
+rustls = { workspace = true }
 
 [dev-dependencies]
 keepclone-crypto = { workspace = true }

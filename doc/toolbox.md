@@ -44,8 +44,9 @@ here is still true but a reader:
 
 ## Is the code still good?
 
-`fvm` runs from inside `frontend/` and nowhere else, which is why each
-line below carries its own `cd`; the shortened form is what
+`fvm` runs from inside a tree that pins Flutter — `frontend/` and
+`mobile/`, each with its own `.fvmrc` — and nowhere else, which is why
+each line below carries its own `cd`; the shortened form is what
 `cairn guard bash` exists to refuse. These are the lines
 [`CLAUDE.md`](../CLAUDE.md) carries, and it carries them because they
 were got wrong twice
@@ -434,13 +435,13 @@ Installs the generator for the Flutter binding, outside the repository,
 at the one version that works: `flutter_rust_bridge` has to be the same
 version on three sides — the generator, the `flutter_rust_bridge` crate
 in `core/bindings/flutter/Cargo.toml` and the `flutter_rust_bridge` pub
-package in `frontend/packages/keepclone_core/pubspec.yaml` — and the
+package in `mobile/packages/keepclone_core/pubspec.yaml` — and the
 library refuses to start when the Dart and Rust halves disagree
 ([ADR-0010](adr/0010-toolchains-pinned-in-repo.md)). Both manifests pin
 `2.13.0` exactly, so this line types it too; a bump changes all three
 in one commit and regenerates. The Dart package ties the number to the
 Flutter pin through its SDK constraint (2.13.0 needs Dart `>=3.9.2`),
-so a bump here follows a bump of `frontend/.fvmrc`, never precedes it.
+so a bump here follows a bump of `mobile/.fvmrc`, never precedes it.
 Needs the network once. Not needed to build or test the core: the
 generated code on both sides is committed, and only regenerating needs
 the tool.
@@ -450,10 +451,10 @@ cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
 flutter_rust_bridge_codegen --version
 ```
 
-### `cd frontend/packages/keepclone_core && flutter_rust_bridge_codegen generate`
+### `cd mobile/packages/keepclone_core && flutter_rust_bridge_codegen generate`
 
 **Who** both · **Reference**
-[`frontend/packages/keepclone_core/flutter_rust_bridge.yaml`](../frontend/packages/keepclone_core/flutter_rust_bridge.yaml)
+[`mobile/packages/keepclone_core/flutter_rust_bridge.yaml`](../mobile/packages/keepclone_core/flutter_rust_bridge.yaml)
 
 Regenerates both halves of the Flutter binding from
 `core/bindings/flutter/src/api.rs`: `frb_generated.rs` beside it and
@@ -465,16 +466,16 @@ tracked, so `cargo test` needs no generator installed and the done gate
 can ask whether regenerating changes anything:
 
 ```sh
-cd frontend/packages/keepclone_core && flutter_rust_bridge_codegen generate
-cd frontend/packages/keepclone_core && flutter_rust_bridge_codegen generate \
+cd mobile/packages/keepclone_core && flutter_rust_bridge_codegen generate
+cd mobile/packages/keepclone_core && flutter_rust_bridge_codegen generate \
   && git -C ../../.. status --porcelain core/bindings/flutter \
-       frontend/packages | grep -v '^??' | wc -l        # 0 when nothing moved
+       mobile/packages | grep -v '^??' | wc -l        # 0 when nothing moved
 ```
 
 The generator formats what it writes on both sides itself: a bare
 `rustfmt`, which `core/rustfmt.toml` holds to the crates' 2024 style
 edition so that `cargo fmt --check` agrees with it, and `dart format`
-through `fvm`, which it finds by walking up to `frontend/.fvmrc` — it
+through `fvm`, which it finds by walking up to `mobile/.fvmrc` — it
 needs no `dart` on the `PATH`. On its first run it also installs
 `cargo-expand` for itself and runs `fvm install`, which is why that run
 takes minutes and needs the network; later runs take seconds. The
@@ -491,18 +492,19 @@ Builds the Flutter binding for the host into
 `core/target/debug/libkeepclone_flutter.so`, which is what the Dart
 package's test loads. It is the fast answer to "does `api.rs` still
 compile against the facade" and the step before the package's test;
-`cargo clippy --all-targets` covers the same crate for lints. The
-Android and iOS builds of the same crate come with the platform glue
-that is not here yet.
+`cargo clippy --all-targets` covers the same crate for lints. It builds
+for the host only: the Android cross build is `cargo ndk`'s row below,
+and it is the one that compiles the crate's `cfg(target_os =
+"android")` half.
 
 ```sh
 cd core && cargo build -p keepclone-flutter
 ```
 
-### `cd frontend/packages/keepclone_core && fvm flutter test`
+### `cd mobile/packages/keepclone_core && fvm flutter test`
 
 **Who** both · **Reference**
-[`frontend/packages/keepclone_core/test/crypto_vectors_test.dart`](../frontend/packages/keepclone_core/test/crypto_vectors_test.dart)
+[`mobile/packages/keepclone_core/test/crypto_vectors_test.dart`](../mobile/packages/keepclone_core/test/crypto_vectors_test.dart)
 
 The core through the Flutter binding, on the host: the test opens the
 library `cargo build -p keepclone-flutter` produced — through
@@ -515,15 +517,168 @@ Dart side of the bridge agrees with the Dart reference, byte for byte.
 It fails, not skips, when the library is not built.
 
 `fvm` works from the package directory because fvm 4 walks up to
-`frontend/.fvmrc`; the same three lines analyze and format the package,
-which `cd frontend && fvm flutter analyze` does not reach, since a
+`mobile/.fvmrc`; the same three lines analyze and format the package,
+which `cd mobile && fvm flutter analyze` does not reach, since a
 package is its own pub root.
 
 ```sh
 cd core && cargo build -p keepclone-flutter
-cd frontend/packages/keepclone_core && fvm flutter test
-cd frontend/packages/keepclone_core && fvm flutter analyze
-cd frontend/packages/keepclone_core && fvm dart format .
+cd mobile/packages/keepclone_core && fvm flutter test
+cd mobile/packages/keepclone_core && fvm flutter analyze
+cd mobile/packages/keepclone_core && fvm dart format .
+```
+
+### `cd mobile && fvm flutter analyze`
+
+**Who** both · **Reference** [`mobile/CLAUDE.md`](../mobile/CLAUDE.md)
+
+Static analysis over the Android shell, and a gate rather than an
+opinion: a change is not done while this is not clean. It does not reach
+`mobile/packages/keepclone_core`, which is its own pub root and has the
+three lines above.
+
+```sh
+cd mobile && fvm flutter analyze
+```
+
+### `cd mobile && fvm flutter test`
+
+**Who** both · **Reference** [`mobile/CLAUDE.md`](../mobile/CLAUDE.md)
+
+The shell's unit and widget tests. It collects `mobile/test` and only
+that, and **it passes with no core library built** — a fresh checkout
+runs it before anything has been cross-compiled, so what the core would
+answer is injected rather than loaded. The check that does need the
+library is the next row.
+
+```sh
+cd mobile && fvm flutter test
+```
+
+### `cd mobile && fvm flutter test tool/measure`
+
+**Who** both · **Reference**
+[`mobile/doc/slices/app/app.md`](../mobile/doc/slices/app/app.md)
+
+The shell's side of the bridge against the real core, on the host and
+with no device: it opens
+`core/target/debug/libkeepclone_flutter.so` by path —
+`KEEPCLONE_CORE_LIB` names another file — and asks the core its version
+through the generated Dart. It fails, not skips, when the library is not
+there, which is why it is a test root of its own and out of the default
+suite's reach.
+
+It is what a `linux/` desktop runner would otherwise have been for, and
+it costs nineteen generated files fewer.
+
+```sh
+cd core && cargo build -p keepclone-flutter
+cd mobile && fvm flutter test tool/measure
+```
+
+### `cd mobile && fvm dart format .`
+
+**Who** both · **Reference** [`mobile/CLAUDE.md`](../mobile/CLAUDE.md)
+
+Formats the shell. `--output=none --set-exit-if-changed` is the same
+question as a check rather than a fix, which is the form a done gate
+uses.
+
+```sh
+cd mobile && fvm dart format .
+cd mobile && fvm dart format --output=none --set-exit-if-changed .
+```
+
+### `cargo install cargo-ndk --version 4.1.2 --locked`
+
+**Who** both · **Reference** [`core/CLAUDE.md`](../core/CLAUDE.md)
+
+Installs the cross-compilation driver for Android, outside the
+repository, at the version the phone build was proven with
+([ADR-0010](adr/0010-toolchains-pinned-in-repo.md)). It is what puts the
+NDK's clang, linker and `CMAKE_TOOLCHAIN_FILE` in front of cargo for one
+ABI at a time; without it a `--target aarch64-linux-android` build stops
+in `libsqlite3-sys`'s build script, because `rusqlite` is `bundled` and
+SQLite's C is compiled per ABI whatever else the build does. Needs the
+network once. Not needed to build or test the core for the host.
+
+```sh
+cargo install cargo-ndk --version 4.1.2 --locked
+cargo ndk --version
+```
+
+### `cd core && cargo ndk -t arm64-v8a -t x86_64 -o <jniLibs> build --release -p keepclone-flutter`
+
+**Who** both · **Reference**
+[`core/doc/architecture/bindings.md`](../core/doc/architecture/bindings.md)
+
+Cross-builds the Flutter binding for the shipped ABIs and copies each
+`.so` into the app's `jniLibs/`, which Gradle packs and nothing else
+generates. `armeabi-v7a` is measured but not shipped. `ANDROID_NDK_HOME`
+names the NDK rather than letting `cargo-ndk` take the highest one it
+finds under the SDK, so the build does not move when another NDK is
+installed beside it.
+
+**`jniLibs/` is stale until this is run.** Gradle does not drive cargo,
+so a Rust change that has not been through this line is simply not in
+the APK — and the app will run happily on the previous `.so`. A Rust
+edit costs about 11 s to reach the device and restarts the app; Flutter's
+hot reload is Dart-only.
+
+```sh
+cd core && ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 \
+  cargo ndk -t arm64-v8a -t x86_64 \
+    -o ../mobile/android/app/src/main/jniLibs \
+    build --release -p keepclone-flutter
+file ../mobile/android/app/src/main/jniLibs/arm64-v8a/libkeepclone_flutter.so
+```
+
+### `cd core && cargo ndk -t x86_64 clippy -p keepclone-flutter -- -D warnings`
+
+**Who** both · **Reference**
+[`core/doc/architecture/bindings.md`](../core/doc/architecture/bindings.md)
+
+Lints the half of the binding crate the host never compiles.
+`core/bindings/flutter/src/android.rs` is behind
+`#[cfg(target_os = "android")]`, so `cargo clippy --all-targets` walks
+past it and `cargo fmt` does not format it: a warning in it survives
+every host line and surfaces only in a cross build. `cargo ndk` takes a
+cargo subcommand, so one ABI is enough to put the Android `cfg` in front
+of clippy.
+
+```sh
+cd core && ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 \
+  cargo ndk -t x86_64 clippy -p keepclone-flutter -- -D warnings
+```
+
+### `cd mobile && fvm flutter build apk --release`
+
+**Who** both · **Reference**
+[`mobile/doc/architecture/android-build.md`](../mobile/doc/architecture/android-build.md)
+
+Builds the release APK, packing whatever is in `jniLibs/` at that
+moment — run the `cargo ndk` row first or the APK carries the previous
+library. **The release build is the one that proves anything**: a debug
+core library is ten times slower and nineteen times larger, and the
+debug manifest declares permissions the release one does not.
+
+**`--target-platform` is not optional here.** Without it Flutter adds an
+`armeabi-v7a` slice carrying its own engine and no core library, because
+`ndk { abiFilters }` governs only what Gradle packs out of `jniLibs/`.
+The result installs on a 32-bit device and dies at the first call into
+the core.
+
+`aapt dump permissions` answers what the *merged* manifest declares,
+which is the only form of the question worth asking; reading
+`AndroidManifest.xml` in the source tree answers a different one.
+
+```sh
+cd mobile && fvm flutter build apk --release \
+  --target-platform android-arm64,android-x64
+$ANDROID_HOME/build-tools/35.0.0/aapt dump permissions \
+  build/app/outputs/flutter-apk/app-release.apk
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+adb logcat -d -s keepclone:*
 ```
 
 ---
