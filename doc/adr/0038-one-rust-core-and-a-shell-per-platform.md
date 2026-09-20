@@ -15,7 +15,7 @@ built_note: >-
   `Image` ports, the DOM shell, the re-plumbed Flutter shell, and the
   deletion of the Dart underside.
 decided: 2026-09-16
-revised: [2026-09-16, 2026-09-17]
+revised: [2026-09-16, 2026-09-17, 2026-09-20]
 rationale:
   - id: r1
     kind: preference
@@ -48,7 +48,9 @@ rationale:
       screen draws and the commands it accepts. A list is a projection
       the core hands out in windows, never a list, because a browser
       loads cards as the user scrolls and a phone holds more; layout
-      stays in the shell, fed windows in order.
+      stays in the shell, fed windows in order. What the core holds is
+      rule state. A screen's own view state and the platform glue under
+      it stay in the shell, in its platform's state library.
   - id: r5
     kind: logical
     claim: >-
@@ -201,6 +203,21 @@ of this kind and moves down. The rule the root `CLAUDE.md` states as a
 lint, that presentation carries no business logic, becomes a language
 boundary.
 
+**Three kinds of state, not two.** *Rule state* is the core's: which
+notes a view holds and in what order, what a card shows, every editor
+operation and undo, a remote edit merging in, how a sync status is
+classified and when a pass is due. *View state* is the shell's, in its
+platform's own state library: selection, an open sheet, a scroll
+offset, focus, the text controller, and several core streams combined
+into one screen's state — so a Flutter cubit and a React hook each stay
+what they are, and what neither may hold is a rule. *Platform glue* is
+the shell's as well and is not presentation: the keychain, lifecycle
+observers, pickers, the theme, the composition root, and the
+hand-written interface in front of the bindings with its fakes. Read
+with two kinds only, view state is unplaced, and a criterion drawn from
+directories then pushes it into the core, where it becomes a state
+container library written a second time.
+
 **A list is a projection.** The core opens a view, reports its size, and
 answers for a range of it; it tells the shell which ranges changed. A card
 is what a card draws, not the document. The browser asks for the next
@@ -279,6 +296,15 @@ keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
 
 ## Revisions
+
+- **2026-09-20** — r4 says which state stays in a shell: rule state is
+  the core's, view state and platform glue are the shell's. Drawing the
+  cut for `F100` found that two kinds leave a screen's own state
+  unplaced; the argument is in
+  [`2026-09-20-shell-over-the-core-the-cut-and-the-order.md`](../design-notes/2026-09-20-shell-over-the-core-the-cut-and-the-order.md)
+  and in
+  [`2026-09-20-working-over-the-bridge.md`](../design-notes/2026-09-20-working-over-the-bridge.md),
+  which drove one slice across the bridge.
 
 - **2026-09-17** — r7 puts the Flutter shell (`F100`) ahead of the DOM
   shell (`F099`): the phone shell is the shortest way back to an app
