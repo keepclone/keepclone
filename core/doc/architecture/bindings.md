@@ -237,3 +237,30 @@ well. `ExternalLibrary` itself is not exported by
 `package:flutter_rust_bridge`'s public entry in 2.13.0, only by
 `flutter_rust_bridge_for_generated.dart`; the package's barrel re-exports
 it so a caller needs one import.
+
+## The wasm bundle carries no Loro until a caller reaches the account
+
+```yaml
+trap:
+  binds:
+    - core/bindings/wasm/Cargo.toml
+    - core/bindings/wasm/src/**
+    - core/crates/keepclone-core/Cargo.toml
+```
+
+`keepclone-sync` is an unconditional dependency of the facade and it
+depends on `keepclone-document`, so Loro is in the browser build's
+dependency graph whether or not anything there calls it. Reading the
+graph, the natural conclusion is that the bundle carries it. It does not:
+`keepclone_wasm.wasm` contains **no Loro symbol at all**, because nothing
+reachable from the binding's exports calls into the crate and the linker
+drops the code. Measured by attributing each function body in the wasm
+name section to the crate that wrote it: of the 1910 KiB code section,
+roughly 1500 KiB is SQLite and 80 KiB is `keepclone-crypto`.
+
+What the graph costs is compile time, not bytes. What *does* cost bytes
+is the first browser caller that reaches the account: a module linking
+`Account` measures 2986 KiB of Loro, 53.6 % of its code section, taking
+the module from 1733 KiB to 5049 KiB after `wasm-opt` (551 KiB to
+1389 KiB brotli). Budget that against the account arriving in the
+browser, not against the dependency being declared.

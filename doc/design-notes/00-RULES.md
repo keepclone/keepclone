@@ -60,3 +60,9 @@ produced and what stayed open.
   and the iteration loop measured, `freezed` taken on two readings of the
   same event, the `linux/` runner refused, and the application API
   proposed as commands in and one event enum out.
+- [`2026-09-20-the-same-slice-through-a-worker.md`](2026-09-20-the-same-slice-through-a-worker.md)
+  — the same slice behind a `postMessage`: twelve message types crossing
+  unaltered, the `.d.ts` the build itself writes, the actor thread and its
+  runtime gone with nothing in their place, the crossing measured cheaper
+  than the bridge's, the whole-document write per keystroke measured
+  thirty times worse in wasm, and the open note no pass pushes.
