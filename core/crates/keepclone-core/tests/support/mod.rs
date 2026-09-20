@@ -1,0 +1,104 @@
+//! What the facade's tests share: the secret store a shell would fill,
+//! in memory, a database file of its own, and a way to run a future
+//! without a runtime.
+#![allow(dead_code)]
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::pin::pin;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::{Context, Poll, Waker};
+
+use keepclone_core::{SecureStore, SecureStoreError};
+
+/// Runs a future to completion on this thread. Nothing a test hands in
+/// here ever waits on a wake-up: the fakes answer at once.
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return output;
+        }
+    }
+}
+
+static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
+
+/// A database file of its own, removed when a test opens it again.
+pub fn temporary_location() -> String {
+    let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+    let path: PathBuf = std::env::temp_dir().join(format!(
+        "keepclone-core-{}-{number}.sqlite",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    path.to_str().unwrap_or_default().to_owned()
+}
+
+/// The platform's secret store in memory. Clones share the entries, so
+/// a test hands one to the code and keeps one to look at.
+#[derive(Clone, Default)]
+pub struct FakeSecureStore {
+    entries: Rc<RefCell<BTreeMap<String, String>>>,
+    refusal: Rc<RefCell<Option<SecureStoreError>>>,
+}
+
+impl FakeSecureStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Makes every call from now on answer `error`, which is how a test
+    /// drives a locked keychain.
+    pub fn refuse_with(&self, error: SecureStoreError) {
+        *self.refusal.borrow_mut() = Some(error);
+    }
+
+    /// What the store holds under `name`, read without a future.
+    pub fn peek(&self, name: &str) -> Option<String> {
+        self.entries.borrow().get(name).cloned()
+    }
+
+    /// The names the store holds, in order.
+    pub fn names(&self) -> Vec<String> {
+        self.entries.borrow().keys().cloned().collect()
+    }
+
+    fn refusal(&self) -> Result<(), SecureStoreError> {
+        match self.refusal.borrow().clone() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
+impl SecureStore for FakeSecureStore {
+    async fn read(
+        &self,
+        name: &str,
+    ) -> Result<Option<String>, SecureStoreError> {
+        self.refusal()?;
+        Ok(self.peek(name))
+    }
+
+    async fn write(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(), SecureStoreError> {
+        self.refusal()?;
+        self.entries
+            .borrow_mut()
+            .insert(name.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    async fn remove(&self, name: &str) -> Result<(), SecureStoreError> {
+        self.refusal()?;
+        self.entries.borrow_mut().remove(name);
+        Ok(())
+    }
+}

@@ -194,3 +194,63 @@ fn a_transaction_that_succeeds_is_committed() {
 
     assert_eq!(storage.get("whole").unwrap().as_deref(), Some("written"));
 }
+
+fn row_count(storage: &mut Storage, table: &str) -> i64 {
+    storage
+        .transaction(|transaction| {
+            let sql = format!("SELECT count(*) FROM {table}");
+            Ok::<_, StorageError>(
+                transaction.query_row(&sql, [], |r| r.get(0))?,
+            )
+        })
+        .unwrap()
+}
+
+#[test]
+fn clearing_the_account_data_empties_a_table_this_code_never_names() {
+    let mut storage = Storage::open(":memory:").unwrap();
+    storage.migrate().unwrap();
+    storage
+        .transaction(|transaction| {
+            transaction.execute(
+                "INSERT INTO sync_records (record_id, type, document) \
+                 VALUES ('a-record', 'note', x'00')",
+                [],
+            )?;
+            Ok::<_, StorageError>(())
+        })
+        .unwrap();
+
+    storage.clear_account_data(&[]).unwrap();
+
+    assert_eq!(row_count(&mut storage, "sync_records"), 0);
+}
+
+#[test]
+fn clearing_the_account_data_leaves_the_schema_a_migration_would() {
+    let mut storage = Storage::open(":memory:").unwrap();
+    storage.migrate().unwrap();
+
+    storage.clear_account_data(&[]).unwrap();
+
+    assert_eq!(storage.schema_version().unwrap(), LATEST_VERSION);
+    // The step that creates the cursor seeds its one row, and the engine
+    // reads that row rather than creating it.
+    assert_eq!(row_count(&mut storage, "sync_cursor"), 1);
+}
+
+#[test]
+fn clearing_the_account_data_keeps_the_meta_rows_it_is_given() {
+    let mut storage = Storage::open(":memory:").unwrap();
+    storage.migrate().unwrap();
+    storage.set("device_id", "a-device").unwrap();
+    storage.set("peer_id", "an-account 7").unwrap();
+
+    storage.clear_account_data(&["device_id"]).unwrap();
+
+    assert_eq!(
+        storage.get("device_id").unwrap().as_deref(),
+        Some("a-device")
+    );
+    assert_eq!(storage.get("peer_id").unwrap(), None);
+}

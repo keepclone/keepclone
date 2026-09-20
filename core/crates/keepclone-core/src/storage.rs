@@ -39,6 +39,15 @@ impl Storage {
         Ok(self.0.set(key, value)?)
     }
 
+    /// Empties every table, keeping the `meta` rows `keep_meta_keys`
+    /// names: what a sign-out leaves behind is what it lists there.
+    pub fn clear_account_data(
+        &mut self,
+        keep_meta_keys: &[&str],
+    ) -> Result<(), StorageError> {
+        Ok(self.0.clear_account_data(keep_meta_keys)?)
+    }
+
     pub fn close(self) -> Result<(), StorageError> {
         Ok(self.0.close()?)
     }

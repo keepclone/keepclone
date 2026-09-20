@@ -89,6 +89,40 @@ impl Storage {
         Ok(())
     }
 
+    /// Empties the database of everything but the `meta` rows
+    /// `keep_meta_keys` names, leaving a file in the shape a freshly
+    /// migrated one has. The database has to be migrated already.
+    ///
+    /// **Every table is dropped and the schema built again, rather than
+    /// a list of tables being emptied.** A table a later migration step
+    /// adds is cleared by this code unchanged, and a step that seeds a
+    /// row seeds it again — a `DELETE FROM` over the tables found would
+    /// leave the seeded row gone and the next reader without it.
+    pub fn clear_account_data(
+        &mut self,
+        keep_meta_keys: &[&str],
+    ) -> Result<(), StorageError> {
+        let mut kept = Vec::new();
+        for key in keep_meta_keys {
+            if let Some(value) = self.get(key)? {
+                kept.push(((*key).to_owned(), value));
+            }
+        }
+        let transaction = self.connection.transaction()?;
+        for table in table_names(&transaction)? {
+            transaction.execute_batch(&format!("DROP TABLE \"{table}\""))?;
+        }
+        migrations::rebuild(&transaction)?;
+        for (key, value) in &kept {
+            transaction.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Runs `work` on the connection inside one transaction: committed
     /// when it returns `Ok`, rolled back when it returns `Err` or panics. What a crate other than
     /// this one writes, it writes through here, so its effects land
@@ -112,6 +146,17 @@ impl Storage {
         self.connection.close().map_err(|(_, error)| error)?;
         Ok(())
     }
+}
+
+/// Every table this database holds, SQLite's own bookkeeping aside.
+fn table_names(connection: &Connection) -> Result<Vec<String>, StorageError> {
+    let mut statement = connection.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' \
+         AND name NOT LIKE 'sqlite_%'",
+    )?;
+    let names: Result<Vec<String>, _> =
+        statement.query_map([], |row| row.get(0))?.collect();
+    Ok(names?)
 }
 
 /// What can go wrong between a caller and the file.

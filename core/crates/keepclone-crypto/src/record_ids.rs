@@ -1,4 +1,5 @@
-//! Derives the record ids that are not stored anywhere.
+//! The ids a client makes for itself: the ones derived because they are
+//! stored nowhere, and the ones drawn at random.
 //!
 //! A device joining an account years after it was created has to find the
 //! settings record without asking the server which one it is — the server
@@ -6,14 +7,24 @@
 //! ADR-0018, and shaped as a v4 UUID so it is indistinguishable in form
 //! from the random ids around it.
 
-use crate::KdfFailure;
 use crate::kdf::hkdf_sha256;
+use crate::{KdfFailure, RandomFailure, random};
 
 const UUID_LENGTH: usize = 16;
 
 /// The account's settings record: the one id every client can compute.
 pub fn settings_id(id_key: &[u8]) -> Result<String, KdfFailure> {
     derive(id_key, "settings")
+}
+
+/// A uniformly random v4 UUID: the id of a record this device creates,
+/// the idempotency key a change is stored under, or the id a device
+/// calls itself by. Drawn rather than derived, and in the same shape as
+/// every derived id, so neither stands out among the other.
+pub fn random_uuid_v4() -> Result<String, RandomFailure> {
+    let mut bytes = [0; UUID_LENGTH];
+    random::fill(&mut bytes)?;
+    Ok(as_uuid_v4(bytes))
 }
 
 fn derive(id_key: &[u8], info: &str) -> Result<String, KdfFailure> {

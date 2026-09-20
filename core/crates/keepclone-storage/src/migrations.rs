@@ -92,6 +92,20 @@ const MIGRATIONS: &[&str] = &[
 /// The version a freshly migrated file carries.
 pub const LATEST_VERSION: u32 = MIGRATIONS.len() as u32;
 
+/// Builds the whole schema inside a transaction the caller holds: every
+/// step's SQL in order, then the version they leave behind.
+///
+/// A step that seeds a row seeds it again, which is why
+/// [`crate::Storage::clear_account_data`] rebuilds rather than emptying
+/// the tables it finds.
+pub fn rebuild(connection: &Connection) -> Result<(), StorageError> {
+    for sql in MIGRATIONS {
+        connection.execute_batch(sql)?;
+    }
+    connection.pragma_update(None, "user_version", LATEST_VERSION)?;
+    Ok(())
+}
+
 pub fn current_version(connection: &Connection) -> Result<u32, StorageError> {
     let found: i64 =
         connection

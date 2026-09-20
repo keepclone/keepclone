@@ -7,7 +7,10 @@
 //! moved rather than "the unlock" — and, natively, the `Account`: notes
 //! edited through a session, labels, device names, the settings record,
 //! and the passes that sync them. The browser's side of the account comes
-//! with the task that has a caller for it.
+//! with the task that has a caller for it. Beside those, the two things a
+//! device knows before any account is open: the facts it keeps about
+//! itself in its own database, and the `SecureStore` a shell fills with
+//! the platform's secret store.
 //!
 //! Everything crosses as strings and byte slices; errors are enums a
 //! binding can match on, with a message for the person behind the shell.
@@ -15,6 +18,8 @@
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod account;
 mod crypto;
+mod device;
+mod ports;
 mod storage;
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -32,6 +37,17 @@ pub use keepclone_document::{
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use keepclone_sync::Clock;
+
+/// The facts this device keeps about itself, and the port a shell fills
+/// with its secret store.
+pub use device::{
+    ACCOUNT_SETTINGS_ID_KEY, DEVICE_ID_KEY, DeviceError, KEPT_ON_SIGN_OUT,
+    SERVER_BASE_URL_KEY, account_settings_id, device_id, server_base_url,
+    set_account_settings_id, set_server_base_url,
+};
+pub use ports::{
+    DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
+};
 
 pub use crypto::{
     CryptoError, IdentityKeyPair, Sealed, StretchError, UnlockError,
