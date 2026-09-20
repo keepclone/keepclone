@@ -11,6 +11,7 @@ use keepclone_sync::{Clock, Http, Method};
 use super::keys::read;
 use super::{Account, AccountError};
 use crate::api::{ApiKeyRow, DEVICES_PATH, DeviceRow, KEYS_PATH, MintedKey};
+use crate::secret::SecretString;
 
 /// One device on the account, as a list shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,7 +44,7 @@ pub struct ApiKeyListing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MintedApiKey {
     pub id: String,
-    pub api_key: String,
+    pub api_key: SecretString,
 }
 
 impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {

@@ -41,7 +41,11 @@ impl Storage {
 
     /// Empties every table, keeping the `meta` rows `keep_meta_keys`
     /// names: what a sign-out leaves behind is what it lists there.
-    pub fn clear_account_data(
+    ///
+    /// The crate's own, and deliberately: a shell that could empty the
+    /// database while the secret store went on holding the keyring would
+    /// have a way to strand an account no command of its own offers.
+    pub(crate) fn clear_account_data(
         &mut self,
         keep_meta_keys: &[&str],
     ) -> Result<(), StorageError> {

@@ -10,7 +10,10 @@ src/ports.rs     SecureStore, its two entry names and its error — the
                  port a shell fills with the platform's secret store
 src/device.rs    what this device knows about itself, as `meta` rows:
                  the device id it mints, the account it is bound to,
-                 the server it syncs with; KEPT_ON_SIGN_OUT
+                 the server it syncs with — read by anyone, written by
+                 the lifecycle alone
+src/secret.rs    SecretString: a token, an API key or the recovery code
+                 as a string that redacts itself and zeroizes on drop
 src/api.rs       the account and auth endpoints over the Http port:
                  one request builder, one place a status becomes a kind
 src/enrolment.rs Enrolment<H, S>: server info, create, enrol and its

@@ -12,8 +12,8 @@ mod support;
 use fake_server::FakeServer;
 use keepclone_core::{
     Account, DEVICE_TOKEN_ENTRY, Enrolment, EnrolmentError, KEYRING_ENTRY,
-    NoteOperation, PassOutcome, Storage, account_settings_id, device_id,
-    server_base_url, unlock,
+    NoteOperation, PassOutcome, SecretString, SecureStoreError, Storage,
+    account_settings_id, device_id, server_base_url, unlock,
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_ids::settings_id;
@@ -79,6 +79,12 @@ fn foreign_material() -> (String, String) {
     (material.encode().unwrap(), keyring.recovery_code.clone())
 }
 
+/// A keychain that is there and will not write: a phone that has not
+/// been unlocked since it booted.
+fn locked_keychain() -> SecureStoreError {
+    SecureStoreError::Unavailable("the keychain is locked".to_owned())
+}
+
 #[test]
 fn a_server_says_what_it_is_before_any_secret_is_typed_into_it() {
     let server = FakeServer::new();
@@ -98,7 +104,9 @@ fn a_new_account_is_created_and_enrolled_on_with_no_secret_to_type() {
     let enrolled = block_on(async {
         let mut enrolment = device.enrolment();
         let created = enrolment.create_account(SERVER).await.unwrap();
-        enrolment.enrol(SERVER, &created.api_key, None).await
+        enrolment
+            .enrol(SERVER, created.api_key.reveal(), None)
+            .await
     })
     .unwrap();
 
@@ -121,7 +129,7 @@ fn a_second_device_opens_the_account_with_the_recovery_code() {
         let mut enrolment = first.enrolment();
         let created = enrolment.create_account(SERVER).await.unwrap();
         enrolment
-            .enrol(SERVER, &created.api_key, None)
+            .enrol(SERVER, created.api_key.reveal(), None)
             .await
             .unwrap();
         let code = first.stored_keyring().unwrap().recovery_code.clone();
@@ -345,7 +353,29 @@ fn signing_in_on_another_account_clears_the_records_of_the_first() {
     let server = FakeServer::new();
     let device = Device::new(&server);
     let key = server.mint_api_key();
-    block_on(device.enrolment().enrol(SERVER, &key, None)).unwrap();
+    let clock = ManualClock::new();
+
+    let note_id = block_on(async {
+        let mut enrolment = device.enrolment();
+        enrolment.enrol(SERVER, &key, None).await.unwrap();
+        let mut account = enrolment
+            .open_account(APP_VERSION, clock.clone())
+            .await
+            .unwrap()
+            .account;
+        let note_id = account.create_note().unwrap();
+        account
+            .edit_note(
+                &note_id,
+                NoteOperation::InsertText {
+                    at: 0,
+                    text: "the first account's note".to_owned(),
+                },
+            )
+            .unwrap();
+        account.close().close().unwrap();
+        note_id
+    });
     let first = account_settings_id(&device.storage()).unwrap();
 
     let other = FakeServer::new();
@@ -353,11 +383,26 @@ fn signing_in_on_another_account_clears_the_records_of_the_first() {
     other.set_material(&material);
     let moved = device.against(&other);
     let key = other.mint_api_key();
-    block_on(moved.enrolment().enrol(SERVER, &key, Some(&code))).unwrap();
+    let notes = block_on(async {
+        let mut enrolment = moved.enrolment();
+        enrolment.enrol(SERVER, &key, Some(&code)).await.unwrap();
+        enrolment
+            .open_account(APP_VERSION, clock.clone())
+            .await
+            .unwrap()
+            .account
+            .notes()
+            .unwrap()
+    });
 
     let second = account_settings_id(&moved.storage()).unwrap();
     assert_ne!(second, first);
     assert!(second.is_some());
+    assert!(
+        notes.is_empty(),
+        "the second account's database holds none of the first's records, \
+         and {note_id} is one of them"
+    );
 }
 
 #[test]
@@ -495,6 +540,148 @@ fn a_sign_out_leaves_nothing_a_later_launch_could_unlock() {
         minted,
         "the device the server knows is the one that signs in again"
     );
+}
+
+#[test]
+fn a_keychain_that_will_not_hold_the_keyring_leaves_the_server_with_none() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    device
+        .secrets
+        .refuse_writing(KEYRING_ENTRY, locked_keychain());
+
+    let refused = block_on(device.enrolment().enrol(
+        SERVER,
+        &server.mint_api_key(),
+        None,
+    ));
+
+    assert!(matches!(refused, Err(EnrolmentError::SecureStore(_))));
+    assert_eq!(
+        server.material(),
+        None,
+        "material nothing can open is never uploaded"
+    );
+    assert_eq!(device.secrets.names(), Vec::<String>::new());
+}
+
+#[test]
+fn an_enrolment_the_keychain_cut_short_is_finished_by_enrolling_again() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+    device
+        .secrets
+        .refuse_writing(DEVICE_TOKEN_ENTRY, locked_keychain());
+
+    let refused = block_on(device.enrolment().enrol(SERVER, &key, None));
+
+    assert!(matches!(refused, Err(EnrolmentError::SecureStore(_))));
+    assert_eq!(device.secrets.peek(DEVICE_TOKEN_ENTRY), None);
+    let adopted = device.stored_keyring().unwrap();
+    assert!(server.material().is_some());
+
+    device.secrets.stop_refusing();
+    block_on(device.enrolment().enrol(SERVER, &key, None)).unwrap();
+
+    assert_eq!(
+        device.stored_keyring().unwrap().recovery_code,
+        adopted.recovery_code,
+        "the retry opens the account with the keyring the adoption left"
+    );
+    assert!(device.secrets.peek(DEVICE_TOKEN_ENTRY).is_some());
+}
+
+#[test]
+fn a_keychain_that_fails_mid_move_pairs_no_token_with_another_account() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    block_on(
+        device
+            .enrolment()
+            .enrol(SERVER, &server.mint_api_key(), None),
+    )
+    .unwrap();
+    let first = device.stored_keyring().unwrap();
+
+    let other = FakeServer::new();
+    let (material, code) = foreign_material();
+    other.set_material(&material);
+    let moved = device.against(&other);
+    moved
+        .secrets
+        .refuse_writing(KEYRING_ENTRY, locked_keychain());
+
+    let refused = block_on(moved.enrolment().enrol(
+        SERVER,
+        &other.mint_api_key(),
+        Some(&code),
+    ));
+
+    assert!(matches!(refused, Err(EnrolmentError::SecureStore(_))));
+    assert_eq!(
+        moved.secrets.peek(DEVICE_TOKEN_ENTRY),
+        None,
+        "the token goes before the keyring beside it is replaced"
+    );
+    assert_eq!(
+        device.stored_keyring().unwrap().recovery_code,
+        first.recovery_code
+    );
+}
+
+#[test]
+fn an_adoption_the_server_refuses_leaves_the_keys_the_device_had() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    block_on(
+        device
+            .enrolment()
+            .enrol(SERVER, &server.mint_api_key(), None),
+    )
+    .unwrap();
+    let first = device.stored_keyring().unwrap();
+    let token = device.secrets.peek(DEVICE_TOKEN_ENTRY).unwrap();
+
+    // An account with records and no keys: adoption is refused there,
+    // and this device's own account is none of its business.
+    let other = FakeServer::new();
+    other.inject("a-record", "checkpoint", "{}");
+    let moved = device.against(&other);
+
+    let refused =
+        block_on(moved.enrolment().enrol(SERVER, &other.mint_api_key(), None));
+
+    assert!(matches!(refused, Err(EnrolmentError::AccountHasRecords)));
+    assert_eq!(
+        device.stored_keyring().unwrap().recovery_code,
+        first.recovery_code
+    );
+    assert_eq!(
+        device.secrets.peek(DEVICE_TOKEN_ENTRY).as_deref(),
+        Some(token.as_str())
+    );
+    assert_eq!(other.material(), None);
+}
+
+#[test]
+fn a_secret_prints_as_a_placeholder_wherever_it_is_formatted() {
+    let secret = SecretString::from("ABCD-1234-EFGH-5678");
+
+    assert_eq!(format!("{secret:?}"), "SecretString(redacted)");
+    assert!(!format!("{:?}", Some(secret.clone())).contains(secret.reveal()));
+}
+
+#[test]
+fn printing_a_created_account_does_not_print_the_key_it_carries() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+
+    let created = block_on(device.enrolment().create_account(SERVER)).unwrap();
+
+    let printed = format!("{created:?}");
+    assert!(!printed.contains(created.api_key.reveal()), "{printed}");
+    assert!(printed.contains(&created.account_id));
 }
 
 #[test]

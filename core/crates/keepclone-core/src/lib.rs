@@ -22,6 +22,7 @@ mod crypto;
 mod device;
 mod enrolment;
 mod ports;
+mod secret;
 mod storage;
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -48,14 +49,18 @@ pub use enrolment::{
     CreatedAccount, Enrolled, Enrolment, EnrolmentError, ServerInfo,
 };
 
+/// What a device may be asked about itself. Only the readers: which
+/// account these tables hold and where they sync is the lifecycle's to
+/// set, so a shell cannot point the database at another account while
+/// the secret store goes on holding the keyring of this one.
 pub use device::{
-    ACCOUNT_SETTINGS_ID_KEY, DEVICE_ID_KEY, DeviceError, KEPT_ON_SIGN_OUT,
-    SERVER_BASE_URL_KEY, account_settings_id, device_id, server_base_url,
-    set_account_settings_id, set_server_base_url,
+    ACCOUNT_SETTINGS_ID_KEY, DEVICE_ID_KEY, DeviceError, SERVER_BASE_URL_KEY,
+    account_settings_id, device_id, server_base_url,
 };
 pub use ports::{
     DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
 };
+pub use secret::SecretString;
 
 pub use crypto::{
     CryptoError, IdentityKeyPair, Sealed, StretchError, UnlockError,

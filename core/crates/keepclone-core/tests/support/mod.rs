@@ -63,7 +63,17 @@ pub fn temporary_location() -> String {
 #[derive(Clone, Default)]
 pub struct FakeSecureStore {
     entries: Rc<RefCell<BTreeMap<String, String>>>,
-    refusal: Rc<RefCell<Option<SecureStoreError>>>,
+    refusal: Rc<RefCell<Option<(Refuse, SecureStoreError)>>>,
+}
+
+/// Which calls a refusing store refuses. A removal counts as a read
+/// here: a test that stops one write wants the rest of the sequence to
+/// run, and it is the writes that put something where it does not
+/// belong.
+#[derive(Clone)]
+enum Refuse {
+    Every,
+    Write(String),
 }
 
 impl FakeSecureStore {
@@ -74,7 +84,20 @@ impl FakeSecureStore {
     /// Makes every call from now on answer `error`, which is how a test
     /// drives a locked keychain.
     pub fn refuse_with(&self, error: SecureStoreError) {
-        *self.refusal.borrow_mut() = Some(error);
+        *self.refusal.borrow_mut() = Some((Refuse::Every, error));
+    }
+
+    /// Makes writes of `name` answer `error`, every other call going
+    /// through: one failure point in a sequence, rather than all of
+    /// them.
+    pub fn refuse_writing(&self, name: &str, error: SecureStoreError) {
+        *self.refusal.borrow_mut() =
+            Some((Refuse::Write(name.to_owned()), error));
+    }
+
+    /// Answers again, so a test can run the retry after the failure.
+    pub fn stop_refusing(&self) {
+        *self.refusal.borrow_mut() = None;
     }
 
     /// What the store holds under `name`, read without a future.
@@ -94,10 +117,18 @@ impl FakeSecureStore {
         self.entries.borrow().keys().cloned().collect()
     }
 
-    fn refusal(&self) -> Result<(), SecureStoreError> {
-        match self.refusal.borrow().clone() {
-            Some(error) => Err(error),
-            None => Ok(()),
+    fn refusal(&self, writing: Option<&str>) -> Result<(), SecureStoreError> {
+        let refusal = self.refusal.borrow().clone();
+        let Some((what, error)) = refusal else {
+            return Ok(());
+        };
+        let refused = match what {
+            Refuse::Every => true,
+            Refuse::Write(name) => writing == Some(name.as_str()),
+        };
+        match refused {
+            true => Err(error),
+            false => Ok(()),
         }
     }
 }
@@ -107,7 +138,7 @@ impl SecureStore for FakeSecureStore {
         &self,
         name: &str,
     ) -> Result<Option<String>, SecureStoreError> {
-        self.refusal()?;
+        self.refusal(None)?;
         Ok(self.peek(name))
     }
 
@@ -116,7 +147,7 @@ impl SecureStore for FakeSecureStore {
         name: &str,
         value: &str,
     ) -> Result<(), SecureStoreError> {
-        self.refusal()?;
+        self.refusal(Some(name))?;
         self.entries
             .borrow_mut()
             .insert(name.to_owned(), value.to_owned());
@@ -124,7 +155,7 @@ impl SecureStore for FakeSecureStore {
     }
 
     async fn remove(&self, name: &str) -> Result<(), SecureStoreError> {
-        self.refusal()?;
+        self.refusal(None)?;
         self.entries.borrow_mut().remove(name);
         Ok(())
     }

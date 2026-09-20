@@ -31,6 +31,7 @@ use crate::device::{
 use crate::ports::{
     DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
 };
+use crate::secret::SecretString;
 use crate::storage::{Storage, StorageError};
 
 /// The device, once it is on an account.
@@ -144,12 +145,11 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         api_key: &str,
     ) -> Result<Enrolled, EnrolmentError> {
         let base_url = trimmed(base_url);
-        let held = self
-            .secrets
-            .read(KEYRING_ENTRY)
+        let keyring = self
+            .held()
             .await?
+            .keyring
             .ok_or(EnrolmentError::KeyringNotHeld)?;
-        let keyring = decode(&Zeroizing::new(held))?;
         let device = device_id(&mut self.storage)?;
         let session = self.session(&base_url, api_key, &device).await?;
         let material = vault::material_for(&keyring)
@@ -217,17 +217,19 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         read(&answer, ENROL_PATH)
     }
 
-    /// The account's keyring: the one the server holds opened with the
-    /// user's secret, or a new one this device adopts the account with.
+    /// The account's keyring: the one the server holds opened with what
+    /// this device can open it with, or a new one this device adopts the
+    /// account with.
     async fn keyring_for(
         &self,
         base_url: &str,
         session: &Session,
         secret: Option<&str>,
     ) -> Result<Keyring, EnrolmentError> {
+        let held = self.held().await?;
         match self.material(base_url, session).await? {
-            Some(material) => open(&material, secret),
-            None => self.adopt(base_url, session, secret).await,
+            Some(material) => open_stored(&material, &held, secret),
+            None => self.adopt(base_url, session, held, secret).await,
         }
     }
 
@@ -239,7 +241,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         session: &Session,
     ) -> Result<Option<KeyMaterial>, EnrolmentError> {
         let answer = self
-            .get(base_url, KEY_MATERIAL_PATH, Some(&session.token))
+            .get(base_url, KEY_MATERIAL_PATH, Some(session.token.reveal()))
             .await?;
         let body = match answer {
             Ok(body) => body,
@@ -254,6 +256,12 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
 
     /// Gives an account with no keys the ones it will keep.
     ///
+    /// **The keyring is in the secret store before the server is told
+    /// about it.** The recovery code inside it is the only thing that
+    /// opens the material being uploaded, so a keyring the store never
+    /// took is one no device could ever have — and an upload nobody can
+    /// unlock is an account that is gone.
+    ///
     /// The three answers are three different situations: stored, another
     /// device stored first, or an account that has written and must be
     /// repaired rather than adopted (`doc/encryption.md`).
@@ -261,10 +269,12 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         &self,
         base_url: &str,
         session: &Session,
+        held: Held,
         secret: Option<&str>,
     ) -> Result<Keyring, EnrolmentError> {
         let (keyring, material) =
             vault::create().map_err(|_| EnrolmentError::KeysUnusable)?;
+        self.hold(&keyring).await?;
         let answer = self
             .write_material(base_url, session, KEY_MATERIAL_PATH, &material)
             .await?;
@@ -272,14 +282,21 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
             Ok(_) => return Ok(keyring),
             Err(refusal) => refusal,
         };
-        if refusal.is(409, ACCOUNT_HAS_RECORDS) {
-            return Err(EnrolmentError::AccountHasRecords);
+        if refusal.is(409, KEY_MATERIAL_EXISTS) {
+            return self
+                .open_what_the_winner_stored(
+                    base_url, session, keyring, held, secret,
+                )
+                .await;
         }
-        if !refusal.is(409, KEY_MATERIAL_EXISTS) {
-            return Err(self.refused(refusal));
-        }
-        self.open_what_the_winner_stored(base_url, session, &keyring, secret)
-            .await
+        // The server refused outright, so it took nothing this device
+        // generated and the store goes back to what it was holding.
+        let error = match refusal.is(409, ACCOUNT_HAS_RECORDS) {
+            true => EnrolmentError::AccountHasRecords,
+            false => self.refused(refusal),
+        };
+        self.put_back(held).await?;
+        Err(error)
     }
 
     /// The account had keys by the time this device's adoption arrived.
@@ -289,23 +306,30 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     /// itself. That is what makes an upload whose answer was lost
     /// harmless. Otherwise the secret the user typed opens the winner's,
     /// and with no secret there is nothing left to try.
+    ///
+    /// The store keeps the generated keyring until the material on the
+    /// server is known not to be this device's: while that is unread —
+    /// a device offline between the refusal and the re-read — it is
+    /// still the only thing that could open what was uploaded.
     async fn open_what_the_winner_stored(
         &self,
         base_url: &str,
         session: &Session,
-        generated: &Keyring,
+        generated: Keyring,
+        held: Held,
         secret: Option<&str>,
     ) -> Result<Keyring, EnrolmentError> {
-        let stored = self
-            .material(base_url, session)
-            .await?
-            .ok_or(EnrolmentError::KeysSetByAnotherDevice)?;
-        if let Ok(mine) = vault::unlock(&stored, &generated.recovery_code) {
-            return Ok(mine);
-        }
-        match secret {
-            Some(secret) => open(&stored, Some(secret)),
+        let stored = self.material(base_url, session).await?;
+        let opened = match &stored {
+            Some(stored) => open_winners(stored, &generated, secret),
             None => Err(EnrolmentError::KeysSetByAnotherDevice),
+        };
+        match opened {
+            Ok(winners) => Ok(winners),
+            Err(error) => {
+                self.put_back(held).await?;
+                Err(error)
+            }
         }
     }
 
@@ -325,7 +349,8 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         let body = KeyMaterialDocument {
             material_json: &document,
         };
-        self.post(base_url, path, Some(&session.token), encoded(&body)?)
+        let token = session.token.reveal();
+        self.post(base_url, path, Some(token), encoded(&body)?)
             .await
     }
 
@@ -336,6 +361,11 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     /// records**, unsynced edits included, and reads the log again from
     /// the start; anything else is a different account, whose records
     /// these tables must not be mixed with.
+    ///
+    /// **The token is written last**, after the keyring it belongs
+    /// beside and after the database says which account these tables
+    /// are: a token is what makes the device look enrolled, so it is the
+    /// last thing to appear and the first to go.
     async fn bind(
         &mut self,
         base_url: &str,
@@ -344,6 +374,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
     ) -> Result<(), EnrolmentError> {
         let account = settings_id(&keyring.id_key)
             .map_err(|_| EnrolmentError::KeysUnusable)?;
+        self.hold(keyring).await?;
         let same = account_settings_id(&self.storage)?.as_deref()
             == Some(account.as_str());
         if same {
@@ -354,11 +385,50 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         }
         set_account_settings_id(&mut self.storage, &account)?;
         set_server_base_url(&mut self.storage, base_url)?;
-        let document = encode(keyring)?;
         self.secrets
-            .write(DEVICE_TOKEN_ENTRY, &session.token)
+            .write(DEVICE_TOKEN_ENTRY, session.token.reveal())
             .await?;
+        Ok(())
+    }
+
+    /// What the secret store holds before an enrolment writes to it. A
+    /// document that does not decode is no keyring: it opens nothing, so
+    /// there is nothing to keep or put back.
+    async fn held(&self) -> Result<Held, EnrolmentError> {
+        let keyring = match self.secrets.read(KEYRING_ENTRY).await? {
+            Some(document) => decode(&Zeroizing::new(document)).ok(),
+            None => None,
+        };
+        let token = self.secrets.read(DEVICE_TOKEN_ENTRY).await?;
+        Ok(Held {
+            keyring,
+            token: token.map(SecretString::from),
+        })
+    }
+
+    /// Makes `keyring` the one this device holds, taking the token away
+    /// first: between the two writes the device holds keys and no
+    /// session, which is a state it survives — a token beside a keyring
+    /// of another account is not.
+    async fn hold(&self, keyring: &Keyring) -> Result<(), EnrolmentError> {
+        let document = encode(keyring)?;
+        self.secrets.remove(DEVICE_TOKEN_ENTRY).await?;
         self.secrets.write(KEYRING_ENTRY, &document).await?;
+        Ok(())
+    }
+
+    /// Puts the store back the way `held` found it, after a refusal that
+    /// proves the server took nothing this device generated.
+    async fn put_back(&self, held: Held) -> Result<(), EnrolmentError> {
+        match &held.keyring {
+            Some(keyring) => self.hold(keyring).await?,
+            None => self.secrets.remove(KEYRING_ENTRY).await?,
+        }
+        if let Some(token) = &held.token {
+            self.secrets
+                .write(DEVICE_TOKEN_ENTRY, token.reveal())
+                .await?;
+        }
         Ok(())
     }
 
@@ -450,6 +520,50 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
             .await
             .map_err(|error| EnrolmentError::Sync(error.to_string()))?;
         Ok(OpenedAccount { account, bootstrap })
+    }
+}
+
+/// What the secret store held when an enrolment started writing to it.
+struct Held {
+    keyring: Option<Keyring>,
+    token: Option<SecretString>,
+}
+
+/// Opens the material the server holds, with the keyring this device
+/// already holds where that is what the material is, and otherwise with
+/// the secret the user typed.
+///
+/// Trying what is held first is what makes a retry converge: a device
+/// whose adoption landed but whose secret store or database never
+/// finished the enrolment has no secret to type — the recovery code it
+/// would type is inside the keyring it is holding.
+fn open_stored(
+    material: &KeyMaterial,
+    held: &Held,
+    secret: Option<&str>,
+) -> Result<Keyring, EnrolmentError> {
+    if let Some(keyring) = &held.keyring
+        && let Ok(same) = vault::unlock(material, &keyring.recovery_code)
+    {
+        return Ok(same);
+    }
+    open(material, secret)
+}
+
+/// The material another device stored, opened with the keyring this one
+/// generated — an upload whose answer was lost — or with the secret the
+/// user typed.
+fn open_winners(
+    stored: &KeyMaterial,
+    generated: &Keyring,
+    secret: Option<&str>,
+) -> Result<Keyring, EnrolmentError> {
+    if let Ok(mine) = vault::unlock(stored, &generated.recovery_code) {
+        return Ok(mine);
+    }
+    match secret {
+        Some(secret) => open(stored, Some(secret)),
+        None => Err(EnrolmentError::KeysSetByAnotherDevice),
     }
 }
 

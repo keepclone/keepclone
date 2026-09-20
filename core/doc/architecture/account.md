@@ -8,6 +8,8 @@ things the architecture keeps out of a shell (ADR-0038).
 ```text
 src/ports.rs        SecureStore: two named entries a shell fills
 src/device.rs       what this device knows about itself, in `meta`
+src/secret.rs       SecretString: a credential or key material as a
+                    string nothing prints
 src/api.rs          the account and auth endpoints over the Http port
 src/enrolment.rs    Enrolment<H, S>: the commands before an account
 src/account/keys.rs      the passphrase and the recovery kit
@@ -50,6 +52,34 @@ the database and still leave the device recognizable, and it is why the
 `meta` rows are not in the secret store: a keychain read may need the
 user present, and none of these facts is worth waking them for.
 
+## A secret is a type here, and a plain field across the binding
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/secret.rs
+    - core/crates/keepclone-core/src/api.rs
+    - core/crates/keepclone-core/src/account/keys.rs
+    - core/crates/keepclone-core/src/account/devices.rs
+```
+
+The device token, an API key and the recovery code are `SecretString`:
+its `Debug` prints `SecretString(redacted)` and its bytes are wiped when
+it drops, so `RecoveryKit`, `CreatedAccount` and `MintedApiKey` can
+derive `Debug` and still be safe to print, and `reveal()` marks every
+place that needs the string itself. `ServerConfig` writes its `Debug` by
+hand for the same reason.
+
+**A binding hands that guarantee back.** `flutter_rust_bridge` generates
+a Dart class per struct with a `toString()` that prints every field, and
+`wasm-bindgen` a getter per field; a `SecretString` arrives in Dart as
+the `String` it wraps, with no `Debug` and no drop to wipe it. The task
+that bridges these types owns three things the core cannot do for it:
+the generated class must not print these fields (a hand-written
+`toString`, or a Dart wrapper type), the shell must not log the object,
+and a screen showing the recovery kit must not leave it in a widget that
+outlives the dialog.
+
 ## The ladder an enrolment climbs
 
 ```text
@@ -79,13 +109,64 @@ SD  Enrolment::enrol(base_url, api_key, secret)
     │                 │ keyring's own recovery code │  opens → it was ours
     │                 │ then with the user's secret │  else  → the winner's
     │                 │                             │  none  → KeysSetBy…
-    │<── Enrolled ────┤ bind: the database, then    │
-    │                 │ the two entries             │
+    │<── Enrolled ────┤ bind: the keyring, the      │
+    │                 │ database, then the token    │
 ```
 
-**Nothing is written anywhere until the ladder has finished.** Every
-refusal above leaves no token and no keyring in the secret store, which
-is what `doc/encryption.md` means by "leaving no session behind".
+## The keyring is in the keychain before the server hears of it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/enrolment.rs
+```
+
+The ladder writes in four places — the `device_id` row, the secret
+store, the account's tables and the secret store again — and the order
+is not the order the calls read in. Two things must hold at every point
+one of them can fail, and neither is true of the obvious order:
+
+```yaml
+no stranded account: the server never holds key material whose keyring
+                     no device has. A freshly generated keyring is the
+                     only irreplaceable one — its recovery code exists
+                     nowhere else and nobody has written it down yet —
+                     so it is in the keychain before the material built
+                     from it is uploaded. A keyring being replaced is
+                     not irreplaceable: its own server holds material
+                     the user's recovery code still opens.
+no mismatched pair:  the store never holds a token and a keyring of two
+                     different accounts. The token is removed before the
+                     keyring entry is written and written again only
+                     once the keyring beside it is the account's, so the
+                     worst a failure leaves is keys with no session.
+```
+
+What each failure point leaves, and what a retry does with it:
+
+```yaml
+the keyring write:    nothing uploaded, nothing bound, no token.
+                      Enrolling again adopts with a new keyring.
+the upload, no answer: the keyring stays held. The material may or may
+                      not be stored; enrolling again finds out — the
+                      held keyring opens what was stored, and adopts
+                      again where nothing was.
+the upload, refused:   the server took nothing, so the store goes back
+                      to the keyring and token it held.
+the database:          the keyring is the new account's, there is no
+                      token, and `open_account` says NotEnrolled.
+                      Enrolling again binds the tables and finishes.
+the token write:       the same, one step further on.
+```
+
+**The ladder tries the keyring this device already holds before it asks
+for a secret.** That is what makes every "enrol again" above converge: a
+device whose adoption landed has no secret to type, because the recovery
+code it would type is inside the keyring it is holding.
+
+`doc/encryption.md`'s "leaving no session behind" is about the token: a
+refusal leaves no session, and a keyring with no session opens records
+on this device and authorizes nothing.
 
 **The generated keyring is tried against the winner's material first.**
 Its recovery code opens exactly one document: the one this device

@@ -18,6 +18,7 @@ use crate::api::{
     self, KEY_MATERIAL_PATH, KeyMaterialBody, KeyMaterialDocument,
     NO_KEY_MATERIAL, Refusal,
 };
+use crate::secret::SecretString;
 
 /// The settled Argon2id cost (`doc/encryption.md`). It is written into
 /// the wrap, so raising it later invalidates nothing already stored;
@@ -35,8 +36,9 @@ const SETTLED_COST: PassphraseCost = PassphraseCost {
 pub struct RecoveryKit {
     pub server_url: String,
     /// Minted as the kit is shown, and returned exactly once.
-    pub api_key: String,
-    pub recovery_code: String,
+    pub api_key: SecretString,
+    /// Key material: the only opener of an account with no passphrase.
+    pub recovery_code: SecretString,
 }
 
 impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
@@ -91,7 +93,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(RecoveryKit {
             server_url: self.server.base_url.clone(),
             api_key: minted.api_key,
-            recovery_code: self.engine.keyring().recovery_code.clone(),
+            recovery_code: self.own_recovery_code(),
         })
     }
 
@@ -118,6 +120,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             keepclone_sync::RecordType::Settings,
             settings.record(),
         )?)
+    }
+
+    /// This device's copy of the account's recovery code, wrapped so a
+    /// copy taken out of the keyring is wiped when it goes out of scope.
+    fn own_recovery_code(&self) -> SecretString {
+        SecretString::from(self.engine.keyring().recovery_code.clone())
     }
 
     /// The account's key material, as the server holds it.
@@ -147,13 +155,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         secret: Option<&str>,
     ) -> Result<(KeyMaterial, Keyring), AccountError> {
         let material = self.key_material().await?;
-        let own_code = self.engine.keyring().recovery_code.clone();
+        let own_code = self.own_recovery_code();
         let secret = match secret {
             Some(secret) => secret,
             None if material.has_passphrase() => {
                 return Err(AccountError::SecretRequired);
             }
-            None => &own_code,
+            None => own_code.reveal(),
         };
         let keyring = vault::unlock(&material, secret)
             .map_err(|_| AccountError::WrongSecret)?;

@@ -81,7 +81,10 @@ async fn an_account_is_created_and_bootstrapped_through_the_facade_alone() {
 
     let mut lifecycle = device.lifecycle();
     let created = lifecycle.create_account(&url).await.unwrap();
-    let enrolled = lifecycle.enrol(&url, &created.api_key, None).await.unwrap();
+    let enrolled = lifecycle
+        .enrol(&url, created.api_key.reveal(), None)
+        .await
+        .unwrap();
 
     assert!(!enrolled.device_id.is_empty());
     assert!(device.holds_a_keyring());
@@ -100,7 +103,10 @@ async fn a_second_device_joins_with_the_recovery_code_and_reads_the_notes() {
     let first = Device::new("first");
     let mut lifecycle = first.lifecycle();
     let created = lifecycle.create_account(&url).await.unwrap();
-    lifecycle.enrol(&url, &created.api_key, None).await.unwrap();
+    lifecycle
+        .enrol(&url, created.api_key.reveal(), None)
+        .await
+        .unwrap();
 
     let (mut account, _) = first.account().await;
     let note_id = account.create_note().unwrap();
@@ -121,7 +127,7 @@ async fn a_second_device_joins_with_the_recovery_code_and_reads_the_notes() {
     let second = Device::new("second");
     second
         .lifecycle()
-        .enrol(&url, &kit.api_key, Some(&kit.recovery_code))
+        .enrol(&url, kit.api_key.reveal(), Some(kit.recovery_code.reveal()))
         .await
         .unwrap();
     let (mut joined, bootstrap) = second.account().await;
@@ -142,7 +148,10 @@ async fn a_passphrase_set_on_one_device_lets_another_one_in() {
     let first = Device::new("first");
     let mut lifecycle = first.lifecycle();
     let created = lifecycle.create_account(&url).await.unwrap();
-    lifecycle.enrol(&url, &created.api_key, None).await.unwrap();
+    lifecycle
+        .enrol(&url, created.api_key.reveal(), None)
+        .await
+        .unwrap();
     let (mut account, _) = first.account().await;
 
     assert!(!account.has_passphrase().await.unwrap());
@@ -156,7 +165,11 @@ async fn a_passphrase_set_on_one_device_lets_another_one_in() {
     let third = Device::new("third");
     third
         .lifecycle()
-        .enrol(&url, &minted.api_key, Some("correct horse battery staple"))
+        .enrol(
+            &url,
+            minted.api_key.reveal(),
+            Some("correct horse battery staple"),
+        )
         .await
         .unwrap();
 
@@ -171,7 +184,10 @@ async fn a_wrong_secret_gets_no_session_on_a_real_server() {
     let first = Device::new("first");
     let mut lifecycle = first.lifecycle();
     let created = lifecycle.create_account(&url).await.unwrap();
-    lifecycle.enrol(&url, &created.api_key, None).await.unwrap();
+    lifecycle
+        .enrol(&url, created.api_key.reveal(), None)
+        .await
+        .unwrap();
     let (mut account, _) = first.account().await;
     let minted = account.mint_api_key().await.unwrap();
     account.close().close().unwrap();
@@ -179,7 +195,11 @@ async fn a_wrong_secret_gets_no_session_on_a_real_server() {
     let second = Device::new("second");
     let refused = second
         .lifecycle()
-        .enrol(&url, &minted.api_key, Some("0000-0000-0000-0000-0000-0000"))
+        .enrol(
+            &url,
+            minted.api_key.reveal(),
+            Some("0000-0000-0000-0000-0000-0000"),
+        )
         .await;
 
     assert!(matches!(refused, Err(EnrolmentError::WrongSecret)));
@@ -194,14 +214,17 @@ async fn a_revoked_device_is_off_the_list_and_signed_out() {
     let first = Device::new("first");
     let mut lifecycle = first.lifecycle();
     let created = lifecycle.create_account(&url).await.unwrap();
-    lifecycle.enrol(&url, &created.api_key, None).await.unwrap();
+    lifecycle
+        .enrol(&url, created.api_key.reveal(), None)
+        .await
+        .unwrap();
     let (mut account, _) = first.account().await;
     let kit = account.recovery_kit().await.unwrap();
 
     let second = Device::new("second");
     second
         .lifecycle()
-        .enrol(&url, &kit.api_key, Some(&kit.recovery_code))
+        .enrol(&url, kit.api_key.reveal(), Some(kit.recovery_code.reveal()))
         .await
         .unwrap();
 
@@ -233,7 +256,10 @@ async fn a_sign_out_leaves_the_same_location_impossible_to_unlock() {
     let device = Device::new("first");
     let mut lifecycle = device.lifecycle();
     let created = lifecycle.create_account(&url).await.unwrap();
-    lifecycle.enrol(&url, &created.api_key, None).await.unwrap();
+    lifecycle
+        .enrol(&url, created.api_key.reveal(), None)
+        .await
+        .unwrap();
     let (mut account, _) = device.account().await;
     let note_id = account.create_note().unwrap();
     account.close_record(&note_id).unwrap();

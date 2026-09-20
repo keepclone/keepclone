@@ -11,6 +11,8 @@ use keepclone_sync::wire::{API_VERSION, API_VERSION_HEADER};
 use keepclone_sync::{Http, Method, Request};
 use serde::Deserialize;
 
+use crate::secret::SecretString;
+
 pub(crate) const SERVER_INFO_PATH: &str = "/server/info";
 pub(crate) const ACCOUNTS_PATH: &str = "/accounts";
 pub(crate) const ENROL_PATH: &str = "/auth/enrol";
@@ -165,13 +167,13 @@ pub struct ServerInfo {
 pub struct CreatedAccount {
     pub account_id: String,
     /// Shown once and never retrievable: it goes into the recovery kit.
-    pub api_key: String,
+    pub api_key: SecretString,
 }
 
 /// This device's session on the account.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Session {
-    pub token: String,
+    pub token: SecretString,
     pub account_id: String,
 }
 
@@ -219,5 +221,5 @@ pub(crate) struct ApiKeyRow {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct MintedKey {
     pub id: String,
-    pub api_key: String,
+    pub api_key: SecretString,
 }

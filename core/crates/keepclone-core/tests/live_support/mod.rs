@@ -97,7 +97,7 @@ impl LiveAccount {
             .await
             .expect("the server creates an account");
         lifecycle
-            .enrol(&url, &created.api_key, None)
+            .enrol(&url, created.api_key.reveal(), None)
             .await
             .expect("the first device adopts the account");
         let keyring_json = secrets
@@ -106,7 +106,7 @@ impl LiveAccount {
         let keyring = Keyring::decode(keyring_json.as_bytes()).unwrap();
         Self {
             url,
-            api_key: created.api_key,
+            api_key: created.api_key.reveal().to_owned(),
             recovery_code: keyring.recovery_code.clone(),
             keyring_json,
         }

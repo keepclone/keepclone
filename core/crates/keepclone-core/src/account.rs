@@ -37,7 +37,7 @@ pub use notes::{NoteListing, NoteOperation};
 use crate::storage::{Storage, StorageError};
 
 /// Where the account's server is, and who this device is to it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     /// Without a trailing slash, e.g. `https://notes.example.org/api`.
     pub base_url: String,
@@ -46,6 +46,19 @@ pub struct ServerConfig {
     /// The shell's version: stamped on what is held, so an upgrade is a
     /// reason to try it again.
     pub app_version: String,
+}
+
+/// Written by hand rather than derived, so the token stays out of
+/// anything that prints the configuration an account was opened with.
+impl std::fmt::Debug for ServerConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ServerConfig")
+            .field("base_url", &self.base_url)
+            .field("token", &"redacted")
+            .field("app_version", &self.app_version)
+            .finish()
+    }
 }
 
 /// One value of the settings record. What a key means is the document

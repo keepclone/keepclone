@@ -1,0 +1,54 @@
+//! A string the core carries but nothing may print.
+//!
+//! Three things travel through the lifecycle that a log line, a panic or
+//! a `Debug` on the struct around them must never carry out of the
+//! process: the device token, an API key, and the recovery code — which
+//! is key material and the only opener of a keyring nobody has a
+//! passphrase for (`doc/recovery.md`).
+
+use std::fmt;
+
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
+/// A secret, as the string it is on the wire and on a screen.
+///
+/// Its `Debug` prints a placeholder, so a struct holding one may derive
+/// `Debug` and still be safe to print, and its bytes are wiped when it
+/// drops. [`SecretString::reveal`] is the one way back to the string,
+/// which is what makes every place that needs the secret itself a line a
+/// reviewer can find.
+#[derive(Clone, Default, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct SecretString(String);
+
+impl SecretString {
+    /// The secret itself, for the one caller that has to send or show it.
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for SecretString {
+    fn from(secret: String) -> Self {
+        Self(secret)
+    }
+}
+
+impl From<&str> for SecretString {
+    fn from(secret: &str) -> Self {
+        Self(secret.to_owned())
+    }
+}
+
+impl fmt::Debug for SecretString {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SecretString(redacted)")
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SecretString {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        Ok(Self(String::deserialize(deserializer)?))
+    }
+}

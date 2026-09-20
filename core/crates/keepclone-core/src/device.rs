@@ -31,7 +31,7 @@ pub const SERVER_BASE_URL_KEY: &str = "server_base_url";
 /// per sign-out. The account fingerprint has to go — the tables it
 /// describes are gone — and the address is something the person signing
 /// in again supplies with everything else.
-pub const KEPT_ON_SIGN_OUT: &[&str] = &[DEVICE_ID_KEY];
+pub(crate) const KEPT_ON_SIGN_OUT: &[&str] = &[DEVICE_ID_KEY];
 
 /// This device's id: the stored one, or a fresh v4 UUID written there.
 ///
@@ -56,7 +56,7 @@ pub fn account_settings_id(
 }
 
 /// Binds this database to the account `settings_id` identifies.
-pub fn set_account_settings_id(
+pub(crate) fn set_account_settings_id(
     storage: &mut Storage,
     settings_id: &str,
 ) -> Result<(), StorageError> {
@@ -71,7 +71,7 @@ pub fn server_base_url(
 }
 
 /// Records the server this device syncs with.
-pub fn set_server_base_url(
+pub(crate) fn set_server_base_url(
     storage: &mut Storage,
     base_url: &str,
 ) -> Result<(), StorageError> {

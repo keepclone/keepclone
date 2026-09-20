@@ -9,7 +9,8 @@ mod support;
 
 use fake_server::FakeServer;
 use keepclone_core::{
-    Account, AccountError, Enrolment, KEYRING_ENTRY, Storage, unlock,
+    Account, AccountError, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY,
+    ServerConfig, Storage, unlock,
 };
 use keepclone_crypto::keyring::{KeyMaterial, Keyring};
 use support::{FakeSecureStore, ManualClock, block_on, temporary_location};
@@ -201,8 +202,8 @@ fn the_recovery_kit_carries_the_server_a_fresh_key_and_the_code() {
     let kit = block_on(account.recovery_kit()).unwrap();
 
     assert_eq!(kit.server_url, SERVER);
-    assert_eq!(kit.recovery_code, device.keyring().recovery_code);
-    assert_ne!(kit.api_key, device.api_key);
+    assert_eq!(kit.recovery_code.reveal(), device.keyring().recovery_code);
+    assert_ne!(kit.api_key.reveal(), device.api_key);
     assert_eq!(
         block_on(account.api_keys()).unwrap().len(),
         before + 1,
@@ -284,6 +285,50 @@ fn a_key_is_minted_listed_and_revoked() {
             .any(|key| key.id == minted.id)
     );
     assert!(!block_on(account.revoke_api_key(&minted.id)).unwrap());
+}
+
+#[test]
+fn printing_the_recovery_kit_prints_neither_the_code_nor_the_key() {
+    let server = FakeServer::new();
+    let device = Device::enrolled(&server);
+    let mut account = device.account();
+
+    let kit = block_on(account.recovery_kit()).unwrap();
+
+    let printed = format!("{kit:?}");
+    assert!(!printed.contains(kit.recovery_code.reveal()), "{printed}");
+    assert!(!printed.contains(kit.api_key.reveal()), "{printed}");
+    assert!(printed.contains(SERVER));
+}
+
+#[test]
+fn printing_a_minted_key_prints_the_row_and_not_the_key() {
+    let server = FakeServer::new();
+    let device = Device::enrolled(&server);
+    let mut account = device.account();
+
+    let minted = block_on(account.mint_api_key()).unwrap();
+
+    let printed = format!("{minted:?}");
+    assert!(!printed.contains(minted.api_key.reveal()), "{printed}");
+    assert!(printed.contains(&minted.id));
+}
+
+#[test]
+fn printing_a_server_configuration_prints_no_device_token() {
+    let server = FakeServer::new();
+    let device = Device::enrolled(&server);
+    let token = device.secrets.peek(DEVICE_TOKEN_ENTRY).unwrap();
+    let config = ServerConfig {
+        base_url: SERVER.to_owned(),
+        token: token.clone(),
+        app_version: APP_VERSION.to_owned(),
+    };
+
+    let printed = format!("{config:?}");
+
+    assert!(!printed.contains(&token), "{printed}");
+    assert!(printed.contains(SERVER));
 }
 
 #[test]

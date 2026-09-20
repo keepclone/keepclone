@@ -623,8 +623,9 @@ Either file runs alone with its one `--test`.
 
 Run it against a stack of your own, brought up from this branch, after a
 change to the engine, the document's sync surface, the facade, the
-account's lifecycle, the wire or the backend's sync or auth slices. Never against the shared stack: a branch that
-edits `V1__init.sql` cannot start on the shared stack's database volume.
+account's lifecycle, the wire or the backend's sync or auth slices. Never
+against the shared stack: a branch that edits `V1__init.sql` cannot start
+on the shared stack's database volume.
 
 ```sh
 cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
