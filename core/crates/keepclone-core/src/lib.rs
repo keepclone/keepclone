@@ -21,6 +21,7 @@ mod api;
 mod crypto;
 mod device;
 mod enrolment;
+mod image;
 mod ports;
 mod secret;
 mod storage;
@@ -59,6 +60,14 @@ pub use device::{
 };
 pub use ports::{
     DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
+};
+
+/// The `Image` port a shell fills with its platform's measurement, and
+/// the rules that stay in Rust: the two caps, and what the leading bytes
+/// say a picture is.
+pub use image::{
+    ENVELOPE_OVERHEAD_BYTES, Image, ImageUnreadable, MAX_BLOB_BYTES,
+    MAX_PIXELS, MAX_PLAINTEXT_BYTES, PictureSize, sniff_media_type,
 };
 pub use secret::SecretString;
 

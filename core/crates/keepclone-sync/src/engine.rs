@@ -11,6 +11,7 @@ use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
 use crate::apply::Reader;
+use crate::blobs::{self, BlobState};
 use crate::header::RecordType;
 use crate::peer;
 use crate::ports::{Clock, Http};
@@ -375,17 +376,98 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     }
 
     /// Deletes a record from the account: nothing of it is sent any more,
-    /// and the next pass asks the server to purge it.
+    /// and the next pass asks the server to purge it. A note leaving the
+    /// device owes the delete of every blob it names (ADR-0014 §5).
     pub fn delete_record(&mut self, record_id: &str) -> Result<(), SyncError> {
+        let peer = self.peer;
         self.storage.transaction(|db| {
             let Some(mut record) = store::record(db, record_id)? else {
                 return Ok(());
             };
+            blobs::queue_deletes_of_note(db, peer, record_id)?;
             store::forget_record(db, record_id)?;
             record.tombstoned = true;
             record.due_at = None;
             store::save_record(db, &record)
         })
+    }
+
+    /// Stores an edit of a note and the blob it names, in one transaction:
+    /// an address never reaches a note without bytes behind it, which is
+    /// the one thing content addressing cannot recover from.
+    pub fn write_note_with_blob(
+        &mut self,
+        note_id: &str,
+        edited: &LoroDocument,
+        address: &str,
+        bytes: &[u8],
+    ) -> Result<(), SyncError> {
+        let now = self.clock.now_millis();
+        let default_cadence = self.config.cadence_millis;
+        let settings_id = self.settings_id.clone();
+        let peer = self.peer;
+        self.storage.transaction(|db| {
+            blobs::store_sealed(db, address, bytes, now)?;
+            let cadence =
+                cadence_millis(db, peer, &settings_id, default_cadence)?;
+            let edited = Edited::Note(edited);
+            merge_edit(db, peer, note_id, &edited, now + cadence)?;
+            Ok(())
+        })
+    }
+
+    /// Stores an edit that took an attachment off a note, and queues the
+    /// blob's delete in the same transaction — unless a note still names
+    /// the address once the edit is stored (ADR-0014 §5).
+    pub fn write_note_removing_blob(
+        &mut self,
+        note_id: &str,
+        edited: &LoroDocument,
+        address: &str,
+    ) -> Result<(), SyncError> {
+        let now = self.clock.now_millis();
+        let default_cadence = self.config.cadence_millis;
+        let settings_id = self.settings_id.clone();
+        let peer = self.peer;
+        self.storage.transaction(|db| {
+            let cadence =
+                cadence_millis(db, peer, &settings_id, default_cadence)?;
+            let edited = Edited::Note(edited);
+            merge_edit(db, peer, note_id, &edited, now + cadence)?;
+            if !blobs::addresses_notes_name(db, peer)?.contains(address) {
+                blobs::queue_delete(db, address)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The bytes this device holds at `address`, still sealed. Opening
+    /// them is the caller's, which is what keeps the key out of here.
+    pub fn blob_bytes(
+        &mut self,
+        address: &str,
+    ) -> Result<Option<Vec<u8>>, SyncError> {
+        let address = address.to_owned();
+        self.storage.transaction(|db| blobs::bytes_of(db, &address))
+    }
+
+    /// What the account holds at `address`, as this device last learned;
+    /// `None` when it has never known of it.
+    pub fn blob_state(
+        &mut self,
+        address: &str,
+    ) -> Result<Option<BlobState>, SyncError> {
+        let address = address.to_owned();
+        let row = self.storage.transaction(|db| blobs::blob(db, &address))?;
+        Ok(row.map(|row| row.state))
+    }
+
+    /// How many pictures the notes on this device name and it holds no
+    /// bytes for: what a sync screen says.
+    pub fn attachments_not_on_device(&mut self) -> Result<usize, SyncError> {
+        let peer = self.peer;
+        self.storage
+            .transaction(|db| blobs::not_on_device(db, peer))
     }
 
     /// The notes a fork reset since the last call: a session open over

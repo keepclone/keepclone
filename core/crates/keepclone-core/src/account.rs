@@ -2,17 +2,19 @@
 //! that keeps them in step with the server.
 //!
 //! ```text
-//! account.rs         open, the settings record, the passes, status
-//! account/notes.rs   notes: create, list, open a session, edit, close
-//! account/labels.rs  labels and device names; the copies a fork made
-//! account/keys.rs    the passphrase and the recovery kit
-//! account/devices.rs the account's devices and API keys
+//! account.rs             open, the settings record, the passes, status
+//! account/notes.rs       notes: create, list, open a session, edit, close
+//! account/labels.rs      labels and device names; the copies a fork made
+//! account/keys.rs        the passphrase and the recovery kit
+//! account/devices.rs     the account's devices and API keys
+//! account/attachments.rs a note's pictures: attach, open, remove
 //! ```
 //!
 //! Native only for now: the engine sends through `reqwest`, and the
 //! browser's `fetch` adapter comes with the web shell (F099). Every async
 //! method must be awaited inside a tokio runtime, which `reqwest` needs.
 
+mod attachments;
 mod devices;
 mod keys;
 mod labels;
@@ -354,6 +356,34 @@ pub enum AccountError {
     /// Key material that could not be read, built or written.
     #[error("this account's keys could not be read")]
     KeysUnusable,
+    /// Larger than the account stores, refused before anything is sealed.
+    #[error("the picture is {size_bytes} bytes; at most {limit_bytes} fit")]
+    AttachmentTooLarge {
+        size_bytes: usize,
+        limit_bytes: usize,
+    },
+    /// More pixels than a device will draw, whatever the bytes weigh.
+    #[error("the picture is {pixels} pixels; at most {limit_pixels} draw")]
+    PictureTooManyPixels { pixels: u64, limit_pixels: u64 },
+    /// Not a picture this build can put on screen: a type no shell here
+    /// draws, or bytes no key opens.
+    #[error("the picture cannot be drawn: {reason}")]
+    PictureUnreadable { reason: String },
+    /// The account holds nothing at the address yet: a note reached this
+    /// device before its bytes. Asked for again, never "gone"
+    /// (ADR-0014 §6).
+    #[error("the account holds no bytes at {address} yet")]
+    BlobNotYetStored { address: String },
+    /// A device removed the picture and the account keeps a marker.
+    #[error("the picture at {address} was deleted")]
+    BlobDeleted { address: String },
+    /// Bytes that came back do not hash to the address they were asked
+    /// for, so nothing is kept.
+    #[error("the bytes at {expected} hash to {actual}")]
+    BlobAddressMismatch { expected: String, actual: String },
+    /// The account is at its storage limit (ADR-0035).
+    #[error("this account has no room left")]
+    AccountFull,
 }
 
 impl From<crate::api::Wire> for AccountError {

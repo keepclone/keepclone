@@ -87,6 +87,26 @@ const MIGRATIONS: &[&str] = &[
         ADD COLUMN cut_due INTEGER NOT NULL DEFAULT 0; \
     ALTER TABLE sync_outbox \
         ADD COLUMN cuts_history INTEGER NOT NULL DEFAULT 0",
+    // 0005: a note's pictures (keepclone-sync): what this device knows
+    // about each sealed blob, the bytes themselves, and the addresses it
+    // owes the server a delete of. The bytes are a row rather than a file
+    // beside the database so that a blob and what is known about it are
+    // written and removed in one transaction, on both targets.
+    "CREATE TABLE blobs (\
+        address TEXT PRIMARY KEY, \
+        state TEXT NOT NULL CHECK (state IN \
+            ('pending', 'confirmed', 'deleted_on_account')), \
+        size_bytes INTEGER NOT NULL, \
+        sealed_at INTEGER NOT NULL, \
+        too_large INTEGER NOT NULL DEFAULT 0\
+    ); \
+    CREATE TABLE blob_contents (\
+        address TEXT PRIMARY KEY, \
+        bytes BLOB NOT NULL\
+    ); \
+    CREATE TABLE blob_deletes (\
+        address TEXT PRIMARY KEY\
+    )",
 ];
 
 /// The version a freshly migrated file carries.

@@ -13,6 +13,7 @@
 //! push     the push, its answer, and a full account
 //! compact  a note's local history cut back to the horizon
 //! apply    a pulled row applied or held; the quarantine retried
+//! blobs    a note's pictures on this device: the tables and their rules
 //! header   what is sealed: a header, then the document's bytes
 //! records  a record's document, by its type
 //! store    the sync tables
@@ -27,6 +28,7 @@
 
 mod account_records;
 mod apply;
+mod blobs;
 mod change_id;
 mod compact;
 mod engine;
@@ -47,6 +49,7 @@ mod status;
 mod store;
 pub mod wire;
 
+pub use blobs::BlobState;
 pub use change_id::new_random_id;
 pub use engine::{
     CheckpointPolicy, CheckpointQuestion, Edited, SyncConfig, SyncEngine,

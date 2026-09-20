@@ -25,6 +25,7 @@ use keepclone_document::DocumentError;
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
+use crate::blobs;
 use crate::header::{self, GENERATION, RecordType};
 use crate::records::RecordDocument;
 use crate::status::error_types;
@@ -83,6 +84,7 @@ impl Reader<'_> {
                 self.settings_id,
                 self.now_millis,
             )?;
+            blobs::queue_deletes_of_note(db, self.peer, &row.record_id)?;
             return store::forget_record(db, &row.record_id);
         }
         if own_sequences.remove(&row.seq) {
