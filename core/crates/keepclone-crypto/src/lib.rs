@@ -6,10 +6,12 @@
 //! Dart client is the reference implementation until the Flutter shell is
 //! re-plumbed (ADR-0038 r7), and `vectors/` holds what it produced; the
 //! tests in `tests/` are what keeps this crate equal to it. The record
-//! envelope and its padding are here; what a record's body holds, and the
-//! wire it travels on, are the sync crate's.
+//! envelope with its padding and the blob envelope are here; what a
+//! record's body holds, what an attachment's bytes are, and the wire both
+//! travel on, are the sync crate's.
 
 pub mod aead;
+pub mod blob_envelope;
 pub mod encoding;
 mod error;
 pub mod identity;
