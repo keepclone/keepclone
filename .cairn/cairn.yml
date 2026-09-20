@@ -16,6 +16,16 @@ architecture:
   slices: doc/architecture/slices/schema.yml
   traps:  doc/architecture/traps/schema.yml
 
+# Where the Flutter toolchain is pinned — the directories holding the
+# .fvmrc that fvm reads. `cairn guard bash` refuses a call that would
+# run fvm anywhere else, and flutter or dart unpinned anywhere at all.
+# The order decides one thing: the first is where a refusal sends a
+# call that names no package.
+toolchain:
+  pins:
+    - frontend
+    - mobile
+
 # Which tool holds the work records, and where it keeps them. cairn
 # does not read that store: it runs the provider and passes the store,
 # so this is the declaration its questions are answered from. The store
