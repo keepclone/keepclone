@@ -20,8 +20,9 @@
 
 use std::collections::BTreeSet;
 
+use keepclone_crypto::blob_envelope::is_address;
 use keepclone_document::{Document, LoroDocument};
-use keepclone_storage::rusqlite::{Connection, OptionalExtension, params};
+use keepclone_storage::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::SyncError;
 use crate::header::RecordType;
@@ -31,8 +32,8 @@ use crate::store;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlobState {
     /// Sealed here and not yet stored by the account: these bytes are the
-    /// only copy there is, and nothing but an explicit delete removes
-    /// them.
+    /// only copy there is. They leave this device only when no note names
+    /// them and the account owes them no delete.
     Pending,
     /// The account holds it. The bytes here are a copy and may be freed
     /// once no note names the address.
@@ -132,18 +133,22 @@ pub fn blob(
             "SELECT address, state, size_bytes, sealed_at, too_large \
              FROM blobs WHERE address = ?1",
             params![address],
-            |row| {
-                let state: String = row.get(1)?;
-                Ok(BlobRow {
-                    address: row.get(0)?,
-                    state: BlobState::from_name(&state),
-                    size_bytes: row.get(2)?,
-                    sealed_at: row.get(3)?,
-                    too_large: row.get(4)?,
-                })
-            },
+            read_row,
         )
         .optional()?)
+}
+
+/// The five columns a [`BlobRow`] is read from, in the order every query
+/// here selects them.
+fn read_row(row: &Row<'_>) -> keepclone_storage::rusqlite::Result<BlobRow> {
+    let state: String = row.get(1)?;
+    Ok(BlobRow {
+        address: row.get(0)?,
+        state: BlobState::from_name(&state),
+        size_bytes: row.get(2)?,
+        sealed_at: row.get(3)?,
+        too_large: row.get(4)?,
+    })
 }
 
 /// The bytes this device holds at `address`, `None` when it holds none.
@@ -241,22 +246,31 @@ pub fn pending(db: &Connection) -> Result<Vec<BlobRow>, SyncError> {
          ORDER BY sealed_at, address",
     )?;
     let rows =
-        statement.query_map(params![BlobState::Pending.name()], |row| {
-            let state: String = row.get(1)?;
-            Ok(BlobRow {
-                address: row.get(0)?,
-                state: BlobState::from_name(&state),
-                size_bytes: row.get(2)?,
-                sealed_at: row.get(3)?,
-                too_large: row.get(4)?,
-            })
-        })?;
+        statement.query_map(params![BlobState::Pending.name()], read_row)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Every row this device holds, address order: what the free considers.
+fn all_rows(db: &Connection) -> Result<Vec<BlobRow>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT address, state, size_bytes, sealed_at, too_large \
+         FROM blobs ORDER BY address",
+    )?;
+    let rows = statement.query_map(params![], read_row)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// The device owes the server this address's delete. Idempotent, because
 /// every device that forgets the note may queue the same one.
+///
+/// A string that is not an address is refused: the debt is sent as a
+/// path, and a path is never built from one (ADR-0014 §2).
 pub fn queue_delete(db: &Connection, address: &str) -> Result<(), SyncError> {
+    if !is_address(address) {
+        return Err(SyncError::NotABlobAddress {
+            address: address.to_owned(),
+        });
+    }
     db.execute(
         "INSERT INTO blob_deletes (address) VALUES (?1) \
          ON CONFLICT (address) DO NOTHING",
@@ -294,9 +308,8 @@ pub fn forget(db: &Connection, address: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
-/// The full copy (ADR-0014 §8): every row the account has answered for
-/// and no note names any more loses its row and its bytes. Answers how
-/// many went.
+/// The full copy (ADR-0014 §8): every row no note names any more loses
+/// its row and its bytes. Answers how many went.
 ///
 /// **It reads what the notes name here, inside the caller's
 /// transaction**, and never from a set read earlier in the pass. A read
@@ -305,30 +318,27 @@ pub fn forget(db: &Connection, address: &str) -> Result<(), SyncError> {
 /// after that read would find its bytes gone. Asking again can only keep
 /// more.
 ///
-/// A pending row is never freed: its bytes are the only copy there is.
-/// It sends nothing and queues nothing, so a wrong answer here is never
-/// a delete on the account.
+/// A pending row is kept while a delete is owed for it: those bytes are
+/// the only copy there is, and the debt is what says the removal has not
+/// reached the account. Once the account has answered that delete — or
+/// there was never one to send, because no note ever named the address —
+/// nothing can ask for the bytes again and they go with the row. The
+/// free sends nothing and queues nothing, so a wrong answer here is
+/// never a delete on the account.
 pub fn free_unnamed(db: &Connection, peer: u64) -> Result<usize, SyncError> {
     let named = addresses_notes_name(db, peer)?;
+    let owed: BTreeSet<String> = owed_deletes(db)?.into_iter().collect();
     let mut freed = 0;
-    for address in answered_for(db)? {
-        if !named.contains(&address) {
-            forget(db, &address)?;
-            freed += 1;
+    for row in all_rows(db)? {
+        let still_owed =
+            row.state == BlobState::Pending && owed.contains(&row.address);
+        if named.contains(&row.address) || still_owed {
+            continue;
         }
+        forget(db, &row.address)?;
+        freed += 1;
     }
     Ok(freed)
-}
-
-/// Every address the account has answered for, one way or the other:
-/// what the free may consider, which is every state but pending.
-fn answered_for(db: &Connection) -> Result<Vec<String>, SyncError> {
-    let mut statement = db.prepare(
-        "SELECT address FROM blobs WHERE state != ?1 ORDER BY address",
-    )?;
-    let rows = statement
-        .query_map(params![BlobState::Pending.name()], |row| row.get(0))?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// Every address the notes this device holds name, trashed ones included
@@ -343,9 +353,23 @@ pub fn addresses_notes_name(
             continue;
         }
         let note = LoroDocument::from_local(peer, &row.document)?;
-        named.extend(note.attachments().into_iter().map(|entry| entry.hash));
+        named.extend(addresses_named_by(&note));
     }
     Ok(named)
+}
+
+/// The addresses a note names, a misshapen one left out.
+///
+/// An entry arrives inside a record another device sealed, and its hash
+/// is what a blob's URL, a delete's debt and a download are built from:
+/// a string that is not an address names no blob anywhere (ADR-0014 §2),
+/// so this device neither asks the account for it nor owes it anything.
+fn addresses_named_by(note: &LoroDocument) -> Vec<String> {
+    note.attachments()
+        .into_iter()
+        .map(|entry| entry.hash)
+        .filter(|hash| is_address(hash))
+        .collect()
 }
 
 /// Every address the notes name, the most recently updated note's
@@ -364,11 +388,7 @@ pub fn addresses_by_note_recency(
             continue;
         }
         let note = LoroDocument::from_local(peer, &row.document)?;
-        let addresses: Vec<String> = note
-            .attachments()
-            .into_iter()
-            .map(|entry| entry.hash)
-            .collect();
+        let addresses = addresses_named_by(&note);
         if addresses.is_empty() {
             continue;
         }
@@ -401,11 +421,7 @@ pub fn addresses_of_note(
         return Ok(Vec::new());
     }
     let note = LoroDocument::from_local(peer, &row.document)?;
-    Ok(note
-        .attachments()
-        .into_iter()
-        .map(|entry| entry.hash)
-        .collect())
+    Ok(addresses_named_by(&note))
 }
 
 /// A note is leaving this device: every blob it names is owed a delete
@@ -440,7 +456,7 @@ fn addresses_other_notes_name(
             continue;
         }
         let note = LoroDocument::from_local(peer, &row.document)?;
-        named.extend(note.attachments().into_iter().map(|entry| entry.hash));
+        named.extend(addresses_named_by(&note));
     }
     Ok(named)
 }

@@ -21,7 +21,7 @@
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
-use keepclone_crypto::blob_envelope::address as address_of;
+use keepclone_crypto::blob_envelope::{address as address_of, is_address};
 
 use crate::SyncError;
 use crate::blobs::{self, BlobState};
@@ -143,7 +143,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         &mut self,
     ) -> Result<Step, SyncError> {
         for address in self.storage.transaction(blobs::owed_deletes)? {
-            let path = blob_path(&address);
+            let path = blob_path(&address)?;
             let answer = self
                 .blob_exchange(Method::Delete, &path, Vec::new())
                 .await?;
@@ -159,10 +159,20 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// A drawing is waiting on this address: one download now, and the
     /// address is remembered, so a pass asks again if this call is told
     /// "not yet".
+    ///
+    /// A string that is not a content address is
+    /// [`SyncError::NotABlobAddress`] before anything is remembered or
+    /// asked for: no blob lives at one, and a pass that kept asking for
+    /// it would ask forever.
     pub async fn download_blob(
         &mut self,
         address: &str,
     ) -> Result<Downloaded, SyncError> {
+        if !is_address(address) {
+            return Err(SyncError::NotABlobAddress {
+                address: address.to_owned(),
+            });
+        }
         let now = self.clock.now_millis();
         self.wanted_blobs.entry(address.to_owned()).or_insert(Wait {
             ask_again_at: now,
@@ -229,7 +239,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         moved: &mut Moved,
     ) -> Result<Option<PassOutcome>, SyncError> {
         let now = self.clock.now_millis();
-        let path = blob_path(address);
+        let path = blob_path(address)?;
         match self.blob_exchange(Method::Put, &path, bytes).await? {
             // 200 and 201 alike: the account holds these bytes, whether
             // or not this call is what put them there.
@@ -343,7 +353,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         address: &str,
     ) -> Result<Downloaded, SyncError> {
         let now = self.clock.now_millis();
-        let path = blob_path(address);
+        let path = blob_path(address)?;
         Ok(
             match self.blob_exchange(Method::Get, &path, Vec::new()).await? {
                 BlobExchange::Answered(bytes) => {

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use keepclone_crypto::blob_envelope::is_address;
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_ids::settings_id;
 use keepclone_document::{LoroDocument, MapRecord, Settings, SyncSurface};
@@ -446,6 +447,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// Stores an edit that took an attachment off a note, and queues the
     /// blob's delete in the same transaction — unless a note still names
     /// the address once the edit is stored (ADR-0014 §5).
+    ///
+    /// An entry whose hash is not a content address owes the account
+    /// nothing, and the edit that takes it off the note still lands:
+    /// refusing it would leave a note carrying an entry nobody can
+    /// remove.
     pub fn write_note_removing_blob(
         &mut self,
         note_id: &str,
@@ -461,7 +467,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 cadence_millis(db, peer, &settings_id, default_cadence)?;
             let edited = Edited::Note(edited);
             merge_edit(db, peer, note_id, &edited, now + cadence)?;
-            if !blobs::addresses_notes_name(db, peer)?.contains(address) {
+            if is_address(address)
+                && !blobs::addresses_notes_name(db, peer)?.contains(address)
+            {
                 blobs::queue_delete(db, address)?;
             }
             Ok(())

@@ -55,6 +55,16 @@ self-hosted deployment that adversary is you, which is the point.
   below the floor look the same; a checkbox tick has no length of its own.
   Padding hides a length and nothing else: when rows are written, and how
   many, stay in the sequence bullet below.
+- **How large a picture is, to the byte.** A blob is a plaintext and a
+  117-byte envelope, and it is not padded: what a record gets from
+  ADR-0041 an attachment does not get, because Padmé on ten mebibytes
+  would cost up to a megabyte of uplink, of `bytea` and of every device's
+  disk for each picture, in both directions. So the length of a blob row
+  is the length of the file, and a host that can guess which picture it
+  is — one published elsewhere, or one it has seen on another account —
+  confirms the guess by size alone. What it still cannot learn is which
+  note holds it: the list lives inside the note's own payload
+  ([ADR-0014](adr/0014-attachments-as-content-addressed-blobs.md)).
 - **Whether a row is a checkpoint or a delta.** `kind` travels and is
   stored in plaintext beside the record id, because pull answers a record
   with its newest checkpoint and the deltas after it, and the push that

@@ -4,7 +4,10 @@
 
 use std::collections::HashMap;
 
+use keepclone_crypto::blob_envelope::is_address;
 use serde::{Deserialize, Serialize};
+
+use crate::SyncError;
 
 /// The header naming the API generation every request declares
 /// (ADR-0029); below the server's floor, a 426.
@@ -26,8 +29,18 @@ pub const FETCH_PATH: &str = "/sync/records:fetch";
 pub const BLOBS_PATH: &str = "/attachment/blobs";
 
 /// The endpoint one blob is reached at.
-pub fn blob_path(address: &str) -> String {
-    format!("{BLOBS_PATH}/{address}")
+///
+/// The address is checked here rather than trusted, because it travels
+/// on a note record and a URL resolver reads `..` in a path the way a
+/// file system does: a hash of the wrong shape would aim a blob's
+/// `DELETE` at another endpoint of the same server.
+pub fn blob_path(address: &str) -> Result<String, SyncError> {
+    if !is_address(address) {
+        return Err(SyncError::NotABlobAddress {
+            address: address.to_owned(),
+        });
+    }
+    Ok(format!("{BLOBS_PATH}/{address}"))
 }
 
 /// The refusal that names the account, not the row: the same rows are

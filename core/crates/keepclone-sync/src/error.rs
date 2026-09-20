@@ -27,6 +27,12 @@ pub enum SyncError {
     Frame(#[from] crate::header::MalformedBody),
     #[error("the record is stored as another type")]
     TypeMismatch,
+    /// A blob was asked for, owed or sent at a string that is not a
+    /// content address. A URL is never built from one: the path would
+    /// be whatever the string says after the resolver has read its
+    /// dots (ADR-0014 §2).
+    #[error("{address} is not a blob address")]
+    NotABlobAddress { address: String },
     #[error("the record is deleted on this device")]
     RecordDeleted,
     /// The server answered with a status nothing here expects of it.

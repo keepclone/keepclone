@@ -134,6 +134,13 @@ fn keep_as_copy(
 /// A shared address would mean removing the picture from either note
 /// queues the blob's delete (§5) and takes it off both, which is the one
 /// wrong answer that costs a picture rather than a download.
+///
+/// **The list is the draw order** (ADR-0034), and an entry's place in it
+/// is where it was first added, so a re-sealed picture put back lands
+/// wherever its new tag falls and the copy draws an order the note never
+/// had. Every entry is written again instead, in the order it stood in,
+/// each in a commit of its own so that the order the tags carry is the
+/// order they were written in.
 fn reseal_shared_pictures(
     db: &Connection,
     keyring: &Keyring,
@@ -146,19 +153,30 @@ fn reseal_shared_pictures(
         .into_iter()
         .map(|entry| entry.hash)
         .collect();
-    for entry in copy.attachments() {
-        if !staying.contains(&entry.hash) {
-            continue;
-        }
+    let entries = copy.attachments();
+    if !entries.iter().any(|entry| staying.contains(&entry.hash)) {
+        return Ok(());
+    }
+    for entry in &entries {
         copy.remove_attachment(&entry.hash)?;
-        let Some(sealed) = resealed(db, keyring, &entry.hash)? else {
-            continue;
+    }
+    for entry in entries {
+        let hash = if staying.contains(&entry.hash) {
+            let Some(sealed) = resealed(db, keyring, &entry.hash)? else {
+                continue;
+            };
+            blobs::store_sealed(
+                db,
+                &sealed.address,
+                &sealed.bytes,
+                now_millis,
+            )?;
+            sealed.address
+        } else {
+            entry.hash.clone()
         };
-        blobs::store_sealed(db, &sealed.address, &sealed.bytes, now_millis)?;
-        copy.add_attachment(&AttachmentRef {
-            hash: sealed.address,
-            ..entry
-        })?;
+        copy.add_attachment(&AttachmentRef { hash, ..entry })?;
+        copy.commit();
     }
     Ok(())
 }

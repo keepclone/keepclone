@@ -56,6 +56,16 @@ it. A version byte that is not 1 is refused rather than guessed at.
 `OVERHEAD_BYTES` is 117 — the 101-byte header and the tag — and it is
 what the plaintext cap is derived from rather than assumed about.
 
+**A blob's length is its picture's length.** The envelope adds 117 bytes
+and nothing else: there is no padding field in it, so a record's Padmé
+padding ([ADR-0041](../../doc/adr/0041-note-payloads-are-padded.md)) has
+no counterpart here, and the account's row size says the file size to the
+byte. Padding a picture would cost up to a megabyte per ten on the wire,
+in Postgres and on every device that keeps a copy, in both directions,
+for a length that is a far weaker signal than a note's — what the account
+learns from it is the size of a picture it cannot say is on any note
+([`doc/security.md`](../../doc/security.md#what-the-server-knows-anyway)).
+
 `BlobOpenError` splits two failures a caller must tell apart:
 `NoKeyForEpoch(n)` becomes readable when that epoch arrives and
 `Malformed` never does. The proof is a deterministic vector in the
@@ -192,8 +202,8 @@ from. Both are commands of their own.
 ```text
 SD  transfer_pass
 
- free      every row the account has answered for that no note names
-           any more loses its row and its bytes
+ free      every row no note names any more, and the account is owed no
+           delete of, loses its row and its bytes
  upload    what a note names and the account has not stored, oldest
            first; nothing at all while the account is full
  download  what the notes name and this device holds no bytes for, once
@@ -263,6 +273,32 @@ The two classifiers exist for the same reason. For a record, a 404 or a
 instructions to a device: an address never stored may still receive its
 bytes, and a deleted one never will.
 
+### An entry's hash is the one string on a record that becomes a URL
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/wire.rs
+    - core/crates/keepclone-sync/src/blobs.rs
+```
+
+The hash travels inside the note's own seal, so the account never chose
+it — but any build holding the account's keys did, and `blob_path` puts
+it straight into a URL. A URL resolver reads the dots in a path the way a
+file system does, so a record naming `../../sync/records/{id}` turns a
+blob's `DELETE` into a request against another endpoint of the same
+server.
+
+Two guards, because the address enters at two kinds of place.
+`wire::blob_path` refuses anything that is not what
+`blob_envelope::is_address` describes, as `SyncError::NotABlobAddress`,
+so no path is ever built from one; and every read of what the notes name
+in `blobs.rs` drops an entry whose hash is not an address, so a misshapen
+one is never uploaded, downloaded, counted as missing or owed a delete.
+The entry itself stays on the note and the edit that takes it off still
+lands — refusing that would leave a note carrying something nobody can
+remove.
+
 ### The free reads the notes inside the transaction that forgets the rows
 
 ```yaml
@@ -282,10 +318,19 @@ by a set read outside the transaction is not made inconvenient here —
 it is made inexpressible.
 
 The pass does read what the notes name once, for the uploads and the
-downloads, where a stale read costs at worst one call. A pending row is
-never freed whatever the read says, because its bytes are the only copy
-there is; the free tells the account nothing and queues nothing, so a
-wrong answer is never a delete.
+downloads, where a stale read costs at worst one call. The free tells the
+account nothing and queues nothing, so a wrong answer there is never a
+delete on the account.
+
+A **pending** row is the one whose bytes are the only copy there is, and
+it takes a second question before it may go: `blob_deletes` must not hold
+its address. Until the account has answered that delete the removal is
+still under way, and the address can be named again by an edit on its way
+in. Once the delete has been answered — or none was owed, because no note
+ever named the address — nothing can ask for the bytes again and they go
+with the row. Keeping them past that point is not caution: it is a
+megabyte a device never gets back, since a blob no note names is never
+uploaded either.
 
 ## A horizon copy's pictures are sealed again
 
@@ -308,6 +353,15 @@ queues the blob's delete (§5) and takes it off both. That is the one
 wrong answer in the whole design that costs a picture rather than a
 download, which is why `fork.rs` seals rather than copies.
 
+**The copy keeps the order the note had.** The list is the draw order
+(ADR-0034), and an entry's place in it is where it was first added, so a
+picture taken off and put back under its new address would stand
+somewhere else — on a note the user is looking at, the pictures would
+change places. `reseal_shared_pictures` writes every entry again instead,
+in the order it stood in and each in a commit of its own, so what the
+order rests on is the order they were written in rather than which of
+them was re-sealed.
+
 ### The re-seal holds the pull page's transaction
 
 ```yaml
@@ -329,7 +383,12 @@ It is not free, and the cost is the whole of what that one connection
 implies. Measured by
 `a_forked_copy_reseals_a_capped_picture_inside_the_pulls_transaction`
 in `core/crates/keepclone-sync/tests/attachments.rs`, printed rather
-than asserted against a wall clock:
+than asserted against a wall clock. It seals two pictures at the byte
+cap, which is seconds in a debug build for a number no assertion reads,
+so it is `#[ignore]`d. It is reproduced by the row
+[`doc/toolbox.md`](../../doc/toolbox.md) carries for it —
+`cargo test --release -p keepclone-sync --test attachments -- --ignored
+--nocapture` — which is where the release numbers below come from:
 
 ```yaml
 release build, one picture at the 10 MiB cap:  ~91 ms

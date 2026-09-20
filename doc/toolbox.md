@@ -212,8 +212,8 @@ vector files under `core/crates/keepclone-crypto/vectors/`, so a green
 run says the Rust `aead-1` agrees with what the Dart client produced —
 the vectors are the contract between the two, not a fixture. It reaches
 no network and no browser; the wasm half of the same suite is a check of
-its own. The live sync tests are `#[ignore]`d, so they are not part of
-it; they have a row of their own below.
+its own. What is `#[ignore]`d is not part of it — the live sync tests and
+the fork's re-seal measurement — and each has a row of its own below.
 
 One test runs Argon2id at the settled cost of 64 MiB and takes about a
 second; the rest run at a cheap cost, so a slow suite is a regression
@@ -241,6 +241,25 @@ commits; the sizes do not depend on the build or the target.
 
 ```sh
 cd core && cargo run -p keepclone-document --release --example state_size
+```
+
+### `cd core && cargo test --release -p keepclone-sync --test attachments -- --ignored --nocapture`
+
+**Who** both · **Reference**
+[`core/doc/architecture/attachments.md`](../core/doc/architecture/attachments.md#the-re-seal-holds-the-pull-pages-transaction)
+
+What a horizon copy's re-seal costs the pull page's transaction, which
+is what everything queued behind that one connection waits — a
+keystroke's write included. The test seals two pictures at the 10 MiB
+cap and prints both timings rather than asserting a bound, so it is
+`#[ignore]`d and `--nocapture` is what makes the numbers visible. Run it
+in release when the fork's re-seal, the blob envelope or the storage
+layer changes, and write the new numbers onto the page above; a number
+that has grown is a cost to weigh, not a figure to update quietly.
+
+```sh
+cd core && cargo test --release -p keepclone-sync --test attachments \
+    -- --ignored --nocapture
 ```
 
 ### `cd frontend && CRYPTO_VECTORS_WRITE=1 fvm flutter test test/core/crypto_vectors_test.dart`

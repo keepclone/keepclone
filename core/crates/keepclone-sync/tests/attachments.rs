@@ -8,7 +8,9 @@ mod support;
 use keepclone_crypto::blob_envelope::{OVERHEAD_BYTES, open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{AttachmentRef, Document};
-use keepclone_sync::{BlobState, CheckpointPolicy, Downloaded, PassOutcome};
+use keepclone_sync::{
+    BlobState, CheckpointPolicy, Downloaded, PassOutcome, SyncError,
+};
 use support::*;
 
 /// The largest picture that still seals to a blob the account takes:
@@ -160,7 +162,7 @@ fn a_picture_the_account_holds_is_the_same_bytes_it_was_sealed_as() {
 }
 
 #[test]
-fn a_blob_no_record_names_is_not_uploaded_and_stays_pending() {
+fn a_blob_no_record_names_is_never_uploaded() {
     let account = Account::new();
     let mut device = account.device();
     let note_id = device.create_note("a holiday");
@@ -172,10 +174,6 @@ fn a_blob_no_record_names_is_not_uploaded_and_stays_pending() {
 
     assert_eq!(outcome.uploaded, 0);
     assert_eq!(account.server.stored_blobs(), Vec::<String>::new());
-    assert_eq!(
-        device.engine.blob_state(&address).unwrap(),
-        Some(BlobState::Pending),
-    );
 }
 
 #[test]
@@ -364,26 +362,67 @@ fn an_upload_the_account_answers_deleted_settles_the_debt() {
 }
 
 #[test]
-fn the_free_lets_go_of_a_confirmed_picture_and_never_of_a_pending_one() {
+fn the_free_lets_go_of_every_picture_whose_note_and_delete_have_gone() {
     let account = Account::new();
     let mut device = account.device();
     let note_id = device.create_note("a holiday");
     let confirmed = attach(&mut device, &note_id, b"the first picture");
     device.settle();
     transfer(&mut device);
+    // Attached and never uploaded: the note is deleted first.
     let pending = attach(&mut device, &note_id, b"the second picture");
     device.engine.delete_record(&note_id).unwrap();
+    // The deletes go out first in the pass, and both settle.
+    device.settle();
 
     let outcome = transfer(&mut device);
 
-    assert_eq!(outcome.freed, 1);
+    assert_eq!(outcome.freed, 2);
     assert!(!holds(&mut device, &confirmed));
-    // The only copy there is: nothing but an explicit delete removes it.
-    assert!(holds(&mut device, &pending));
+    assert!(!holds(&mut device, &pending));
+    assert_eq!(device.engine.blob_state(&pending).unwrap(), None);
+}
+
+#[test]
+fn a_picture_whose_delete_is_still_owed_keeps_the_only_copy_of_it() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    let address = attach(&mut device, &note_id, b"the picture");
+    // Removed before any pass: the delete is queued and has not gone.
+    unname(&mut device, &note_id, &address);
+
+    let owed = transfer(&mut device);
+
+    assert_eq!(owed.freed, 0);
+    assert!(holds(&mut device, &address));
     assert_eq!(
-        device.engine.blob_state(&pending).unwrap(),
+        device.engine.blob_state(&address).unwrap(),
         Some(BlobState::Pending),
     );
+    device.settle();
+    assert_eq!(transfer(&mut device).freed, 1);
+    assert!(!holds(&mut device, &address));
+}
+
+#[test]
+fn a_picture_named_again_before_the_free_is_kept_and_still_uploaded() {
+    let account = Account::new();
+    let mut device = account.device();
+    let first = device.create_note("a holiday");
+    let second = device.create_note("a birthday");
+    let address = attach(&mut device, &first, b"the picture");
+    unname(&mut device, &first, &address);
+    // The same address on another note before anything was freed: still
+    // the only copy there is, and now one a note names again.
+    also_name(&mut device, &second, &address);
+
+    let outcome = transfer(&mut device);
+
+    assert_eq!(outcome.freed, 0);
+    assert_eq!(outcome.uploaded, 1);
+    assert!(holds(&mut device, &address));
+    assert!(account.server.blob(&address).is_some());
 }
 
 #[test]
@@ -406,6 +445,42 @@ fn a_picture_another_note_names_keeps_its_bytes_through_the_free() {
     assert_eq!(outcome.freed, 0);
     assert!(holds(&mut device, &address));
     assert!(!account.server.blob_is_deleted(&address));
+}
+
+/// A hash travels inside a note's own seal, so any build holding the
+/// account's keys writes what it likes there — and a URL resolver reads
+/// the dots in a path the way a file system does.
+const A_PATH_NOT_AN_ADDRESS: &str = "../../sync/records/a-note";
+
+#[test]
+fn a_record_naming_a_path_instead_of_an_address_reaches_no_url() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    let mut note = device.stored_note(&note_id);
+    note.stamp_commits_at(device.seconds());
+    note.add_attachment(&picture_at(A_PATH_NOT_AN_ADDRESS))
+        .unwrap();
+    note.commit();
+    device.write_note(&note_id, &note);
+    device.settle();
+    account.server.clear_requests();
+
+    // A picture a note names is downloaded, and a note leaving the
+    // device owes a delete of every address it names.
+    transfer(&mut device);
+    device.engine.delete_record(&note_id).unwrap();
+    device.settle();
+
+    let requests = account.server.requests();
+    assert!(
+        requests.iter().all(|(_, path)| !path.contains("..")),
+        "no request is built from it: {requests:?}",
+    );
+    assert!(matches!(
+        block_on(device.engine.download_blob(A_PATH_NOT_AN_ADDRESS)),
+        Err(SyncError::NotABlobAddress { .. }),
+    ));
 }
 
 #[test]
@@ -577,11 +652,69 @@ fn a_copy_is_still_made_when_a_shared_picture_has_no_bytes_here() {
     assert_eq!(addresses(&mut laptop, &note_id), vec![shared]);
 }
 
+/// The list is the draw order (ADR-0034), and the picture that is sealed
+/// again stands second here: a copy that re-seals by taking the entry off
+/// and putting it back draws the two pictures the other way round.
+#[test]
+fn a_horizon_copy_draws_its_pictures_in_the_order_the_note_had() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device().with_policy(AlwaysCheckpoint);
+    let note_id = laptop.create_note("a holiday");
+    laptop.settle();
+    phone.pass();
+
+    // The laptop's pushes stop getting through; its pulls do not, so its
+    // own picture is on the note before the phone's arrives.
+    account.server.answer_pushes_with(Some(503));
+    let only_local = attach(&mut laptop, &note_id, b"the laptop's own");
+    laptop.settle();
+    account.server.answer_pushes_with(None);
+    phone.type_into(&note_id, " typed on the phone");
+    phone.settle();
+    let shared = attach(&mut phone, &note_id, b"the phone's");
+    phone.settle();
+    transfer(&mut phone);
+    account.server.answer_pushes_with(Some(503));
+    laptop.pass();
+    transfer(&mut laptop);
+    assert_eq!(
+        addresses(&mut laptop, &note_id),
+        vec![only_local.clone(), shared.clone()],
+        "the laptop's own picture stands first on the note",
+    );
+    account.server.answer_pushes_with(None);
+
+    account.clock.advance(DAY);
+    phone.type_into(&note_id, " and back");
+    phone.settle();
+    account.clock.advance(99 * DAY);
+    phone.type_into(&note_id, " again");
+    phone.settle();
+
+    laptop.pass();
+    laptop.pass();
+
+    let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
+    let copied = addresses(&mut laptop, &copy_id);
+    assert_eq!(copied.len(), 2);
+    assert_eq!(copied[0], only_local, "the laptop's own is still first");
+    assert_ne!(
+        copied[1], shared,
+        "the shared one is sealed again, in place"
+    );
+}
+
 /// **The measurement, printed rather than asserted.** A forked copy
 /// re-seals inside the pull page's transaction, and the core's storage
 /// is one synchronous connection: whatever this costs is what a
 /// keystroke queued behind it waits.
+///
+/// Two pictures at the byte cap are sealed three times between them, so
+/// it is `#[ignore]`d and run by the row `doc/toolbox.md` carries for it
+/// rather than by every `cargo test`.
 #[test]
+#[ignore = "the measurement: doc/toolbox.md says how to run it"]
 fn a_forked_copy_reseals_a_capped_picture_inside_the_pulls_transaction() {
     let Stale {
         mut laptop,
