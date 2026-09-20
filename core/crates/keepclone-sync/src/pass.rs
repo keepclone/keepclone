@@ -2,23 +2,30 @@
 //!
 //! ```text
 //! 1 retry the quarantine     oldest first, no network
-//! 2 send deletes             a record deleted here is purged there
-//! 3 pull to drain            page by page, each page's effects and the
+//! 2 send blob deletes        the pictures this device owes the account
+//! 3 send deletes             a record deleted here is purged there
+//! 4 pull to drain            page by page, each page's effects and the
 //!                            cursor in one transaction; a note behind the
 //!                            horizon forks
-//! 4 fetch forked notes       every row the server holds of a reset note
-//! 5 keep account records     republish a labels or devices record the
+//! 5 fetch forked notes       every row the server holds of a reset note
+//! 6 keep account records     republish a labels or devices record the
 //!                            settings do not point at; collapse labels
 //!                            sharing a name
-//! 6 seal what is due         each owed edit as a checkpoint or a delta
-//! 7 gate                     hold what may not be sent
-//! 8 push                     one batch; on a full account only what can
+//! 7 seal what is due         each owed edit as a checkpoint or a delta
+//! 8 gate                     hold what may not be sent
+//! 9 push                     one batch; on a full account only what can
 //!                            free room
-//! 9 echo                     skip this device's own rows when nothing
+//! 10 echo                    skip this device's own rows when nothing
 //!                            interleaved
-//! 10 compact                 notes whose checkpoint is stored, and which
+//! 11 compact                 notes whose checkpoint is stored, and which
 //!                            nothing owes or holds open
 //! ```
+//!
+//! **The blob deletes go first**, before the pull and the push: on a
+//! full account the room a delete frees has to be free before the
+//! edit's version asks for it (ADR-0014 §5). Uploads and downloads are
+//! not here at all — they run in `transfer.rs`, outside the record
+//! flush (§7).
 //!
 //! **Pull before a checkpoint.** A checkpoint names the position its
 //! writer had pulled through, and the server deletes the record's deltas
@@ -62,6 +69,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             return Ok(stopped);
         }
         self.retry_quarantine()?;
+        if let ControlFlow::Break(ended) = self.send_blob_deletes().await? {
+            return Ok(ended);
+        }
         if let ControlFlow::Break(ended) = self.send_deletes().await? {
             return Ok(ended);
         }
@@ -252,6 +262,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             Ok::<_, SyncError>(cursor.cursor)
         })?;
         self.own_sequences.retain(|seq| *seq > cursor);
+        self.pulled_to_end = true;
         Ok(())
     }
 }

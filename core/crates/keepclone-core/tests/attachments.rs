@@ -14,6 +14,7 @@ use fake_server::FakeServer;
 use keepclone_core::{
     Account, AccountError, Enrolment, Image, ImageUnreadable, KEYRING_ENTRY,
     MAX_PIXELS, MAX_PLAINTEXT_BYTES, PictureSize, ServerConfig, Storage,
+    SystemClock,
 };
 use keepclone_crypto::keyring::Keyring;
 use support::{FakeSecureStore, block_on, temporary_location};
@@ -76,11 +77,26 @@ fn server_config() -> ServerConfig {
     }
 }
 
-fn account() -> Account {
+/// An account over the engine's fake server rather than the network.
+///
+/// Opening a picture this device does not hold is one download
+/// (ADR-0014 §6), so even a test about the device alone needs a server
+/// to be told "nothing here yet" by.
+fn account() -> Account<FakeServer, SystemClock> {
+    account_over(&FakeServer::new())
+}
+
+fn account_over(server: &FakeServer) -> Account<FakeServer, SystemClock> {
     let keyring = Keyring::generate().unwrap();
     let json = String::from_utf8(keyring.encode().unwrap()).unwrap();
-    Account::open(Storage::open(":memory:").unwrap(), &json, server_config())
-        .unwrap()
+    Account::open_with(
+        Storage::open(":memory:").unwrap(),
+        &json,
+        server_config(),
+        server.clone(),
+        SystemClock,
+    )
+    .unwrap()
 }
 
 /// A one-pixel PNG's leading bytes, and enough after them to be a body.
@@ -338,10 +354,12 @@ fn a_signed_out_device_holds_no_blob_bytes() {
     let key = server.mint_api_key();
     block_on(enrolment().enrol("https://notes.test", &key, None)).unwrap();
     let keyring_json = secrets.peek(KEYRING_ENTRY).unwrap();
-    let mut account = Account::open(
+    let mut account = Account::open_with(
         Storage::open(&location).unwrap(),
         &keyring_json,
         server_config(),
+        server.clone(),
+        SystemClock,
     )
     .unwrap();
     let note_id = account.create_note().unwrap();
@@ -355,10 +373,12 @@ fn a_signed_out_device_holds_no_blob_bytes() {
 
     block_on(enrolment().sign_out()).unwrap();
 
-    let mut reopened = Account::open(
+    let mut reopened = Account::open_with(
         Storage::open(&location).unwrap(),
         &keyring_json,
         server_config(),
+        server.clone(),
+        SystemClock,
     )
     .unwrap();
     let asked = block_on(reopened.attachment_bytes(&entry.hash));

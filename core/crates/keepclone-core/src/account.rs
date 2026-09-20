@@ -128,6 +128,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             token: server.token.clone(),
             app_version: server.app_version.clone(),
             cadence_millis: SyncConfig::DEFAULT_CADENCE_MILLIS,
+            // A property of the target rather than of the account: a
+            // browser's storage is bounded, so it downloads a picture
+            // when something is about to draw it (ADR-0014 r13).
+            keeps_every_attachment: !cfg!(all(
+                target_family = "wasm",
+                target_os = "unknown"
+            )),
         };
         let engine = SyncEngine::new(
             storage.into_inner(),
@@ -262,6 +269,20 @@ pub enum PassOutcome {
     UpgradeRequired,
     /// The server refuses the token; no pass runs until a new one.
     SignedOut,
+}
+
+/// What one transfer pass moved, beside the record flush (ADR-0014 §7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferOutcome {
+    /// Pictures this device sealed that the account now holds.
+    pub uploaded: usize,
+    /// Pictures the notes name that this device now holds.
+    pub downloaded: usize,
+    /// Copies let go of: bytes kept for a picture no note names any
+    /// more. It tells the account nothing, so a wrong answer here costs
+    /// a download and never a picture.
+    pub freed: usize,
+    pub ended: PassOutcome,
 }
 
 /// What the engine reports about the account on this device. Nothing in
@@ -450,6 +471,42 @@ impl From<SettingValue> for MapValue {
             SettingValue::Text(text) => Self::Text(text),
             SettingValue::Integer(number) => Self::Integer(number),
             SettingValue::Bool(flag) => Self::Bool(flag),
+        }
+    }
+}
+
+/// A call that had to reach the server and did not, as the error the
+/// one thing it was asked for comes back with.
+///
+/// `Completed` cannot arrive here — what ended is by definition not
+/// what completed — and answers the same as an unreachable server
+/// rather than earning a variant nothing would ever match.
+impl From<keepclone_sync::PassOutcome> for AccountError {
+    fn from(outcome: keepclone_sync::PassOutcome) -> Self {
+        use keepclone_sync::PassOutcome as Inner;
+        match outcome {
+            Inner::ServerUnavailable { status } => {
+                Self::ServerUnavailable { status }
+            }
+            Inner::SignedOut => Self::SignedOut,
+            // A 426 says the server's floor is above the generation
+            // this build speaks, and the answer says nothing about how
+            // far above: the next one is all that can be claimed.
+            Inner::UpgradeRequired => Self::UpgradeRequired {
+                min_api_version: keepclone_sync::wire::API_VERSION + 1,
+            },
+            Inner::Unreachable | Inner::Completed => Self::Unreachable,
+        }
+    }
+}
+
+impl From<keepclone_sync::TransferOutcome> for TransferOutcome {
+    fn from(outcome: keepclone_sync::TransferOutcome) -> Self {
+        Self {
+            uploaded: outcome.uploaded,
+            downloaded: outcome.downloaded,
+            freed: outcome.freed,
+            ended: outcome.ended.into(),
         }
     }
 }

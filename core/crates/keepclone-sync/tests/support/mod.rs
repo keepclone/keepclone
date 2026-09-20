@@ -121,12 +121,34 @@ impl Device {
         keyring: &Keyring,
         app_version: &str,
     ) -> Self {
+        Self::configured(location, server, clock, keyring, app_version, true)
+    }
+
+    /// A device that keeps only the pictures something asked to draw:
+    /// the browser's bounded storage (ADR-0014 r13).
+    pub fn downloading_on_demand(
+        server: &FakeServer,
+        clock: &ManualClock,
+        keyring: &Keyring,
+    ) -> Self {
+        Self::configured(":memory:", server, clock, keyring, APP_VERSION, false)
+    }
+
+    fn configured(
+        location: &str,
+        server: &FakeServer,
+        clock: &ManualClock,
+        keyring: &Keyring,
+        app_version: &str,
+        keeps_every_attachment: bool,
+    ) -> Self {
         let storage = Storage::open(location).unwrap_or_else(|e| panic!("{e}"));
         let config = SyncConfig {
             base_url: "https://sync.test".to_owned(),
             token: "device-token".to_owned(),
             app_version: app_version.to_owned(),
             cadence_millis: CADENCE,
+            keeps_every_attachment,
         };
         let engine = SyncEngine::new(
             storage,

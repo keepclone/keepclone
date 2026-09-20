@@ -187,14 +187,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
-    fn account_state(&mut self) -> Result<AccountState, SyncError> {
+    pub(crate) fn account_state(&mut self) -> Result<AccountState, SyncError> {
         Ok(self.storage.transaction(store::cursor)?.account_state)
     }
 
     /// Reads the account's storage and judges it: the first read after a
     /// refusal is the baseline, a later one with room ends the full
     /// state. A read that does not come back changes nothing.
-    async fn read_storage(&mut self) -> Result<(), SyncError> {
+    pub(crate) async fn read_storage(&mut self) -> Result<(), SyncError> {
         self.last_storage_read = Some(self.clock.now_millis());
         let answer = self.exchange(Method::Get, STORAGE_PATH, Vec::new());
         let Exchange::Answered(answer) = answer.await? else {

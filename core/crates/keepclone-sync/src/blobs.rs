@@ -112,6 +112,17 @@ fn write(
     Ok(())
 }
 
+/// Bytes that came down from the account and hashed to the address they
+/// were asked for: a copy, so the free may let go of it.
+pub fn store_downloaded(
+    db: &Connection,
+    address: &str,
+    bytes: &[u8],
+    now_millis: i64,
+) -> Result<(), SyncError> {
+    write(db, address, bytes, BlobState::Confirmed, now_millis)
+}
+
 pub fn blob(
     db: &Connection,
     address: &str,
@@ -157,6 +168,92 @@ pub fn holds_bytes(db: &Connection, address: &str) -> Result<bool, SyncError> {
     )?)
 }
 
+/// The account stored these bytes: the row leaves the pending set, and
+/// any mark a refusal left goes with it.
+pub fn confirm(db: &Connection, address: &str) -> Result<(), SyncError> {
+    set_state(db, address, BlobState::Confirmed)?;
+    db.execute(
+        "UPDATE blobs SET too_large = 0 WHERE address = ?1",
+        params![address],
+    )?;
+    Ok(())
+}
+
+/// A device removed the picture and the account keeps a marker.
+///
+/// The bytes stay (ADR-0014 §6): the note on this device may still show
+/// the picture, and the edit that removed it is what frees them. A row
+/// the device has never heard of is written, so the marker survives a
+/// restart and a tile does not flicker back on every launch.
+pub fn remember_deleted(
+    db: &Connection,
+    address: &str,
+    now_millis: i64,
+) -> Result<(), SyncError> {
+    let changed = set_state(db, address, BlobState::DeletedOnAccount)?;
+    if changed == 0 {
+        db.execute(
+            "INSERT INTO blobs (address, state, size_bytes, sealed_at) \
+             VALUES (?1, ?2, 0, ?3)",
+            params![address, BlobState::DeletedOnAccount.name(), now_millis],
+        )?;
+    }
+    Ok(())
+}
+
+fn set_state(
+    db: &Connection,
+    address: &str,
+    state: BlobState,
+) -> Result<usize, SyncError> {
+    Ok(db.execute(
+        "UPDATE blobs SET state = ?2 WHERE address = ?1",
+        params![address, state.name()],
+    )?)
+}
+
+/// The account refused these bytes as past its per-blob ceiling: no pass
+/// sends them again on its own.
+pub fn mark_too_large(db: &Connection, address: &str) -> Result<(), SyncError> {
+    db.execute(
+        "UPDATE blobs SET too_large = 1 WHERE address = ?1",
+        params![address],
+    )?;
+    Ok(())
+}
+
+/// The user asked for a sync: every picture the account refused is owed
+/// again, in case the account's ceiling has moved.
+pub fn clear_too_large_marks(db: &Connection) -> Result<(), SyncError> {
+    db.execute("UPDATE blobs SET too_large = 0", params![])?;
+    Ok(())
+}
+
+/// The blobs this device owes the account, oldest first: the picture
+/// that has been waiting longest goes out first.
+///
+/// A row the account refused as too large is not among them until
+/// [`clear_too_large_marks`] puts it back.
+pub fn pending(db: &Connection) -> Result<Vec<BlobRow>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT address, state, size_bytes, sealed_at, too_large \
+         FROM blobs WHERE state = ?1 AND too_large = 0 \
+         ORDER BY sealed_at, address",
+    )?;
+    let rows =
+        statement.query_map(params![BlobState::Pending.name()], |row| {
+            let state: String = row.get(1)?;
+            Ok(BlobRow {
+                address: row.get(0)?,
+                state: BlobState::from_name(&state),
+                size_bytes: row.get(2)?,
+                sealed_at: row.get(3)?,
+                too_large: row.get(4)?,
+            })
+        })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
 /// The device owes the server this address's delete. Idempotent, because
 /// every device that forgets the note may queue the same one.
 pub fn queue_delete(db: &Connection, address: &str) -> Result<(), SyncError> {
@@ -166,6 +263,72 @@ pub fn queue_delete(db: &Connection, address: &str) -> Result<(), SyncError> {
         params![address],
     )?;
     Ok(())
+}
+
+/// Every address this device owes the account a delete of.
+pub fn owed_deletes(db: &Connection) -> Result<Vec<String>, SyncError> {
+    let mut statement =
+        db.prepare("SELECT address FROM blob_deletes ORDER BY address")?;
+    let rows = statement.query_map(params![], |row| row.get(0))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// The account carried the delete out: the debt is gone.
+pub fn settle_delete(db: &Connection, address: &str) -> Result<(), SyncError> {
+    db.execute(
+        "DELETE FROM blob_deletes WHERE address = ?1",
+        params![address],
+    )?;
+    Ok(())
+}
+
+/// The row at `address` and its bytes go together, in the caller's
+/// transaction: a row without its bytes is a picture that cannot be
+/// drawn and bytes without their row are a copy nothing accounts for.
+pub fn forget(db: &Connection, address: &str) -> Result<(), SyncError> {
+    db.execute("DELETE FROM blobs WHERE address = ?1", params![address])?;
+    db.execute(
+        "DELETE FROM blob_contents WHERE address = ?1",
+        params![address],
+    )?;
+    Ok(())
+}
+
+/// The full copy (ADR-0014 §8): every row the account has answered for
+/// and no note names any more loses its row and its bytes. Answers how
+/// many went.
+///
+/// **It reads what the notes name here, inside the caller's
+/// transaction**, and never from a set read earlier in the pass. A read
+/// that is one write old costs a download when it frees too little, and
+/// a picture when it frees too much — a note naming a confirmed address
+/// after that read would find its bytes gone. Asking again can only keep
+/// more.
+///
+/// A pending row is never freed: its bytes are the only copy there is.
+/// It sends nothing and queues nothing, so a wrong answer here is never
+/// a delete on the account.
+pub fn free_unnamed(db: &Connection, peer: u64) -> Result<usize, SyncError> {
+    let named = addresses_notes_name(db, peer)?;
+    let mut freed = 0;
+    for address in answered_for(db)? {
+        if !named.contains(&address) {
+            forget(db, &address)?;
+            freed += 1;
+        }
+    }
+    Ok(freed)
+}
+
+/// Every address the account has answered for, one way or the other:
+/// what the free may consider, which is every state but pending.
+fn answered_for(db: &Connection) -> Result<Vec<String>, SyncError> {
+    let mut statement = db.prepare(
+        "SELECT address FROM blobs WHERE state != ?1 ORDER BY address",
+    )?;
+    let rows = statement
+        .query_map(params![BlobState::Pending.name()], |row| row.get(0))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// Every address the notes this device holds name, trashed ones included
@@ -183,6 +346,44 @@ pub fn addresses_notes_name(
         named.extend(note.attachments().into_iter().map(|entry| entry.hash));
     }
     Ok(named)
+}
+
+/// Every address the notes name, the most recently updated note's
+/// first: the order the full copy downloads in (ADR-0014 §8), so what a
+/// person is likeliest to open next arrives first.
+///
+/// A note never written sorts last rather than first, since its
+/// timestamp says nothing rather than "long ago".
+pub fn addresses_by_note_recency(
+    db: &Connection,
+    peer: u64,
+) -> Result<Vec<String>, SyncError> {
+    let mut by_note: Vec<(i64, Vec<String>)> = Vec::new();
+    for row in store::records_of_type(db, RecordType::Note.wire_name())? {
+        if row.document.is_empty() {
+            continue;
+        }
+        let note = LoroDocument::from_local(peer, &row.document)?;
+        let addresses: Vec<String> = note
+            .attachments()
+            .into_iter()
+            .map(|entry| entry.hash)
+            .collect();
+        if addresses.is_empty() {
+            continue;
+        }
+        by_note.push((note.updated_at().unwrap_or(i64::MIN), addresses));
+    }
+    by_note.sort_by_key(|(updated_at, _)| std::cmp::Reverse(*updated_at));
+    let mut ordered = Vec::new();
+    for (_, addresses) in by_note {
+        for address in addresses {
+            if !ordered.contains(&address) {
+                ordered.push(address);
+            }
+        }
+    }
+    Ok(ordered)
 }
 
 /// The addresses of a single note, for the delete its removal owes.

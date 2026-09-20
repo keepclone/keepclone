@@ -31,6 +31,7 @@ pub use account::{
     Account, AccountError, AccountStatus, ApiKeyListing, DeviceListing,
     ForkNotice, HeldRow, MintedApiKey, NoteListing, NoteOperation, PassOutcome,
     QuarantinedRow, RecoveryKit, ServerConfig, SettingValue, SystemClock,
+    TransferOutcome,
 };
 /// The note model and the label entry a shell renders, as the document
 /// crate defines them; and the clock a shell may hand the account.

@@ -19,9 +19,37 @@ pub const STORAGE_PATH: &str = "/account/storage";
 pub const RECORDS_PATH: &str = "/sync/records";
 pub const FETCH_PATH: &str = "/sync/records:fetch";
 
+/// One blob's address under it: a `PUT` of the ciphertext, a `GET` of it
+/// back, and a `DELETE`. The body is `application/octet-stream`, because
+/// base64 in JSON would cost a third of every picture on the wire and
+/// again in heap.
+pub const BLOBS_PATH: &str = "/attachment/blobs";
+
+/// The endpoint one blob is reached at.
+pub fn blob_path(address: &str) -> String {
+    format!("{BLOBS_PATH}/{address}")
+}
+
 /// The refusal that names the account, not the row: the same rows are
 /// stored once there is room.
 pub const ACCOUNT_FULL: &str = "account_full";
+
+/// A 404 on a blob: the account never stored anything at the address, so
+/// the bytes may still be on their way (ADR-0014 §6).
+pub const BLOB_NOT_FOUND: &str = "blob_not_found";
+
+/// A 410 on a blob, on a download and on an upload alike: a device
+/// removed the picture, and the address never receives bytes again.
+pub const BLOB_DELETED: &str = "blob_deleted";
+
+/// A 413: these bytes are past the per-blob ceiling and no amount of
+/// room would take them.
+pub const BLOB_TOO_LARGE: &str = "blob_too_large";
+
+/// A 400 on an upload: the bytes hash to something other than the
+/// address they were sent to, which says this build sealed or hashed
+/// wrongly.
+pub const BLOB_HASH_MISMATCH: &str = "hash_mismatch";
 
 /// A checkpoint whose position is below the record's newest stored
 /// checkpoint: its writer had not pulled that one. Stored after a pull

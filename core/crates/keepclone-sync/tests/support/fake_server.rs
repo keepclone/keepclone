@@ -12,6 +12,19 @@
 //! checkpoint is refused `pulled_through_seq_behind_checkpoint`: stored,
 //! it would become the newest and hide what that one held.
 //!
+//! The blob store is the same three calls the backend answers: a `PUT`
+//! to the address the client names, refused when the bytes hash to
+//! something else, 201 the first time and 200 for a repeat; a `GET` of
+//! those bytes back; and a `DELETE` that answers 204 whatever it finds
+//! and leaves a marker holding no bytes. A deleted address is 410 on
+//! both a download and an upload.
+//!
+//! It never reads a blob. The only thing it computes over the bytes is
+//! the digest that checks the address they were sent to, exactly as the
+//! backend does (ADR-0001, ADR-0014) — through the crypto crate's own
+//! `address`, since a second SHA-256 here would only be a dependency
+//! that proves the same arithmetic twice.
+//!
 //! A checkpoint saying `cuts_history` is kept as its record's only one,
 //! which is the whole of what the flag does here; on a delta the flag is
 //! refused `cuts_history_unexpected`, and only when it is true, since
@@ -22,10 +35,23 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use keepclone_crypto::blob_envelope::address as digest_of;
 use keepclone_sync::{Http, Method, Request, Response, Unreachable};
 use serde_json::{Value, json};
 
 const CHECKPOINTS_KEPT: usize = 3;
+
+/// One blob's address hangs off this, as `wire::BLOBS_PATH` builds it.
+const BLOBS: &str = "/attachment/blobs/";
+
+/// What the account holds at one address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Blob {
+    Stored(Vec<u8>),
+    /// A device deleted it, or deleted an address never stored: a marker
+    /// holding no bytes and counting nothing.
+    Deleted,
+}
 
 #[derive(Clone, Debug)]
 pub struct StoredRow {
@@ -65,6 +91,13 @@ struct State {
     requests: Vec<(Method, String)>,
     refusals: Vec<String>,
     account: Account,
+    blobs: BTreeMap<String, Blob>,
+    /// The per-blob ceiling, as `blob_too_large` is enforced.
+    max_blob_bytes: usize,
+    /// The raw body of the blob upload being answered. The sync calls
+    /// are JSON and this one is not, so it is carried beside them
+    /// rather than parsed with them.
+    uploaded: Option<Vec<u8>>,
 }
 
 /// The account behind the log: who may reach it, and the one key
@@ -100,6 +133,7 @@ impl FakeServer {
     pub fn new() -> Self {
         let state = State {
             page_size: 100,
+            max_blob_bytes: 10 * 1024 * 1024,
             account: Account {
                 id: "00000000-0000-4000-8000-00000000acc7".to_owned(),
                 registration_open: true,
@@ -177,6 +211,71 @@ impl FakeServer {
             .account
             .revoked_tokens
             .push(token.to_owned());
+    }
+
+    /// The bytes the account holds at `address`, `None` for an address
+    /// it never stored or a device deleted.
+    pub fn blob(&self, address: &str) -> Option<Vec<u8>> {
+        match self.0.borrow().blobs.get(address) {
+            Some(Blob::Stored(bytes)) => Some(bytes.clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether a device's delete left its marker at `address`.
+    pub fn blob_is_deleted(&self, address: &str) -> bool {
+        self.0.borrow().blobs.get(address) == Some(&Blob::Deleted)
+    }
+
+    /// Every address the account holds bytes at, in order.
+    pub fn stored_blobs(&self) -> Vec<String> {
+        self.0
+            .borrow()
+            .blobs
+            .iter()
+            .filter(|(_, blob)| matches!(blob, Blob::Stored(_)))
+            .map(|(address, _)| address.clone())
+            .collect()
+    }
+
+    /// Stores bytes as another device's upload would.
+    pub fn store_blob(&self, bytes: &[u8]) -> String {
+        let address = digest_of(bytes);
+        self.0
+            .borrow_mut()
+            .blobs
+            .insert(address.clone(), Blob::Stored(bytes.to_vec()));
+        address
+    }
+
+    /// Bytes at an address they do not hash to: a store that answered
+    /// wrongly, and what no client may keep.
+    pub fn store_blob_at(&self, address: &str, bytes: &[u8]) {
+        self.0
+            .borrow_mut()
+            .blobs
+            .insert(address.to_owned(), Blob::Stored(bytes.to_vec()));
+    }
+
+    /// A device deleted the address: it is refused from now on.
+    pub fn delete_blob(&self, address: &str) {
+        self.0
+            .borrow_mut()
+            .blobs
+            .insert(address.to_owned(), Blob::Deleted);
+    }
+
+    /// The ceiling one blob is refused past, as `blob_too_large`.
+    pub fn set_max_blob_bytes(&self, bytes: usize) {
+        self.0.borrow_mut().max_blob_bytes = bytes;
+    }
+
+    /// Every blob call this account received, in order.
+    pub fn blob_requests(&self) -> Vec<(Method, String)> {
+        self.requests()
+            .into_iter()
+            .filter(|(_, path)| path.starts_with("/attachment/blobs/"))
+            .collect()
     }
 
     pub fn set_page_size(&self, size: usize) {
@@ -302,6 +401,9 @@ impl Http for FakeServer {
         {
             return Ok(answer(status, json!({"error": "injected"})));
         }
+        if path.starts_with(BLOBS) {
+            state.uploaded = Some(request.body.clone());
+        }
         let body: Value =
             serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         let bearer = bearer_of(&request);
@@ -373,8 +475,106 @@ impl State {
             (Method::Delete, path) if path.starts_with("/sync/records/") => {
                 self.purge(&path["/sync/records/".len()..])
             }
+            (method, path) if path.starts_with(BLOBS) => {
+                self.blob_route(method, &path[BLOBS.len()..])
+            }
             _ => answer(404, json!({"error": "not_found"})),
         }
+    }
+
+    /// The account's blob store: upload, download, delete.
+    fn blob_route(&mut self, method: Method, address: &str) -> Response {
+        match method {
+            Method::Put => self.upload_blob(address),
+            Method::Get => self.download_blob(address),
+            Method::Delete => self.delete_blob(address),
+            Method::Post => answer(405, json!({"error": "method_not_allowed"})),
+        }
+    }
+
+    /// **201 when this call stored the bytes, 200 when the account
+    /// already had them**, and nothing written either way for the
+    /// second one: a replayed upload after a lost ack.
+    ///
+    /// The cap is checked before the address, as the backend's read is,
+    /// and the address before the account's room — no amount of room
+    /// takes bytes that hash to something else.
+    fn upload_blob(&mut self, address: &str) -> Response {
+        let bytes = self.uploaded.take().unwrap_or_default();
+        if bytes.len() > self.max_blob_bytes {
+            return answer(413, json!({"error": "blob_too_large"}));
+        }
+        if digest_of(&bytes) != address {
+            return answer(400, json!({"error": "hash_mismatch"}));
+        }
+        match self.blobs.get(address) {
+            Some(Blob::Deleted) => {
+                answer(410, json!({"error": "blob_deleted"}))
+            }
+            Some(Blob::Stored(_)) => answer(
+                200,
+                json!({"ciphertext_hash": address, "size_bytes": bytes.len()}),
+            ),
+            None => {
+                let size = bytes.len();
+                if self.blob_room_is_gone(size) {
+                    return answer(507, json!({"error": "account_full"}));
+                }
+                self.blobs.insert(address.to_owned(), Blob::Stored(bytes));
+                answer(
+                    201,
+                    json!({"ciphertext_hash": address, "size_bytes": size}),
+                )
+            }
+        }
+    }
+
+    /// Whether a new blob of `size` would put the account past its
+    /// limit. A blob the account holds is never charged, which is why
+    /// only this arm asks (ADR-0035).
+    fn blob_room_is_gone(&self, size: usize) -> bool {
+        let Some(limit) = self.limit_bytes else {
+            return false;
+        };
+        self.stored_total() + size as i64 > limit
+    }
+
+    fn stored_total(&self) -> i64 {
+        let rows: i64 = self.log.iter().map(StoredRow::bytes).sum();
+        let blobs: i64 = self
+            .blobs
+            .values()
+            .map(|blob| match blob {
+                Blob::Stored(bytes) => bytes.len() as i64,
+                Blob::Deleted => 0,
+            })
+            .sum();
+        rows + blobs
+    }
+
+    /// The bytes exactly as they arrived, and never a content type
+    /// derived from them: sniffing one would be this server reading
+    /// content.
+    fn download_blob(&self, address: &str) -> Response {
+        match self.blobs.get(address) {
+            Some(Blob::Stored(bytes)) => Response {
+                status: 200,
+                body: bytes.clone(),
+            },
+            Some(Blob::Deleted) => {
+                answer(410, json!({"error": "blob_deleted"}))
+            }
+            None => answer(404, json!({"error": "blob_not_found"})),
+        }
+    }
+
+    /// **204 every time**: for a stored blob, for an address already
+    /// deleted, and for one never stored, which gets a marker too — the
+    /// bytes of a picture removed while its upload was still out are
+    /// exactly what must not land there afterwards.
+    fn delete_blob(&mut self, address: &str) -> Response {
+        self.blobs.insert(address.to_owned(), Blob::Deleted);
+        no_content()
     }
 }
 
@@ -687,7 +887,7 @@ impl State {
         }
         let limit = self.limit_bytes?;
         let growth = self.growth(record_id, rows);
-        let total: i64 = self.log.iter().map(StoredRow::bytes).sum();
+        let total: i64 = self.stored_total();
         (growth > 0 && total + growth > limit)
             .then(|| (first, "account_full".to_owned()))
     }
@@ -850,11 +1050,23 @@ impl State {
         answer(200, json!({"purged_count": purged}))
     }
 
+    /// The account's bytes: its rows and its blobs summed, and never a
+    /// figure that says which note holds what (ADR-0014 r4).
     fn storage(&self) -> Response {
-        let total: i64 = self.log.iter().map(StoredRow::bytes).sum();
+        let rows: i64 = self.log.iter().map(StoredRow::bytes).sum();
+        let stored: Vec<&Vec<u8>> = self
+            .blobs
+            .values()
+            .filter_map(|blob| match blob {
+                Blob::Stored(bytes) => Some(bytes),
+                Blob::Deleted => None,
+            })
+            .collect();
+        let blob_bytes: i64 = stored.iter().map(|b| b.len() as i64).sum();
+        let total = rows + blob_bytes;
         let mut figure = json!({
-            "snapshots": {"count": self.log.len(), "bytes": total},
-            "blobs": {"count": 0, "bytes": 0},
+            "snapshots": {"count": self.log.len(), "bytes": rows},
+            "blobs": {"count": stored.len(), "bytes": blob_bytes},
             "total_bytes": total,
         });
         if let Some(limit) = self.limit_bytes {

@@ -1,0 +1,409 @@
+//! The transfer of a note's pictures, beside the record flush and never
+//! inside it (ADR-0014 §7): the free, then the uploads, then the
+//! downloads.
+//!
+//! ```text
+//! free      every row the account has answered for and no note names
+//!           any more loses its row and its bytes
+//! upload    what a note names and the account has not stored yet,
+//!           oldest first; nothing while the account is full
+//! download  what the notes name and this device holds no bytes for,
+//!           once this session's pull has reached the end of the log:
+//!           what a drawing is waiting on first, the most recently
+//!           updated note's next
+//! ```
+//!
+//! The deletes are not here. They are an act, and they go out in
+//! `sync_pass` before the pull and the push (§5), because on a full
+//! account the room a delete frees has to be free before the edit's
+//! version asks for it.
+
+use std::collections::BTreeSet;
+use std::ops::ControlFlow;
+
+use keepclone_crypto::blob_envelope::address as address_of;
+
+use crate::SyncError;
+use crate::blobs::{self, BlobState};
+use crate::engine::{CheckpointPolicy, SyncEngine};
+use crate::http::BlobExchange;
+use crate::pass::Step;
+use crate::ports::{Clock, Http, Method};
+use crate::status::{AccountState, PassOutcome};
+use crate::store;
+use crate::wire::blob_path;
+
+/// How long a device waits before asking again for an address the
+/// account holds nothing at yet (ADR-0014 §6).
+pub const FIRST_WAIT_MILLIS: i64 = 2_000;
+
+/// The longest that wait grows to. A few minutes: the bytes are on
+/// another device's uplink, and nothing here can hurry it.
+pub const LONGEST_WAIT_MILLIS: i64 = 4 * 60_000;
+
+/// An address a drawing is waiting on: when to ask again, and the wait
+/// that earned.
+///
+/// In memory on the engine, because it must not outlive the process — a
+/// device just started asks at once rather than serving a wait it wrote
+/// down yesterday.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wait {
+    pub(crate) ask_again_at: i64,
+    pub(crate) waited_millis: i64,
+}
+
+/// What one transfer pass moved, and the state that stopped it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferOutcome {
+    pub uploaded: usize,
+    pub downloaded: usize,
+    /// Rows the free let go of: bytes this device kept for a picture no
+    /// note names any more.
+    pub freed: usize,
+    pub ended: PassOutcome,
+}
+
+/// What a download came back with.
+pub enum Downloaded {
+    /// The bytes, still sealed, and stored here.
+    Bytes(Vec<u8>),
+    /// The account holds nothing at the address yet: asked again later,
+    /// never "gone" (ADR-0014 §6).
+    NotYetStored,
+    /// A device removed the picture.
+    Deleted,
+    /// The bytes do not hash to the address they were asked for. They
+    /// are kept nowhere, and this process asks for the address no more.
+    AddressMismatch { actual: String },
+    /// Unreachable, a 5xx, a 426 or a 401.
+    Ended(PassOutcome),
+}
+
+/// How many of a step's calls went through, and what stopped it when
+/// something did.
+struct Moved {
+    count: usize,
+    ended: Option<PassOutcome>,
+}
+
+impl Moved {
+    fn none() -> Self {
+        Self {
+            count: 0,
+            ended: None,
+        }
+    }
+}
+
+impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
+    /// One transfer pass. A caller runs it beside [`SyncEngine::sync_pass`];
+    /// when it is due is the shell's to decide.
+    pub async fn transfer_pass(
+        &mut self,
+    ) -> Result<TransferOutcome, SyncError> {
+        let mut outcome = TransferOutcome {
+            uploaded: 0,
+            downloaded: 0,
+            freed: 0,
+            ended: PassOutcome::Completed,
+        };
+        if let Some(stopped) = self.stopped()? {
+            outcome.ended = stopped;
+            return Ok(outcome);
+        }
+        let peer = self.peer;
+        outcome.freed = self
+            .storage
+            .transaction(|db| blobs::free_unnamed(db, peer))?;
+        let named = self
+            .storage
+            .transaction(|db| blobs::addresses_notes_name(db, peer))?;
+        let uploads = self.upload_owed(&named).await?;
+        outcome.uploaded = uploads.count;
+        if let Some(ended) = uploads.ended {
+            outcome.ended = ended;
+            return Ok(outcome);
+        }
+        let downloads = self.download_missing().await?;
+        outcome.downloaded = downloads.count;
+        if let Some(ended) = downloads.ended {
+            outcome.ended = ended;
+        }
+        Ok(outcome)
+    }
+
+    /// The deletes this device owes, first in `sync_pass` (ADR-0014 §5).
+    ///
+    /// The account answers 204 for a stored blob, a deleted one and an
+    /// address it never held alike, so anything that is not a reason to
+    /// end the pass settles the debt: a delete kept forever would be
+    /// sent on every pass for the life of the device.
+    pub(crate) async fn send_blob_deletes(
+        &mut self,
+    ) -> Result<Step, SyncError> {
+        for address in self.storage.transaction(blobs::owed_deletes)? {
+            let path = blob_path(&address);
+            let answer = self
+                .blob_exchange(Method::Delete, &path, Vec::new())
+                .await?;
+            if let BlobExchange::Ended(ended) = answer {
+                return Ok(ControlFlow::Break(ended));
+            }
+            self.storage
+                .transaction(|db| blobs::settle_delete(db, &address))?;
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// A drawing is waiting on this address: one download now, and the
+    /// address is remembered, so a pass asks again if this call is told
+    /// "not yet".
+    pub async fn download_blob(
+        &mut self,
+        address: &str,
+    ) -> Result<Downloaded, SyncError> {
+        let now = self.clock.now_millis();
+        self.wanted_blobs.entry(address.to_owned()).or_insert(Wait {
+            ask_again_at: now,
+            waited_millis: 0,
+        });
+        self.fetch_blob(address).await
+    }
+
+    /// The user asked for a sync: every picture the account refused as
+    /// too large is owed again, and every wait is over.
+    ///
+    /// The addresses whose bytes did not hash stay refused: those are
+    /// this build's own fault and asking again would only spend the
+    /// uplink twice.
+    pub fn retry_refused_blobs(&mut self) -> Result<(), SyncError> {
+        for wait in self.wanted_blobs.values_mut() {
+            wait.ask_again_at = i64::MIN;
+            wait.waited_millis = 0;
+        }
+        self.storage.transaction(blobs::clear_too_large_marks)
+    }
+
+    /// Every blob a note names that the account has not answered for,
+    /// oldest first.
+    ///
+    /// A pending blob no record names is not sent: an address on no note
+    /// is bytes the account would hold for nobody. It stays pending all
+    /// the same — the bytes are the only copy there is.
+    async fn upload_owed(
+        &mut self,
+        named: &BTreeSet<String>,
+    ) -> Result<Moved, SyncError> {
+        let mut moved = Moved::none();
+        if self.account_state()? == AccountState::Full {
+            return Ok(moved);
+        }
+        for row in self.storage.transaction(blobs::pending)? {
+            if !named.contains(&row.address) {
+                continue;
+            }
+            let address = row.address;
+            let held = self
+                .storage
+                .transaction(|db| blobs::bytes_of(db, &address))?;
+            let Some(bytes) = held else { continue };
+            if let Some(ended) =
+                self.upload(&address, bytes, &mut moved).await?
+            {
+                moved.ended = Some(ended);
+                break;
+            }
+            if self.account_state()? == AccountState::Full {
+                break;
+            }
+        }
+        Ok(moved)
+    }
+
+    /// One `PUT`, and what its answer does to the row.
+    async fn upload(
+        &mut self,
+        address: &str,
+        bytes: Vec<u8>,
+        moved: &mut Moved,
+    ) -> Result<Option<PassOutcome>, SyncError> {
+        let now = self.clock.now_millis();
+        let path = blob_path(address);
+        match self.blob_exchange(Method::Put, &path, bytes).await? {
+            // 200 and 201 alike: the account holds these bytes, whether
+            // or not this call is what put them there.
+            BlobExchange::Answered(_) => {
+                self.storage.transaction(|db| blobs::confirm(db, address))?;
+                moved.count += 1;
+            }
+            BlobExchange::Ended(ended) => return Ok(Some(ended)),
+            // The row stays pending and the account becomes full: the
+            // same bytes are taken the moment there is room.
+            BlobExchange::AccountFull => self.record_account_full().await?,
+            // Marked, not dropped: no pass sends it again on its own,
+            // and a sync the user asks for clears the mark.
+            BlobExchange::TooLarge => {
+                self.storage
+                    .transaction(|db| blobs::mark_too_large(db, address))?;
+            }
+            // The debt goes and the address is remembered deleted. The
+            // bytes stay until the edit that removed the picture
+            // arrives, when the free takes them (ADR-0014 §6).
+            BlobExchange::Deleted => {
+                self.storage.transaction(|db| {
+                    blobs::remember_deleted(db, address, now)
+                })?;
+            }
+            // The bytes this build sealed do not hash to the address it
+            // computed, or the account answered something an upload has
+            // no meaning for. The row stays pending either way:
+            // dropping it would lose the only copy there is.
+            BlobExchange::Refused | BlobExchange::NotYetStored => {}
+        }
+        Ok(None)
+    }
+
+    /// The pictures the notes name that this device holds no bytes for.
+    ///
+    /// Not before this session's pull has reached the end of the log
+    /// (ADR-0014 §8): a note that is about to be deleted, or whose
+    /// picture another device has already removed, would otherwise be
+    /// downloaded on the way past.
+    async fn download_missing(&mut self) -> Result<Moved, SyncError> {
+        let mut moved = Moved::none();
+        if !self.pulled_to_end {
+            return Ok(moved);
+        }
+        let peer = self.peer;
+        let ordered = self
+            .storage
+            .transaction(|db| blobs::addresses_by_note_recency(db, peer))?;
+        for address in self.download_queue(ordered) {
+            if !self.owes_download(&address)? {
+                continue;
+            }
+            match self.fetch_blob(&address).await? {
+                Downloaded::Bytes(_) => moved.count += 1,
+                Downloaded::Ended(ended) => {
+                    moved.ended = Some(ended);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        Ok(moved)
+    }
+
+    /// What a drawing is waiting on first, and then — on a device that
+    /// keeps every picture — everything else the notes name.
+    ///
+    /// A browser's storage is bounded, so it keeps only what something
+    /// asked to draw (ADR-0014 r13).
+    fn download_queue(&self, ordered: Vec<String>) -> Vec<String> {
+        let (wanted, rest): (Vec<String>, Vec<String>) = ordered
+            .into_iter()
+            .partition(|address| self.wanted_blobs.contains_key(address));
+        if !self.config.keeps_every_attachment {
+            return wanted;
+        }
+        wanted.into_iter().chain(rest).collect()
+    }
+
+    /// Whether this address is worth one call right now.
+    fn owes_download(&mut self, address: &str) -> Result<bool, SyncError> {
+        if self.refused_blobs.contains(address) {
+            return Ok(false);
+        }
+        let now = self.clock.now_millis();
+        if let Some(wait) = self.wanted_blobs.get(address)
+            && wait.ask_again_at > now
+        {
+            return Ok(false);
+        }
+        let row = self.storage.transaction(|db| blobs::blob(db, address))?;
+        if row.is_some_and(|row| row.state == BlobState::DeletedOnAccount) {
+            return Ok(false);
+        }
+        let held = self
+            .storage
+            .transaction(|db| blobs::holds_bytes(db, address))?;
+        Ok(!held)
+    }
+
+    /// One `GET`, the address checked against the bytes that came back,
+    /// and what each answer leaves behind.
+    ///
+    /// **The check is a hash of the ciphertext, before any key is
+    /// tried.** Bytes that hash are kept whether or not a key here opens
+    /// them: an epoch this device has not been given yet arrives later,
+    /// and the picture is then drawn without a second download.
+    async fn fetch_blob(
+        &mut self,
+        address: &str,
+    ) -> Result<Downloaded, SyncError> {
+        let now = self.clock.now_millis();
+        let path = blob_path(address);
+        Ok(
+            match self.blob_exchange(Method::Get, &path, Vec::new()).await? {
+                BlobExchange::Answered(bytes) => {
+                    let actual = address_of(&bytes);
+                    if actual != address {
+                        self.refused_blobs.insert(address.to_owned());
+                        return Ok(Downloaded::AddressMismatch { actual });
+                    }
+                    self.storage.transaction(|db| {
+                        blobs::store_downloaded(db, address, &bytes, now)
+                    })?;
+                    self.wanted_blobs.remove(address);
+                    Downloaded::Bytes(bytes)
+                }
+                BlobExchange::Deleted => {
+                    self.storage.transaction(|db| {
+                        blobs::remember_deleted(db, address, now)
+                    })?;
+                    self.wanted_blobs.remove(address);
+                    Downloaded::Deleted
+                }
+                BlobExchange::Ended(ended) => Downloaded::Ended(ended),
+                // 404, and every other refusal a download has no meaning
+                // for: the bytes may still be on their way.
+                _ => {
+                    self.wait_longer(address, now);
+                    Downloaded::NotYetStored
+                }
+            },
+        )
+    }
+
+    /// The next wait for an address the account has nothing at yet:
+    /// twice the last one, up to [`LONGEST_WAIT_MILLIS`].
+    fn wait_longer(&mut self, address: &str, now: i64) {
+        let waited = match self.wanted_blobs.get(address) {
+            Some(wait) if wait.waited_millis > 0 => {
+                (wait.waited_millis * 2).min(LONGEST_WAIT_MILLIS)
+            }
+            _ => FIRST_WAIT_MILLIS,
+        };
+        self.wanted_blobs.insert(
+            address.to_owned(),
+            Wait {
+                ask_again_at: now + waited,
+                waited_millis: waited,
+            },
+        );
+    }
+
+    /// A 507 on an upload: the account's state, not this blob's, so the
+    /// figure is read at once as the baseline a later read is judged
+    /// against (ADR-0035).
+    async fn record_account_full(&mut self) -> Result<(), SyncError> {
+        self.storage.transaction(|db| {
+            let mut cursor = store::cursor(db)?;
+            cursor.account_state = AccountState::Full;
+            cursor.baseline = None;
+            store::save_cursor(db, &cursor)
+        })?;
+        self.read_storage().await
+    }
+}

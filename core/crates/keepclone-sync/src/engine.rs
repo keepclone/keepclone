@@ -1,7 +1,7 @@
 //! The engine a facade holds: its configuration and ports, what a local
 //! edit tells it, and what it reports. The pass is `pass.rs`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_ids::settings_id;
@@ -21,6 +21,7 @@ use crate::status::{
     SyncStatus,
 };
 use crate::store::{self, RecordRow};
+use crate::transfer::Wait;
 use crate::wire::RowKind;
 
 /// Where the server is, who this device is to it, and how long an edit
@@ -36,6 +37,14 @@ pub struct SyncConfig {
     /// (ADR-0016), unless the settings record holds the account's own
     /// `snapshot_cadence_seconds`.
     pub cadence_millis: i64,
+    /// Whether this device keeps every picture its notes name, or only
+    /// what something asked to draw.
+    ///
+    /// True where storage is the disk's; false in a browser, whose
+    /// storage is bounded and which downloads on demand (ADR-0014 r13).
+    /// It is about the target rather than the account, so nothing on the
+    /// wire carries it.
+    pub keeps_every_attachment: bool,
 }
 
 impl SyncConfig {
@@ -52,6 +61,7 @@ impl std::fmt::Debug for SyncConfig {
             .field("token", &"redacted")
             .field("app_version", &self.app_version)
             .field("cadence_millis", &self.cadence_millis)
+            .field("keeps_every_attachment", &self.keeps_every_attachment)
             .finish()
     }
 }
@@ -125,7 +135,10 @@ impl Edited<'_> {
 /// hands it back. What it keeps in memory is only what must not outlive
 /// the process: the `seq`s of its own rows still ahead of the cursor,
 /// when storage was last read, when a pass last completed, the records a
-/// shell has open, and the notes a fork reset since the shell last asked.
+/// shell has open, the notes a fork reset since the shell last asked,
+/// whether the log has been read to its end in this session, the
+/// addresses a drawing is waiting on, and the addresses whose bytes
+/// arrived and did not hash.
 pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) storage: Storage,
     pub(crate) keyring: Keyring,
@@ -142,6 +155,14 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) last_completed_pass: Option<i64>,
     pub(crate) open_records: BTreeSet<String>,
     pub(crate) reset_records: BTreeSet<String>,
+    /// A pull has reached the end of the log in this process: what the
+    /// full copy waits for (ADR-0014 §8).
+    pub(crate) pulled_to_end: bool,
+    pub(crate) wanted_blobs: BTreeMap<String, Wait>,
+    /// Addresses whose bytes came back and did not hash to them. Kept
+    /// for this process only, since the next one may reach a server that
+    /// has been repaired.
+    pub(crate) refused_blobs: BTreeSet<String>,
 }
 
 impl<H: Http, C: Clock> SyncEngine<H, C> {
@@ -178,6 +199,9 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             last_completed_pass: None,
             open_records: BTreeSet::new(),
             reset_records: BTreeSet::new(),
+            pulled_to_end: false,
+            wanted_blobs: BTreeMap::new(),
+            refused_blobs: BTreeSet::new(),
         };
         engine.forget_stale_upgrade()?;
         Ok(engine)
@@ -204,6 +228,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             last_completed_pass: self.last_completed_pass,
             open_records: self.open_records,
             reset_records: self.reset_records,
+            pulled_to_end: self.pulled_to_end,
+            wanted_blobs: self.wanted_blobs,
+            refused_blobs: self.refused_blobs,
         }
     }
 

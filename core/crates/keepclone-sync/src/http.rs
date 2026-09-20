@@ -1,11 +1,20 @@
 //! One request to the server, and what its status means for the pass.
+//!
+//! Two classifiers, because the same status means different things at
+//! the two endpoints. For a record, a 404 or a 410 is a server nothing
+//! here recognises. For a blob, a 404 says "not yet" and a 410 says
+//! "gone for good" — opposite instructions to a device — and a 413 and a
+//! 507 are a refusal of these bytes against a refusal of this account
+//! (ADR-0014 §6, ADR-0035).
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub mod native;
 
+use std::ops::ControlFlow;
+
 use crate::SyncError;
 use crate::engine::{CheckpointPolicy, SyncEngine};
-use crate::ports::{Clock, Http, Method, Request};
+use crate::ports::{Clock, Http, Method, Request, Response};
 use crate::status::{AccountState, PassOutcome};
 use crate::store;
 use crate::wire::{API_VERSION, API_VERSION_HEADER};
@@ -22,9 +31,53 @@ pub enum Exchange {
     Refused(u16),
 }
 
+/// How a blob call came out.
+///
+/// The three outcomes between [`BlobExchange::Answered`] and
+/// [`BlobExchange::Ended`] are the ones a record call has no use for, and
+/// each sends the device a different way: wait, stop, or stop until the
+/// account has room.
+pub enum BlobExchange {
+    /// A 2xx: the bytes for a download, nothing for an upload or a
+    /// delete.
+    Answered(Vec<u8>),
+    /// The pass ends here, as for a record.
+    Ended(PassOutcome),
+    /// A 404: the account holds nothing at the address *yet*.
+    NotYetStored,
+    /// A 410: a device deleted the address and it stays refused.
+    Deleted,
+    /// A 413: these bytes are past the per-blob ceiling.
+    TooLarge,
+    /// A 507: the account has no room, and the same bytes are taken the
+    /// moment it does.
+    AccountFull,
+    /// Anything else the server refuses the call with — a hash the
+    /// bytes do not have among them. It carries no status, because
+    /// nothing a blob call does differs by which refusal it was.
+    Refused,
+}
+
 /// The statuses that say *this request* will never be accepted. Listed,
 /// not "any 4xx": a 401 is a session, a 404 an address, a 429 "not now".
 const REFUSED: [u16; 4] = [400, 409, 413, 422];
+
+/// What a body is, as the one header that describes it. A request
+/// without a body declares nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContentType {
+    Json,
+    OctetStream,
+}
+
+impl ContentType {
+    fn header_value(self) -> &'static str {
+        match self {
+            Self::Json => "application/json",
+            Self::OctetStream => "application/octet-stream",
+        }
+    }
+}
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     pub(crate) async fn exchange(
@@ -33,21 +86,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         path: &str,
         body: Vec<u8>,
     ) -> Result<Exchange, SyncError> {
-        let request = self.request(method, path, body);
-        let Ok(response) = self.http.send(request).await else {
-            return Ok(Exchange::Ended(PassOutcome::Unreachable));
+        let request = self.request(method, path, body, ContentType::Json);
+        let response = match self.send(request).await? {
+            ControlFlow::Break(ended) => return Ok(Exchange::Ended(ended)),
+            ControlFlow::Continue(response) => response,
         };
         let status = response.status;
         Ok(match status {
             200..=299 => Exchange::Answered(response.body),
-            426 => {
-                self.record_state(AccountState::UpgradeRequired)?;
-                Exchange::Ended(PassOutcome::UpgradeRequired)
-            }
-            401 => {
-                self.record_state(AccountState::SignedOut)?;
-                Exchange::Ended(PassOutcome::SignedOut)
-            }
             429 | 500..=599 => {
                 Exchange::Ended(PassOutcome::ServerUnavailable { status })
             }
@@ -56,7 +102,71 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
-    fn request(&self, method: Method, path: &str, body: Vec<u8>) -> Request {
+    /// One call against a blob's address, classified as ADR-0014 reads
+    /// the statuses rather than as a record does.
+    pub(crate) async fn blob_exchange(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+    ) -> Result<BlobExchange, SyncError> {
+        let request =
+            self.request(method, path, body, ContentType::OctetStream);
+        let response = match self.send(request).await? {
+            ControlFlow::Break(ended) => return Ok(BlobExchange::Ended(ended)),
+            ControlFlow::Continue(response) => response,
+        };
+        let status = response.status;
+        Ok(match status {
+            200..=299 => BlobExchange::Answered(response.body),
+            404 => BlobExchange::NotYetStored,
+            410 => BlobExchange::Deleted,
+            413 => BlobExchange::TooLarge,
+            // Read before the 5xx sweep below, because 507 is the one
+            // status in that range that says something about the
+            // account rather than about the server (ADR-0035).
+            507 => BlobExchange::AccountFull,
+            429 | 500..=599 => {
+                BlobExchange::Ended(PassOutcome::ServerUnavailable { status })
+            }
+            _ => BlobExchange::Refused,
+        })
+    }
+
+    /// Sends, and takes out the two statuses that are the account's own
+    /// state rather than an answer about what was asked for: they are
+    /// recorded here, so every caller records them the same way.
+    ///
+    /// The rest is left to the classifier, because the ranges overlap:
+    /// 507 sits inside the 5xx a record call reads as "the server is
+    /// not answering right now".
+    async fn send(
+        &mut self,
+        request: Request,
+    ) -> Result<ControlFlow<PassOutcome, Response>, SyncError> {
+        let Ok(response) = self.http.send(request).await else {
+            return Ok(ControlFlow::Break(PassOutcome::Unreachable));
+        };
+        Ok(match response.status {
+            426 => {
+                self.record_state(AccountState::UpgradeRequired)?;
+                ControlFlow::Break(PassOutcome::UpgradeRequired)
+            }
+            401 => {
+                self.record_state(AccountState::SignedOut)?;
+                ControlFlow::Break(PassOutcome::SignedOut)
+            }
+            _ => ControlFlow::Continue(response),
+        })
+    }
+
+    fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+        content_type: ContentType,
+    ) -> Request {
         let mut headers = vec![
             (
                 "Authorization".to_owned(),
@@ -67,7 +177,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         if !body.is_empty() {
             headers.push((
                 "Content-Type".to_owned(),
-                "application/json".to_owned(),
+                content_type.header_value().to_owned(),
             ));
         }
         Request {

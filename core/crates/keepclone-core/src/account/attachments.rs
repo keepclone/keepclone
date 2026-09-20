@@ -15,9 +15,9 @@
 
 use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
 use keepclone_document::{AttachmentRef, Edit};
-use keepclone_sync::{BlobState, Clock, Http};
+use keepclone_sync::{BlobState, Clock, Downloaded, Http};
 
-use super::{Account, AccountError};
+use super::{Account, AccountError, TransferOutcome};
 use crate::image::{Image, MAX_PIXELS, MAX_PLAINTEXT_BYTES, sniff_media_type};
 
 impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
@@ -93,6 +93,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Every way this can fail is a variant a shell shows differently:
     /// [`AccountError::BlobNotYetStored`] draws the reserved space and
     /// asks again, [`AccountError::BlobDeleted`] does not.
+    ///
+    /// Asking also puts the address on what a transfer pass fetches, so
+    /// a device that keeps only what it draws gets the bytes without
+    /// this call being made a second time.
     pub async fn attachment_bytes(
         &mut self,
         address: &str,
@@ -100,16 +104,47 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         if let Some(sealed) = self.engine.blob_bytes(address)? {
             return self.open_held(&sealed);
         }
-        match self.engine.blob_state(address)? {
-            Some(BlobState::DeletedOnAccount) => {
-                Err(AccountError::BlobDeleted {
-                    address: address.to_owned(),
-                })
-            }
-            _ => Err(AccountError::BlobNotYetStored {
+        if self.engine.blob_state(address)? == Some(BlobState::DeletedOnAccount)
+        {
+            return Err(AccountError::BlobDeleted {
+                address: address.to_owned(),
+            });
+        }
+        match self.engine.download_blob(address).await? {
+            Downloaded::Bytes(sealed) => self.open_held(&sealed),
+            Downloaded::NotYetStored => Err(AccountError::BlobNotYetStored {
                 address: address.to_owned(),
             }),
+            Downloaded::Deleted => Err(AccountError::BlobDeleted {
+                address: address.to_owned(),
+            }),
+            Downloaded::AddressMismatch { actual } => {
+                Err(AccountError::BlobAddressMismatch {
+                    expected: address.to_owned(),
+                    actual,
+                })
+            }
+            Downloaded::Ended(ended) => Err(ended.into()),
         }
+    }
+
+    /// One transfer pass: what the notes no longer name is let go of,
+    /// what the account has not got is sent, and what this device has
+    /// not got is fetched.
+    ///
+    /// Beside [`Account::sync_pass`] and never inside it (ADR-0014 §7).
+    /// When it is due is the shell's to decide; this runs one.
+    pub async fn transfer_pass(
+        &mut self,
+    ) -> Result<TransferOutcome, AccountError> {
+        Ok(self.engine.transfer_pass().await?.into())
+    }
+
+    /// The user asked for a sync: every picture the account refused as
+    /// too large is owed again, and no address is still waiting out a
+    /// back-off.
+    pub fn retry_refused_attachments(&mut self) -> Result<(), AccountError> {
+        Ok(self.engine.retry_refused_blobs()?)
     }
 
     /// How many pictures the notes on this device name and it holds no
