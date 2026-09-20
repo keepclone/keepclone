@@ -17,6 +17,7 @@
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod account;
+mod api;
 mod crypto;
 mod device;
 mod enrolment;
@@ -25,9 +26,9 @@ mod storage;
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use account::{
-    Account, AccountError, AccountStatus, ForkNotice, HeldRow, NoteListing,
-    NoteOperation, PassOutcome, QuarantinedRow, ServerConfig, SettingValue,
-    SystemClock,
+    Account, AccountError, AccountStatus, ApiKeyListing, DeviceListing,
+    ForkNotice, HeldRow, MintedApiKey, NoteListing, NoteOperation, PassOutcome,
+    QuarantinedRow, RecoveryKit, ServerConfig, SettingValue, SystemClock,
 };
 /// The note model and the label entry a shell renders, as the document
 /// crate defines them; and the clock a shell may hand the account.

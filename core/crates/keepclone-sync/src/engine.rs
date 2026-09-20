@@ -196,6 +196,21 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.storage
     }
 
+    /// The port this engine sends through, for a caller with a call of
+    /// its own to make against the same server: the account's own
+    /// commands go out the way its rows do, rather than over a second
+    /// client the host never handed in.
+    pub fn http(&self) -> &H {
+        &self.http
+    }
+
+    /// The account's keys, as this device holds them. The recovery code
+    /// lives inside, which is what lets an unlocked device show the
+    /// recovery kit again and rebuild key material a server lost.
+    pub fn keyring(&self) -> &Keyring {
+        &self.keyring
+    }
+
     /// The settings record's id, derived from the keyring (ADR-0018).
     pub fn settings_id(&self) -> &str {
         &self.settings_id

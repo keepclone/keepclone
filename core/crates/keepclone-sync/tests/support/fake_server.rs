@@ -322,6 +322,32 @@ impl Http for FakeServer {
                 .authenticated(bearer.as_deref(), |account| {
                     account.restore_keys(&body)
                 }),
+            (Method::Put, "/account/key-material") => account
+                .authenticated(bearer.as_deref(), |account| {
+                    account.replace_keys(&body)
+                }),
+            (Method::Get, "/auth/devices") => account
+                .authenticated(bearer.as_deref(), |account| {
+                    account.list_devices(bearer.as_deref())
+                }),
+            (Method::Delete, path) if path.starts_with("/auth/devices/") => {
+                let row = path["/auth/devices/".len()..].to_owned();
+                account.authenticated(bearer.as_deref(), |account| {
+                    account.revoke_device(&row)
+                })
+            }
+            (Method::Get, "/auth/keys") => {
+                account.authenticated(bearer.as_deref(), Account::list_keys)
+            }
+            (Method::Post, "/auth/keys") => {
+                account.authenticated(bearer.as_deref(), Account::add_key)
+            }
+            (Method::Delete, path) if path.starts_with("/auth/keys/") => {
+                let id = path["/auth/keys/".len()..].to_owned();
+                account.authenticated(bearer.as_deref(), |account| {
+                    account.revoke_key(&id)
+                })
+            }
             _ => state.sync_route(request.method, &path, &body),
         };
         if path == "/sync/push" && state.lose_next_push_answer {
@@ -468,6 +494,73 @@ impl Account {
             return answer(409, json!({"error": "key_material_exists"}));
         }
         no_content()
+    }
+
+    /// A rewrap: one document per account, replaced whole. It creates
+    /// nothing, so an account with none answers as a read does.
+    fn replace_keys(&mut self, body: &Value) -> Response {
+        if self.material.is_none() {
+            return answer(404, json!({"error": "no_key_material"}));
+        }
+        self.material = body["material_json"].as_str().map(str::to_owned);
+        no_content()
+    }
+
+    /// The account's devices, without their names.
+    fn list_devices(&mut self, bearer: Option<&str>) -> Response {
+        let rows: Vec<Value> = self
+            .devices
+            .iter()
+            .map(|device| {
+                json!({
+                    "id": device.id,
+                    "device_id": device.device_id,
+                    "created_at": "2026-09-20T10:00:00Z",
+                    "last_seen_at": "2026-09-20T10:00:00Z",
+                    "current": Some(device.token.as_str()) == bearer,
+                })
+            })
+            .collect();
+        answer(200, Value::Array(rows))
+    }
+
+    /// Signs a device out for good, by the row id the list carries.
+    fn revoke_device(&mut self, row_id: &str) -> Response {
+        let before = self.devices.len();
+        self.devices.retain(|device| device.id != row_id);
+        match self.devices.len() < before {
+            true => no_content(),
+            false => answer(404, json!({"error": "not_found"})),
+        }
+    }
+
+    fn list_keys(&mut self) -> Response {
+        let rows: Vec<Value> = self
+            .api_keys
+            .iter()
+            .map(|(id, _)| {
+                json!({
+                    "id": id,
+                    "created_at": "2026-09-20T10:00:00Z",
+                    "last_used_at": Value::Null,
+                })
+            })
+            .collect();
+        answer(200, Value::Array(rows))
+    }
+
+    fn add_key(&mut self) -> Response {
+        let (id, key) = self.mint_key();
+        answer(201, json!({"id": id, "api_key": key}))
+    }
+
+    fn revoke_key(&mut self, id: &str) -> Response {
+        let before = self.api_keys.len();
+        self.api_keys.retain(|(key_id, _)| key_id != id);
+        match self.api_keys.len() < before {
+            true => no_content(),
+            false => answer(404, json!({"error": "not_found"})),
+        }
     }
 
     /// The repair: the same create-only write, without the guard on an

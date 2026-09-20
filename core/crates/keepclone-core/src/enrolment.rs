@@ -1,10 +1,8 @@
 //! Everything between a server address and an open account: what a shell
 //! can do before it holds one.
 //!
-//! ```text
-//! enrolment.rs      the commands, and the ladder enrolment climbs
-//! enrolment/api.rs  the endpoints as requests over the `Http` port
-//! ```
+//! The endpoints it calls are `api.rs`, which the account's own
+//! commands call too.
 //!
 //! **No key ever crosses this boundary except the keyring a shell puts
 //! straight into its secret store.** A secret the user typed comes in,
@@ -14,14 +12,18 @@
 //! It speaks through the `Http` port alone, so the same code enrols a
 //! phone through the platform's client and a browser through `fetch`.
 
-mod api;
-
 use keepclone_crypto::keyring::{KeyMaterial, Keyring};
 use keepclone_crypto::record_ids::settings_id;
 use keepclone_crypto::{UnlockFailure, vault};
 use keepclone_sync::{Http, Method};
 use zeroize::Zeroizing;
 
+use crate::api::{
+    self, ACCOUNT_HAS_RECORDS, ACCOUNTS_PATH, ENROL_PATH, KEY_MATERIAL_EXISTS,
+    KEY_MATERIAL_PATH, KeyMaterialBody, KeyMaterialDocument, NO_KEY_MATERIAL,
+    RESTORE_KEY_MATERIAL_PATH, SERVER_INFO_PATH, Session, Wire, call, parse,
+};
+pub use crate::api::{CreatedAccount, ServerInfo};
 use crate::device::{
     DeviceError, KEPT_ON_SIGN_OUT, account_settings_id, device_id,
     set_account_settings_id, set_server_base_url,
@@ -30,12 +32,6 @@ use crate::ports::{
     DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
 };
 use crate::storage::{Storage, StorageError};
-use api::{
-    ACCOUNT_HAS_RECORDS, ACCOUNTS_PATH, ENROL_PATH, KEY_MATERIAL_EXISTS,
-    KEY_MATERIAL_PATH, KeyMaterialBody, NO_KEY_MATERIAL,
-    RESTORE_KEY_MATERIAL_PATH, SERVER_INFO_PATH, Session, call, parse,
-};
-pub use api::{CreatedAccount, ServerInfo};
 
 /// The device, once it is on an account.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +79,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
             .get(base_url, SERVER_INFO_PATH, None)
             .await?
             .map_err(|_| EnrolmentError::NotAKeepcloneServer)?;
-        let info: ServerInfo = parse(&answer, SERVER_INFO_PATH)?;
+        let info: ServerInfo = read(&answer, SERVER_INFO_PATH)?;
         if info.service != "keepclone" {
             return Err(EnrolmentError::NotAKeepcloneServer);
         }
@@ -106,7 +102,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
                 403 => EnrolmentError::RegistrationClosed,
                 _ => EnrolmentError::unexpected(ACCOUNTS_PATH, refusal.status),
             })?;
-        parse(&answer, ACCOUNTS_PATH)
+        read(&answer, ACCOUNTS_PATH)
     }
 
     /// Puts this device on the account `api_key` opens, and leaves it
@@ -207,10 +203,10 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         api_key: &str,
         device: &str,
     ) -> Result<Session, EnrolmentError> {
-        let body = serde_json::json!({
-            "api_key": api_key,
-            "device_id": device,
-        });
+        let body = EnrolBody {
+            api_key,
+            device_id: device,
+        };
         let answer = self
             .post(base_url, ENROL_PATH, None, encoded(&body)?)
             .await?
@@ -218,7 +214,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
                 401 => EnrolmentError::InvalidApiKey,
                 _ => EnrolmentError::unexpected(ENROL_PATH, refusal.status),
             })?;
-        parse(&answer, ENROL_PATH)
+        read(&answer, ENROL_PATH)
     }
 
     /// The account's keyring: the one the server holds opened with the
@@ -252,7 +248,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
             }
             Err(refusal) => return Err(self.refused(refusal)),
         };
-        let held: KeyMaterialBody = parse(&body, KEY_MATERIAL_PATH)?;
+        let held: KeyMaterialBody = read(&body, KEY_MATERIAL_PATH)?;
         Ok(Some(decode_material(&held.material_json)?))
     }
 
@@ -326,7 +322,9 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         let document = material
             .encode()
             .map_err(|_| EnrolmentError::KeysUnusable)?;
-        let body = serde_json::json!({ "material_json": document });
+        let body = KeyMaterialDocument {
+            material_json: &document,
+        };
         self.post(base_url, path, Some(&session.token), encoded(&body)?)
             .await
     }
@@ -370,7 +368,10 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         path: &str,
         token: Option<&str>,
     ) -> Result<api::Answer, EnrolmentError> {
-        call(&self.http, base_url, Method::Get, path, token, Vec::new()).await
+        Ok(
+            call(&self.http, base_url, Method::Get, path, token, Vec::new())
+                .await?,
+        )
     }
 
     async fn post(
@@ -380,7 +381,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         token: Option<&str>,
         body: Vec<u8>,
     ) -> Result<api::Answer, EnrolmentError> {
-        call(&self.http, base_url, Method::Post, path, token, body).await
+        Ok(call(&self.http, base_url, Method::Post, path, token, body).await?)
     }
 
     /// A refusal on a call that carries the device's token: 401 is the
@@ -482,8 +483,25 @@ fn decode_material(document: &str) -> Result<KeyMaterial, EnrolmentError> {
     KeyMaterial::decode(document).map_err(|_| EnrolmentError::KeysUnusable)
 }
 
-fn encoded(body: &serde_json::Value) -> Result<Vec<u8>, EnrolmentError> {
+fn encoded<T: serde::Serialize>(body: &T) -> Result<Vec<u8>, EnrolmentError> {
     serde_json::to_vec(body).map_err(|_| EnrolmentError::KeysUnusable)
+}
+
+/// Reads an answer as what the endpoint promises.
+fn read<T: serde::de::DeserializeOwned>(
+    body: &[u8],
+    path: &str,
+) -> Result<T, EnrolmentError> {
+    parse(body).ok_or_else(|| EnrolmentError::NotUnderstood {
+        path: path.to_owned(),
+    })
+}
+
+/// What `POST /auth/enrol` takes.
+#[derive(serde::Serialize)]
+struct EnrolBody<'a> {
+    api_key: &'a str,
+    device_id: &'a str,
 }
 
 /// A base URL the way the rest of the core joins paths onto it.
@@ -563,6 +581,20 @@ pub enum EnrolmentError {
     Device(#[from] DeviceError),
     #[error("the account's own tables refused: {0}")]
     Sync(String),
+}
+
+impl From<Wire> for EnrolmentError {
+    fn from(wire: Wire) -> Self {
+        match wire {
+            Wire::Unreachable => Self::Unreachable,
+            Wire::ServerUnavailable { status } => {
+                Self::ServerUnavailable { status }
+            }
+            Wire::UpgradeRequired { min_api_version } => {
+                Self::UpgradeRequired { min_api_version }
+            }
+        }
+    }
 }
 
 impl EnrolmentError {

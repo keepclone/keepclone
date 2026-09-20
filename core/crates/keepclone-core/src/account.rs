@@ -5,12 +5,16 @@
 //! account.rs         open, the settings record, the passes, status
 //! account/notes.rs   notes: create, list, open a session, edit, close
 //! account/labels.rs  labels and device names; the copies a fork made
+//! account/keys.rs    the passphrase and the recovery kit
+//! account/devices.rs the account's devices and API keys
 //! ```
 //!
 //! Native only for now: the engine sends through `reqwest`, and the
 //! browser's `fetch` adapter comes with the web shell (F099). Every async
 //! method must be awaited inside a tokio runtime, which `reqwest` needs.
 
+mod devices;
+mod keys;
 mod labels;
 mod notes;
 
@@ -25,6 +29,8 @@ use keepclone_sync::{
     Clock, Http, NativeHttp, RecordType, SyncConfig, SyncEngine, SyncError,
 };
 
+pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
+pub use keys::RecoveryKit;
 pub use labels::ForkNotice;
 pub use notes::{NoteListing, NoteOperation};
 
@@ -63,6 +69,11 @@ pub struct Account<
 > {
     engine: SyncEngine<H, C>,
     clock: C,
+    /// Where this account's server is and who this device is to it. The
+    /// engine holds the same three values for its own rows; the account
+    /// keeps them because its own commands — the passphrase, the device
+    /// list, the keys — are calls to the same server.
+    server: ServerConfig,
     open_notes: BTreeMap<String, Session<LoroDocument>>,
 }
 
@@ -98,9 +109,9 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         let keyring = Keyring::decode(keyring_json.as_bytes())
             .map_err(|_| AccountError::Keyring)?;
         let config = SyncConfig {
-            base_url: server.base_url,
-            token: server.token,
-            app_version: server.app_version,
+            base_url: server.base_url.clone(),
+            token: server.token.clone(),
+            app_version: server.app_version.clone(),
             cadence_millis: SyncConfig::DEFAULT_CADENCE_MILLIS,
         };
         let engine = SyncEngine::new(
@@ -113,6 +124,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(Self {
             engine,
             clock,
+            server,
             open_notes: BTreeMap::new(),
         })
     }
@@ -299,6 +311,51 @@ pub enum AccountError {
     /// read: a server of another version, or not this server at all.
     #[error("the server's answer is not one this build reads: {0}")]
     Server(String),
+    /// Offline, or nothing listening there. An expected state, and the
+    /// command can simply be asked for again later.
+    #[error("the server could not be reached")]
+    Unreachable,
+    #[error("the server is not answering right now ({status})")]
+    ServerUnavailable { status: u16 },
+    /// This build is below the server's API floor (ADR-0029).
+    #[error(
+        "this app is too old for this server, \
+         which needs version {min_api_version}"
+    )]
+    UpgradeRequired { min_api_version: u32 },
+    /// The token this device holds is not accepted any more: it was
+    /// revoked. What is stored here stays readable.
+    #[error("this device is signed out of the account")]
+    SignedOut,
+    /// A command that has to prove a secret was given none, and the
+    /// account has a passphrase to prove.
+    #[error("this account's passphrase or recovery code is needed")]
+    SecretRequired,
+    /// Says nothing more, on purpose.
+    #[error("that does not open this account")]
+    WrongSecret,
+    /// The account has no key material: a server that lost the row, and
+    /// a repair is what puts it back (`doc/encryption.md`).
+    #[error("this account's keys are not on the server")]
+    NoKeyMaterial,
+    /// Key material that could not be read, built or written.
+    #[error("this account's keys could not be read")]
+    KeysUnusable,
+}
+
+impl From<crate::api::Wire> for AccountError {
+    fn from(wire: crate::api::Wire) -> Self {
+        use crate::api::Wire;
+        match wire {
+            Wire::Unreachable => Self::Unreachable,
+            Wire::ServerUnavailable { status } => {
+                Self::ServerUnavailable { status }
+            }
+            Wire::UpgradeRequired { min_api_version } => {
+                Self::UpgradeRequired { min_api_version }
+            }
+        }
+    }
 }
 
 impl From<SyncError> for AccountError {
