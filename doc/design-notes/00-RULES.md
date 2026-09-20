@@ -54,3 +54,9 @@ produced and what stayed open.
   of state and which of them a shell keeps, an application API shaped as
   messages so the web client consumes it unchanged, a new tree instead of
   a strangled one, and the spikes and order the work is built in.
+- [`2026-09-20-working-over-the-bridge.md`](2026-09-20-working-over-the-bridge.md)
+  — one slice of the app driven through `flutter_rust_bridge` and what it
+  cost: the three changes walked file by file, the keystroke round trip
+  and the iteration loop measured, `freezed` taken on two readings of the
+  same event, the `linux/` runner refused, and the application API
+  proposed as commands in and one event enum out.

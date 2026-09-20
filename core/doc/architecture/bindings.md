@@ -135,6 +135,39 @@ is why `api.rs` wraps the facade's `Storage` in
 `StorageErrorKind::Closed`. Handing the generator a `Connection`-holding
 type directly fails the build sixteen ways that all say the same thing.
 
+## The generator expands the whole crate, not just `rust_input`
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/Cargo.toml
+    - core/bindings/flutter/src/**
+```
+
+`flutter_rust_bridge_codegen generate` does not read `api.rs`. It runs
+`cargo expand --lib` over the crate `rust_root` names — every module in
+it, whether or not `rust_input` reaches it — and parses the result with
+`syn`. So a macro *anywhere* in the crate can stop generation, and `syn`
+accepts less than `rustc` does: `std::pin::pin!` expands to `super let`,
+which `rustc` parses and `syn` 2 does not.
+
+What that looks like is one line with no file, no item and no position:
+
+```text
+Error: unexpected token, expected `;`
+```
+
+`generate --dump-all` writes what the generator actually parsed to
+`<rust_root>/target/frb_dump/source/cargo_expand.rs`, and feeding that
+file to `syn::parse_file` names the line. Keep a module whose expansion
+the generator cannot read out of the crate rather than out of
+`rust_input` — moving it behind a `#[cfg]` or a private module does not
+help, because `cargo expand` inlines it either way.
+
+A failed `generate` leaves a partially written `frb_generated.rs`, so
+the next `cargo build` fails on the previous attempt's leftovers rather
+than on the current source. Restore it from git before re-running.
+
 ## An enum with fields in `api.rs` demands `freezed`
 
 ```yaml
