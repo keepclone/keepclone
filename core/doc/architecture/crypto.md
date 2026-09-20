@@ -86,7 +86,18 @@ file, the settled-cost Argon2 entry in a test of its own so a failure
 names it and the suite stays under four seconds), the Dart package's
 test through the Flutter binding, and `worker.js` through the wasm
 binding in a browser. The record and blob envelopes have no vector here:
-they are wire formats and another task's.
+they are wire formats, and this directory is written by the Dart suite.
+
+`blob_envelope.rs` is the second of those two, beside `record_envelope`
+because `doc/encryption.md` specifies them together: a fresh content key
+per attachment, wrapped under the keyring's active epoch, at fixed
+offsets with no padding, and the address is sha256 over the whole byte
+string. Its proof is a deterministic vector inside the crate's own
+tests — each field at its offset and the address pinned — rather than a
+round trip, which passes for any two functions that agree with each
+other, including a pair that agrees on the wrong offsets. What the
+framing is for, and everything above it, is
+[`attachments.md`](attachments.md#the-framing).
 
 ## The cost is read from the wrap; the pin on `p` is the writer's
 

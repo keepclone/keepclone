@@ -1,0 +1,369 @@
+# A note's pictures
+
+How the core carries an attachment: the framing that seals one, the
+three tables that hold it on the device, the pass that moves it, the one
+port a shell fills, and what a horizon copy's pictures are.
+
+**The decisions are not here.** What an attachment *is* — a blob at the
+hash of its ciphertext, an entry on the note's own record, and an
+account that can never say which note holds what — is
+[ADR-0014](../../doc/adr/0014-attachments-as-content-addressed-blobs.md)
+and
+[ADR-0034](../../doc/adr/0034-attachments-are-a-list-on-the-note-record.md),
+with the wire in
+[`doc/architecture/wire-contract.md`](../../doc/architecture/wire-contract.md)
+and the framing specified in
+[`doc/encryption.md`](../../doc/encryption.md). This page says how the
+core builds it, and nothing that belongs on those.
+
+```text
+CD  where each piece lives
+
+ keepclone-crypto   blob_envelope.rs   seal, open, the address
+ keepclone-storage  migrations.rs      step 0005: the three tables
+ keepclone-sync     blobs.rs           the tables and their rules
+                    transfer.rs        the free, uploads, downloads
+                    pass.rs            the deletes, first in sync_pass
+                    fork.rs            a horizon copy's pictures
+ keepclone-core     image.rs           the Image port and the caps
+                    account/           attach, open, remove, the pass
+                      attachments.rs
+```
+
+No crate of its own was added. The envelope belongs where
+`record_envelope` is, because `doc/encryption.md` specifies the two
+together; the tables belong in the one migration list that orders every
+step; and the transfer needs the engine's `Http`, its clock, its account
+state and its transaction, so a crate around it would re-export all
+four.
+
+## The framing
+
+```text
+0   1    format version (1)
+1   4    epoch number, uint32 big-endian
+5   24   wrapped-key nonce
+29  48   wrapped content key (32 + 16)
+77  24   content nonce
+101 …    ciphertext + tag
+
+address = sha256(the whole byte string), lowercase hex
+```
+
+A fresh content key per blob, wrapped under the keyring's active epoch;
+`open_blob` reads the epoch out of the header and asks the keyring for
+it. A version byte that is not 1 is refused rather than guessed at.
+`OVERHEAD_BYTES` is 117 — the 101-byte header and the tag — and it is
+what the plaintext cap is derived from rather than assumed about.
+
+`BlobOpenError` splits two failures a caller must tell apart:
+`NoKeyForEpoch(n)` becomes readable when that epoch arrives and
+`Malformed` never does. The proof is a deterministic vector in the
+crate's own tests, at fixed nonces with the address pinned — not a round
+trip, which passes for any two functions that agree with each other,
+including a pair that agrees on the wrong offsets. There is no file
+under `vectors/`: that directory is written by the Dart suite, and the
+envelopes have none there
+([`crypto.md`](crypto.md#the-vectors-and-where-they-come-from)).
+
+## The bytes live in SQLite, on both targets
+
+Migration step 0005, described column by column in
+`keepclone-sync/src/blobs.rs`:
+
+```yaml
+blobs:          one row per address this device has sealed or pulled:
+                state (pending | confirmed | deleted_on_account),
+                size_bytes, sealed_at, too_large
+blob_contents:  address -> bytes
+blob_deletes:   the addresses this device owes the account
+```
+
+Rows rather than files beside the database: one code path natively and
+in the worker, one already-proven way to reach it
+(`Storage::transaction`), no sixth port where ADR-0038 names five, and
+no filesystem a browser has not got. It costs a database that grows to
+hundreds of megabytes and a read that allocates a whole blob — which the
+Dart client pays too, both ways — and it buys the property the whole
+design rests on: **a row and its bytes are written and removed in one
+transaction**, so a pending blob's bytes, the only copy there is, cannot
+be orphaned by a process that dies between two writes.
+
+The three states say what the *account* holds, never what this device
+holds. `confirmed` means a copy: the free may let it go. `pending` means
+these bytes are the only ones anywhere. `deleted_on_account` survives a
+restart, so a tile a device removed does not flicker back on every
+launch.
+
+What stays in memory, because it must not outlive the process: whether a
+pull has reached the end of the log in this session, the addresses a
+drawing is waiting on with when to ask again, and the addresses whose
+bytes arrived and did not hash.
+
+## The `Image` port measures, and does nothing else
+
+```rust
+pub struct PictureSize { pub width: u32, pub height: u32 }
+
+pub trait Image {
+    fn measure(&self, bytes: &[u8])
+        -> impl Future<Output = Result<PictureSize, ImageUnreadable>>;
+}
+```
+
+Asynchronous because a browser's answer is: it loads the bytes into an
+image element and waits for an event. `impl Future` rather than
+`async fn`, for the reason
+[`sync.md`](sync.md#the-ports-return-impl-future-not-async-fn) gives.
+Passed per call as `&impl Image` rather than stored, because storing it
+would mean `Box<dyn Image>` and boxed futures, or a third generic on
+`Account` reaching every call and every binding, for something exactly
+one command needs.
+
+Decoding for display, downscaling and re-encoding are not here: this app
+re-encodes no picture, and a bounded copy is what a shell's picker asks
+the platform for. What stays in Rust is the rules — the byte cap, the
+pixel cap, the type sniffed from the leading bytes, the address — because
+a rule a shell could get wrong is a rule written twice.
+
+**The order of the checks is the design**: the size first, so forty
+megabytes never reach a decoder; then the type, sniffed and never
+believed from a caller, because it travels on the record and a sibling
+reads it; then the dimensions, which ADR-0034 requires of every `image/*`
+entry and which double as proof the bytes decode; then the pixel count,
+which only the dimensions can answer.
+
+### Bytes are not pixels, so there are two caps
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/image.rs
+    - core/crates/keepclone-core/src/account/attachments.rs
+```
+
+`MAX_BLOB_BYTES` is 10 MiB and `MAX_PIXELS` is `1 << 26`, and dropping
+the second does not merely relax a limit — it hands every device a
+decode it cannot survive. A two-megabyte PNG may declare twenty thousand
+by twenty thousand, which is 1.6 GB of RGBA that no phone holds and that
+a browser tab dies trying to allocate rather than refusing. The pixel cap
+is one 256 MiB frame at four bytes a pixel: it clears a 5K screenshot and
+a 48-megapixel camera file, and refuses that PNG six times over.
+
+Google Keep refuses nothing by pixels, because its server reads the
+picture and serves downscaled copies. This one never reads one
+(ADR-0001) and re-encodes nothing, so every device decodes the original
+and the weakest of them is what the cap is set for. A picture past it is
+`PictureTooManyPixels`, not `AttachmentTooLarge`: the second one's
+sentence would be a lie about a file that is not too many bytes.
+
+## The facade's surface
+
+```yaml
+attach_picture(note_id, bytes, &impl Image) -> AttachmentRef:
+  measures, refuses, seals, stores pending, and adds the entry to the
+  open note in one act. A closed note is NoteNotOpen, as every edit's is
+attachment_bytes(address) -> Vec<u8>:
+  this device's bytes opened, or one download for what it does not hold.
+  Asking also puts the address on what a pass fetches
+remove_attachment(note_id, address) -> Edit:
+  takes the entry off and queues the blob's delete in the same
+  transaction, unless a note still names the address by then
+transfer_pass() -> TransferOutcome:
+  the pass beside sync_pass
+retry_refused_attachments():
+  the user asked for a sync: the too-large marks go and every wait ends
+attachments_not_on_device() -> usize:
+  what a sync screen says; a count, because an entry carries no size
+```
+
+Every refusal is a variant carrying its numbers, so a binding turns it
+into a kind and a sentence: `AttachmentTooLarge`, `PictureTooManyPixels`,
+`PictureUnreadable`, `BlobNotYetStored`, `BlobDeleted`,
+`BlobAddressMismatch`, `AccountFull`.
+
+**`NoteOperation` gains no attachment variant.** An operation a shell
+could run with an arbitrary string would put an address on a note with no
+bytes behind it, which is the one thing content addressing cannot recover
+from. Both are commands of their own.
+
+## The transfer runs beside the flush, and the deletes do not
+
+```text
+SD  transfer_pass
+
+ free      every row the account has answered for that no note names
+           any more loses its row and its bytes
+ upload    what a note names and the account has not stored, oldest
+           first; nothing at all while the account is full
+ download  what the notes name and this device holds no bytes for, once
+           this session's pull has reached the end of the log: what a
+           drawing is waiting on first, the most recently updated note's
+           next
+```
+
+The deletes are not in it. They are an act (ADR-0014 §5) and they go out
+in `sync_pass`, before the record deletes, the pull and the push: on a
+full account the room a delete frees has to be free before the edit's
+version asks for it. Two acts delete — a local write that drops an entry,
+and a note leaving the device — and applying a version from the account
+deletes nothing.
+
+What each answer to an upload does:
+
+```yaml
+200 / 201:        confirmed; the row leaves the pending set
+507 account_full: the row stays pending, the account becomes full, and
+                  no further blob is sent until a storage read shows room
+413 blob_too_large: the row stays pending and is marked. No pass sends
+                  it again on its own; retry_refused_attachments clears
+                  the mark
+410 blob_deleted: the debt goes and the address is remembered deleted.
+                  The bytes stay until the edit that removed the picture
+                  arrives, and the free takes them (§6)
+400 hash_mismatch: this build sealed or hashed wrongly. The row stays
+                  pending — dropping it would lose the only copy there is
+unreachable / 5xx / 429: the row stays pending, the pass ends
+```
+
+And to a download: bytes that hash are kept, **whether or not a key here
+opens them** — an epoch this device has not been given yet arrives later,
+and the picture is then drawn without a second download. Bytes that do
+not hash are kept nowhere and the address is refused for the rest of the
+process. A 404 is "not yet" and starts a wait that doubles from two
+seconds to four minutes; a 410 is remembered as deleted.
+
+`keeps_every_attachment` is the one switch: true where storage is the
+disk's, false in a browser, which downloads only what something asked to
+draw (ADR-0014 r13). It is a property of the target rather than of the
+account, so nothing on the wire carries it and the facade derives it from
+the build rather than taking it from a shell.
+
+### A 507 is not a 5xx
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/http.rs
+    - core/crates/keepclone-sync/src/transfer.rs
+```
+
+`SyncEngine::send` deliberately classifies only two statuses — 426 and
+401, the two that are the account's own state and have to be recorded
+the same way for every caller — and hands everything else to the
+classifier for the endpoint. It would read better with the 429-and-5xx
+sweep in the shared half, and that is exactly the bug: **507 sits inside
+`500..=599`**, so a full account comes back as "the server is not
+answering right now", the row is not marked, and the storage baseline
+that ends the full state is never read. Each classifier reads 507 before
+it reaches the range.
+
+The two classifiers exist for the same reason. For a record, a 404 or a
+410 is a server nothing here recognises. For a blob they are opposite
+instructions to a device: an address never stored may still receive its
+bytes, and a deleted one never will.
+
+### The free reads the notes inside the transaction that forgets the rows
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/blobs.rs
+    - core/crates/keepclone-sync/src/transfer.rs
+```
+
+`blobs::free_unnamed` takes a connection and a peer id and nothing else.
+It looks like a function that should take the set of addresses the pass
+has already read, and passing one would be a picture lost: a note that
+starts naming a confirmed address after that read would find its bytes
+gone. A read that is one write old costs a download when it frees too
+little, and cannot be recovered from when it frees too much, so freeing
+by a set read outside the transaction is not made inconvenient here —
+it is made inexpressible.
+
+The pass does read what the notes name once, for the uploads and the
+downloads, where a stale read costs at worst one call. A pending row is
+never freed whatever the read says, because its bytes are the only copy
+there is; the free tells the account nothing and queues nothing, so a
+wrong answer is never a delete.
+
+## A horizon copy's pictures are sealed again
+
+When a device behind the horizon forks a note
+([`sync.md`](sync.md#only-the-device-behind-the-horizon-forks)), the copy
+may not carry the addresses the note that stays carries — ADR-0014 §4:
+
+```text
+the arriving checkpoint names it   sealed again under a fresh content
+                                   key; the copy names the new address
+only this device's edit named it   the copy takes it as it is, and the
+                                   reset note never had it
+no bytes here, or no key opens     left off the copy, and the copy is
+                                   still made: the picture is still on
+                                   the note that stays
+```
+
+A shared address would mean that removing the picture from either note
+queues the blob's delete (§5) and takes it off both. That is the one
+wrong answer in the whole design that costs a picture rather than a
+download, which is why `fork.rs` seals rather than copies.
+
+### The re-seal holds the pull page's transaction
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/fork.rs
+    - core/crates/keepclone-sync/src/transfer.rs
+```
+
+The Dart client splits every copy into prepare-then-write, and
+[`frontend/doc/architecture/attachments.md`](../../frontend/doc/architecture/attachments.md)
+says why: its transactions are asynchronous, so a seal inside one makes
+the database wait. **The core does the opposite**, and a reader coming
+from the reference implementation should know it is deliberate: the
+core's storage is one synchronous connection, there is no second writer
+to starve, and splitting it would need a two-phase dance for no gain.
+
+It is not free, and the cost is the whole of what that one connection
+implies. Measured by
+`a_forked_copy_reseals_a_capped_picture_inside_the_pulls_transaction`
+in `core/crates/keepclone-sync/tests/attachments.rs`, printed rather
+than asserted against a wall clock:
+
+```yaml
+release build, one picture at the 10 MiB cap:  ~91 ms
+the same fork with a 64-byte picture:          ~3.7 ms
+so the re-seal itself:                         ~87 ms per picture
+debug build, the same two:                     ~6.2 s and ~24 ms
+```
+
+**That is a known cost, not a rounding error.** Eighty-seven milliseconds
+is five or six frames, and it is per picture: a forked note carrying four
+of them holds the pull page's transaction for about a third of a second.
+The core has one synchronous connection, so everything queued behind that
+transaction waits — a keystroke's write included. It happens only on a
+fork, which is a device returning after more than the horizon, so it is
+rare; it is visible when it happens.
+
+What would lift it is a second connection for reads in WAL mode on
+native, inside `keepclone-storage`. That is a storage-crate change no
+shell sees and no other crate's code changes for, and it would let a
+read proceed while the fork's transaction is open — it would not shorten
+the write itself. The Dart side's prepare-then-write split is the other
+way out, and it is a change to `fork.rs` alone.
+
+## The live tests
+
+`core/crates/keepclone-core/tests/live_attachments.rs`, `#[ignore]`d and
+run against a backend of your own — never the machine-wide stack. It
+fails rather than passing vacuously when `KEEPCLONE_SERVER_URL` is
+unset, the row in [`doc/toolbox.md`](../../doc/toolbox.md) says how to
+bring one up, and [`sync.md`](sync.md#the-live-tests) says why the live
+tests exist at all.
+
+What only a real server can settle: a picture attached on one device
+opened on a second, a removal that deletes it on the account, and an
+upload to a deleted address answered `blob_deleted`. Each of them is a
+status the fake server imitates and none of them asks the server to have
+read a byte of a blob (ADR-0001).

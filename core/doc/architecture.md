@@ -15,7 +15,9 @@ over it, and what is proven on each target.
 > the sync engine another ([`architecture/sync.md`](architecture/sync.md)):
 > every record as sealed deltas and checkpoints, proven live with the
 > settings record through the facade's native `Account`, which no binding
-> exposes yet. Notes through the engine, the browser's HTTP adapter and
+> exposes yet. A note's pictures ride beside it as sealed blobs, with a
+> transfer pass and a port of their own
+> ([`architecture/attachments.md`](architecture/attachments.md)). Notes through the engine, the browser's HTTP adapter and
 > the shells arrive with the tasks that follow.
 
 ```text
@@ -55,6 +57,7 @@ CD  the workspace                                 (dashed: generated)
 | [Storage on two targets](architecture/storage.md) | One `rusqlite` on both, where the file lives on each, the OPFS pool VFS and why it exists only in a worker, the migration list, the two build-time facts a wasm build fails on, and the fallback that was not taken |
 | [The note document](architecture/document.md) | The specification of a note and every edit on it: the model as built, how it sits in Loro and why, each operation and its rule, undo, what two devices converge to and the anomalies accepted, the sync surface, and the decisions taken with it |
 | [The account's lifecycle](architecture/account.md) | Everything between a server address and an open account: where the four things a device holds live, the ladder an enrolment climbs and every branch of it, what a rejoin keeps and a move clears, how a sign-out differs from a revocation, why the passphrase changes no key, the device list the server keeps no names in, and the live run |
+| [A note's pictures](architecture/attachments.md) | How an attachment is carried: the blob envelope's offsets, the three SQLite tables and why the bytes are rows, the `Image` port and the two caps, the facade's commands, the transfer pass against the deletes that are not in it, a horizon copy's re-seal and what it costs, and the live tests |
 | [The sync engine](architecture/sync.md) | `keepclone-sync`: the sealed body and its header, the tables, the pass and the exit flush, the checkpoint rule, the horizon and local compaction, the fork a device behind it makes, bootstrap and the account records' pointers, a full account, how a status is classified, the native adapter and its runtime, and the live tests |
 | [The document playground](architecture/playground.md) | Two sessions of the note document in a page and a headless driver for the maintainer's scenarios: how to build, serve and drive it, what it does not prove, and why it is a workspace member |
 | [The two bindings](architecture/bindings.md) | `wasm-bindgen` and `flutter_rust_bridge` over one facade, what is committed and why, how each is built and checked, the browser check and what it proves, and the version pins that have to agree |
@@ -118,6 +121,9 @@ heading that states the claim and carrying the paths it is about:
 the generator's demands on [`bindings.md`](architecture/bindings.md),
 a checkpoint without a pull, the behind-checkpoint retry, local bytes
 and the adapter's runtime on [`sync.md`](architecture/sync.md),
+the two caps, a 507 that is not a 5xx, the free's read and the re-seal
+inside the pull's transaction on
+[`attachments.md`](architecture/attachments.md),
 the device list's two ids and the wasm build that proves the port on
 [`account.md`](architecture/account.md),
 the pin on `p` on [`crypto.md`](architecture/crypto.md), Loro's marks,

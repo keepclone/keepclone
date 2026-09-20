@@ -190,6 +190,12 @@ binds:
   - backend/src/main/kotlin/com/keepclone/backend/attachment/**
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - frontend/lib/sync/domain/**
+  - core/crates/keepclone-crypto/src/blob_envelope.rs
+  - core/crates/keepclone-sync/src/blobs.rs
+  - core/crates/keepclone-sync/src/transfer.rs
+  - core/crates/keepclone-sync/src/fork.rs
+  - core/crates/keepclone-core/src/account/attachments.rs
+  - core/doc/architecture/attachments.md
   - doc/architecture/records.md
   - doc/architecture/wire-contract.md
 ---

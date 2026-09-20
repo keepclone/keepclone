@@ -1,15 +1,19 @@
 //! A note's pictures against the account: what is uploaded and when it
 //! stops being owed, what a second device downloads and when it may,
-//! and what the free lets go of.
+//! what the free lets go of, and what a horizon copy's pictures are.
 #![allow(clippy::unwrap_used)]
 
 mod support;
 
-use keepclone_crypto::blob_envelope::seal_blob;
+use keepclone_crypto::blob_envelope::{OVERHEAD_BYTES, open_blob, seal_blob};
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{AttachmentRef, Document};
 use keepclone_sync::{BlobState, CheckpointPolicy, Downloaded, PassOutcome};
 use support::*;
+
+/// The largest picture that still seals to a blob the account takes:
+/// the core names the pair, and this file needs only the number.
+const CAP_BYTES: usize = 10 * 1024 * 1024 - OVERHEAD_BYTES;
 
 struct Account {
     server: FakeServer,
@@ -428,4 +432,183 @@ fn uploads_of(server: &FakeServer) -> usize {
         .iter()
         .filter(|(method, _)| *method == keepclone_sync::Method::Put)
         .count()
+}
+
+/// A laptop that has been offline past the horizon with an edit and a
+/// picture of its own, and a phone that checkpointed meanwhile. The
+/// laptop's next pull forks the note.
+struct Stale {
+    laptop: Device,
+    /// On both notes before the laptop went quiet.
+    shared: String,
+    /// Named only by the branch the laptop could not push.
+    only_local: String,
+    note_id: String,
+}
+
+fn a_laptop_behind_the_horizon(picture_bytes: usize) -> Stale {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device().with_policy(AlwaysCheckpoint);
+    let note_id = laptop.create_note("a holiday");
+    let shared = attach(&mut laptop, &note_id, &vec![7u8; picture_bytes]);
+    laptop.settle();
+    transfer(&mut laptop);
+    phone.pass();
+    transfer(&mut phone);
+
+    // The laptop goes quiet with an edit and a picture it cannot push.
+    account.server.answer_pushes_with(Some(503));
+    let only_local = attach(&mut laptop, &note_id, b"the laptop's own");
+    laptop.settle();
+    account.server.answer_pushes_with(None);
+
+    account.clock.advance(DAY);
+    phone.type_into(&note_id, " and back");
+    phone.settle();
+    account.clock.advance(99 * DAY);
+    phone.type_into(&note_id, " again");
+    phone.settle();
+    Stale {
+        laptop,
+        shared,
+        only_local,
+        note_id,
+    }
+}
+
+fn addresses<P: CheckpointPolicy>(
+    device: &mut Device<P>,
+    note_id: &str,
+) -> Vec<String> {
+    device
+        .note(note_id)
+        .attachments
+        .into_iter()
+        .map(|entry| entry.hash)
+        .collect()
+}
+
+#[test]
+fn a_horizon_copy_and_the_note_that_stays_share_no_address() {
+    let Stale {
+        mut laptop,
+        shared,
+        only_local,
+        note_id,
+    } = a_laptop_behind_the_horizon(64);
+
+    laptop.pass();
+    laptop.pass();
+
+    let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
+    let stays = addresses(&mut laptop, &note_id);
+    let copied = addresses(&mut laptop, &copy_id);
+    assert_eq!(stays, vec![shared.clone()], "the note that stays keeps it");
+    // A picture only this device's edit named: the copy takes the
+    // address as it is, and the reset note never had it (§4).
+    assert!(copied.contains(&only_local));
+    assert!(!copied.contains(&shared), "no address is on both notes");
+    assert!(stays.iter().all(|address| !copied.contains(address)));
+}
+
+#[test]
+fn a_picture_both_notes_show_is_sealed_again_for_the_copy() {
+    let picture = vec![7u8; 64];
+    let Stale {
+        mut laptop,
+        shared,
+        only_local,
+        ..
+    } = a_laptop_behind_the_horizon(picture.len());
+
+    laptop.pass();
+    laptop.pass();
+
+    let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
+    let copied = addresses(&mut laptop, &copy_id);
+    let resealed = copied
+        .iter()
+        .find(|address| **address != only_local)
+        .unwrap();
+    let sealed = laptop.engine.blob_bytes(resealed).unwrap().unwrap();
+    assert_eq!(open_blob(&laptop.keyring, &sealed).unwrap(), picture);
+    assert_ne!(*resealed, shared);
+    // The copy's blob is this device's only copy until a pass sends it.
+    assert_eq!(
+        laptop.engine.blob_state(resealed).unwrap(),
+        Some(BlobState::Pending),
+    );
+}
+
+#[test]
+fn a_copy_is_still_made_when_a_shared_picture_has_no_bytes_here() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let mut phone = account.device().with_policy(AlwaysCheckpoint);
+    // The picture is the phone's, and the laptop never downloads it.
+    let note_id = phone.create_note("a holiday");
+    let shared = attach(&mut phone, &note_id, b"the shared picture");
+    phone.settle();
+    transfer(&mut phone);
+    laptop.pass();
+    assert!(!holds(&mut laptop, &shared));
+
+    account.server.answer_pushes_with(Some(503));
+    laptop.type_into(&note_id, " and back");
+    laptop.settle();
+    account.server.answer_pushes_with(None);
+    account.clock.advance(DAY);
+    phone.type_into(&note_id, " again");
+    phone.settle();
+    account.clock.advance(99 * DAY);
+    phone.type_into(&note_id, " once more");
+    phone.settle();
+
+    laptop.pass();
+    laptop.pass();
+
+    let notices = laptop.engine.fork_notices().unwrap();
+    assert_eq!(notices.len(), 1, "the copy is still made");
+    let copied = addresses(&mut laptop, &notices[0].copy_id);
+    assert!(copied.is_empty(), "the picture is left off the copy");
+    // It is still on the note that stays, which is why dropping the
+    // entry costs nothing (§4).
+    assert_eq!(addresses(&mut laptop, &note_id), vec![shared]);
+}
+
+/// **The measurement, printed rather than asserted.** A forked copy
+/// re-seals inside the pull page's transaction, and the core's storage
+/// is one synchronous connection: whatever this costs is what a
+/// keystroke queued behind it waits.
+#[test]
+fn a_forked_copy_reseals_a_capped_picture_inside_the_pulls_transaction() {
+    let Stale {
+        mut laptop,
+        only_local,
+        ..
+    } = a_laptop_behind_the_horizon(CAP_BYTES);
+
+    let started = std::time::Instant::now();
+    laptop.pass();
+    let capped = started.elapsed();
+    laptop.pass();
+
+    // The same fork with a picture too small to measure, so the
+    // difference is what the re-seal itself costs.
+    let Stale {
+        laptop: mut tiny, ..
+    } = a_laptop_behind_the_horizon(64);
+    let started = std::time::Instant::now();
+    tiny.pass();
+    let baseline = started.elapsed();
+
+    println!(
+        "a forking pull holding the pull's transaction:\n  \
+         one {CAP_BYTES}-byte picture: {capped:?}\n  \
+         one 64-byte picture:      {baseline:?}"
+    );
+    let copy_id = laptop.engine.fork_notices().unwrap()[0].copy_id.clone();
+    let copied = addresses(&mut laptop, &copy_id);
+    assert!(copied.iter().any(|address| *address != only_local));
 }

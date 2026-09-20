@@ -178,8 +178,14 @@ impl Reader<'_> {
             Imported::Held(reason) => Ok(Some(reason)),
             Imported::NoteBehindHorizon(note) => {
                 let now = self.now_millis;
-                let outcome =
-                    fork::behind_horizon(db, self.peer, note, &arriving, now)?;
+                let outcome = fork::behind_horizon(
+                    db,
+                    self.peer,
+                    self.keyring,
+                    note,
+                    &arriving,
+                    now,
+                )?;
                 if outcome.is_none() {
                     resets.insert(row.record_id.clone());
                 }

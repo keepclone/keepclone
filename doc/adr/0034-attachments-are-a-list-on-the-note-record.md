@@ -61,6 +61,9 @@ refines: [ADR-0014]
 binds:
   - frontend/lib/notes/domain/**
   - frontend/lib/notes/presentation/note_editor/**
+  - core/crates/keepclone-core/src/image.rs
+  - core/crates/keepclone-core/src/account/attachments.rs
+  - core/doc/architecture/attachments.md
   - doc/architecture/records.md
 ---
 

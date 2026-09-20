@@ -55,11 +55,16 @@ refused (`SchemaAhead`), never rewritten. Migration 0001 creates
 deleted later: a schema needs a place for its own bookkeeping, and the
 tables that follow land beside it. Migration 0002 is the sync engine's
 four tables (`sync_records`, `sync_outbox`, `sync_quarantine`,
-`sync_cursor`), 0003 what records as documents need, and 0004 the two
-columns a cut needs (`sync_records.cut_due`, `sync_outbox.cuts_history`);
+`sync_cursor`), 0003 what records as documents need, 0004 the two
+columns a cut needs (`sync_records.cut_due`, `sync_outbox.cuts_history`),
+and 0005 a note's pictures (`blobs`, `blob_contents`, `blob_deletes`);
 their SQL is here so one `user_version` orders every
 step, and what their columns mean is `keepclone-sync`'s
-([`sync.md`](sync.md)). Another crate writes its tables through
+([`sync.md`](sync.md),
+[`attachments.md`](attachments.md#the-bytes-live-in-sqlite-on-both-targets)).
+A blob's bytes are a row rather than a file beside the database, so that
+a row and its bytes are written and removed in one transaction and one
+code path serves both targets. Another crate writes its tables through
 `Storage::transaction`, which hands it a `rusqlite` connection inside one
 transaction. A step once committed is never edited, only followed by
 another.

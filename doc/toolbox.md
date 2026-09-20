@@ -594,11 +594,12 @@ cd backend && python3 tool/smoke_test.py \
     --base-url http://localhost:8091 --web-url http://localhost:9091
 ```
 
-### `cd core && KEEPCLONE_SERVER_URL=<url> cargo test -p keepclone-core --test live_sync --test live_convergence --test live_account -- --ignored`
+### `cd core && KEEPCLONE_SERVER_URL=<url> cargo test -p keepclone-core --test live_sync --test live_convergence --test live_account --test live_attachments -- --ignored`
 
 **Who** both · **Reference**
 [`core/doc/architecture/sync.md`](../core/doc/architecture/sync.md#the-live-tests),
-[`core/doc/architecture/account.md`](../core/doc/architecture/account.md#the-live-run)
+[`core/doc/architecture/account.md`](../core/doc/architecture/account.md#the-live-run),
+[`core/doc/architecture/attachments.md`](../core/doc/architecture/attachments.md#the-live-tests)
 
 The core's sync engine and the account's lifecycle through the facade
 against a real backend.
@@ -615,22 +616,27 @@ it. `live_account` drives the lifecycle: an account created, enrolled on,
 opened and bootstrapped through the facade alone, a second device joined
 with the recovery code, a passphrase letting a third one in, a wrong
 secret leaving no session, a device revoked by its row id, and a sign-out
-after which the same database cannot be unlocked. Each test creates its
-own account, whose keyring its first device generates.
+after which the same database cannot be unlocked. `live_attachments`
+drives the blob store: a picture attached on one device opened on a
+second, a removal that deletes it on the account, and an address a
+device deleted answered `blob_deleted` on both a download and an upload.
+Each test creates its own account, whose keyring its first device
+generates.
 Every test is ignored without `--ignored`, and fails — never passes
 vacuously — when the variable is unset or the server does not answer.
 Either file runs alone with its one `--test`.
 
 Run it against a stack of your own, brought up from this branch, after a
 change to the engine, the document's sync surface, the facade, the
-account's lifecycle, the wire or the backend's sync or auth slices. Never
-against the shared stack: a branch that edits `V1__init.sql` cannot start
-on the shared stack's database volume.
+account's lifecycle, a note's attachments, the wire or the backend's
+sync, auth or attachment slices. Never against the shared stack: a
+branch that edits `V1__init.sql` cannot start on the shared stack's
+database volume.
 
 ```sh
 cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
     cargo test -p keepclone-core --test live_sync --test live_convergence \
-    --test live_account -- --ignored
+    --test live_account --test live_attachments -- --ignored
 ```
 
 ### `cd frontend && python3 tool/golden_path_check.py`

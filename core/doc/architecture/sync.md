@@ -43,15 +43,20 @@ cuts:          a write that removes a name — a label deleted for good, a
                label renamed, a device renamed — leaves its record owing
                a cut; the checkpoint that follows carries the state alone
                and its push says cuts_history
-pass:          quarantine retry, deletes, pull, the fetch a fork owes,
-               adopt and republish, seal, gate, push, echo, compaction
+pass:          quarantine retry, blob deletes, record deletes, pull, the
+               fetch a fork owes, adopt and republish, seal, gate, push,
+               echo, compaction
+attachments:   a note's pictures, sealed as blobs at the hash of their
+               ciphertext, with a transfer pass of their own beside this
+               one ([`attachments.md`](attachments.md))
 bootstrap:     a fresh device fetches the settings, then the labels and
                devices records they point at, then passes
 exit flush:    deltas without a pull after a recent pull; else pull first
 server states: unreachable, 5xx/429, 426, 401, refused record, full
 facade:        Account (native), over any Http and Clock
 proven:        against FakeServer (tests/), and live against a backend
-               (keepclone-core/tests/live_sync.rs, live_convergence.rs)
+               (keepclone-core/tests/live_sync.rs, live_convergence.rs,
+               live_attachments.rs)
 not here:      the browser's fetch adapter and the web shell; the bindings
                exposing Account; a runtime on each shell (F099, F100)
 ```
@@ -80,8 +85,9 @@ open, whose header is malformed, whose `type` it does not know, or whose
 
 ## The tables
 
-Steps 0002 to 0004 of `keepclone-storage`'s migration list;
-`src/store.rs` says what every column means.
+Steps 0002 to 0005 of `keepclone-storage`'s migration list;
+`src/store.rs` says what every column means, and `src/blobs.rs` the
+blob tables'.
 
 ```yaml
 sync_records:    one row per record: its type, its document as local
@@ -102,6 +108,11 @@ sync_cursor:     one row: the cursor, the account's state, the app version
                  storage baseline read after an account_full refusal
 sync_notices:    the copies a fork made, until the shell acknowledges
                  them: copy id, note id, cause
+blobs,           a note's pictures on this device: what the account
+blob_contents,   holds at each address, the sealed bytes themselves, and
+blob_deletes:    the addresses this device owes a delete of. Step 0005,
+                 and column by column in `src/blobs.rs`
+                 ([`attachments.md`](attachments.md))
 meta:            the key/value table migration 0001 creates. One row is
                  the engine's: peer_id, this device's CRDT peer id for
                  this account
@@ -122,7 +133,10 @@ and two accounts on one device can never share a peer.
 What lives only in memory is what must not outlive the process: the
 `seq`s of this process's own pushed rows still ahead of the cursor, when
 storage was last read, when a pass last completed, the records a shell
-holds open, and the notes a fork reset since the shell last asked.
+holds open, the notes a fork reset since the shell last asked, whether a
+pull has reached the end of the log in this session, the addresses a
+drawing is waiting on, and the addresses whose bytes arrived and did not
+hash.
 
 ## The pass
 
@@ -131,8 +145,12 @@ SD  sync_pass
 
  1 retry quarantine   oldest first; a record's chain stops at its first
                       row that still does not apply
- 2 send deletes       DELETE /sync/records/{id} for each tombstoned record
- 3 pull to drain      page by page; each page's effects and the cursor in
+ 2 send blob deletes  DELETE /attachment/blobs/{address} for each address
+                      this device owes; first, so on a full account the
+                      room a delete frees is free before the edit's
+                      version asks for it (ADR-0014 §5)
+ 3 send deletes       DELETE /sync/records/{id} for each tombstoned record
+ 4 pull to drain      page by page; each page's effects and the cursor in
                       one transaction; a tombstone forgets its record,
                       after merging a labels or devices record the
                       settings left into the one they point at; a row
@@ -142,26 +160,32 @@ SD  sync_pass
                       checkpoint cut where this device's history does not
                       start rebuilds it, and a row of one written before
                       that cut is let go and leaves the record owing one
- 4 refetch            records:fetch every note a fork reset
- 5 account records    adopt and republish; a purged id repaired; one
+ 5 refetch            records:fetch every note a fork reset
+ 6 account records    adopt and republish; a purged id repaired; one
                       active label per name
- 6 seal what is due   export since exported_version as a delta, or a
+ 7 seal what is due   export since exported_version as a delta, or a
                       checkpoint (pulled_through_seq = cursor) when the log
                       holds none and none is queued, or the policy asks —
                       never while the record has a quarantined row or a
                       pending import; a record owing a cut seals one
                       instead, marked cuts_history, and its queued rows go
- 7 gate               frozen-by-quarantine | needs-a-newer-writer;
+ 8 gate               frozen-by-quarantine | needs-a-newer-writer;
                       rejected-permanently stays until retry_rejected or a
                       later edit supersedes it
- 8 push               one batch in outbox order; stored rows retired,
+ 9 push               one batch in outbox order; stored rows retired,
                       refused records held; account_full and
                       pulled_through_seq_behind_checkpoint keep rows queued
- 9 echo               an ack contiguous with the cursor moves the cursor
+10 echo               an ack contiguous with the cursor moves the cursor
                       past this device's own rows
-10 compact            every note owing it that is not open and has nothing
+11 compact            every note owing it that is not open and has nothing
                       due, queued, held or waiting
 ```
+
+**The uploads and the downloads are not in it.** They run in
+`transfer_pass`, beside this one and never inside it (ADR-0014 §7), and
+[`attachments.md`](attachments.md#the-transfer-runs-beside-the-flush-and-the-deletes-do-not)
+is the whole of that side. The deletes are here because they are an act
+rather than a transfer.
 
 An edit is scheduled, not sent: a write sets `due_at` to now plus the
 cadence — the settings record's `snapshot_cadence_seconds` when the
@@ -195,6 +219,9 @@ the version changes; 401 records `signed_out` until `set_token`; 429 and
 5xx end the pass with everything queued; 400, 409, 413 or 422 on a push
 hold the batch `refused-whole-request`; anything else is
 `SyncError::UnexpectedStatus`. `Unreachable` ends the pass as offline.
+Only 426 and 401 are classified for every caller; the rest belongs to
+the endpoint, because a blob reads four of those statuses differently
+([`attachments.md`](attachments.md#a-507-is-not-a-5xx)).
 
 ## A checkpoint is sealed only in a sync that pulled
 
@@ -305,6 +332,14 @@ SD  a device back after more than the horizon
  seal ─▶ the copy's first row is a checkpoint ─▶ push
  Account::sync_pass ─▶ a reset note a shell holds open is reopened
 ```
+
+**Step 2 seals the copy's pictures again**, in the same transaction:
+every address the arriving checkpoint also names gets a fresh content
+key, so the two notes share none. A shared address would mean removing
+the picture from either note deletes it for both
+([`attachments.md`](attachments.md#a-horizon-copys-pictures-are-sealed-again),
+ADR-0014 §4), and it is what that page's measurement of the pull's
+transaction is about.
 
 A note owing nothing gets no copy and no notice: everything it delivered
 is in the account's history, so the reset loses nothing of the user's.
@@ -450,9 +485,10 @@ trait.
 ## The live tests
 
 `core/crates/keepclone-core/tests/live_sync.rs` (the settings record: the
-wire's own cases) and `live_convergence.rs` (every record as a document:
-the convergence table, labels, device names, bootstrap and the horizon),
-over the shared `tests/live_support/`. Every test is `#[ignore]`, reads
+wire's own cases), `live_convergence.rs` (every record as a document:
+the convergence table, labels, device names, bootstrap and the horizon)
+and `live_attachments.rs` (the blob store's three calls), over the
+shared `tests/live_support/`. Every test is `#[ignore]`, reads
 `KEEPCLONE_SERVER_URL` and fails when it is unset or the server does not
 answer. Each creates an account (`POST /accounts`), enrols its devices
 (`POST /auth/enrol`) and generates a keyring locally; nothing uploads key

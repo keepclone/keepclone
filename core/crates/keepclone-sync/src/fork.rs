@@ -4,15 +4,24 @@
 //! copy, resets the note to the account's state, and says so (ADR-0027's
 //! keep-both, for this one case). Only the device behind forks: a delta
 //! another writer pushed without pulling is held by its receiver.
+//!
+//! **A picture both notes would show is sealed again for the copy**
+//! (ADR-0014 §4). Two notes at one address means removing the picture
+//! from either deletes it for both, which is a picture lost; a fresh
+//! content key gives the copy an address of its own, and the note that
+//! stays keeps the one it had.
 
+use keepclone_crypto::blob_envelope::{open_blob, seal_blob};
+use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_envelope::RecordSealError;
 use keepclone_document::{
-    Document, LoroDocument, MetaKey, MetaValue, rank_between,
+    AttachmentRef, Document, LoroDocument, MetaKey, MetaValue, rank_between,
 };
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
 use crate::apply::{Arriving, Unapplied, unapplied};
+use crate::blobs;
 use crate::change_id::new_random_id;
 use crate::header::RecordType;
 use crate::status::error_types;
@@ -30,6 +39,7 @@ pub const HORIZON_CAUSE: &str = "horizon";
 pub(crate) fn behind_horizon(
     db: &Connection,
     peer: u64,
+    keyring: &Keyring,
     note: RecordRow,
     arriving: &Arriving<'_>,
     now_millis: i64,
@@ -42,7 +52,7 @@ pub(crate) fn behind_horizon(
     let owed = note.due_at.is_some()
         || !store::outbox_rows_of(db, &note.record_id)?.is_empty();
     if owed {
-        keep_as_copy(db, peer, &note, now_millis)?;
+        keep_as_copy(db, peer, keyring, &note, &reset, now_millis)?;
     }
     store::forget_rows_of(db, &note.record_id)?;
     let version = reset.version();
@@ -63,14 +73,20 @@ pub(crate) fn behind_horizon(
 
 /// A new note holding this device's state of `note`, marked as its copy
 /// and ranked above every note, queued to push now, and its notice.
+///
+/// Its pictures are decided before the marks, by ADR-0014 §4's table:
+/// see [`reseal_shared_pictures`].
 fn keep_as_copy(
     db: &Connection,
     peer: u64,
+    keyring: &Keyring,
     note: &RecordRow,
+    reset: &LoroDocument,
     now_millis: i64,
 ) -> Result<(), SyncError> {
     let mut copy = LoroDocument::from_local(peer, &note.document)?;
     copy.stamp_commits_at(now_millis / 1000);
+    reseal_shared_pictures(db, keyring, &mut copy, reset, now_millis)?;
     let marks = [
         (MetaKey::ForkedFrom, note.record_id.clone()),
         (MetaKey::CopyCause, HORIZON_CAUSE.to_owned()),
@@ -98,6 +114,70 @@ fn keep_as_copy(
             cause: HORIZON_CAUSE.to_owned(),
         },
     )
+}
+
+/// Gives the copy an address of its own for every picture the note that
+/// stays will also show (ADR-0014 §4).
+///
+/// ```text
+/// the arriving checkpoint names it   sealed again under a fresh
+///                                    content key; the copy names the
+///                                    new address
+/// only this device's edit named it   the copy takes it as it is, and
+///                                    the reset note never had it
+/// no bytes here, or no key opens     left off the copy. The picture is
+///                                    still on the note that stays, so
+///                                    nothing is lost by dropping the
+///                                    entry rather than the copy
+/// ```
+///
+/// A shared address would mean removing the picture from either note
+/// queues the blob's delete (§5) and takes it off both, which is the one
+/// wrong answer that costs a picture rather than a download.
+fn reseal_shared_pictures(
+    db: &Connection,
+    keyring: &Keyring,
+    copy: &mut LoroDocument,
+    reset: &LoroDocument,
+    now_millis: i64,
+) -> Result<(), SyncError> {
+    let staying: Vec<String> = reset
+        .attachments()
+        .into_iter()
+        .map(|entry| entry.hash)
+        .collect();
+    for entry in copy.attachments() {
+        if !staying.contains(&entry.hash) {
+            continue;
+        }
+        copy.remove_attachment(&entry.hash)?;
+        let Some(sealed) = resealed(db, keyring, &entry.hash)? else {
+            continue;
+        };
+        blobs::store_sealed(db, &sealed.address, &sealed.bytes, now_millis)?;
+        copy.add_attachment(&AttachmentRef {
+            hash: sealed.address,
+            ..entry
+        })?;
+    }
+    Ok(())
+}
+
+/// The picture at `address`, opened and sealed again under a content key
+/// of its own. `None` when this device holds no bytes for it or no key
+/// here opens them — an epoch that has not arrived, most likely.
+fn resealed(
+    db: &Connection,
+    keyring: &Keyring,
+    address: &str,
+) -> Result<Option<keepclone_crypto::blob_envelope::SealedBlob>, SyncError> {
+    let Some(held) = blobs::bytes_of(db, address)? else {
+        return Ok(None);
+    };
+    let Ok(plaintext) = open_blob(keyring, &held) else {
+        return Ok(None);
+    };
+    Ok(seal_blob(keyring, &plaintext).ok())
 }
 
 /// A rank sorting before every note's (ADR-0015). `None` when the lowest
