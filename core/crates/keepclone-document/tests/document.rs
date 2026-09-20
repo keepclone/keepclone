@@ -439,6 +439,22 @@ fn the_registers_read_back_what_was_written() {
 }
 
 #[test]
+fn a_register_cleared_reads_as_absent() {
+    let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
+    document
+        .set_meta(MetaKey::TrashedAt, MetaValue::Integer(1_790_000_000))
+        .unwrap();
+    document.commit();
+
+    document.remove_meta(MetaKey::TrashedAt).unwrap();
+    document.commit();
+
+    let reopened = reopened(&document);
+    assert_eq!(reopened.meta(MetaKey::TrashedAt), None);
+    assert!(!reopened.note().meta.contains_key(&MetaKey::TrashedAt));
+}
+
+#[test]
 fn the_note_renders_every_field_of_the_model() {
     let mut document = LoroDocument::new(AUTHOR, 1_700_000_000);
     document.insert_title(0, "Groceries").unwrap();

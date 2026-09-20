@@ -55,6 +55,7 @@ alternatives:
 #   cairn adr graph ADR-0013
 binds:
   - frontend/lib/notes/**
+  - core/crates/keepclone-core/src/application/**
   - backend/src/main/kotlin/com/keepclone/backend/sync/**
   - doc/architecture/deletion.md
 detail:

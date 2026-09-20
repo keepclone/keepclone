@@ -17,7 +17,12 @@ over it, and what is proven on each target.
 > settings record through the facade's native `Account`, which no binding
 > exposes yet. A note's pictures ride beside it as sealed blobs, with a
 > transfer pass and a port of their own
-> ([`architecture/attachments.md`](architecture/attachments.md)). Notes through the engine, the browser's HTTP adapter and
+> ([`architecture/attachments.md`](architecture/attachments.md)). The
+> list a screen draws is the core's as well: one command vocabulary,
+> views a shell opens and windows, cards it sizes without reading a body,
+> and one event per open view saying which range moved
+> ([`architecture/application-api.md`](architecture/application-api.md)).
+> Notes through the engine, the browser's HTTP adapter and
 > the shells arrive with the tasks that follow.
 
 ```text
@@ -60,6 +65,7 @@ CD  the workspace                                 (dashed: generated)
 | [A note's pictures](architecture/attachments.md) | How an attachment is carried: the blob envelope's offsets, the three SQLite tables and why the bytes are rows, the `Image` port and the two caps, the facade's commands, the transfer pass against the deletes that are not in it, a horizon copy's re-seal and what it costs, and the live tests |
 | [The sync engine](architecture/sync.md) | `keepclone-sync`: the sealed body and its header, the tables, the pass and the exit flush, the checkpoint rule, the horizon and local compaction, the fork a device behind it makes, bootstrap and the account records' pointers, a full account, how a status is classified, the native adapter and its runtime, and the live tests |
 | [The document playground](architecture/playground.md) | Two sessions of the note document in a page and a headless driver for the maintainer's scenarios: how to build, serve and drive it, what it does not prove, and why it is a workspace member |
+| [The application API](architecture/application-api.md) | What a shell says to the core and what comes back: the one command vocabulary and its refusals, what a `Start` drops, the card a list draws and sizes without a body, the four filters and orders, the trash window, and the projection — one event per open view per command or pass, its range computed by diffing cards |
 | [The two bindings](architecture/bindings.md) | `wasm-bindgen` and `flutter_rust_bridge` over one facade, what is committed and why, how each is built and checked, the browser check and what it proves, and the version pins that have to agree |
 
 ## The boundary
@@ -126,6 +132,9 @@ inside the pull's transaction on
 [`attachments.md`](architecture/attachments.md),
 the device list's two ids and the wasm build that proves the port on
 [`account.md`](architecture/account.md),
+the card diff that keeps a list fresh and the insertion at the head that
+reports the whole tail on
+[`application-api.md`](architecture/application-api.md),
 the pin on `p` on [`crypto.md`](architecture/crypto.md), Loro's marks,
 undo, maps, cursors, merge intervals and checkpoints on
 [`document.md`](architecture/document.md). `cairn context

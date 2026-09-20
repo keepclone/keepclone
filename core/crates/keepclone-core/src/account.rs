@@ -237,7 +237,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 
     /// Now, in the Unix seconds a document stamps its changes with.
-    fn seconds(&self) -> Timestamp {
+    pub(crate) fn seconds(&self) -> Timestamp {
         self.clock.now_millis() / 1000
     }
 

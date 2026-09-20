@@ -1,0 +1,1416 @@
+//! The application API: the session, the views a shell windows, and the
+//! cards it draws them from.
+#![allow(clippy::unwrap_used)]
+
+#[path = "support/two_devices.rs"]
+mod two_devices;
+
+use keepclone_core::application::{
+    Card, CardAttachment, Command, CoreEvent, Failure, Heading, Origin,
+    PassOutcome, PreviewRun, Reply, ViewFilter, ViewSort,
+};
+use keepclone_core::{
+    Heading as LineHeading, Mark, MetaKey, MetaValue, NoteOperation,
+    SettingValue,
+};
+use two_devices::{
+    CADENCE, Device, Shell, TwoDevices, add_label, attach, body, cards, ids,
+    open_view, operate, pass, send, send_as, set_meta, titled_note, type_body,
+    window,
+};
+
+/// A view over the live notes, in the manual order.
+fn notes_view(shell: &mut Shell) -> String {
+    open_view(shell, ViewSort::Manual, ViewFilter::Notes)
+}
+
+/// What a view opened now answers.
+///
+/// Opened after the command rather than before it: a view follows what a
+/// command did to the account once the events land, and those are the
+/// unit after this one's.
+fn fresh_cards(shell: &mut Shell, filter: ViewFilter) -> Vec<Card> {
+    let view_id = open_view(shell, ViewSort::Manual, filter);
+    cards(shell, &view_id)
+}
+
+/// The ids a view opened now answers, in its order.
+fn fresh_ids(
+    shell: &mut Shell,
+    sort: ViewSort,
+    filter: ViewFilter,
+) -> Vec<String> {
+    let view_id = open_view(shell, sort, filter);
+    ids(shell, &view_id)
+}
+
+fn trashed(device: &mut Device, note_id: &str, at: i64) {
+    set_meta(device, note_id, MetaKey::TrashedAt, MetaValue::Integer(at));
+}
+
+fn archived(device: &mut Device, note_id: &str) {
+    set_meta(device, note_id, MetaKey::Archived, MetaValue::Bool(true));
+}
+
+fn pinned(device: &mut Device, note_id: &str) {
+    set_meta(device, note_id, MetaKey::Pinned, MetaValue::Bool(true));
+}
+
+#[test]
+fn a_closed_view_answers_nothing_and_closing_it_again_is_refused() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    titled_note(&mut device, "milk");
+    let mut shell = keepclone_core::Application::new(device);
+    let view_id = notes_view(&mut shell);
+
+    let closed = send(
+        &mut shell,
+        Command::CloseView {
+            view_id: view_id.clone(),
+        },
+    );
+    let again = send(
+        &mut shell,
+        Command::CloseView {
+            view_id: view_id.clone(),
+        },
+    );
+    let counted = send(
+        &mut shell,
+        Command::ViewCount {
+            view_id: view_id.clone(),
+        },
+    );
+
+    assert_eq!(closed, Reply::ViewClosed);
+    let refusal = Reply::Refused {
+        failure: Failure::NoSuchView {
+            view_id: view_id.clone(),
+        },
+    };
+    assert_eq!(again, refusal);
+    assert_eq!(counted, refusal);
+}
+
+#[test]
+fn a_view_that_was_never_opened_is_refused_by_its_id() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+
+    let counted = send(
+        &mut shell,
+        Command::ViewCount {
+            view_id: "view-9".to_owned(),
+        },
+    );
+
+    assert_eq!(
+        counted,
+        Reply::Refused {
+            failure: Failure::NoSuchView {
+                view_id: "view-9".to_owned(),
+            },
+        }
+    );
+}
+
+#[test]
+fn a_second_start_drops_every_open_view_and_refuses_nothing() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    titled_note(&mut device, "milk");
+    let mut shell = keepclone_core::Application::new(device);
+    let view_id = notes_view(&mut shell);
+
+    let started = send(&mut shell, Command::Start);
+    let counted = send(
+        &mut shell,
+        Command::ViewCount {
+            view_id: view_id.clone(),
+        },
+    );
+
+    assert_eq!(started, Reply::Started);
+    assert_eq!(
+        counted,
+        Reply::Refused {
+            failure: Failure::NoSuchView { view_id },
+        }
+    );
+}
+
+#[test]
+fn a_window_past_the_end_answers_what_there_is() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    for title in ["one", "two", "three"] {
+        titled_note(&mut device, title);
+    }
+    let mut shell = keepclone_core::Application::new(device);
+    let view_id = notes_view(&mut shell);
+
+    let over_the_end = window(&mut shell, &view_id, 2, 10);
+    let past_the_end = window(&mut shell, &view_id, 7, 10);
+    let counted = send(
+        &mut shell,
+        Command::ViewCount {
+            view_id: view_id.clone(),
+        },
+    );
+
+    assert_eq!(over_the_end.len(), 1);
+    assert!(past_the_end.is_empty());
+    assert_eq!(
+        counted,
+        Reply::Counted {
+            count: 3,
+            pinned_count: 0,
+        }
+    );
+}
+
+#[test]
+fn each_filter_admits_exactly_what_it_should() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let live = titled_note(&mut device, "live");
+    let filed = titled_note(&mut device, "filed");
+    archived(&mut device, &filed);
+    let gone = titled_note(&mut device, "gone");
+    trashed(&mut device, &gone, 1_700_000_000);
+    let labelled = titled_note(&mut device, "labelled");
+    add_label(&mut device, &labelled, &work);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let notes = notes_view(&mut shell);
+    let archive = open_view(&mut shell, ViewSort::Manual, ViewFilter::Archive);
+    let trash = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    let label = open_view(
+        &mut shell,
+        ViewSort::Manual,
+        ViewFilter::Label {
+            label_id: work.clone(),
+        },
+    );
+
+    let mut live_ids = ids(&mut shell, &notes);
+    live_ids.sort();
+    let mut expected = vec![live.clone(), labelled.clone()];
+    expected.sort();
+    assert_eq!(live_ids, expected);
+    assert_eq!(ids(&mut shell, &archive), vec![filed]);
+    assert_eq!(ids(&mut shell, &trash), vec![gone]);
+    assert_eq!(ids(&mut shell, &label), vec![labelled]);
+}
+
+#[test]
+fn the_trash_admits_nothing_a_live_view_shows() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let kept = titled_note(&mut device, "kept");
+    let filed = titled_note(&mut device, "filed");
+    archived(&mut device, &filed);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let trash = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    let notes = notes_view(&mut shell);
+    let archive = open_view(&mut shell, ViewSort::Manual, ViewFilter::Archive);
+
+    assert!(ids(&mut shell, &trash).is_empty());
+    assert_eq!(ids(&mut shell, &notes), vec![kept]);
+    assert_eq!(ids(&mut shell, &archive), vec![filed]);
+}
+
+#[test]
+fn a_note_carrying_an_alias_of_the_label_is_in_its_view() {
+    let account = TwoDevices::new();
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    let on_laptop = laptop.create_label("work").unwrap().unwrap();
+    let on_phone = phone.create_label("work").unwrap().unwrap();
+    let typed_here = titled_note(&mut laptop, "here");
+    add_label(&mut laptop, &typed_here, &on_laptop);
+    let typed_there = titled_note(&mut phone, "there");
+    add_label(&mut phone, &typed_there, &on_phone);
+    account.clock.advance(CADENCE);
+    for _ in 0..2 {
+        pass(&mut laptop);
+        pass(&mut phone);
+    }
+
+    let survivor = laptop.resolve_label(&on_phone).unwrap().unwrap().0;
+    let mut shell = keepclone_core::Application::new(laptop);
+    let label = open_view(
+        &mut shell,
+        ViewSort::Manual,
+        ViewFilter::Label {
+            label_id: survivor.clone(),
+        },
+    );
+
+    assert_ne!(on_laptop, on_phone);
+    let mut carried = ids(&mut shell, &label);
+    carried.sort();
+    let mut expected = vec![typed_here, typed_there];
+    expected.sort();
+    assert_eq!(carried, expected);
+}
+
+#[test]
+fn the_pinned_notes_lead_every_view_but_the_trash() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let first = titled_note(&mut device, "first");
+    let second = titled_note(&mut device, "second");
+    pinned(&mut device, &second);
+    let gone = titled_note(&mut device, "gone");
+    pinned(&mut device, &gone);
+    trashed(&mut device, &gone, 1_700_000_000);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let notes = notes_view(&mut shell);
+    let trash = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    let counted = send(
+        &mut shell,
+        Command::ViewCount {
+            view_id: notes.clone(),
+        },
+    );
+    let in_the_trash = send(
+        &mut shell,
+        Command::ViewCount {
+            view_id: trash.clone(),
+        },
+    );
+
+    assert_eq!(ids(&mut shell, &notes), vec![second, first]);
+    assert_eq!(
+        counted,
+        Reply::Counted {
+            count: 2,
+            pinned_count: 1,
+        }
+    );
+    assert_eq!(
+        in_the_trash,
+        Reply::Counted {
+            count: 1,
+            pinned_count: 0,
+        }
+    );
+}
+
+#[test]
+fn a_card_carries_the_colour_the_pin_and_the_label_names() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let ill = device.create_label("Ärzte").unwrap().unwrap();
+    let note = titled_note(&mut device, "milk");
+    add_label(&mut device, &note, &work);
+    add_label(&mut device, &note, &ill);
+    pinned(&mut device, &note);
+    set_meta(
+        &mut device,
+        &note,
+        MetaKey::Colour,
+        MetaValue::Text("#FFD54F".to_owned()),
+    );
+    let mut shell = keepclone_core::Application::new(device);
+
+    let view_id = notes_view(&mut shell);
+    let drawn = cards(&mut shell, &view_id);
+
+    let card = &drawn[0];
+    assert_eq!(card.title, "milk");
+    assert!(card.pinned);
+    assert_eq!(card.colour.as_deref(), Some("#FFD54F"));
+    assert_eq!(card.labels, vec!["Ärzte".to_owned(), "work".to_owned()]);
+    assert!(card.attachments.is_empty());
+}
+
+/// The example list in `frontend/lib/core/util/name_order.dart`'s own doc
+/// comment, which is the order this fold exists to produce.
+///
+/// "Straße" is in it and cannot be a second label: the labels record reads
+/// it and "Strasse" as one name, so the account holds one of the two and
+/// the chip that is drawn is the one that was created.
+const READING_ORDER: [&str; 10] = [
+    "Apfel", "Ärzte", "Öl", "Ost", "Stramm", "Strasse", "Straße", "Übel",
+    "Uhr", "Zoo",
+];
+
+#[test]
+fn a_cards_labels_read_in_the_order_a_reader_expects() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note = titled_note(&mut device, "milk");
+    let mut created = Vec::new();
+    for name in READING_ORDER {
+        let label = device.create_label(name).unwrap();
+        if let Some(label_id) = &label {
+            add_label(&mut device, &note, label_id);
+        }
+        created.push(label);
+    }
+    let mut shell = keepclone_core::Application::new(device);
+
+    let view_id = notes_view(&mut shell);
+    let drawn = cards(&mut shell, &view_id);
+
+    let refused: Vec<&str> = READING_ORDER
+        .iter()
+        .zip(&created)
+        .filter(|(_, label)| label.is_none())
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(refused, vec!["Straße"]);
+    assert_eq!(
+        drawn[0].labels,
+        vec![
+            "Apfel", "Ärzte", "Öl", "Ost", "Stramm", "Strasse", "Übel", "Uhr",
+            "Zoo",
+        ]
+    );
+}
+
+#[test]
+fn a_label_that_is_trashed_purged_or_unknown_contributes_no_chip() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let home = device.create_label("home").unwrap().unwrap();
+    let old = device.create_label("old").unwrap().unwrap();
+    let note = titled_note(&mut device, "milk");
+    for label_id in [&work, &home, &old] {
+        add_label(&mut device, &note, label_id);
+    }
+    add_label(&mut device, &note, "a-label-this-device-never-heard-of");
+    device.trash_label(&home).unwrap();
+    device.purge_label(&old).unwrap();
+    let mut shell = keepclone_core::Application::new(device);
+
+    let view_id = notes_view(&mut shell);
+    let drawn = cards(&mut shell, &view_id);
+
+    assert_eq!(drawn[0].labels, vec!["work".to_owned()]);
+}
+
+#[test]
+fn a_checklist_cards_rows_are_its_unticked_items_one_for_one() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note = titled_note(&mut device, "food");
+    body(&mut device, &note, &["food", "bread", "cheese", "", "map"]);
+    operate(
+        &mut device,
+        &note,
+        [
+            NoteOperation::ShowCheckboxes,
+            NoteOperation::Indent { line: 1 },
+            NoteOperation::Indent { line: 2 },
+            NoteOperation::SetChecked {
+                line: 2,
+                checked: true,
+            },
+        ],
+    );
+    let mut shell = keepclone_core::Application::new(device);
+
+    let view_id = notes_view(&mut shell);
+    let drawn = cards(&mut shell, &view_id);
+
+    let card = &drawn[0];
+    assert!(card.shows_checkboxes);
+    assert_eq!(
+        drawn_text(&card.preview.lines),
+        vec!["food", "bread", "map"]
+    );
+    let indents: Vec<bool> = card
+        .preview
+        .lines
+        .iter()
+        .map(|line| line.indented)
+        .collect();
+    assert_eq!(indents, vec![false, true, false]);
+    assert_eq!(card.preview.ticked_count, 1);
+    assert!(!card.preview.truncated);
+}
+
+#[test]
+fn a_trash_card_is_built_under_the_tighter_bounds() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let lines = ["one", "two", "three", "four", "five"];
+    let live = titled_note(&mut device, "live");
+    body(&mut device, &live, &lines);
+    let gone = titled_note(&mut device, "gone");
+    body(&mut device, &gone, &lines);
+    trashed(&mut device, &gone, 1_700_000_000);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let notes = notes_view(&mut shell);
+    let trash = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    let on_the_list = cards(&mut shell, &notes);
+    let in_the_trash = cards(&mut shell, &trash);
+
+    assert_eq!(drawn_text(&on_the_list[0].preview.lines), lines.to_vec());
+    assert!(!on_the_list[0].preview.truncated);
+    assert_eq!(
+        drawn_text(&in_the_trash[0].preview.lines),
+        vec!["one", "two", "three"]
+    );
+    assert!(in_the_trash[0].preview.truncated);
+}
+
+#[test]
+fn a_line_longer_than_the_card_can_hold_is_cut_with_an_ellipsis() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note = titled_note(&mut device, "long");
+    body(&mut device, &note, &["a".repeat(1_000).as_str()]);
+    trashed(&mut device, &note, 1_700_000_000);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let trash = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    let drawn = cards(&mut shell, &trash);
+
+    // Three lines of three hundred characters is the trash card's whole
+    // budget, and the one line spends all of it.
+    let expected = format!("{}…", "a".repeat(900));
+    assert_eq!(drawn_text(&drawn[0].preview.lines), vec![expected]);
+}
+
+#[test]
+fn a_card_carries_everything_a_height_is_predicted_from() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let note = titled_note(&mut device, "the shopping");
+    body(&mut device, &note, &["milk", "bread"]);
+    operate(
+        &mut device,
+        &note,
+        [
+            NoteOperation::SetHeading {
+                line: 0,
+                heading: LineHeading::One,
+            },
+            NoteOperation::ToggleMark {
+                range: 0..4,
+                mark: Mark::Bold,
+            },
+        ],
+    );
+    let picture = attach(&mut device, &note, 800, 600);
+    add_label(&mut device, &note, &work);
+    set_meta(
+        &mut device,
+        &note,
+        MetaKey::Colour,
+        MetaValue::Text("#FFD54F".to_owned()),
+    );
+    pinned(&mut device, &note);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let view_id = notes_view(&mut shell);
+    let drawn = cards(&mut shell, &view_id);
+
+    let card = &drawn[0];
+    assert_eq!(card.title, "the shopping");
+    assert_eq!(
+        card.preview.lines[0].runs,
+        vec![PreviewRun {
+            text: "milk".to_owned(),
+            bold: true,
+            italic: false,
+            underline: false,
+        }]
+    );
+    assert_eq!(card.preview.lines[0].heading, Heading::One);
+    assert_eq!(card.preview.lines[1].heading, Heading::None);
+    assert_eq!(drawn_text(&card.preview.lines), vec!["milk", "bread"]);
+    assert!(!card.shows_checkboxes);
+    assert_eq!(
+        card.attachments,
+        vec![CardAttachment {
+            hash: picture.hash.clone(),
+            mime: "image/png".to_owned(),
+            is_image: true,
+            width: Some(800),
+            height: Some(600),
+        }]
+    );
+    assert_eq!(card.labels, vec!["work".to_owned()]);
+    assert_eq!(card.colour.as_deref(), Some("#FFD54F"));
+    assert!(card.pinned);
+}
+
+#[test]
+fn a_card_crosses_as_plain_data_and_carries_no_body() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note = titled_note(&mut device, "milk");
+    body(&mut device, &note, &["oat milk"]);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let view_id = notes_view(&mut shell);
+    let drawn = cards(&mut shell, &view_id);
+    let card = serde_json::to_value(&drawn[0]).unwrap();
+
+    let mut fields: Vec<&str> = card
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        vec![
+            "attachments",
+            "colour",
+            "id",
+            "labels",
+            "pinned",
+            "preview",
+            "showsCheckboxes",
+            "title",
+        ]
+    );
+    assert_eq!(card["attachments"], serde_json::json!([]));
+    assert_eq!(card["preview"]["tickedCount"], 0);
+}
+
+/// What the preview's lines say, with their markup left out.
+fn drawn_text(
+    lines: &[keepclone_core::application::PreviewLine],
+) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| line.runs.iter().map(|run| run.text.as_str()).collect())
+        .collect()
+}
+
+// ---- the sorts ----------------------------------------------------------
+
+#[test]
+fn the_last_edited_sort_runs_on_the_stamp_and_closes_on_the_id() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let older = titled_note(&mut device, "older");
+    account.clock.advance(1_000);
+    // Written in one second, as a selection edited at once is: nothing
+    // above the id separates them.
+    let one = titled_note(&mut device, "one");
+    let other = titled_note(&mut device, "other");
+    let mut same_second = vec![one, other];
+    same_second.sort();
+    let mut shell = keepclone_core::Application::new(device);
+
+    let newest_first = fresh_ids(
+        &mut shell,
+        ViewSort::LastEdited {
+            oldest_first: false,
+        },
+        ViewFilter::Notes,
+    );
+    let oldest_first = fresh_ids(
+        &mut shell,
+        ViewSort::LastEdited { oldest_first: true },
+        ViewFilter::Notes,
+    );
+
+    let mut expected = same_second.clone();
+    expected.push(older.clone());
+    assert_eq!(newest_first, expected);
+    let mut reversed = vec![older];
+    reversed.extend(same_second);
+    assert_eq!(oldest_first, reversed);
+}
+
+#[test]
+fn the_date_created_sort_runs_on_when_the_note_was_made() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let first = titled_note(&mut device, "first");
+    account.clock.advance(1_000);
+    let second = titled_note(&mut device, "second");
+    account.clock.advance(1_000);
+    // The older note, edited last: the two axes now disagree.
+    body(&mut device, &first, &["typed into again"]);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let by_creation = fresh_ids(
+        &mut shell,
+        ViewSort::DateCreated {
+            oldest_first: false,
+        },
+        ViewFilter::Notes,
+    );
+    let by_edit = fresh_ids(
+        &mut shell,
+        ViewSort::LastEdited {
+            oldest_first: false,
+        },
+        ViewFilter::Notes,
+    );
+
+    assert_eq!(by_creation, vec![second.clone(), first.clone()]);
+    assert_eq!(by_edit, vec![first, second]);
+}
+
+#[test]
+fn the_title_sort_folds_the_names_and_buckets_the_untitled_last() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let zoo = titled_note(&mut device, "Zoo");
+    let apfel = titled_note(&mut device, "Apfel");
+    let arzte = titled_note(&mut device, "Ärzte");
+    let older_untitled = device.create_note().unwrap();
+    device.close_note(&older_untitled).unwrap();
+    account.clock.advance(1_000);
+    let newer_untitled = device.create_note().unwrap();
+    device.close_note(&newer_untitled).unwrap();
+    let mut shell = keepclone_core::Application::new(device);
+
+    let a_to_z = fresh_ids(
+        &mut shell,
+        ViewSort::Title { z_to_a: false },
+        ViewFilter::Notes,
+    );
+    let z_to_a = fresh_ids(
+        &mut shell,
+        ViewSort::Title { z_to_a: true },
+        ViewFilter::Notes,
+    );
+
+    // The untitled bucket is a bucketing rule and not a place in the
+    // alphabet, so a reversal leaves it where it is; inside it the
+    // newest edit leads.
+    assert_eq!(
+        a_to_z,
+        vec![
+            apfel.clone(),
+            arzte.clone(),
+            zoo.clone(),
+            newer_untitled.clone(),
+            older_untitled.clone(),
+        ]
+    );
+    assert_eq!(
+        z_to_a,
+        vec![zoo, arzte, apfel, newer_untitled, older_untitled]
+    );
+}
+
+#[test]
+fn a_note_nobody_placed_leads_the_manual_order() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let first = titled_note(&mut device, "first");
+    let second = titled_note(&mut device, "second");
+    let unplaced = titled_note(&mut device, "unplaced");
+    // What a device that could not mint a rank above the lowest leaves
+    // behind: a note the order has to place itself.
+    device
+        .set_note_meta(&unplaced, MetaKey::Rank, None)
+        .unwrap();
+    let mut shell = keepclone_core::Application::new(device);
+
+    let order = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    // A new note is minted above every other, so creation order runs
+    // backwards under the rank.
+    assert_eq!(order, vec![unplaced, second, first]);
+}
+
+// ---- the note commands --------------------------------------------------
+
+#[test]
+fn a_note_created_through_the_api_is_left_closed() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+
+    let created = send(&mut shell, Command::CreateNote);
+
+    let Reply::NoteCreated { note_id } = created else {
+        panic!("the note was not created: {created:?}");
+    };
+    // A note a session holds open is pushed by no pass, so a note this
+    // command left open would never reach another device.
+    let account = shell.into_account();
+    assert!(account.note_anchor(&note_id, 0).is_err());
+}
+
+#[test]
+fn the_commands_a_list_offers_move_the_note_they_name() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let note_id = titled_note(&mut device, "milk");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let commands = [
+        Command::SetPinned {
+            note_id: note_id.clone(),
+            pinned: true,
+        },
+        Command::SetColour {
+            note_id: note_id.clone(),
+            colour: Some("#FFD54F".to_owned()),
+        },
+        Command::AddLabel {
+            note_id: note_id.clone(),
+            label_id: work.clone(),
+        },
+    ];
+    for command in commands {
+        assert_eq!(send(&mut shell, command), Reply::Done);
+    }
+    let after_writing = fresh_cards(&mut shell, ViewFilter::Notes);
+    let cleared = [
+        Command::SetColour {
+            note_id: note_id.clone(),
+            colour: None,
+        },
+        Command::RemoveLabel {
+            note_id: note_id.clone(),
+            label_id: work,
+        },
+        Command::SetArchived {
+            note_id: note_id.clone(),
+            archived: true,
+        },
+    ];
+    for command in cleared {
+        assert_eq!(send(&mut shell, command), Reply::Done);
+    }
+    let filed = fresh_cards(&mut shell, ViewFilter::Archive);
+
+    assert!(after_writing[0].pinned);
+    assert_eq!(after_writing[0].colour.as_deref(), Some("#FFD54F"));
+    assert_eq!(after_writing[0].labels, vec!["work".to_owned()]);
+    assert_eq!(filed[0].id, note_id);
+    assert_eq!(filed[0].colour, None);
+    assert!(filed[0].labels.is_empty());
+    assert!(fresh_cards(&mut shell, ViewFilter::Notes).is_empty());
+}
+
+#[test]
+fn a_command_on_a_note_an_editor_holds_open_goes_through_its_session() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    device.open_note(&note_id).unwrap();
+    let typed = NoteOperation::InsertText {
+        at: 0,
+        text: "oat".to_owned(),
+    };
+    device.edit_note(&note_id, typed).unwrap();
+    let mut shell = keepclone_core::Application::new(device);
+
+    send(
+        &mut shell,
+        Command::SetPinned {
+            note_id: note_id.clone(),
+            pinned: true,
+        },
+    );
+    // The session goes on writing the whole document afterwards, so a
+    // register written to the stored note under it would be the one that
+    // loses.
+    let mut device = shell.into_account();
+    let more = NoteOperation::InsertText {
+        at: 3,
+        text: " milk".to_owned(),
+    };
+    device.edit_note(&note_id, more).unwrap();
+    device.close_note(&note_id).unwrap();
+
+    let note = device.note(&note_id).unwrap();
+    assert_eq!(
+        note.meta.get(&MetaKey::Pinned),
+        Some(&MetaValue::Bool(true))
+    );
+    assert_eq!(note.lines[0].text.to_plain(), "oat milk");
+}
+
+#[test]
+fn a_command_naming_a_note_this_device_does_not_hold_is_refused() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    titled_note(&mut device, "milk");
+    let mut shell = keepclone_core::Application::new(device);
+    notes_view(&mut shell);
+
+    let (refused, events) = send_as(
+        &mut shell,
+        4,
+        Command::Trash {
+            note_id: "note-nobody-wrote".to_owned(),
+        },
+    );
+
+    assert_eq!(
+        refused,
+        Reply::Refused {
+            failure: Failure::NoSuchNote {
+                note_id: "note-nobody-wrote".to_owned(),
+            },
+        }
+    );
+    // A refusal moved nothing, so the open view is told nothing.
+    assert!(events.is_empty());
+}
+
+#[test]
+fn restoring_a_note_clears_the_stamp_rather_than_dating_it() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut shell = keepclone_core::Application::new(device);
+
+    send(
+        &mut shell,
+        Command::Trash {
+            note_id: note_id.clone(),
+        },
+    );
+    let while_trashed =
+        fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    send(
+        &mut shell,
+        Command::Restore {
+            note_id: note_id.clone(),
+        },
+    );
+    let restored = fresh_cards(&mut shell, ViewFilter::Notes);
+    let in_the_trash =
+        fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+
+    assert_eq!(while_trashed, vec![note_id.clone()]);
+    assert_eq!(restored[0].id, note_id);
+    assert!(in_the_trash.is_empty());
+    let mut account = shell.into_account();
+    let note = account.note(&note_id).unwrap();
+    assert!(!note.meta.contains_key(&MetaKey::TrashedAt));
+}
+
+#[test]
+fn a_note_moved_between_two_neighbours_lands_between_them() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let first = titled_note(&mut device, "first");
+    let second = titled_note(&mut device, "second");
+    let third = titled_note(&mut device, "third");
+    let mut shell = keepclone_core::Application::new(device);
+
+    let before = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let moved = send(
+        &mut shell,
+        Command::MoveNote {
+            note_id: first.clone(),
+            previous_note_id: Some(third.clone()),
+            next_note_id: Some(second.clone()),
+        },
+    );
+    let once = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    // Again, between the same two: a second move of one note lands
+    // without anything being rebalanced first.
+    send(
+        &mut shell,
+        Command::MoveNote {
+            note_id: third.clone(),
+            previous_note_id: Some(first.clone()),
+            next_note_id: Some(second.clone()),
+        },
+    );
+    let twice = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    assert_eq!(moved, Reply::Done);
+    assert_eq!(before, vec![third.clone(), second.clone(), first.clone()]);
+    assert_eq!(once, vec![third.clone(), first.clone(), second.clone()]);
+    assert_eq!(twice, vec![first, third, second]);
+}
+
+// ---- the trash window ---------------------------------------------------
+
+#[test]
+fn the_trash_shows_what_is_inside_the_window_and_the_window_is_the_accounts() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let now = 1_700_000_000;
+    let recent = titled_note(&mut device, "recent");
+    trashed(&mut device, &recent, now - 6 * 24 * 60 * 60);
+    let expired = titled_note(&mut device, "expired");
+    trashed(&mut device, &expired, now - 8 * 24 * 60 * 60);
+    let mut shell = keepclone_core::Application::new(device);
+
+    let shipped = send(&mut shell, Command::TrashWindow);
+    let under_a_week =
+        fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    let mut account_again = shell.into_account();
+    account_again
+        .settings_set("trash_window_days", Some(SettingValue::Integer(30)))
+        .unwrap();
+    let mut shell = keepclone_core::Application::new(account_again);
+    let widened = send(&mut shell, Command::TrashWindow);
+    let under_a_month =
+        fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+
+    assert_eq!(shipped, Reply::TrashWindow { days: 7 });
+    assert_eq!(under_a_week, vec![recent.clone()]);
+    assert_eq!(widened, Reply::TrashWindow { days: 30 });
+    let mut both = vec![recent, expired];
+    both.sort();
+    let mut shown = under_a_month;
+    shown.sort();
+    assert_eq!(shown, both);
+    // A note past the window is in no view at all, live or trashed.
+    assert!(fresh_cards(&mut shell, ViewFilter::Notes).is_empty());
+}
+
+#[test]
+fn deleting_a_note_for_good_leaves_nothing_for_a_later_pass_to_pull() {
+    let account = TwoDevices::new();
+    let mut laptop = account.device();
+    let mut phone = account.device();
+    let note_id = titled_note(&mut laptop, "milk");
+    account.clock.advance(CADENCE);
+    pass(&mut laptop);
+    pass(&mut phone);
+    let arrived = phone.note(&note_id).is_ok();
+
+    let mut shell = keepclone_core::Application::new(laptop);
+    let deleted = send(
+        &mut shell,
+        Command::DeleteForever {
+            note_id: note_id.clone(),
+        },
+    );
+    let left = fresh_cards(&mut shell, ViewFilter::Notes);
+    let mut laptop = shell.into_account();
+    account.clock.advance(CADENCE);
+    pass(&mut laptop);
+    pass(&mut phone);
+
+    assert!(arrived);
+    assert_eq!(deleted, Reply::Done);
+    assert!(left.is_empty());
+    assert!(phone.note(&note_id).is_err());
+    assert!(phone.notes().unwrap().is_empty());
+}
+
+// ---- the events, and two devices ----------------------------------------
+
+/// The view ids the events name, in the order they were raised.
+fn named_views(events: &[CoreEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .map(|event| match event {
+            CoreEvent::ViewChanged { view_id, .. } => view_id.as_str(),
+            other => panic!("not a view's event: {other:?}"),
+        })
+        .collect()
+}
+
+/// The ranges the events name, in the order they were raised.
+fn named_ranges(events: &[CoreEvent]) -> Vec<(u32, u32)> {
+    events
+        .iter()
+        .map(|event| match event {
+            CoreEvent::ViewChanged { from, to, .. } => (*from, *to),
+            other => panic!("not a view's event: {other:?}"),
+        })
+        .collect()
+}
+
+/// Which of this device's views the note stands in — the disagreement a
+/// reader would actually see between two devices.
+fn shown_in(shell: &mut Shell, note_id: &str) -> &'static str {
+    let live = fresh_ids(shell, ViewSort::Manual, ViewFilter::Notes);
+    let gone = fresh_ids(shell, ViewSort::Manual, ViewFilter::Trash);
+    let on_the_list = live.iter().any(|id| id == note_id);
+    let in_the_trash = gone.iter().any(|id| id == note_id);
+    match (on_the_list, in_the_trash) {
+        (true, false) => "the list",
+        (false, true) => "the trash",
+        _ => "nowhere",
+    }
+}
+
+/// A note the shell made, or a panic saying what came back instead.
+fn created(shell: &mut Shell) -> String {
+    match send(shell, Command::CreateNote) {
+        Reply::NoteCreated { note_id } => note_id,
+        other => panic!("the note was not created: {other:?}"),
+    }
+}
+
+#[test]
+fn a_note_created_through_the_api_reaches_the_other_device() {
+    let account = TwoDevices::new();
+    let mut phone = account.device();
+    let mut shell = account.shell();
+
+    let note_id = created(&mut shell);
+    account.clock.advance(CADENCE);
+    let finished = send(&mut shell, Command::SyncPass);
+    pass(&mut phone);
+
+    assert_eq!(
+        finished,
+        Reply::PassFinished {
+            outcome: PassOutcome::Completed,
+        }
+    );
+    // A note a session holds open is pushed by no pass, so this is what
+    // says the command left it closed.
+    assert!(phone.note(&note_id).is_ok());
+}
+
+#[test]
+fn a_view_answers_only_the_range_that_moved() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let one = titled_note(&mut device, "one");
+    let two = titled_note(&mut device, "two");
+    let three = titled_note(&mut device, "three");
+    let mut shell = keepclone_core::Application::new(device);
+    let view_id = notes_view(&mut shell);
+
+    let (reply, events) = send_as(
+        &mut shell,
+        3,
+        Command::SetColour {
+            note_id: two.clone(),
+            colour: Some("#FFD54F".to_owned()),
+        },
+    );
+    let drawn = cards(&mut shell, &view_id);
+
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(
+        events,
+        vec![CoreEvent::ViewChanged {
+            view_id: view_id.clone(),
+            from: 1,
+            to: 2,
+            origin: Origin::Local { command_id: 3 },
+        }]
+    );
+    let order: Vec<&str> = drawn.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(order, vec![three.as_str(), two.as_str(), one.as_str()]);
+    assert_eq!(drawn[1].colour.as_deref(), Some("#FFD54F"));
+}
+
+#[test]
+fn a_view_follows_a_local_command_without_being_reopened() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let first = titled_note(&mut device, "first");
+    let mut shell = keepclone_core::Application::new(device);
+    let view_id = notes_view(&mut shell);
+
+    let before = ids(&mut shell, &view_id);
+    let (_, events) = send_as(&mut shell, 8, Command::CreateNote);
+    let after = ids(&mut shell, &view_id);
+
+    assert_eq!(before, vec![first.clone()]);
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[1], first);
+    // A new note is ranked above every other, so it lands at the head —
+    // and a positional diff calls everything behind an insertion moved.
+    assert_eq!(named_ranges(&events), vec![(0, 2)]);
+}
+
+#[test]
+fn a_pull_of_many_notes_raises_one_event_per_open_view() {
+    let account = TwoDevices::new();
+    let mut laptop = account.device();
+    for title in ["one", "two", "three", "four", "five"] {
+        titled_note(&mut laptop, title);
+    }
+    let mut shell = account.shell();
+    let by_hand = notes_view(&mut shell);
+    let by_title = open_view(
+        &mut shell,
+        ViewSort::Title { z_to_a: false },
+        ViewFilter::Notes,
+    );
+    let archive = open_view(&mut shell, ViewSort::Manual, ViewFilter::Archive);
+    account.clock.advance(CADENCE);
+    pass(&mut laptop);
+
+    let (reply, events) = send_as(&mut shell, 9, Command::SyncPass);
+
+    assert_eq!(
+        reply,
+        Reply::PassFinished {
+            outcome: PassOutcome::Completed,
+        }
+    );
+    // Five records arrived and three views are open: two events, one
+    // for each view that is not the archive, which holds none of them.
+    assert_eq!(
+        named_views(&events),
+        vec![by_hand.as_str(), by_title.as_str()]
+    );
+    assert!(!named_views(&events).contains(&archive.as_str()));
+    assert_eq!(named_ranges(&events), vec![(0, 5), (0, 5)]);
+}
+
+#[test]
+fn an_edit_elsewhere_that_moves_no_card_is_inside_the_range_it_names() {
+    let account = TwoDevices::new();
+    let mut laptop = account.device();
+    let one = titled_note(&mut laptop, "one");
+    let two = titled_note(&mut laptop, "two");
+    let three = titled_note(&mut laptop, "three");
+    let mut shell = account.shell();
+    account.clock.advance(CADENCE);
+    pass(&mut laptop);
+    send(&mut shell, Command::SyncPass);
+    let view_id = notes_view(&mut shell);
+    let before = ids(&mut shell, &view_id);
+
+    // The manual order runs on the rank, which typing does not touch:
+    // the card changes where it stands.
+    type_body(&mut laptop, &two, 0, "oat milk");
+    account.clock.advance(CADENCE);
+    pass(&mut laptop);
+    let (_, events) = send_as(&mut shell, 5, Command::SyncPass);
+    let drawn = cards(&mut shell, &view_id);
+
+    let order = vec![three.clone(), two.clone(), one.clone()];
+    assert_eq!(before, order);
+    let after: Vec<String> = drawn.iter().map(|card| card.id.clone()).collect();
+    assert_eq!(after, order);
+    assert_eq!(named_ranges(&events), vec![(1, 2)]);
+    assert_eq!(drawn_text(&drawn[1].preview.lines), vec!["oat milk"]);
+}
+
+#[test]
+fn a_local_commands_event_carries_its_id_and_a_passs_carries_remote() {
+    let account = TwoDevices::new();
+    let mut laptop = account.device();
+    let elsewhere = titled_note(&mut laptop, "elsewhere");
+    let mut shell = account.shell();
+    let mine = created(&mut shell);
+    let view_id = notes_view(&mut shell);
+
+    let (_, local) = send_as(
+        &mut shell,
+        77,
+        Command::SetPinned {
+            note_id: mine.clone(),
+            pinned: true,
+        },
+    );
+    account.clock.advance(CADENCE);
+    pass(&mut laptop);
+    let (_, remote) = send_as(&mut shell, 78, Command::SyncPass);
+
+    assert_eq!(
+        local,
+        vec![CoreEvent::ViewChanged {
+            view_id: view_id.clone(),
+            from: 0,
+            to: 1,
+            origin: Origin::Local { command_id: 77 },
+        }]
+    );
+    // A pass carries no command id, however many commands are in
+    // flight: what arrived is nobody's echo.
+    assert_eq!(
+        remote,
+        vec![CoreEvent::ViewChanged {
+            view_id: view_id.clone(),
+            from: 1,
+            to: 2,
+            origin: Origin::Remote,
+        }]
+    );
+    assert_eq!(ids(&mut shell, &view_id), vec![mine, elsewhere]);
+}
+
+#[test]
+fn a_view_dropped_by_a_start_is_refused_and_follows_nothing() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut shell = keepclone_core::Application::new(device);
+    let view_id = notes_view(&mut shell);
+
+    let (started, on_start) = send_as(&mut shell, 1, Command::Start);
+    let (written, after) = send_as(
+        &mut shell,
+        2,
+        Command::SetPinned {
+            note_id,
+            pinned: true,
+        },
+    );
+    let counted = send(
+        &mut shell,
+        Command::ViewCount {
+            view_id: view_id.clone(),
+        },
+    );
+
+    assert_eq!(started, Reply::Started);
+    assert!(on_start.is_empty());
+    assert_eq!(written, Reply::Done);
+    // Nothing is left to reproject, so a command after a restart tells
+    // the shell about no view it cannot name.
+    assert!(after.is_empty());
+    assert_eq!(
+        counted,
+        Reply::Refused {
+            failure: Failure::NoSuchView { view_id },
+        }
+    );
+}
+
+#[test]
+fn a_cleared_register_reaches_the_other_device() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut laptop = keepclone_core::Application::new(device);
+    send(
+        &mut laptop,
+        Command::Trash {
+            note_id: note_id.clone(),
+        },
+    );
+    account.clock.advance(CADENCE);
+    send(&mut laptop, Command::SyncPass);
+    let mut phone = account.shell();
+    send(&mut phone, Command::SyncPass);
+    let while_trashed = shown_in(&mut phone, &note_id);
+
+    // Removing a key from the map is not the same delta as writing one,
+    // and a restore nobody else sees is a note that comes back on one
+    // device only.
+    send(
+        &mut laptop,
+        Command::Restore {
+            note_id: note_id.clone(),
+        },
+    );
+    account.clock.advance(CADENCE);
+    send(&mut laptop, Command::SyncPass);
+    send(&mut phone, Command::SyncPass);
+
+    assert_eq!(while_trashed, "the trash");
+    assert_eq!(shown_in(&mut phone, &note_id), "the list");
+}
+
+#[test]
+fn a_cleared_trash_stamp_converges_with_one_written_elsewhere() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut laptop = keepclone_core::Application::new(device);
+    send(
+        &mut laptop,
+        Command::Trash {
+            note_id: note_id.clone(),
+        },
+    );
+    account.clock.advance(CADENCE);
+    send(&mut laptop, Command::SyncPass);
+    let mut phone = account.shell();
+    send(&mut phone, Command::SyncPass);
+
+    // One device clears the register while the other writes it, neither
+    // having seen the other's: last writer wins and the two have to land
+    // on the same one of the two, whole.
+    send(
+        &mut laptop,
+        Command::Restore {
+            note_id: note_id.clone(),
+        },
+    );
+    account.clock.advance(1_000);
+    send(
+        &mut phone,
+        Command::Trash {
+            note_id: note_id.clone(),
+        },
+    );
+    account.clock.advance(CADENCE);
+    for _ in 0..2 {
+        send(&mut laptop, Command::SyncPass);
+        send(&mut phone, Command::SyncPass);
+    }
+
+    let on_laptop = shown_in(&mut laptop, &note_id);
+    let on_phone = shown_in(&mut phone, &note_id);
+    assert_eq!(on_laptop, on_phone);
+    assert_ne!(on_laptop, "nowhere");
+    let mut laptop = laptop.into_account();
+    let mut phone = phone.into_account();
+    let here = laptop.note(&note_id).unwrap();
+    let there = phone.note(&note_id).unwrap();
+    assert_eq!(
+        here.meta.get(&MetaKey::TrashedAt),
+        there.meta.get(&MetaKey::TrashedAt)
+    );
+}
+
+#[test]
+fn a_cleared_colour_converges_with_one_set_elsewhere() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut laptop = keepclone_core::Application::new(device);
+    send(
+        &mut laptop,
+        Command::SetColour {
+            note_id: note_id.clone(),
+            colour: Some("#FFD54F".to_owned()),
+        },
+    );
+    account.clock.advance(CADENCE);
+    send(&mut laptop, Command::SyncPass);
+    let mut phone = account.shell();
+    send(&mut phone, Command::SyncPass);
+
+    send(
+        &mut laptop,
+        Command::SetColour {
+            note_id: note_id.clone(),
+            colour: None,
+        },
+    );
+    account.clock.advance(1_000);
+    send(
+        &mut phone,
+        Command::SetColour {
+            note_id: note_id.clone(),
+            colour: Some("#80D8FF".to_owned()),
+        },
+    );
+    account.clock.advance(CADENCE);
+    for _ in 0..2 {
+        send(&mut laptop, Command::SyncPass);
+        send(&mut phone, Command::SyncPass);
+    }
+
+    let here = fresh_cards(&mut laptop, ViewFilter::Notes);
+    let there = fresh_cards(&mut phone, ViewFilter::Notes);
+    assert_eq!(here[0].id, note_id);
+    assert_eq!(there[0].id, note_id);
+    // One of the two, whole: the clearing or the colour, never a third
+    // thing and never one each.
+    assert_eq!(here[0].colour, there[0].colour);
+    assert!(
+        here[0].colour.is_none()
+            || here[0].colour.as_deref() == Some("#80D8FF")
+    );
+}

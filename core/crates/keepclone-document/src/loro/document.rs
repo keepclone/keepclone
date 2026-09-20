@@ -341,6 +341,10 @@ impl Document for LoroDocument {
             .map_err(refused)
     }
 
+    fn remove_meta(&mut self, key: MetaKey) -> Result<(), DocumentError> {
+        self.meta_map().delete(key.name()).map_err(refused)
+    }
+
     fn add_label(&mut self, id: &str) -> Result<(), DocumentError> {
         let map = self.doc.get_map(LABELS);
         sets::add(&self.doc, &map, id, true.into(), &mut self.token_counter)

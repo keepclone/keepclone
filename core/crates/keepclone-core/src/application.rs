@@ -1,0 +1,492 @@
+//! The application API: the single owner of an [`crate::Account`], the
+//! commands a shell drives it with, and the views a screen windows.
+//!
+//! ```text
+//! messages   the vocabulary: Command, Reply, CoreEvent, Card. Plain
+//!            serde data, free of any cfg, and it imports no document
+//!            type — so a browser build compiles it too
+//! views      an open view: what it admits, in what order, and the diff
+//!            that says which of its cards moved
+//! cards      a note as the card a list draws and sizes
+//! preview    what a card draws of the body, under the view's bounds
+//! name_order the fold a reader expects names to be sorted by
+//! notes      the note commands, mapped onto the facade
+//! ```
+//!
+//! What this module does **not** own is the thread, the mailbox, the
+//! reply channel, the event sink and the runtime: those are the
+//! bindings', one answer per shell. What is here is everything a
+//! `cargo test` can drive.
+//!
+//! The specification is `core/doc/architecture/application-api.md`.
+
+pub mod messages;
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod cards;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod name_order;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod notes;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod preview;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod views;
+
+pub use messages::{
+    Card, CardAttachment, CardPreview, Command, CoreEvent, Failure, Heading,
+    Origin, PassOutcome, PreviewLine, PreviewRun, Reply, ViewFilter, ViewSort,
+};
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use std::collections::{BTreeMap, BTreeSet};
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use keepclone_document::{LabelEntry, MetaKey, MetaValue};
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use keepclone_sync::{Clock, Http};
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use crate::account::{Account, AccountError};
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use cards::card_of;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use name_order::compare_names;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use preview::PreviewBounds;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use views::{Standing, View, admits, carries, moved_range, order_key};
+
+/// The one owner of an account, and the surface a binding drives.
+///
+/// Native for the same reason [`crate::Account`] is — the engine sends
+/// through `reqwest` — until the web shell lands a browser clock and a
+/// fetch adapter. Nothing in [`messages`] is behind that `cfg`.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub struct Application<H: Http, C: Clock + Clone + 'static> {
+    account: Account<H, C>,
+    views: BTreeMap<String, View>,
+    next_view: u64,
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
+    pub fn new(account: Account<H, C>) -> Self {
+        Self {
+            account,
+            views: BTreeMap::new(),
+            next_view: 0,
+        }
+    }
+
+    /// One command, its answer, and every event it raised.
+    ///
+    /// Asynchronous because a pass is, and because a shell must never
+    /// block on the core. No executor is linked in here: a test drives it
+    /// with a bare `block_on`, the phone's actor thread on a
+    /// current-thread runtime, and a worker with `spawn_local`.
+    ///
+    /// The events come back with the reply rather than through a sink,
+    /// because who owns the sink is the binding's answer; posting them
+    /// before the answer is the binding's rule.
+    pub async fn dispatch(
+        &mut self,
+        command_id: u32,
+        command: Command,
+    ) -> (Reply, Vec<CoreEvent>) {
+        let reply = match command {
+            Command::SyncPass => return self.pass().await,
+            other if moves_the_account(&other) => {
+                return self.write_and_follow(command_id, other);
+            }
+            Command::Start => self.start(),
+            Command::OpenView { sort, filter } => self.open_view(sort, filter),
+            Command::CloseView { view_id } => self.close_view(&view_id),
+            Command::ViewCount { view_id } => self.view_count(&view_id),
+            Command::ViewWindow {
+                view_id,
+                offset,
+                count,
+            } => self.view_window(&view_id, offset, count),
+            Command::TrashWindow => Reply::TrashWindow {
+                days: self.trash_window_days(),
+            },
+            other => not_a_write(&other),
+        };
+        (reply, Vec::new())
+    }
+
+    /// One command that moves the account, and the views that followed
+    /// it.
+    ///
+    /// **A view follows a local command without being reopened**, which
+    /// is what makes the shell's list the core's answer rather than a
+    /// copy it has to remember to refresh. A refusal moved nothing, so
+    /// nothing is reprojected and no event is raised.
+    fn write_and_follow(
+        &mut self,
+        command_id: u32,
+        command: Command,
+    ) -> (Reply, Vec<CoreEvent>) {
+        let reply = self.write(command);
+        if matches!(reply, Reply::Refused { .. }) {
+            return (reply, Vec::new());
+        }
+        let events = self.reproject(Origin::Local { command_id });
+        (reply, events)
+    }
+
+    /// One pass, and the views that followed what it brought in.
+    ///
+    /// The events carry [`Origin::Remote`]: a pass is the only place a
+    /// change this shell did not ask for arrives, and a shell that could
+    /// not tell the two apart would be back to counting its own commands
+    /// in flight.
+    async fn pass(&mut self) -> (Reply, Vec<CoreEvent>) {
+        let outcome = match self.account.sync_pass().await {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let failure = refusal(error);
+                return (Reply::Refused { failure }, Vec::new());
+            }
+        };
+        let events = self.reproject(Origin::Remote);
+        (
+            Reply::PassFinished {
+                outcome: outcome_of(outcome),
+            },
+            events,
+        )
+    }
+
+    /// Rebuilds every open view and says which range of each one moved.
+    ///
+    /// **At most one event per open view per command or pass**, and
+    /// never one per record: the whole of the back-pressure answer is
+    /// that a pull of a thousand notes is one diff of each open view.
+    /// The diff is over the cards and not their ids, so an edit that
+    /// changes what a card draws without moving it is reported.
+    ///
+    /// A view whose projection will not build keeps the cards it last
+    /// answered and raises nothing: there is no channel here to carry
+    /// the failure, and a list that has gone blank is worse than one
+    /// that is a moment stale. The next command to read the account
+    /// fails in the caller's hands, where it can be answered.
+    fn reproject(&mut self, origin: Origin) -> Vec<CoreEvent> {
+        let open: Vec<(String, ViewSort, ViewFilter)> = self
+            .views
+            .iter()
+            .map(|(id, view)| {
+                (id.clone(), view.sort.clone(), view.filter.clone())
+            })
+            .collect();
+        let mut events = Vec::new();
+        for (view_id, sort, filter) in open {
+            let Ok(cards) = self.project(&sort, &filter) else {
+                continue;
+            };
+            let Some(view) = self.views.get_mut(&view_id) else {
+                continue;
+            };
+            if let Some((from, to)) = moved_range(&view.cards, &cards) {
+                events.push(CoreEvent::ViewChanged {
+                    view_id,
+                    from,
+                    to,
+                    origin,
+                });
+            }
+            view.cards = cards;
+        }
+        events
+    }
+
+    /// The commands that move the account rather than read it.
+    fn write(&mut self, command: Command) -> Reply {
+        match command {
+            Command::CreateNote => self.create_note(),
+            Command::SetPinned { note_id, pinned } => self.write_meta(
+                &note_id,
+                MetaKey::Pinned,
+                Some(MetaValue::Bool(pinned)),
+            ),
+            Command::SetArchived { note_id, archived } => self.write_meta(
+                &note_id,
+                MetaKey::Archived,
+                Some(MetaValue::Bool(archived)),
+            ),
+            Command::SetColour { note_id, colour } => self.write_meta(
+                &note_id,
+                MetaKey::Colour,
+                colour.map(MetaValue::Text),
+            ),
+            Command::AddLabel { note_id, label_id } => {
+                self.set_label(&note_id, &label_id, true)
+            }
+            Command::RemoveLabel { note_id, label_id } => {
+                self.set_label(&note_id, &label_id, false)
+            }
+            Command::Trash { note_id } => self.trash(&note_id),
+            Command::Restore { note_id } => {
+                self.write_meta(&note_id, MetaKey::TrashedAt, None)
+            }
+            Command::DeleteForever { note_id } => self.delete_forever(&note_id),
+            Command::MoveNote {
+                note_id,
+                previous_note_id,
+                next_note_id,
+            } => self.move_note(
+                &note_id,
+                previous_note_id.as_deref(),
+                next_note_id.as_deref(),
+            ),
+            other => not_a_write(&other),
+        }
+    }
+
+    /// The account back, for a shell that is closing the database.
+    pub fn into_account(self) -> Account<H, C> {
+        self.account
+    }
+
+    /// The shell is starting, so every view it held is dropped: it knows
+    /// none of their ids any more, and a projection nobody can name is a
+    /// leak. It refuses nothing, and a second one raises no event because
+    /// there is nothing left to reproject.
+    fn start(&mut self) -> Reply {
+        self.views.clear();
+        Reply::Started
+    }
+
+    fn open_view(&mut self, sort: ViewSort, filter: ViewFilter) -> Reply {
+        let mut view = View::new(sort, filter);
+        match self.project(&view.sort, &view.filter) {
+            Ok(cards) => view.cards = cards,
+            Err(error) => {
+                return Reply::Refused {
+                    failure: refusal(error),
+                };
+            }
+        }
+        self.next_view += 1;
+        let view_id = format!("view-{}", self.next_view);
+        self.views.insert(view_id.clone(), view);
+        Reply::ViewOpened { view_id }
+    }
+
+    fn close_view(&mut self, view_id: &str) -> Reply {
+        match self.views.remove(view_id) {
+            Some(_) => Reply::ViewClosed,
+            None => no_such_view(view_id),
+        }
+    }
+
+    fn view_count(&self, view_id: &str) -> Reply {
+        let Some(view) = self.views.get(view_id) else {
+            return no_such_view(view_id);
+        };
+        Reply::Counted {
+            count: view.count(),
+            pinned_count: view.pinned_count(),
+        }
+    }
+
+    fn view_window(&self, view_id: &str, offset: u32, count: u32) -> Reply {
+        let Some(view) = self.views.get(view_id) else {
+            return no_such_view(view_id);
+        };
+        Reply::Window {
+            cards: view.window(offset, count),
+        }
+    }
+
+    /// Every card a view over `sort` and `filter` holds, in its order.
+    ///
+    /// It reads every note the device stores and builds a card for each
+    /// one the filter admits. That is a walk of the account per
+    /// projection; it is what the baseline costs, and an index is where
+    /// it stops being acceptable.
+    fn project(
+        &mut self,
+        sort: &ViewSort,
+        filter: &ViewFilter,
+    ) -> Result<Vec<Card>, AccountError> {
+        let listings = self.account.notes()?;
+        let resolved = self.resolve_carried(&listings, filter)?;
+        let target = match filter {
+            ViewFilter::Label { label_id } => {
+                Some(resolved.get(label_id).map_or("", String::as_str))
+            }
+            _ => None,
+        };
+        // The preview follows the view because it follows the card the
+        // view draws: the trash's tile is fixed and holds less.
+        let bounds = match filter {
+            ViewFilter::Trash => PreviewBounds::TRASH,
+            _ => PreviewBounds::LIST,
+        };
+        let trashed_after = self.trash_window_start();
+        let mut placed = Vec::new();
+        for listing in &listings {
+            let standing = Standing::of(&listing.note);
+            if !admits(filter, &standing, trashed_after) {
+                continue;
+            }
+            if let Some(target) = target
+                && !carries(&listing.note.labels, &resolved, target)
+            {
+                continue;
+            }
+            let names = self.names_of(&listing.note.labels, &resolved);
+            let key =
+                order_key(sort, &listing.id, &listing.note, &standing, filter);
+            let card =
+                card_of(&listing.id, &listing.note, &standing, names, &bounds);
+            placed.push((key, card));
+        }
+        placed.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(placed.into_iter().map(|(_, card)| card).collect())
+    }
+
+    /// The oldest trash stamp still inside the retention window: what
+    /// the trash view shows, and what a purge would leave alone.
+    fn trash_window_start(&mut self) -> i64 {
+        let days = i64::from(self.trash_window_days());
+        self.account.seconds() - days * notes::SECONDS_A_DAY
+    }
+
+    /// Where every label id in play ends up: the one the view filters on,
+    /// and every one a note carries. Resolved once per projection, since
+    /// each answer re-reads the settings and the labels record.
+    fn resolve_carried(
+        &mut self,
+        listings: &[crate::account::NoteListing],
+        filter: &ViewFilter,
+    ) -> Result<BTreeMap<String, String>, AccountError> {
+        let mut asked: BTreeSet<&str> = BTreeSet::new();
+        if let ViewFilter::Label { label_id } = filter {
+            asked.insert(label_id);
+        }
+        for listing in listings {
+            asked.extend(listing.note.labels.iter().map(String::as_str));
+        }
+        let asked: Vec<String> = asked.into_iter().map(str::to_owned).collect();
+        let mut resolved = BTreeMap::new();
+        for id in asked {
+            if let Some((into, _)) = self.account.resolve_label(&id)? {
+                resolved.insert(id, into);
+            }
+        }
+        Ok(resolved)
+    }
+
+    /// The names the card's strip draws, in order.
+    ///
+    /// A label that is trashed, purged or unknown here contributes no
+    /// chip, and two ids that merged into one entry contribute one. A
+    /// note's labels are a set, so name order is the only order there is
+    /// — the same fold the title order uses.
+    fn names_of(
+        &mut self,
+        carried: &BTreeSet<String>,
+        resolved: &BTreeMap<String, String>,
+    ) -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        let mut names = Vec::new();
+        for id in carried {
+            let Some(into) = resolved.get(id) else {
+                continue;
+            };
+            if !seen.insert(into.clone()) {
+                continue;
+            }
+            if let Ok(Some((_, LabelEntry::Active { name }))) =
+                self.account.resolve_label(id)
+            {
+                names.push(name);
+            }
+        }
+        names.sort_by(|left, right| compare_names(left, right));
+        names
+    }
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn no_such_view(view_id: &str) -> Reply {
+    Reply::Refused {
+        failure: Failure::NoSuchView {
+            view_id: view_id.to_owned(),
+        },
+    }
+}
+
+/// Whether the command writes the account, which is what a view has to
+/// follow. It is the one thing `dispatch` branches on before it answers,
+/// because a read raises no event and a write always may.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn moves_the_account(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::CreateNote
+            | Command::SetPinned { .. }
+            | Command::SetArchived { .. }
+            | Command::SetColour { .. }
+            | Command::AddLabel { .. }
+            | Command::RemoveLabel { .. }
+            | Command::Trash { .. }
+            | Command::Restore { .. }
+            | Command::DeleteForever { .. }
+            | Command::MoveNote { .. }
+    )
+}
+
+/// The arm the exhaustiveness check asks for on either side of that
+/// split. Nothing reaches it: a command that did would be a command
+/// `dispatch` sent to the wrong half, so it says which one rather than
+/// answering something plausible.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn not_a_write(command: &Command) -> Reply {
+    Reply::Refused {
+        failure: Failure::Internal {
+            message: format!("{command:?} was dispatched to the wrong half"),
+        },
+    }
+}
+
+/// How the pass ended, as the vocabulary says it. The two enums are one
+/// shape and stay apart on purpose: [`messages`] carries no `cfg` and
+/// the facade's own is native, like the engine under it.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn outcome_of(outcome: crate::account::PassOutcome) -> PassOutcome {
+    use crate::account::PassOutcome as Ended;
+    match outcome {
+        Ended::Completed => PassOutcome::Completed,
+        Ended::Unreachable => PassOutcome::Unreachable,
+        Ended::ServerUnavailable { status } => {
+            PassOutcome::ServerUnavailable { status }
+        }
+        Ended::UpgradeRequired => PassOutcome::UpgradeRequired,
+        Ended::SignedOut => PassOutcome::SignedOut,
+    }
+}
+
+/// The facade's error as the refusal a shell acts on. What is not one of
+/// the states a list can meet is a defect, and a message is what a bug
+/// report needs.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn refusal(error: AccountError) -> Failure {
+    match error {
+        AccountError::Unreachable => Failure::Offline,
+        AccountError::ServerUnavailable { status } => {
+            Failure::ServerUnavailable { status }
+        }
+        AccountError::UpgradeRequired { min_api_version } => {
+            Failure::UpgradeRequired { min_api_version }
+        }
+        AccountError::SignedOut => Failure::SignedOut,
+        AccountError::AccountFull => Failure::AccountFull,
+        other => Failure::Internal {
+            message: other.to_string(),
+        },
+    }
+}

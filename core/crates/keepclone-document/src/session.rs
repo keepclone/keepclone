@@ -382,6 +382,10 @@ impl<D: Document> Session<D> {
         self.run(|document| editor::set_meta(document, key, value))
     }
 
+    pub fn clear_meta(&mut self, key: MetaKey) -> Result<Edit, DocumentError> {
+        self.run(|document| editor::clear_meta(document, key))
+    }
+
     pub fn add_label(&mut self, id: &str) -> Result<Edit, DocumentError> {
         self.run(|document| editor::add_label(document, id))
     }

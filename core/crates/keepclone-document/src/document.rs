@@ -132,6 +132,15 @@ pub trait Document {
         value: MetaValue,
     ) -> Result<(), DocumentError>;
 
+    /// Takes the register off the note, so it reads as absent again.
+    ///
+    /// A register is last-writer-wins, and clearing it is a write like
+    /// any other: a device that clears while another sets lands on one of
+    /// the two, whole. Restoring a note from the trash clears its stamp
+    /// rather than dating it (ADR-0013), and the palette's "Default"
+    /// clears the colour rather than writing one.
+    fn remove_meta(&mut self, key: MetaKey) -> Result<(), DocumentError>;
+
     // ---- the two sets, add-wins (D2) ---------------------------------
 
     fn add_label(&mut self, id: &str) -> Result<(), DocumentError>;

@@ -18,6 +18,12 @@
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod account;
 mod api;
+/// The state a screen draws and the commands it accepts (ADR-0038): one
+/// command vocabulary in, one reply and one event out, and views a shell
+/// opens, sizes and windows. `application::messages` is the whole of
+/// what crosses, and it is free of the `cfg` that keeps the account
+/// native.
+pub mod application;
 mod crypto;
 mod device;
 mod enrolment;
@@ -33,6 +39,8 @@ pub use account::{
     QuarantinedRow, RecoveryKit, ServerConfig, SettingValue, SystemClock,
     TransferOutcome,
 };
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub use application::Application;
 /// The note model and the label entry a shell renders, as the document
 /// crate defines them; and the clock a shell may hand the account.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

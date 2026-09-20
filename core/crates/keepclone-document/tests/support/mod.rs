@@ -479,6 +479,9 @@ impl Document for Recording {
     ) -> Result<(), Error> {
         self.inner.set_meta(key, value)
     }
+    fn remove_meta(&mut self, key: MetaKey) -> Result<(), Error> {
+        self.inner.remove_meta(key)
+    }
     fn add_label(&mut self, id: &str) -> Result<(), Error> {
         self.inner.add_label(id)
     }

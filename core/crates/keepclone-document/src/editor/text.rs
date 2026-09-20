@@ -359,6 +359,19 @@ pub fn set_meta<D: Document>(
     Ok(finish(document, true))
 }
 
+/// Takes the register off the note. A register that is already absent
+/// writes nothing, so clearing twice is one edit and one undo step.
+pub fn clear_meta<D: Document>(
+    document: &mut D,
+    key: MetaKey,
+) -> Result<Edit, DocumentError> {
+    if document.meta(key).is_none() {
+        return Ok(Edit::unchanged());
+    }
+    document.remove_meta(key)?;
+    Ok(finish(document, true))
+}
+
 pub fn add_label<D: Document>(
     document: &mut D,
     id: &str,

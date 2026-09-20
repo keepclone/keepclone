@@ -29,14 +29,31 @@ src/account/labels.rs  labels (purge strips notes), device names,
 src/account/keys.rs    the passphrase, the recovery kit and its flag
 src/account/devices.rs the account's devices and API keys, the server's
                  list joined with the names record
+src/application.rs     Application<H, C> (native only): the one owner of
+                 an Account, dispatch, the projection and the events a
+                 command or a pass raises
+src/application/messages.rs  the vocabulary: Command, Reply, CoreEvent,
+                 Failure, Card. Plain serde data, free of any cfg and of
+                 every document type, so a browser build compiles it
+src/application/views.rs     an open view: what each filter admits, the
+                 four orders and their tie-breaks, and the card diff
+                 that says which range moved
+src/application/cards.rs     a note as the card a list draws and sizes
+src/application/preview.rs   what a card draws of the body, under the
+                 list's bounds or the trash's tighter ones
+src/application/name_order.rs  the fold a reader expects names sorted by
+src/application/notes.rs     the note commands and the trash window
 tests/           the facade against the vectors, a file that survives a
                  close and a reopen, the account offline, device.rs and
                  enrolment.rs and account_keys.rs over the lifecycle,
-                 account_sync.rs against the engine's FakeServer, and
+                 account_sync.rs against the engine's FakeServer,
+                 application.rs over the whole application API, and
                  live_sync.rs, live_convergence.rs and live_account.rs
                  against a server over live_support/ (every test
                  ignored). support/ holds the hand-written
-                 SecureStore fake every one of them shares
+                 SecureStore fake every one of them shares, and
+                 support/two_devices.rs — two devices of one account
+                 over one fake server — beside it
 ```
 
 ## The rule that makes it a slice
@@ -71,6 +88,17 @@ calls go through the `Http` port rather than through `reqwest`. Only
 `open_account`, which hands back an `Account`, carries that type's `cfg`.
 The `SecureStore` a shell fills is this crate's own port, because the
 lifecycle is the only caller with a secret to put anywhere.
+
+**A shell drives the account through the application API, not through
+`Account` directly.** `Application` is the single owner of an `Account`:
+it takes one `Command`, answers one `Reply` and hands back the events
+that command or pass raised, all of it plain serde data with no handle
+and no callback crossing. A screen's list is a view the core projects
+and windows, so the shell holds indices rather than notes.
+[`architecture/application-api.md`](../../architecture/application-api.md)
+is the specification. The module is a sibling of `account/` rather than a
+crate of its own: both bindings already depend on this crate alone, so a
+crate would buy a slice, an edge and a manifest and nothing else.
 
 **`Account` is native only.** The engine sends through `reqwest`, which
 does not build for `wasm32-unknown-unknown`; the browser's `fetch`

@@ -109,6 +109,12 @@ then peer id (ADR-0039 r15). Every device resolves a concurrent write
 the same way; a write made later by wall clock, on a device that had
 seen less, can lose.
 
+**A register may also be cleared**, which is a key removed from the map
+and not a value meaning "none": restoring a note clears `trashed_at`
+(ADR-0013) and the palette's Default clears `colour`. A clear is a write
+like any other in that order, so a clear against a concurrent set lands
+on one of the two on every device, whole.
+
 ## Why one text
 
 The first pass built a movable list of blocks, each with its own text.
@@ -990,6 +996,8 @@ title_insert(at, text):   "\r\n", "\n", "\r" each become a space: a
                           no mark operation on the title
 title_delete(range):      empty range writes nothing
 set_meta(key, value):     the same value again writes nothing
+clear_meta(key):          removes the key; a key the note does not
+                          carry writes nothing
 add_label / remove_label: a member added, or a non-member removed,
                           writes nothing
 add_attachment(ref):      an identical reference writes nothing; the

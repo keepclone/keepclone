@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use keepclone_document::{
     Anchor, Document, DocumentError, Edit, Heading, LoroDocument, Mark,
-    MetaKey, MetaValue, Note, Session, rank_between,
+    MetaKey, MetaValue, Note, Session, editor, rank_between,
 };
 use keepclone_sync::{Clock, Http, RecordType, new_random_id};
 
@@ -174,6 +174,54 @@ impl NoteOperation {
     }
 }
 
+/// One write a list makes to a note it need not have open.
+///
+/// Two ways to apply it, because a note may be open: what an editor
+/// holds is written through its session, so undo and the anchors stay
+/// consistent, and everything else on the stored record.
+enum NoteWrite {
+    Meta {
+        key: MetaKey,
+        /// `None` clears the register.
+        value: Option<MetaValue>,
+    },
+    Label {
+        id: String,
+        carried: bool,
+    },
+}
+
+impl NoteWrite {
+    fn on_session(
+        self,
+        session: &mut Session<LoroDocument>,
+    ) -> Result<Edit, DocumentError> {
+        match self {
+            Self::Meta {
+                key,
+                value: Some(value),
+            } => session.set_meta(key, value),
+            Self::Meta { key, value: None } => session.clear_meta(key),
+            Self::Label { id, carried: true } => session.add_label(&id),
+            Self::Label { id, carried: false } => session.remove_label(&id),
+        }
+    }
+
+    fn on_stored(self, note: &mut LoroDocument) -> Result<Edit, DocumentError> {
+        match self {
+            Self::Meta {
+                key,
+                value: Some(value),
+            } => editor::set_meta(note, key, value),
+            Self::Meta { key, value: None } => editor::clear_meta(note, key),
+            Self::Label { id, carried: true } => editor::add_label(note, &id),
+            Self::Label { id, carried: false } => {
+                editor::remove_label(note, &id)
+            }
+        }
+    }
+}
+
 /// The session's clock for its typing step, from the account's clock.
 struct TypingClock<C>(C);
 
@@ -323,6 +371,98 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         self.engine
             .read_note(note_id)?
             .ok_or(AccountError::NoSuchNote)
+    }
+
+    /// Sets or clears one of the note's registers — pinned, archived, the
+    /// colour, the trash stamp — on a note no editor need hold open.
+    ///
+    /// `None` clears it, which is what restoring from the trash does to
+    /// the stamp (ADR-0013) and what the palette's "Default" does to the
+    /// colour.
+    pub fn set_note_meta(
+        &mut self,
+        note_id: &str,
+        key: MetaKey,
+        value: Option<MetaValue>,
+    ) -> Result<(), AccountError> {
+        self.apply_to_note(note_id, NoteWrite::Meta { key, value })
+    }
+
+    /// Puts a label on the note or takes it off, `carried` saying which.
+    pub fn set_note_label(
+        &mut self,
+        note_id: &str,
+        label_id: &str,
+        carried: bool,
+    ) -> Result<(), AccountError> {
+        let write = NoteWrite::Label {
+            id: label_id.to_owned(),
+            carried,
+        };
+        self.apply_to_note(note_id, write)
+    }
+
+    /// Writes a rank between the two notes named, so the note lands
+    /// between them in the manual order (ADR-0015).
+    ///
+    /// The neighbours are named by id and never by a rank: a shell holds
+    /// no rank, and what they carry is what the new one is computed from.
+    /// `None` on either side is the end of the order.
+    pub fn move_note(
+        &mut self,
+        note_id: &str,
+        previous: Option<&str>,
+        next: Option<&str>,
+    ) -> Result<(), AccountError> {
+        let previous = self.rank_of(previous)?;
+        let next = self.rank_of(next)?;
+        let rank = rank_between(previous.as_deref(), next.as_deref())
+            .map_err(|error| AccountError::Record(error.to_string()))?;
+        self.set_note_meta(note_id, MetaKey::Rank, Some(MetaValue::Text(rank)))
+    }
+
+    /// The rank the named note carries, `None` for no neighbour and for
+    /// a neighbour nobody has placed yet.
+    fn rank_of(
+        &mut self,
+        note_id: Option<&str>,
+    ) -> Result<Option<String>, AccountError> {
+        let Some(note_id) = note_id else {
+            return Ok(None);
+        };
+        let note = self.note(note_id)?;
+        match note.meta.get(&MetaKey::Rank) {
+            Some(MetaValue::Text(rank)) => Ok(Some(rank.clone())),
+            _ => Ok(None),
+        }
+    }
+
+    /// Writes through the open session when the note is open, and on the
+    /// stored note otherwise.
+    ///
+    /// **The session is where it goes when there is one**, the way
+    /// [`Account::purge_label`] already writes labels: a write to the
+    /// stored note under a live session is the one that loses. The cost
+    /// is that pinning from the list while an editor holds the note open
+    /// puts the pin on that session's undo stack, one step away — which
+    /// is what every register written through a session already does.
+    fn apply_to_note(
+        &mut self,
+        note_id: &str,
+        write: NoteWrite,
+    ) -> Result<(), AccountError> {
+        let now = self.seconds();
+        if let Some(session) = self.open_notes.get_mut(note_id) {
+            session.stamp_commits_at(now);
+            write.on_session(session)?;
+            return Ok(self.engine.write_note(note_id, session.document())?);
+        }
+        let mut note = self.stored_note(note_id)?;
+        note.stamp_commits_at(now);
+        if write.on_stored(&mut note)?.changed {
+            self.engine.write_note(note_id, &note)?;
+        }
+        Ok(())
     }
 
     /// A rank sorting before every note's. `None` when the lowest is a
