@@ -1,0 +1,575 @@
+//! Everything between a server address and an open account: what a shell
+//! can do before it holds one.
+//!
+//! ```text
+//! enrolment.rs      the commands, and the ladder enrolment climbs
+//! enrolment/api.rs  the endpoints as requests over the `Http` port
+//! ```
+//!
+//! **No key ever crosses this boundary except the keyring a shell puts
+//! straight into its secret store.** A secret the user typed comes in,
+//! the account's keys are built or opened here, and what goes back out is
+//! an account id, a device id and the state a screen shows.
+//!
+//! It speaks through the `Http` port alone, so the same code enrols a
+//! phone through the platform's client and a browser through `fetch`.
+
+mod api;
+
+use keepclone_crypto::keyring::{KeyMaterial, Keyring};
+use keepclone_crypto::record_ids::settings_id;
+use keepclone_crypto::{UnlockFailure, vault};
+use keepclone_sync::{Http, Method};
+use zeroize::Zeroizing;
+
+use crate::device::{
+    DeviceError, KEPT_ON_SIGN_OUT, account_settings_id, device_id,
+    set_account_settings_id, set_server_base_url,
+};
+use crate::ports::{
+    DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
+};
+use crate::storage::{Storage, StorageError};
+use api::{
+    ACCOUNT_HAS_RECORDS, ACCOUNTS_PATH, ENROL_PATH, KEY_MATERIAL_EXISTS,
+    KEY_MATERIAL_PATH, KeyMaterialBody, NO_KEY_MATERIAL,
+    RESTORE_KEY_MATERIAL_PATH, SERVER_INFO_PATH, Session, call, parse,
+};
+pub use api::{CreatedAccount, ServerInfo};
+
+/// The device, once it is on an account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enrolled {
+    pub account_id: String,
+    /// The id this device is listed under, kept across a sign-out.
+    pub device_id: String,
+}
+
+/// A device's way onto an account, and off it again.
+///
+/// It holds the three things that outlive one command: the database this
+/// device keeps the account in, the port it talks to servers through, and
+/// the secret store the token and the keyring end up in.
+pub struct Enrolment<H: Http, S: SecureStore> {
+    storage: Storage,
+    http: H,
+    secrets: S,
+}
+
+impl<H: Http, S: SecureStore> Enrolment<H, S> {
+    /// Over `storage`, migrated here if it is not yet: the `meta` rows
+    /// this device reads cannot be read before the table exists.
+    pub fn new(
+        mut storage: Storage,
+        http: H,
+        secrets: S,
+    ) -> Result<Self, EnrolmentError> {
+        storage.migrate()?;
+        Ok(Self {
+            storage,
+            http,
+            secrets,
+        })
+    }
+
+    /// What the server at `base_url` says about itself. The one call that
+    /// needs no credentials and declares no API version, so an app too
+    /// old for the server can still read why (ADR-0029).
+    pub async fn server_info(
+        &self,
+        base_url: &str,
+    ) -> Result<ServerInfo, EnrolmentError> {
+        let answer = self
+            .get(base_url, SERVER_INFO_PATH, None)
+            .await?
+            .map_err(|_| EnrolmentError::NotAKeepcloneServer)?;
+        let info: ServerInfo = parse(&answer, SERVER_INFO_PATH)?;
+        if info.service != "keepclone" {
+            return Err(EnrolmentError::NotAKeepcloneServer);
+        }
+        Ok(info)
+    }
+
+    /// Creates an account and returns the only copy of its first API key.
+    ///
+    /// Nothing is prompted for and no key material exists yet: the
+    /// enrolment that follows generates the keyring and adopts the
+    /// account with it (`doc/encryption.md`).
+    pub async fn create_account(
+        &self,
+        base_url: &str,
+    ) -> Result<CreatedAccount, EnrolmentError> {
+        let answer = self
+            .post(base_url, ACCOUNTS_PATH, None, Vec::new())
+            .await?
+            .map_err(|refusal| match refusal.status {
+                403 => EnrolmentError::RegistrationClosed,
+                _ => EnrolmentError::unexpected(ACCOUNTS_PATH, refusal.status),
+            })?;
+        parse(&answer, ACCOUNTS_PATH)
+    }
+
+    /// Puts this device on the account `api_key` opens, and leaves it
+    /// able to sync: a token and the account's keyring in the secret
+    /// store, and a database holding this account's records and no other.
+    ///
+    /// `secret` is the passphrase or the recovery code the user typed,
+    /// and `None` where there is nothing to type — a new account, or a
+    /// device that expects to adopt one. A wrong one is
+    /// [`EnrolmentError::WrongSecret`] and says nothing more.
+    pub async fn enrol(
+        &mut self,
+        base_url: &str,
+        api_key: &str,
+        secret: Option<&str>,
+    ) -> Result<Enrolled, EnrolmentError> {
+        let base_url = trimmed(base_url);
+        let device = device_id(&mut self.storage)?;
+        let session = self.session(&base_url, api_key, &device).await?;
+        let keyring = self.keyring_for(&base_url, &session, secret).await?;
+        self.bind(&base_url, &session, &keyring).await?;
+        Ok(Enrolled {
+            account_id: session.account_id,
+            device_id: device,
+        })
+    }
+
+    /// Puts back key material the server lost, from this device's own
+    /// keyring, and enrols on the repaired account.
+    ///
+    /// The recovery code lives inside the keyring, so the whole document
+    /// is rebuilt with nothing asked of the user — and it carries the
+    /// recovery wrap alone: a passphrase wrap is sealed under a secret
+    /// only the user has and is deliberately not invented
+    /// (`doc/recovery.md`).
+    pub async fn restore_keys(
+        &mut self,
+        base_url: &str,
+        api_key: &str,
+    ) -> Result<Enrolled, EnrolmentError> {
+        let base_url = trimmed(base_url);
+        let held = self
+            .secrets
+            .read(KEYRING_ENTRY)
+            .await?
+            .ok_or(EnrolmentError::KeyringNotHeld)?;
+        let keyring = decode(&Zeroizing::new(held))?;
+        let device = device_id(&mut self.storage)?;
+        let session = self.session(&base_url, api_key, &device).await?;
+        let material = vault::material_for(&keyring)
+            .map_err(|_| EnrolmentError::KeysUnusable)?;
+        let answer = self
+            .write_material(
+                &base_url,
+                &session,
+                RESTORE_KEY_MATERIAL_PATH,
+                &material,
+            )
+            .await?;
+        // A device that put the same keyring back a moment earlier is
+        // not a failure: the account holds its keys either way.
+        if let Err(refusal) = answer
+            && !refusal.is(409, KEY_MATERIAL_EXISTS)
+        {
+            return Err(self.refused(refusal));
+        }
+        self.bind(&base_url, &session, &keyring).await?;
+        Ok(Enrolled {
+            account_id: session.account_id,
+            device_id: device,
+        })
+    }
+
+    /// Signs this device out: both secret-store entries gone and every
+    /// table emptied, so nothing a later launch reads can open the
+    /// account.
+    ///
+    /// This is not a revocation. The server is not told, the device stays
+    /// on its list, and the device id survives so signing in again is the
+    /// same device rather than a second one.
+    pub async fn sign_out(&mut self) -> Result<(), EnrolmentError> {
+        self.secrets.remove(KEYRING_ENTRY).await?;
+        self.secrets.remove(DEVICE_TOKEN_ENTRY).await?;
+        self.storage.clear_account_data(KEPT_ON_SIGN_OUT)?;
+        Ok(())
+    }
+
+    /// Hands the database back, for a shell that is not opening the
+    /// account after all.
+    pub fn into_storage(self) -> Storage {
+        self.storage
+    }
+
+    /// Trades the API key for this device's token.
+    async fn session(
+        &self,
+        base_url: &str,
+        api_key: &str,
+        device: &str,
+    ) -> Result<Session, EnrolmentError> {
+        let body = serde_json::json!({
+            "api_key": api_key,
+            "device_id": device,
+        });
+        let answer = self
+            .post(base_url, ENROL_PATH, None, encoded(&body)?)
+            .await?
+            .map_err(|refusal| match refusal.status {
+                401 => EnrolmentError::InvalidApiKey,
+                _ => EnrolmentError::unexpected(ENROL_PATH, refusal.status),
+            })?;
+        parse(&answer, ENROL_PATH)
+    }
+
+    /// The account's keyring: the one the server holds opened with the
+    /// user's secret, or a new one this device adopts the account with.
+    async fn keyring_for(
+        &self,
+        base_url: &str,
+        session: &Session,
+        secret: Option<&str>,
+    ) -> Result<Keyring, EnrolmentError> {
+        match self.material(base_url, session).await? {
+            Some(material) => open(&material, secret),
+            None => self.adopt(base_url, session, secret).await,
+        }
+    }
+
+    /// The account's key material, `None` where it has none: either an
+    /// account nobody has adopted, or one whose keys a server lost.
+    async fn material(
+        &self,
+        base_url: &str,
+        session: &Session,
+    ) -> Result<Option<KeyMaterial>, EnrolmentError> {
+        let answer = self
+            .get(base_url, KEY_MATERIAL_PATH, Some(&session.token))
+            .await?;
+        let body = match answer {
+            Ok(body) => body,
+            Err(refusal) if refusal.is(404, NO_KEY_MATERIAL) => {
+                return Ok(None);
+            }
+            Err(refusal) => return Err(self.refused(refusal)),
+        };
+        let held: KeyMaterialBody = parse(&body, KEY_MATERIAL_PATH)?;
+        Ok(Some(decode_material(&held.material_json)?))
+    }
+
+    /// Gives an account with no keys the ones it will keep.
+    ///
+    /// The three answers are three different situations: stored, another
+    /// device stored first, or an account that has written and must be
+    /// repaired rather than adopted (`doc/encryption.md`).
+    async fn adopt(
+        &self,
+        base_url: &str,
+        session: &Session,
+        secret: Option<&str>,
+    ) -> Result<Keyring, EnrolmentError> {
+        let (keyring, material) =
+            vault::create().map_err(|_| EnrolmentError::KeysUnusable)?;
+        let answer = self
+            .write_material(base_url, session, KEY_MATERIAL_PATH, &material)
+            .await?;
+        let refusal = match answer {
+            Ok(_) => return Ok(keyring),
+            Err(refusal) => refusal,
+        };
+        if refusal.is(409, ACCOUNT_HAS_RECORDS) {
+            return Err(EnrolmentError::AccountHasRecords);
+        }
+        if !refusal.is(409, KEY_MATERIAL_EXISTS) {
+            return Err(self.refused(refusal));
+        }
+        self.open_what_the_winner_stored(base_url, session, &keyring, secret)
+            .await
+    }
+
+    /// The account had keys by the time this device's adoption arrived.
+    ///
+    /// The keyring just generated is tried first, because its recovery
+    /// code opens exactly one document: the one this device uploaded
+    /// itself. That is what makes an upload whose answer was lost
+    /// harmless. Otherwise the secret the user typed opens the winner's,
+    /// and with no secret there is nothing left to try.
+    async fn open_what_the_winner_stored(
+        &self,
+        base_url: &str,
+        session: &Session,
+        generated: &Keyring,
+        secret: Option<&str>,
+    ) -> Result<Keyring, EnrolmentError> {
+        let stored = self
+            .material(base_url, session)
+            .await?
+            .ok_or(EnrolmentError::KeysSetByAnotherDevice)?;
+        if let Ok(mine) = vault::unlock(&stored, &generated.recovery_code) {
+            return Ok(mine);
+        }
+        match secret {
+            Some(secret) => open(&stored, Some(secret)),
+            None => Err(EnrolmentError::KeysSetByAnotherDevice),
+        }
+    }
+
+    /// Writes key material at whichever route says what it means: the
+    /// adoption's, or the repair's. What a refusal means is the caller's,
+    /// because the two routes are refused for different reasons.
+    async fn write_material(
+        &self,
+        base_url: &str,
+        session: &Session,
+        path: &str,
+        material: &KeyMaterial,
+    ) -> Result<api::Answer, EnrolmentError> {
+        let document = material
+            .encode()
+            .map_err(|_| EnrolmentError::KeysUnusable)?;
+        let body = serde_json::json!({ "material_json": document });
+        self.post(base_url, path, Some(&session.token), encoded(&body)?)
+            .await
+    }
+
+    /// Binds this database and this device's secret store to the account
+    /// the keyring opens.
+    ///
+    /// **A device coming back to the account it already holds keeps its
+    /// records**, unsynced edits included, and reads the log again from
+    /// the start; anything else is a different account, whose records
+    /// these tables must not be mixed with.
+    async fn bind(
+        &mut self,
+        base_url: &str,
+        session: &Session,
+        keyring: &Keyring,
+    ) -> Result<(), EnrolmentError> {
+        let account = settings_id(&keyring.id_key)
+            .map_err(|_| EnrolmentError::KeysUnusable)?;
+        let same = account_settings_id(&self.storage)?.as_deref()
+            == Some(account.as_str());
+        if same {
+            keepclone_sync::rejoin(self.storage.inner_mut())
+                .map_err(|error| EnrolmentError::Sync(error.to_string()))?;
+        } else {
+            self.storage.clear_account_data(KEPT_ON_SIGN_OUT)?;
+        }
+        set_account_settings_id(&mut self.storage, &account)?;
+        set_server_base_url(&mut self.storage, base_url)?;
+        let document = encode(keyring)?;
+        self.secrets
+            .write(DEVICE_TOKEN_ENTRY, &session.token)
+            .await?;
+        self.secrets.write(KEYRING_ENTRY, &document).await?;
+        Ok(())
+    }
+
+    async fn get(
+        &self,
+        base_url: &str,
+        path: &str,
+        token: Option<&str>,
+    ) -> Result<api::Answer, EnrolmentError> {
+        call(&self.http, base_url, Method::Get, path, token, Vec::new()).await
+    }
+
+    async fn post(
+        &self,
+        base_url: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Vec<u8>,
+    ) -> Result<api::Answer, EnrolmentError> {
+        call(&self.http, base_url, Method::Post, path, token, body).await
+    }
+
+    /// A refusal on a call that carries the device's token: 401 is the
+    /// session and everything else is the endpoint's own.
+    fn refused(&self, refusal: api::Refusal) -> EnrolmentError {
+        match refusal.status {
+            401 => EnrolmentError::SignedOut,
+            status => EnrolmentError::Refused {
+                status,
+                error: refusal.error,
+            },
+        }
+    }
+}
+
+/// The account opened, and how its first sync went.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub struct OpenedAccount<H: Http, C: crate::Clock + Clone + 'static> {
+    pub account: crate::Account<H, C>,
+    /// The bootstrap that ran as it opened. Offline is one of these, not
+    /// a failure: the account is open and holds what it already had.
+    pub bootstrap: crate::PassOutcome,
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+impl<H: Http, S: SecureStore> Enrolment<H, S> {
+    /// Opens the account this device is enrolled on and bootstraps it,
+    /// over the same port and database the enrolment used.
+    ///
+    /// Native only, because the `Account` behind it is: the browser's
+    /// side of the account arrives with the shell that has a caller for
+    /// it.
+    pub async fn open_account<C: crate::Clock + Clone + 'static>(
+        self,
+        app_version: &str,
+        clock: C,
+    ) -> Result<OpenedAccount<H, C>, EnrolmentError> {
+        let keyring = self
+            .secrets
+            .read(KEYRING_ENTRY)
+            .await?
+            .ok_or(EnrolmentError::KeyringNotHeld)?;
+        let token = self
+            .secrets
+            .read(DEVICE_TOKEN_ENTRY)
+            .await?
+            .ok_or(EnrolmentError::NotEnrolled)?;
+        let base_url = crate::device::server_base_url(&self.storage)?
+            .ok_or(EnrolmentError::NotEnrolled)?;
+        let server = crate::ServerConfig {
+            base_url,
+            token,
+            app_version: app_version.to_owned(),
+        };
+        let keyring = Zeroizing::new(keyring);
+        let mut account = crate::Account::open_with(
+            self.storage,
+            &keyring,
+            server,
+            self.http,
+            clock,
+        )
+        .map_err(|error| EnrolmentError::Sync(error.to_string()))?;
+        let bootstrap = account
+            .bootstrap()
+            .await
+            .map_err(|error| EnrolmentError::Sync(error.to_string()))?;
+        Ok(OpenedAccount { account, bootstrap })
+    }
+}
+
+/// Opens key material with the secret the user typed.
+fn open(
+    material: &KeyMaterial,
+    secret: Option<&str>,
+) -> Result<Keyring, EnrolmentError> {
+    let secret = secret.ok_or(EnrolmentError::SecretRequired)?;
+    vault::unlock(material, secret).map_err(|error| match error {
+        UnlockFailure::NoWrapOpens => EnrolmentError::WrongSecret,
+        _ => EnrolmentError::KeysUnusable,
+    })
+}
+
+fn decode(document: &str) -> Result<Keyring, EnrolmentError> {
+    Keyring::decode(document.as_bytes())
+        .map_err(|_| EnrolmentError::KeysUnusable)
+}
+
+fn encode(keyring: &Keyring) -> Result<Zeroizing<String>, EnrolmentError> {
+    let bytes = Zeroizing::new(
+        keyring.encode().map_err(|_| EnrolmentError::KeysUnusable)?,
+    );
+    let document = String::from_utf8(bytes.to_vec())
+        .map_err(|_| EnrolmentError::KeysUnusable)?;
+    Ok(Zeroizing::new(document))
+}
+
+fn decode_material(document: &str) -> Result<KeyMaterial, EnrolmentError> {
+    KeyMaterial::decode(document).map_err(|_| EnrolmentError::KeysUnusable)
+}
+
+fn encoded(body: &serde_json::Value) -> Result<Vec<u8>, EnrolmentError> {
+    serde_json::to_vec(body).map_err(|_| EnrolmentError::KeysUnusable)
+}
+
+/// A base URL the way the rest of the core joins paths onto it.
+fn trimmed(base_url: &str) -> String {
+    base_url.trim_end_matches('/').to_owned()
+}
+
+/// Everything that can stop a device getting onto an account.
+///
+/// Each variant is a different thing to tell the person in front of the
+/// shell; the message beside it is what they read.
+#[derive(Debug, thiserror::Error)]
+pub enum EnrolmentError {
+    /// Offline, or nothing listening there. An expected state.
+    #[error("that server could not be reached")]
+    Unreachable,
+    #[error("that server is not answering right now ({status})")]
+    ServerUnavailable { status: u16 },
+    /// This build is below the server's floor, which no retry fixes.
+    #[error(
+        "this app is too old for that server, \
+             which needs version {min_api_version}"
+    )]
+    UpgradeRequired { min_api_version: u32 },
+    #[error("that address did not answer as a keepclone server")]
+    NotAKeepcloneServer,
+    #[error("that server is not creating new accounts")]
+    RegistrationClosed,
+    #[error("that key is not one this server knows")]
+    InvalidApiKey,
+    /// The token this device holds is not accepted any more.
+    #[error("this device is signed out of the account")]
+    SignedOut,
+    /// The account has keys and nothing was typed to open them with.
+    #[error("this account needs its passphrase or its recovery code")]
+    SecretRequired,
+    /// Says nothing more, on purpose: on this path the answer is always
+    /// the same one, and telling a bad secret from a bad document would
+    /// only help someone guessing.
+    #[error("that does not open this account")]
+    WrongSecret,
+    /// Another device adopted the account in the moment this one tried,
+    /// and nothing this device holds opens what it stored.
+    #[error("another device set this account's keys up first")]
+    KeysSetByAnotherDevice,
+    /// The account has records and no keys: fresh keys would strand
+    /// everything stored, so a device still holding the keyring has to
+    /// put it back instead.
+    #[error(
+        "this account's keys are missing and its records are not; \
+             a device that still has them has to put them back"
+    )]
+    AccountHasRecords,
+    /// The repair was asked of a device that holds no keyring.
+    #[error("this device does not hold the account's keyring")]
+    KeyringNotHeld,
+    /// A command that needs a session ran on a device with none.
+    #[error("this device is not enrolled on an account")]
+    NotEnrolled,
+    /// Key material that cannot be built, read or written — a document
+    /// the server handed back malformed, or a platform that would not
+    /// give out randomness.
+    #[error("this account's keys could not be read")]
+    KeysUnusable,
+    /// A refusal this command has no better name for, kept with what the
+    /// server said so a bug report carries it.
+    #[error("the server refused: {status} {error}")]
+    Refused { status: u16, error: String },
+    /// An answer that was not the shape the endpoint promises.
+    #[error("the server's answer to {path} was not understood")]
+    NotUnderstood { path: String },
+    #[error(transparent)]
+    SecureStore(#[from] SecureStoreError),
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[error(transparent)]
+    Device(#[from] DeviceError),
+    #[error("the account's own tables refused: {0}")]
+    Sync(String),
+}
+
+impl EnrolmentError {
+    fn unexpected(path: &str, status: u16) -> Self {
+        Self::Refused {
+            status,
+            error: format!("unexpected answer to {path}"),
+        }
+    }
+}

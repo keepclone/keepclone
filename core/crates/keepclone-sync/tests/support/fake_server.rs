@@ -64,6 +64,32 @@ struct State {
     refused_records: HashMap<String, String>,
     requests: Vec<(Method, String)>,
     refusals: Vec<String>,
+    account: Account,
+}
+
+/// The account behind the log: who may reach it, and the one key
+/// material row it holds. The server reads none of it.
+#[derive(Default)]
+struct Account {
+    id: String,
+    registration_open: bool,
+    api_keys: Vec<(String, String)>,
+    devices: Vec<DeviceRow>,
+    material: Option<String>,
+    /// The material a losing adoption finds stored. Set by a test to
+    /// stage the race another device won.
+    material_after_adoption: Option<String>,
+    /// The next adoption is stored and answered as though it had not
+    /// been: a device whose upload landed and whose answer was lost.
+    lose_next_adoption_answer: bool,
+    revoked_tokens: Vec<String>,
+}
+
+#[derive(Clone)]
+struct DeviceRow {
+    id: String,
+    device_id: String,
+    token: String,
 }
 
 /// One account's log, shared by every device a test gives a clone to.
@@ -74,9 +100,83 @@ impl FakeServer {
     pub fn new() -> Self {
         let state = State {
             page_size: 100,
+            account: Account {
+                id: "00000000-0000-4000-8000-00000000acc7".to_owned(),
+                registration_open: true,
+                ..Account::default()
+            },
             ..State::default()
         };
         Self(Rc::new(RefCell::new(state)))
+    }
+
+    /// Whether `POST /accounts` is answered or refused.
+    pub fn set_registration_open(&self, open: bool) {
+        self.0.borrow_mut().account.registration_open = open;
+    }
+
+    /// An API key this server already knows, as one handed to a user.
+    pub fn mint_api_key(&self) -> String {
+        self.0.borrow_mut().account.mint_key().1
+    }
+
+    /// The key material the account holds, as some device wrote it.
+    pub fn material(&self) -> Option<String> {
+        self.0.borrow().account.material.clone()
+    }
+
+    pub fn set_material(&self, material_json: &str) {
+        self.0.borrow_mut().account.material = Some(material_json.to_owned());
+    }
+
+    /// The account's key material is gone and its records are not: a
+    /// backup an operator restored without that one row.
+    pub fn forget_material(&self) {
+        self.0.borrow_mut().account.material = None;
+    }
+
+    /// The next adoption is refused, and `material_json` is what the
+    /// device finds stored: the race another device won.
+    pub fn let_another_device_adopt_with(&self, material_json: &str) {
+        self.0.borrow_mut().account.material_after_adoption =
+            Some(material_json.to_owned());
+    }
+
+    /// The next adoption is stored and refused all the same: the answer
+    /// to an upload that landed never reached its device.
+    pub fn lose_next_adoption_answer(&self) {
+        self.0.borrow_mut().account.lose_next_adoption_answer = true;
+    }
+
+    /// Every device token, in the order the account enrolled them.
+    pub fn device_tokens(&self) -> Vec<String> {
+        self.0
+            .borrow()
+            .account
+            .devices
+            .iter()
+            .map(|device| device.token.clone())
+            .collect()
+    }
+
+    /// The ids this account's devices call themselves by.
+    pub fn enrolled_device_ids(&self) -> Vec<String> {
+        self.0
+            .borrow()
+            .account
+            .devices
+            .iter()
+            .map(|device| device.device_id.clone())
+            .collect()
+    }
+
+    /// The server stops accepting `token`, as a revocation does.
+    pub fn revoke_token(&self, token: &str) {
+        self.0
+            .borrow_mut()
+            .account
+            .revoked_tokens
+            .push(token.to_owned());
     }
 
     pub fn set_page_size(&self, size: usize) {
@@ -204,21 +304,187 @@ impl Http for FakeServer {
         }
         let body: Value =
             serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+        let bearer = bearer_of(&request);
+        let last_seq = state.last_seq;
+        let account = &mut state.account;
         let response = match (request.method, path.as_str()) {
-            (Method::Post, "/sync/push") => state.push(&body),
-            (Method::Post, "/sync/pull") => state.pull(&body),
-            (Method::Post, "/sync/records:fetch") => state.fetch(&body),
-            (Method::Get, "/account/storage") => state.storage(),
-            (Method::Delete, path) if path.starts_with("/sync/records/") => {
-                state.purge(&path["/sync/records/".len()..])
+            (Method::Get, "/server/info") => account.info(),
+            (Method::Post, "/accounts") => account.create(),
+            (Method::Post, "/auth/enrol") => account.enrol(&body),
+            (Method::Get, "/account/key-material") => {
+                account.authenticated(bearer.as_deref(), Account::read_keys)
             }
-            _ => answer(404, json!({"error": "not_found"})),
+            (Method::Post, "/account/key-material") => account
+                .authenticated(bearer.as_deref(), |account| {
+                    account.adopt(&body, last_seq)
+                }),
+            (Method::Post, "/account/key-material:restore") => account
+                .authenticated(bearer.as_deref(), |account| {
+                    account.restore_keys(&body)
+                }),
+            _ => state.sync_route(request.method, &path, &body),
         };
         if path == "/sync/push" && state.lose_next_push_answer {
             state.lose_next_push_answer = false;
             return Ok(answer(503, json!({"error": "lost"})));
         }
         Ok(response)
+    }
+}
+
+impl State {
+    fn sync_route(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> Response {
+        match (method, path) {
+            (Method::Post, "/sync/push") => self.push(body),
+            (Method::Post, "/sync/pull") => self.pull(body),
+            (Method::Post, "/sync/records:fetch") => self.fetch(body),
+            (Method::Get, "/account/storage") => self.storage(),
+            (Method::Delete, path) if path.starts_with("/sync/records/") => {
+                self.purge(&path["/sync/records/".len()..])
+            }
+            _ => answer(404, json!({"error": "not_found"})),
+        }
+    }
+}
+
+/// The bearer token a request carries, if it carries one.
+fn bearer_of(request: &Request) -> Option<String> {
+    request
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .and_then(|(_, value)| value.strip_prefix("Bearer "))
+        .map(str::to_owned)
+}
+
+impl Account {
+    fn info(&self) -> Response {
+        answer(
+            200,
+            json!({
+                "registration_open": self.registration_open,
+                "api_version": 1,
+                "min_api_version": 1,
+                "service": "keepclone",
+            }),
+        )
+    }
+
+    fn create(&mut self) -> Response {
+        if !self.registration_open {
+            return answer(403, json!({"error": "registration_closed"}));
+        }
+        let (_, key) = self.mint_key();
+        answer(201, json!({"account_id": self.id, "api_key": key}))
+    }
+
+    fn mint_key(&mut self) -> (String, String) {
+        let id = format!("key-{}", self.api_keys.len() + 1);
+        let key = format!("api-key-{}", self.api_keys.len() + 1);
+        self.api_keys.push((id.clone(), key.clone()));
+        (id, key)
+    }
+
+    /// One row per device id, so a device enrolling again is the device
+    /// the account already has rather than a second one.
+    fn enrol(&mut self, body: &Value) -> Response {
+        let api_key = body["api_key"].as_str().unwrap_or_default();
+        if !self.api_keys.iter().any(|(_, key)| key == api_key) {
+            return answer(401, json!({"error": "invalid_api_key"}));
+        }
+        let device_id = body["device_id"].as_str().unwrap_or_default();
+        let token = format!("device-token-{}", self.devices.len() + 1);
+        let existing = self
+            .devices
+            .iter_mut()
+            .find(|device| device.device_id == device_id);
+        let token = match existing {
+            Some(device) => {
+                device.token = token;
+                device.token.clone()
+            }
+            None => {
+                self.devices.push(DeviceRow {
+                    id: format!("device-{}", self.devices.len() + 1),
+                    device_id: device_id.to_owned(),
+                    token: token.clone(),
+                });
+                token
+            }
+        };
+        answer(
+            200,
+            json!({
+                "token": token,
+                "account_id": self.id,
+                "device_id": device_id,
+            }),
+        )
+    }
+
+    /// Every call but the three anonymous ones needs a device token.
+    fn authenticated(
+        &mut self,
+        bearer: Option<&str>,
+        route: impl FnOnce(&mut Self) -> Response,
+    ) -> Response {
+        let known = bearer.is_some_and(|token| {
+            self.devices.iter().any(|device| device.token == token)
+                && !self.revoked_tokens.iter().any(|gone| gone == token)
+        });
+        if !known {
+            return answer(401, json!({"error": "unauthorized"}));
+        }
+        route(self)
+    }
+
+    fn read_keys(&mut self) -> Response {
+        match &self.material {
+            Some(material) => answer(200, json!({"material_json": material})),
+            None => answer(404, json!({"error": "no_key_material"})),
+        }
+    }
+
+    /// The account's first key material, and only ever its first.
+    fn adopt(&mut self, body: &Value, last_seq: i64) -> Response {
+        if last_seq > 0 {
+            return answer(409, json!({"error": "account_has_records"}));
+        }
+        if let Some(winner) = self.material_after_adoption.take() {
+            self.material = Some(winner);
+            return answer(409, json!({"error": "key_material_exists"}));
+        }
+        if self.material.is_some() {
+            return answer(409, json!({"error": "key_material_exists"}));
+        }
+        self.material = body["material_json"].as_str().map(str::to_owned);
+        if self.lose_next_adoption_answer {
+            self.lose_next_adoption_answer = false;
+            return answer(409, json!({"error": "key_material_exists"}));
+        }
+        no_content()
+    }
+
+    /// The repair: the same create-only write, without the guard on an
+    /// account that has records.
+    fn restore_keys(&mut self, body: &Value) -> Response {
+        if self.material.is_some() {
+            return answer(409, json!({"error": "key_material_exists"}));
+        }
+        self.material = body["material_json"].as_str().map(str::to_owned);
+        no_content()
+    }
+}
+
+fn no_content() -> Response {
+    Response {
+        status: 204,
+        body: Vec::new(),
     }
 }
 

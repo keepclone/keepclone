@@ -10,16 +10,22 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The sync crate is here for both targets: the account's lifecycle sends
+# through its `Http` port, and a browser enrols on the same ladder a phone
+# does. Its native HTTP adapter is the part that is native, and the engine
+# the facade builds on it comes with the `Account` below.
 [dependencies]
 keepclone-crypto = { workspace = true }
 keepclone-storage = { workspace = true }
+keepclone-sync = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
+zeroize = { workspace = true }
 
-# The account and its engine; the browser's adapter is F099's, so the
-# facade reaches them natively only.
+# The account and its records; the browser's side of the account is F099's.
 [target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
 keepclone-document = { workspace = true }
-keepclone-sync = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
@@ -27,8 +33,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 # The live tests: a runtime for the account's passes, and the native
-# adapter to create an account and enrol devices with.
+# adapter to reach a server with. The engine's fake server, which the
+# facade's own tests drive, brings the document crate with it.
 [target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dev-dependencies]
 keepclone-crypto = { workspace = true }
+keepclone-document = { workspace = true }
 keepclone-sync = { workspace = true }
 tokio = { workspace = true }

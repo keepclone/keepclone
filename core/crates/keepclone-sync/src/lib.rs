@@ -7,6 +7,7 @@
 //! fetch    records:fetch: bootstrap, and a forked note's rows again
 //! fork     a note behind the horizon: a copy, a reset, a notice
 //! rebuild  an account record built again on a cut it cannot merge
+//! rejoin   a device back on an account these tables already hold
 //! account_records  adopt and republish; one active label per name
 //! seal     owed edits sealed as rows; the gate
 //! push     the push, its answer, and a full account
@@ -40,6 +41,7 @@ pub mod ports;
 mod push;
 mod rebuild;
 mod records;
+mod rejoin;
 mod seal;
 mod status;
 mod store;
@@ -58,6 +60,7 @@ pub use http::native::NativeHttp;
 pub use pass::{EXIT_WITHOUT_PULL_MARGIN_MILLIS, HORIZON_MILLIS};
 pub use ports::{Clock, Http, Method, Request, Response, Unreachable};
 pub use push::READ_WHILE_FULL_EVERY_MILLIS;
+pub use rejoin::rejoin;
 pub use status::{
     AccountState, ForkNotice, HoldDetail, HoldReason, PassOutcome,
     QuarantineDetail, SyncStatus, error_types,

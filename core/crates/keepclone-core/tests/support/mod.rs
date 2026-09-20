@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
 
-use keepclone_core::{SecureStore, SecureStoreError};
+use keepclone_core::{Clock, SecureStore, SecureStoreError};
 
 /// Runs a future to completion on this thread. Nothing a test hands in
 /// here ever waits on a wake-up: the fakes answer at once.
@@ -22,6 +22,26 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
             return output;
         }
+    }
+}
+
+/// A clock a test moves by hand; clones share the time.
+#[derive(Clone)]
+pub struct ManualClock(Rc<std::cell::Cell<i64>>);
+
+impl ManualClock {
+    pub fn new() -> Self {
+        Self(Rc::new(std::cell::Cell::new(1_700_000_000_000)))
+    }
+
+    pub fn advance(&self, millis: i64) {
+        self.0.set(self.0.get() + millis);
+    }
+}
+
+impl Clock for ManualClock {
+    fn now_millis(&self) -> i64 {
+        self.0.get()
     }
 }
 
@@ -60,6 +80,13 @@ impl FakeSecureStore {
     /// What the store holds under `name`, read without a future.
     pub fn peek(&self, name: &str) -> Option<String> {
         self.entries.borrow().get(name).cloned()
+    }
+
+    /// An entry a test arranges, written without a future.
+    pub fn put(&self, name: &str, value: &str) {
+        self.entries
+            .borrow_mut()
+            .insert(name.to_owned(), value.to_owned());
     }
 
     /// The names the store holds, in order.

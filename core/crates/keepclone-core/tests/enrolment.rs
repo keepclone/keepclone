@@ -1,0 +1,534 @@
+//! A device getting onto an account through the facade alone: the
+//! ladder every branch of enrolment climbs, and what a sign-out leaves.
+#![allow(clippy::unwrap_used)]
+
+// The engine's fake server, shared rather than copied: the lifecycle is
+// tested against the same wire the engine is.
+#[path = "../../keepclone-sync/tests/support/fake_server.rs"]
+#[allow(dead_code)]
+mod fake_server;
+mod support;
+
+use fake_server::FakeServer;
+use keepclone_core::{
+    Account, DEVICE_TOKEN_ENTRY, Enrolment, EnrolmentError, KEYRING_ENTRY,
+    NoteOperation, PassOutcome, Storage, account_settings_id, device_id,
+    server_base_url, unlock,
+};
+use keepclone_crypto::keyring::Keyring;
+use keepclone_crypto::record_ids::settings_id;
+use keepclone_crypto::vault;
+use support::{FakeSecureStore, ManualClock, block_on, temporary_location};
+
+const APP_VERSION: &str = "1.0.0";
+
+const SERVER: &str = "https://notes.test";
+
+/// One device: its own database and secret store, against a shared
+/// server.
+struct Device {
+    server: FakeServer,
+    secrets: FakeSecureStore,
+    location: String,
+}
+
+impl Device {
+    fn new(server: &FakeServer) -> Self {
+        Self {
+            server: server.clone(),
+            secrets: FakeSecureStore::new(),
+            location: temporary_location(),
+        }
+    }
+
+    /// The device's lifecycle over a freshly opened database, as a launch
+    /// of the app would build it.
+    fn enrolment(&self) -> Enrolment<FakeServer, FakeSecureStore> {
+        let storage = Storage::open(&self.location).unwrap();
+        Enrolment::new(storage, self.server.clone(), self.secrets.clone())
+            .unwrap()
+    }
+
+    /// The same device — its database and its secret store — pointed at
+    /// another server.
+    fn against(&self, server: &FakeServer) -> Self {
+        Self {
+            server: server.clone(),
+            secrets: self.secrets.clone(),
+            location: self.location.clone(),
+        }
+    }
+
+    fn storage(&self) -> Storage {
+        let mut storage = Storage::open(&self.location).unwrap();
+        storage.migrate().unwrap();
+        storage
+    }
+
+    fn stored_keyring(&self) -> Option<Keyring> {
+        self.secrets
+            .peek(KEYRING_ENTRY)
+            .map(|document| Keyring::decode(document.as_bytes()).unwrap())
+    }
+}
+
+/// Key material of an account nobody here enrolled on, and the recovery
+/// code that opens it.
+fn foreign_material() -> (String, String) {
+    let (keyring, material) = vault::create().unwrap();
+    (material.encode().unwrap(), keyring.recovery_code.clone())
+}
+
+#[test]
+fn a_server_says_what_it_is_before_any_secret_is_typed_into_it() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let info = block_on(device.enrolment().server_info(SERVER)).unwrap();
+
+    assert_eq!(info.service, "keepclone");
+    assert!(info.registration_open);
+    assert_eq!(info.min_api_version, 1);
+}
+
+#[test]
+fn a_new_account_is_created_and_enrolled_on_with_no_secret_to_type() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+
+    let enrolled = block_on(async {
+        let mut enrolment = device.enrolment();
+        let created = enrolment.create_account(SERVER).await.unwrap();
+        enrolment.enrol(SERVER, &created.api_key, None).await
+    })
+    .unwrap();
+
+    assert_eq!(server.enrolled_device_ids(), vec![enrolled.device_id]);
+    assert!(server.material().is_some());
+    assert_eq!(
+        device.secrets.peek(DEVICE_TOKEN_ENTRY).as_deref(),
+        server.device_tokens().first().map(String::as_str)
+    );
+    assert!(device.stored_keyring().is_some());
+}
+
+#[test]
+fn a_second_device_opens_the_account_with_the_recovery_code() {
+    let server = FakeServer::new();
+    let first = Device::new(&server);
+    let second = Device::new(&server);
+
+    let code = block_on(async {
+        let mut enrolment = first.enrolment();
+        let created = enrolment.create_account(SERVER).await.unwrap();
+        enrolment
+            .enrol(SERVER, &created.api_key, None)
+            .await
+            .unwrap();
+        let code = first.stored_keyring().unwrap().recovery_code.clone();
+        let key = server.mint_api_key();
+        second
+            .enrolment()
+            .enrol(SERVER, &key, Some(&code))
+            .await
+            .unwrap();
+        code
+    });
+
+    assert_eq!(
+        second.stored_keyring().unwrap().recovery_code,
+        code,
+        "both devices hold the account's own keyring"
+    );
+    assert_eq!(server.enrolled_device_ids().len(), 2);
+}
+
+#[test]
+fn a_wrong_secret_is_refused_and_leaves_no_session_behind() {
+    let server = FakeServer::new();
+    let (material, _) = foreign_material();
+    server.set_material(&material);
+    let device = Device::new(&server);
+
+    let refused = block_on(device.enrolment().enrol(
+        SERVER,
+        &server.mint_api_key(),
+        Some("ZZZZ-ZZZZ"),
+    ));
+
+    assert!(matches!(refused, Err(EnrolmentError::WrongSecret)));
+    assert_eq!(device.secrets.names(), Vec::<String>::new());
+}
+
+#[test]
+fn an_account_with_keys_and_no_secret_asks_for_one() {
+    let server = FakeServer::new();
+    let (material, _) = foreign_material();
+    server.set_material(&material);
+    let device = Device::new(&server);
+
+    let refused = block_on(device.enrolment().enrol(
+        SERVER,
+        &server.mint_api_key(),
+        None,
+    ));
+
+    assert!(matches!(refused, Err(EnrolmentError::SecretRequired)));
+}
+
+#[test]
+fn a_key_the_server_does_not_know_is_refused_as_the_key_it_is() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+
+    let refused = block_on(device.enrolment().enrol(SERVER, "not-a-key", None));
+
+    assert!(matches!(refused, Err(EnrolmentError::InvalidApiKey)));
+}
+
+#[test]
+fn a_device_that_loses_the_adoption_opens_what_the_winner_stored() {
+    let server = FakeServer::new();
+    let (material, code) = foreign_material();
+    server.let_another_device_adopt_with(&material);
+    let device = Device::new(&server);
+
+    block_on(device.enrolment().enrol(
+        SERVER,
+        &server.mint_api_key(),
+        Some(&code),
+    ))
+    .unwrap();
+
+    assert_eq!(
+        device.stored_keyring().unwrap().recovery_code,
+        code,
+        "the keys it kept are the winner's, not the ones it generated"
+    );
+    assert_eq!(server.material().as_deref(), Some(material.as_str()));
+}
+
+#[test]
+fn an_adoption_whose_answer_was_lost_opens_its_own_key_material() {
+    let server = FakeServer::new();
+    server.lose_next_adoption_answer();
+    let device = Device::new(&server);
+
+    block_on(
+        device
+            .enrolment()
+            .enrol(SERVER, &server.mint_api_key(), None),
+    )
+    .unwrap();
+
+    let held = device.stored_keyring().unwrap();
+    let stored = server.material().unwrap();
+    assert!(
+        unlock(&stored, &held.recovery_code).is_ok(),
+        "the material stored is the one this device uploaded"
+    );
+}
+
+#[test]
+fn losing_the_adoption_with_nothing_to_open_it_leaves_no_session() {
+    let server = FakeServer::new();
+    let (material, _) = foreign_material();
+    server.let_another_device_adopt_with(&material);
+    let device = Device::new(&server);
+
+    let refused = block_on(device.enrolment().enrol(
+        SERVER,
+        &server.mint_api_key(),
+        None,
+    ));
+
+    assert!(matches!(
+        refused,
+        Err(EnrolmentError::KeysSetByAnotherDevice)
+    ));
+    assert_eq!(device.secrets.names(), Vec::<String>::new());
+}
+
+#[test]
+fn an_account_that_has_written_is_repaired_and_never_adopted() {
+    let server = FakeServer::new();
+    server.inject("a-record", "checkpoint", "{}");
+    let device = Device::new(&server);
+
+    let refused = block_on(device.enrolment().enrol(
+        SERVER,
+        &server.mint_api_key(),
+        None,
+    ));
+
+    assert!(matches!(refused, Err(EnrolmentError::AccountHasRecords)));
+    assert_eq!(device.secrets.names(), Vec::<String>::new());
+    assert_eq!(server.material(), None);
+}
+
+#[test]
+fn a_device_holding_the_keyring_puts_back_keys_the_server_lost() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+    block_on(device.enrolment().enrol(SERVER, &key, None)).unwrap();
+    let held = device.stored_keyring().unwrap();
+
+    // A backup restored without the one row, on an account that has
+    // written: adoption is refused here and the repair is the way back.
+    server.inject("a-record", "checkpoint", "{}");
+    server.forget_material();
+
+    block_on(device.enrolment().restore_keys(SERVER, &key)).unwrap();
+
+    let stored = server.material().unwrap();
+    assert!(
+        unlock(&stored, &held.recovery_code).is_ok(),
+        "the account's own keyring is back, under its own recovery code"
+    );
+}
+
+#[test]
+fn a_repair_arriving_second_still_leaves_the_device_on_the_account() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+    block_on(device.enrolment().enrol(SERVER, &key, None)).unwrap();
+    let held = device.stored_keyring().unwrap();
+    let material = server.material().unwrap();
+    server.inject("a-record", "checkpoint", "{}");
+
+    // Another device put the same keyring back first.
+    block_on(device.enrolment().restore_keys(SERVER, &key)).unwrap();
+
+    assert_eq!(server.material().as_deref(), Some(material.as_str()));
+    assert_eq!(
+        device.stored_keyring().unwrap().recovery_code,
+        held.recovery_code
+    );
+}
+
+#[test]
+fn the_repair_needs_a_device_that_still_holds_the_keyring() {
+    let server = FakeServer::new();
+    server.inject("a-record", "checkpoint", "{}");
+    let device = Device::new(&server);
+
+    let refused = block_on(
+        device
+            .enrolment()
+            .restore_keys(SERVER, &server.mint_api_key()),
+    );
+
+    assert!(matches!(refused, Err(EnrolmentError::KeyringNotHeld)));
+}
+
+#[test]
+fn signing_in_again_on_the_same_account_keeps_what_this_device_holds() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+
+    block_on(device.enrolment().enrol(SERVER, &key, None)).unwrap();
+    let account = account_settings_id(&device.storage()).unwrap();
+    let minted = device_id(&mut device.storage()).unwrap();
+    let code = device.stored_keyring().unwrap().recovery_code.clone();
+
+    block_on(device.enrolment().enrol(SERVER, &key, Some(&code))).unwrap();
+
+    assert_eq!(account_settings_id(&device.storage()).unwrap(), account);
+    assert_eq!(device_id(&mut device.storage()).unwrap(), minted);
+    assert_eq!(server.enrolled_device_ids().len(), 1);
+}
+
+#[test]
+fn signing_in_on_another_account_clears_the_records_of_the_first() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+    block_on(device.enrolment().enrol(SERVER, &key, None)).unwrap();
+    let first = account_settings_id(&device.storage()).unwrap();
+
+    let other = FakeServer::new();
+    let (material, code) = foreign_material();
+    other.set_material(&material);
+    let moved = device.against(&other);
+    let key = other.mint_api_key();
+    block_on(moved.enrolment().enrol(SERVER, &key, Some(&code))).unwrap();
+
+    let second = account_settings_id(&moved.storage()).unwrap();
+    assert_ne!(second, first);
+    assert!(second.is_some());
+}
+
+#[test]
+fn an_account_is_opened_and_bootstrapped_straight_off_an_enrolment() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+
+    let opened = block_on(async {
+        let mut enrolment = device.enrolment();
+        enrolment.enrol(SERVER, &key, None).await.unwrap();
+        enrolment
+            .open_account(APP_VERSION, ManualClock::new())
+            .await
+            .unwrap()
+    });
+
+    let held = device.stored_keyring().unwrap();
+    assert_eq!(opened.bootstrap, PassOutcome::Completed);
+    assert_eq!(
+        opened.account.settings_id(),
+        settings_id(&held.id_key).unwrap(),
+        "the account it opened is the one the keyring names"
+    );
+}
+
+#[test]
+fn signing_in_again_keeps_the_notes_this_device_had_not_sent() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+    let clock = ManualClock::new();
+
+    let note_id = block_on(async {
+        let mut enrolment = device.enrolment();
+        enrolment.enrol(SERVER, &key, None).await.unwrap();
+        let mut account = enrolment
+            .open_account(APP_VERSION, clock.clone())
+            .await
+            .unwrap()
+            .account;
+        let note_id = account.create_note().unwrap();
+        account
+            .edit_note(
+                &note_id,
+                NoteOperation::InsertText {
+                    at: 0,
+                    text: "a note nobody has seen".to_owned(),
+                },
+            )
+            .unwrap();
+        // Closed without a pass: the edit is stored here and owed.
+        account.close().close().unwrap();
+        note_id
+    });
+    let code = device.stored_keyring().unwrap().recovery_code.clone();
+
+    let notes = block_on(async {
+        let mut enrolment = device.enrolment();
+        enrolment.enrol(SERVER, &key, Some(&code)).await.unwrap();
+        let mut opened = enrolment
+            .open_account(APP_VERSION, clock.clone())
+            .await
+            .unwrap();
+        opened.account.notes().unwrap()
+    });
+
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].id, note_id);
+    assert_eq!(notes[0].note.plaintext(), "a note nobody has seen");
+}
+
+#[test]
+fn what_a_device_owed_before_it_signed_in_again_still_reaches_the_server() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+    let clock = ManualClock::new();
+
+    block_on(async {
+        let mut enrolment = device.enrolment();
+        enrolment.enrol(SERVER, &key, None).await.unwrap();
+        let mut account = enrolment
+            .open_account(APP_VERSION, clock.clone())
+            .await
+            .unwrap()
+            .account;
+        let note_id = account.create_note().unwrap();
+        account
+            .edit_note(
+                &note_id,
+                NoteOperation::InsertText {
+                    at: 0,
+                    text: "owed".to_owned(),
+                },
+            )
+            .unwrap();
+        account.close().close().unwrap();
+    });
+    let code = device.stored_keyring().unwrap().recovery_code.clone();
+
+    let outcome = block_on(async {
+        let mut enrolment = device.enrolment();
+        enrolment.enrol(SERVER, &key, Some(&code)).await.unwrap();
+        let mut account: Account<FakeServer, ManualClock> = enrolment
+            .open_account(APP_VERSION, clock.clone())
+            .await
+            .unwrap()
+            .account;
+        account.flush_on_exit().await.unwrap()
+    });
+
+    assert_eq!(outcome, PassOutcome::Completed);
+    assert!(
+        !server.log().is_empty(),
+        "the rows it owed went out after the rejoin"
+    );
+}
+
+#[test]
+fn a_sign_out_leaves_nothing_a_later_launch_could_unlock() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let key = server.mint_api_key();
+    block_on(device.enrolment().enrol(SERVER, &key, None)).unwrap();
+    let minted = device_id(&mut device.storage()).unwrap();
+
+    block_on(async { device.enrolment().sign_out().await }).unwrap();
+
+    assert_eq!(device.secrets.names(), Vec::<String>::new());
+    assert_eq!(account_settings_id(&device.storage()).unwrap(), None);
+    assert_eq!(server_base_url(&device.storage()).unwrap(), None);
+    assert_eq!(
+        device_id(&mut device.storage()).unwrap(),
+        minted,
+        "the device the server knows is the one that signs in again"
+    );
+}
+
+#[test]
+fn a_server_that_is_not_keepclone_is_said_to_be_something_else() {
+    let server = FakeServer::new();
+    server.answer_every_request_with(Some(404));
+    let device = Device::new(&server);
+
+    let refused = block_on(device.enrolment().server_info(SERVER));
+
+    assert!(matches!(refused, Err(EnrolmentError::NotAKeepcloneServer)));
+}
+
+#[test]
+fn a_server_that_cannot_be_reached_is_not_an_error_about_the_account() {
+    let server = FakeServer::new();
+    server.set_unreachable(true);
+    let device = Device::new(&server);
+
+    let refused = block_on(device.enrolment().enrol(SERVER, "any-key", None));
+
+    assert!(matches!(refused, Err(EnrolmentError::Unreachable)));
+}
+
+#[test]
+fn a_build_below_the_servers_floor_is_told_which_version_it_needs() {
+    let server = FakeServer::new();
+    server.answer_every_request_with(Some(426));
+    let device = Device::new(&server);
+
+    let refused = block_on(device.enrolment().enrol(SERVER, "any-key", None));
+
+    assert!(matches!(
+        refused,
+        Err(EnrolmentError::UpgradeRequired { .. })
+    ));
+}

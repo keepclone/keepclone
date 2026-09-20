@@ -57,6 +57,12 @@ impl Storage {
         self.0
     }
 
+    /// The database the sync crate writes its own tables through, for the
+    /// one call the facade makes on them without an engine.
+    pub(crate) fn inner_mut(&mut self) -> &mut keepclone_storage::Storage {
+        &mut self.0
+    }
+
     #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     pub(crate) fn from_inner(storage: keepclone_storage::Storage) -> Self {
         Self(storage)

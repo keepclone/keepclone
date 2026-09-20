@@ -7,10 +7,10 @@
 //! moved rather than "the unlock" — and, natively, the `Account`: notes
 //! edited through a session, labels, device names, the settings record,
 //! and the passes that sync them. The browser's side of the account comes
-//! with the task that has a caller for it. Beside those, the two things a
-//! device knows before any account is open: the facts it keeps about
-//! itself in its own database, and the `SecureStore` a shell fills with
-//! the platform's secret store.
+//! with the task that has a caller for it. In front of all of it, the
+//! account's lifecycle: what a device knows about itself, the
+//! `SecureStore` a shell fills with the platform's secret store, and the
+//! `Enrolment` that gets from a server address to an open account.
 //!
 //! Everything crosses as strings and byte slices; errors are enums a
 //! binding can match on, with a message for the person behind the shell.
@@ -19,6 +19,7 @@
 mod account;
 mod crypto;
 mod device;
+mod enrolment;
 mod ports;
 mod storage;
 
@@ -38,8 +39,14 @@ pub use keepclone_document::{
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use keepclone_sync::Clock;
 
-/// The facts this device keeps about itself, and the port a shell fills
-/// with its secret store.
+/// The lifecycle: what a device knows about itself, the port a shell
+/// fills with its secret store, and the way onto an account.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub use enrolment::OpenedAccount;
+pub use enrolment::{
+    CreatedAccount, Enrolled, Enrolment, EnrolmentError, ServerInfo,
+};
+
 pub use device::{
     ACCOUNT_SETTINGS_ID_KEY, DEVICE_ID_KEY, DeviceError, KEPT_ON_SIGN_OUT,
     SERVER_BASE_URL_KEY, account_settings_id, device_id, server_base_url,
