@@ -49,3 +49,8 @@ produced and what stayed open.
   — what a peer id stamped per edit session costs, measured; the five ways
   to bound it and why a stable per-device id wins; and what that durable
   pseudonym exposes to an attacker holding both the keys and the data.
+- [`2026-09-20-shell-over-the-core-the-cut-and-the-order.md`](2026-09-20-shell-over-the-core-the-cut-and-the-order.md)
+  — what stands between the Flutter shell and the core, the three kinds
+  of state and which of them a shell keeps, an application API shaped as
+  messages so the web client consumes it unchanged, a new tree instead of
+  a strangled one, and the spikes and order the work is built in.
