@@ -24,7 +24,7 @@ use crate::wire::RowKind;
 
 /// Where the server is, who this device is to it, and how long an edit
 /// waits for quiet before it is sealed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SyncConfig {
     /// Without a trailing slash: paths are appended to it.
     pub base_url: String,
@@ -39,6 +39,20 @@ pub struct SyncConfig {
 
 impl SyncConfig {
     pub const DEFAULT_CADENCE_MILLIS: i64 = 5_000;
+}
+
+/// Written by hand rather than derived, so the token stays out of
+/// anything that prints the configuration an engine was built with.
+impl std::fmt::Debug for SyncConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SyncConfig")
+            .field("base_url", &self.base_url)
+            .field("token", &"redacted")
+            .field("app_version", &self.app_version)
+            .field("cadence_millis", &self.cadence_millis)
+            .finish()
+    }
 }
 
 /// What a checkpoint policy is asked about a record owing an edit.

@@ -5,7 +5,7 @@ src/lib.rs       version(); the re-exports that are the whole surface
 src/crypto.rs    unlock, stretch_passphrase, the primitives; CryptoError,
                  UnlockError, StretchError — strings and byte slices
 src/storage.rs   Storage over keepclone_storage::Storage; StorageError;
-                 clear_account_data; install_web_storage (wasm32 only)
+                 install_web_storage (wasm32 only)
 src/ports.rs     SecureStore, its two entry names and its error — the
                  port a shell fills with the platform's secret store
 src/device.rs    what this device knows about itself, as `meta` rows:
