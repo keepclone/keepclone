@@ -13,13 +13,15 @@ is the file map.
 > **What is built.** The list side: the session, the four filters and
 > four orders, the card a shell sizes from, every note command a list
 > offers, the trash window, the pass, and the events a command or a pass
-> raises. And the editor session: `OpenNote`/`CloseNote`, the note a
+> raises. The editor session: `OpenNote`/`CloseNote`, the note a
 > screen edits, every operation an editor runs, undo and redo, the
 > carets the core holds, the two attachment operations and the picture's
-> bytes — with `NoteChanged` raised for both origins. The status,
-> notices, settings, labels and devices as commands are the unit after
-> this one, and `StatusChanged` is declared here and raised by nothing
-> yet.
+> bytes — with `NoteChanged` raised for both origins. And, in front of
+> all of it, the account's lifecycle as `Session`: the three phases, the
+> way onto an account and off it, the passphrase, the recovery kit and
+> the API keys — the last section of this page. The status, notices,
+> settings, labels and devices as commands are the unit after this one,
+> and `StatusChanged` is declared here and raised by nothing yet.
 
 ## The rule the shape is held to
 
@@ -557,4 +559,196 @@ belonging to no test task (`doc/toolbox.md`):
 ```sh
 cd core && KEEPCLONE_SERVER_URL=<url> \
     cargo test -p keepclone-core --test live_convergence -- --ignored
+```
+
+## The session in front of the application
+
+`Application` exists only once there is an open `Account`, and every act
+of the account's lifecycle happens before that. A second vocabulary for
+the time before would give a shell two APIs and a bridge two entry
+points, which is the thing the message-shaped rule exists to prevent. So
+the lifecycle is not beside the application: `Session<S, H, C>` sits in
+front of it, owns what the device holds, and hands what belongs to the
+open account through unchanged.
+
+```text
+SC  the phases, what each takes, and what moves between them
+
+  Session::new(storage, secrets)          the ports are given once, here
+        │                                 (NativeHttp + SystemClock by
+        ▼                                  default; new_with names them)
+  ┌─────────────────────────────────────────────────────────────────┐
+  │ NoAccount                                                        │
+  │   no keyring, or no token, or a database bound to no account     │
+  │   takes  Start · Phase · ServerInfo · CreateAccount · Enrol ·    │
+  │          RestoreKeysAndEnrol · SignOut (a no-op that succeeds)   │
+  │   every other command -> Failure::NoAccount                      │
+  └───────────────┬──────────────────────────────────▲───────────────┘
+                  │ Enrol | RestoreKeysAndEnrol      │ SignOut
+                  │   -> Reply::Enrolled             │   (entries gone,
+                  ▼                                  │    tables emptied)
+  ┌─────────────────────────────────────────────────────────────────┐ │
+  │ Enrolled                                                         │ │
+  │   keyring + token held, database bound; the Account is not open  │ │
+  │   takes  Start · Phase · ServerInfo · Open · SignOut · Enrol     │ │
+  │   an account command   -> Failure::AccountNotOpen                │ │
+  └───────────────┬──────────────────────────────────────────────────┘ │
+                  │ Open { app_version }   (opens AND bootstraps)      │
+                  ▼    -> Reply::Opened { bootstrap }                  │
+  ┌─────────────────────────────────────────────────────────────────┐ │
+  │ Open                                                             │ │
+  │   Application<H, C> owns the Account                             │ │
+  │   takes  every list, note and pass command, delegated unchanged  │ │
+  │     plus Passphrase · SetPassphrase · RemovePassphrase ·         │ │
+  │          RestoreKeys · RecoveryKit · ApiKeys · MintApiKey ·      │ │
+  │          RevokeApiKey · SignOut                                  │ │
+  │   Open | Enrol         -> Failure::AccountAlreadyOpen            │ │
+  └───────────────┬──────────────────────────────────────────────────┘ │
+                  ├─ SignOut ──────────────────────────────────────────┘
+                  └─ the server said SignedOut  (a refusal, or a pass
+                     that ended there)
+                       the token entry alone is removed; the keyring and
+                       every record stay
+                       -> NoAccount, announced by PhaseChanged
+```
+
+**Every transition raises exactly one `CoreEvent::PhaseChanged`, and a
+command that moved nothing raises none.** The event carries its phase,
+where `StatusChanged` carries nothing: a status is something a shell was
+going to redraw anyway, and a phase is what a shell *routes* on — a
+payload-free event would cost a round trip on every route change.
+
+### The routing rule, whole
+
+```yaml
+NoAccount:  Start, Phase, ServerInfo, CreateAccount, Enrol,
+            RestoreKeysAndEnrol, SignOut        -> run
+            everything else                     -> Failure::NoAccount
+Enrolled:   Start, Phase, ServerInfo, Open, SignOut, Enrol,
+            RestoreKeysAndEnrol                 -> run
+            everything else                     -> Failure::AccountNotOpen
+Open:       everything but Open, Enrol and RestoreKeysAndEnrol
+                                                -> run or delegate
+            Open, Enrol, RestoreKeysAndEnrol    -> Failure::AccountAlreadyOpen
+```
+
+A command that does not fit is **refused rather than attempted**, so
+nothing it would have written is written — on disk or in the secret
+store.
+
+`Enrol` while merely `Enrolled` is allowed on purpose: it is how a
+device moves to another account, and `Enrolment::bind` already decides
+what that does to the database — a rejoin keeps the records, a move
+clears them (`account.md`).
+
+`SignOut` on a device with no account succeeds and changes nothing:
+removing an entry that is not there is not an error, so a sign-out run
+twice is a sign-out.
+
+### `Start` settles the phase; `Phase` only reads it
+
+Reading the secret store is asynchronous, so the phase cannot be
+computed in a synchronous constructor — and an asynchronous constructor
+would make a binding's actor thread answer a failure before it has
+anything to dispatch to. `Start` already means "the shell is
+(re)starting", and what a restart has to re-learn is exactly this:
+
+```yaml
+Session::new / new_with:  synchronous, Result. The phase starts
+                          NoAccount and is not announced
+Command::Start:           re-reads KEYRING_ENTRY, DEVICE_TOKEN_ENTRY and
+                          account_settings_id, settles the phase, drops
+                          every open view when the account is open, and
+                          answers Started. PhaseChanged only if it moved
+Enrol / Open / SignOut / the revocation drop:
+                          set the phase from what they did
+Command::Phase:           a read of the settled value, and no store read
+```
+
+That is **two secret-store reads per launch and no more**. A phase read
+per command would be two per command, which on a phone is a keychain
+call on every screen transition.
+
+### Why a secret is a type here too
+
+Three things travel through this vocabulary that must never reach a log
+line, a panic or a `Debug`: a passphrase, a recovery code and an API
+key. The device token never enters it at all — it goes from `Enrolment`
+into the secret store and is never handed out.
+
+```yaml
+every secret-bearing field in messages.rs is SecretString:
+  its Debug prints SecretString(redacted) and its bytes are wiped on
+  drop, so a Command or a Reply carrying one is safe to print wherever
+  it is printed — today's `{:?}` and every one written later. The
+  alternative, auditing each print site, closes today's leak and not
+  tomorrow's
+not_a_write names the variant only:
+  the derived Debug cut at its first space or brace. Belt and braces
+  over the rule above, and a variant added later owes it nothing
+the Failure mappings carry no secret:
+  every refusal a shell can meet has a variant of its own; what is left
+  carries the Display of an AccountError or an EnrolmentError, and no
+  variant of either interpolates a secret — the closest, `Refused`,
+  carries what the *server* said
+the secret store's message is the platform's:
+  SecureStoreUnavailable and SecureStoreRefused rather than Internal,
+  because a locked keychain is a state a person can act on. A shell must
+  not put a value it was asked to store into that message
+```
+
+`SecretString` gains a hand-written `Serialize` beside its hand-written
+`Deserialize`, because a secret has to cross the wire to be useful. That
+is the one place a secret deliberately becomes bytes, it is kept to the
+wire, and it is a line a reviewer can find; `Debug` still redacts.
+
+`tests/session.rs` pins the claim: no secret handed to a command, and no
+secret a reply carries, appears in any string this API produces.
+
+### What each shape carries, and why
+
+```yaml
+Phase has no payload:
+  a shell routes on it. Anything else it wants — which server, how many
+  devices — is a command, and putting it on the phase would make a route
+  change a reason to redraw
+ServerDescription carries the derived verdict AND both numbers:
+  `too_old` is the branch; the numbers are the sentence ("needs version
+  N; this build speaks M"). Two surfaces deriving the floor
+  independently is how they come to disagree
+Enrol carries one `secret`, as an Option:
+  the keyring opens on either the passphrase or the recovery code, and
+  the screen has one field. A shell that had to choose would be guessing
+  which the account has. `None` is a new account or a device expecting
+  to adopt one; a missing one where the account has keys is
+  SecretRequired, and a wrong one is WrongSecret with nothing more said
+RestoreKeysAndEnrol and RestoreKeys are two commands:
+  they run in different phases and take different things. The first
+  joins an account whose server lost its keys, from a device still
+  holding the keyring, and needs an API key; the second is the account
+  screen's repair on a device already signed in, and needs nothing
+Passphrase answers `set` and refuses NoKeyMaterial:
+  one round trip serves the passphrase screen and the keys-missing
+  banner, because they are one round trip
+Open bootstraps:
+  a freshly enrolled device has to, and `Reply::Opened { bootstrap }`
+  carries how it went. Offline is one of those outcomes, not a failure
+NoSuchApiKey rather than a silent success:
+  revoking a key that is gone is what a key revoked from another device
+  looks like, and a shell refreshing its list wants to be told
+```
+
+### Where the code is
+
+```text
+src/application/session.rs    Session, the phase read, the transitions,
+                              the routing table, the pre-open commands,
+                              EnrolmentError -> Failure
+src/application/lifecycle.rs  the open account's lifecycle commands, and
+                              the four AccountError kinds only they meet
+tests/session.rs              the phases, the routing, the refusals, the
+                              enrolment commands, the secrets claim
+tests/live_session.rs         #[ignore]d: the defaulted constructor
+                              against a real server, naming no crate but
+                              keepclone-core
 ```

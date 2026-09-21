@@ -40,7 +40,7 @@ pub use account::{
     TransferOutcome,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-pub use application::Application;
+pub use application::{Application, Phase, Session};
 /// The note model and the label entry a shell renders, as the document
 /// crate defines them; and the clock a shell may hand the account.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

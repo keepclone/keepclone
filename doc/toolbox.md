@@ -768,7 +768,7 @@ cd backend && python3 tool/smoke_test.py \
     --base-url http://localhost:8091 --web-url http://localhost:9091
 ```
 
-### `cd core && KEEPCLONE_SERVER_URL=<url> cargo test -p keepclone-core --test live_sync --test live_convergence --test live_account --test live_attachments -- --ignored`
+### `cd core && KEEPCLONE_SERVER_URL=<url> cargo test -p keepclone-core --test live_sync --test live_convergence --test live_account --test live_session --test live_attachments -- --ignored`
 
 **Who** both · **Reference**
 [`core/doc/architecture/sync.md`](../core/doc/architecture/sync.md#the-live-tests),
@@ -790,7 +790,12 @@ it. `live_account` drives the lifecycle: an account created, enrolled on,
 opened and bootstrapped through the facade alone, a second device joined
 with the recovery code, a passphrase letting a third one in, a wrong
 secret leaving no session, a device revoked by its row id, and a sign-out
-after which the same database cannot be unlocked. `live_attachments`
+after which the same database cannot be unlocked. `live_session` drives
+the same ground through the *application API* instead: one `dispatch`
+from a server address to an open account and back to none, over the
+session's defaulted ports — and it names no crate but `keepclone-core`,
+which is what says a native binding can reach a server through the
+facade alone. `live_attachments`
 drives the blob store: a picture attached on one device opened on a
 second, a removal that deletes it on the account, and an address a
 device deleted answered `blob_deleted` on both a download and an upload.
@@ -810,7 +815,8 @@ database volume.
 ```sh
 cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
     cargo test -p keepclone-core --test live_sync --test live_convergence \
-    --test live_account --test live_attachments -- --ignored
+    --test live_account --test live_session --test live_attachments \
+    -- --ignored
 ```
 
 ### `cd frontend && python3 tool/golden_path_check.py`

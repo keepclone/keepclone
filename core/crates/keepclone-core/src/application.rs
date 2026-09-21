@@ -29,19 +29,26 @@ mod cards;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod editor;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod lifecycle;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod name_order;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod notes;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod preview;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod session;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod views;
 
 pub use messages::{
-    Card, CardAttachment, CardPreview, Command, CoreEvent, Failure, Heading,
-    Line, Mark, Note, Operation, Origin, PassOutcome, PreviewLine, PreviewRun,
-    Reply, Span, ViewFilter, ViewSort,
+    ApiKey, Card, CardAttachment, CardPreview, Command, CoreEvent, Failure,
+    Heading, Line, Mark, Note, Operation, Origin, PassOutcome, Phase,
+    PreviewLine, PreviewRun, Reply, ServerDescription, Span, ViewFilter,
+    ViewSort,
 };
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub use session::Session;
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,6 +117,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::AttachmentBytes { hash } => {
                 return (self.attachment_bytes(&hash).await, Vec::new());
             }
+            other if lifecycle::owns(&other) => self.lifecycle(other).await,
             other if moves_the_account(&other) => {
                 return self.write_and_follow(command_id, other);
             }
@@ -511,9 +519,29 @@ fn moves_the_account(command: &Command) -> bool {
 fn not_a_write(command: &Command) -> Reply {
     Reply::Refused {
         failure: Failure::Internal {
-            message: format!("{command:?} was dispatched to the wrong half"),
+            message: format!(
+                "{} was dispatched to the wrong half",
+                variant_name(command)
+            ),
         },
     }
+}
+
+/// The variant's name and nothing more: the derived `Debug` cut at its
+/// first space, brace or bracket.
+///
+/// A payload may carry a passphrase or a recovery code and a variant
+/// name never can, so the message is built from the name alone. It is
+/// two lines rather than a table, so a variant added later owes it
+/// nothing.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn variant_name(of: &Command) -> String {
+    let printed = format!("{of:?}");
+    printed
+        .split([' ', '{', '('])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// How the pass ended, as the vocabulary says it. The two enums are one

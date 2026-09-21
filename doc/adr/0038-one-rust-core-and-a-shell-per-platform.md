@@ -12,9 +12,12 @@ built_note: >-
   the account's lifecycle — enrol, unlock, passphrase, recovery, devices —
   over the `SecureStore` port a shell fills (F103), beside the `Http` and
   `Clock` the engine already had; and the application API a shell drives
-  it through — the list and the editor session (F107, F108). Not built:
-  search, the `Lifecycle` port, the DOM shell, the re-plumbed Flutter
-  shell, and the deletion of the Dart underside.
+  it through — the list, the editor session, and that lifecycle as a
+  command vocabulary over a session with three explicit phases in front
+  of it, so one `dispatch` carries the whole path from a server address
+  to an open account (F107, F108, T026). Not built: search, the
+  `Lifecycle` port, the DOM shell, the re-plumbed Flutter shell, and the
+  deletion of the Dart underside.
 decided: 2026-09-16
 revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21]
 rationale:

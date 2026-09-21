@@ -76,15 +76,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         &self,
         base_url: &str,
     ) -> Result<ServerInfo, EnrolmentError> {
-        let answer = self
-            .get(base_url, SERVER_INFO_PATH, None)
-            .await?
-            .map_err(|_| EnrolmentError::NotAKeepcloneServer)?;
-        let info: ServerInfo = read(&answer, SERVER_INFO_PATH)?;
-        if info.service != "keepclone" {
-            return Err(EnrolmentError::NotAKeepcloneServer);
-        }
-        Ok(info)
+        server_info_over(&self.http, base_url).await
     }
 
     /// Creates an account and returns the only copy of its first API key.
@@ -96,14 +88,18 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
         &self,
         base_url: &str,
     ) -> Result<CreatedAccount, EnrolmentError> {
-        let answer = self
-            .post(base_url, ACCOUNTS_PATH, None, Vec::new())
-            .await?
-            .map_err(|refusal| match refusal.status {
-                403 => EnrolmentError::RegistrationClosed,
-                _ => EnrolmentError::unexpected(ACCOUNTS_PATH, refusal.status),
-            })?;
-        read(&answer, ACCOUNTS_PATH)
+        create_account_over(&self.http, base_url).await
+    }
+
+    /// The database this lifecycle holds, for a caller that has to read
+    /// what the device is bound to without giving the database up.
+    ///
+    /// Behind the same `cfg` as its one caller, the session: a browser
+    /// build has no session yet, and an accessor nothing calls there is
+    /// what `-D warnings` on the wasm line refuses.
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    pub(crate) fn storage(&self) -> &Storage {
+        &self.storage
     }
 
     /// Puts this device on the account `api_key` opens, and leaves it
@@ -539,6 +535,58 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
             .map_err(|error| EnrolmentError::Sync(error.to_string()))?;
         Ok(OpenedAccount { account, bootstrap })
     }
+}
+
+/// What the server at `base_url` says about itself, over the port
+/// alone.
+///
+/// It is the one call that needs no credentials, no database and no
+/// secret store — and no API version header, so an app below the
+/// server's floor can still read why (ADR-0029). Free of the
+/// [`Enrolment`] for the caller that holds an open account instead of
+/// one, and would otherwise have to give its database up to ask.
+pub(crate) async fn server_info_over<H: Http>(
+    http: &H,
+    base_url: &str,
+) -> Result<ServerInfo, EnrolmentError> {
+    let answer = call(
+        http,
+        base_url,
+        Method::Get,
+        SERVER_INFO_PATH,
+        None,
+        Vec::new(),
+    )
+    .await?
+    .map_err(|_| EnrolmentError::NotAKeepcloneServer)?;
+    let info: ServerInfo = read(&answer, SERVER_INFO_PATH)?;
+    if info.service != "keepclone" {
+        return Err(EnrolmentError::NotAKeepcloneServer);
+    }
+    Ok(info)
+}
+
+/// Creates an account and returns the only copy of its first API key,
+/// over the port alone. Nothing is prompted for and no key material
+/// exists yet: the enrolment that follows adopts the account.
+pub(crate) async fn create_account_over<H: Http>(
+    http: &H,
+    base_url: &str,
+) -> Result<CreatedAccount, EnrolmentError> {
+    let answer = call(
+        http,
+        base_url,
+        Method::Post,
+        ACCOUNTS_PATH,
+        None,
+        Vec::new(),
+    )
+    .await?
+    .map_err(|refusal| match refusal.status {
+        403 => EnrolmentError::RegistrationClosed,
+        _ => EnrolmentError::unexpected(ACCOUNTS_PATH, refusal.status),
+    })?;
+    read(&answer, ACCOUNTS_PATH)
 }
 
 /// What the secret store held when an enrolment started writing to it.

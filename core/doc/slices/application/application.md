@@ -47,15 +47,23 @@ src/application/editor.rs    the editor session: the note a screen
                  edits, every Operation it runs, undo and redo, the
                  carets the core holds, the two attachment operations,
                  and the refusals a shell answers
+src/application/session.rs   Session<S, H, C> in front of Application:
+                 the three phases, what each refuses, the way onto an
+                 account and off it, and EnrolmentError as a refusal
+src/application/lifecycle.rs the open account's lifecycle commands —
+                 the passphrase, the repair, the recovery kit, the keys
 tests/           the facade against the vectors, a file that survives a
                  close and a reopen, the account offline, device.rs and
                  enrolment.rs and account_keys.rs over the lifecycle,
                  account_sync.rs against the engine's FakeServer,
                  application.rs over the list half of the application
-                 API and application_editor.rs over the editor half,
-                 and live_sync.rs, live_convergence.rs and
-                 live_account.rs against a server over live_support/
-                 (every test ignored). support/ holds the hand-written
+                 API, application_editor.rs over the editor half and
+                 session.rs over the phases and the secrets claim, and
+                 live_sync.rs, live_convergence.rs, live_account.rs and
+                 live_session.rs against a server (every test ignored;
+                 live_session.rs names no crate but keepclone-core, and
+                 the others share live_support/). support/ holds the
+                 hand-written
                  SecureStore fake every one of them shares, and
                  support/two_devices.rs — two devices of one account
                  over one fake server — beside it
@@ -109,6 +117,16 @@ and windows, so the shell holds indices rather than notes.
 is the specification. The module is a sibling of `account/` rather than a
 crate of its own: both bindings already depend on this crate alone, so a
 crate would buy a slice, an edge and a manifest and nothing else.
+
+**The account's lifecycle is the same API, one state in front.**
+`Session<S, H, C>` owns what the device holds — a phase, the
+`Enrolment` or the open `Application` — and takes the same `Command`
+vocabulary through the same `dispatch`, so a shell has one entry point
+from a server address to an open account and a bridge has one to build.
+A command that does not fit the phase is refused rather than attempted.
+The ports are given once, where the session is constructed, and default
+to the platform's, which is what lets a native binding name this crate
+and nothing behind it.
 
 **`Account` is native only.** The engine sends through `reqwest`, which
 does not build for `wasm32-unknown-unknown`; the browser's `fetch`

@@ -45,6 +45,22 @@ impl fmt::Debug for SecretString {
     }
 }
 
+/// The one place a secret deliberately becomes bytes on the way out.
+///
+/// Written by hand rather than derived, so it is a line a reviewer can
+/// find: it exists because the vocabulary a shell speaks has to carry a
+/// passphrase in and a recovery code back, and the wire between the core
+/// and its shell is the only thing entitled to see one. `Debug` still
+/// redacts, which is what keeps every log line and every panic safe.
+impl serde::Serialize for SecretString {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
 impl<'de> serde::Deserialize<'de> for SecretString {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,

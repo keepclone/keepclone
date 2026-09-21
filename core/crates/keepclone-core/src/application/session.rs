@@ -1,0 +1,513 @@
+//! The device's session: which of three phases it is in, what each one
+//! accepts, and the one entry point every command goes through.
+//!
+//! [`crate::Application`] exists only once there is an open account, and
+//! every act of the lifecycle happens before that. A second vocabulary
+//! for the time before would give a shell two APIs and a bridge two
+//! entry points — which is what the message-shaped rule exists to
+//! prevent. So the session sits in front of the application and hands it
+//! what belongs to it.
+//!
+//! The specification is
+//! `core/doc/architecture/application-api.md` and
+//! `core/doc/architecture/account.md`.
+
+use std::mem;
+
+use keepclone_sync::{Clock, Http, NativeHttp};
+
+use super::Application;
+use super::messages::{
+    Command, CoreEvent, Failure, Phase, Reply, ServerDescription,
+};
+use crate::account::SystemClock;
+use crate::device::account_settings_id;
+use crate::enrolment::{
+    Enrolment, EnrolmentError, create_account_over, server_info_over,
+};
+use crate::ports::{
+    DEVICE_TOKEN_ENTRY, KEYRING_ENTRY, SecureStore, SecureStoreError,
+};
+use crate::storage::Storage;
+
+/// A device's whole life on an account, as one dispatch.
+///
+/// `H` and `C` default to the platform's, so a binding names this crate
+/// and nothing behind it; a browser worker and every test hand in their
+/// own. The defaults are safe only because this type is behind the same
+/// native `cfg` as [`Application`]: `SystemTime::now()` *compiles* for
+/// `wasm32-unknown-unknown` and panics when called, so a browser build
+/// that took the default would be green and dead.
+///
+/// Every port is held by the session rather than by what it is holding,
+/// because a session outlives both doors: it rebuilds an [`Enrolment`]
+/// when it leaves the open phase.
+pub struct Session<
+    S: SecureStore + Clone,
+    H: Http + Clone = NativeHttp,
+    C: Clock + Clone + 'static = SystemClock,
+> {
+    held: Held<S, H, C>,
+    phase: Phase,
+    http: H,
+    secrets: S,
+    clock: C,
+}
+
+/// What the session is holding: the lifecycle, or the open account.
+enum Held<S: SecureStore, H: Http, C: Clock + Clone + 'static> {
+    Closed(Enrolment<H, S>),
+    /// Boxed because an open account is several times the size of the
+    /// lifecycle beside it, and the session holds one of these per
+    /// process.
+    Open(Box<Application<H, C>>),
+    /// The hole a [`mem::replace`] leaves for the one statement between
+    /// taking one half out and putting the other back. It is also where
+    /// a transition that could not hand the database back ends up, and
+    /// every command then answers [`Failure::Internal`]: the process has
+    /// no database left to answer with, and saying so is the only
+    /// honest reply.
+    Moving,
+}
+
+impl<S: SecureStore + Clone> Session<S> {
+    /// Over the platform's HTTP client and clock.
+    ///
+    /// A store that cannot be reached here is an error and not a fourth
+    /// phase: a platform outage is not a place a shell routes to.
+    pub fn new(storage: Storage, secrets: S) -> Result<Self, EnrolmentError> {
+        Self::new_with(storage, secrets, NativeHttp::new(), SystemClock)
+    }
+}
+
+impl<S, H, C> Session<S, H, C>
+where
+    S: SecureStore + Clone,
+    H: Http + Clone,
+    C: Clock + Clone + 'static,
+{
+    /// As [`Session::new`], over the ports given by name.
+    pub fn new_with(
+        storage: Storage,
+        secrets: S,
+        http: H,
+        clock: C,
+    ) -> Result<Self, EnrolmentError> {
+        let enrolment = Enrolment::new(storage, http.clone(), secrets.clone())?;
+        Ok(Self {
+            held: Held::Closed(enrolment),
+            phase: Phase::NoAccount,
+            http,
+            secrets,
+            clock,
+        })
+    }
+
+    /// One command, its answer, and every event it raised.
+    ///
+    /// A command that does not fit the phase is refused rather than
+    /// attempted, so nothing it would have written is written. What fits
+    /// is either answered here or handed to the [`Application`]
+    /// unchanged.
+    pub async fn dispatch(
+        &mut self,
+        command_id: u32,
+        command: Command,
+    ) -> (Reply, Vec<CoreEvent>) {
+        if let Some(failure) = self.out_of_phase(&command) {
+            return (refused(failure), Vec::new());
+        }
+        match command {
+            Command::Start => self.start(command_id).await,
+            Command::Phase => (Reply::Phase { phase: self.phase }, Vec::new()),
+            Command::ServerInfo { base_url } => {
+                (self.server_info(&base_url).await, Vec::new())
+            }
+            Command::CreateAccount { base_url } => {
+                (self.create_account(&base_url).await, Vec::new())
+            }
+            Command::Enrol {
+                base_url,
+                api_key,
+                secret,
+            } => {
+                let secret = secret.as_ref().map(|secret| secret.reveal());
+                self.join(&base_url, api_key.reveal(), secret).await
+            }
+            Command::RestoreKeysAndEnrol { base_url, api_key } => {
+                self.repair_and_join(&base_url, api_key.reveal()).await
+            }
+            Command::Open { app_version } => self.open(&app_version).await,
+            Command::SignOut => self.sign_out().await,
+            other => self.delegate(command_id, other).await,
+        }
+    }
+
+    /// The whole routing rule: what each phase accepts, and what it
+    /// answers a command that does not fit.
+    ///
+    /// `Enrol` while merely enrolled is allowed on purpose — it is how a
+    /// device moves to another account, and the enrolment already
+    /// decides what that does to the database.
+    fn out_of_phase(&self, command: &Command) -> Option<Failure> {
+        if matches!(
+            command,
+            Command::Start
+                | Command::Phase
+                | Command::ServerInfo { .. }
+                | Command::SignOut
+        ) {
+            return None;
+        }
+        let joins = matches!(
+            command,
+            Command::Enrol { .. } | Command::RestoreKeysAndEnrol { .. }
+        );
+        match self.phase {
+            Phase::NoAccount => match command {
+                Command::CreateAccount { .. } => None,
+                _ if joins => None,
+                _ => Some(Failure::NoAccount),
+            },
+            Phase::Enrolled => match command {
+                Command::Open { .. } => None,
+                _ if joins => None,
+                _ => Some(Failure::AccountNotOpen),
+            },
+            Phase::Open => match command {
+                Command::Open { .. } => Some(Failure::AccountAlreadyOpen),
+                _ if joins => Some(Failure::AccountAlreadyOpen),
+                _ => None,
+            },
+        }
+    }
+
+    /// The shell is (re)starting: the phase is read off what the device
+    /// holds, and an open account drops every view it was holding.
+    ///
+    /// This is the one secret-store read per launch, and the only one:
+    /// [`Command::Phase`] answers what this settled, because a store
+    /// that changed underneath the process is a shell that restarted.
+    async fn start(&mut self, command_id: u32) -> (Reply, Vec<CoreEvent>) {
+        let settled = match self.settle().await {
+            Ok(settled) => settled,
+            Err(error) => return (refused(store_refusal(error)), Vec::new()),
+        };
+        // An open account's own `Start` seals what an editor holds open,
+        // so it is the half that can refuse. Its refusal is the answer:
+        // the phase is left where it was, because a session that could
+        // not be sealed is not a session that has been dropped.
+        if let Held::Open(application) = &mut self.held {
+            let answer = application.dispatch(command_id, Command::Start).await;
+            if matches!(answer.0, Reply::Refused { .. }) {
+                return answer;
+            }
+        }
+        (Reply::Started, self.moved_to(settled))
+    }
+
+    /// Which phase what this device holds adds up to.
+    ///
+    /// A device holding the keyring, the token and a database bound to
+    /// an account is enrolled; one missing any of the three is not —
+    /// which is also what a keychain that lost the keyring looks like,
+    /// and is treated the same on purpose.
+    async fn settle(&mut self) -> Result<Phase, SecureStoreError> {
+        let Held::Closed(enrolment) = &self.held else {
+            return Ok(self.phase);
+        };
+        let bound = account_settings_id(enrolment.storage())
+            .ok()
+            .flatten()
+            .is_some();
+        let keyring = self.secrets.read(KEYRING_ENTRY).await?.is_some();
+        let token = self.secrets.read(DEVICE_TOKEN_ENTRY).await?.is_some();
+        Ok(match bound && keyring && token {
+            true => Phase::Enrolled,
+            false => Phase::NoAccount,
+        })
+    }
+
+    /// Records the phase, and announces it exactly when it moved.
+    fn moved_to(&mut self, phase: Phase) -> Vec<CoreEvent> {
+        if self.phase == phase {
+            return Vec::new();
+        }
+        self.phase = phase;
+        vec![CoreEvent::PhaseChanged { phase }]
+    }
+
+    async fn server_info(&self, base_url: &str) -> Reply {
+        match server_info_over(&self.http, base_url).await {
+            Ok(info) => Reply::ServerDescribed {
+                server: described(&info),
+            },
+            Err(error) => refused(enrolment_refusal(error)),
+        }
+    }
+
+    async fn create_account(&self, base_url: &str) -> Reply {
+        match create_account_over(&self.http, base_url).await {
+            Ok(created) => Reply::AccountCreated {
+                account_id: created.account_id,
+                api_key: created.api_key,
+            },
+            Err(error) => refused(enrolment_refusal(error)),
+        }
+    }
+
+    /// Puts this device on an account, with the secret the user typed.
+    async fn join(
+        &mut self,
+        base_url: &str,
+        api_key: &str,
+        secret: Option<&str>,
+    ) -> (Reply, Vec<CoreEvent>) {
+        let mut enrolment = match self.closed() {
+            Ok(enrolment) => enrolment,
+            Err(failure) => return (refused(failure), Vec::new()),
+        };
+        let joined = enrolment.enrol(base_url, api_key, secret).await;
+        self.held = Held::Closed(enrolment);
+        self.enrolled(joined)
+    }
+
+    /// Puts key material the server lost back, and enrols on the
+    /// repaired account.
+    async fn repair_and_join(
+        &mut self,
+        base_url: &str,
+        api_key: &str,
+    ) -> (Reply, Vec<CoreEvent>) {
+        let mut enrolment = match self.closed() {
+            Ok(enrolment) => enrolment,
+            Err(failure) => return (refused(failure), Vec::new()),
+        };
+        let joined = enrolment.restore_keys(base_url, api_key).await;
+        self.held = Held::Closed(enrolment);
+        self.enrolled(joined)
+    }
+
+    fn enrolled(
+        &mut self,
+        joined: Result<crate::Enrolled, EnrolmentError>,
+    ) -> (Reply, Vec<CoreEvent>) {
+        match joined {
+            Ok(enrolled) => {
+                let events = self.moved_to(Phase::Enrolled);
+                (
+                    Reply::Enrolled {
+                        account_id: enrolled.account_id,
+                        device_id: enrolled.device_id,
+                    },
+                    events,
+                )
+            }
+            Err(error) => (refused(enrolment_refusal(error)), Vec::new()),
+        }
+    }
+
+    /// Opens the account and bootstraps it, which is one act: a freshly
+    /// enrolled device has to make that call, and offline is one of the
+    /// outcomes it reports rather than a failure.
+    async fn open(&mut self, app_version: &str) -> (Reply, Vec<CoreEvent>) {
+        let Held::Closed(enrolment) =
+            mem::replace(&mut self.held, Held::Moving)
+        else {
+            return (refused(lost()), Vec::new());
+        };
+        match enrolment
+            .open_account(app_version, self.clock.clone())
+            .await
+        {
+            Ok(opened) => {
+                let application = Application::new(opened.account);
+                self.held = Held::Open(Box::new(application));
+                let events = self.moved_to(Phase::Open);
+                let bootstrap = super::outcome_of(opened.bootstrap);
+                (Reply::Opened { bootstrap }, events)
+            }
+            Err(error) => (refused(enrolment_refusal(error)), Vec::new()),
+        }
+    }
+
+    /// Both secret-store entries gone and every table emptied, from
+    /// whichever phase it was asked in.
+    ///
+    /// On a device with no account it succeeds and changes nothing:
+    /// removing an entry that is not there is not an error, so a
+    /// sign-out run twice is a sign-out.
+    async fn sign_out(&mut self) -> (Reply, Vec<CoreEvent>) {
+        let mut enrolment = match self.closed() {
+            Ok(enrolment) => enrolment,
+            Err(failure) => return (refused(failure), Vec::new()),
+        };
+        let done = enrolment.sign_out().await;
+        self.held = Held::Closed(enrolment);
+        match done {
+            Ok(()) => (Reply::Done, self.moved_to(Phase::NoAccount)),
+            Err(error) => (refused(enrolment_refusal(error)), Vec::new()),
+        }
+    }
+
+    /// The application's own commands, unchanged — and the one thing the
+    /// session watches for in the answer.
+    async fn delegate(
+        &mut self,
+        command_id: u32,
+        command: Command,
+    ) -> (Reply, Vec<CoreEvent>) {
+        let Held::Open(application) = &mut self.held else {
+            return (refused(lost()), Vec::new());
+        };
+        let (reply, mut events) =
+            application.dispatch(command_id, command).await;
+        if says_signed_out(&reply) {
+            events.extend(self.the_server_signed_this_device_out().await);
+        }
+        (reply, events)
+    }
+
+    /// The server refuses this device's token.
+    ///
+    /// **The token entry alone goes.** The keyring and every record stay
+    /// where they are: the unsynced work on this device exists nowhere
+    /// else, and the keyring is the only thing that reads it. The
+    /// session does this itself rather than waiting to be told to, so a
+    /// refused call and a pass that ended signed out reach the same
+    /// place.
+    async fn the_server_signed_this_device_out(&mut self) -> Vec<CoreEvent> {
+        if self.secrets.remove(DEVICE_TOKEN_ENTRY).await.is_err() {
+            return Vec::new();
+        }
+        match self.closed() {
+            Ok(enrolment) => self.held = Held::Closed(enrolment),
+            Err(_) => return Vec::new(),
+        }
+        self.moved_to(Phase::NoAccount)
+    }
+
+    /// The lifecycle, whatever the session was holding: the open account
+    /// is closed and its database handed to a fresh [`Enrolment`] over
+    /// the same ports.
+    ///
+    /// **Every editor session is closed first, through the same call a
+    /// `Start` makes.** Closing a note is what brings the edit it owes
+    /// due; a session merely dropped leaves that edit sitting past every
+    /// pass, which on the revocation path — where the records stay —
+    /// would be work this device goes on holding and never sends. A
+    /// close that fails hands the account back untouched rather than
+    /// giving the database up.
+    fn closed(&mut self) -> Result<Enrolment<H, S>, Failure> {
+        match mem::replace(&mut self.held, Held::Moving) {
+            Held::Closed(enrolment) => Ok(enrolment),
+            Held::Open(mut application) => {
+                if let Err(error) = application.close_every_editor() {
+                    self.held = Held::Open(application);
+                    return Err(super::refusal(error));
+                }
+                let storage = application.into_account().close();
+                Enrolment::new(storage, self.http.clone(), self.secrets.clone())
+                    .map_err(enrolment_refusal)
+            }
+            Held::Moving => Err(lost()),
+        }
+    }
+}
+
+/// Whether the answer says the server has stopped accepting this
+/// device: a refusal on a call that carried the token, or a pass that
+/// ended there.
+fn says_signed_out(reply: &Reply) -> bool {
+    matches!(
+        reply,
+        Reply::Refused {
+            failure: Failure::SignedOut
+        } | Reply::PassFinished {
+            outcome: super::PassOutcome::SignedOut
+        }
+    )
+}
+
+/// What the server said about itself, with the verdict derived here.
+///
+/// The floor is compared against the generation this build speaks, in
+/// this one place: the authenticated calls derive the same verdict from
+/// the same constant, and two surfaces deriving it apart is how they
+/// come to disagree.
+fn described(info: &crate::ServerInfo) -> ServerDescription {
+    let mine = keepclone_sync::wire::API_VERSION;
+    ServerDescription {
+        registration_open: info.registration_open,
+        api_version: info.api_version,
+        min_api_version: info.min_api_version,
+        this_app_api_version: mine,
+        too_old: info.min_api_version > mine,
+    }
+}
+
+fn refused(failure: Failure) -> Reply {
+    Reply::Refused { failure }
+}
+
+/// The session was left holding nothing, which only a transition that
+/// could not hand the database back does. Not a state a shell branches
+/// on — a defect, and the message is what a bug report needs.
+fn lost() -> Failure {
+    Failure::Internal {
+        message: "the session is holding no database".to_owned(),
+    }
+}
+
+/// The platform's own message, and never a value the core asked the
+/// store to keep: the two states a person can act on get a variant each
+/// rather than falling into `Internal`, which a shell does not branch
+/// on.
+fn store_refusal(error: SecureStoreError) -> Failure {
+    match error {
+        SecureStoreError::Unavailable(message) => {
+            Failure::SecureStoreUnavailable { message }
+        }
+        SecureStoreError::Refused(message) => {
+            Failure::SecureStoreRefused { message }
+        }
+    }
+}
+
+/// The lifecycle's error as the refusal a shell acts on.
+///
+/// Every state a person can be told about has a variant of its own; what
+/// is left is a defect, and carries a message rather than a name a shell
+/// would have to branch on. No arm interpolates a secret — the closest,
+/// `Refused`, carries what the *server* said.
+fn enrolment_refusal(error: EnrolmentError) -> Failure {
+    match error {
+        EnrolmentError::Unreachable => Failure::Offline,
+        EnrolmentError::ServerUnavailable { status } => {
+            Failure::ServerUnavailable { status }
+        }
+        EnrolmentError::UpgradeRequired { min_api_version } => {
+            Failure::UpgradeRequired { min_api_version }
+        }
+        EnrolmentError::NotAKeepcloneServer => Failure::NotAKeepcloneServer,
+        EnrolmentError::RegistrationClosed => Failure::RegistrationClosed,
+        EnrolmentError::InvalidApiKey => Failure::InvalidApiKey,
+        EnrolmentError::SignedOut => Failure::SignedOut,
+        EnrolmentError::SecretRequired => Failure::SecretRequired,
+        EnrolmentError::WrongSecret => Failure::WrongSecret,
+        EnrolmentError::KeysSetByAnotherDevice => {
+            Failure::KeysSetByAnotherDevice
+        }
+        EnrolmentError::AccountHasRecords => Failure::AccountHasRecords,
+        EnrolmentError::KeyringNotHeld => Failure::KeyringNotHeld,
+        EnrolmentError::NotEnrolled => Failure::NoAccount,
+        EnrolmentError::KeysUnusable => Failure::KeysUnusable,
+        EnrolmentError::Refused { status, error } => {
+            Failure::ServerRefused { status, error }
+        }
+        EnrolmentError::SecureStore(error) => store_refusal(error),
+        other => Failure::Internal {
+            message: other.to_string(),
+        },
+    }
+}

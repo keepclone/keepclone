@@ -15,6 +15,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::secret::SecretString;
+
 /// What a shell asks the core to do. Every one of them is answered by
 /// exactly one [`Reply`], and the envelope the binding carries names
 /// which command it answered.
@@ -140,6 +142,70 @@ pub enum Command {
     /// (ADR-0014 §6). Changes nothing.
     AttachmentBytes {
         hash: String,
+    },
+    /// Which of the three phases this device is in, as the last command
+    /// settled it. It re-reads nothing: a secret store that changed
+    /// under the process is a shell that restarted, and that sends
+    /// [`Command::Start`].
+    Phase,
+    /// What the server at `base_url` says about itself, before any
+    /// secret is typed into it. The one command that needs no account.
+    ServerInfo {
+        base_url: String,
+    },
+    /// Creates an account and answers the only copy of its first API
+    /// key. Nothing is enrolled by it; the [`Command::Enrol`] that
+    /// follows is what adopts the account.
+    CreateAccount {
+        base_url: String,
+    },
+    /// Puts this device on the account `api_key` opens. `secret` is the
+    /// passphrase or the recovery code the user typed — one field,
+    /// because a shell that had to choose would be guessing which the
+    /// account has — and `None` where there is nothing to type.
+    Enrol {
+        base_url: String,
+        api_key: SecretString,
+        secret: Option<SecretString>,
+    },
+    /// Puts back key material the server lost, from the keyring this
+    /// device still holds, and enrols on the repaired account.
+    RestoreKeysAndEnrol {
+        base_url: String,
+        api_key: SecretString,
+    },
+    /// Opens the account this device is enrolled on, and bootstraps it.
+    Open {
+        app_version: String,
+    },
+    /// Both secret-store entries gone and every table emptied. The
+    /// server is not told, and the row it lists stays on the account.
+    SignOut,
+    /// Whether the account carries a passphrase wrap, read from the
+    /// server rather than from this device. It is also what raises the
+    /// keys-missing banner: an account whose material the server lost
+    /// refuses this with [`Failure::NoKeyMaterial`].
+    Passphrase,
+    /// Sets the account's passphrase, or replaces the one in force.
+    /// `current` is the passphrase or the recovery code, and may be
+    /// `None` only while the account has no passphrase.
+    SetPassphrase {
+        current: Option<SecretString>,
+        passphrase: SecretString,
+    },
+    RemovePassphrase {
+        current: Option<SecretString>,
+    },
+    /// The repair a device that is already signed in makes: the
+    /// account's key material put back from the keyring it holds.
+    RestoreKeys,
+    /// Mints an API key and answers it beside this device's recovery
+    /// code — the kit, as one thing.
+    RecoveryKit,
+    ApiKeys,
+    MintApiKey,
+    RevokeApiKey {
+        key_id: String,
     },
 }
 
@@ -315,6 +381,45 @@ pub enum Reply {
     Bytes {
         bytes: Vec<u8>,
     },
+    Phase {
+        phase: Phase,
+    },
+    ServerDescribed {
+        server: ServerDescription,
+    },
+    AccountCreated {
+        account_id: String,
+        api_key: SecretString,
+    },
+    Enrolled {
+        account_id: String,
+        device_id: String,
+    },
+    /// The account is open. `bootstrap` is how the first pass went as it
+    /// opened; offline is one of those outcomes and not a failure.
+    Opened {
+        bootstrap: PassOutcome,
+    },
+    Passphrase {
+        set: bool,
+    },
+    /// `already_restored` is a repair another device made first, which
+    /// leaves the account holding its keys either way.
+    KeysRestored {
+        already_restored: bool,
+    },
+    RecoveryKit {
+        server_url: String,
+        api_key: SecretString,
+        recovery_code: SecretString,
+    },
+    ApiKeys {
+        keys: Vec<ApiKey>,
+    },
+    ApiKeyMinted {
+        key_id: String,
+        api_key: SecretString,
+    },
 }
 
 /// Why a command was refused. Each names a state a list can actually
@@ -408,6 +513,50 @@ pub enum Failure {
         expected: String,
         actual: String,
     },
+    /// A command that needs an account, on a device that has none.
+    NoAccount,
+    /// The device is enrolled and the account has not been opened.
+    AccountNotOpen,
+    /// [`Command::Open`], [`Command::Enrol`] or
+    /// [`Command::RestoreKeysAndEnrol`] on an account already open.
+    AccountAlreadyOpen,
+    NotAKeepcloneServer,
+    RegistrationClosed,
+    InvalidApiKey,
+    /// The account has keys and nothing was typed to open them with.
+    SecretRequired,
+    /// Says nothing more, on purpose: telling a bad secret from a bad
+    /// document only helps someone guessing.
+    WrongSecret,
+    KeysSetByAnotherDevice,
+    /// The account has records and no keys: a device still holding the
+    /// keyring has to put them back rather than adopt it afresh.
+    AccountHasRecords,
+    KeyringNotHeld,
+    /// The server holds no key material for the account. A repair is the
+    /// answer, not a re-enrolment.
+    NoKeyMaterial,
+    /// Key material that could not be built, read or written.
+    KeysUnusable,
+    NoSuchApiKey {
+        key_id: String,
+    },
+    /// A refusal no variant here has a better name for, kept with what
+    /// the server said so a bug report carries it.
+    ServerRefused {
+        status: u16,
+        error: String,
+    },
+    /// There is no secret store to talk to: none in this worker, or a
+    /// device that has not been unlocked since it booted. `message` is
+    /// the platform's own and never a value the core asked it to keep.
+    SecureStoreUnavailable {
+        message: String,
+    },
+    /// The store answered and would not do it.
+    SecureStoreRefused {
+        message: String,
+    },
 }
 
 /// What the core tells a shell without being asked. One enum, carried by
@@ -430,6 +579,13 @@ pub enum CoreEvent {
         origin: Origin,
     },
     StatusChanged,
+    /// The device moved between phases. It carries the phase rather than
+    /// asking the shell to come back for it, because a phase is what a
+    /// shell *routes* on: a payload-free event would cost a round trip
+    /// on every route change.
+    PhaseChanged {
+        phase: Phase,
+    },
 }
 
 /// What moved the account: this shell's own command coming back, or
@@ -635,4 +791,56 @@ pub struct Span {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+}
+
+/// Where this device stands between a server address and an open
+/// account. A shell routes its screens on it and nothing else.
+///
+/// There is no locked phase, because there is no lock in this product:
+/// nothing gates an enrolled device from opening its account, and the
+/// passphrase is asked of a *new* device adopting the account's keys.
+/// `Enrolled` is where a gate would later go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Phase {
+    /// No keyring, or no token, or a database bound to no account.
+    NoAccount,
+    /// All three held; the account is not open.
+    Enrolled,
+    Open,
+}
+
+/// What a server says about itself, and whether this build can speak to
+/// it.
+///
+/// It carries the verdict *and* both numbers: `too_old` is the branch a
+/// shell takes, and the numbers are the sentence it shows. Deriving the
+/// floor in a second place is how two surfaces come to disagree about
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerDescription {
+    /// Whether this server lets anyone create an account on it.
+    pub registration_open: bool,
+    /// The generation the server speaks.
+    pub api_version: u32,
+    /// The oldest generation it still answers.
+    pub min_api_version: u32,
+    /// The generation this build speaks.
+    pub this_app_api_version: u32,
+    /// This build is below that server's floor, which no retry fixes.
+    pub too_old: bool,
+}
+
+/// One API key, described without revealing it: the server keeps a hash
+/// and cannot show a key again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKey {
+    pub id: String,
+    /// As the server timestamps it. Nothing in the core parses one, so
+    /// no date library is owed for a list a shell only prints.
+    pub created_at: String,
+    /// `None` for a key nothing has enrolled with yet.
+    pub last_used_at: Option<String>,
 }

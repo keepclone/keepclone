@@ -1,0 +1,1344 @@
+//! The session in front of the application: the three phases, what each
+//! one refuses, the way onto an account and off it again, and the rule
+//! that no secret reaches a string this API hands out.
+//!
+//! What the enrolment ladder *does* is `enrolment.rs` and
+//! `account_keys.rs`, which are not edited here. These tests are about
+//! what the command layer adds on top of it: the mapping, the phase
+//! gate, and the secrets.
+#![allow(clippy::unwrap_used)]
+
+// The engine's fake server, shared rather than copied: the lifecycle is
+// tested against the same wire the engine is.
+#[path = "../../keepclone-sync/tests/support/fake_server.rs"]
+#[allow(dead_code)]
+mod fake_server;
+mod support;
+
+use fake_server::FakeServer;
+use keepclone_core::application::{
+    Command, CoreEvent, Failure, Operation, PassOutcome, Reply, ViewFilter,
+    ViewSort,
+};
+use keepclone_core::{
+    Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, Phase,
+    SecretString, SecureStore, Session, Storage,
+};
+use keepclone_crypto::vault;
+use keepclone_sync::{Http, Request, Response, Unreachable};
+use support::{FakeSecureStore, ManualClock, block_on, temporary_location};
+
+const SERVER: &str = "https://notes.test";
+const APP_VERSION: &str = "1.0.0";
+
+/// A secret a test types in, distinctive enough that finding it in any
+/// string this API produced is proof and not a coincidence.
+const TYPED_SECRET: &str = "correct-horse-battery-staple-9f21";
+
+type Shell = Session<FakeSecureStore, FakeServer, ManualClock>;
+
+/// One device: its own database file and secret store, against a server.
+struct Device {
+    server: FakeServer,
+    secrets: FakeSecureStore,
+    location: String,
+}
+
+impl Device {
+    fn new(server: &FakeServer) -> Self {
+        Self {
+            server: server.clone(),
+            secrets: FakeSecureStore::new(),
+            location: temporary_location(),
+        }
+    }
+
+    /// The session over a freshly opened database, as a launch of the
+    /// app would build it. Only one at a time: two sessions would be two
+    /// handles on one file.
+    fn session(&self) -> Shell {
+        self.session_against(&self.server)
+    }
+
+    fn session_against<H: Http + Clone>(
+        &self,
+        http: &H,
+    ) -> Session<FakeSecureStore, H, ManualClock> {
+        let storage = Storage::open(&self.location).unwrap();
+        Session::new_with(
+            storage,
+            self.secrets.clone(),
+            http.clone(),
+            ManualClock::new(),
+        )
+        .unwrap()
+    }
+
+    fn storage(&self) -> Storage {
+        let mut storage = Storage::open(&self.location).unwrap();
+        storage.migrate().unwrap();
+        storage
+    }
+
+    /// Whether this database is still the account's. It is the row a
+    /// sign-out empties along with every record, and the one a
+    /// revocation deliberately leaves — so it says which of the two
+    /// happened here.
+    fn still_bound(&self) -> bool {
+        let storage = self.storage();
+        keepclone_core::account_settings_id(&storage)
+            .unwrap()
+            .is_some()
+    }
+}
+
+fn send(shell: &mut Shell, command: Command) -> Reply {
+    block_on(shell.dispatch(1, command)).0
+}
+
+fn send_watched(
+    shell: &mut Shell,
+    command: Command,
+) -> (Reply, Vec<CoreEvent>) {
+    block_on(shell.dispatch(1, command))
+}
+
+fn phase_of(shell: &mut Shell) -> Phase {
+    match send(shell, Command::Phase) {
+        Reply::Phase { phase } => phase,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn failure_of(reply: Reply) -> Failure {
+    match reply {
+        Reply::Refused { failure } => failure,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// An account created and adopted through the session's own commands,
+/// answering the key it was created with.
+fn create_account(shell: &mut Shell) -> SecretString {
+    let reply = send(
+        shell,
+        Command::CreateAccount {
+            base_url: SERVER.to_owned(),
+        },
+    );
+    match reply {
+        Reply::AccountCreated { api_key, .. } => api_key,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn enrol_with(
+    shell: &mut Shell,
+    api_key: &SecretString,
+    secret: Option<&str>,
+) -> Reply {
+    send(
+        shell,
+        Command::Enrol {
+            base_url: SERVER.to_owned(),
+            api_key: api_key.clone(),
+            secret: secret.map(SecretString::from),
+        },
+    )
+}
+
+/// The device on a brand new account of its own, enrolled but not open.
+fn enrolled(shell: &mut Shell) {
+    let api_key = create_account(shell);
+    let reply = enrol_with(shell, &api_key, None);
+    assert!(matches!(reply, Reply::Enrolled { .. }), "{reply:?}");
+}
+
+fn opened(shell: &mut Shell) {
+    let reply = send(
+        shell,
+        Command::Open {
+            app_version: APP_VERSION.to_owned(),
+        },
+    );
+    assert!(matches!(reply, Reply::Opened { .. }), "{reply:?}");
+}
+
+/// A server that is not one: it answers, and what it answers is not a
+/// keepclone server's `/server/info`.
+#[derive(Clone)]
+struct CannedServer {
+    body: &'static str,
+}
+
+impl Http for CannedServer {
+    async fn send(&self, _request: Request) -> Result<Response, Unreachable> {
+        Ok(Response {
+            status: 200,
+            body: self.body.as_bytes().to_vec(),
+        })
+    }
+}
+
+/// What the server says about itself, asked through the session.
+fn described<H: Http + Clone>(
+    shell: &mut Session<FakeSecureStore, H, ManualClock>,
+) -> Reply {
+    block_on(shell.dispatch(
+        1,
+        Command::ServerInfo {
+            base_url: SERVER.to_owned(),
+        },
+    ))
+    .0
+}
+
+// ---------------------------------------------------------------- phases
+
+#[test]
+fn a_device_with_nothing_on_it_is_in_the_no_account_phase() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+
+    let (reply, events) = send_watched(&mut shell, Command::Start);
+
+    assert!(matches!(reply, Reply::Started), "{reply:?}");
+    assert_eq!(events, Vec::new(), "nothing moved, so nothing is announced");
+    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+}
+
+#[test]
+fn a_device_holding_the_keyring_the_token_and_a_bound_database_is_enrolled() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    drop(shell);
+
+    // A second launch of the app over the same database and store.
+    let mut restarted = device.session();
+    let (_, events) = send_watched(&mut restarted, Command::Start);
+
+    assert_eq!(phase_of(&mut restarted), Phase::Enrolled);
+    assert_eq!(
+        events,
+        vec![CoreEvent::PhaseChanged {
+            phase: Phase::Enrolled
+        }]
+    );
+}
+
+#[test]
+fn a_device_whose_keychain_lost_the_keyring_is_not_enrolled() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    drop(shell);
+    block_on(device.secrets.remove(KEYRING_ENTRY)).unwrap();
+
+    let mut restarted = device.session();
+    send(&mut restarted, Command::Start);
+
+    assert_eq!(phase_of(&mut restarted), Phase::NoAccount);
+}
+
+#[test]
+fn a_device_whose_keychain_lost_the_token_is_not_enrolled() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    drop(shell);
+    block_on(device.secrets.remove(DEVICE_TOKEN_ENTRY)).unwrap();
+
+    let mut restarted = device.session();
+    send(&mut restarted, Command::Start);
+
+    assert_eq!(phase_of(&mut restarted), Phase::NoAccount);
+}
+
+#[test]
+fn a_database_bound_to_no_account_is_not_enrolled_whatever_the_store_holds() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    device.secrets.put(KEYRING_ENTRY, "{}");
+    device.secrets.put(DEVICE_TOKEN_ENTRY, "a-token");
+
+    let mut shell = device.session();
+    send(&mut shell, Command::Start);
+
+    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+}
+
+#[test]
+fn an_account_command_on_an_enrolled_device_is_refused_and_moves_nothing() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    let before = device.secrets.names();
+
+    for command in account_commands() {
+        let refused = send(&mut shell, command.clone());
+        assert_eq!(
+            failure_of(refused),
+            Failure::AccountNotOpen,
+            "{command:?} needs the account open"
+        );
+    }
+
+    assert_eq!(device.secrets.names(), before, "nothing was written");
+    assert_eq!(phase_of(&mut shell), Phase::Enrolled);
+    assert!(
+        server.enrolled_device_ids().len() == 1,
+        "and nothing reached the server"
+    );
+}
+
+/// Every command that needs an open account, the editor session's
+/// included: the routing rule is over what a command needs, not over a
+/// list one unit keeps up to date.
+fn account_commands() -> Vec<Command> {
+    let note_id = "a-note".to_owned();
+    vec![
+        Command::CreateNote,
+        Command::OpenView {
+            sort: ViewSort::Manual,
+            filter: ViewFilter::Notes,
+        },
+        Command::SyncPass,
+        Command::OpenNote {
+            note_id: note_id.clone(),
+        },
+        Command::CloseNote {
+            note_id: note_id.clone(),
+        },
+        Command::Note {
+            note_id: note_id.clone(),
+        },
+        Command::Edit {
+            note_id: note_id.clone(),
+            operation: Operation::InsertText {
+                at: 0,
+                text: "typed".to_owned(),
+            },
+        },
+        Command::Undo {
+            note_id: note_id.clone(),
+        },
+        Command::Redo {
+            note_id: note_id.clone(),
+        },
+        Command::HoldCaret {
+            note_id: note_id.clone(),
+            at: 0,
+        },
+        Command::ResolveCaret {
+            note_id,
+            anchor_id: 1,
+        },
+        Command::AttachmentBytes {
+            hash: "a-hash".to_owned(),
+        },
+        Command::Passphrase,
+        Command::RecoveryKit,
+        Command::ApiKeys,
+    ]
+}
+
+#[test]
+fn every_account_command_on_a_device_with_no_account_says_so() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+
+    for command in account_commands() {
+        let refused = send(&mut shell, command.clone());
+        assert_eq!(
+            failure_of(refused),
+            Failure::NoAccount,
+            "{command:?} needs an account"
+        );
+    }
+
+    let refused = send(
+        &mut shell,
+        Command::Open {
+            app_version: APP_VERSION.to_owned(),
+        },
+    );
+    assert_eq!(failure_of(refused), Failure::NoAccount);
+}
+
+#[test]
+fn opening_an_account_that_is_already_open_is_refused() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+
+    let refused = send(
+        &mut shell,
+        Command::Open {
+            app_version: APP_VERSION.to_owned(),
+        },
+    );
+
+    assert_eq!(failure_of(refused), Failure::AccountAlreadyOpen);
+    assert_eq!(phase_of(&mut shell), Phase::Open);
+}
+
+#[test]
+fn joining_another_account_while_one_is_open_is_refused() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+
+    let refused = enrol_with(
+        &mut shell,
+        &SecretString::from(server.mint_api_key()),
+        None,
+    );
+    assert_eq!(failure_of(refused), Failure::AccountAlreadyOpen);
+
+    let refused = send(
+        &mut shell,
+        Command::RestoreKeysAndEnrol {
+            base_url: SERVER.to_owned(),
+            api_key: SecretString::from(server.mint_api_key()),
+        },
+    );
+    assert_eq!(failure_of(refused), Failure::AccountAlreadyOpen);
+}
+
+#[test]
+fn every_transition_announces_its_phase_once_and_a_still_command_none() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+
+    let api_key = create_account(&mut shell);
+    let (_, joined) = send_watched(
+        &mut shell,
+        Command::Enrol {
+            base_url: SERVER.to_owned(),
+            api_key,
+            secret: None,
+        },
+    );
+    let (_, opening) = send_watched(
+        &mut shell,
+        Command::Open {
+            app_version: APP_VERSION.to_owned(),
+        },
+    );
+    let (_, reading) = send_watched(&mut shell, Command::Phase);
+    let (_, leaving) = send_watched(&mut shell, Command::SignOut);
+
+    assert_eq!(
+        joined,
+        vec![CoreEvent::PhaseChanged {
+            phase: Phase::Enrolled
+        }]
+    );
+    assert_eq!(
+        opening,
+        vec![CoreEvent::PhaseChanged { phase: Phase::Open }]
+    );
+    assert_eq!(reading, Vec::new(), "a read moved nothing");
+    assert_eq!(
+        leaving,
+        vec![CoreEvent::PhaseChanged {
+            phase: Phase::NoAccount
+        }]
+    );
+}
+
+#[test]
+fn a_view_opened_before_a_start_is_gone_after_it() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let view_id = match send(
+        &mut shell,
+        Command::OpenView {
+            sort: ViewSort::Manual,
+            filter: ViewFilter::Notes,
+        },
+    ) {
+        Reply::ViewOpened { view_id } => view_id,
+        other => panic!("{other:?}"),
+    };
+
+    send(&mut shell, Command::Start);
+    let refused = send(&mut shell, Command::ViewCount { view_id });
+
+    assert!(
+        matches!(failure_of(refused), Failure::NoSuchView { .. }),
+        "the restart dropped the view"
+    );
+    assert_eq!(phase_of(&mut shell), Phase::Open, "and kept the account");
+}
+
+// -------------------------------------------------------------- sign-out
+
+#[test]
+fn a_sign_out_on_a_device_with_no_account_succeeds_and_changes_nothing() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+
+    let (reply, events) = send_watched(&mut shell, Command::SignOut);
+
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(events, Vec::new());
+    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+}
+
+#[test]
+fn a_sign_out_from_an_open_account_leaves_neither_entry_and_no_records() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    send(&mut shell, Command::CreateNote);
+
+    let reply = send(&mut shell, Command::SignOut);
+
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(device.secrets.names(), Vec::<String>::new());
+    drop(shell);
+    assert!(!device.still_bound(), "every table was emptied");
+}
+
+#[test]
+fn a_sign_out_from_an_enrolled_device_leaves_neither_entry() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+
+    let reply = send(&mut shell, Command::SignOut);
+
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(device.secrets.names(), Vec::<String>::new());
+}
+
+#[test]
+fn a_server_side_sign_out_drops_the_token_and_keeps_the_keyring() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    send(&mut shell, Command::CreateNote);
+
+    server.answer_every_request_with(Some(401));
+    let (reply, events) = send_watched(&mut shell, Command::SyncPass);
+
+    assert_eq!(
+        reply,
+        Reply::PassFinished {
+            outcome: PassOutcome::SignedOut
+        }
+    );
+    assert!(
+        events.contains(&CoreEvent::PhaseChanged {
+            phase: Phase::NoAccount
+        }),
+        "{events:?}"
+    );
+    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    assert_eq!(
+        device.secrets.names(),
+        vec![KEYRING_ENTRY.to_owned()],
+        "the token alone went"
+    );
+    drop(shell);
+    assert!(
+        device.still_bound(),
+        "the records stay: nothing else can read the unsynced work"
+    );
+}
+
+#[test]
+fn a_refused_account_call_reaches_the_same_place_as_a_refused_pass() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let token = device.secrets.peek(DEVICE_TOKEN_ENTRY).unwrap();
+
+    server.revoke_token(&token);
+    let (reply, events) = send_watched(&mut shell, Command::Passphrase);
+
+    assert_eq!(failure_of(reply), Failure::SignedOut);
+    assert_eq!(
+        events,
+        vec![CoreEvent::PhaseChanged {
+            phase: Phase::NoAccount
+        }]
+    );
+    assert_eq!(
+        device.secrets.names(),
+        vec![KEYRING_ENTRY.to_owned()],
+        "the token alone went"
+    );
+    drop(shell);
+    assert!(device.still_bound());
+}
+
+// ------------------------------------------------- the way onto an account
+
+#[test]
+fn a_server_is_described_with_the_version_floor_settled_here() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+
+    let reply = described(&mut shell);
+
+    let Reply::ServerDescribed { server } = reply else {
+        panic!("{reply:?}")
+    };
+    assert!(server.registration_open);
+    assert_eq!(server.min_api_version, 1);
+    assert!(
+        !server.too_old,
+        "this build speaks {} and the floor is {}",
+        server.this_app_api_version, server.min_api_version
+    );
+}
+
+#[test]
+fn a_server_whose_floor_is_above_this_build_says_the_app_is_too_old() {
+    let above = CannedServer {
+        body: r#"{"service":"keepclone","registration_open":true,
+                  "api_version":9,"min_api_version":9}"#,
+    };
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session_against(&above);
+
+    let reply = described(&mut shell);
+
+    let Reply::ServerDescribed { server } = reply else {
+        panic!("{reply:?}")
+    };
+    assert!(server.too_old);
+    assert_eq!(server.min_api_version, 9);
+    assert!(server.this_app_api_version < 9, "and says what this one is");
+}
+
+#[test]
+fn an_address_that_is_not_a_keepclone_server_says_so() {
+    let elsewhere = CannedServer {
+        body: r#"{"service":"something-else","registration_open":true,
+                  "api_version":1,"min_api_version":1}"#,
+    };
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session_against(&elsewhere);
+
+    let reply = described(&mut shell);
+
+    assert_eq!(failure_of(reply), Failure::NotAKeepcloneServer);
+}
+
+#[test]
+fn a_server_below_this_builds_floor_is_an_upgrade_and_never_a_bad_key() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    server.answer_every_request_with(Some(426));
+
+    let refused = enrol_with(&mut shell, &SecretString::from("any-key"), None);
+
+    assert!(
+        matches!(failure_of(refused), Failure::UpgradeRequired { .. }),
+        "a 426 on the enrol call is the floor and not the key"
+    );
+}
+
+#[test]
+fn a_wrong_secret_says_nothing_more_than_that() {
+    let server = FakeServer::new();
+    let first = Device::new(&server);
+    let mut shell = first.session();
+    enrolled(&mut shell);
+    drop(shell);
+
+    let second = Device::new(&server);
+    let mut joining = second.session();
+    let refused = enrol_with(
+        &mut joining,
+        &SecretString::from(server.mint_api_key()),
+        Some(TYPED_SECRET),
+    );
+
+    assert_eq!(failure_of(refused), Failure::WrongSecret);
+    assert_eq!(second.secrets.names(), Vec::<String>::new());
+    assert_eq!(phase_of(&mut joining), Phase::NoAccount);
+}
+
+#[test]
+fn a_second_device_joins_with_the_recovery_code_it_was_given() {
+    let server = FakeServer::new();
+    let first = Device::new(&server);
+    let mut shell = first.session();
+    enrolled(&mut shell);
+    let code = keepclone_crypto::keyring::Keyring::decode(
+        first.secrets.peek(KEYRING_ENTRY).unwrap().as_bytes(),
+    )
+    .unwrap()
+    .recovery_code
+    .clone();
+    drop(shell);
+
+    let second = Device::new(&server);
+    let mut joining = second.session();
+    let reply = enrol_with(
+        &mut joining,
+        &SecretString::from(server.mint_api_key()),
+        Some(&code),
+    );
+
+    assert!(matches!(reply, Reply::Enrolled { .. }), "{reply:?}");
+    assert_eq!(phase_of(&mut joining), Phase::Enrolled);
+}
+
+#[test]
+fn each_way_onto_an_account_can_fail_has_a_refusal_of_its_own() {
+    let mut met: Vec<Failure> = Vec::new();
+
+    // Offline, and a server that is not serving.
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    server.set_unreachable(true);
+    met.push(failure_of(described(&mut shell)));
+    server.set_unreachable(false);
+    server.answer_every_request_with(Some(503));
+    met.push(failure_of(described(&mut shell)));
+    server.answer_every_request_with(Some(426));
+    met.push(failure_of(described(&mut shell)));
+    server.answer_every_request_with(None);
+
+    // An address that answers as something else.
+    let elsewhere = CannedServer {
+        body: r#"{"service":"something-else","registration_open":true,
+                  "api_version":1,"min_api_version":1}"#,
+    };
+    let mut wrong = device.session_against(&elsewhere);
+    met.push(failure_of(described(&mut wrong)));
+    drop(wrong);
+
+    // A server that creates no accounts, and a key it does not know.
+    server.set_registration_open(false);
+    met.push(failure_of(send(
+        &mut shell,
+        Command::CreateAccount {
+            base_url: SERVER.to_owned(),
+        },
+    )));
+    server.set_registration_open(true);
+    met.push(failure_of(enrol_with(
+        &mut shell,
+        &SecretString::from("a-key-this-server-never-minted"),
+        None,
+    )));
+
+    // The repair asked of a device that holds no keyring.
+    met.push(failure_of(send(
+        &mut shell,
+        Command::RestoreKeysAndEnrol {
+            base_url: SERVER.to_owned(),
+            api_key: SecretString::from(server.mint_api_key()),
+        },
+    )));
+    drop(shell);
+
+    // An account with keys, joined with nothing typed and with the
+    // wrong thing typed.
+    let first = Device::new(&server);
+    let mut adopting = first.session();
+    enrolled(&mut adopting);
+    drop(adopting);
+    let second = Device::new(&server);
+    let mut joining = second.session();
+    met.push(failure_of(enrol_with(
+        &mut joining,
+        &SecretString::from(server.mint_api_key()),
+        None,
+    )));
+    met.push(failure_of(enrol_with(
+        &mut joining,
+        &SecretString::from(server.mint_api_key()),
+        Some(TYPED_SECRET),
+    )));
+    drop(joining);
+
+    // An account another device adopted in the moment this one tried.
+    let racing = FakeServer::new();
+    let (_, material) = vault::create().unwrap();
+    racing.let_another_device_adopt_with(&material.encode().unwrap());
+    let loser = Device::new(&racing);
+    let mut losing = loser.session();
+    met.push(failure_of(enrol_with(
+        &mut losing,
+        &SecretString::from(racing.mint_api_key()),
+        None,
+    )));
+    drop(losing);
+
+    // An account that has written and has no keys: repaired, never
+    // adopted.
+    let written = FakeServer::new();
+    written.inject("a-record", "checkpoint", "{}");
+    let arriving = Device::new(&written);
+    let mut arrival = arriving.session();
+    met.push(failure_of(enrol_with(
+        &mut arrival,
+        &SecretString::from(written.mint_api_key()),
+        None,
+    )));
+
+    assert_eq!(
+        met,
+        vec![
+            Failure::Offline,
+            Failure::ServerUnavailable { status: 503 },
+            Failure::UpgradeRequired { min_api_version: 2 },
+            Failure::NotAKeepcloneServer,
+            Failure::RegistrationClosed,
+            Failure::InvalidApiKey,
+            Failure::KeyringNotHeld,
+            Failure::SecretRequired,
+            Failure::WrongSecret,
+            Failure::KeysSetByAnotherDevice,
+            Failure::AccountHasRecords,
+        ],
+        "each is its own refusal, and none of them is Internal"
+    );
+    assert!(
+        !met.iter()
+            .any(|failure| matches!(failure, Failure::Internal { .. })),
+        "nothing fell through to a defect"
+    );
+}
+
+// --------------------------------------------------------------- secrets
+
+/// **The baseline claim.** No secret handed to a command, and no secret
+/// a reply carries, appears in any string this API produces.
+///
+/// The two halves leak through different places, so both are driven: a
+/// secret that was *given* is checked against the `Debug` of the command
+/// carrying it and of everything that command answered, and a secret
+/// that was *answered* against the `Debug` of the reply carrying it.
+#[test]
+fn no_secret_given_or_answered_reaches_any_string_this_api_produces() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+
+    let mut printed: Vec<String> = Vec::new();
+    let mut secrets: Vec<String> = vec![TYPED_SECRET.to_owned()];
+
+    // Given: every command that takes one.
+    let api_key = create_account(&mut shell);
+    secrets.push(api_key.reveal().to_owned());
+    for command in [
+        Command::Enrol {
+            base_url: SERVER.to_owned(),
+            api_key: api_key.clone(),
+            secret: Some(SecretString::from(TYPED_SECRET)),
+        },
+        Command::RestoreKeysAndEnrol {
+            base_url: SERVER.to_owned(),
+            api_key: api_key.clone(),
+        },
+        Command::SetPassphrase {
+            current: Some(SecretString::from(TYPED_SECRET)),
+            passphrase: SecretString::from(TYPED_SECRET),
+        },
+        Command::RemovePassphrase {
+            current: Some(SecretString::from(TYPED_SECRET)),
+        },
+    ] {
+        printed.push(format!("{command:?}"));
+    }
+
+    // Answered: every reply that carries one, from a real server.
+    let reply = enrol_with(&mut shell, &api_key, None);
+    printed.push(format!("{reply:?}"));
+    opened(&mut shell);
+    let reply = send(&mut shell, Command::RecoveryKit);
+    if let Reply::RecoveryKit {
+        api_key,
+        recovery_code,
+        ..
+    } = &reply
+    {
+        secrets.push(api_key.reveal().to_owned());
+        secrets.push(recovery_code.reveal().to_owned());
+    }
+    printed.push(format!("{reply:?}"));
+    let reply = send(&mut shell, Command::MintApiKey);
+    if let Reply::ApiKeyMinted { api_key, .. } = &reply {
+        secrets.push(api_key.reveal().to_owned());
+    }
+    printed.push(format!("{reply:?}"));
+
+    // And the one message the application builds out of a command it was
+    // handed by mistake. The session gives the database up first: two
+    // handles on one file would be a test fighting itself.
+    drop(shell);
+    printed.push(wrong_half_message(&device, &api_key));
+
+    for secret in &secrets {
+        assert!(!secret.is_empty(), "the test has a secret to look for");
+        for string in &printed {
+            assert!(
+                !string.contains(secret.as_str()),
+                "a secret reached a string this API produced: {string}"
+            );
+        }
+    }
+}
+
+/// The message `Application` builds for a command that reached the wrong
+/// half of it — the one place a whole command used to be formatted.
+fn wrong_half_message(device: &Device, api_key: &SecretString) -> String {
+    let secrets = device.secrets.clone();
+    let storage = Storage::open(&device.location).unwrap();
+    let lifecycle =
+        Enrolment::new(storage, device.server.clone(), secrets).unwrap();
+    let opened =
+        block_on(lifecycle.open_account(APP_VERSION, ManualClock::new()))
+            .unwrap();
+    let mut application = Application::new(opened.account);
+    let reply = block_on(application.dispatch(
+        1,
+        Command::Enrol {
+            base_url: SERVER.to_owned(),
+            api_key: api_key.clone(),
+            secret: Some(SecretString::from(TYPED_SECRET)),
+        },
+    ))
+    .0;
+    let Reply::Refused {
+        failure: Failure::Internal { message },
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(message, "Enrol was dispatched to the wrong half");
+    message
+}
+
+// ----------------------------------------- the open account's lifecycle
+
+/// The recovery code inside the keyring this device holds — what a
+/// person types on another device, and what stands in for the
+/// passphrase.
+fn recovery_code(device: &Device) -> String {
+    keepclone_crypto::keyring::Keyring::decode(
+        device.secrets.peek(KEYRING_ENTRY).unwrap().as_bytes(),
+    )
+    .unwrap()
+    .recovery_code
+    .clone()
+}
+
+fn passphrase_set(shell: &mut Shell) -> bool {
+    match send(shell, Command::Passphrase) {
+        Reply::Passphrase { set } => set,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_passphrase_is_read_from_the_server_and_not_from_this_device() {
+    let server = FakeServer::new();
+    let first = Device::new(&server);
+    let mut here = first.session();
+    enrolled(&mut here);
+    opened(&mut here);
+    assert!(!passphrase_set(&mut here), "a new account carries none");
+    let code = recovery_code(&first);
+
+    let second = Device::new(&server);
+    let mut elsewhere = second.session();
+    let reply = enrol_with(
+        &mut elsewhere,
+        &SecretString::from(server.mint_api_key()),
+        Some(&code),
+    );
+    assert!(matches!(reply, Reply::Enrolled { .. }), "{reply:?}");
+    opened(&mut elsewhere);
+    let reply = send(
+        &mut elsewhere,
+        Command::SetPassphrase {
+            current: None,
+            passphrase: SecretString::from(TYPED_SECRET),
+        },
+    );
+    assert_eq!(reply, Reply::Done);
+
+    assert!(
+        passphrase_set(&mut here),
+        "this device learned it from the account, not from itself"
+    );
+}
+
+#[test]
+fn an_account_whose_keys_the_server_lost_refuses_the_passphrase_question() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+
+    server.forget_material();
+    let refused = send(&mut shell, Command::Passphrase);
+
+    assert_eq!(
+        failure_of(refused),
+        Failure::NoKeyMaterial,
+        "a repair is the answer, not `set: false`"
+    );
+}
+
+#[test]
+fn a_passphrase_already_in_force_has_to_be_proved_to_be_replaced() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let code = recovery_code(&device);
+    let reply = send(
+        &mut shell,
+        Command::SetPassphrase {
+            current: None,
+            passphrase: SecretString::from(TYPED_SECRET),
+        },
+    );
+    assert_eq!(reply, Reply::Done);
+
+    let refused = send(
+        &mut shell,
+        Command::SetPassphrase {
+            current: None,
+            passphrase: SecretString::from("another-one-entirely"),
+        },
+    );
+    assert_eq!(failure_of(refused), Failure::SecretRequired);
+
+    let refused = send(
+        &mut shell,
+        Command::SetPassphrase {
+            current: Some(SecretString::from("not-the-passphrase")),
+            passphrase: SecretString::from("another-one-entirely"),
+        },
+    );
+    assert_eq!(failure_of(refused), Failure::WrongSecret);
+
+    // The recovery code stands in for the passphrase, which is what
+    // someone who has forgotten it types.
+    let reply = send(
+        &mut shell,
+        Command::SetPassphrase {
+            current: Some(SecretString::from(code)),
+            passphrase: SecretString::from("another-one-entirely"),
+        },
+    );
+    assert_eq!(reply, Reply::Done);
+}
+
+#[test]
+fn removing_the_passphrase_leaves_every_other_device_able_to_join() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let code = recovery_code(&device);
+    send(
+        &mut shell,
+        Command::SetPassphrase {
+            current: None,
+            passphrase: SecretString::from(TYPED_SECRET),
+        },
+    );
+
+    let reply = send(
+        &mut shell,
+        Command::RemovePassphrase {
+            current: Some(SecretString::from(TYPED_SECRET)),
+        },
+    );
+    assert_eq!(reply, Reply::Done);
+    assert!(!passphrase_set(&mut shell));
+
+    let joining = Device::new(&server);
+    let mut arrival = joining.session();
+    let reply = enrol_with(
+        &mut arrival,
+        &SecretString::from(server.mint_api_key()),
+        Some(&code),
+    );
+    assert!(
+        matches!(reply, Reply::Enrolled { .. }),
+        "the recovery wrap was untouched: {reply:?}"
+    );
+}
+
+#[test]
+fn the_recovery_kit_mints_a_key_each_time_it_is_shown() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+
+    let first = kit(&mut shell);
+    let second = kit(&mut shell);
+
+    assert_ne!(first.0, second.0, "a fresh key every time");
+    assert_eq!(first.1, second.1, "and the same recovery code");
+    let Reply::ApiKeys { keys } = send(&mut shell, Command::ApiKeys) else {
+        panic!("the account lists its keys")
+    };
+    assert!(keys.len() >= 2, "both are on the account");
+}
+
+/// The kit as the pair a test compares: the key it minted and the code
+/// it read.
+fn kit(shell: &mut Shell) -> (String, String) {
+    match send(shell, Command::RecoveryKit) {
+        Reply::RecoveryKit {
+            api_key,
+            recovery_code,
+            ..
+        } => (
+            api_key.reveal().to_owned(),
+            recovery_code.reveal().to_owned(),
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn revoking_a_key_that_is_already_gone_says_so() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let Reply::ApiKeyMinted { key_id, .. } =
+        send(&mut shell, Command::MintApiKey)
+    else {
+        panic!("the account mints a key")
+    };
+
+    let reply = send(
+        &mut shell,
+        Command::RevokeApiKey {
+            key_id: key_id.clone(),
+        },
+    );
+    assert_eq!(reply, Reply::Done);
+
+    let refused = send(
+        &mut shell,
+        Command::RevokeApiKey {
+            key_id: key_id.clone(),
+        },
+    );
+    assert_eq!(failure_of(refused), Failure::NoSuchApiKey { key_id });
+}
+
+#[test]
+fn a_repair_another_device_already_made_answers_already_restored() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+
+    server.forget_material();
+    let first = send(&mut shell, Command::RestoreKeys);
+    let again = send(&mut shell, Command::RestoreKeys);
+
+    assert_eq!(
+        first,
+        Reply::KeysRestored {
+            already_restored: false
+        }
+    );
+    assert_eq!(
+        again,
+        Reply::KeysRestored {
+            already_restored: true
+        },
+        "the account holds its keys either way"
+    );
+    assert!(
+        !passphrase_set(&mut shell),
+        "and the question answers again"
+    );
+}
+
+// ---------------------------------- the editor session and the phases
+
+/// What is typed after the last pass, and so the thing only a close
+/// brings due.
+const LAST_KEYSTROKE: &str = "what the editor was holding";
+
+/// One insertion at the head of the note's body.
+fn type_into(shell: &mut Shell, note_id: &str, text: &str) {
+    let reply = send(
+        shell,
+        Command::Edit {
+            note_id: note_id.to_owned(),
+            operation: Operation::InsertText {
+                at: 0,
+                text: text.to_owned(),
+            },
+        },
+    );
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+}
+
+/// A note with something typed into it, held open by an editor.
+fn a_note_being_written(shell: &mut Shell) -> String {
+    let Reply::NoteCreated { note_id } = send(shell, Command::CreateNote)
+    else {
+        panic!("the account creates a note")
+    };
+    let reply = send(
+        shell,
+        Command::OpenNote {
+            note_id: note_id.clone(),
+        },
+    );
+    assert_eq!(reply, Reply::Done);
+    let reply = send(
+        shell,
+        Command::Edit {
+            note_id: note_id.clone(),
+            operation: Operation::InsertText {
+                at: 0,
+                text: "a first line".to_owned(),
+            },
+        },
+    );
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+    note_id
+}
+
+#[test]
+fn a_restart_drops_the_editor_sessions_and_keeps_the_account_open() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let note_id = a_note_being_written(&mut shell);
+
+    let (reply, events) = send_watched(&mut shell, Command::Start);
+
+    assert_eq!(reply, Reply::Started, "the inner Start sealed what it held");
+    assert_eq!(events, Vec::new(), "the account did not move phase");
+    assert_eq!(phase_of(&mut shell), Phase::Open);
+    let refused = send(&mut shell, Command::Note { note_id });
+    assert!(
+        matches!(failure_of(refused), Failure::NoteNotOpen { .. }),
+        "and the session it held is gone"
+    );
+}
+
+#[test]
+fn a_revocation_seals_what_an_editor_holds_open_before_the_account_closes() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let note_id = a_note_being_written(&mut shell);
+    send(&mut shell, Command::SyncPass);
+    // One more keystroke after the last pass: its due date is a cadence
+    // away, and this clock does not move, so nothing but closing the
+    // note brings it forward.
+    type_into(&mut shell, &note_id, LAST_KEYSTROKE);
+    let before = server.rows_of(&note_id).len();
+
+    server.answer_every_request_with(Some(401));
+    send(&mut shell, Command::SyncPass);
+    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+    server.answer_every_request_with(None);
+
+    // The keyring and the records survived, so the same device comes
+    // back to the same account — and the edit it was holding open is
+    // due, rather than sitting past every pass there will ever be.
+    let reply = enrol_with(
+        &mut shell,
+        &SecretString::from(server.mint_api_key()),
+        None,
+    );
+    assert!(matches!(reply, Reply::Enrolled { .. }), "{reply:?}");
+    opened(&mut shell);
+    let reply = send(&mut shell, Command::SyncPass);
+
+    assert_eq!(
+        reply,
+        Reply::PassFinished {
+            outcome: PassOutcome::Completed
+        }
+    );
+    assert!(
+        server.rows_of(&note_id).len() > before,
+        "the edit the editor held reached the account"
+    );
+    let Reply::NoteRead { note } = read_note(&mut shell, &note_id) else {
+        panic!("the note is still here")
+    };
+    assert!(
+        note.lines.iter().any(|line| line
+            .spans
+            .iter()
+            .any(|span| span.text.contains(LAST_KEYSTROKE))),
+        "and nothing typed into it was lost"
+    );
+}
+
+/// The note as the editor screen draws it, over a session opened for
+/// the read.
+fn read_note(shell: &mut Shell, note_id: &str) -> Reply {
+    let reply = send(
+        shell,
+        Command::OpenNote {
+            note_id: note_id.to_owned(),
+        },
+    );
+    assert_eq!(reply, Reply::Done);
+    send(
+        shell,
+        Command::Note {
+            note_id: note_id.to_owned(),
+        },
+    )
+}

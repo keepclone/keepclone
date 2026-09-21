@@ -15,8 +15,8 @@ use keepclone_sync::{Clock, Http, Method};
 
 use super::{Account, AccountError};
 use crate::api::{
-    self, KEY_MATERIAL_PATH, KeyMaterialBody, KeyMaterialDocument,
-    NO_KEY_MATERIAL, Refusal,
+    self, KEY_MATERIAL_EXISTS, KEY_MATERIAL_PATH, KeyMaterialBody,
+    KeyMaterialDocument, NO_KEY_MATERIAL, RESTORE_KEY_MATERIAL_PATH, Refusal,
 };
 use crate::secret::SecretString;
 
@@ -95,6 +95,39 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             api_key: minted.api_key,
             recovery_code: self.own_recovery_code(),
         })
+    }
+
+    /// Puts the account's key material back, from the keyring this
+    /// device already holds, on a device that is already signed in.
+    ///
+    /// The repair the enrolment makes needs an API key because it runs
+    /// before there is a session; this one runs over the device token
+    /// and needs nothing typed. The recovery code lives inside the
+    /// keyring, so the whole document is rebuilt with a recovery wrap
+    /// alone: a passphrase wrap is sealed under a secret only the user
+    /// has and is deliberately not invented (`doc/recovery.md`).
+    ///
+    /// `false` where the account already held its keys, which is what a
+    /// repair another device made a moment earlier looks like — the
+    /// account has them either way, so it is not a failure.
+    pub async fn restore_key_material(&mut self) -> Result<bool, AccountError> {
+        let material = vault::material_for(self.engine.keyring())
+            .map_err(|_| AccountError::KeysUnusable)?;
+        let document =
+            material.encode().map_err(|_| AccountError::KeysUnusable)?;
+        let body = KeyMaterialDocument {
+            material_json: &document,
+        };
+        let body = serde_json::to_vec(&body)
+            .map_err(|_| AccountError::KeysUnusable)?;
+        match self
+            .send(Method::Post, RESTORE_KEY_MATERIAL_PATH, body)
+            .await?
+        {
+            Ok(_) => Ok(true),
+            Err(refusal) if refusal.is(409, KEY_MATERIAL_EXISTS) => Ok(false),
+            Err(refusal) => Err(self.refused(refusal)),
+        }
     }
 
     /// Whether some device has said the kit is saved. It is the

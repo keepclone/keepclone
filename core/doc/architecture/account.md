@@ -71,6 +71,16 @@ derive `Debug` and still be safe to print, and `reveal()` marks every
 place that needs the string itself. `ServerConfig` writes its `Debug` by
 hand for the same reason.
 
+**The application API carries the same type, for the same reason.**
+Every secret-bearing field of a `Command` or a `Reply` is a
+`SecretString`, so the vocabulary is safe to print wherever it is
+printed — which is what makes a `{:?}` written later harmless rather
+than a leak waiting to be reviewed. It is the one thing the type gains
+there: a hand-written `Serialize` beside its hand-written
+`Deserialize`, because a secret has to cross the wire to be useful. That
+crossing is the only place a secret deliberately becomes bytes on the
+way out, and `Debug` still redacts on both sides of it.
+
 **A binding hands that guarantee back.** `flutter_rust_bridge` generates
 a Dart class per struct with a `toString()` that prints every field, and
 `wasm-bindgen` a getter per field; a `SecretString` arrives in Dart as
@@ -79,7 +89,16 @@ that bridges these types owns three things the core cannot do for it:
 the generated class must not print these fields (a hand-written
 `toString`, or a Dart wrapper type), the shell must not log the object,
 and a screen showing the recovery kit must not leave it in a widget that
-outlives the dialog.
+outlives the dialog. **The debt is the same for the vocabulary**: the
+generated `Command` and `Reply` classes carry the same fields, and a
+`toString` on either is a whole passphrase in a log line.
+
+The other end of it is the store's own message.
+`SecureStoreError::Unavailable` and `Refused` carry the platform's text
+verbatim, and it reaches a shell as `Failure::SecureStoreUnavailable` or
+`SecureStoreRefused`. **A shell filling this port must not put a value
+it was asked to store into that message** — the core cannot strip what
+it never saw, and what goes in there is on its way to a bug report.
 
 ## The ladder an enrolment climbs
 
@@ -304,6 +323,53 @@ The one method under the `Account`'s own `cfg` is `open_account`, which
 hands back an `Account` — and the `DeviceRow`, `ApiKeyRow` and
 `MintedKey` shapes in `api.rs` carry it too, since only the account's own
 commands read them.
+
+**`Session` carries that `cfg`, and its default ports depend on it.**
+`Session<S, H = NativeHttp, C = SystemClock>` is behind the same native
+gate as `Application`, which is the only thing that makes those defaults
+safe: `SystemTime::now()` *compiles* for `wasm32-unknown-unknown` and
+panics when it is called, so a browser build that took the default clock
+would be green here and dead on a phone's screen. When the gate comes
+off — the task that lands a browser clock and a `fetch` adapter — **the
+defaults have to go with it**, or the browser gets a session that
+compiles and cannot tell the time.
+
+## The phases a session puts in front of the ladder
+
+The ladder above is what happens; the phases are what a shell is allowed
+to ask for. Nothing in the core used to say "this device is enrolled" —
+the Dart gate derived it from two reads — and `Session` now does, from
+three: the `KEYRING_ENTRY`, the `DEVICE_TOKEN_ENTRY` and
+`account_settings_id` in `meta`. A device holding all three is
+`Enrolled`; one missing any of them is `NoAccount`, which is also what a
+keychain that lost the keyring looks like and is deliberately treated
+the same.
+
+```yaml
+NoAccount:   server info, create, enrol, the repair-and-enrol, sign-out
+Enrolled:    server info, open, enrol again, sign-out
+Open:        every account command, plus the passphrase, the repair, the
+             recovery kit and the API keys
+```
+
+There is **no locked phase**, because there is no lock in this product:
+nothing gates an enrolled device from opening its account, the
+passphrase is asked of a *new* device adopting the account's keys
+("The passphrase changes no key" above), and `doc/encryption.md` says a
+biometric gate is not built. `Enrolled` is where such a gate would later
+go, and the name would not have to change.
+
+**A device the server signed out lands where a device with no account
+lands** — but only the token entry goes. The keyring and every record
+stay: the unsynced work on the device exists nowhere else, and the
+keyring is the only thing that reads it. The session does this itself on
+seeing a refusal or a pass that ended `SignedOut`, rather than waiting
+to be told, so a refused call and the account's `signed_out` state reach
+the same place. That is the same split the two secret-store entries
+exist for (ADR-0008).
+
+The whole routing rule, the events and the vocabulary are on
+[`application-api.md`](application-api.md).
 
 ## The live run
 
