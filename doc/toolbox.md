@@ -220,9 +220,18 @@ One test runs Argon2id at the settled cost of 64 MiB and takes about a
 second; the rest run at a cheap cost, so a slow suite is a regression
 and not the unlock repeated.
 
+The facade's own `golden_path` suite is the other file-backed contract in
+here: `core/crates/keepclone-core/fixtures/golden-path.json` is replayed
+through a real `Session` and asserted step by step, and
+`mobile/test/support/fake_core_client.dart` answers a shell from the same
+file. So this line is what keeps the shell's fake honest — a vocabulary
+change that moves a reply fails here rather than in a screen nobody has
+written yet.
+
 ```sh
 cd core && cargo test
 cd core && cargo test -p keepclone-crypto
+cd core && cargo test -p keepclone-core --test golden_path
 ```
 
 ### `cd core && cargo run -p keepclone-document --release --example state_size`
@@ -478,11 +487,43 @@ edition so that `cargo fmt --check` agrees with it, and `dart format`
 through `fvm`, which it finds by walking up to `mobile/.fvmrc` — it
 needs no `dart` on the `PATH`. On its first run it also installs
 `cargo-expand` for itself and runs `fvm install`, which is why that run
-takes minutes and needs the network; later runs take seconds. The
-`Storage` handle in `api.rs` sits behind a `Mutex` because the generator
-shares an opaque value between threads and a SQLite connection is not
-`Sync`; an enum with fields in `api.rs` would make the generator demand
-`freezed`, so the error types are a struct with a plain `kind` enum.
+takes minutes and needs the network; later runs take seconds. It also
+strips the trailing newline from `mobile/.fvmrc`, which is committed
+without one so this row stays a no-op.
+
+`rust_input` names two prefixes: `crate::api` and the command vocabulary
+in `keepclone-core`, **spelled with the dash the package has** — the
+first segment goes verbatim to `cargo expand -p`. The vocabulary's Dart
+lands in `lib/src/rust/third_party/`, freezed's output beside it, and
+`core/bindings/flutter/src/third_party/` carries the attribute stubs
+that keep those enums from becoming opaque handles.
+`core/doc/architecture/bindings.md` has each of those as a trap, with
+the `CoreStorage` handle's `Mutex` and the error types' plain `kind`.
+
+### `cd mobile/packages/keepclone_core && flutter_rust_bridge_codegen generate 2>&1 | grep 'randomly pick one' | …`
+
+**Who** both · **Reference**
+[`core/doc/architecture/bindings.md`](../core/doc/architecture/bindings.md)
+
+Asks whether the generator bound any Dart type to an arbitrary one of
+two Rust definitions. It keys types on the **bare name** across every
+crate it scanned, and on a tie it picks one and says so at `INFO` — so
+two types called `HeldRow` in one crate is a silent wrong answer, not an
+error. Run it after any change to `api.rs`, to `keepclone-core`'s public
+surface, or to `rust_input`:
+
+```sh
+cd mobile/packages/keepclone_core && flutter_rust_bridge_codegen generate 2>&1 \
+  | grep 'randomly pick one' \
+  | perl -ne 'my ($k) = /\(key="([^"]+)"/; my %n; $n{$1} = 1 while /"name":"([^"]+)"/g; print "$k\n" if keys %n > 1'
+# prints nothing; every name it prints is a type bound to the wrong definition
+```
+
+It does not ask for zero collisions. Four names — `Account`,
+`Enrolment`, `Storage`, `SecureStore` — are reported because one item is
+reached by two `pub use` paths, where either choice is the same item;
+the perl line is what tells those from a real one, by asking whether the
+two objects carry different namespaced names.
 
 ### `cd core && cargo build -p keepclone-flutter`
 
@@ -558,23 +599,87 @@ cd mobile && fvm flutter test
 ### `cd mobile && fvm flutter test tool/measure`
 
 **Who** both · **Reference**
-[`mobile/doc/slices/app/app.md`](../mobile/doc/slices/app/app.md)
+[`mobile/doc/slices/core/core.md`](../mobile/doc/slices/core/core.md)
 
 The shell's side of the bridge against the real core, on the host and
 with no device: it opens
 `core/target/debug/libkeepclone_flutter.so` by path —
-`KEEPCLONE_CORE_LIB` names another file — and asks the core its version
-through the generated Dart. It fails, not skips, when the library is not
-there, which is why it is a test root of its own and out of the default
-suite's reach.
+`KEEPCLONE_CORE_LIB` names another file — and drives the seam in
+`mobile/lib/core/` through it. It fails, not skips, when anything it
+needs is missing, which is why it is a test root of its own and out of
+the default suite's reach.
 
 It is what a `linux/` desktop runner would otherwise have been for, and
 it costs nineteen generated files fewer.
 
+`core_version_test.dart` needs the library and nothing else.
+`core_bridge_test.dart` needs **a running backend and the second device's
+binary** as well, and is the only check that drives the whole slice:
+enrol, a windowed list, a note opened, two hundred keystrokes, a pass,
+and another device's edit landing in the open note. `KEEPCLONE_SERVER_URL`
+names the backend (`http://localhost:8080` by default, the machine-wide
+stack) and `KEEPCLONE_SECOND_DEVICE` the binary of the row below.
+
+**Quote no number from a debug library.** It prints what a keystroke
+cost and names the build it measured, so a number taken from the debug
+line is visibly a debug number.
+
 ```sh
 cd core && cargo build -p keepclone-flutter
-cd mobile && fvm flutter test tool/measure
+cd mobile && fvm flutter test tool/measure                  # the version only
+
+cd core && cargo build --release -p keepclone-flutter
+cd core && cargo build --release -p keepclone-flutter --examples
+cd mobile && KEEPCLONE_CORE_LIB=../core/target/release/libkeepclone_flutter.so \
+  fvm flutter test tool/measure                             # the whole slice
 ```
+
+### `cd core && cargo build --release -p keepclone-flutter --examples`
+
+**Who** both · **Reference**
+[`core/doc/slices/bindings-flutter/bindings-flutter.md`](../core/doc/slices/bindings-flutter/bindings-flutter.md)
+
+Builds device B for the row above, at
+`core/target/release/examples/second_device`. `start()` holds one
+session per process, so the Dart side of the bridge cannot be two
+devices; this is the other one, over the same `Session` and the same
+command vocabulary. It enrols on the account it is given, opens a note
+by id, types and pushes.
+
+Everything it needs comes from the environment rather than from
+arguments, because all of it but the note id is a secret and an argument
+list is readable from every process on the machine.
+
+```sh
+cd core && cargo build --release -p keepclone-flutter --examples
+KEEPCLONE_SERVER_URL=http://localhost:8080 KEEPCLONE_API_KEY=… \
+KEEPCLONE_SECRET=… KEEPCLONE_NOTE_ID=… KEEPCLONE_TEXT=hello \
+KEEPCLONE_DATABASE=$(mktemp -u) \
+  core/target/release/examples/second_device
+```
+
+### `grep -rn "^import 'package:keepclone_core" mobile/lib | wc -l`
+
+**Who** both · **Reference**
+[`mobile/doc/slices/core/core.md`](../mobile/doc/slices/core/core.md)
+
+Asks the half of the `core` slice's rule that `cairn arch check` cannot
+see. The check builds each registry's `package:` prefixes from that
+registry's own source roots, and `mobile/packages/keepclone_core/lib`
+belongs to the **core's** registry — so an import of that package from
+`mobile/lib` resolves to nothing and no rule can bite on it.
+
+```sh
+grep -rn "^import 'package:keepclone_core" mobile/lib | wc -l        # 1
+grep -rn "^import 'package:keepclone_core" mobile/test mobile/tool | wc -l  # 0
+grep -rln "revealSecret\|secretFromText" mobile/lib | wc -l          # 1
+```
+
+The first is `mobile/lib/core/core_bindings.dart`, which re-exports the
+generated value classes so that a screen speaks the core's vocabulary
+without a second set of models. The third is
+`mobile/lib/core/core_secrets.dart`: a secret crosses in two named
+places and the count is what a reviewer greps for.
 
 ### `cd mobile && fvm dart format .`
 
@@ -817,6 +922,54 @@ cd core && KEEPCLONE_SERVER_URL=http://localhost:8091 \
     cargo test -p keepclone-core --test live_sync --test live_convergence \
     --test live_account --test live_session --test live_attachments \
     -- --ignored
+```
+
+### The shell on the emulator, against the packed release library
+
+**Who** both · **Reference**
+[`mobile/doc/architecture/android-build.md`](../mobile/doc/architecture/android-build.md)
+
+The one question no host run answers: whether the `.so` Gradle packed
+answers real commands on a device. The probe `mobile/lib/main.dart`
+draws is what asks them — the phase on launch, `ServerInfo`, an account
+made and adopted, and the account opened — and `10.0.2.2` is the
+emulator's route to the stack on `:8080`.
+
+**Three things it is the only check for.** That the packed **release**
+library answers at all. That the enrolment's two secrets go through the
+real Android keystore and come back: force-stop the app, launch it
+again, and the phase has to settle at `enrolled, not open`, which it can
+only do if `SecureStoreAdapter` read both entries. And that a library
+older than the branch's `api.rs` **stops** the app rather than answering
+— `flutter_rust_bridge` compares a content hash baked into both halves
+and throws `Bad state: Content hash on Dart side (…) is different from
+Rust side (…)`.
+
+`run-as` refuses a release build, so reading the store's own file needs
+`adb root` (and `adb unroot` afterwards); what it shows is two entries
+named `keyring` and `device_token` under flutter_secure_storage's
+prefix, each holding ciphertext.
+
+```sh
+cd core && ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 \
+  cargo ndk -t arm64-v8a -t x86_64 \
+    -o ../mobile/android/app/src/main/jniLibs build --release -p keepclone-flutter
+cd mobile && fvm flutter build apk --release \
+  --target-platform android-arm64,android-x64
+adb install -r mobile/build/app/outputs/flutter-apk/app-release.apk
+adb shell am start -n dev.keepclone.keepclone/.MainActivity
+adb exec-out screencap -p > /tmp/phase.png
+adb shell am force-stop dev.keepclone.keepclone   # then start again: enrolled
+adb logcat -d -v brief | grep -i "content hash"   # silent unless stale
+```
+
+A Dart-only hot restart is the fourth, and it needs a debug run rather
+than an APK: `flutter run --pid-file=<file>` and then `kill -USR2` on
+that pid, which is hot restart without a terminal to type `R` into.
+
+```sh
+cd mobile && fvm flutter run -d emulator-5554 --debug --pid-file=/tmp/run.pid
+kill -USR2 $(cat /tmp/run.pid)
 ```
 
 ### `cd frontend && python3 tool/golden_path_check.py`

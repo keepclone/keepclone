@@ -11,6 +11,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
+import 'third_party/keepclone_core.dart';
+import 'third_party/keepclone_core/application/messages.dart';
 
 abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustLibApiImplPlatform({
@@ -21,41 +23,276 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   CrossPlatformFinalizerArg
-  get rust_arc_decrement_strong_count_StoragePtr => wire
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage;
+  get rust_arc_decrement_strong_count_CoreStoragePtr => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage;
+
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_SecretStringPtr => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString;
 
   @protected
-  Storage
-  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  CoreStorage
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
     dynamic raw,
   );
 
   @protected
-  Storage
-  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  SecretString
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
     dynamic raw,
   );
 
   @protected
-  Storage
-  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  CoreStorage
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
     dynamic raw,
   );
+
+  @protected
+  SecretString
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<StoreEntry> Function(String)
+  dco_decode_DartFn_Inputs_String_Output_store_entry_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<StoreWrite> Function(String)
+  dco_decode_DartFn_Inputs_String_Output_store_write_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<StoreWrite> Function(String, String)
+  dco_decode_DartFn_Inputs_String_String_Output_store_write_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  Object dco_decode_DartOpaque(dynamic raw);
+
+  @protected
+  CoreStorage
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
+    dynamic raw,
+  );
+
+  @protected
+  SecretString
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<CoreEvent> dco_decode_StreamSink_core_event_Sse(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
 
   @protected
-  CryptoError dco_decode_crypto_error(dynamic raw);
+  AccountSettings dco_decode_account_settings(dynamic raw);
 
   @protected
-  CryptoErrorKind dco_decode_crypto_error_kind(dynamic raw);
+  AccountState dco_decode_account_state(dynamic raw);
+
+  @protected
+  Activity dco_decode_activity(dynamic raw);
+
+  @protected
+  ApiKey dco_decode_api_key(dynamic raw);
+
+  @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
+  SecretString
+  dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    dynamic raw,
+  );
+
+  @protected
+  Command dco_decode_box_autoadd_command(dynamic raw);
+
+  @protected
+  Failure dco_decode_box_autoadd_failure(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  Note dco_decode_box_autoadd_note(dynamic raw);
+
+  @protected
+  Notice dco_decode_box_autoadd_notice(dynamic raw);
+
+  @protected
+  Operation dco_decode_box_autoadd_operation(dynamic raw);
+
+  @protected
+  Origin dco_decode_box_autoadd_origin(dynamic raw);
+
+  @protected
+  PassOutcome dco_decode_box_autoadd_pass_outcome(dynamic raw);
+
+  @protected
+  RecordKind dco_decode_box_autoadd_record_kind(dynamic raw);
+
+  @protected
+  RowKind dco_decode_box_autoadd_row_kind(dynamic raw);
+
+  @protected
+  Schedule dco_decode_box_autoadd_schedule(dynamic raw);
+
+  @protected
+  ServerDescription dco_decode_box_autoadd_server_description(dynamic raw);
+
+  @protected
+  Settings dco_decode_box_autoadd_settings(dynamic raw);
+
+  @protected
+  ShellStoreError dco_decode_box_autoadd_shell_store_error(dynamic raw);
+
+  @protected
+  Status dco_decode_box_autoadd_status(dynamic raw);
+
+  @protected
+  Transfer dco_decode_box_autoadd_transfer(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  ViewFilter dco_decode_box_autoadd_view_filter(dynamic raw);
+
+  @protected
+  ViewSort dco_decode_box_autoadd_view_sort(dynamic raw);
+
+  @protected
+  Card dco_decode_card(dynamic raw);
+
+  @protected
+  CardAttachment dco_decode_card_attachment(dynamic raw);
+
+  @protected
+  CardPreview dco_decode_card_preview(dynamic raw);
+
+  @protected
+  Command dco_decode_command(dynamic raw);
+
+  @protected
+  CoreCryptoError dco_decode_core_crypto_error(dynamic raw);
+
+  @protected
+  CoreCryptoErrorKind dco_decode_core_crypto_error_kind(dynamic raw);
+
+  @protected
+  CoreEvent dco_decode_core_event(dynamic raw);
+
+  @protected
+  CoreIdentityKeyPair dco_decode_core_identity_key_pair(dynamic raw);
+
+  @protected
+  CoreSealed dco_decode_core_sealed(dynamic raw);
+
+  @protected
+  CoreStorageError dco_decode_core_storage_error(dynamic raw);
+
+  @protected
+  CoreStorageErrorKind dco_decode_core_storage_error_kind(dynamic raw);
+
+  @protected
+  CoreStretchError dco_decode_core_stretch_error(dynamic raw);
+
+  @protected
+  CoreUnavailable dco_decode_core_unavailable(dynamic raw);
+
+  @protected
+  CoreUnavailableKind dco_decode_core_unavailable_kind(dynamic raw);
+
+  @protected
+  CoreUnlockError dco_decode_core_unlock_error(dynamic raw);
+
+  @protected
+  CoreUnlockErrorKind dco_decode_core_unlock_error_kind(dynamic raw);
+
+  @protected
+  Device dco_decode_device(dynamic raw);
+
+  @protected
+  DeviceSettings dco_decode_device_settings(dynamic raw);
+
+  @protected
+  Failure dco_decode_failure(dynamic raw);
+
+  @protected
+  Heading dco_decode_heading(dynamic raw);
+
+  @protected
+  Health dco_decode_health(dynamic raw);
+
+  @protected
+  HeldRow dco_decode_held_row(dynamic raw);
+
+  @protected
+  HoldReason dco_decode_hold_reason(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
-  IdentityKeyPair dco_decode_identity_key_pair(dynamic raw);
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_isize(dynamic raw);
+
+  @protected
+  Label dco_decode_label(dynamic raw);
+
+  @protected
+  LifecycleEvent dco_decode_lifecycle_event(dynamic raw);
+
+  @protected
+  Line dco_decode_line(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<ApiKey> dco_decode_list_api_key(dynamic raw);
+
+  @protected
+  List<Card> dco_decode_list_card(dynamic raw);
+
+  @protected
+  List<CardAttachment> dco_decode_list_card_attachment(dynamic raw);
+
+  @protected
+  List<Device> dco_decode_list_device(dynamic raw);
+
+  @protected
+  List<HeldRow> dco_decode_list_held_row(dynamic raw);
+
+  @protected
+  List<Label> dco_decode_list_label(dynamic raw);
+
+  @protected
+  List<Line> dco_decode_list_line(dynamic raw);
+
+  @protected
+  List<Notice> dco_decode_list_notice(dynamic raw);
+
+  @protected
+  List<PreviewLine> dco_decode_list_preview_line(dynamic raw);
+
+  @protected
+  List<PreviewRun> dco_decode_list_preview_run(dynamic raw);
 
   @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
@@ -64,22 +301,115 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<QuarantinedRow> dco_decode_list_quarantined_row(dynamic raw);
+
+  @protected
+  List<Span> dco_decode_list_span(dynamic raw);
+
+  @protected
+  Loudness dco_decode_loudness(dynamic raw);
+
+  @protected
+  Mark dco_decode_mark(dynamic raw);
+
+  @protected
+  Note dco_decode_note(dynamic raw);
+
+  @protected
+  Notice dco_decode_notice(dynamic raw);
+
+  @protected
+  NoticeCause dco_decode_notice_cause(dynamic raw);
+
+  @protected
+  Operation dco_decode_operation(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  SecretString?
+  dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    dynamic raw,
+  );
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  RecordKind? dco_decode_opt_box_autoadd_record_kind(dynamic raw);
+
+  @protected
+  RowKind? dco_decode_opt_box_autoadd_row_kind(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
-  Sealed dco_decode_sealed(dynamic raw);
+  Origin dco_decode_origin(dynamic raw);
 
   @protected
-  StorageError dco_decode_storage_error(dynamic raw);
+  PassOutcome dco_decode_pass_outcome(dynamic raw);
 
   @protected
-  StorageErrorKind dco_decode_storage_error_kind(dynamic raw);
+  Phase dco_decode_phase(dynamic raw);
 
   @protected
-  StretchError dco_decode_stretch_error(dynamic raw);
+  PreviewLine dco_decode_preview_line(dynamic raw);
+
+  @protected
+  PreviewRun dco_decode_preview_run(dynamic raw);
+
+  @protected
+  QuarantinedRow dco_decode_quarantined_row(dynamic raw);
+
+  @protected
+  RecordKind dco_decode_record_kind(dynamic raw);
+
+  @protected
+  Remedy dco_decode_remedy(dynamic raw);
+
+  @protected
+  Reply dco_decode_reply(dynamic raw);
+
+  @protected
+  RowKind dco_decode_row_kind(dynamic raw);
+
+  @protected
+  Schedule dco_decode_schedule(dynamic raw);
+
+  @protected
+  ServerDescription dco_decode_server_description(dynamic raw);
+
+  @protected
+  Settings dco_decode_settings(dynamic raw);
+
+  @protected
+  Severity dco_decode_severity(dynamic raw);
+
+  @protected
+  ShellStoreError dco_decode_shell_store_error(dynamic raw);
+
+  @protected
+  Span dco_decode_span(dynamic raw);
+
+  @protected
+  Status dco_decode_status(dynamic raw);
+
+  @protected
+  StoreEntry dco_decode_store_entry(dynamic raw);
+
+  @protected
+  StoreWrite dco_decode_store_write(dynamic raw);
+
+  @protected
+  Transfer dco_decode_transfer(dynamic raw);
+
+  @protected
+  int dco_decode_u_16(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -91,29 +421,58 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
-  UnlockError dco_decode_unlock_error(dynamic raw);
-
-  @protected
-  UnlockErrorKind dco_decode_unlock_error_kind(dynamic raw);
-
-  @protected
   BigInt dco_decode_usize(dynamic raw);
 
   @protected
-  Storage
-  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  ViewFilter dco_decode_view_filter(dynamic raw);
+
+  @protected
+  ViewSort dco_decode_view_sort(dynamic raw);
+
+  @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  CoreStorage
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
     SseDeserializer deserializer,
   );
 
   @protected
-  Storage
-  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  SecretString
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
     SseDeserializer deserializer,
   );
 
   @protected
-  Storage
-  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  CoreStorage
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SecretString
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Object sse_decode_DartOpaque(SseDeserializer deserializer);
+
+  @protected
+  CoreStorage
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SecretString
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<CoreEvent> sse_decode_StreamSink_core_event_Sse(
     SseDeserializer deserializer,
   );
 
@@ -121,16 +480,218 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
-  CryptoError sse_decode_crypto_error(SseDeserializer deserializer);
+  AccountSettings sse_decode_account_settings(SseDeserializer deserializer);
 
   @protected
-  CryptoErrorKind sse_decode_crypto_error_kind(SseDeserializer deserializer);
+  AccountState sse_decode_account_state(SseDeserializer deserializer);
+
+  @protected
+  Activity sse_decode_activity(SseDeserializer deserializer);
+
+  @protected
+  ApiKey sse_decode_api_key(SseDeserializer deserializer);
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  SecretString
+  sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Command sse_decode_box_autoadd_command(SseDeserializer deserializer);
+
+  @protected
+  Failure sse_decode_box_autoadd_failure(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  Note sse_decode_box_autoadd_note(SseDeserializer deserializer);
+
+  @protected
+  Notice sse_decode_box_autoadd_notice(SseDeserializer deserializer);
+
+  @protected
+  Operation sse_decode_box_autoadd_operation(SseDeserializer deserializer);
+
+  @protected
+  Origin sse_decode_box_autoadd_origin(SseDeserializer deserializer);
+
+  @protected
+  PassOutcome sse_decode_box_autoadd_pass_outcome(SseDeserializer deserializer);
+
+  @protected
+  RecordKind sse_decode_box_autoadd_record_kind(SseDeserializer deserializer);
+
+  @protected
+  RowKind sse_decode_box_autoadd_row_kind(SseDeserializer deserializer);
+
+  @protected
+  Schedule sse_decode_box_autoadd_schedule(SseDeserializer deserializer);
+
+  @protected
+  ServerDescription sse_decode_box_autoadd_server_description(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Settings sse_decode_box_autoadd_settings(SseDeserializer deserializer);
+
+  @protected
+  ShellStoreError sse_decode_box_autoadd_shell_store_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Status sse_decode_box_autoadd_status(SseDeserializer deserializer);
+
+  @protected
+  Transfer sse_decode_box_autoadd_transfer(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  ViewFilter sse_decode_box_autoadd_view_filter(SseDeserializer deserializer);
+
+  @protected
+  ViewSort sse_decode_box_autoadd_view_sort(SseDeserializer deserializer);
+
+  @protected
+  Card sse_decode_card(SseDeserializer deserializer);
+
+  @protected
+  CardAttachment sse_decode_card_attachment(SseDeserializer deserializer);
+
+  @protected
+  CardPreview sse_decode_card_preview(SseDeserializer deserializer);
+
+  @protected
+  Command sse_decode_command(SseDeserializer deserializer);
+
+  @protected
+  CoreCryptoError sse_decode_core_crypto_error(SseDeserializer deserializer);
+
+  @protected
+  CoreCryptoErrorKind sse_decode_core_crypto_error_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CoreEvent sse_decode_core_event(SseDeserializer deserializer);
+
+  @protected
+  CoreIdentityKeyPair sse_decode_core_identity_key_pair(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CoreSealed sse_decode_core_sealed(SseDeserializer deserializer);
+
+  @protected
+  CoreStorageError sse_decode_core_storage_error(SseDeserializer deserializer);
+
+  @protected
+  CoreStorageErrorKind sse_decode_core_storage_error_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CoreStretchError sse_decode_core_stretch_error(SseDeserializer deserializer);
+
+  @protected
+  CoreUnavailable sse_decode_core_unavailable(SseDeserializer deserializer);
+
+  @protected
+  CoreUnavailableKind sse_decode_core_unavailable_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CoreUnlockError sse_decode_core_unlock_error(SseDeserializer deserializer);
+
+  @protected
+  CoreUnlockErrorKind sse_decode_core_unlock_error_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Device sse_decode_device(SseDeserializer deserializer);
+
+  @protected
+  DeviceSettings sse_decode_device_settings(SseDeserializer deserializer);
+
+  @protected
+  Failure sse_decode_failure(SseDeserializer deserializer);
+
+  @protected
+  Heading sse_decode_heading(SseDeserializer deserializer);
+
+  @protected
+  Health sse_decode_health(SseDeserializer deserializer);
+
+  @protected
+  HeldRow sse_decode_held_row(SseDeserializer deserializer);
+
+  @protected
+  HoldReason sse_decode_hold_reason(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
-  IdentityKeyPair sse_decode_identity_key_pair(SseDeserializer deserializer);
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_isize(SseDeserializer deserializer);
+
+  @protected
+  Label sse_decode_label(SseDeserializer deserializer);
+
+  @protected
+  LifecycleEvent sse_decode_lifecycle_event(SseDeserializer deserializer);
+
+  @protected
+  Line sse_decode_line(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<ApiKey> sse_decode_list_api_key(SseDeserializer deserializer);
+
+  @protected
+  List<Card> sse_decode_list_card(SseDeserializer deserializer);
+
+  @protected
+  List<CardAttachment> sse_decode_list_card_attachment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<Device> sse_decode_list_device(SseDeserializer deserializer);
+
+  @protected
+  List<HeldRow> sse_decode_list_held_row(SseDeserializer deserializer);
+
+  @protected
+  List<Label> sse_decode_list_label(SseDeserializer deserializer);
+
+  @protected
+  List<Line> sse_decode_list_line(SseDeserializer deserializer);
+
+  @protected
+  List<Notice> sse_decode_list_notice(SseDeserializer deserializer);
+
+  @protected
+  List<PreviewLine> sse_decode_list_preview_line(SseDeserializer deserializer);
+
+  @protected
+  List<PreviewRun> sse_decode_list_preview_run(SseDeserializer deserializer);
 
   @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
@@ -139,22 +700,119 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<QuarantinedRow> sse_decode_list_quarantined_row(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<Span> sse_decode_list_span(SseDeserializer deserializer);
+
+  @protected
+  Loudness sse_decode_loudness(SseDeserializer deserializer);
+
+  @protected
+  Mark sse_decode_mark(SseDeserializer deserializer);
+
+  @protected
+  Note sse_decode_note(SseDeserializer deserializer);
+
+  @protected
+  Notice sse_decode_notice(SseDeserializer deserializer);
+
+  @protected
+  NoticeCause sse_decode_notice_cause(SseDeserializer deserializer);
+
+  @protected
+  Operation sse_decode_operation(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  SecretString?
+  sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  RecordKind? sse_decode_opt_box_autoadd_record_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RowKind? sse_decode_opt_box_autoadd_row_kind(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
-  Sealed sse_decode_sealed(SseDeserializer deserializer);
+  Origin sse_decode_origin(SseDeserializer deserializer);
 
   @protected
-  StorageError sse_decode_storage_error(SseDeserializer deserializer);
+  PassOutcome sse_decode_pass_outcome(SseDeserializer deserializer);
 
   @protected
-  StorageErrorKind sse_decode_storage_error_kind(SseDeserializer deserializer);
+  Phase sse_decode_phase(SseDeserializer deserializer);
 
   @protected
-  StretchError sse_decode_stretch_error(SseDeserializer deserializer);
+  PreviewLine sse_decode_preview_line(SseDeserializer deserializer);
+
+  @protected
+  PreviewRun sse_decode_preview_run(SseDeserializer deserializer);
+
+  @protected
+  QuarantinedRow sse_decode_quarantined_row(SseDeserializer deserializer);
+
+  @protected
+  RecordKind sse_decode_record_kind(SseDeserializer deserializer);
+
+  @protected
+  Remedy sse_decode_remedy(SseDeserializer deserializer);
+
+  @protected
+  Reply sse_decode_reply(SseDeserializer deserializer);
+
+  @protected
+  RowKind sse_decode_row_kind(SseDeserializer deserializer);
+
+  @protected
+  Schedule sse_decode_schedule(SseDeserializer deserializer);
+
+  @protected
+  ServerDescription sse_decode_server_description(SseDeserializer deserializer);
+
+  @protected
+  Settings sse_decode_settings(SseDeserializer deserializer);
+
+  @protected
+  Severity sse_decode_severity(SseDeserializer deserializer);
+
+  @protected
+  ShellStoreError sse_decode_shell_store_error(SseDeserializer deserializer);
+
+  @protected
+  Span sse_decode_span(SseDeserializer deserializer);
+
+  @protected
+  Status sse_decode_status(SseDeserializer deserializer);
+
+  @protected
+  StoreEntry sse_decode_store_entry(SseDeserializer deserializer);
+
+  @protected
+  StoreWrite sse_decode_store_write(SseDeserializer deserializer);
+
+  @protected
+  Transfer sse_decode_transfer(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -166,35 +824,87 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  UnlockError sse_decode_unlock_error(SseDeserializer deserializer);
-
-  @protected
-  UnlockErrorKind sse_decode_unlock_error_kind(SseDeserializer deserializer);
-
-  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer);
+  ViewFilter sse_decode_view_filter(SseDeserializer deserializer);
 
   @protected
-  void
-  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
-    Storage self,
+  ViewSort sse_decode_view_sort(SseDeserializer deserializer);
+
+  @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
     SseSerializer serializer,
   );
 
   @protected
   void
-  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
-    Storage self,
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
+    CoreStorage self,
     SseSerializer serializer,
   );
 
   @protected
   void
-  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
-    Storage self,
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    SecretString self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
+    CoreStorage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    SecretString self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartFn_Inputs_String_Output_store_entry_AnyhowException(
+    FutureOr<StoreEntry> Function(String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartFn_Inputs_String_Output_store_write_AnyhowException(
+    FutureOr<StoreWrite> Function(String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_DartFn_Inputs_String_String_Output_store_write_AnyhowException(
+    FutureOr<StoreWrite> Function(String, String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartOpaque(Object self, SseSerializer serializer);
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
+    CoreStorage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    SecretString self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_core_event_Sse(
+    RustStreamSink<CoreEvent> self,
     SseSerializer serializer,
   );
 
@@ -202,20 +912,276 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
-  void sse_encode_crypto_error(CryptoError self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_crypto_error_kind(
-    CryptoErrorKind self,
+  void sse_encode_account_settings(
+    AccountSettings self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_account_state(AccountState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_activity(Activity self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_api_key(ApiKey self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void
+  sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    SecretString self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_command(Command self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_failure(Failure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_note(Note self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_notice(Notice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_operation(
+    Operation self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_origin(Origin self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_pass_outcome(
+    PassOutcome self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_record_kind(
+    RecordKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_row_kind(RowKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_schedule(Schedule self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_server_description(
+    ServerDescription self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_settings(Settings self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_shell_store_error(
+    ShellStoreError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_status(Status self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_transfer(Transfer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_view_filter(
+    ViewFilter self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_view_sort(
+    ViewSort self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_card(Card self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_card_attachment(
+    CardAttachment self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_card_preview(CardPreview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_command(Command self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_core_crypto_error(
+    CoreCryptoError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_crypto_error_kind(
+    CoreCryptoErrorKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_event(CoreEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_core_identity_key_pair(
+    CoreIdentityKeyPair self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_sealed(CoreSealed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_core_storage_error(
+    CoreStorageError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_storage_error_kind(
+    CoreStorageErrorKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_stretch_error(
+    CoreStretchError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_unavailable(
+    CoreUnavailable self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_unavailable_kind(
+    CoreUnavailableKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_unlock_error(
+    CoreUnlockError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_core_unlock_error_kind(
+    CoreUnlockErrorKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_device(Device self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_device_settings(
+    DeviceSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_failure(Failure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_heading(Heading self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_health(Health self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_held_row(HeldRow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_hold_reason(HoldReason self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
-  void sse_encode_identity_key_pair(
-    IdentityKeyPair self,
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_isize(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_label(Label self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lifecycle_event(
+    LifecycleEvent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_line(Line self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_api_key(List<ApiKey> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_card(List<Card> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_card_attachment(
+    List<CardAttachment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_device(List<Device> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_held_row(List<HeldRow> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_label(List<Label> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_line(List<Line> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_notice(List<Notice> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_preview_line(
+    List<PreviewLine> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_preview_run(
+    List<PreviewRun> self,
     SseSerializer serializer,
   );
 
@@ -229,7 +1195,62 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_quarantined_row(
+    List<QuarantinedRow> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_span(List<Span> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_loudness(Loudness self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mark(Mark self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_note(Note self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notice(Notice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notice_cause(NoticeCause self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_operation(Operation self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    SecretString? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_record_kind(
+    RecordKind? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_row_kind(
+    RowKind? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_list_prim_u_8_strict(
@@ -238,19 +1259,76 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_sealed(Sealed self, SseSerializer serializer);
+  void sse_encode_origin(Origin self, SseSerializer serializer);
 
   @protected
-  void sse_encode_storage_error(StorageError self, SseSerializer serializer);
+  void sse_encode_pass_outcome(PassOutcome self, SseSerializer serializer);
 
   @protected
-  void sse_encode_storage_error_kind(
-    StorageErrorKind self,
+  void sse_encode_phase(Phase self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_preview_line(PreviewLine self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_preview_run(PreviewRun self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_quarantined_row(
+    QuarantinedRow self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_stretch_error(StretchError self, SseSerializer serializer);
+  void sse_encode_record_kind(RecordKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_remedy(Remedy self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_reply(Reply self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_row_kind(RowKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_schedule(Schedule self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_description(
+    ServerDescription self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_settings(Settings self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_severity(Severity self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shell_store_error(
+    ShellStoreError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_span(Span self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_status(Status self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_store_entry(StoreEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_store_write(StoreWrite self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer(Transfer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
@@ -262,19 +1340,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_unit(void self, SseSerializer serializer);
 
   @protected
-  void sse_encode_unlock_error(UnlockError self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_unlock_error_kind(
-    UnlockErrorKind self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
+  void sse_encode_view_filter(ViewFilter self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_view_sort(ViewSort self, SseSerializer serializer);
 }
 
 // Section: wire_class
@@ -283,18 +1355,34 @@ class RustLibWire implements BaseWire {
   RustLibWire.fromExternalLibrary(ExternalLibrary lib);
 
   void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
     int ptr,
   ) => wasmModule
-      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
         ptr,
       );
 
   void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
     int ptr,
   ) => wasmModule
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
+        ptr,
+      );
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+        ptr,
+      );
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
         ptr,
       );
 }
@@ -306,12 +1394,22 @@ external RustLibWasmModule get wasmModule;
 @anonymous
 extension type RustLibWasmModule._(JSObject _) implements JSObject {
   external void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
     int ptr,
   );
 
   external void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerStorage(
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreStorage(
+    int ptr,
+  );
+
+  external void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
+    int ptr,
+  );
+
+  external void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSecretString(
     int ptr,
   );
 }

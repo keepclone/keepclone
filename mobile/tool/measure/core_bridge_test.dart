@@ -1,0 +1,248 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:checks/checks.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/bridge_core_client.dart';
+import 'package:keepclone/core/core_account.dart';
+import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/core/core_editor.dart';
+import 'package:keepclone/core/core_notes.dart';
+import 'package:keepclone/core/core_secrets.dart';
+import 'package:keepclone/core/core_sync.dart';
+import 'package:keepclone/core/core_views.dart';
+import 'package:keepclone/core/secure_store_adapter.dart';
+
+import 'support/measure.dart';
+
+/// The whole seam against the real core and a real server: `U008`'s
+/// slice, driven from `mobile/lib/core/` with nothing faked but the
+/// keystore, which this host has none of.
+///
+/// It is a test root of its own because it needs a built library and a
+/// running backend; `fvm flutter test` collects neither. What it proves
+/// is the half no host unit test can: that the typed surface, the actor
+/// thread, the event stream and the secret store work together against
+/// a server, and what a keystroke costs when the library is a release
+/// build.
+///
+/// ```sh
+/// cd core && cargo build --release -p keepclone-flutter --examples
+/// cd mobile && KEEPCLONE_CORE_LIB=../core/target/release/libkeepclone_flutter.so \
+///   fvm flutter test tool/measure
+/// ```
+void main() {
+  late Directory workspace;
+
+  setUpAll(() async {
+    workspace = Directory.systemTemp.createTempSync('keepclone-f110-');
+    await loadCoreLibrary(coreLibraryPath());
+  });
+
+  tearDownAll(() {
+    workspace.deleteSync(recursive: true);
+  });
+
+  test(
+    'the slice U008 drove runs over the real bridge',
+    () async {
+      final store = MemorySecureStore();
+      final core = BridgeCoreClient.starting(
+        bindings: const GeneratedCoreBindings(),
+        databasePath: '${workspace.path}/device-a.sqlite',
+        store: store,
+      );
+      final seen = EventLog(core);
+
+      await core.startSession();
+      check(await core.phase()).equals(Phase.noAccount);
+
+      final server = serverUrl();
+      final described = await core.serverInfo(server);
+      check(described.apiVersion).isGreaterThan(0);
+
+      final account = await core.createAccount(server);
+      final enrolled = await core.enrol(
+        baseUrl: server,
+        apiKey: account.apiKey,
+      );
+      check(enrolled.deviceId).isNotEmpty();
+      check(await core.phase()).equals(Phase.enrolled);
+
+      await core.openAccount('f110-measure');
+      check(await core.phase()).equals(Phase.open);
+
+      // The list: a view, a note in it, and a window over it.
+      final viewId = await core.openView(
+        sort: const ViewSort.lastEdited(oldestFirst: false),
+        filter: const ViewFilter.notes(),
+      );
+      final noteId = await core.createNote();
+      await core.openNote(noteId);
+      await core.edit(
+        noteId: noteId,
+        operation: const Operation.titleInsert(at: 0, text: 'Shopping'),
+      );
+      final cards = await core.viewWindow(viewId: viewId, offset: 0, count: 20);
+      check(cards.map((card) => card.id)).contains(noteId);
+
+      // A keystroke, timed, and then the pass that seals what it wrote.
+      // `Command.phase` is timed beside it because it is the cheapest
+      // command there is — it re-reads nothing — so what it costs is the
+      // round trip alone, and the difference is the core's own work.
+      final floor = await timeBridgeFloor(core, 200);
+      stdout.writeln(floor.asReported(libraryBuild(), 'Command.phase'));
+      final keystroke = await timeKeystrokes(core, noteId, 200);
+      stdout.writeln(keystroke.asReported(libraryBuild(), 'one keystroke'));
+      check(await core.syncPass()).equals(const PassOutcome.completed());
+
+      // Device B, on the same account, typing into the same note.
+      final kit = await core.recoveryKit();
+      seen.clear();
+      await runSecondDevice(
+        serverUrl: server,
+        apiKey: await plaintextOf(kit.apiKey),
+        secret: await plaintextOf(kit.recoveryCode),
+        noteId: noteId,
+        text: 'from the other device: ',
+        databasePath: '${workspace.path}/device-b.sqlite',
+      );
+      check(await core.syncPass()).equals(const PassOutcome.completed());
+
+      final landed = seen.of<CoreEvent_NoteChanged>().where(
+        (event) => event.noteId == noteId && event.origin is Origin_Remote,
+      );
+      check(landed).length.equals(1);
+
+      // No reopen: `Command.note` is refused for a note no session holds,
+      // so an answer here is the session that was opened before device B
+      // existed still holding it — with the other device's text in it.
+      final note = await core.note(noteId);
+      check(note.lines.first.spans.first.text).startsWith('from the other');
+
+      await core.closeNote(noteId);
+      await core.closeView(viewId);
+      await seen.stop();
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  /// What a Dart-only hot restart does, on the host.
+  ///
+  /// **One process holds one session**, so `databasePath` is read by the
+  /// first `start()` of the process and by no later one; this test says
+  /// nothing about which database it landed on. What it is about is the
+  /// subscription — that events arrive again, that the stream nobody is
+  /// on any more is closed rather than leaked, and that none of it
+  /// throws.
+  ///
+  /// **It arranges the event it waits for.** `Command.start` raises a
+  /// `PhaseChanged` only where the phase moved, so a second start over
+  /// a device that is already where it was raises nothing and the test
+  /// would wait for a silence. So it enrols first, and then starts again
+  /// over an **empty** store: the next `Command.start` finds no secrets,
+  /// the phase moves back to `noAccount`, and that is the event. It
+  /// therefore stands on its own, whatever ran before it.
+  test(
+    'a second start re-subscribes and closes the first stream',
+    () async {
+      final path = '${workspace.path}/restarted.sqlite';
+      final first = BridgeCoreClient.starting(
+        bindings: const GeneratedCoreBindings(),
+        databasePath: path,
+        store: MemorySecureStore(),
+      );
+      final before = <CoreEvent>[];
+      final raised = <Object>[];
+      var firstClosed = false;
+      final subscription = first.events.listen(
+        before.add,
+        onDone: () => firstClosed = true,
+        onError: raised.add,
+      );
+      await first.startSession();
+      // Whatever ran before this left the process's one session
+      // somewhere; `Command.signOut` is the one command every phase
+      // accepts, and it puts this test back where it can enrol.
+      if (await first.phase() != Phase.noAccount) {
+        await first.signOut();
+      }
+      final server = serverUrl();
+      final account = await first.createAccount(server);
+      await first.enrol(baseUrl: server, apiKey: account.apiKey);
+      check(
+        because: 'the arrangement is a phase the next start will move',
+        await first.phase(),
+      ).equals(Phase.enrolled);
+      final heardBefore = before.length;
+
+      final second = BridgeCoreClient.starting(
+        bindings: const GeneratedCoreBindings(),
+        databasePath: path,
+        store: MemorySecureStore(),
+      );
+      final after = <CoreEvent>[];
+      final listening = second.events.listen(after.add);
+      await second.startSession();
+      await pumpEventQueue();
+
+      check(
+        because: 'the second start answers rather than throwing',
+        await second.phase(),
+      ).equals(Phase.noAccount);
+      check(
+        because: 'events arrive again, on the new stream',
+        after,
+      ).deepEquals([const CoreEvent.phaseChanged(phase: Phase.noAccount)]);
+      check(
+        because: 'and nothing more reaches the old one',
+        before.length,
+      ).equals(heardBefore);
+      check(because: 'the old stream is closed', firstClosed).isTrue();
+      check(because: 'the old stream raised no error', raised).isEmpty();
+
+      await subscription.cancel();
+      await listening.cancel();
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+}
+
+/// The keystore's stand-in: this host has none, and the port is the same
+/// trait a phone fills.
+final class MemorySecureStore implements ShellSecureStore {
+  final _held = <String, String>{};
+
+  @override
+  Future<StoreEntry> read(String name) async =>
+      StoreEntry.value(value: _held[name]);
+
+  @override
+  Future<StoreWrite> write(String name, String value) async {
+    _held[name] = value;
+    return const StoreWrite.done();
+  }
+
+  @override
+  Future<StoreWrite> remove(String name) async {
+    _held.remove(name);
+    return const StoreWrite.done();
+  }
+}
+
+/// Everything the core raised while this was listening.
+final class EventLog {
+  EventLog(CoreClient core) {
+    _listening = core.events.listen(_raised.add);
+  }
+
+  final _raised = <CoreEvent>[];
+  late final StreamSubscription<CoreEvent> _listening;
+
+  void clear() => _raised.clear();
+
+  Iterable<T> of<T extends CoreEvent>() => _raised.whereType<T>();
+
+  Future<void> stop() => _listening.cancel();
+}

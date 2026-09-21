@@ -1,0 +1,15 @@
+id: core
+title: The seam in front of the Rust core — the client every screen sends through, the secret store it fills, and the one file that names the generated package
+
+owns:
+  - mobile/lib/core/**
+  - mobile/test/core/**
+  - mobile/test/support/**
+  - mobile/tool/measure/**
+
+may_depend_on: []
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/core/core.md

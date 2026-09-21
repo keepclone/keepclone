@@ -1,0 +1,148 @@
+# core — the seam in front of the Rust core
+
+```text
+lib/core/core_bindings.dart       the ONE file that names
+                                  package:keepclone_core, and the
+                                  generated free functions as an
+                                  interface
+lib/core/core_client.dart         CoreClient: a stream and a send. Sent,
+                                  CoreRefused, and the three helpers
+                                  every typed extension is built on
+lib/core/bridge_core_client.dart  that interface over the real bridge
+lib/core/core_account.dart        the typed surface, by subject:
+lib/core/core_views.dart            the lifecycle, the projections, the
+lib/core/core_notes.dart            list's commands, the editor session,
+lib/core/core_editor.dart           the pass and the status
+lib/core/core_sync.dart
+lib/core/core_secrets.dart        the only file that crosses a secret
+lib/core/secure_store_adapter.dart  the keystore behind the core's one
+                                  port; never throws, always times out
+test/support/                     the shared fake, the harness, and the
+                                  golden path read from the core's own
+                                  fixture
+test/core/                        what this slice claims, with no core
+                                  library present
+tool/measure/                     the same seam against the real one:
+                                  the version, and the whole slice
+                                  against a running backend
+```
+
+## The fake answers the file the core's own test replays
+
+`core/crates/keepclone-core/fixtures/golden-path.json` holds one path
+over an open account in the vocabulary's own serde JSON — a view opened,
+a note made, a title and a line typed, the note read back, the list
+windowed — with every reply and every event the core raised. Two readers:
+`core/crates/keepclone-core/tests/golden_path.rs` drives each step
+through a real `Session` and asserts the file is what the core answers,
+and `FakeCoreClient.replaying()` answers a widget test from it.
+
+So the fake is not a guess. A change to the vocabulary that moves a
+reply fails in Rust, where somebody is looking, rather than leaving a
+screen written against a fake that is quietly wrong.
+
+Two things the file deliberately does not carry. **No secret**: a
+`SecretString` is an opaque handle a shell can only make by calling into
+the core library, and `fvm flutter test` runs without one — so enrolment
+is not in the path and the Rust preamble does it instead. **No encoded
+bytes**: `F099` carries the same file across `postMessage`, where a
+`Vec<u8>` is a number array at four times the size.
+
+A value the core mints is written `$name` and is a hole: the Rust replay
+binds it to whatever the real core answered and substitutes it into
+every later command, and the fake uses the name itself, since on that
+side nothing but consistency matters.
+
+## The interface has two members, and everything typed is an extension
+
+`CoreClient` is a `Stream<CoreEvent>` and a `Sent send(Command)`. A
+screen unit writes a fake by implementing two members, not seventy, and
+the typed surface it calls — `openView`, `edit`, `enrol` — is an
+extension over the interface, written once here. So a fake cannot drift
+from the bridge: there is nothing on the bridge side to drift from.
+
+**`Sent` answers the command id before the reply.** The core puts a
+command's events on the stream and answers afterwards, so a screen that
+waited for the reply to learn its id would already have missed its own
+echo. `Origin.local(commandId:)` is how a screen tells its keystroke's
+echo from another device's edit.
+
+**A refusal is a throw, from the extensions only.** `send` answers the
+whole `Reply` for a caller that wants to match on it; the typed methods
+answer the value and throw `CoreRefused` carrying the `Failure`. A screen
+that branches on one refusal writes a `switch` inside the `catch`, which
+is what an enrolment ladder needs and nothing else does.
+
+## Every feature slice reaches the core through here
+
+That is the rule this slice exists to carry, and `cairn arch check`
+enforces the half it can see: a feature slice's `may_depend_on` names
+`core` and the port it goes through. The other half is a gate line
+(`doc/toolbox.md`), because a foreign `package:` prefix resolves to
+nothing in this registry — `mobile/packages/keepclone_core/lib` belongs
+to the core's registry, not this one:
+
+```sh
+grep -rn "^import 'package:keepclone_core" mobile/lib | wc -l   # 1
+grep -rln "revealSecret\|secretFromText" mobile/lib | wc -l     # 1
+```
+
+The first is `core_bindings.dart` and the second `core_secrets.dart`.
+**The generated value classes are reached everywhere** — they are the
+interface's vocabulary, and a rule that kept them in one slice would
+force a second set of models with a converter between them, which is the
+mapping layer a typed bridge exists to remove.
+
+## A secret is a handle, and there is one way back
+
+`SecretString` lives outside what the generator scans, so it crosses as
+an opaque handle: a Dart object with no fields and nothing to print.
+`freezed` prints every field of a variant it generates, and what it
+prints for a secret-bearing one is that handle. `core_secrets.dart` holds
+the two named crossings — `secretOf` in, `plaintextOf` out — and the
+claim is pinned twice: `test/core/core_secrets_test.dart` for what this
+shell renders, and `packages/keepclone_core/test/secrets_test.dart`
+against the real library for what the generated value renders.
+
+## The store's own values are plain Strings, and they print
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/core/secure_store_adapter.dart
+    - mobile/lib/core/bridge_core_client.dart
+```
+
+**That claim is about `Command` and `Reply` and reaches no further.**
+The `SecureStore` port carries its entries as `String`, because the core
+hands the keyring across as a document only it reads — so `StoreEntry`
+and `StoreWrite` are freezed classes holding the plaintext, and
+`StoreEntry.value(value: keyring).toString()` prints the document that
+opens every note. The handle that makes a secret unprintable is nowhere
+near this path.
+
+So **nothing logs, prints or `toString()`s a `StoreEntry`, a
+`StoreWrite` or the value passed to `ShellSecureStore.write`** — not in
+a debug branch, not in an error message. `SecureStoreAdapter` already
+observes the other half of this: a failure it reports carries a
+`PlatformException`'s `code` and never its `message`, because the
+message can quote the call's own arguments.
+
+## The store adapter answers; it never throws and never hangs
+
+The core calls out through `SecureStore` in the middle of a command, and
+the bridge has no timeout and no cancellation on a call into Dart. A
+platform channel that stopped answering would leave the core's thread
+waiting for ever, mid-enrolment — so every call is raced against a
+timeout and every failure is answered as a value. A throw would reach
+Rust as a panic instead (`core/doc/architecture/bindings.md`).
+
+It parses nothing it holds: the keyring is a document only the core
+reads, and the token a string only the core sends.
+
+## Why `test/support/` is owned here and not by `app`
+
+It holds the shared fake and the harness over it, which are about this
+seam and nothing else. `mobile/CLAUDE.md` says a fake goes in the file
+that uses it; this is the one exception, because five screen units share
+this seam and a fake copied five times is five fakes that disagree.

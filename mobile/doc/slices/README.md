@@ -1,21 +1,31 @@
 # How the shell is cut
 
-One slice, for now. Each is a directory here holding a `meta.yml` a
-program reads and a page a person reads; the format is
+Each slice is a directory here holding a `meta.yml` a program reads and a
+page a person reads; the format is
 [`doc/architecture/slices/schema.yml`](../../../doc/architecture/slices/schema.yml)
 at the repository root, and `cairn arch check` says whether this registry
 is still true.
 
 | Slice | Owns | What it is |
 |---|---|---|
-| [`app`](app/app.md) | `lib/`, `test/`, `tool/measure/` | the entry point, the one screen it shows, and the checks over both |
+| [`app`](app/app.md) | `lib/*.dart`, `test/*.dart` | the composition root, and what it routes on |
+| [`core`](core/core.md) | `lib/core/`, `test/core/`, `test/support/`, `tool/measure/` | the seam in front of the Rust core, and the checks over it |
 
-**One slice is the honest answer today**, not a placeholder shape. The
-tree holds an entry point that opens the core's library and a screen that
-shows what the core answers; there is no second concern to put a boundary
-between. The cut this app grows into is the client's — feature-first,
-`notes/`, `auth/`, `sync/`, each with `data/ domain/ presentation/` —
-and a slice per feature lands with the feature, not before it.
+**Two slices, and the boundary between them is the one that earns its
+keep today**: everything that talks to the core goes through
+`lib/core/`, and the app composes what is above it. The cut this app
+grows into is the client's — feature-first, `notes/`, `auth/`, `sync/`,
+each with `data/ domain/ presentation/` — and a slice per feature lands
+with the feature, naming `core` and the port it reaches it through.
+
+## What the check can see, and what a grep has to
+
+`core`'s rule has two halves. The half `cairn arch check` enforces is
+that a feature slice reaches the core only through `lib/core/**`. The
+other half — that exactly one file names `package:keepclone_core`, and
+exactly one names the two secret crossings — is a gate line in
+[`doc/toolbox.md`](../../../doc/toolbox.md), for the reason the next
+section gives.
 
 ## Why the Dart binding package is not here
 

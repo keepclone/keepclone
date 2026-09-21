@@ -8,21 +8,180 @@
 //! default: the settled-cost unlock holds a thread for a good part of a
 //! second, and a shell must never hold its UI thread for that.
 
+use std::fmt::Display;
 use std::sync::{Mutex, MutexGuard};
 
-use flutter_rust_bridge::frb;
+// `anyhow::Result<T, E>` defaults `E`, so the two-parameter spellings
+// below are the std one; the one-parameter spelling is what tells the
+// generator a Dart callback may fail.
+use anyhow::Result;
+use flutter_rust_bridge::{DartFnFuture, frb};
+use keepclone_core::SecretString;
+use keepclone_core::application::messages::{Command, CoreEvent, Reply};
+
+use crate::actor::{self, EventSink};
+use crate::frb_generated::StreamSink;
+use crate::secrets::DartStore;
 
 /// The core's own version, for a shell to show and a log to name.
 pub fn version() -> String {
     keepclone_core::version().to_owned()
 }
 
-/// The keyring document for the account, or [`UnlockError::WrongSecret`],
+/// Subscribes the shell's event stream, installs its secret store and
+/// opens the database, starting the core if this is the first call.
+///
+/// A second call re-subscribes rather than refusing, because a Dart-only
+/// hot restart makes one every time: the isolate that held the previous
+/// sink and the previous three closures is gone, and the session, its
+/// thread and the database are not. `database_path` is read by the first
+/// call only — one process holds one session.
+///
+/// Every callback is fallible, because the infallible form turns a Dart
+/// throw into a Rust panic (`core/doc/architecture/bindings.md`). The
+/// shell's adapter answers rather than throws all the same, and times
+/// its own platform call out: nothing on this side cancels a callback
+/// that never answers.
+pub fn start(
+    sink: StreamSink<CoreEvent>,
+    database_path: String,
+    read: impl Fn(String) -> DartFnFuture<Result<StoreEntry>>
+    + Send
+    + Sync
+    + 'static,
+    write: impl Fn(String, String) -> DartFnFuture<Result<StoreWrite>>
+    + Send
+    + Sync
+    + 'static,
+    remove: impl Fn(String) -> DartFnFuture<Result<StoreWrite>>
+    + Send
+    + Sync
+    + 'static,
+) -> Result<(), CoreUnavailable> {
+    let store =
+        DartStore::new(Box::new(read), Box::new(write), Box::new(remove));
+    actor::start(database_path, Box::new(sink), Box::new(store))
+}
+
+/// One command, answered — with every event it raised already on the
+/// stream, in the order the core returned them.
+///
+/// The shell mints `command_id`, so an event carrying
+/// `Origin::Local { command_id }` is recognisable as this call's own
+/// echo before this call has answered.
+pub fn dispatch(
+    command_id: u32,
+    command: Command,
+) -> Result<Reply, CoreUnavailable> {
+    actor::dispatch(command_id, command)
+}
+
+impl EventSink for StreamSink<CoreEvent> {
+    fn push(&self, event: CoreEvent) {
+        let _ = self.add(event);
+    }
+}
+
+/// What the shell's secret store answered a read.
+///
+/// **The refusal rides the success side, and the `Err` is the shell's
+/// adapter having thrown after all.** `flutter_rust_bridge` 2.13 writes
+/// a Dart callback's catch arm as its own `AnyhowException` whatever the
+/// declared error type is, so the only fallible callback form whose Dart
+/// half compiles is `Result<T>` over `anyhow` — and a typed refusal
+/// therefore has to be a value (`core/doc/architecture/bindings.md`).
+pub enum StoreEntry {
+    /// The entry, or `None` where it was never written. Removing one
+    /// that is not there is not an error either.
+    Value {
+        value: Option<String>,
+    },
+    Failed {
+        failure: ShellStoreError,
+    },
+}
+
+/// What the shell's secret store answered a write or a remove.
+pub enum StoreWrite {
+    Done,
+    Failed { failure: ShellStoreError },
+}
+
+/// Why the shell's secret store would not do it.
+///
+/// The shell says which of the port's two failures it met, because only
+/// the shell knows: `unavailable` is a keychain that is not there — a
+/// device not unlocked since it booted — and anything else is a store
+/// that answered and refused. The two reach a screen as different
+/// refusals, which is why this is not one flag fewer. A shell must not
+/// put the value it was asked to store into `message`.
+pub struct ShellStoreError {
+    pub unavailable: bool,
+    pub message: String,
+}
+
+/// There is no core to answer with.
+///
+/// It is not a refusal the account can have: every one of those is a
+/// [`keepclone_core::application::messages::Failure`] on
+/// `Reply::Refused`. This is the binding's own, and it says the actor is
+/// not there — which a shell answers by calling [`start`] again.
+#[derive(Debug)]
+pub struct CoreUnavailable {
+    pub kind: CoreUnavailableKind,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreUnavailableKind {
+    /// No [`start`] has been made in this process.
+    NotStarted,
+    /// The database or the runtime the core needs would not open.
+    CannotOpen,
+    /// The thread that owned the session is gone.
+    Stopped,
+}
+
+impl CoreUnavailable {
+    pub(crate) fn not_started() -> Self {
+        Self {
+            kind: CoreUnavailableKind::NotStarted,
+            message: "the core has not been started".to_owned(),
+        }
+    }
+
+    pub(crate) fn cannot_open(reason: impl Display) -> Self {
+        Self {
+            kind: CoreUnavailableKind::CannotOpen,
+            message: reason.to_string(),
+        }
+    }
+
+    pub(crate) fn stopped() -> Self {
+        Self {
+            kind: CoreUnavailableKind::Stopped,
+            message: "the core stopped".to_owned(),
+        }
+    }
+}
+
+/// A secret on its way into a command. The plaintext never becomes a
+/// Dart string: what crosses back is a handle with nothing to print.
+pub fn secret_from_text(text: String) -> SecretString {
+    SecretString::from(text)
+}
+
+/// The one way back to the plaintext, and the line a reviewer greps for.
+pub fn reveal_secret(secret: &SecretString) -> String {
+    secret.reveal().to_owned()
+}
+
+/// The keyring document for the account, or [`CoreUnlockError::WrongSecret`],
 /// which says no more than that.
 pub fn unlock(
     material_json: String,
     secret: String,
-) -> Result<String, UnlockError> {
+) -> Result<String, CoreUnlockError> {
     Ok(keepclone_core::unlock(&material_json, &secret)?)
 }
 
@@ -34,7 +193,7 @@ pub fn stretch_passphrase(
     memory_kib: u32,
     iterations: u32,
     parallelism: u32,
-) -> Result<Vec<u8>, StretchError> {
+) -> Result<Vec<u8>, CoreStretchError> {
     Ok(keepclone_core::stretch_passphrase(
         &passphrase,
         &salt,
@@ -47,7 +206,7 @@ pub fn stretch_passphrase(
 pub fn derive_from_high_entropy(
     secret: String,
     info: String,
-) -> Result<Vec<u8>, CryptoError> {
+) -> Result<Vec<u8>, CoreCryptoError> {
     Ok(keepclone_core::derive_from_high_entropy(&secret, &info)?)
 }
 
@@ -57,7 +216,7 @@ pub fn hkdf_sha256(
     salt: Option<Vec<u8>>,
     info: Vec<u8>,
     length: u32,
-) -> Result<Vec<u8>, CryptoError> {
+) -> Result<Vec<u8>, CoreCryptoError> {
     Ok(keepclone_core::hkdf_sha256(
         &input_key_material,
         salt.as_deref(),
@@ -67,12 +226,12 @@ pub fn hkdf_sha256(
 }
 
 /// A nonce and the ciphertext it belongs to, tag appended.
-pub struct Sealed {
+pub struct CoreSealed {
     pub nonce: Vec<u8>,
     pub ciphertext: Vec<u8>,
 }
 
-impl From<keepclone_core::Sealed> for Sealed {
+impl From<keepclone_core::Sealed> for CoreSealed {
     fn from(sealed: keepclone_core::Sealed) -> Self {
         Self {
             nonce: sealed.nonce,
@@ -85,7 +244,7 @@ pub fn seal(
     key: Vec<u8>,
     plaintext: Vec<u8>,
     aad: Vec<u8>,
-) -> Result<Sealed, CryptoError> {
+) -> Result<CoreSealed, CoreCryptoError> {
     Ok(keepclone_core::seal(&key, &plaintext, &aad)?.into())
 }
 
@@ -96,7 +255,7 @@ pub fn seal_with_nonce(
     nonce: Vec<u8>,
     plaintext: Vec<u8>,
     aad: Vec<u8>,
-) -> Result<Sealed, CryptoError> {
+) -> Result<CoreSealed, CoreCryptoError> {
     Ok(keepclone_core::seal_with_nonce(&key, &nonce, &plaintext, &aad)?.into())
 }
 
@@ -105,28 +264,28 @@ pub fn open(
     nonce: Vec<u8>,
     ciphertext: Vec<u8>,
     aad: Vec<u8>,
-) -> Result<Vec<u8>, CryptoError> {
+) -> Result<Vec<u8>, CoreCryptoError> {
     Ok(keepclone_core::open(&key, &nonce, &ciphertext, &aad)?)
 }
 
-pub struct IdentityKeyPair {
+pub struct CoreIdentityKeyPair {
     pub private_key: Vec<u8>,
     pub public_key: Vec<u8>,
 }
 
-pub fn new_identity_key_pair() -> Result<IdentityKeyPair, CryptoError> {
+pub fn new_identity_key_pair() -> Result<CoreIdentityKeyPair, CoreCryptoError> {
     let pair = keepclone_core::new_identity_key_pair()?;
-    Ok(IdentityKeyPair {
+    Ok(CoreIdentityKeyPair {
         private_key: pair.private_key,
         public_key: pair.public_key,
     })
 }
 
-pub fn public_key_of(private_key: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
+pub fn public_key_of(private_key: Vec<u8>) -> Result<Vec<u8>, CoreCryptoError> {
     Ok(keepclone_core::public_key_of(&private_key)?)
 }
 
-pub fn settings_id(id_key: Vec<u8>) -> Result<String, CryptoError> {
+pub fn settings_id(id_key: Vec<u8>) -> Result<String, CoreCryptoError> {
     Ok(keepclone_core::settings_id(&id_key)?)
 }
 
@@ -137,14 +296,14 @@ pub fn settings_id(id_key: Vec<u8>) -> Result<String, CryptoError> {
 /// that needs `Sync`, and a SQLite connection is `Send` but not `Sync`
 /// (`rusqlite`), so the handle serialises its own calls with a `Mutex`
 /// and every method takes `&self`. `close` empties it; a call after that
-/// is [`StorageErrorKind::Closed`].
+/// is [`CoreStorageErrorKind::Closed`].
 #[frb(opaque)]
-pub struct Storage(Mutex<Option<keepclone_core::Storage>>);
+pub struct CoreStorage(Mutex<Option<keepclone_core::Storage>>);
 
-impl Storage {
-    pub fn open(location: String) -> Result<Storage, StorageError> {
+impl CoreStorage {
+    pub fn open(location: String) -> Result<CoreStorage, CoreStorageError> {
         let inner = keepclone_core::Storage::open(&location)?;
-        Ok(Storage(Mutex::new(Some(inner))))
+        Ok(CoreStorage(Mutex::new(Some(inner))))
     }
 
     /// The SQLite VFS this build opens on.
@@ -153,11 +312,11 @@ impl Storage {
     }
 
     /// Brings the schema to the version this build knows; returns it.
-    pub fn migrate(&self) -> Result<u32, StorageError> {
+    pub fn migrate(&self) -> Result<u32, CoreStorageError> {
         self.with_open(|storage| storage.migrate())
     }
 
-    pub fn schema_version(&self) -> Result<u32, StorageError> {
+    pub fn schema_version(&self) -> Result<u32, CoreStorageError> {
         self.with_open(|storage| storage.schema_version())
     }
 
@@ -165,7 +324,7 @@ impl Storage {
     pub fn meta_get(
         &self,
         key: String,
-    ) -> Result<Option<String>, StorageError> {
+    ) -> Result<Option<String>, CoreStorageError> {
         self.with_open(|storage| storage.meta_get(&key))
     }
 
@@ -173,13 +332,13 @@ impl Storage {
         &self,
         key: String,
         value: String,
-    ) -> Result<(), StorageError> {
+    ) -> Result<(), CoreStorageError> {
         self.with_open(|storage| storage.meta_set(&key, &value))
     }
 
     /// Closes the file; the handle is unusable afterwards.
-    pub fn close(&self) -> Result<(), StorageError> {
-        let inner = self.lock()?.take().ok_or_else(StorageError::closed)?;
+    pub fn close(&self) -> Result<(), CoreStorageError> {
+        let inner = self.lock()?.take().ok_or_else(CoreStorageError::closed)?;
         Ok(inner.close()?)
     }
 
@@ -188,18 +347,18 @@ impl Storage {
         call: impl FnOnce(
             &mut keepclone_core::Storage,
         ) -> Result<T, keepclone_core::StorageError>,
-    ) -> Result<T, StorageError> {
+    ) -> Result<T, CoreStorageError> {
         let mut guard = self.lock()?;
-        let storage = guard.as_mut().ok_or_else(StorageError::closed)?;
+        let storage = guard.as_mut().ok_or_else(CoreStorageError::closed)?;
         Ok(call(storage)?)
     }
 
     fn lock(
         &self,
-    ) -> Result<MutexGuard<'_, Option<keepclone_core::Storage>>, StorageError>
+    ) -> Result<MutexGuard<'_, Option<keepclone_core::Storage>>, CoreStorageError>
     {
-        self.0.lock().map_err(|_| StorageError {
-            kind: StorageErrorKind::Database,
+        self.0.lock().map_err(|_| CoreStorageError {
+            kind: CoreStorageErrorKind::Database,
             message: "an earlier call panicked while holding the database"
                 .to_owned(),
         })
@@ -214,13 +373,13 @@ impl Storage {
 /// generator turns the latter into `freezed` classes, which would put a
 /// second generator and its output into the package.
 #[derive(Debug)]
-pub struct UnlockError {
-    pub kind: UnlockErrorKind,
+pub struct CoreUnlockError {
+    pub kind: CoreUnlockErrorKind,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnlockErrorKind {
+pub enum CoreUnlockErrorKind {
     WrongSecret,
     /// The key material is not the document the specification describes.
     Format,
@@ -228,13 +387,13 @@ pub enum UnlockErrorKind {
     Cost,
 }
 
-impl From<keepclone_core::UnlockError> for UnlockError {
+impl From<keepclone_core::UnlockError> for CoreUnlockError {
     fn from(error: keepclone_core::UnlockError) -> Self {
         use keepclone_core::UnlockError as Inner;
         let kind = match error {
-            Inner::WrongSecret => UnlockErrorKind::WrongSecret,
-            Inner::Format(_) => UnlockErrorKind::Format,
-            Inner::Cost(_) => UnlockErrorKind::Cost,
+            Inner::WrongSecret => CoreUnlockErrorKind::WrongSecret,
+            Inner::Format(_) => CoreUnlockErrorKind::Format,
+            Inner::Cost(_) => CoreUnlockErrorKind::Cost,
         };
         Self {
             kind,
@@ -245,11 +404,11 @@ impl From<keepclone_core::UnlockError> for UnlockError {
 
 /// Argon2id refused the cost or the salt.
 #[derive(Debug)]
-pub struct StretchError {
+pub struct CoreStretchError {
     pub message: String,
 }
 
-impl From<keepclone_core::StretchError> for StretchError {
+impl From<keepclone_core::StretchError> for CoreStretchError {
     fn from(error: keepclone_core::StretchError) -> Self {
         Self {
             message: error.to_string(),
@@ -261,13 +420,13 @@ impl From<keepclone_core::StretchError> for StretchError {
 /// message — which names the field and the lengths for `WrongLength` —
 /// as `message`.
 #[derive(Debug)]
-pub struct CryptoError {
-    pub kind: CryptoErrorKind,
+pub struct CoreCryptoError {
+    pub kind: CoreCryptoErrorKind,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CryptoErrorKind {
+pub enum CoreCryptoErrorKind {
     WrongLength,
     Kdf,
     Random,
@@ -275,15 +434,15 @@ pub enum CryptoErrorKind {
     DecryptionFailure,
 }
 
-impl From<keepclone_core::CryptoError> for CryptoError {
+impl From<keepclone_core::CryptoError> for CoreCryptoError {
     fn from(error: keepclone_core::CryptoError) -> Self {
         use keepclone_core::CryptoError as Inner;
         let kind = match error {
-            Inner::WrongLength { .. } => CryptoErrorKind::WrongLength,
-            Inner::Kdf(_) => CryptoErrorKind::Kdf,
-            Inner::Random => CryptoErrorKind::Random,
-            Inner::PlaintextTooLong => CryptoErrorKind::PlaintextTooLong,
-            Inner::DecryptionFailure => CryptoErrorKind::DecryptionFailure,
+            Inner::WrongLength { .. } => CoreCryptoErrorKind::WrongLength,
+            Inner::Kdf(_) => CoreCryptoErrorKind::Kdf,
+            Inner::Random => CoreCryptoErrorKind::Random,
+            Inner::PlaintextTooLong => CoreCryptoErrorKind::PlaintextTooLong,
+            Inner::DecryptionFailure => CoreCryptoErrorKind::DecryptionFailure,
         };
         Self {
             kind,
@@ -295,13 +454,13 @@ impl From<keepclone_core::CryptoError> for CryptoError {
 /// Why the database refused. The browser-only variants of the facade's
 /// enum cannot occur on this side of the bridge and fold into `Database`.
 #[derive(Debug)]
-pub struct StorageError {
-    pub kind: StorageErrorKind,
+pub struct CoreStorageError {
+    pub kind: CoreStorageErrorKind,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StorageErrorKind {
+pub enum CoreStorageErrorKind {
     Database,
     /// The file was written by a newer core than this one.
     SchemaAhead,
@@ -309,22 +468,22 @@ pub enum StorageErrorKind {
     Closed,
 }
 
-impl StorageError {
+impl CoreStorageError {
     fn closed() -> Self {
         Self {
-            kind: StorageErrorKind::Closed,
+            kind: CoreStorageErrorKind::Closed,
             message: "the database handle was closed".to_owned(),
         }
     }
 }
 
-impl From<keepclone_core::StorageError> for StorageError {
+impl From<keepclone_core::StorageError> for CoreStorageError {
     fn from(error: keepclone_core::StorageError) -> Self {
         use keepclone_core::StorageError as Inner;
         let kind = match error {
-            Inner::SchemaAhead { .. } => StorageErrorKind::SchemaAhead,
+            Inner::SchemaAhead { .. } => CoreStorageErrorKind::SchemaAhead,
             Inner::Database(_) | Inner::VfsNotInstalled | Inner::Vfs(_) => {
-                StorageErrorKind::Database
+                CoreStorageErrorKind::Database
             }
         };
         Self {

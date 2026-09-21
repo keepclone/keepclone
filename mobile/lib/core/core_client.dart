@@ -1,0 +1,97 @@
+import 'core_bindings.dart';
+
+/// The whole seam between this shell and the core: one stream out, one
+/// send in.
+///
+/// Two members and not seventy, so a hand-written fake is two members
+/// too. Everything typed is an extension over this interface, written
+/// once beside it, so the fake gets the typed surface for free and
+/// cannot drift from what the bridge does.
+abstract interface class CoreClient {
+  /// Everything the shell did not ask for, in the order the core raised
+  /// it: the views, then the open note, then the notices, then the
+  /// status. A broadcast stream — several screens listen at once.
+  ///
+  /// **It carries events and nothing else.** It never carries an error,
+  /// so a listener needs no `onError` and a screen cannot forget one;
+  /// what it can do is close, which is what a second `start()` does to
+  /// the stream nobody is on any more. A core that will not start is not
+  /// reported here either — every command answers that, as a thrown
+  /// `CoreUnavailable`.
+  Stream<CoreEvent> get events;
+
+  /// Sends a command and answers its id before its reply.
+  Sent send(Command command);
+}
+
+/// A command on its way, and the id its events will carry.
+///
+/// The id is readable before the reply lands, which is the point: the
+/// core puts a command's events on the stream *before* it answers, so a
+/// screen that waited for the reply to learn the id would have missed
+/// its own echo.
+final class Sent {
+  const Sent(this.commandId, this.reply);
+
+  final int commandId;
+  final Future<Reply> reply;
+}
+
+/// The core refused a command, with the reason it gives.
+///
+/// Thrown by the typed extensions, never by [CoreClient.send] — a
+/// caller that wants to match on the whole reply sends and
+/// pattern-matches it.
+final class CoreRefused implements Exception {
+  const CoreRefused(this.failure);
+
+  final Failure failure;
+
+  @override
+  String toString() => 'CoreRefused($failure)';
+}
+
+/// The reply a command of this shape should have answered did not
+/// arrive. It is a defect in this file or in `api.rs`, never a state a
+/// screen recovers from.
+final class CoreAnsweredOtherwise implements Exception {
+  const CoreAnsweredOtherwise(this.command, this.reply);
+
+  final Command command;
+  final Reply reply;
+
+  @override
+  String toString() => 'CoreAnsweredOtherwise($command -> $reply)';
+}
+
+/// What every typed extension is built on: send, await, and turn a
+/// refusal into a throw.
+extension CoreCall on CoreClient {
+  /// The reply to `command`, with [CoreRefused] raised for a refusal.
+  Future<Reply> answerTo(Command command) async {
+    final reply = await send(command).reply;
+    return switch (reply) {
+      Reply_Refused(:final failure) => throw CoreRefused(failure),
+      _ => reply,
+    };
+  }
+
+  /// The reply read through `read`, which answers `null` for a reply
+  /// this command cannot have answered.
+  Future<T> reading<T>(Command command, T? Function(Reply reply) read) async {
+    final reply = await answerTo(command);
+    final value = read(reply);
+    if (value == null) {
+      throw CoreAnsweredOtherwise(command, reply);
+    }
+    return value;
+  }
+
+  /// A command whose only successful answer is `Reply.done`.
+  Future<void> doing(Command command) async {
+    final reply = await answerTo(command);
+    if (reply is! Reply_Done) {
+      throw CoreAnsweredOtherwise(command, reply);
+    }
+  }
+}

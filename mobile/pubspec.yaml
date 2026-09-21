@@ -10,11 +10,21 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # The keystore behind the core's SecureStore port (ADR-0008): the
+  # keyring and the device token, each an entry the shell never parses.
+  # It is the Kotlin component a Rust-side adapter would otherwise have
+  # to be, and it costs a platform channel on every store call — which
+  # the core makes twice per launch and along the enrolment ladder.
+  flutter_secure_storage: ^11.2.0
   # The Dart half of the binding to the core, generated from
   # core/bindings/flutter/src/api.rs and living beside this app because
   # fvm runs only where the Flutter pin is (ADR-0010, ADR-0038).
   keepclone_core:
     path: packages/keepclone_core
+  # Where the account's database file goes. The core is handed a path and
+  # decides nothing about it; Android's own directory is not something
+  # Dart can name without this.
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:

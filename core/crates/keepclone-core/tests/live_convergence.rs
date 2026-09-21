@@ -19,9 +19,8 @@
 
 mod live_support;
 
-use keepclone_core::{
-    Account, LabelEntry, MetaKey, MetaValue, NoteOperation, PassOutcome,
-};
+use keepclone_core::account_api::PassOutcome;
+use keepclone_core::{Account, LabelEntry, MetaKey, MetaValue, NoteOperation};
 use keepclone_sync::NativeHttp;
 use live_support::{LiveAccount, TestClock, UNREACHABLE_URL};
 use serde_json::Value;

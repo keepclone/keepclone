@@ -19,13 +19,14 @@ use std::pin::pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
+use keepclone_core::account_api::PassOutcome;
 use keepclone_core::application::{
     Card, Command, CoreEvent, Device as ListedDevice, Label, LifecycleEvent,
     Reply, Schedule, Settings, Status, ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Account, Application, AttachmentRef, Clock, MetaKey, MetaValue,
-    NoteOperation, PassOutcome, ServerConfig, Storage,
+    NoteOperation, ServerConfig, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_sync::SyncConfig;
@@ -65,7 +66,7 @@ impl TwoDevices {
             String::from_utf8(self.keyring.encode().unwrap()).unwrap();
         let server = ServerConfig {
             base_url: "https://sync.test".to_owned(),
-            token: "device-token".to_owned(),
+            token: "device-token".into(),
             app_version: "1.0.0".to_owned(),
         };
         Account::open_with(
@@ -97,7 +98,7 @@ impl TwoDevices {
             String::from_utf8(rotated.encode().unwrap()).unwrap();
         let server = ServerConfig {
             base_url: "https://sync.test".to_owned(),
-            token: "device-token".to_owned(),
+            token: "device-token".into(),
             app_version: "1.0.0".to_owned(),
         };
         Account::open_with(

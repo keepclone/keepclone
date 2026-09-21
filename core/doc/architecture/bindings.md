@@ -193,14 +193,144 @@ trap:
 ```
 
 frb turns an enum with data into `freezed` classes and refuses to
-generate without `freezed` in the package's `dev_dependencies`, which
-would put `build_runner` and a second generated layer into a package
-whose point is that it needs no generator to test. So every error the
-binding exposes is a struct with a plain `kind` enum and a `message` —
-`UnlockError{kind}`, `CryptoError{kind}`, `StorageError{kind}`,
-`StretchError{message}` — and each becomes a Dart class implementing
-`FrbException` that a caller switches on. `usize` crosses as `BigInt`
+generate without `freezed` in the package's `dev_dependencies`. The
+command vocabulary *is* enums with data, so the package carries
+`freezed_annotation` as a dependency and `freezed` and `build_runner` as
+dev-dependencies, and `messages.freezed.dart` is committed beside the
+rest. **The package still needs no generator to be tested** — every
+generated file, freezed's included, is tracked — and needs
+`flutter_rust_bridge_codegen` plus `build_runner` only to be
+*regenerated*. That is the whole of what the generator costs a caller
+here.
+
+The binding's own errors stay structs with a plain `kind` enum and a
+`message` all the same — `CoreUnlockError{kind}`, `CoreCryptoError{kind}`,
+`CoreStorageError{kind}`, `CoreStretchError{message}` — because a `kind`
+a caller switches on reads better at a call site than a sum type with one
+field, not because freezed is unavailable. `usize` crosses as `BigInt`
 unless the 64-bit option is on, so `hkdf_sha256` takes `length: u32`.
+
+## A type's bare name has to be unique across everything scanned
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/api.rs
+    - core/crates/keepclone-core/src/lib.rs
+    - mobile/packages/keepclone_core/flutter_rust_bridge.yaml
+```
+
+**`flutter_rust_bridge` 2.13 keys every struct and enum on its bare name
+across every crate and namespace it scanned, takes an arbitrary one of
+two, and says so only at `INFO`.** The key is `x.name.name` in
+`merge_duplicate_transformer`; the path is not part of it. When a key
+still holds two items the generator logs
+
+```text
+There are still multiple objects with same key after merging, thus
+randomly pick one. This is an issue only if the object is indeed used.
+(key="HeldRow", objects={"name":"keepclone_core/HeldRow",…},
+                        {"name":"keepclone_core::application::messages/HeldRow",…})
+```
+
+and carries on. It bound `Reply::HeldRows` to the account's five-field
+`HeldRow` rather than the vocabulary's six-field one, with `can_retry`
+simply absent from the generated Dart class — no warning, exit code 0.
+Here the Rust build caught it; two types that happened to be
+structurally identical would compile and be wrong.
+
+So `keepclone-core` keeps the seven names the shells speak at the crate
+root and reaches the account's own restatements of them through
+`keepclone_core::account_api` (`AccountState`, `HeldRow`, `HoldReason`,
+`PassOutcome`, `QuarantinedRow`, `RecordKind`, `RowKind`), and the
+binding's own wrappers carry a `Core` prefix — `CoreStorage`,
+`CoreSealed`, `CoreIdentityKeyPair`, `CoreCryptoError`,
+`CoreStretchError`, `CoreUnlockError`, `CoreStorageError` — so that
+`use crate::api::*;` and `use keepclone_core::*;`, which the generator
+emits side by side, name nothing twice. **This is not a Flutter-only
+rule**: `tsify` on the web side emits by bare name too.
+
+`doc/toolbox.md` has the gate line. It does not assert zero collisions:
+four names are reported that are one item reached by two `pub use`
+paths, where picking either picks the same thing. What it asserts is
+that no reported collision holds two *different* namespaced names.
+
+## The crate in `rust_input` is named with dashes
+
+```yaml
+trap:
+  binds:
+    - mobile/packages/keepclone_core/flutter_rust_bridge.yaml
+```
+
+`rust_input` takes namespace prefixes, and for a third-party crate the
+first segment is handed **verbatim** to `cargo expand -p` while a second
+copy has `-` replaced by `_` to match namespaces
+(`rust_path_parser.rs`). So the entry is
+`keepclone-core::application::messages`, with the dash the `Cargo.toml`
+name has, and the Rust-looking `keepclone_core::…` fails on the first
+run:
+
+```text
+error: package ID specification `keepclone_core` did not match any packages
+help: a package with a similar name exists: `keepclone-core`
+Error: cargo expand returned empty output
+```
+
+## A third-party enum with data is opaque unless an override says not
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/third_party/**
+```
+
+A struct or enum from a crate that is not the generator's own is forced
+opaque when any of its fields is not `pub`
+(`structure_compute_default_opaque`), and for an enum that test runs over
+every variant's fields. **A Rust enum variant's fields never carry a
+visibility qualifier** — writing one is a syntax error — so the test is
+false for all of them and *every* foreign enum with a data-carrying
+variant becomes a handle. It has nothing to do with what the variant
+holds: `ViewSort`, whose fields are three `bool`s, went the same way as
+`Command`.
+
+The way out is frb's third-party override folder, which is why
+`core/bindings/flutter/src/third_party/` exists.
+`crate::third_party::<crate>::<path>` has that prefix stripped and its
+**attributes merged onto the real expanded items**, so an empty stub
+enum carrying `#[frb(non_opaque)]` is enough and nothing in
+`keepclone-core` is touched:
+
+```rust
+// core/bindings/flutter/src/third_party/keepclone_core/application/messages.rs
+#[frb(non_opaque)]
+pub enum Command {}
+```
+
+The stubs are inhabited by nothing and compiled into the crate; only
+their attributes are ever read. One is needed per enum the vocabulary
+declares, including the ones whose variants carry no data — those would
+cross anyway, and listing them all is what keeps the file mechanical.
+
+## The generator writes a third-party crate's Dart to its own directory
+
+```yaml
+trap:
+  binds:
+    - mobile/packages/keepclone_core/lib/src/rust/third_party/**
+```
+
+The scanned crate's types land in
+`lib/src/rust/third_party/<crate>/<module>.dart`, not in `api.dart`
+beside the functions that take them, and `messages.freezed.dart` beside
+them is the largest file in the repository. The package's barrel
+re-exports both, so a caller still needs one import.
+
+`flutter_rust_bridge_codegen generate` also shells out to `fvm install`,
+which **strips the trailing newline from `mobile/.fvmrc`**. The file is
+committed without one, so that the "regenerating moves nothing" gate
+line is a no-op rather than failing once on every fresh checkout.
 
 ## `flutter_rust_bridge` turns a failing Dart callback into a Rust panic
 
@@ -287,6 +417,159 @@ well. `ExternalLibrary` itself is not exported by
 `package:flutter_rust_bridge`'s public entry in 2.13.0, only by
 `flutter_rust_bridge_for_generated.dart`; the package's barrel re-exports
 it so a caller needs one import.
+
+## The actor thread owns the runtime, and the session never leaves it
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/actor.rs
+    - core/bindings/flutter/src/api.rs
+```
+
+`Session` holds `rusqlite` through `Storage` and is therefore `!Send`,
+and a pass awaited outside a tokio runtime panics with "there is no
+reactor running" (`sync.md`). Both facts land on one thread:
+`actor.rs` spawns it, builds a **current-thread** runtime with
+`enable_all()` on it, constructs the session there, and never hands
+either out. `dispatch` is a mailbox message and nothing else; what
+crosses the channel is a `Command` and a `Reply`, both plain data.
+
+`enable_all()` is not optional and not cosmetic — it is why
+`tokio`'s `net` and `time` features are declared in `Cargo.toml`.
+Without them the builder enables nothing, and the first `SyncPass` that
+reaches `reqwest` panics on a thread the shell cannot see, which
+presents as a command that never answers.
+
+## `start()` is idempotent, and a hot restart is what makes it so
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/api.rs
+    - core/bindings/flutter/src/secrets.rs
+    - mobile/lib/core/bridge_core_client.dart
+```
+
+A Dart-only hot restart throws away the isolate holding the event sink
+and the three store closures, and keeps the process, the actor thread,
+the runtime and the open database. So `start()` called a second time
+**re-subscribes instead of refusing**: it installs the new sink,
+**drops the previous one** — which is how a stream is closed in 2.13,
+there being no `close()` — and swaps the closures inside the
+`Arc<Mutex<..>>` the `SecureStore` impl holds, so the store type does
+not change under the session. `database_path` is read by the first call
+alone: one process holds one session.
+
+A shell that did not do this would leak a sink per restart and raise an
+unhandled exception on the first event after one. What it costs is that
+a second `Command::Start` drops every open view, so a shell holding view
+ids reopens them.
+
+Two edges of that slot are true today and untested by design, because
+neither is reachable without a thread that has died. **Recovering from a
+dead actor takes two `start()` calls**: the first meets a thread that
+will not answer, returns `Stopped` and empties the slot, and only the
+second spawns a fresh one — respawning inside the failing call would
+hide a defect behind a silently new session. And **a `send()` racing the
+very first `start()` answers `CoreUnavailable { NotStarted }`** rather
+than waiting for it, because the slot is filled only once `start()`
+returns.
+
+## `start()` answers a `Stream`, and the error is its first event
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/api.rs
+    - mobile/lib/core/bridge_core_client.dart
+    - mobile/lib/core/core_bindings.dart
+```
+
+`start` takes a `StreamSink<CoreEvent>`, and the generator turns the
+whole Dart signature inside out for it:
+
+```dart
+Stream<CoreEvent> start({required String databasePath, …});
+Future<Reply>     dispatch({required int commandId, required Command command});
+```
+
+There is no awaitable `Ok`. The `Err` half of
+`Result<(), CoreUnavailable>` reaches Dart as **an error on that
+stream**, not as a thrown future, and the call itself answers a `Stream`
+immediately whether or not the database opened. A screen that wrote
+`await start(...)` would wait for ever. `dispatch`'s own refusal is an
+ordinary throw — `CoreUnavailable` is generated as a `FrbException`
+with `kind` and `message`.
+
+**The shell absorbs that error at the seam, and on purpose.**
+`BridgeCoreClient` puts a `handleError` in front of the broadcast
+stream, so `CoreClient.events` carries events and never an error. Two
+reasons: the same verdict is what every command then throws, carrying
+the same `kind` and `message`, so nothing is lost; and a stream that can
+carry an error is one every screen has to remember an `onError` for, and
+the one that forgets raises an unhandled async error beside the refusal
+it is already drawing. Anything that has to know why the core is not
+there asks a command.
+
+## `api.rs` and the two generated halves are a serial merge point
+
+```yaml
+trap:
+  binds:
+    - core/bindings/flutter/src/api.rs
+    - core/bindings/flutter/src/frb_generated.rs
+    - mobile/packages/keepclone_core/lib/src/rust/**
+```
+
+The hand-written half is small and the committed generated half is not:
+`frb_generated.rs` plus the Dart under `lib/src/rust/` is hundreds of
+kilobytes, `messages.freezed.dart` alone over 400 KB. Two branches that
+both add a message to the vocabulary do not conflict in
+`application/messages.rs`; they conflict in generated files no one can
+merge by reading.
+
+So a change here lands **alone**. What makes that cheap is that a new
+message costs zero lines in `api.rs` — a variant in `keepclone-core`, a
+regeneration, and a hand-written Dart extension method — so the serial
+step is a regeneration and a commit, not a design discussion.
+
+## A field renamed in Rust is a Dart analyzer error at every call site
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/messages.rs
+    - mobile/lib/core/**
+```
+
+This is the property the typed bridge exists for, and it was checked
+rather than assumed. Renaming `Reply::ViewOpened`'s `view_id` to
+`opened_view_id` in `application/messages.rs`, regenerating, and running
+`cd mobile && fvm flutter analyze`:
+
+```text
+error • The getter 'viewId' isn't defined for the type 'Reply_ViewOpened' • lib/core/core_views.dart:17:31 • undefined_getter
+error • The named parameter 'openedViewId' is required, but there's no corresponding argument • test/core/core_client_test.dart:46:31 • missing_required_argument
+error • The named parameter 'viewId' isn't defined • test/core/core_client_test.dart:46:48 • undefined_named_parameter
+error • The named parameter 'openedViewId' is required, but there's no corresponding argument • test/support/golden_path.dart:127:19 • missing_required_argument
+error • The named parameter 'viewId' isn't defined • test/support/golden_path.dart:127:36 • undefined_named_parameter
+5 issues found.
+```
+
+Five errors, and every call site is among them: the reader in `lib/`,
+the value a test builds, and the fixture decoder. Both directions are
+named — the getter a reply is read through, and the named parameter one
+is constructed with, the second of which also reports the field that is
+now missing rather than only the one that is gone.
+
+The rename was reverted and nothing of it landed. What it proves is that
+carrying the vocabulary as sum types — rather than as a JSON string,
+which was the alternative considered — turns a core-side rename into a
+compile error in the shell instead of a run-time surprise. Note also
+what it does **not** reach: `fixtures/golden-path.json` spells the field
+in JSON, so a rename leaves the file wrong and the Rust replay is what
+catches it.
 
 ## The wasm bundle carries no Loro until a caller reaches the account
 

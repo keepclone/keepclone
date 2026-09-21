@@ -5,14 +5,66 @@
 
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+import 'third_party/keepclone_core.dart';
+import 'third_party/keepclone_core/application/messages.dart';
+part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `closed`, `lock`, `with_open`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `cannot_open`, `closed`, `lock`, `not_started`, `stopped`, `with_open`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored (category: IgnoreBecauseNotAllowedOwner): `push`
 
 /// The core's own version, for a shell to show and a log to name.
 Future<String> version() => RustLib.instance.api.crateApiVersion();
 
-/// The keyring document for the account, or [`UnlockError::WrongSecret`],
+/// Subscribes the shell's event stream, installs its secret store and
+/// opens the database, starting the core if this is the first call.
+///
+/// A second call re-subscribes rather than refusing, because a Dart-only
+/// hot restart makes one every time: the isolate that held the previous
+/// sink and the previous three closures is gone, and the session, its
+/// thread and the database are not. `database_path` is read by the first
+/// call only — one process holds one session.
+///
+/// Every callback is fallible, because the infallible form turns a Dart
+/// throw into a Rust panic (`core/doc/architecture/bindings.md`). The
+/// shell's adapter answers rather than throws all the same, and times
+/// its own platform call out: nothing on this side cancels a callback
+/// that never answers.
+Stream<CoreEvent> start({
+  required String databasePath,
+  required FutureOr<StoreEntry> Function(String) read,
+  required FutureOr<StoreWrite> Function(String, String) write,
+  required FutureOr<StoreWrite> Function(String) remove,
+}) => RustLib.instance.api.crateApiStart(
+  databasePath: databasePath,
+  read: read,
+  write: write,
+  remove: remove,
+);
+
+/// One command, answered — with every event it raised already on the
+/// stream, in the order the core returned them.
+///
+/// The shell mints `command_id`, so an event carrying
+/// `Origin::Local { command_id }` is recognisable as this call's own
+/// echo before this call has answered.
+Future<Reply> dispatch({required int commandId, required Command command}) =>
+    RustLib.instance.api.crateApiDispatch(
+      commandId: commandId,
+      command: command,
+    );
+
+/// A secret on its way into a command. The plaintext never becomes a
+/// Dart string: what crosses back is a handle with nothing to print.
+Future<SecretString> secretFromText({required String text}) =>
+    RustLib.instance.api.crateApiSecretFromText(text: text);
+
+/// The one way back to the plaintext, and the line a reviewer greps for.
+Future<String> revealSecret({required SecretString secret}) =>
+    RustLib.instance.api.crateApiRevealSecret(secret: secret);
+
+/// The keyring document for the account, or [`CoreUnlockError::WrongSecret`],
 /// which says no more than that.
 Future<String> unlock({required String materialJson, required String secret}) =>
     RustLib.instance.api.crateApiUnlock(
@@ -57,7 +109,7 @@ Future<Uint8List> hkdfSha256({
   length: length,
 );
 
-Future<Sealed> seal({
+Future<CoreSealed> seal({
   required List<int> key,
   required List<int> plaintext,
   required List<int> aad,
@@ -66,7 +118,7 @@ Future<Sealed> seal({
 
 /// For a vector, which records the nonce the reference drew; a shell
 /// seals with [`seal`].
-Future<Sealed> sealWithNonce({
+Future<CoreSealed> sealWithNonce({
   required List<int> key,
   required List<int> nonce,
   required List<int> plaintext,
@@ -90,7 +142,7 @@ Future<Uint8List> open({
   aad: aad,
 );
 
-Future<IdentityKeyPair> newIdentityKeyPair() =>
+Future<CoreIdentityKeyPair> newIdentityKeyPair() =>
     RustLib.instance.api.crateApiNewIdentityKeyPair();
 
 Future<Uint8List> publicKeyOf({required List<int> privateKey}) =>
@@ -99,8 +151,8 @@ Future<Uint8List> publicKeyOf({required List<int> privateKey}) =>
 Future<String> settingsId({required List<int> idKey}) =>
     RustLib.instance.api.crateApiSettingsId(idKey: idKey);
 
-// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Storage>>
-abstract class Storage implements RustOpaqueInterface {
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CoreStorage>>
+abstract class CoreStorage implements RustOpaqueInterface {
   /// Closes the file; the handle is unusable afterwards.
   Future<void> close();
 
@@ -112,24 +164,24 @@ abstract class Storage implements RustOpaqueInterface {
   /// Brings the schema to the version this build knows; returns it.
   Future<int> migrate();
 
-  static Future<Storage> open({required String location}) =>
-      RustLib.instance.api.crateApiStorageOpen(location: location);
+  static Future<CoreStorage> open({required String location}) =>
+      RustLib.instance.api.crateApiCoreStorageOpen(location: location);
 
   Future<int> schemaVersion();
 
   /// The SQLite VFS this build opens on.
   static Future<String> vfsName() =>
-      RustLib.instance.api.crateApiStorageVfsName();
+      RustLib.instance.api.crateApiCoreStorageVfsName();
 }
 
 /// Why a primitive did not run; the facade's variants as `kind`, its
 /// message — which names the field and the lengths for `WrongLength` —
 /// as `message`.
-class CryptoError implements FrbException {
-  final CryptoErrorKind kind;
+class CoreCryptoError implements FrbException {
+  final CoreCryptoErrorKind kind;
   final String message;
 
-  const CryptoError({required this.kind, required this.message});
+  const CoreCryptoError({required this.kind, required this.message});
 
   @override
   int get hashCode => kind.hashCode ^ message.hashCode;
@@ -137,13 +189,13 @@ class CryptoError implements FrbException {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is CryptoError &&
+      other is CoreCryptoError &&
           runtimeType == other.runtimeType &&
           kind == other.kind &&
           message == other.message;
 }
 
-enum CryptoErrorKind {
+enum CoreCryptoErrorKind {
   wrongLength,
   kdf,
   random,
@@ -151,11 +203,14 @@ enum CryptoErrorKind {
   decryptionFailure,
 }
 
-class IdentityKeyPair {
+class CoreIdentityKeyPair {
   final Uint8List privateKey;
   final Uint8List publicKey;
 
-  const IdentityKeyPair({required this.privateKey, required this.publicKey});
+  const CoreIdentityKeyPair({
+    required this.privateKey,
+    required this.publicKey,
+  });
 
   @override
   int get hashCode => privateKey.hashCode ^ publicKey.hashCode;
@@ -163,18 +218,18 @@ class IdentityKeyPair {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is IdentityKeyPair &&
+      other is CoreIdentityKeyPair &&
           runtimeType == other.runtimeType &&
           privateKey == other.privateKey &&
           publicKey == other.publicKey;
 }
 
 /// A nonce and the ciphertext it belongs to, tag appended.
-class Sealed {
+class CoreSealed {
   final Uint8List nonce;
   final Uint8List ciphertext;
 
-  const Sealed({required this.nonce, required this.ciphertext});
+  const CoreSealed({required this.nonce, required this.ciphertext});
 
   @override
   int get hashCode => nonce.hashCode ^ ciphertext.hashCode;
@@ -182,7 +237,7 @@ class Sealed {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is Sealed &&
+      other is CoreSealed &&
           runtimeType == other.runtimeType &&
           nonce == other.nonce &&
           ciphertext == other.ciphertext;
@@ -190,11 +245,11 @@ class Sealed {
 
 /// Why the database refused. The browser-only variants of the facade's
 /// enum cannot occur on this side of the bridge and fold into `Database`.
-class StorageError implements FrbException {
-  final StorageErrorKind kind;
+class CoreStorageError implements FrbException {
+  final CoreStorageErrorKind kind;
   final String message;
 
-  const StorageError({required this.kind, required this.message});
+  const CoreStorageError({required this.kind, required this.message});
 
   @override
   int get hashCode => kind.hashCode ^ message.hashCode;
@@ -202,13 +257,13 @@ class StorageError implements FrbException {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is StorageError &&
+      other is CoreStorageError &&
           runtimeType == other.runtimeType &&
           kind == other.kind &&
           message == other.message;
 }
 
-enum StorageErrorKind {
+enum CoreStorageErrorKind {
   database,
 
   /// The file was written by a newer core than this one.
@@ -219,10 +274,10 @@ enum StorageErrorKind {
 }
 
 /// Argon2id refused the cost or the salt.
-class StretchError implements FrbException {
+class CoreStretchError implements FrbException {
   final String message;
 
-  const StretchError({required this.message});
+  const CoreStretchError({required this.message});
 
   @override
   int get hashCode => message.hashCode;
@@ -230,9 +285,44 @@ class StretchError implements FrbException {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is StretchError &&
+      other is CoreStretchError &&
           runtimeType == other.runtimeType &&
           message == other.message;
+}
+
+/// There is no core to answer with.
+///
+/// It is not a refusal the account can have: every one of those is a
+/// [`keepclone_core::application::messages::Failure`] on
+/// `Reply::Refused`. This is the binding's own, and it says the actor is
+/// not there — which a shell answers by calling [`start`] again.
+class CoreUnavailable implements FrbException {
+  final CoreUnavailableKind kind;
+  final String message;
+
+  const CoreUnavailable({required this.kind, required this.message});
+
+  @override
+  int get hashCode => kind.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CoreUnavailable &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          message == other.message;
+}
+
+enum CoreUnavailableKind {
+  /// No [`start`] has been made in this process.
+  notStarted,
+
+  /// The database or the runtime the core needs would not open.
+  cannotOpen,
+
+  /// The thread that owned the session is gone.
+  stopped,
 }
 
 /// Why the unlock refused. The `kind` is for the caller's `switch`, the
@@ -242,11 +332,11 @@ class StretchError implements FrbException {
 /// A struct with a plain enum rather than an enum with fields: the
 /// generator turns the latter into `freezed` classes, which would put a
 /// second generator and its output into the package.
-class UnlockError implements FrbException {
-  final UnlockErrorKind kind;
+class CoreUnlockError implements FrbException {
+  final CoreUnlockErrorKind kind;
   final String message;
 
-  const UnlockError({required this.kind, required this.message});
+  const CoreUnlockError({required this.kind, required this.message});
 
   @override
   int get hashCode => kind.hashCode ^ message.hashCode;
@@ -254,13 +344,13 @@ class UnlockError implements FrbException {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is UnlockError &&
+      other is CoreUnlockError &&
           runtimeType == other.runtimeType &&
           kind == other.kind &&
           message == other.message;
 }
 
-enum UnlockErrorKind {
+enum CoreUnlockErrorKind {
   wrongSecret,
 
   /// The key material is not the document the specification describes.
@@ -268,4 +358,50 @@ enum UnlockErrorKind {
 
   /// The passphrase wrap carries a cost argon2id refuses.
   cost,
+}
+
+/// Why the shell's secret store would not do it.
+///
+/// The shell says which of the port's two failures it met, because only
+/// the shell knows: `unavailable` is a keychain that is not there — a
+/// device not unlocked since it booted — and anything else is a store
+/// that answered and refused. The two reach a screen as different
+/// refusals, which is why this is not one flag fewer. A shell must not
+/// put the value it was asked to store into `message`.
+class ShellStoreError {
+  final bool unavailable;
+  final String message;
+
+  const ShellStoreError({required this.unavailable, required this.message});
+
+  @override
+  int get hashCode => unavailable.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShellStoreError &&
+          runtimeType == other.runtimeType &&
+          unavailable == other.unavailable &&
+          message == other.message;
+}
+
+@freezed
+sealed class StoreEntry with _$StoreEntry {
+  const StoreEntry._();
+
+  /// The entry, or `None` where it was never written. Removing one
+  /// that is not there is not an error either.
+  const factory StoreEntry.value({String? value}) = StoreEntry_Value;
+  const factory StoreEntry.failed({required ShellStoreError failure}) =
+      StoreEntry_Failed;
+}
+
+@freezed
+sealed class StoreWrite with _$StoreWrite {
+  const StoreWrite._();
+
+  const factory StoreWrite.done() = StoreWrite_Done;
+  const factory StoreWrite.failed({required ShellStoreError failure}) =
+      StoreWrite_Failed;
 }

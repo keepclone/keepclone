@@ -2,15 +2,16 @@
 //! back from the device before any pass has run.
 #![allow(clippy::unwrap_used)]
 
+use keepclone_core::account_api::AccountState;
 use keepclone_core::{
-    Account, AccountError, AccountState, ServerConfig, SettingValue, Storage,
+    Account, AccountError, ServerConfig, SettingValue, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 
 fn server() -> ServerConfig {
     ServerConfig {
         base_url: "http://127.0.0.1:1".to_owned(),
-        token: "token".to_owned(),
+        token: "token".into(),
         app_version: "test".to_owned(),
     }
 }

@@ -34,7 +34,7 @@ fn attach(
 fn server_config() -> ServerConfig {
     ServerConfig {
         base_url: "http://127.0.0.1:1".to_owned(),
-        token: "token".to_owned(),
+        token: "token".into(),
         app_version: "test".to_owned(),
     }
 }

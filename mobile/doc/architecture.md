@@ -28,9 +28,26 @@ the client that is being replaced:
 ## The shape today
 
 ```text
-lib/main.dart
-  ├─ RustLib.init(ExternalLibrary.open('libkeepclone_flutter.so'))
-  └─ KeepcloneApp → CoreVersionScreen → version()
+lib/main.dart                  the composition root, and a probe
+  ├─ loadCoreLibrary('libkeepclone_flutter.so')
+  ├─ BridgeCoreClient.starting(bindings:, databasePath:, store:)
+  └─ KeepcloneApp → PhaseRoute → a probe per phase
+
+lib/core/                      the seam, and the only way to the core
+  core_bindings.dart           the ONE file naming package:keepclone_core
+  core_client.dart             the interface: a stream out, a send in
+  bridge_core_client.dart      it, over the generated functions
+  core_account.dart  core_views.dart  core_notes.dart
+  core_editor.dart   core_sync.dart                the typed extensions
+  core_secrets.dart            the two named secret crossings
+  secure_store_adapter.dart    the keystore behind the core's one port
+
+test/support/                  the shared fake of that seam, the widget
+                               harness over it, and the golden path read
+                               from the core's own fixture
+tool/measure/                  the same seam against the real library and
+                               a running backend; not collected by
+                               `fvm flutter test`
 
 packages/keepclone_core/       the generated Dart half of the binding
 android/app/src/main/jniLibs/  what `cargo ndk` writes; build output
@@ -38,6 +55,39 @@ android/…/MainActivity.kt      loads the library, then hands the TLS
                                verifier a JNI context
 ```
 
-One screen, one call. What replaces it — the note list, the editor, the
-sync engine behind them — arrives a unit at a time; a screen written
-before its feature is a screen the next task deletes.
+## How the shell reaches the core
+
+**One seam, two members.** `CoreClient` is a `Stream<CoreEvent>` and a
+`Sent send(Command)`, and nothing else; everything typed — `openView`,
+`edit`, `syncPass`, `enrol` — is a hand-written extension over that
+interface, grouped by subject. A fake implements two members and gets
+the whole typed surface for free, which is why five screen units can be
+written against it without five fakes that disagree.
+
+```text
+SD  one command, and what comes back before it
+
+ screen            ║ BridgeCoreClient      ║ actor thread (the Session)
+ ──────────────────╫───────────────────────╫──────────────────────────
+  core.edit(…) ────╫─▶ send(Command)       ║
+                   ║   mints command_id ───╫─▶ dispatch(id, command)
+                   ║                       ║    Session::dispatch
+   events ◀────────╫── StreamSink ◀────────╫─── every CoreEvent, in order
+   Future<Reply> ◀─╫───────────────────────╫─── the Reply, after them
+```
+
+The id is readable before the reply lands, which is the point: the core
+puts a command's events on the stream **before** it answers, and an
+event carries `Origin.local(commandId:)` so a screen tells its own echo
+from another device's landing without counting what it has in flight.
+
+A refusal is `Reply.refused(failure:)`, and the typed extensions turn it
+into a thrown `CoreRefused` carrying the generated `Failure` — so a
+happy path is one line and a screen that cares switches inside a
+`catch`. `CoreUnavailable` is a different thing and means the actor is
+not there; the answer to it is another `start()`.
+
+The probes `PhaseRoute` draws are not screens. The list, the editor, the
+sync surface, the account screens and the picture grid arrive a unit at
+a time; a screen written before its feature is a screen the next task
+deletes.

@@ -17,9 +17,10 @@
 
 mod live_support;
 
+use keepclone_core::account_api::PassOutcome;
 use keepclone_core::{
     Account, AccountError, DEVICE_TOKEN_ENTRY, Enrolment, EnrolmentError,
-    KEYRING_ENTRY, NoteOperation, PassOutcome, account_settings_id,
+    KEYRING_ENTRY, NoteOperation, account_settings_id,
 };
 use keepclone_sync::NativeHttp;
 use live_support::{

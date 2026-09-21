@@ -25,10 +25,20 @@ unwrap_used = "deny"
 expect_used = "deny"
 
 [dependencies]
+# Not a style choice and not used for the crate's own errors, which are
+# types: `anyhow::Result<T>` is the only fallible Dart-callback form the
+# 2.13 generator writes compilable Dart for
+# (`doc/architecture/bindings.md`), and the crate is already in the graph
+# under `flutter_rust_bridge`.
+anyhow = "1.0"
 # The one exact pin, beside the pub package's and the generator's
 # (`doc/toolbox.md`): the library refuses to start when the halves differ.
 flutter_rust_bridge = "=2.13.0"
 keepclone-core = { workspace = true }
+# The current-thread runtime the actor thread owns. `net` and `time` are
+# what `enable_all()` has to have to enable anything: a pass reaches the
+# network through `reqwest` and would panic on a runtime without them.
+tokio = { workspace = true, features = ["net", "time"] }
 
 # The one thing the core cannot do for itself on a phone: hand the TLS
 # verifier a JVM (ADR-0042). `rustls-platform-verifier` is the same

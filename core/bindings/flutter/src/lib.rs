@@ -9,6 +9,16 @@
 //! points back at this crate.
 
 pub mod api;
+// The thread that owns the session, and the port the shell fills.
+// Neither is in `rust_input`: what crosses is `api`, and these two are
+// what it is built out of.
+mod actor;
+mod secrets;
+// Attribute overrides merged onto the scanned vocabulary. The stub
+// enums are inhabited by nothing and only their attributes are read,
+// which is what `dead_code` is about here.
+#[allow(dead_code)]
+mod third_party;
 // The shell's one call into the core that is not the bridge: the TLS
 // verifier's JVM context. `#[unsafe(no_mangle)]` is itself unsafe under
 // edition 2024, and the crate denies `unsafe_code` for hand-written

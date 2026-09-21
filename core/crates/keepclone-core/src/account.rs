@@ -45,20 +45,22 @@ pub struct ServerConfig {
     /// Without a trailing slash, e.g. `https://notes.example.org/api`.
     pub base_url: String,
     /// The device token `POST /auth/enrol` returned.
-    pub token: String,
+    pub token: crate::SecretString,
     /// The shell's version: stamped on what is held, so an upgrade is a
     /// reason to try it again.
     pub app_version: String,
 }
 
-/// Written by hand rather than derived, so the token stays out of
-/// anything that prints the configuration an account was opened with.
+/// Every field can print itself now: [`crate::SecretString`]'s own
+/// `Debug` is the placeholder, and it wipes its bytes when it drops —
+/// which a hand-written `Debug` over a `String` never did
+/// (`F103`'s follow-up).
 impl std::fmt::Debug for ServerConfig {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ServerConfig")
             .field("base_url", &self.base_url)
-            .field("token", &"redacted")
+            .field("token", &self.token)
             .field("app_version", &self.app_version)
             .finish()
     }
@@ -132,7 +134,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .map_err(|_| AccountError::Keyring)?;
         let config = SyncConfig {
             base_url: server.base_url.clone(),
-            token: server.token.clone(),
+            token: server.token.reveal().to_owned(),
             app_version: server.app_version.clone(),
             cadence_millis: SyncConfig::DEFAULT_CADENCE_MILLIS,
             // A property of the target rather than of the account: a

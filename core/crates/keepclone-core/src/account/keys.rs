@@ -237,7 +237,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             &self.server.base_url,
             method,
             path,
-            Some(&self.server.token),
+            Some(self.server.token.reveal()),
             body,
         )
         .await?)

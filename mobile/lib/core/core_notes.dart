@@ -1,0 +1,111 @@
+import 'core_bindings.dart';
+import 'core_client.dart';
+
+/// What a list offers on a note, and the labels and devices beside it.
+///
+/// Every setter carries the value rather than toggling: two screens open
+/// on one note must not disagree about what a toggle meant.
+extension CoreNotes on CoreClient {
+  /// Creates the note and leaves it **closed**. Whether an editor
+  /// exists is the shell's to decide, so `openNote` is the next command.
+  Future<String> createNote() => reading(
+    const Command.createNote(),
+    (reply) => switch (reply) {
+      Reply_NoteCreated(:final noteId) => noteId,
+      _ => null,
+    },
+  );
+
+  Future<void> setPinned({required String noteId, required bool pinned}) =>
+      doing(Command.setPinned(noteId: noteId, pinned: pinned));
+
+  Future<void> setArchived({required String noteId, required bool archived}) =>
+      doing(Command.setArchived(noteId: noteId, archived: archived));
+
+  /// `colour` absent clears the register, which is the palette's
+  /// "Default". Whatever is set is kept verbatim (ADR-0033).
+  Future<void> setColour({required String noteId, String? colour}) =>
+      doing(Command.setColour(noteId: noteId, colour: colour));
+
+  Future<void> addLabel({required String noteId, required String labelId}) =>
+      doing(Command.addLabel(noteId: noteId, labelId: labelId));
+
+  Future<void> removeLabel({required String noteId, required String labelId}) =>
+      doing(Command.removeLabel(noteId: noteId, labelId: labelId));
+
+  Future<void> trash(String noteId) => doing(Command.trash(noteId: noteId));
+
+  Future<void> restore(String noteId) => doing(Command.restore(noteId: noteId));
+
+  Future<void> deleteForever(String noteId) =>
+      doing(Command.deleteForever(noteId: noteId));
+
+  /// Puts the note between its two neighbours, named by id. The shell
+  /// holds no rank; the core reads what those two carry (ADR-0015).
+  Future<void> moveNote({
+    required String noteId,
+    String? previousNoteId,
+    String? nextNoteId,
+  }) => doing(
+    Command.moveNote(
+      noteId: noteId,
+      previousNoteId: previousNoteId,
+      nextNoteId: nextNoteId,
+    ),
+  );
+
+  /// The retention window the trash banner states, in days (ADR-0013).
+  Future<int> trashWindow() => reading(
+    const Command.trashWindow(),
+    (reply) => switch (reply) {
+      Reply_TrashWindow(:final days) => days,
+      _ => null,
+    },
+  );
+
+  Future<List<Label>> labels() => reading(
+    const Command.labels(),
+    (reply) => switch (reply) {
+      Reply_Labels(:final labels) => labels,
+      _ => null,
+    },
+  );
+
+  Future<String> createLabel(String name) => reading(
+    Command.createLabel(name: name),
+    (reply) => switch (reply) {
+      Reply_LabelCreated(:final labelId) => labelId,
+      _ => null,
+    },
+  );
+
+  Future<void> renameLabel({required String labelId, required String name}) =>
+      doing(Command.renameLabel(labelId: labelId, name: name));
+
+  Future<void> trashLabel(String labelId) =>
+      doing(Command.trashLabel(labelId: labelId));
+
+  Future<void> restoreLabel(String labelId) =>
+      doing(Command.restoreLabel(labelId: labelId));
+
+  /// Takes the label off every note and cuts the record's history, so
+  /// the name is in no row the account keeps (ADR-0018).
+  Future<void> purgeLabel(String labelId) =>
+      doing(Command.purgeLabel(labelId: labelId));
+
+  Future<List<Device>> devices() => reading(
+    const Command.devices(),
+    (reply) => switch (reply) {
+      Reply_Devices(:final devices) => devices,
+      _ => null,
+    },
+  );
+
+  Future<void> renameDevice({required String deviceId, required String name}) =>
+      doing(Command.renameDevice(deviceId: deviceId, name: name));
+
+  /// Named by the account's row id, not the installation's. Revoking
+  /// the device that is asking is refused.
+  Future<void> revokeDevice(String deviceRowId) =>
+      doing(Command.revokeDevice(deviceRowId: deviceRowId));
+}

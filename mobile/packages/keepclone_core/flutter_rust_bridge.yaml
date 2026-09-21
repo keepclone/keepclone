@@ -4,6 +4,6 @@
 # frb_generated.rs beside api.rs, so nothing here needs the generator to
 # build or test.
 rust_root: ../../../core/bindings/flutter
-rust_input: crate::api
+rust_input: crate::api, keepclone-core::application::messages
 dart_output: lib/src/rust
 dart_format_line_length: 80

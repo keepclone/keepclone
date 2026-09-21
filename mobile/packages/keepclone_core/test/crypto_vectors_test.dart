@@ -15,7 +15,7 @@ import 'package:keepclone_core/keepclone_core.dart';
 /// keepclone-flutter` writes; `KEEPCLONE_CORE_LIB` names another file.
 /// The test fails, not skips, when it is not there.
 /// keepclone-storage's `LATEST_VERSION`: a migration step moves both.
-const _schemaVersion = 2;
+const _schemaVersion = 5;
 
 void main() {
   setUpAll(() async {
@@ -118,10 +118,10 @@ void main() {
             because: entry['name'] as String,
           ).equals(entry['plaintext'] as String);
         } else {
-          await check(opened).throws<CryptoError>(
+          await check(opened).throws<CoreCryptoError>(
             (error) => error
                 .has((error) => error.kind, 'kind')
-                .equals(CryptoErrorKind.decryptionFailure),
+                .equals(CoreCryptoErrorKind.decryptionFailure),
           );
         }
       }
@@ -147,10 +147,10 @@ void main() {
         ciphertext: List<int>.filled(16, 0),
         aad: [],
       );
-      await check(refused).throws<CryptoError>(
+      await check(refused).throws<CoreCryptoError>(
         (error) => error
             .has((error) => error.kind, 'kind')
-            .equals(CryptoErrorKind.wrongLength),
+            .equals(CoreCryptoErrorKind.wrongLength),
       );
     });
   });
@@ -219,10 +219,10 @@ void main() {
             materialJson: jsonEncode(entry['material']),
             secret: 'not the secret',
           );
-          await check(refused).throws<UnlockError>(
+          await check(refused).throws<CoreUnlockError>(
             (error) => error
                 .has((error) => error.kind, 'kind')
-                .equals(UnlockErrorKind.wrongSecret),
+                .equals(CoreUnlockErrorKind.wrongSecret),
           );
         }
       },
@@ -233,12 +233,12 @@ void main() {
   group('storage', () {
     test('a meta row survives closing and reopening the file', () async {
       final location = _temporaryLocation('reopen');
-      final storage = await Storage.open(location: location);
+      final storage = await CoreStorage.open(location: location);
       check(await storage.migrate()).equals(_schemaVersion);
       await storage.metaSet(key: 'counter', value: '41');
       await storage.close();
 
-      final reopened = await Storage.open(location: location);
+      final reopened = await CoreStorage.open(location: location);
       check(await reopened.schemaVersion()).equals(_schemaVersion);
       check(await reopened.metaGet(key: 'counter')).equals('41');
       check(await reopened.metaGet(key: 'never set')).isNull();
@@ -247,17 +247,17 @@ void main() {
     });
 
     test('a call after close is refused as Closed', () async {
-      final storage = await Storage.open(location: ':memory:');
+      final storage = await CoreStorage.open(location: ':memory:');
       await storage.close();
-      await check(storage.migrate()).throws<StorageError>(
+      await check(storage.migrate()).throws<CoreStorageError>(
         (error) => error
             .has((error) => error.kind, 'kind')
-            .equals(StorageErrorKind.closed),
+            .equals(CoreStorageErrorKind.closed),
       );
     });
 
     test('the binding names the VFS it opens on', () async {
-      check(await Storage.vfsName()).isNotEmpty();
+      check(await CoreStorage.vfsName()).isNotEmpty();
     });
   });
 }

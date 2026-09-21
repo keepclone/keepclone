@@ -11,11 +11,14 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_rust_bridge: 2.13.0
+  freezed_annotation: ^3.1.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
   checks: ^0.3.1
+  freezed: ^3.2.5
+  build_runner: ^2.15.1
 
 flutter:

@@ -487,7 +487,7 @@ pub struct OpenedAccount<H: Http, C: crate::Clock + Clone + 'static> {
     pub account: crate::Account<H, C>,
     /// The bootstrap that ran as it opened. Offline is one of these, not
     /// a failure: the account is open and holds what it already had.
-    pub bootstrap: crate::PassOutcome,
+    pub bootstrap: crate::account_api::PassOutcome,
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -517,7 +517,7 @@ impl<H: Http, S: SecureStore> Enrolment<H, S> {
             .ok_or(EnrolmentError::NotEnrolled)?;
         let server = crate::ServerConfig {
             base_url,
-            token,
+            token: token.into(),
             app_version: app_version.to_owned(),
         };
         let keyring = Zeroizing::new(keyring);

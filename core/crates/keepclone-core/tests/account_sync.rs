@@ -7,9 +7,9 @@
 #[path = "../../keepclone-sync/tests/support/mod.rs"]
 mod support;
 
+use keepclone_core::account_api::PassOutcome;
 use keepclone_core::{
-    Account, Heading, LabelEntry, NoteOperation, PassOutcome, ServerConfig,
-    Storage,
+    Account, Heading, LabelEntry, NoteOperation, ServerConfig, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 use support::{AlwaysCheckpoint, DAY, Device, FakeServer, ManualClock};
@@ -36,7 +36,7 @@ impl Fixture {
             String::from_utf8(self.keyring.encode().unwrap()).unwrap();
         let server = ServerConfig {
             base_url: "https://sync.test".to_owned(),
-            token: "device-token".to_owned(),
+            token: "device-token".into(),
             app_version: "1.0.0".to_owned(),
         };
         Account::open_with(

@@ -19,7 +19,8 @@
 
 mod live_support;
 
-use keepclone_core::{Account, AccountError, PassOutcome};
+use keepclone_core::account_api::PassOutcome;
+use keepclone_core::{Account, AccountError};
 use keepclone_sync::NativeHttp;
 use live_support::LiveAccount;
 

@@ -67,9 +67,13 @@ sites.
   to the core's slice registry; it lives here because `fvm` runs only
   where the Flutter pin is. Regenerating it is the core's business
   (`doc/toolbox.md`), and nothing here edits it by hand.
-* **The core is reached through `package:keepclone_core` and nowhere
-  else.** No crate is named from Dart, and no second path to the same
-  facade is opened.
+* **The core is reached through `lib/core/` and nowhere else**, and
+  `lib/core/core_bindings.dart` is the one file that names
+  `package:keepclone_core`. The generated value classes are re-exported
+  from there and reached everywhere — they are the seam's vocabulary,
+  and a second set of models with a converter between them is the layer
+  a typed bridge exists to remove. `doc/slices/core/core.md` is the
+  page, and `doc/toolbox.md` the gate line.
 
 ## Dart and Flutter style
 
@@ -142,7 +146,11 @@ in the root `CLAUDE.md`. Dart specifics:
   `fvm flutter test` does not collect it, which is the whole reason it is
   not under `test/`.
 * **Fakes go in the test file** that uses them, as small classes
-  implementing the real interface. No `mockito`/`mocktail`.
+  implementing the real interface. No `mockito`/`mocktail`. **The one
+  exception is `test/support/fake_core_client.dart`** and the harness
+  beside it: every screen is written against one seam, and a fake of it
+  copied per unit is several fakes that disagree about what the core
+  does.
 * **Network:** nothing in this tree opens a socket. The core does, with
   its own TLS (ADR-0042); a Dart-side HTTP client is not how this app
   reaches a server.

@@ -197,7 +197,7 @@ impl LiveDevice {
     fn server(&self, base_url: &str) -> ServerConfig {
         ServerConfig {
             base_url: base_url.to_owned(),
-            token: self.token.clone(),
+            token: self.token.clone().into(),
             app_version: APP_VERSION.to_owned(),
         }
     }

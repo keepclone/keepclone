@@ -1,12 +1,18 @@
 id: app
-title: The shell itself — the entry point, the screen it shows, and the checks over both
+title: The shell itself — the composition root, what it routes on, and the checks over both
 
 owns:
-  - mobile/lib/**
-  - mobile/test/**
-  - mobile/tool/measure/**
+  - mobile/lib/*.dart
+  - mobile/test/*.dart
 
-may_depend_on: []
+may_depend_on:
+  - slice: core
+    via:
+      - mobile/lib/core/**
+    why: >
+      The core is reached through the seam and nowhere else: no crate is
+      named here, no database is opened here, and nothing here talks to
+      a server.
 
 approved_exceptions: []
 

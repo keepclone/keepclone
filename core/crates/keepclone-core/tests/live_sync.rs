@@ -16,7 +16,8 @@
 
 mod live_support;
 
-use keepclone_core::{Account, PassOutcome, SettingValue};
+use keepclone_core::account_api::PassOutcome;
+use keepclone_core::{Account, SettingValue};
 use live_support::{LiveAccount, UNREACHABLE_URL};
 use serde_json::{Value, json};
 

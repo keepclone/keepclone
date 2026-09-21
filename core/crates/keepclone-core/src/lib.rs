@@ -34,12 +34,31 @@ mod storage;
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use account::{
-    Account, AccountError, AccountState, AccountStatus, ApiKeyListing,
-    DeviceListing, ForkNotice, HeldRow, HoldReason, MintedApiKey, NoteListing,
-    NoteOperation, PassMoved, PassOutcome, QuarantinedRow, RecordKind,
-    RecoveryKit, RowKind, ServerConfig, SettingValue, SystemClock,
-    TransferOutcome,
+    Account, AccountError, AccountStatus, ApiKeyListing, DeviceListing,
+    ForkNotice, MintedApiKey, NoteListing, NoteOperation, PassMoved,
+    RecoveryKit, ServerConfig, SettingValue, SystemClock, TransferOutcome,
 };
+
+/// What [`Account`] itself speaks in, for a caller holding one directly
+/// rather than going through a [`Session`].
+///
+/// Seven names live twice in this crate: `application::messages` restates
+/// each of them for the shells, because the vocabulary that crosses a
+/// bridge may carry nothing the account's own types carry (a `usize`, a
+/// document type, a `cfg`). **A name has to be unique across this
+/// crate's public surface**, because a binding generator keys its types
+/// on the bare name and not on the path: `flutter_rust_bridge` 2.13
+/// picks an arbitrary one of two and says so only at `INFO`
+/// (`core/doc/architecture/bindings.md`), and `tsify` on the web side
+/// emits by bare name too. So the seven the shells speak stay at the
+/// crate root, and the account's own are reached through here.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub mod account_api {
+    pub use crate::account::{
+        AccountState, HeldRow, HoldReason, PassOutcome, QuarantinedRow,
+        RecordKind, RowKind,
+    };
+}
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use application::{Application, Phase, Session};
 /// The note model and the label entry a shell renders, as the document

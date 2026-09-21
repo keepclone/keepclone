@@ -10,10 +10,11 @@ mod fake_server;
 mod support;
 
 use fake_server::FakeServer;
+use keepclone_core::account_api::PassOutcome;
 use keepclone_core::{
     Account, DEVICE_ID_KEY, DEVICE_TOKEN_ENTRY, Enrolment, EnrolmentError,
-    KEYRING_ENTRY, NoteOperation, PassOutcome, SecretString, SecureStoreError,
-    Storage, account_settings_id, device_id, server_base_url, unlock,
+    KEYRING_ENTRY, NoteOperation, SecretString, SecureStoreError, Storage,
+    account_settings_id, device_id, server_base_url, unlock,
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_crypto::record_ids::settings_id;

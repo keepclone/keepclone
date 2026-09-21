@@ -321,7 +321,7 @@ fn printing_a_server_configuration_prints_no_device_token() {
     let token = device.secrets.peek(DEVICE_TOKEN_ENTRY).unwrap();
     let config = ServerConfig {
         base_url: SERVER.to_owned(),
-        token: token.clone(),
+        token: token.clone().into(),
         app_version: APP_VERSION.to_owned(),
     };
 

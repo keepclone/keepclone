@@ -1,0 +1,77 @@
+/// The one file in this tree that names the generated package.
+///
+/// Everything the binding generated — `Command`, `Reply`, `CoreEvent`,
+/// `Failure` and every value they carry — is re-exported from here, so a
+/// screen speaks the core's vocabulary without a second set of models
+/// and a converter between them. What must be reached in one place is
+/// the machinery around those values: `RustLib`, `ExternalLibrary` and
+/// the generated free functions.
+library;
+
+import 'package:keepclone_core/keepclone_core.dart' as generated;
+
+export 'package:keepclone_core/keepclone_core.dart'
+    hide RustLib, ExternalLibrary;
+
+/// The generated free functions, as a seam.
+///
+/// An interface rather than a direct call, because everything above it
+/// is then exercisable with no core library present — which is what
+/// `fvm flutter test` runs.
+abstract interface class CoreBindings {
+  /// Subscribes the event stream and starts the core.
+  ///
+  /// The stream is answered at once and the verdict arrives on it: a
+  /// core that could not open its database puts an error there rather
+  /// than throwing here, because the generated signature has a
+  /// `Stream` where the `Result` would be.
+  ///
+  /// **That is this seam's only error, and `BridgeCoreClient` is where
+  /// it stops.** What a screen sees is `CoreClient.events`, which
+  /// carries events and never an error; the verdict reaches it instead
+  /// as the `CoreUnavailable` every command throws.
+  Stream<generated.CoreEvent> start({
+    required String databasePath,
+    required Future<generated.StoreEntry> Function(String name) read,
+    required Future<generated.StoreWrite> Function(String name, String value)
+    write,
+    required Future<generated.StoreWrite> Function(String name) remove,
+  });
+
+  Future<generated.Reply> dispatch({
+    required int commandId,
+    required generated.Command command,
+  });
+}
+
+/// The real bindings, over the library the process loaded.
+final class GeneratedCoreBindings implements CoreBindings {
+  const GeneratedCoreBindings();
+
+  @override
+  Stream<generated.CoreEvent> start({
+    required String databasePath,
+    required Future<generated.StoreEntry> Function(String name) read,
+    required Future<generated.StoreWrite> Function(String name, String value)
+    write,
+    required Future<generated.StoreWrite> Function(String name) remove,
+  }) => generated.start(
+    databasePath: databasePath,
+    read: read,
+    write: write,
+    remove: remove,
+  );
+
+  @override
+  Future<generated.Reply> dispatch({
+    required int commandId,
+    required generated.Command command,
+  }) => generated.dispatch(commandId: commandId, command: command);
+}
+
+/// Opens the core's library for this process. The generated loader's
+/// own default path is a crate-local directory no workspace build ever
+/// writes, so the library is always named rather than left to it.
+Future<void> loadCoreLibrary(String soname) => generated.RustLib.init(
+  externalLibrary: generated.ExternalLibrary.open(soname),
+);

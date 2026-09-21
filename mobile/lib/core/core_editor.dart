@@ -1,0 +1,96 @@
+import 'dart:typed_data';
+
+import 'core_bindings.dart';
+import 'core_client.dart';
+
+/// One note being written: the session, the operations, undo and redo,
+/// the carets the core holds and a picture's bytes.
+///
+/// **Every offset here counts Unicode scalar values**, `\n`s included —
+/// not UTF-16 code units, which is what a Dart text field speaks. The
+/// mapping between them belongs to the screen that owns the field
+/// (`F113`); a shell that gets it wrong meets `Failure.offsetOutOfRange`
+/// with nothing written.
+///
+/// **A shell that never closes a note keeps that session, its undo stack
+/// and its carets for the process's life.**
+extension CoreEditor on CoreClient {
+  /// Opens the editor session. A note already open answers as it is and
+  /// keeps the session it has; there is no reference count under it.
+  Future<void> openNote(String noteId) =>
+      doing(Command.openNote(noteId: noteId));
+
+  Future<void> closeNote(String noteId) =>
+      doing(Command.closeNote(noteId: noteId));
+
+  /// The whole note, unbounded — a card's preview is cut and an
+  /// editor's lines are not, which is why this is not the `Card`.
+  Future<Note> note(String noteId) => reading(
+    Command.note(noteId: noteId),
+    (reply) => switch (reply) {
+      Reply_NoteRead(:final note) => note,
+      _ => null,
+    },
+  );
+
+  /// One editor operation, stored at once and sealed by the next pass.
+  /// `can_undo` and `can_redo` ride on the answer, so the two buttons
+  /// cost no round trip of their own.
+  Future<Reply_Edited> edit({
+    required String noteId,
+    required Operation operation,
+  }) => reading(
+    Command.edit(noteId: noteId, operation: operation),
+    (reply) => switch (reply) {
+      Reply_Edited edited => edited,
+      _ => null,
+    },
+  );
+
+  Future<Reply_Edited> undo(String noteId) => reading(
+    Command.undo(noteId: noteId),
+    (reply) => switch (reply) {
+      Reply_Edited edited => edited,
+      _ => null,
+    },
+  );
+
+  Future<Reply_Edited> redo(String noteId) => reading(
+    Command.redo(noteId: noteId),
+    (reply) => switch (reply) {
+      Reply_Edited edited => edited,
+      _ => null,
+    },
+  );
+
+  /// Asks the core to hold the caret across what a pass brings in, and
+  /// answers a token. The anchor never leaves the core; the token is
+  /// spent by resolving it, and there is no release command.
+  Future<int> holdCaret({required String noteId, required int at}) => reading(
+    Command.holdCaret(noteId: noteId, at: at),
+    (reply) => switch (reply) {
+      Reply_CaretHeld(:final anchorId) => anchorId,
+      _ => null,
+    },
+  );
+
+  Future<int> resolveCaret({required String noteId, required int anchorId}) =>
+      reading(
+        Command.resolveCaret(noteId: noteId, anchorId: anchorId),
+        (reply) => switch (reply) {
+          Reply_CaretAt(:final at) => at,
+          _ => null,
+        },
+      );
+
+  /// The picture's bytes, from this device or by one download. It reads
+  /// and changes nothing, which is why it is a command and not an
+  /// operation.
+  Future<Uint8List> attachmentBytes(String hash) => reading(
+    Command.attachmentBytes(hash: hash),
+    (reply) => switch (reply) {
+      Reply_Bytes(:final bytes) => bytes,
+      _ => null,
+    },
+  );
+}

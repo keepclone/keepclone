@@ -1,36 +1,30 @@
-# app — the entry point, the screen, and the checks over both
+# app — the composition root, and what it routes on
 
 ```text
-lib/main.dart          opens the core's packed library, then shows what
-                       the core answers
-test/                  the widget tree, with the core's answer injected
-tool/measure/          the same question through the real library, on the
-                       host, by path
+lib/main.dart          opens the core's packed library, starts the core
+                       over the keystore and a database path, and routes
+                       on the phase
+test/                  the routing, over the shared fake
 ```
 
 ## What it owns and why the boundary is where it is
 
-Everything the shell has today. The app is one screen over one call, and
-a boundary drawn now would be drawn around nothing: the slices this tree
-grows — `notes`, `auth`, `sync`, `settings`, mirroring the client's —
-arrive with the features they are for.
+The entry point and the widgets directly under it. Everything that talks
+to the core is [`core`](../core/core.md)'s, and this slice reaches it
+through `lib/core/**` and nowhere else: no crate is named here, no
+database is opened here, and nothing here talks to a server.
 
-## The core is reached one way
+The slices this tree grows — `notes`, `auth`, `sync`, `settings`,
+mirroring the client's — arrive with the features they are for, and each
+will reach `core` through the same port this one does.
 
-Through `package:keepclone_core`, the generated Dart half of the binding.
-Nothing here talks to a server, opens a database or names a crate: the
-facade behind that package is the whole surface, and it is the core's
-slice that owns both halves of it.
+## Routing is on the phase, and on nothing else
 
-## Why `tool/measure/` is a root of its own and not under `test/`
+`Command.start` settles which of the three phases the device is in, and
+`CoreEvent.phaseChanged` carries a move, so a route change costs no
+round trip. What each route draws is `F111` through `F116`; what is
+there is a probe, and it is what proves the bridge answers.
 
-`fvm flutter test` collects `test/` and only `test/`, and the check in
-`tool/measure/` needs a library that a fresh checkout has not built. It
-would fail the default suite for a reason that is not a defect, so it
-lives outside the runner's reach and is asked for by name
-(`fvm flutter test tool/measure`). It is owned all the same — "which
-slice is this file in?" is a question about every file.
-
-It is also what a desktop runner would otherwise have been for: driving
-the real core from the host without a device. `linux/` was measured
-against it and does not earn its keep.
+**The listener goes on before `Command.start` is sent.** That command is
+also what re-announces the status and every unacknowledged notice, and
+there is no way to ask for those again but a second `Command.start`.

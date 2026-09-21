@@ -1,0 +1,214 @@
+{
+  "about": [
+    "One golden path over an open account, in the vocabulary's own serde",
+    "JSON: a view opened, a note made, a title and a line typed into it,",
+    "the note read back and the list windowed. It is replayed through a",
+    "real Session by core/crates/keepclone-core/tests/golden_path.rs and",
+    "answered by mobile/test/support/fake_core_client.dart, so the fake a",
+    "screen is written against answers what the core answers.",
+    "",
+    "The account is already open when step 1 runs. Enrolment is not in",
+    "here on purpose: its commands and replies carry a SecretString, and",
+    "a SecretString is an opaque handle a shell can only make by calling",
+    "into the core library — which mobile/test runs without. The ladder",
+    "has its own tests (tests/enrolment.rs, tests/session.rs).",
+    "",
+    "No encoded bytes, ever (F099 carries this file across postMessage,",
+    "where a Vec<u8> is a number array at four times the size).",
+    "",
+    "A string of the form $name is a hole: a value the core mints. The",
+    "replay binds it the first time it meets it and substitutes it into",
+    "every later command; the fake uses the name itself as the value.",
+    "Step N is dispatched with command_id N, which is what lets an",
+    "Origin::Local in an event be stated here."
+  ],
+  "holes": ["view", "note"],
+  "steps": [
+    {
+      "what": "the list opens a view over the live notes, newest first",
+      "command": {
+        "type": "openView",
+        "sort": { "type": "lastEdited", "oldestFirst": false },
+        "filter": { "type": "notes" }
+      },
+      "reply": { "type": "viewOpened", "viewId": "$view" },
+      "events": []
+    },
+    {
+      "what": "a fresh account has nothing in it",
+      "command": { "type": "viewCount", "viewId": "$view" },
+      "reply": { "type": "counted", "count": 0, "pinnedCount": 0 },
+      "events": []
+    },
+    {
+      "what": "a new note, and the open view hears about it",
+      "command": { "type": "createNote" },
+      "reply": { "type": "noteCreated", "noteId": "$note" },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 3 }
+        },
+        { "type": "statusChanged" }
+      ]
+    },
+    {
+      "what": "the editor takes the note",
+      "command": { "type": "openNote", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": []
+    },
+    {
+      "what": "a title typed",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "titleInsert", "at": 0, "text": "Shopping" }
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": null,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 5 }
+        },
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 5 }
+        }
+      ]
+    },
+    {
+      "what": "a line typed under it",
+      "command": {
+        "type": "edit",
+        "noteId": "$note",
+        "operation": { "type": "insertText", "at": 0, "text": "milk" }
+      },
+      "reply": {
+        "type": "edited",
+        "changed": true,
+        "automatic": false,
+        "caret": 4,
+        "canUndo": true,
+        "canRedo": false
+      },
+      "events": [
+        {
+          "type": "viewChanged",
+          "viewId": "$view",
+          "from": 0,
+          "to": 1,
+          "origin": { "type": "local", "commandId": 6 }
+        },
+        {
+          "type": "noteChanged",
+          "noteId": "$note",
+          "origin": { "type": "local", "commandId": 6 }
+        }
+      ]
+    },
+    {
+      "what": "the editor reads the whole note back",
+      "command": { "type": "note", "noteId": "$note" },
+      "reply": {
+        "type": "noteRead",
+        "note": {
+          "title": "Shopping",
+          "lines": [
+            {
+              "spans": [
+                {
+                  "text": "milk",
+                  "bold": false,
+                  "italic": false,
+                  "underline": false
+                }
+              ],
+              "heading": { "type": "none" },
+              "checked": false,
+              "indented": false
+            }
+          ],
+          "labels": [],
+          "attachments": [],
+          "showsCheckboxes": false,
+          "pinned": false,
+          "archived": false,
+          "colour": null,
+          "updatedAt": 1700000000,
+          "canUndo": true,
+          "canRedo": false
+        }
+      },
+      "events": []
+    },
+    {
+      "what": "the list windows the view and draws one card",
+      "command": {
+        "type": "viewWindow",
+        "viewId": "$view",
+        "offset": 0,
+        "count": 10
+      },
+      "reply": {
+        "type": "window",
+        "cards": [
+          {
+            "id": "$note",
+            "title": "Shopping",
+            "preview": {
+              "lines": [
+                {
+                  "runs": [
+                    {
+                      "text": "milk",
+                      "bold": false,
+                      "italic": false,
+                      "underline": false
+                    }
+                  ],
+                  "heading": { "type": "none" },
+                  "indented": false
+                }
+              ],
+              "tickedCount": 0,
+              "truncated": false
+            },
+            "pinned": false,
+            "colour": null,
+            "labels": [],
+            "showsCheckboxes": false,
+            "attachments": []
+          }
+        ]
+      },
+      "events": []
+    },
+    {
+      "what": "the editor gives the note back",
+      "command": { "type": "closeNote", "noteId": "$note" },
+      "reply": { "type": "done" },
+      "events": []
+    },
+    {
+      "what": "the list gives the view back",
+      "command": { "type": "closeView", "viewId": "$view" },
+      "reply": { "type": "viewClosed" },
+      "events": []
+    }
+  ]
+}

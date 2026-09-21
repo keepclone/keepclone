@@ -3,13 +3,29 @@
 ```text
 core/bindings/flutter/
   src/api.rs               hand-written: the facade's surface as the
-                           generator wants it
+                           generator wants it, and the six functions the
+                           application API crosses through
+  src/actor.rs             hand-written: the thread that owns the
+                           Session, its current-thread runtime and its
+                           mailbox; events onto the sink, then the reply
+  src/secrets.rs           hand-written: SecureStore over the three Dart
+                           closures, swappable so a second start() can
+                           re-install them
+  src/third_party/         hand-written: attribute stubs, one empty enum
+                           per enum the vocabulary declares, so a foreign
+                           enum with data crosses as a sum type
   src/frb_generated.rs     generated, committed
-  src/lib.rs               `mod api`; the one `allow` on the generated module
+  src/lib.rs               the modules; the one `allow` on the generated one
+  examples/second_device.rs  device B for mobile/tool/measure: one process
+                           holds one session, so the other device is a
+                           process of its own
+  tests/vocabulary_stubs.rs  the two directions of the stub guard
 mobile/packages/keepclone_core/
   lib/src/rust/*.dart      generated, committed
+  lib/src/rust/third_party/  the vocabulary's Dart, freezed's output beside
   lib/keepclone_core.dart  the barrel: the api, RustLib, ExternalLibrary
-  test/                    every vector file through the bridge, on the host
+  test/                    every vector file through the bridge, on the
+                           host, and that no secret renders its plaintext
   flutter_rust_bridge.yaml the generator's config; points back at the crate
 ```
 
