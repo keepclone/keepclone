@@ -118,6 +118,7 @@ Command _command(Map<String, Object?> it) => switch (_tag(it)) {
   'edit' => Command.edit(
     noteId: _string(it, 'noteId'),
     operation: _operation(it['operation']! as Map<String, Object?>),
+    view: _int(it, 'view'),
   ),
   final tag => _unknown('Command', tag),
 };
@@ -204,6 +205,7 @@ Heading _heading(Map<String, Object?> it) => switch (_tag(it)) {
 };
 
 Note _note(Map<String, Object?> it) => Note(
+  view: _int(it, 'view'),
   title: it['title']! as String,
   lines: _objects(it, 'lines').map(_line).toList(growable: false),
   labels: _strings(it, 'labels'),

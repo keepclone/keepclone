@@ -72,14 +72,24 @@ final class Keystrokes {
 }
 
 /// Types `count` characters into an open note, one command each.
-Future<Keystrokes> timeKeystrokes(CoreClient core, String noteId, int count) =>
-    _timing(
-      count,
-      (at) => core.edit(
-        noteId: noteId,
-        operation: Operation.insertText(at: at, text: 'a'),
-      ),
-    );
+///
+/// The view is read once, outside the timing: a keystroke names the view
+/// the field is showing, and nothing this loop types moves it.
+Future<Keystrokes> timeKeystrokes(
+  CoreClient core,
+  String noteId,
+  int count,
+) async {
+  final view = (await core.note(noteId)).view;
+  return _timing(
+    count,
+    (at) => core.edit(
+      noteId: noteId,
+      operation: Operation.insertText(at: at, text: 'a'),
+      view: view,
+    ),
+  );
+}
 
 /// What the crossing costs with nothing behind it.
 ///

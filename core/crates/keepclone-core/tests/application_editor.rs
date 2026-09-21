@@ -194,13 +194,28 @@ fn opened(shell: &mut Shell) -> String {
 }
 
 fn run(shell: &mut Shell, note_id: &str, operation: Operation) -> Reply {
+    let view = current_view(shell, note_id);
     send(
         shell,
         Command::Edit {
             note_id: note_id.to_owned(),
             operation,
+            view,
         },
     )
+}
+
+/// The view the core holds, which is the one a shell drawing the note as
+/// it stands computes against. A note no session holds answers 0, so a
+/// test arranging a refusal still gets the refusal it arranged.
+fn current_view(shell: &mut Shell, note_id: &str) -> u32 {
+    let command = Command::Note {
+        note_id: note_id.to_owned(),
+    };
+    match send(shell, command) {
+        Reply::NoteRead { note } => note.view,
+        _ => 0,
+    }
 }
 
 /// Runs the operation and answers what it did; panics on a refusal,
@@ -633,9 +648,11 @@ fn undo_and_redo_answer_what_the_next_one_will_do() {
 // ---- anchors -------------------------------------------------------------
 
 fn hold(shell: &mut Shell, note_id: &str, at: u32) -> u32 {
+    let view = current_view(shell, note_id);
     let command = Command::HoldCaret {
         note_id: note_id.to_owned(),
         at,
+        view,
     };
     match send(shell, command) {
         Reply::CaretHeld { anchor_id } => anchor_id,
@@ -1016,6 +1033,7 @@ fn a_local_edit_says_which_command_of_this_shell_made_it() {
                 at: 0,
                 text: "milk".to_owned(),
             },
+            view: 0,
         },
     );
 

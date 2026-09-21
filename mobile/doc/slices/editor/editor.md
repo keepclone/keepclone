@@ -43,7 +43,8 @@ The first is that the whole of the mapping is testable without a
 keyboard, a widget or a bridge, which is what
 `test/notes/editor/input/` does — and the mapping is where the silent
 bugs are, because a text field counts UTF-16 code units and every
-offset the core takes counts Unicode scalar values.
+offset the core takes counts Unicode scalar values, against the view
+the operation names (`../../architecture/editor.md`).
 
 The second is that `F114`'s per-line checklist fields use the same
 layer unchanged. A checklist sends the same operations with the line's

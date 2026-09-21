@@ -49,6 +49,9 @@ async fn enrol_and_type() -> Result<(), Box<dyn Error>> {
             at: 0,
             text: named("KEEPCLONE_TEXT")?,
         },
+        // The note is opened in the step before this one, so nothing has
+        // landed in it that this device has not drawn.
+        view: 0,
     };
     let open = Command::Open {
         app_version: "f110-measure".to_owned(),

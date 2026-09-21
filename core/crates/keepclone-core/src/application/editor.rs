@@ -20,13 +20,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use keepclone_document::{
     Anchor, DocumentError, Edit as DocumentEdit, Heading as LineHeading,
     Line as StoredLine, Mark as StoredMark, MetaKey, Note as StoredNote, Order,
-    Span as StoredSpan,
+    Span as StoredSpan, TextChange, TextEdit, TextField,
 };
 use keepclone_sync::{Clock, Http};
 
 use super::messages::{
     CardAttachment, Command, Failure, Heading, Line, Mark, Note, Operation,
     Reply, Span,
+};
+use super::view_log::{
+    Anchoring, ViewLog, normalised, rebase_operation, written_by,
 };
 use super::views::{Standing, text};
 use super::{Application, refusal};
@@ -41,6 +44,10 @@ use crate::account::{AccountError, NoteHistory, NoteOperation};
 pub(super) struct Editors {
     held: BTreeMap<u32, HeldCaret>,
     next_anchor: u32,
+    /// What each open note has absorbed that the shell has not drawn.
+    /// It goes with the session: `close_note` drops one and
+    /// `close_every_editor` drops them all.
+    logs: BTreeMap<String, ViewLog>,
 }
 
 /// One caret the core is holding, and the note it belongs to.
@@ -55,8 +62,16 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// one [`super::Command::CloseNote`] closes it and a second screen
     /// holding the note opens it again.
     pub(super) fn open_note(&mut self, note_id: &str) -> Reply {
+        let held = self.account.holds_note_open(note_id);
         match self.account.open_note(note_id) {
-            Ok(()) => Reply::Done,
+            Ok(()) => {
+                if !held {
+                    self.editors
+                        .logs
+                        .insert(note_id.to_owned(), ViewLog::default());
+                }
+                Reply::Done
+            }
             Err(error) => refused(error, note_id),
         }
     }
@@ -66,6 +81,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// every operation was written as it was made.
     pub(super) fn close_note(&mut self, note_id: &str) -> Reply {
         self.editors.held.retain(|_, held| held.note_id != note_id);
+        self.editors.logs.remove(note_id);
         match self.account.close_note(note_id) {
             Ok(()) => Reply::Done,
             Err(error) => refused(error, note_id),
@@ -79,6 +95,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// stack and the held carets.
     pub(super) fn close_every_editor(&mut self) -> Result<(), AccountError> {
         self.editors.held.clear();
+        self.editors.logs.clear();
         self.account.close_open_notes()
     }
 
@@ -88,6 +105,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// and answering them for a note no session holds would be answering
     /// a question about a stack that does not exist.
     pub(super) fn read_note(&mut self, note_id: &str) -> Reply {
+        if let Err(error) = self.absorb_unseen(note_id) {
+            return refused(error, note_id);
+        }
         let history = match self.account.note_history(note_id) {
             Ok(history) => history,
             Err(error) => return refused(error, note_id),
@@ -97,18 +117,54 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Err(error) => return refused(error, note_id),
         };
         let labels = self.label_names(&stored.labels);
+        let view = self.log_of(note_id).view();
         Reply::NoteRead {
-            note: note_of(&stored, labels, history),
+            note: note_of(&stored, labels, history, view),
         }
     }
 
-    /// One editor operation on an open note.
+    /// One editor operation on an open note, computed against `view`.
+    ///
+    /// The offsets it carries index the text the shell last drew plus
+    /// what it has sent since, so they are read through everything the
+    /// note absorbed after `view` before anything is written.
     pub(super) fn edit(
         &mut self,
         note_id: &str,
         operation: Operation,
+        view: u32,
     ) -> Reply {
-        let edited = match editing_of(operation) {
+        if let Err(error) = self.absorb_unseen(note_id) {
+            return refused(error, note_id);
+        }
+        if !self.log_of(note_id).holds(view) {
+            return self.view_out_of_date(note_id, view);
+        }
+        let editing = editing_of(operation);
+        // The same writes counted twice: in the view, to transform the
+        // kept entries against, and in the document, to hold what it did
+        // to what it said.
+        let in_view = editing.written();
+        let editing = match self.rebased(note_id, view, editing) {
+            Ok(editing) => editing,
+            Err(()) => return self.view_out_of_date(note_id, view),
+        };
+        let in_document = editing.written();
+        let edited = self.run(note_id, editing);
+        if edited.is_ok() {
+            self.account_for(note_id, view, in_view, in_document);
+        }
+        self.edited(note_id, edited)
+    }
+
+    /// Runs what the operation turned into, once its offsets are the
+    /// document's own.
+    fn run(
+        &mut self,
+        note_id: &str,
+        editing: Editing,
+    ) -> Result<DocumentEdit, AccountError> {
+        match editing {
             Editing::Document(operation) => {
                 self.account.edit_note(note_id, operation)
             }
@@ -124,18 +180,29 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Editing::Remove { hash } => {
                 self.account.remove_attachment(note_id, &hash)
             }
-        };
-        self.edited(note_id, edited)
+        }
     }
 
     pub(super) fn undo(&mut self, note_id: &str) -> Reply {
-        let undone = self.account.edit_note(note_id, NoteOperation::Undo);
-        self.edited(note_id, undone)
+        self.rewind(note_id, NoteOperation::Undo)
     }
 
     pub(super) fn redo(&mut self, note_id: &str) -> Reply {
-        let redone = self.account.edit_note(note_id, NoteOperation::Redo);
-        self.edited(note_id, redone)
+        self.rewind(note_id, NoteOperation::Redo)
+    }
+
+    /// Undo and redo name no view and predict no text: whatever they
+    /// rewrote is a change the shell did not make, so all of it is
+    /// written down as unseen.
+    fn rewind(&mut self, note_id: &str, operation: NoteOperation) -> Reply {
+        if let Err(error) = self.absorb_unseen(note_id) {
+            return refused(error, note_id);
+        }
+        let stepped = self.account.edit_note(note_id, operation);
+        if stepped.is_ok() {
+            let _ = self.absorb_unseen(note_id);
+        }
+        self.edited(note_id, stepped)
     }
 
     /// Asks the core to hold the caret across what a pass brings in, and
@@ -143,8 +210,26 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ///
     /// The [`Anchor`] never crosses the boundary: a number does, and a
     /// shell can only give it back.
-    pub(super) fn hold_caret(&mut self, note_id: &str, at: u32) -> Reply {
-        let anchor = match self.account.note_anchor(note_id, offset(at)) {
+    pub(super) fn hold_caret(
+        &mut self,
+        note_id: &str,
+        at: u32,
+        view: u32,
+    ) -> Reply {
+        if let Err(error) = self.absorb_unseen(note_id) {
+            return refused(error, note_id);
+        }
+        let log = self.log_of(note_id);
+        if !log.holds(view) {
+            return self.view_out_of_date(note_id, view);
+        }
+        let at = log.map_offset(
+            view,
+            TextField::Body,
+            offset(at),
+            Anchoring::Forward,
+        );
+        let anchor = match self.account.note_anchor(note_id, at) {
             Ok(anchor) => anchor,
             Err(error) => return refused(error, note_id),
         };
@@ -218,6 +303,103 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         }
     }
 
+    /// Step one of every editor command: writes down what the note
+    /// absorbed that the shell has not drawn.
+    ///
+    /// **The session is one thread**, so nothing lands between this and
+    /// the write that follows it: a pass arriving between two keystrokes
+    /// is written down here and rebased through, rather than moving the
+    /// text under an offset already in flight.
+    fn absorb_unseen(&mut self, note_id: &str) -> Result<(), AccountError> {
+        let changes = self.account.take_text_changes(note_id)?;
+        self.editors
+            .logs
+            .entry(note_id.to_owned())
+            .or_default()
+            .absorb(changes);
+        Ok(())
+    }
+
+    /// Drops what was counted against a document a fork replaced.
+    ///
+    /// The session holds a document opened afresh, so the numbers the
+    /// shell drew against the one that is gone name nothing. The next
+    /// operation carrying one is `ViewOutOfDate`, and the shell reads
+    /// the note again — which is what the `NoteChanged` raised beside
+    /// this already tells it to do.
+    pub(super) fn forget_reset_views(&mut self) {
+        for note_id in self.account.take_reset_open_notes() {
+            self.editors.logs.insert(note_id, ViewLog::default());
+        }
+    }
+
+    fn log_of(&mut self, note_id: &str) -> &mut ViewLog {
+        self.editors.logs.entry(note_id.to_owned()).or_default()
+    }
+
+    /// The operation with its offsets read in the document. An
+    /// operation naming the view the core holds takes no transform at
+    /// all, which is what the keystroke path ordinarily costs.
+    fn rebased(
+        &mut self,
+        note_id: &str,
+        view: u32,
+        editing: Editing,
+    ) -> Result<Editing, ()> {
+        let log = self.log_of(note_id);
+        match editing {
+            Editing::Document(operation) if !log.is_current(view) => {
+                rebase_operation(log, view, operation)
+                    .map(Editing::Document)
+                    .map_err(|_| ())
+            }
+            editing => Ok(editing),
+        }
+    }
+
+    /// What the operation left behind: its own effect against the kept
+    /// entries, and everything it wrote beyond that as unseen.
+    ///
+    /// **The document is the judge.** What it reported is compared with
+    /// what the rebased offsets said, and an operation that wrote
+    /// something else — a backspace taking an automatic edit back, a
+    /// list command, a repair — has all of it written down as unseen
+    /// instead, which is what the shell reconciles on anyway.
+    fn account_for(
+        &mut self,
+        note_id: &str,
+        view: u32,
+        in_view: Written,
+        in_document: Written,
+    ) -> Option<()> {
+        let changes = self.account.take_text_changes(note_id).ok()?;
+        let as_asked = in_document.matches(changes.first());
+        let log = self.log_of(note_id);
+        log.forget_before(view);
+        match (as_asked, in_view.named) {
+            (true, Some((field, delta))) => {
+                log.rebase(field, &delta);
+                // D3: an Edit's own automatic commits are changes the
+                // shell did not make, and close the second source of the
+                // anomaly by the same mechanism.
+                log.absorb(changes.into_iter().skip(1));
+            }
+            _ => log.absorb(changes),
+        }
+        Some(())
+    }
+
+    fn view_out_of_date(&mut self, note_id: &str, view: u32) -> Reply {
+        let held = self.log_of(note_id).view();
+        Reply::Refused {
+            failure: Failure::ViewOutOfDate {
+                note_id: note_id.to_owned(),
+                view,
+                held,
+            },
+        }
+    }
+
     /// The names the note's label strip draws, in its order.
     ///
     /// A label that is trashed, purged or unknown here contributes no
@@ -274,6 +456,42 @@ enum Editing {
     },
 }
 
+impl Editing {
+    /// What this operation writes, counted in the document, once its
+    /// offsets are the document's own.
+    fn written(&self) -> Written {
+        let named = match self {
+            Editing::Document(operation) => written_by(operation),
+            // A picture put on the note or taken off writes no text.
+            _ => Some((TextField::Body, Vec::new())),
+        };
+        Written { named }
+    }
+}
+
+/// What an operation said it would write, to hold the document to.
+struct Written {
+    named: Option<(TextField, Vec<TextEdit>)>,
+}
+
+impl Written {
+    /// Whether the document's first reported change is the one the
+    /// offsets described. An operation that named nothing matches
+    /// nothing.
+    fn matches(&self, reported: Option<&TextChange>) -> bool {
+        let Some((field, delta)) = &self.named else {
+            return false;
+        };
+        match reported {
+            Some(change) => {
+                change.field == *field
+                    && normalised(&change.delta) == normalised(delta)
+            }
+            None => normalised(delta).is_empty(),
+        }
+    }
+}
+
 fn editing_of(operation: Operation) -> Editing {
     use Operation as Op;
     let document = match operation {
@@ -296,7 +514,7 @@ fn editing_of(operation: Operation) -> Editing {
             text,
         },
         Op::DeleteText { at, end } => NoteOperation::DeleteText {
-            range: offset(at)..offset(end),
+            spans: one_span(at, end),
         },
         Op::Backspace { caret } => NoteOperation::Backspace {
             caret: offset(caret),
@@ -355,7 +573,7 @@ fn checklist_or_title(operation: Operation) -> NoteOperation {
             text,
         },
         Op::TitleDelete { at, end } => NoteOperation::TitleDelete {
-            range: offset(at)..offset(end),
+            spans: one_span(at, end),
         },
         // Every other variant was answered by `editing_of`; the caret
         // moving is the one that costs nothing to repeat here.
@@ -368,9 +586,11 @@ fn note_of(
     note: &StoredNote,
     labels: Vec<String>,
     history: NoteHistory,
+    view: u32,
 ) -> Note {
     let standing = Standing::of(note);
     Note {
+        view,
         title: note.title.clone(),
         lines: lines_of(&note.lines),
         labels,
@@ -451,6 +671,13 @@ fn stored_mark(mark: Mark) -> StoredMark {
         Mark::Italic => StoredMark::Italic,
         Mark::Underline => StoredMark::Underline,
     }
+}
+
+/// The one range a delete carries on the wire, as the spans the core's
+/// own operation holds. It grows to several only where a rebase drew the
+/// delete around text the shell had not seen (D2).
+fn one_span(at: u32, end: u32) -> Vec<std::ops::Range<usize>> {
+    std::iter::once(offset(at)..offset(end)).collect()
 }
 
 /// A `u32` from the boundary as the `usize` the document counts in.

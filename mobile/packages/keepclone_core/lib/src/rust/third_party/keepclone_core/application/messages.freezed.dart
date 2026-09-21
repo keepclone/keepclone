@@ -305,7 +305,7 @@ return revokeDevice(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  start,TResult Function( ViewSort sort,  ViewFilter filter)?  openView,TResult Function( String viewId)?  closeView,TResult Function( String viewId)?  viewCount,TResult Function( String viewId,  int offset,  int count)?  viewWindow,TResult Function()?  createNote,TResult Function( String noteId,  bool pinned)?  setPinned,TResult Function( String noteId,  bool archived)?  setArchived,TResult Function( String noteId,  String? colour)?  setColour,TResult Function( String noteId,  String labelId)?  addLabel,TResult Function( String noteId,  String labelId)?  removeLabel,TResult Function( String noteId)?  trash,TResult Function( String noteId)?  restore,TResult Function( String noteId)?  deleteForever,TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult Function()?  syncPass,TResult Function()?  trashWindow,TResult Function( String noteId)?  openNote,TResult Function( String noteId)?  closeNote,TResult Function( String noteId)?  note,TResult Function( String noteId,  Operation operation)?  edit,TResult Function( String noteId)?  undo,TResult Function( String noteId)?  redo,TResult Function( String noteId,  int at)?  holdCaret,TResult Function( String noteId,  int anchorId)?  resolveCaret,TResult Function( String hash)?  attachmentBytes,TResult Function()?  phase,TResult Function( String baseUrl)?  serverInfo,TResult Function( String baseUrl)?  createAccount,TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret)?  enrol,TResult Function( String baseUrl,  SecretString apiKey)?  restoreKeysAndEnrol,TResult Function( String appVersion)?  open,TResult Function()?  signOut,TResult Function()?  passphrase,TResult Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult Function( SecretString? current)?  removePassphrase,TResult Function()?  restoreKeys,TResult Function()?  recoveryKit,TResult Function()?  apiKeys,TResult Function()?  mintApiKey,TResult Function( String keyId)?  revokeApiKey,TResult Function()?  status,TResult Function()?  schedule,TResult Function( LifecycleEvent event)?  lifecycle,TResult Function()?  transferPass,TResult Function()?  heldRows,TResult Function( String recordId)?  retryHeld,TResult Function()?  notices,TResult Function( String copyId)?  acknowledgeNotice,TResult Function()?  settings,TResult Function( int days)?  setTrashWindowDays,TResult Function( int seconds)?  setSnapshotCadenceSeconds,TResult Function()?  markRecoveryKitSaved,TResult Function( ViewSort sort)?  setNoteSort,TResult Function( int days)?  trashDueUnder,TResult Function()?  labels,TResult Function( String name)?  createLabel,TResult Function( String labelId,  String name)?  renameLabel,TResult Function( String labelId)?  trashLabel,TResult Function( String labelId)?  restoreLabel,TResult Function( String labelId)?  purgeLabel,TResult Function()?  devices,TResult Function( String deviceId,  String name)?  renameDevice,TResult Function( String deviceRowId)?  revokeDevice,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  start,TResult Function( ViewSort sort,  ViewFilter filter)?  openView,TResult Function( String viewId)?  closeView,TResult Function( String viewId)?  viewCount,TResult Function( String viewId,  int offset,  int count)?  viewWindow,TResult Function()?  createNote,TResult Function( String noteId,  bool pinned)?  setPinned,TResult Function( String noteId,  bool archived)?  setArchived,TResult Function( String noteId,  String? colour)?  setColour,TResult Function( String noteId,  String labelId)?  addLabel,TResult Function( String noteId,  String labelId)?  removeLabel,TResult Function( String noteId)?  trash,TResult Function( String noteId)?  restore,TResult Function( String noteId)?  deleteForever,TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult Function()?  syncPass,TResult Function()?  trashWindow,TResult Function( String noteId)?  openNote,TResult Function( String noteId)?  closeNote,TResult Function( String noteId)?  note,TResult Function( String noteId,  Operation operation,  int view)?  edit,TResult Function( String noteId)?  undo,TResult Function( String noteId)?  redo,TResult Function( String noteId,  int at,  int view)?  holdCaret,TResult Function( String noteId,  int anchorId)?  resolveCaret,TResult Function( String hash)?  attachmentBytes,TResult Function()?  phase,TResult Function( String baseUrl)?  serverInfo,TResult Function( String baseUrl)?  createAccount,TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret)?  enrol,TResult Function( String baseUrl,  SecretString apiKey)?  restoreKeysAndEnrol,TResult Function( String appVersion)?  open,TResult Function()?  signOut,TResult Function()?  passphrase,TResult Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult Function( SecretString? current)?  removePassphrase,TResult Function()?  restoreKeys,TResult Function()?  recoveryKit,TResult Function()?  apiKeys,TResult Function()?  mintApiKey,TResult Function( String keyId)?  revokeApiKey,TResult Function()?  status,TResult Function()?  schedule,TResult Function( LifecycleEvent event)?  lifecycle,TResult Function()?  transferPass,TResult Function()?  heldRows,TResult Function( String recordId)?  retryHeld,TResult Function()?  notices,TResult Function( String copyId)?  acknowledgeNotice,TResult Function()?  settings,TResult Function( int days)?  setTrashWindowDays,TResult Function( int seconds)?  setSnapshotCadenceSeconds,TResult Function()?  markRecoveryKitSaved,TResult Function( ViewSort sort)?  setNoteSort,TResult Function( int days)?  trashDueUnder,TResult Function()?  labels,TResult Function( String name)?  createLabel,TResult Function( String labelId,  String name)?  renameLabel,TResult Function( String labelId)?  trashLabel,TResult Function( String labelId)?  restoreLabel,TResult Function( String labelId)?  purgeLabel,TResult Function()?  devices,TResult Function( String deviceId,  String name)?  renameDevice,TResult Function( String deviceRowId)?  revokeDevice,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
 return start();case Command_OpenView() when openView != null:
@@ -328,10 +328,10 @@ return trashWindow();case Command_OpenNote() when openNote != null:
 return openNote(_that.noteId);case Command_CloseNote() when closeNote != null:
 return closeNote(_that.noteId);case Command_Note() when note != null:
 return note(_that.noteId);case Command_Edit() when edit != null:
-return edit(_that.noteId,_that.operation);case Command_Undo() when undo != null:
+return edit(_that.noteId,_that.operation,_that.view);case Command_Undo() when undo != null:
 return undo(_that.noteId);case Command_Redo() when redo != null:
 return redo(_that.noteId);case Command_HoldCaret() when holdCaret != null:
-return holdCaret(_that.noteId,_that.at);case Command_ResolveCaret() when resolveCaret != null:
+return holdCaret(_that.noteId,_that.at,_that.view);case Command_ResolveCaret() when resolveCaret != null:
 return resolveCaret(_that.noteId,_that.anchorId);case Command_AttachmentBytes() when attachmentBytes != null:
 return attachmentBytes(_that.hash);case Command_Phase() when phase != null:
 return phase();case Command_ServerInfo() when serverInfo != null:
@@ -389,7 +389,7 @@ return revokeDevice(_that.deviceRowId);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  start,required TResult Function( ViewSort sort,  ViewFilter filter)  openView,required TResult Function( String viewId)  closeView,required TResult Function( String viewId)  viewCount,required TResult Function( String viewId,  int offset,  int count)  viewWindow,required TResult Function()  createNote,required TResult Function( String noteId,  bool pinned)  setPinned,required TResult Function( String noteId,  bool archived)  setArchived,required TResult Function( String noteId,  String? colour)  setColour,required TResult Function( String noteId,  String labelId)  addLabel,required TResult Function( String noteId,  String labelId)  removeLabel,required TResult Function( String noteId)  trash,required TResult Function( String noteId)  restore,required TResult Function( String noteId)  deleteForever,required TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)  moveNote,required TResult Function()  syncPass,required TResult Function()  trashWindow,required TResult Function( String noteId)  openNote,required TResult Function( String noteId)  closeNote,required TResult Function( String noteId)  note,required TResult Function( String noteId,  Operation operation)  edit,required TResult Function( String noteId)  undo,required TResult Function( String noteId)  redo,required TResult Function( String noteId,  int at)  holdCaret,required TResult Function( String noteId,  int anchorId)  resolveCaret,required TResult Function( String hash)  attachmentBytes,required TResult Function()  phase,required TResult Function( String baseUrl)  serverInfo,required TResult Function( String baseUrl)  createAccount,required TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret)  enrol,required TResult Function( String baseUrl,  SecretString apiKey)  restoreKeysAndEnrol,required TResult Function( String appVersion)  open,required TResult Function()  signOut,required TResult Function()  passphrase,required TResult Function( SecretString? current,  SecretString passphrase)  setPassphrase,required TResult Function( SecretString? current)  removePassphrase,required TResult Function()  restoreKeys,required TResult Function()  recoveryKit,required TResult Function()  apiKeys,required TResult Function()  mintApiKey,required TResult Function( String keyId)  revokeApiKey,required TResult Function()  status,required TResult Function()  schedule,required TResult Function( LifecycleEvent event)  lifecycle,required TResult Function()  transferPass,required TResult Function()  heldRows,required TResult Function( String recordId)  retryHeld,required TResult Function()  notices,required TResult Function( String copyId)  acknowledgeNotice,required TResult Function()  settings,required TResult Function( int days)  setTrashWindowDays,required TResult Function( int seconds)  setSnapshotCadenceSeconds,required TResult Function()  markRecoveryKitSaved,required TResult Function( ViewSort sort)  setNoteSort,required TResult Function( int days)  trashDueUnder,required TResult Function()  labels,required TResult Function( String name)  createLabel,required TResult Function( String labelId,  String name)  renameLabel,required TResult Function( String labelId)  trashLabel,required TResult Function( String labelId)  restoreLabel,required TResult Function( String labelId)  purgeLabel,required TResult Function()  devices,required TResult Function( String deviceId,  String name)  renameDevice,required TResult Function( String deviceRowId)  revokeDevice,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  start,required TResult Function( ViewSort sort,  ViewFilter filter)  openView,required TResult Function( String viewId)  closeView,required TResult Function( String viewId)  viewCount,required TResult Function( String viewId,  int offset,  int count)  viewWindow,required TResult Function()  createNote,required TResult Function( String noteId,  bool pinned)  setPinned,required TResult Function( String noteId,  bool archived)  setArchived,required TResult Function( String noteId,  String? colour)  setColour,required TResult Function( String noteId,  String labelId)  addLabel,required TResult Function( String noteId,  String labelId)  removeLabel,required TResult Function( String noteId)  trash,required TResult Function( String noteId)  restore,required TResult Function( String noteId)  deleteForever,required TResult Function( String noteId,  String? previousNoteId,  String? nextNoteId)  moveNote,required TResult Function()  syncPass,required TResult Function()  trashWindow,required TResult Function( String noteId)  openNote,required TResult Function( String noteId)  closeNote,required TResult Function( String noteId)  note,required TResult Function( String noteId,  Operation operation,  int view)  edit,required TResult Function( String noteId)  undo,required TResult Function( String noteId)  redo,required TResult Function( String noteId,  int at,  int view)  holdCaret,required TResult Function( String noteId,  int anchorId)  resolveCaret,required TResult Function( String hash)  attachmentBytes,required TResult Function()  phase,required TResult Function( String baseUrl)  serverInfo,required TResult Function( String baseUrl)  createAccount,required TResult Function( String baseUrl,  SecretString apiKey,  SecretString? secret)  enrol,required TResult Function( String baseUrl,  SecretString apiKey)  restoreKeysAndEnrol,required TResult Function( String appVersion)  open,required TResult Function()  signOut,required TResult Function()  passphrase,required TResult Function( SecretString? current,  SecretString passphrase)  setPassphrase,required TResult Function( SecretString? current)  removePassphrase,required TResult Function()  restoreKeys,required TResult Function()  recoveryKit,required TResult Function()  apiKeys,required TResult Function()  mintApiKey,required TResult Function( String keyId)  revokeApiKey,required TResult Function()  status,required TResult Function()  schedule,required TResult Function( LifecycleEvent event)  lifecycle,required TResult Function()  transferPass,required TResult Function()  heldRows,required TResult Function( String recordId)  retryHeld,required TResult Function()  notices,required TResult Function( String copyId)  acknowledgeNotice,required TResult Function()  settings,required TResult Function( int days)  setTrashWindowDays,required TResult Function( int seconds)  setSnapshotCadenceSeconds,required TResult Function()  markRecoveryKitSaved,required TResult Function( ViewSort sort)  setNoteSort,required TResult Function( int days)  trashDueUnder,required TResult Function()  labels,required TResult Function( String name)  createLabel,required TResult Function( String labelId,  String name)  renameLabel,required TResult Function( String labelId)  trashLabel,required TResult Function( String labelId)  restoreLabel,required TResult Function( String labelId)  purgeLabel,required TResult Function()  devices,required TResult Function( String deviceId,  String name)  renameDevice,required TResult Function( String deviceRowId)  revokeDevice,}) {final _that = this;
 switch (_that) {
 case Command_Start():
 return start();case Command_OpenView():
@@ -412,10 +412,10 @@ return trashWindow();case Command_OpenNote():
 return openNote(_that.noteId);case Command_CloseNote():
 return closeNote(_that.noteId);case Command_Note():
 return note(_that.noteId);case Command_Edit():
-return edit(_that.noteId,_that.operation);case Command_Undo():
+return edit(_that.noteId,_that.operation,_that.view);case Command_Undo():
 return undo(_that.noteId);case Command_Redo():
 return redo(_that.noteId);case Command_HoldCaret():
-return holdCaret(_that.noteId,_that.at);case Command_ResolveCaret():
+return holdCaret(_that.noteId,_that.at,_that.view);case Command_ResolveCaret():
 return resolveCaret(_that.noteId,_that.anchorId);case Command_AttachmentBytes():
 return attachmentBytes(_that.hash);case Command_Phase():
 return phase();case Command_ServerInfo():
@@ -469,7 +469,7 @@ return revokeDevice(_that.deviceRowId);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  start,TResult? Function( ViewSort sort,  ViewFilter filter)?  openView,TResult? Function( String viewId)?  closeView,TResult? Function( String viewId)?  viewCount,TResult? Function( String viewId,  int offset,  int count)?  viewWindow,TResult? Function()?  createNote,TResult? Function( String noteId,  bool pinned)?  setPinned,TResult? Function( String noteId,  bool archived)?  setArchived,TResult? Function( String noteId,  String? colour)?  setColour,TResult? Function( String noteId,  String labelId)?  addLabel,TResult? Function( String noteId,  String labelId)?  removeLabel,TResult? Function( String noteId)?  trash,TResult? Function( String noteId)?  restore,TResult? Function( String noteId)?  deleteForever,TResult? Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult? Function()?  syncPass,TResult? Function()?  trashWindow,TResult? Function( String noteId)?  openNote,TResult? Function( String noteId)?  closeNote,TResult? Function( String noteId)?  note,TResult? Function( String noteId,  Operation operation)?  edit,TResult? Function( String noteId)?  undo,TResult? Function( String noteId)?  redo,TResult? Function( String noteId,  int at)?  holdCaret,TResult? Function( String noteId,  int anchorId)?  resolveCaret,TResult? Function( String hash)?  attachmentBytes,TResult? Function()?  phase,TResult? Function( String baseUrl)?  serverInfo,TResult? Function( String baseUrl)?  createAccount,TResult? Function( String baseUrl,  SecretString apiKey,  SecretString? secret)?  enrol,TResult? Function( String baseUrl,  SecretString apiKey)?  restoreKeysAndEnrol,TResult? Function( String appVersion)?  open,TResult? Function()?  signOut,TResult? Function()?  passphrase,TResult? Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult? Function( SecretString? current)?  removePassphrase,TResult? Function()?  restoreKeys,TResult? Function()?  recoveryKit,TResult? Function()?  apiKeys,TResult? Function()?  mintApiKey,TResult? Function( String keyId)?  revokeApiKey,TResult? Function()?  status,TResult? Function()?  schedule,TResult? Function( LifecycleEvent event)?  lifecycle,TResult? Function()?  transferPass,TResult? Function()?  heldRows,TResult? Function( String recordId)?  retryHeld,TResult? Function()?  notices,TResult? Function( String copyId)?  acknowledgeNotice,TResult? Function()?  settings,TResult? Function( int days)?  setTrashWindowDays,TResult? Function( int seconds)?  setSnapshotCadenceSeconds,TResult? Function()?  markRecoveryKitSaved,TResult? Function( ViewSort sort)?  setNoteSort,TResult? Function( int days)?  trashDueUnder,TResult? Function()?  labels,TResult? Function( String name)?  createLabel,TResult? Function( String labelId,  String name)?  renameLabel,TResult? Function( String labelId)?  trashLabel,TResult? Function( String labelId)?  restoreLabel,TResult? Function( String labelId)?  purgeLabel,TResult? Function()?  devices,TResult? Function( String deviceId,  String name)?  renameDevice,TResult? Function( String deviceRowId)?  revokeDevice,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  start,TResult? Function( ViewSort sort,  ViewFilter filter)?  openView,TResult? Function( String viewId)?  closeView,TResult? Function( String viewId)?  viewCount,TResult? Function( String viewId,  int offset,  int count)?  viewWindow,TResult? Function()?  createNote,TResult? Function( String noteId,  bool pinned)?  setPinned,TResult? Function( String noteId,  bool archived)?  setArchived,TResult? Function( String noteId,  String? colour)?  setColour,TResult? Function( String noteId,  String labelId)?  addLabel,TResult? Function( String noteId,  String labelId)?  removeLabel,TResult? Function( String noteId)?  trash,TResult? Function( String noteId)?  restore,TResult? Function( String noteId)?  deleteForever,TResult? Function( String noteId,  String? previousNoteId,  String? nextNoteId)?  moveNote,TResult? Function()?  syncPass,TResult? Function()?  trashWindow,TResult? Function( String noteId)?  openNote,TResult? Function( String noteId)?  closeNote,TResult? Function( String noteId)?  note,TResult? Function( String noteId,  Operation operation,  int view)?  edit,TResult? Function( String noteId)?  undo,TResult? Function( String noteId)?  redo,TResult? Function( String noteId,  int at,  int view)?  holdCaret,TResult? Function( String noteId,  int anchorId)?  resolveCaret,TResult? Function( String hash)?  attachmentBytes,TResult? Function()?  phase,TResult? Function( String baseUrl)?  serverInfo,TResult? Function( String baseUrl)?  createAccount,TResult? Function( String baseUrl,  SecretString apiKey,  SecretString? secret)?  enrol,TResult? Function( String baseUrl,  SecretString apiKey)?  restoreKeysAndEnrol,TResult? Function( String appVersion)?  open,TResult? Function()?  signOut,TResult? Function()?  passphrase,TResult? Function( SecretString? current,  SecretString passphrase)?  setPassphrase,TResult? Function( SecretString? current)?  removePassphrase,TResult? Function()?  restoreKeys,TResult? Function()?  recoveryKit,TResult? Function()?  apiKeys,TResult? Function()?  mintApiKey,TResult? Function( String keyId)?  revokeApiKey,TResult? Function()?  status,TResult? Function()?  schedule,TResult? Function( LifecycleEvent event)?  lifecycle,TResult? Function()?  transferPass,TResult? Function()?  heldRows,TResult? Function( String recordId)?  retryHeld,TResult? Function()?  notices,TResult? Function( String copyId)?  acknowledgeNotice,TResult? Function()?  settings,TResult? Function( int days)?  setTrashWindowDays,TResult? Function( int seconds)?  setSnapshotCadenceSeconds,TResult? Function()?  markRecoveryKitSaved,TResult? Function( ViewSort sort)?  setNoteSort,TResult? Function( int days)?  trashDueUnder,TResult? Function()?  labels,TResult? Function( String name)?  createLabel,TResult? Function( String labelId,  String name)?  renameLabel,TResult? Function( String labelId)?  trashLabel,TResult? Function( String labelId)?  restoreLabel,TResult? Function( String labelId)?  purgeLabel,TResult? Function()?  devices,TResult? Function( String deviceId,  String name)?  renameDevice,TResult? Function( String deviceRowId)?  revokeDevice,}) {final _that = this;
 switch (_that) {
 case Command_Start() when start != null:
 return start();case Command_OpenView() when openView != null:
@@ -492,10 +492,10 @@ return trashWindow();case Command_OpenNote() when openNote != null:
 return openNote(_that.noteId);case Command_CloseNote() when closeNote != null:
 return closeNote(_that.noteId);case Command_Note() when note != null:
 return note(_that.noteId);case Command_Edit() when edit != null:
-return edit(_that.noteId,_that.operation);case Command_Undo() when undo != null:
+return edit(_that.noteId,_that.operation,_that.view);case Command_Undo() when undo != null:
 return undo(_that.noteId);case Command_Redo() when redo != null:
 return redo(_that.noteId);case Command_HoldCaret() when holdCaret != null:
-return holdCaret(_that.noteId,_that.at);case Command_ResolveCaret() when resolveCaret != null:
+return holdCaret(_that.noteId,_that.at,_that.view);case Command_ResolveCaret() when resolveCaret != null:
 return resolveCaret(_that.noteId,_that.anchorId);case Command_AttachmentBytes() when attachmentBytes != null:
 return attachmentBytes(_that.hash);case Command_Phase() when phase != null:
 return phase();case Command_ServerInfo() when serverInfo != null:
@@ -1769,11 +1769,12 @@ as String,
 
 
 class Command_Edit extends Command {
-  const Command_Edit({required this.noteId, required this.operation}): super._();
+  const Command_Edit({required this.noteId, required this.operation, required this.view}): super._();
   
 
  final  String noteId;
  final  Operation operation;
+ final  int view;
 
 /// Create a copy of Command
 /// with the given fields replaced by the non-null parameter values.
@@ -1785,16 +1786,16 @@ $Command_EditCopyWith<Command_Edit> get copyWith => _$Command_EditCopyWithImpl<C
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Command_Edit&&(identical(other.noteId, noteId) || other.noteId == noteId)&&(identical(other.operation, operation) || other.operation == operation));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Command_Edit&&(identical(other.noteId, noteId) || other.noteId == noteId)&&(identical(other.operation, operation) || other.operation == operation)&&(identical(other.view, view) || other.view == view));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,noteId,operation);
+int get hashCode => Object.hash(runtimeType,noteId,operation,view);
 
 @override
 String toString() {
-  return 'Command.edit(noteId: $noteId, operation: $operation)';
+  return 'Command.edit(noteId: $noteId, operation: $operation, view: $view)';
 }
 
 
@@ -1805,7 +1806,7 @@ abstract mixin class $Command_EditCopyWith<$Res> implements $CommandCopyWith<$Re
   factory $Command_EditCopyWith(Command_Edit value, $Res Function(Command_Edit) _then) = _$Command_EditCopyWithImpl;
 @useResult
 $Res call({
- String noteId, Operation operation
+ String noteId, Operation operation, int view
 });
 
 
@@ -1822,11 +1823,12 @@ class _$Command_EditCopyWithImpl<$Res>
 
 /// Create a copy of Command
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? noteId = null,Object? operation = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? noteId = null,Object? operation = null,Object? view = null,}) {
   return _then(Command_Edit(
 noteId: null == noteId ? _self.noteId : noteId // ignore: cast_nullable_to_non_nullable
 as String,operation: null == operation ? _self.operation : operation // ignore: cast_nullable_to_non_nullable
-as Operation,
+as Operation,view: null == view ? _self.view : view // ignore: cast_nullable_to_non_nullable
+as int,
   ));
 }
 
@@ -1978,11 +1980,13 @@ as String,
 
 
 class Command_HoldCaret extends Command {
-  const Command_HoldCaret({required this.noteId, required this.at}): super._();
+  const Command_HoldCaret({required this.noteId, required this.at, required this.view}): super._();
   
 
  final  String noteId;
  final  int at;
+/// The view `at` was counted in, as [`Command::Edit`]'s.
+ final  int view;
 
 /// Create a copy of Command
 /// with the given fields replaced by the non-null parameter values.
@@ -1994,16 +1998,16 @@ $Command_HoldCaretCopyWith<Command_HoldCaret> get copyWith => _$Command_HoldCare
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Command_HoldCaret&&(identical(other.noteId, noteId) || other.noteId == noteId)&&(identical(other.at, at) || other.at == at));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Command_HoldCaret&&(identical(other.noteId, noteId) || other.noteId == noteId)&&(identical(other.at, at) || other.at == at)&&(identical(other.view, view) || other.view == view));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,noteId,at);
+int get hashCode => Object.hash(runtimeType,noteId,at,view);
 
 @override
 String toString() {
-  return 'Command.holdCaret(noteId: $noteId, at: $at)';
+  return 'Command.holdCaret(noteId: $noteId, at: $at, view: $view)';
 }
 
 
@@ -2014,7 +2018,7 @@ abstract mixin class $Command_HoldCaretCopyWith<$Res> implements $CommandCopyWit
   factory $Command_HoldCaretCopyWith(Command_HoldCaret value, $Res Function(Command_HoldCaret) _then) = _$Command_HoldCaretCopyWithImpl;
 @useResult
 $Res call({
- String noteId, int at
+ String noteId, int at, int view
 });
 
 
@@ -2031,10 +2035,11 @@ class _$Command_HoldCaretCopyWithImpl<$Res>
 
 /// Create a copy of Command
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? noteId = null,Object? at = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? noteId = null,Object? at = null,Object? view = null,}) {
   return _then(Command_HoldCaret(
 noteId: null == noteId ? _self.noteId : noteId // ignore: cast_nullable_to_non_nullable
 as String,at: null == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
+as int,view: null == view ? _self.view : view // ignore: cast_nullable_to_non_nullable
 as int,
   ));
 }
@@ -4705,7 +4710,7 @@ extension FailurePatterns on Failure {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Failure_NoSuchView value)?  noSuchView,TResult Function( Failure_NoSuchNote value)?  noSuchNote,TResult Function( Failure_Offline value)?  offline,TResult Function( Failure_ServerUnavailable value)?  serverUnavailable,TResult Function( Failure_UpgradeRequired value)?  upgradeRequired,TResult Function( Failure_SignedOut value)?  signedOut,TResult Function( Failure_AccountFull value)?  accountFull,TResult Function( Failure_NoHeldRow value)?  noHeldRow,TResult Function( Failure_NoSuchNotice value)?  noSuchNotice,TResult Function( Failure_Internal value)?  internal,TResult Function( Failure_NoteNotOpen value)?  noteNotOpen,TResult Function( Failure_NoSuchAnchor value)?  noSuchAnchor,TResult Function( Failure_OffsetOutOfRange value)?  offsetOutOfRange,TResult Function( Failure_NoSuchLine value)?  noSuchLine,TResult Function( Failure_NoSuchGap value)?  noSuchGap,TResult Function( Failure_PictureTooLarge value)?  pictureTooLarge,TResult Function( Failure_PictureTooManyPixels value)?  pictureTooManyPixels,TResult Function( Failure_PictureUnreadable value)?  pictureUnreadable,TResult Function( Failure_BlobNotYetStored value)?  blobNotYetStored,TResult Function( Failure_BlobDeleted value)?  blobDeleted,TResult Function( Failure_BlobAddressMismatch value)?  blobAddressMismatch,TResult Function( Failure_NoAccount value)?  noAccount,TResult Function( Failure_AccountNotOpen value)?  accountNotOpen,TResult Function( Failure_AccountAlreadyOpen value)?  accountAlreadyOpen,TResult Function( Failure_NotAKeepcloneServer value)?  notAKeepcloneServer,TResult Function( Failure_RegistrationClosed value)?  registrationClosed,TResult Function( Failure_InvalidApiKey value)?  invalidApiKey,TResult Function( Failure_SecretRequired value)?  secretRequired,TResult Function( Failure_WrongSecret value)?  wrongSecret,TResult Function( Failure_KeysSetByAnotherDevice value)?  keysSetByAnotherDevice,TResult Function( Failure_AccountHasRecords value)?  accountHasRecords,TResult Function( Failure_KeyringNotHeld value)?  keyringNotHeld,TResult Function( Failure_NoKeyMaterial value)?  noKeyMaterial,TResult Function( Failure_KeysUnusable value)?  keysUnusable,TResult Function( Failure_NoSuchApiKey value)?  noSuchApiKey,TResult Function( Failure_ServerRefused value)?  serverRefused,TResult Function( Failure_SecureStoreUnavailable value)?  secureStoreUnavailable,TResult Function( Failure_SecureStoreRefused value)?  secureStoreRefused,TResult Function( Failure_NoSuchLabel value)?  noSuchLabel,TResult Function( Failure_LabelNameEmpty value)?  labelNameEmpty,TResult Function( Failure_LabelNameInUse value)?  labelNameInUse,TResult Function( Failure_NoSuchDevice value)?  noSuchDevice,TResult Function( Failure_ThisDeviceCannotBeRevoked value)?  thisDeviceCannotBeRevoked,TResult Function( Failure_OutOfRange value)?  outOfRange,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Failure_NoSuchView value)?  noSuchView,TResult Function( Failure_NoSuchNote value)?  noSuchNote,TResult Function( Failure_Offline value)?  offline,TResult Function( Failure_ServerUnavailable value)?  serverUnavailable,TResult Function( Failure_UpgradeRequired value)?  upgradeRequired,TResult Function( Failure_SignedOut value)?  signedOut,TResult Function( Failure_AccountFull value)?  accountFull,TResult Function( Failure_NoHeldRow value)?  noHeldRow,TResult Function( Failure_NoSuchNotice value)?  noSuchNotice,TResult Function( Failure_Internal value)?  internal,TResult Function( Failure_NoteNotOpen value)?  noteNotOpen,TResult Function( Failure_NoSuchAnchor value)?  noSuchAnchor,TResult Function( Failure_ViewOutOfDate value)?  viewOutOfDate,TResult Function( Failure_OffsetOutOfRange value)?  offsetOutOfRange,TResult Function( Failure_NoSuchLine value)?  noSuchLine,TResult Function( Failure_NoSuchGap value)?  noSuchGap,TResult Function( Failure_PictureTooLarge value)?  pictureTooLarge,TResult Function( Failure_PictureTooManyPixels value)?  pictureTooManyPixels,TResult Function( Failure_PictureUnreadable value)?  pictureUnreadable,TResult Function( Failure_BlobNotYetStored value)?  blobNotYetStored,TResult Function( Failure_BlobDeleted value)?  blobDeleted,TResult Function( Failure_BlobAddressMismatch value)?  blobAddressMismatch,TResult Function( Failure_NoAccount value)?  noAccount,TResult Function( Failure_AccountNotOpen value)?  accountNotOpen,TResult Function( Failure_AccountAlreadyOpen value)?  accountAlreadyOpen,TResult Function( Failure_NotAKeepcloneServer value)?  notAKeepcloneServer,TResult Function( Failure_RegistrationClosed value)?  registrationClosed,TResult Function( Failure_InvalidApiKey value)?  invalidApiKey,TResult Function( Failure_SecretRequired value)?  secretRequired,TResult Function( Failure_WrongSecret value)?  wrongSecret,TResult Function( Failure_KeysSetByAnotherDevice value)?  keysSetByAnotherDevice,TResult Function( Failure_AccountHasRecords value)?  accountHasRecords,TResult Function( Failure_KeyringNotHeld value)?  keyringNotHeld,TResult Function( Failure_NoKeyMaterial value)?  noKeyMaterial,TResult Function( Failure_KeysUnusable value)?  keysUnusable,TResult Function( Failure_NoSuchApiKey value)?  noSuchApiKey,TResult Function( Failure_ServerRefused value)?  serverRefused,TResult Function( Failure_SecureStoreUnavailable value)?  secureStoreUnavailable,TResult Function( Failure_SecureStoreRefused value)?  secureStoreRefused,TResult Function( Failure_NoSuchLabel value)?  noSuchLabel,TResult Function( Failure_LabelNameEmpty value)?  labelNameEmpty,TResult Function( Failure_LabelNameInUse value)?  labelNameInUse,TResult Function( Failure_NoSuchDevice value)?  noSuchDevice,TResult Function( Failure_ThisDeviceCannotBeRevoked value)?  thisDeviceCannotBeRevoked,TResult Function( Failure_OutOfRange value)?  outOfRange,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case Failure_NoSuchView() when noSuchView != null:
@@ -4720,7 +4725,8 @@ return noHeldRow(_that);case Failure_NoSuchNotice() when noSuchNotice != null:
 return noSuchNotice(_that);case Failure_Internal() when internal != null:
 return internal(_that);case Failure_NoteNotOpen() when noteNotOpen != null:
 return noteNotOpen(_that);case Failure_NoSuchAnchor() when noSuchAnchor != null:
-return noSuchAnchor(_that);case Failure_OffsetOutOfRange() when offsetOutOfRange != null:
+return noSuchAnchor(_that);case Failure_ViewOutOfDate() when viewOutOfDate != null:
+return viewOutOfDate(_that);case Failure_OffsetOutOfRange() when offsetOutOfRange != null:
 return offsetOutOfRange(_that);case Failure_NoSuchLine() when noSuchLine != null:
 return noSuchLine(_that);case Failure_NoSuchGap() when noSuchGap != null:
 return noSuchGap(_that);case Failure_PictureTooLarge() when pictureTooLarge != null:
@@ -4770,7 +4776,7 @@ return outOfRange(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Failure_NoSuchView value)  noSuchView,required TResult Function( Failure_NoSuchNote value)  noSuchNote,required TResult Function( Failure_Offline value)  offline,required TResult Function( Failure_ServerUnavailable value)  serverUnavailable,required TResult Function( Failure_UpgradeRequired value)  upgradeRequired,required TResult Function( Failure_SignedOut value)  signedOut,required TResult Function( Failure_AccountFull value)  accountFull,required TResult Function( Failure_NoHeldRow value)  noHeldRow,required TResult Function( Failure_NoSuchNotice value)  noSuchNotice,required TResult Function( Failure_Internal value)  internal,required TResult Function( Failure_NoteNotOpen value)  noteNotOpen,required TResult Function( Failure_NoSuchAnchor value)  noSuchAnchor,required TResult Function( Failure_OffsetOutOfRange value)  offsetOutOfRange,required TResult Function( Failure_NoSuchLine value)  noSuchLine,required TResult Function( Failure_NoSuchGap value)  noSuchGap,required TResult Function( Failure_PictureTooLarge value)  pictureTooLarge,required TResult Function( Failure_PictureTooManyPixels value)  pictureTooManyPixels,required TResult Function( Failure_PictureUnreadable value)  pictureUnreadable,required TResult Function( Failure_BlobNotYetStored value)  blobNotYetStored,required TResult Function( Failure_BlobDeleted value)  blobDeleted,required TResult Function( Failure_BlobAddressMismatch value)  blobAddressMismatch,required TResult Function( Failure_NoAccount value)  noAccount,required TResult Function( Failure_AccountNotOpen value)  accountNotOpen,required TResult Function( Failure_AccountAlreadyOpen value)  accountAlreadyOpen,required TResult Function( Failure_NotAKeepcloneServer value)  notAKeepcloneServer,required TResult Function( Failure_RegistrationClosed value)  registrationClosed,required TResult Function( Failure_InvalidApiKey value)  invalidApiKey,required TResult Function( Failure_SecretRequired value)  secretRequired,required TResult Function( Failure_WrongSecret value)  wrongSecret,required TResult Function( Failure_KeysSetByAnotherDevice value)  keysSetByAnotherDevice,required TResult Function( Failure_AccountHasRecords value)  accountHasRecords,required TResult Function( Failure_KeyringNotHeld value)  keyringNotHeld,required TResult Function( Failure_NoKeyMaterial value)  noKeyMaterial,required TResult Function( Failure_KeysUnusable value)  keysUnusable,required TResult Function( Failure_NoSuchApiKey value)  noSuchApiKey,required TResult Function( Failure_ServerRefused value)  serverRefused,required TResult Function( Failure_SecureStoreUnavailable value)  secureStoreUnavailable,required TResult Function( Failure_SecureStoreRefused value)  secureStoreRefused,required TResult Function( Failure_NoSuchLabel value)  noSuchLabel,required TResult Function( Failure_LabelNameEmpty value)  labelNameEmpty,required TResult Function( Failure_LabelNameInUse value)  labelNameInUse,required TResult Function( Failure_NoSuchDevice value)  noSuchDevice,required TResult Function( Failure_ThisDeviceCannotBeRevoked value)  thisDeviceCannotBeRevoked,required TResult Function( Failure_OutOfRange value)  outOfRange,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Failure_NoSuchView value)  noSuchView,required TResult Function( Failure_NoSuchNote value)  noSuchNote,required TResult Function( Failure_Offline value)  offline,required TResult Function( Failure_ServerUnavailable value)  serverUnavailable,required TResult Function( Failure_UpgradeRequired value)  upgradeRequired,required TResult Function( Failure_SignedOut value)  signedOut,required TResult Function( Failure_AccountFull value)  accountFull,required TResult Function( Failure_NoHeldRow value)  noHeldRow,required TResult Function( Failure_NoSuchNotice value)  noSuchNotice,required TResult Function( Failure_Internal value)  internal,required TResult Function( Failure_NoteNotOpen value)  noteNotOpen,required TResult Function( Failure_NoSuchAnchor value)  noSuchAnchor,required TResult Function( Failure_ViewOutOfDate value)  viewOutOfDate,required TResult Function( Failure_OffsetOutOfRange value)  offsetOutOfRange,required TResult Function( Failure_NoSuchLine value)  noSuchLine,required TResult Function( Failure_NoSuchGap value)  noSuchGap,required TResult Function( Failure_PictureTooLarge value)  pictureTooLarge,required TResult Function( Failure_PictureTooManyPixels value)  pictureTooManyPixels,required TResult Function( Failure_PictureUnreadable value)  pictureUnreadable,required TResult Function( Failure_BlobNotYetStored value)  blobNotYetStored,required TResult Function( Failure_BlobDeleted value)  blobDeleted,required TResult Function( Failure_BlobAddressMismatch value)  blobAddressMismatch,required TResult Function( Failure_NoAccount value)  noAccount,required TResult Function( Failure_AccountNotOpen value)  accountNotOpen,required TResult Function( Failure_AccountAlreadyOpen value)  accountAlreadyOpen,required TResult Function( Failure_NotAKeepcloneServer value)  notAKeepcloneServer,required TResult Function( Failure_RegistrationClosed value)  registrationClosed,required TResult Function( Failure_InvalidApiKey value)  invalidApiKey,required TResult Function( Failure_SecretRequired value)  secretRequired,required TResult Function( Failure_WrongSecret value)  wrongSecret,required TResult Function( Failure_KeysSetByAnotherDevice value)  keysSetByAnotherDevice,required TResult Function( Failure_AccountHasRecords value)  accountHasRecords,required TResult Function( Failure_KeyringNotHeld value)  keyringNotHeld,required TResult Function( Failure_NoKeyMaterial value)  noKeyMaterial,required TResult Function( Failure_KeysUnusable value)  keysUnusable,required TResult Function( Failure_NoSuchApiKey value)  noSuchApiKey,required TResult Function( Failure_ServerRefused value)  serverRefused,required TResult Function( Failure_SecureStoreUnavailable value)  secureStoreUnavailable,required TResult Function( Failure_SecureStoreRefused value)  secureStoreRefused,required TResult Function( Failure_NoSuchLabel value)  noSuchLabel,required TResult Function( Failure_LabelNameEmpty value)  labelNameEmpty,required TResult Function( Failure_LabelNameInUse value)  labelNameInUse,required TResult Function( Failure_NoSuchDevice value)  noSuchDevice,required TResult Function( Failure_ThisDeviceCannotBeRevoked value)  thisDeviceCannotBeRevoked,required TResult Function( Failure_OutOfRange value)  outOfRange,}){
 final _that = this;
 switch (_that) {
 case Failure_NoSuchView():
@@ -4785,7 +4791,8 @@ return noHeldRow(_that);case Failure_NoSuchNotice():
 return noSuchNotice(_that);case Failure_Internal():
 return internal(_that);case Failure_NoteNotOpen():
 return noteNotOpen(_that);case Failure_NoSuchAnchor():
-return noSuchAnchor(_that);case Failure_OffsetOutOfRange():
+return noSuchAnchor(_that);case Failure_ViewOutOfDate():
+return viewOutOfDate(_that);case Failure_OffsetOutOfRange():
 return offsetOutOfRange(_that);case Failure_NoSuchLine():
 return noSuchLine(_that);case Failure_NoSuchGap():
 return noSuchGap(_that);case Failure_PictureTooLarge():
@@ -4831,7 +4838,7 @@ return outOfRange(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Failure_NoSuchView value)?  noSuchView,TResult? Function( Failure_NoSuchNote value)?  noSuchNote,TResult? Function( Failure_Offline value)?  offline,TResult? Function( Failure_ServerUnavailable value)?  serverUnavailable,TResult? Function( Failure_UpgradeRequired value)?  upgradeRequired,TResult? Function( Failure_SignedOut value)?  signedOut,TResult? Function( Failure_AccountFull value)?  accountFull,TResult? Function( Failure_NoHeldRow value)?  noHeldRow,TResult? Function( Failure_NoSuchNotice value)?  noSuchNotice,TResult? Function( Failure_Internal value)?  internal,TResult? Function( Failure_NoteNotOpen value)?  noteNotOpen,TResult? Function( Failure_NoSuchAnchor value)?  noSuchAnchor,TResult? Function( Failure_OffsetOutOfRange value)?  offsetOutOfRange,TResult? Function( Failure_NoSuchLine value)?  noSuchLine,TResult? Function( Failure_NoSuchGap value)?  noSuchGap,TResult? Function( Failure_PictureTooLarge value)?  pictureTooLarge,TResult? Function( Failure_PictureTooManyPixels value)?  pictureTooManyPixels,TResult? Function( Failure_PictureUnreadable value)?  pictureUnreadable,TResult? Function( Failure_BlobNotYetStored value)?  blobNotYetStored,TResult? Function( Failure_BlobDeleted value)?  blobDeleted,TResult? Function( Failure_BlobAddressMismatch value)?  blobAddressMismatch,TResult? Function( Failure_NoAccount value)?  noAccount,TResult? Function( Failure_AccountNotOpen value)?  accountNotOpen,TResult? Function( Failure_AccountAlreadyOpen value)?  accountAlreadyOpen,TResult? Function( Failure_NotAKeepcloneServer value)?  notAKeepcloneServer,TResult? Function( Failure_RegistrationClosed value)?  registrationClosed,TResult? Function( Failure_InvalidApiKey value)?  invalidApiKey,TResult? Function( Failure_SecretRequired value)?  secretRequired,TResult? Function( Failure_WrongSecret value)?  wrongSecret,TResult? Function( Failure_KeysSetByAnotherDevice value)?  keysSetByAnotherDevice,TResult? Function( Failure_AccountHasRecords value)?  accountHasRecords,TResult? Function( Failure_KeyringNotHeld value)?  keyringNotHeld,TResult? Function( Failure_NoKeyMaterial value)?  noKeyMaterial,TResult? Function( Failure_KeysUnusable value)?  keysUnusable,TResult? Function( Failure_NoSuchApiKey value)?  noSuchApiKey,TResult? Function( Failure_ServerRefused value)?  serverRefused,TResult? Function( Failure_SecureStoreUnavailable value)?  secureStoreUnavailable,TResult? Function( Failure_SecureStoreRefused value)?  secureStoreRefused,TResult? Function( Failure_NoSuchLabel value)?  noSuchLabel,TResult? Function( Failure_LabelNameEmpty value)?  labelNameEmpty,TResult? Function( Failure_LabelNameInUse value)?  labelNameInUse,TResult? Function( Failure_NoSuchDevice value)?  noSuchDevice,TResult? Function( Failure_ThisDeviceCannotBeRevoked value)?  thisDeviceCannotBeRevoked,TResult? Function( Failure_OutOfRange value)?  outOfRange,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Failure_NoSuchView value)?  noSuchView,TResult? Function( Failure_NoSuchNote value)?  noSuchNote,TResult? Function( Failure_Offline value)?  offline,TResult? Function( Failure_ServerUnavailable value)?  serverUnavailable,TResult? Function( Failure_UpgradeRequired value)?  upgradeRequired,TResult? Function( Failure_SignedOut value)?  signedOut,TResult? Function( Failure_AccountFull value)?  accountFull,TResult? Function( Failure_NoHeldRow value)?  noHeldRow,TResult? Function( Failure_NoSuchNotice value)?  noSuchNotice,TResult? Function( Failure_Internal value)?  internal,TResult? Function( Failure_NoteNotOpen value)?  noteNotOpen,TResult? Function( Failure_NoSuchAnchor value)?  noSuchAnchor,TResult? Function( Failure_ViewOutOfDate value)?  viewOutOfDate,TResult? Function( Failure_OffsetOutOfRange value)?  offsetOutOfRange,TResult? Function( Failure_NoSuchLine value)?  noSuchLine,TResult? Function( Failure_NoSuchGap value)?  noSuchGap,TResult? Function( Failure_PictureTooLarge value)?  pictureTooLarge,TResult? Function( Failure_PictureTooManyPixels value)?  pictureTooManyPixels,TResult? Function( Failure_PictureUnreadable value)?  pictureUnreadable,TResult? Function( Failure_BlobNotYetStored value)?  blobNotYetStored,TResult? Function( Failure_BlobDeleted value)?  blobDeleted,TResult? Function( Failure_BlobAddressMismatch value)?  blobAddressMismatch,TResult? Function( Failure_NoAccount value)?  noAccount,TResult? Function( Failure_AccountNotOpen value)?  accountNotOpen,TResult? Function( Failure_AccountAlreadyOpen value)?  accountAlreadyOpen,TResult? Function( Failure_NotAKeepcloneServer value)?  notAKeepcloneServer,TResult? Function( Failure_RegistrationClosed value)?  registrationClosed,TResult? Function( Failure_InvalidApiKey value)?  invalidApiKey,TResult? Function( Failure_SecretRequired value)?  secretRequired,TResult? Function( Failure_WrongSecret value)?  wrongSecret,TResult? Function( Failure_KeysSetByAnotherDevice value)?  keysSetByAnotherDevice,TResult? Function( Failure_AccountHasRecords value)?  accountHasRecords,TResult? Function( Failure_KeyringNotHeld value)?  keyringNotHeld,TResult? Function( Failure_NoKeyMaterial value)?  noKeyMaterial,TResult? Function( Failure_KeysUnusable value)?  keysUnusable,TResult? Function( Failure_NoSuchApiKey value)?  noSuchApiKey,TResult? Function( Failure_ServerRefused value)?  serverRefused,TResult? Function( Failure_SecureStoreUnavailable value)?  secureStoreUnavailable,TResult? Function( Failure_SecureStoreRefused value)?  secureStoreRefused,TResult? Function( Failure_NoSuchLabel value)?  noSuchLabel,TResult? Function( Failure_LabelNameEmpty value)?  labelNameEmpty,TResult? Function( Failure_LabelNameInUse value)?  labelNameInUse,TResult? Function( Failure_NoSuchDevice value)?  noSuchDevice,TResult? Function( Failure_ThisDeviceCannotBeRevoked value)?  thisDeviceCannotBeRevoked,TResult? Function( Failure_OutOfRange value)?  outOfRange,}){
 final _that = this;
 switch (_that) {
 case Failure_NoSuchView() when noSuchView != null:
@@ -4846,7 +4853,8 @@ return noHeldRow(_that);case Failure_NoSuchNotice() when noSuchNotice != null:
 return noSuchNotice(_that);case Failure_Internal() when internal != null:
 return internal(_that);case Failure_NoteNotOpen() when noteNotOpen != null:
 return noteNotOpen(_that);case Failure_NoSuchAnchor() when noSuchAnchor != null:
-return noSuchAnchor(_that);case Failure_OffsetOutOfRange() when offsetOutOfRange != null:
+return noSuchAnchor(_that);case Failure_ViewOutOfDate() when viewOutOfDate != null:
+return viewOutOfDate(_that);case Failure_OffsetOutOfRange() when offsetOutOfRange != null:
 return offsetOutOfRange(_that);case Failure_NoSuchLine() when noSuchLine != null:
 return noSuchLine(_that);case Failure_NoSuchGap() when noSuchGap != null:
 return noSuchGap(_that);case Failure_PictureTooLarge() when pictureTooLarge != null:
@@ -4895,7 +4903,7 @@ return outOfRange(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId)?  noSuchView,TResult Function( String noteId)?  noSuchNote,TResult Function()?  offline,TResult Function( int status)?  serverUnavailable,TResult Function( int minApiVersion)?  upgradeRequired,TResult Function()?  signedOut,TResult Function()?  accountFull,TResult Function( String recordId)?  noHeldRow,TResult Function( String copyId)?  noSuchNotice,TResult Function( String message)?  internal,TResult Function( String noteId)?  noteNotOpen,TResult Function( int anchorId)?  noSuchAnchor,TResult Function( int at,  int end,  int length)?  offsetOutOfRange,TResult Function( int line,  int lines)?  noSuchLine,TResult Function( int gap,  int gaps)?  noSuchGap,TResult Function( int sizeBytes,  int limitBytes)?  pictureTooLarge,TResult Function( int pixels,  int limitPixels)?  pictureTooManyPixels,TResult Function( String reason)?  pictureUnreadable,TResult Function( String hash)?  blobNotYetStored,TResult Function( String hash)?  blobDeleted,TResult Function( String expected,  String actual)?  blobAddressMismatch,TResult Function()?  noAccount,TResult Function()?  accountNotOpen,TResult Function()?  accountAlreadyOpen,TResult Function()?  notAKeepcloneServer,TResult Function()?  registrationClosed,TResult Function()?  invalidApiKey,TResult Function()?  secretRequired,TResult Function()?  wrongSecret,TResult Function()?  keysSetByAnotherDevice,TResult Function()?  accountHasRecords,TResult Function()?  keyringNotHeld,TResult Function()?  noKeyMaterial,TResult Function()?  keysUnusable,TResult Function( String keyId)?  noSuchApiKey,TResult Function( int status,  String error)?  serverRefused,TResult Function( String message)?  secureStoreUnavailable,TResult Function( String message)?  secureStoreRefused,TResult Function( String labelId)?  noSuchLabel,TResult Function()?  labelNameEmpty,TResult Function( String name)?  labelNameInUse,TResult Function( String deviceRowId)?  noSuchDevice,TResult Function()?  thisDeviceCannotBeRevoked,TResult Function( PlatformInt64 value,  PlatformInt64 least,  PlatformInt64 most)?  outOfRange,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId)?  noSuchView,TResult Function( String noteId)?  noSuchNote,TResult Function()?  offline,TResult Function( int status)?  serverUnavailable,TResult Function( int minApiVersion)?  upgradeRequired,TResult Function()?  signedOut,TResult Function()?  accountFull,TResult Function( String recordId)?  noHeldRow,TResult Function( String copyId)?  noSuchNotice,TResult Function( String message)?  internal,TResult Function( String noteId)?  noteNotOpen,TResult Function( int anchorId)?  noSuchAnchor,TResult Function( String noteId,  int view,  int held)?  viewOutOfDate,TResult Function( int at,  int end,  int length)?  offsetOutOfRange,TResult Function( int line,  int lines)?  noSuchLine,TResult Function( int gap,  int gaps)?  noSuchGap,TResult Function( int sizeBytes,  int limitBytes)?  pictureTooLarge,TResult Function( int pixels,  int limitPixels)?  pictureTooManyPixels,TResult Function( String reason)?  pictureUnreadable,TResult Function( String hash)?  blobNotYetStored,TResult Function( String hash)?  blobDeleted,TResult Function( String expected,  String actual)?  blobAddressMismatch,TResult Function()?  noAccount,TResult Function()?  accountNotOpen,TResult Function()?  accountAlreadyOpen,TResult Function()?  notAKeepcloneServer,TResult Function()?  registrationClosed,TResult Function()?  invalidApiKey,TResult Function()?  secretRequired,TResult Function()?  wrongSecret,TResult Function()?  keysSetByAnotherDevice,TResult Function()?  accountHasRecords,TResult Function()?  keyringNotHeld,TResult Function()?  noKeyMaterial,TResult Function()?  keysUnusable,TResult Function( String keyId)?  noSuchApiKey,TResult Function( int status,  String error)?  serverRefused,TResult Function( String message)?  secureStoreUnavailable,TResult Function( String message)?  secureStoreRefused,TResult Function( String labelId)?  noSuchLabel,TResult Function()?  labelNameEmpty,TResult Function( String name)?  labelNameInUse,TResult Function( String deviceRowId)?  noSuchDevice,TResult Function()?  thisDeviceCannotBeRevoked,TResult Function( PlatformInt64 value,  PlatformInt64 least,  PlatformInt64 most)?  outOfRange,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Failure_NoSuchView() when noSuchView != null:
 return noSuchView(_that.viewId);case Failure_NoSuchNote() when noSuchNote != null:
@@ -4909,7 +4917,8 @@ return noHeldRow(_that.recordId);case Failure_NoSuchNotice() when noSuchNotice !
 return noSuchNotice(_that.copyId);case Failure_Internal() when internal != null:
 return internal(_that.message);case Failure_NoteNotOpen() when noteNotOpen != null:
 return noteNotOpen(_that.noteId);case Failure_NoSuchAnchor() when noSuchAnchor != null:
-return noSuchAnchor(_that.anchorId);case Failure_OffsetOutOfRange() when offsetOutOfRange != null:
+return noSuchAnchor(_that.anchorId);case Failure_ViewOutOfDate() when viewOutOfDate != null:
+return viewOutOfDate(_that.noteId,_that.view,_that.held);case Failure_OffsetOutOfRange() when offsetOutOfRange != null:
 return offsetOutOfRange(_that.at,_that.end,_that.length);case Failure_NoSuchLine() when noSuchLine != null:
 return noSuchLine(_that.line,_that.lines);case Failure_NoSuchGap() when noSuchGap != null:
 return noSuchGap(_that.gap,_that.gaps);case Failure_PictureTooLarge() when pictureTooLarge != null:
@@ -4959,7 +4968,7 @@ return outOfRange(_that.value,_that.least,_that.most);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId)  noSuchView,required TResult Function( String noteId)  noSuchNote,required TResult Function()  offline,required TResult Function( int status)  serverUnavailable,required TResult Function( int minApiVersion)  upgradeRequired,required TResult Function()  signedOut,required TResult Function()  accountFull,required TResult Function( String recordId)  noHeldRow,required TResult Function( String copyId)  noSuchNotice,required TResult Function( String message)  internal,required TResult Function( String noteId)  noteNotOpen,required TResult Function( int anchorId)  noSuchAnchor,required TResult Function( int at,  int end,  int length)  offsetOutOfRange,required TResult Function( int line,  int lines)  noSuchLine,required TResult Function( int gap,  int gaps)  noSuchGap,required TResult Function( int sizeBytes,  int limitBytes)  pictureTooLarge,required TResult Function( int pixels,  int limitPixels)  pictureTooManyPixels,required TResult Function( String reason)  pictureUnreadable,required TResult Function( String hash)  blobNotYetStored,required TResult Function( String hash)  blobDeleted,required TResult Function( String expected,  String actual)  blobAddressMismatch,required TResult Function()  noAccount,required TResult Function()  accountNotOpen,required TResult Function()  accountAlreadyOpen,required TResult Function()  notAKeepcloneServer,required TResult Function()  registrationClosed,required TResult Function()  invalidApiKey,required TResult Function()  secretRequired,required TResult Function()  wrongSecret,required TResult Function()  keysSetByAnotherDevice,required TResult Function()  accountHasRecords,required TResult Function()  keyringNotHeld,required TResult Function()  noKeyMaterial,required TResult Function()  keysUnusable,required TResult Function( String keyId)  noSuchApiKey,required TResult Function( int status,  String error)  serverRefused,required TResult Function( String message)  secureStoreUnavailable,required TResult Function( String message)  secureStoreRefused,required TResult Function( String labelId)  noSuchLabel,required TResult Function()  labelNameEmpty,required TResult Function( String name)  labelNameInUse,required TResult Function( String deviceRowId)  noSuchDevice,required TResult Function()  thisDeviceCannotBeRevoked,required TResult Function( PlatformInt64 value,  PlatformInt64 least,  PlatformInt64 most)  outOfRange,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId)  noSuchView,required TResult Function( String noteId)  noSuchNote,required TResult Function()  offline,required TResult Function( int status)  serverUnavailable,required TResult Function( int minApiVersion)  upgradeRequired,required TResult Function()  signedOut,required TResult Function()  accountFull,required TResult Function( String recordId)  noHeldRow,required TResult Function( String copyId)  noSuchNotice,required TResult Function( String message)  internal,required TResult Function( String noteId)  noteNotOpen,required TResult Function( int anchorId)  noSuchAnchor,required TResult Function( String noteId,  int view,  int held)  viewOutOfDate,required TResult Function( int at,  int end,  int length)  offsetOutOfRange,required TResult Function( int line,  int lines)  noSuchLine,required TResult Function( int gap,  int gaps)  noSuchGap,required TResult Function( int sizeBytes,  int limitBytes)  pictureTooLarge,required TResult Function( int pixels,  int limitPixels)  pictureTooManyPixels,required TResult Function( String reason)  pictureUnreadable,required TResult Function( String hash)  blobNotYetStored,required TResult Function( String hash)  blobDeleted,required TResult Function( String expected,  String actual)  blobAddressMismatch,required TResult Function()  noAccount,required TResult Function()  accountNotOpen,required TResult Function()  accountAlreadyOpen,required TResult Function()  notAKeepcloneServer,required TResult Function()  registrationClosed,required TResult Function()  invalidApiKey,required TResult Function()  secretRequired,required TResult Function()  wrongSecret,required TResult Function()  keysSetByAnotherDevice,required TResult Function()  accountHasRecords,required TResult Function()  keyringNotHeld,required TResult Function()  noKeyMaterial,required TResult Function()  keysUnusable,required TResult Function( String keyId)  noSuchApiKey,required TResult Function( int status,  String error)  serverRefused,required TResult Function( String message)  secureStoreUnavailable,required TResult Function( String message)  secureStoreRefused,required TResult Function( String labelId)  noSuchLabel,required TResult Function()  labelNameEmpty,required TResult Function( String name)  labelNameInUse,required TResult Function( String deviceRowId)  noSuchDevice,required TResult Function()  thisDeviceCannotBeRevoked,required TResult Function( PlatformInt64 value,  PlatformInt64 least,  PlatformInt64 most)  outOfRange,}) {final _that = this;
 switch (_that) {
 case Failure_NoSuchView():
 return noSuchView(_that.viewId);case Failure_NoSuchNote():
@@ -4973,7 +4982,8 @@ return noHeldRow(_that.recordId);case Failure_NoSuchNotice():
 return noSuchNotice(_that.copyId);case Failure_Internal():
 return internal(_that.message);case Failure_NoteNotOpen():
 return noteNotOpen(_that.noteId);case Failure_NoSuchAnchor():
-return noSuchAnchor(_that.anchorId);case Failure_OffsetOutOfRange():
+return noSuchAnchor(_that.anchorId);case Failure_ViewOutOfDate():
+return viewOutOfDate(_that.noteId,_that.view,_that.held);case Failure_OffsetOutOfRange():
 return offsetOutOfRange(_that.at,_that.end,_that.length);case Failure_NoSuchLine():
 return noSuchLine(_that.line,_that.lines);case Failure_NoSuchGap():
 return noSuchGap(_that.gap,_that.gaps);case Failure_PictureTooLarge():
@@ -5019,7 +5029,7 @@ return outOfRange(_that.value,_that.least,_that.most);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId)?  noSuchView,TResult? Function( String noteId)?  noSuchNote,TResult? Function()?  offline,TResult? Function( int status)?  serverUnavailable,TResult? Function( int minApiVersion)?  upgradeRequired,TResult? Function()?  signedOut,TResult? Function()?  accountFull,TResult? Function( String recordId)?  noHeldRow,TResult? Function( String copyId)?  noSuchNotice,TResult? Function( String message)?  internal,TResult? Function( String noteId)?  noteNotOpen,TResult? Function( int anchorId)?  noSuchAnchor,TResult? Function( int at,  int end,  int length)?  offsetOutOfRange,TResult? Function( int line,  int lines)?  noSuchLine,TResult? Function( int gap,  int gaps)?  noSuchGap,TResult? Function( int sizeBytes,  int limitBytes)?  pictureTooLarge,TResult? Function( int pixels,  int limitPixels)?  pictureTooManyPixels,TResult? Function( String reason)?  pictureUnreadable,TResult? Function( String hash)?  blobNotYetStored,TResult? Function( String hash)?  blobDeleted,TResult? Function( String expected,  String actual)?  blobAddressMismatch,TResult? Function()?  noAccount,TResult? Function()?  accountNotOpen,TResult? Function()?  accountAlreadyOpen,TResult? Function()?  notAKeepcloneServer,TResult? Function()?  registrationClosed,TResult? Function()?  invalidApiKey,TResult? Function()?  secretRequired,TResult? Function()?  wrongSecret,TResult? Function()?  keysSetByAnotherDevice,TResult? Function()?  accountHasRecords,TResult? Function()?  keyringNotHeld,TResult? Function()?  noKeyMaterial,TResult? Function()?  keysUnusable,TResult? Function( String keyId)?  noSuchApiKey,TResult? Function( int status,  String error)?  serverRefused,TResult? Function( String message)?  secureStoreUnavailable,TResult? Function( String message)?  secureStoreRefused,TResult? Function( String labelId)?  noSuchLabel,TResult? Function()?  labelNameEmpty,TResult? Function( String name)?  labelNameInUse,TResult? Function( String deviceRowId)?  noSuchDevice,TResult? Function()?  thisDeviceCannotBeRevoked,TResult? Function( PlatformInt64 value,  PlatformInt64 least,  PlatformInt64 most)?  outOfRange,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId)?  noSuchView,TResult? Function( String noteId)?  noSuchNote,TResult? Function()?  offline,TResult? Function( int status)?  serverUnavailable,TResult? Function( int minApiVersion)?  upgradeRequired,TResult? Function()?  signedOut,TResult? Function()?  accountFull,TResult? Function( String recordId)?  noHeldRow,TResult? Function( String copyId)?  noSuchNotice,TResult? Function( String message)?  internal,TResult? Function( String noteId)?  noteNotOpen,TResult? Function( int anchorId)?  noSuchAnchor,TResult? Function( String noteId,  int view,  int held)?  viewOutOfDate,TResult? Function( int at,  int end,  int length)?  offsetOutOfRange,TResult? Function( int line,  int lines)?  noSuchLine,TResult? Function( int gap,  int gaps)?  noSuchGap,TResult? Function( int sizeBytes,  int limitBytes)?  pictureTooLarge,TResult? Function( int pixels,  int limitPixels)?  pictureTooManyPixels,TResult? Function( String reason)?  pictureUnreadable,TResult? Function( String hash)?  blobNotYetStored,TResult? Function( String hash)?  blobDeleted,TResult? Function( String expected,  String actual)?  blobAddressMismatch,TResult? Function()?  noAccount,TResult? Function()?  accountNotOpen,TResult? Function()?  accountAlreadyOpen,TResult? Function()?  notAKeepcloneServer,TResult? Function()?  registrationClosed,TResult? Function()?  invalidApiKey,TResult? Function()?  secretRequired,TResult? Function()?  wrongSecret,TResult? Function()?  keysSetByAnotherDevice,TResult? Function()?  accountHasRecords,TResult? Function()?  keyringNotHeld,TResult? Function()?  noKeyMaterial,TResult? Function()?  keysUnusable,TResult? Function( String keyId)?  noSuchApiKey,TResult? Function( int status,  String error)?  serverRefused,TResult? Function( String message)?  secureStoreUnavailable,TResult? Function( String message)?  secureStoreRefused,TResult? Function( String labelId)?  noSuchLabel,TResult? Function()?  labelNameEmpty,TResult? Function( String name)?  labelNameInUse,TResult? Function( String deviceRowId)?  noSuchDevice,TResult? Function()?  thisDeviceCannotBeRevoked,TResult? Function( PlatformInt64 value,  PlatformInt64 least,  PlatformInt64 most)?  outOfRange,}) {final _that = this;
 switch (_that) {
 case Failure_NoSuchView() when noSuchView != null:
 return noSuchView(_that.viewId);case Failure_NoSuchNote() when noSuchNote != null:
@@ -5033,7 +5043,8 @@ return noHeldRow(_that.recordId);case Failure_NoSuchNotice() when noSuchNotice !
 return noSuchNotice(_that.copyId);case Failure_Internal() when internal != null:
 return internal(_that.message);case Failure_NoteNotOpen() when noteNotOpen != null:
 return noteNotOpen(_that.noteId);case Failure_NoSuchAnchor() when noSuchAnchor != null:
-return noSuchAnchor(_that.anchorId);case Failure_OffsetOutOfRange() when offsetOutOfRange != null:
+return noSuchAnchor(_that.anchorId);case Failure_ViewOutOfDate() when viewOutOfDate != null:
+return viewOutOfDate(_that.noteId,_that.view,_that.held);case Failure_OffsetOutOfRange() when offsetOutOfRange != null:
 return offsetOutOfRange(_that.at,_that.end,_that.length);case Failure_NoSuchLine() when noSuchLine != null:
 return noSuchLine(_that.line,_that.lines);case Failure_NoSuchGap() when noSuchGap != null:
 return noSuchGap(_that.gap,_that.gaps);case Failure_PictureTooLarge() when pictureTooLarge != null:
@@ -5756,6 +5767,77 @@ class _$Failure_NoSuchAnchorCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? anchorId = null,}) {
   return _then(Failure_NoSuchAnchor(
 anchorId: null == anchorId ? _self.anchorId : anchorId // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class Failure_ViewOutOfDate extends Failure {
+  const Failure_ViewOutOfDate({required this.noteId, required this.view, required this.held}): super._();
+  
+
+ final  String noteId;
+ final  int view;
+/// The view the core holds now.
+ final  int held;
+
+/// Create a copy of Failure
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Failure_ViewOutOfDateCopyWith<Failure_ViewOutOfDate> get copyWith => _$Failure_ViewOutOfDateCopyWithImpl<Failure_ViewOutOfDate>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Failure_ViewOutOfDate&&(identical(other.noteId, noteId) || other.noteId == noteId)&&(identical(other.view, view) || other.view == view)&&(identical(other.held, held) || other.held == held));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,noteId,view,held);
+
+@override
+String toString() {
+  return 'Failure.viewOutOfDate(noteId: $noteId, view: $view, held: $held)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Failure_ViewOutOfDateCopyWith<$Res> implements $FailureCopyWith<$Res> {
+  factory $Failure_ViewOutOfDateCopyWith(Failure_ViewOutOfDate value, $Res Function(Failure_ViewOutOfDate) _then) = _$Failure_ViewOutOfDateCopyWithImpl;
+@useResult
+$Res call({
+ String noteId, int view, int held
+});
+
+
+
+
+}
+/// @nodoc
+class _$Failure_ViewOutOfDateCopyWithImpl<$Res>
+    implements $Failure_ViewOutOfDateCopyWith<$Res> {
+  _$Failure_ViewOutOfDateCopyWithImpl(this._self, this._then);
+
+  final Failure_ViewOutOfDate _self;
+  final $Res Function(Failure_ViewOutOfDate) _then;
+
+/// Create a copy of Failure
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? noteId = null,Object? view = null,Object? held = null,}) {
+  return _then(Failure_ViewOutOfDate(
+noteId: null == noteId ? _self.noteId : noteId // ignore: cast_nullable_to_non_nullable
+as String,view: null == view ? _self.view : view // ignore: cast_nullable_to_non_nullable
+as int,held: null == held ? _self.held : held // ignore: cast_nullable_to_non_nullable
 as int,
   ));
 }

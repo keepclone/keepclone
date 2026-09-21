@@ -139,43 +139,64 @@ Two rules come out of it, and both are checked by the suite:
   before it writes, and hands the reconcile back to the moment the
   region collapses.
 
-### An operation sent in that window carries an offset that has moved
+### An operation names the view it was computed against
 
 ```yaml
 trap:
   binds:
     - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/core/core_editor.dart
 ```
 
-Holding the reconcile has a cost, and it is not that the field looks
-stale. Between a remote edit reaching the core and the reconcile
-writing the field, **the offsets this shell computes are against the
-older text**: the person types at what they see, the shell converts
-that position against `_shown`, and the core applies it to a body that
-already carries what the other device inserted.
+Holding the reconcile means the field is a round trip — or a whole
+composition — older than the core, so **the offsets this shell computes
+are against text the core has already moved on from**: the person types
+at what they see, the shell converts that position against `_shown`, and
+the core would be applying it to a body that already carries what the
+other device inserted.
+
+So every operation names the view it was counted in. `_view` sits beside
+`_shown` and is taken from `Note.view` in the same statement that takes
+the text — they are one fact — and `_sendEdit` and `_holdCaret` put it on
+every command. The core reads the offset through everything that landed
+after that view and applies it where the person pointed
+(`core/doc/architecture/application-api.md`, "An offset is counted in the
+view the operation names").
 
 ```text
 SD  a character typed in the window
 
-  field  "Oat milk"              core   "oat Oat milk"   (import landed)
-  caret at 4, types "!"
-    ops: InsertText(at: 4, "!")         applied at scalar 4
-                                        -> "oat !Oat milk"
-  the person meant                      -> "oat Oat !milk"
+  field  "Oat milk", view 0     core   "oat Oat milk", view 1
+  caret at 8 (the end), types "!"        the import landed, not drawn
+    ops: InsertText(at: 8, "!"), view 0
+                                         read through the import: 8 -> 12
+                                         -> "oat Oat milk!"
 ```
 
-**Nothing in the shell can fix this.** Rebasing the offset would mean
-knowing what the import inserted before it, and the shell is handed a
-note, not a diff. The window is one round trip in the ordinary case and
-one composition under the rule above, and an anchor does not help: an
-anchor names where the caret goes *after* an import, not what an
-operation computed before one should become.
+Two rules follow, and both are in the suite — and one more holds on the
+core's side, where a shell can see it only as an answer: an operation
+that wrote something other than what its offsets described has all of it
+counted as a change this shell did not make, so the view moves and the
+next operation is refused rather than rebased through a log with a hole
+in it.
 
-The fix is the core's — an edit that names the version it was computed
-against, so the core rebases it the way it rebases another device's.
-Until then this is a known, bounded anomaly, and it is why the window
-is kept as short as the platform allows rather than merely being
-tolerated.
+- **`refresh()` does not take the view**, because it writes no text. Only
+  `_show` does, where the field and the number move together.
+- **`Failure.viewOutOfDate` is a reconcile and never a retry.** The view
+  it names is gone and no wait brings it back; reading the note again is
+  the whole answer, and it cannot loop, because that read hands over the
+  view the next operation names. A line- or gap-indexed operation — a
+  tick, a heading, a drag — against a moved view takes the same refusal:
+  the core holds no copy of the text this shell drew, so a line number
+  computed against it cannot be rebased, and no keystroke is ever
+  line-indexed.
+
+**What this does not close** is a *content* divergence rather than a
+moved offset. A return on a line holding only a list marker deletes the
+marker and inserts no line (`editor/lines.rs`, `marker.is_whole`), so the
+field then holds text the core does not — which no offset transform can
+repair. The edit answers `automatic`, so the reconcile that follows is
+what puts the two back together.
 
 Repainting the **marks** is not a write: bold over a selection changes
 `Note.lines[].spans` and not the text, so the run list is refreshed and

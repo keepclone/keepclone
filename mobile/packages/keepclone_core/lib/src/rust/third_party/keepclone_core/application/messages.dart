@@ -314,9 +314,16 @@ sealed class Command with _$Command {
   /// `can_undo` and `can_redo` are the session's, and a note no
   /// session holds is [`Failure::NoteNotOpen`].
   const factory Command.note({required String noteId}) = Command_Note;
+
+  /// One editor operation, with the view its offsets were counted
+  /// in: the note the shell last drew, plus every operation it has
+  /// sent since. The core reads them through what has landed since
+  /// and answers [`Failure::ViewOutOfDate`] for a view it no longer
+  /// holds.
   const factory Command.edit({
     required String noteId,
     required Operation operation,
+    required int view,
   }) = Command_Edit;
   const factory Command.undo({required String noteId}) = Command_Undo;
   const factory Command.redo({required String noteId}) = Command_Redo;
@@ -324,8 +331,13 @@ sealed class Command with _$Command {
   /// Asks the core to hold the caret at `at` across what a pass brings
   /// in, and answers a token to hand back. The position itself is no
   /// use afterwards: somebody else's insertion moves it.
-  const factory Command.holdCaret({required String noteId, required int at}) =
-      Command_HoldCaret;
+  const factory Command.holdCaret({
+    required String noteId,
+    required int at,
+
+    /// The view `at` was counted in, as [`Command::Edit`]'s.
+    required int view,
+  }) = Command_HoldCaret;
 
   /// Where the held caret is now. The token is spent: holding it again
   /// is another [`Command::HoldCaret`].
@@ -654,6 +666,21 @@ sealed class Failure with _$Failure {
   const factory Failure.noSuchAnchor({required int anchorId}) =
       Failure_NoSuchAnchor;
 
+  /// The operation names a view the core cannot read it against: one
+  /// the log no longer reaches, one the core never issued, or a line
+  /// or gap index, which cannot be rebased at all.
+  ///
+  /// **There is no retry**: the view it names is gone and no wait
+  /// brings it back. The shell reads the note again and recomputes.
+  /// Nothing was written.
+  const factory Failure.viewOutOfDate({
+    required String noteId,
+    required int view,
+
+    /// The view the core holds now.
+    required int held,
+  }) = Failure_ViewOutOfDate;
+
   /// An offset past the body, in Unicode scalar values. A state a
   /// shell whose UTF-16 mapping is off meets and recovers from by
   /// re-reading the note — nothing was written.
@@ -966,6 +993,9 @@ enum Mark { bold, italic, underline }
 /// read by different screens and cut differently: a card's preview is
 /// bounded and an editor's lines are not.
 class Note {
+  /// What this answer is the view of: the number an [`Command::Edit`]
+  /// and a [`Command::HoldCaret`] computed against it name back.
+  final int view;
   final String title;
 
   /// The body in text order, already split into lines and spans, so no
@@ -996,6 +1026,7 @@ class Note {
   final bool canRedo;
 
   const Note({
+    required this.view,
     required this.title,
     required this.lines,
     required this.labels,
@@ -1014,6 +1045,7 @@ class Note {
 
   @override
   int get hashCode =>
+      view.hashCode ^
       title.hashCode ^
       lines.hashCode ^
       labels.hashCode ^
@@ -1031,6 +1063,7 @@ class Note {
       identical(this, other) ||
       other is Note &&
           runtimeType == other.runtimeType &&
+          view == other.view &&
           title == other.title &&
           lines == other.lines &&
           labels == other.labels &&

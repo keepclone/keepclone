@@ -83,6 +83,7 @@ void main() {
       await core.edit(
         noteId: noteId,
         operation: const Operation.titleInsert(at: 0, text: 'Shopping'),
+        view: 0,
       );
       final cards = await core.viewWindow(viewId: viewId, offset: 0, count: 20);
       check(cards.map((card) => card.id)).contains(noteId);

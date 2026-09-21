@@ -66,7 +66,8 @@
       "command": {
         "type": "edit",
         "noteId": "$note",
-        "operation": { "type": "titleInsert", "at": 0, "text": "Shopping" }
+        "operation": { "type": "titleInsert", "at": 0, "text": "Shopping" },
+        "view": 0
       },
       "reply": {
         "type": "edited",
@@ -96,7 +97,8 @@
       "command": {
         "type": "edit",
         "noteId": "$note",
-        "operation": { "type": "insertText", "at": 0, "text": "milk" }
+        "operation": { "type": "insertText", "at": 0, "text": "milk" },
+        "view": 0
       },
       "reply": {
         "type": "edited",
@@ -127,6 +129,7 @@
       "reply": {
         "type": "noteRead",
         "note": {
+          "view": 0,
           "title": "Shopping",
           "lines": [
             {

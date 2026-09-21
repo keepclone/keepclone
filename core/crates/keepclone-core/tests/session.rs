@@ -334,6 +334,7 @@ fn account_commands() -> Vec<Command> {
                 at: 0,
                 text: "typed".to_owned(),
             },
+            view: 0,
         },
         Command::Undo {
             note_id: note_id.clone(),
@@ -344,6 +345,7 @@ fn account_commands() -> Vec<Command> {
         Command::HoldCaret {
             note_id: note_id.clone(),
             at: 0,
+            view: 0,
         },
         Command::ResolveCaret {
             note_id,
@@ -618,6 +620,7 @@ fn a_note_with_a_picture(shell: &mut Shell) {
                 height: 10,
                 mime: "image/png".to_owned(),
             },
+            view: 0,
         },
     );
     assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
@@ -1326,6 +1329,7 @@ fn type_into(shell: &mut Shell, note_id: &str, text: &str) {
                 at: 0,
                 text: text.to_owned(),
             },
+            view: 0,
         },
     );
     assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
@@ -1352,6 +1356,7 @@ fn a_note_being_written(shell: &mut Shell) -> String {
                 at: 0,
                 text: "a first line".to_owned(),
             },
+            view: 0,
         },
     );
     assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");

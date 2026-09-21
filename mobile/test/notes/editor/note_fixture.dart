@@ -16,6 +16,7 @@ Note noteSaying(
   bool archived = false,
   bool canUndo = false,
   bool canRedo = false,
+  int view = 0,
 }) => noteOfLines(
   [for (final line in text.split('\n')) lineSaying(line)],
   title: title,
@@ -24,6 +25,7 @@ Note noteSaying(
   archived: archived,
   canUndo: canUndo,
   canRedo: canRedo,
+  view: view,
 );
 
 Note noteOfLines(
@@ -34,7 +36,9 @@ Note noteOfLines(
   bool archived = false,
   bool canUndo = false,
   bool canRedo = false,
+  int view = 0,
 }) => Note(
+  view: view,
   title: title,
   lines: lines,
   labels: labels,

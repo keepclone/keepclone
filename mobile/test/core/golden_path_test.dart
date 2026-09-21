@@ -99,13 +99,17 @@ class _ProbeState extends State<_Probe> {
       await core.viewCount(viewId);
       final noteId = await core.createNote();
       await core.openNote(noteId);
+      // The note was opened in the step before, so nothing has landed
+      // in it that this shell has not drawn.
       await core.edit(
         noteId: noteId,
         operation: const Operation.titleInsert(at: 0, text: 'Shopping'),
+        view: 0,
       );
       await core.edit(
         noteId: noteId,
         operation: const Operation.insertText(at: 0, text: 'milk'),
+        view: 0,
       );
       final note = await core.note(noteId);
       final cards = await core.viewWindow(viewId: viewId, offset: 0, count: 10);

@@ -99,6 +99,9 @@ pub struct Account<
     /// [`Account::sync_pass`]: an editor is one caller of a pass among
     /// several, and the pass's own signature says how the pass ended.
     changed_open_notes: BTreeSet<String>,
+    /// The open notes a fork reset, for the editor above to drop what it
+    /// counted against the document that is gone.
+    reset_open_notes: BTreeSet<String>,
 }
 
 impl Account {
@@ -158,6 +161,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             server,
             open_notes: BTreeMap::new(),
             changed_open_notes: BTreeSet::new(),
+            reset_open_notes: BTreeSet::new(),
         })
     }
 

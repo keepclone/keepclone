@@ -541,6 +541,12 @@ impl Document for Recording {
     fn commit(&mut self) {
         self.inner.commit()
     }
+    fn watch_text_changes(&mut self) {
+        self.inner.watch_text_changes()
+    }
+    fn take_text_changes(&mut self) -> Vec<keepclone_document::TextChange> {
+        self.inner.take_text_changes()
+    }
     fn begin_undo_group(&mut self) -> Result<(), Error> {
         self.inner.begin_undo_group()
     }

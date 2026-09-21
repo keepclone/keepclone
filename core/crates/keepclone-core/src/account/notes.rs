@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use keepclone_document::{
     Anchor, Document, DocumentError, Edit, Heading, LoroDocument, Mark,
-    MetaKey, MetaValue, Note, Session, editor, rank_between,
+    MetaKey, MetaValue, Note, Session, TextChange, editor, rank_between,
 };
 use keepclone_sync::{Clock, Http, RecordType, new_random_id};
 
@@ -37,8 +37,11 @@ pub enum NoteOperation {
         at: usize,
         text: String,
     },
+    /// The half-open ranges the delete covers, ascending and disjoint.
+    /// One range ordinarily; several once a rebase has drawn the delete
+    /// around another device's insertion, which it keeps (B041, D2).
     DeleteText {
-        range: Range<usize>,
+        spans: Vec<Range<usize>>,
     },
     Backspace {
         caret: usize,
@@ -92,8 +95,9 @@ pub enum NoteOperation {
         at: usize,
         text: String,
     },
+    /// The title's spans, as [`NoteOperation::DeleteText`]'s.
     TitleDelete {
-        range: Range<usize>,
+        spans: Vec<Range<usize>>,
     },
     /// Pinned, archived, colour, rank, trashed-at: the note's registers.
     SetMeta {
@@ -118,7 +122,7 @@ impl NoteOperation {
         use NoteOperation as Op;
         match self {
             Op::InsertText { at, text } => session.insert_text(at, &text),
-            Op::DeleteText { range } => session.delete_text(range),
+            Op::DeleteText { spans } => session.delete_spans(&spans),
             Op::Backspace { caret } => session.backspace(caret),
             Op::DeleteForward { caret } => session.delete_forward(caret),
             Op::SplitLine { at } => session.split_line(at),
@@ -171,7 +175,7 @@ impl NoteOperation {
         };
         match self {
             Op::TitleInsert { at, text } => session.title_insert(at, &text),
-            Op::TitleDelete { range } => session.title_delete(range),
+            Op::TitleDelete { spans } => session.title_delete_spans(&spans),
             Op::SetMeta { key, value } => session.set_meta(key, value),
             Op::AddLabel { id } => session.add_label(&id),
             Op::RemoveLabel { id } => session.remove_label(&id),
@@ -379,6 +383,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             };
             if reset.contains(&id) {
                 self.open_session(&id, stored);
+                self.reset_open_notes.insert(id.clone());
                 self.changed_open_notes.insert(id);
                 continue;
             }
@@ -408,6 +413,35 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             .collect()
     }
 
+    /// Every change to the open note's two texts since this was last
+    /// asked, in the order the session applied them: what an import
+    /// brought in, and what the session's own commits wrote.
+    ///
+    /// **The facade drains it and nothing else does.** A pass leaves the
+    /// sink alone, so a pass landing between two keystrokes is absorbed
+    /// by the next command rather than lost.
+    pub fn take_text_changes(
+        &mut self,
+        note_id: &str,
+    ) -> Result<Vec<TextChange>, AccountError> {
+        self.open_notes
+            .get_mut(note_id)
+            .ok_or(AccountError::NoteNotOpen)
+            .map(Session::take_text_changes)
+    }
+
+    /// The open notes a fork reset since this was last asked, and
+    /// empties the set.
+    ///
+    /// Their sessions hold a document opened afresh, so what the shell
+    /// had drawn of them is not text this device still has: everything
+    /// counted against it goes with the session it was counted in.
+    pub fn take_reset_open_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.reset_open_notes)
+            .into_iter()
+            .collect()
+    }
+
     /// Whether a session holds the note open on this device.
     pub fn holds_note_open(&self, note_id: &str) -> bool {
         self.open_notes.contains_key(note_id)
@@ -415,7 +449,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
 
     fn open_session(&mut self, note_id: &str, note: LoroDocument) {
         let clock = Box::new(TypingClock(self.clock.clone()));
-        let session = Session::new(note, clock);
+        let mut session = Session::new(note, clock);
+        // From the moment the note opens, because what the shell has not
+        // seen is only knowable from the change that made it.
+        session.watch_text_changes();
         self.open_notes.insert(note_id.to_owned(), session);
         self.engine.open(note_id);
     }

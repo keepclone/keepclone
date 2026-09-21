@@ -59,6 +59,8 @@ mod status;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod sync;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod view_log;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod views;
 
 pub use messages::{
@@ -162,7 +164,9 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::OpenNote { note_id } => self.open_note(&note_id),
             Command::CloseNote { note_id } => self.close_note(&note_id),
             Command::Note { note_id } => self.read_note(&note_id),
-            Command::HoldCaret { note_id, at } => self.hold_caret(&note_id, at),
+            Command::HoldCaret { note_id, at, view } => {
+                self.hold_caret(&note_id, at, view)
+            }
             Command::ResolveCaret { note_id, anchor_id } => {
                 self.resolve_caret(&note_id, anchor_id)
             }
@@ -257,6 +261,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// A pass that changed no open note raises none of these, so a shell
     /// is never told to redraw an editor that did not move.
     fn changed_notes(&mut self, origin: Origin) -> Vec<CoreEvent> {
+        self.forget_reset_views();
         self.account
             .take_changed_open_notes()
             .into_iter()
@@ -345,9 +350,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 previous_note_id.as_deref(),
                 next_note_id.as_deref(),
             ),
-            Command::Edit { note_id, operation } => {
-                self.edit(&note_id, operation)
-            }
+            Command::Edit {
+                note_id,
+                operation,
+                view,
+            } => self.edit(&note_id, operation, view),
             Command::Undo { note_id } => self.undo(&note_id),
             Command::Redo { note_id } => self.redo(&note_id),
             Command::RetryHeld { record_id } => self.retry_held(&record_id),

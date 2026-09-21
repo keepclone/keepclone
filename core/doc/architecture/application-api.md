@@ -497,6 +497,68 @@ off-by-one is a state `F113` recovers from by re-reading the note, not a
 defect report, and `Internal` carries a string a shell must not branch
 on.
 
+### An offset is counted in the view the operation names
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/view_log.rs
+    - core/crates/keepclone-core/src/application/editor.rs
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+Every `at`, `end` and `caret` indexes the text the shell last drew — plus
+every operation it has sent since — and **not** the document as it
+stands. The core rebases it through what has landed since. `Note` answers
+the view it hands over, an `Edit` and a `HoldCaret` name the view they
+were computed against, and one naming a view the core no longer holds —
+or one indexed by a line, which cannot be rebased — is `ViewOutOfDate`,
+with nothing written. There is no retry: the shell reads the note again.
+
+**`view` counts the changes to the open note's text that the shell did
+not make**, in the order the core applied them: one per import that moved
+an offset, one per commit an `Edit` made beyond its first (the marker a
+return continues), one per undo, redo or repair the core wrote on its
+own. A mark, a colour or a checked flag moves no offset and does not
+advance it. An operation naming the current view with nothing unseen is
+applied untouched, so an ordinary keystroke costs one comparison.
+
+The window this closes is not hypothetical: between another device's
+edit reaching the core and the field being written back, a character
+typed at the end of "Oat milk" was landing in the middle of the "oat "
+the other device had inserted. A shell cannot fix it — it is handed a
+note, not a diff — so the rebase is the core's, and is made once for
+every shell.
+
+At most 64 unseen changes are kept per open note. Past that the oldest
+goes, and an operation naming it is `ViewOutOfDate` with `held` saying
+what the core is at — a memory bound that says so rather than rebasing
+from a log it has dropped.
+
+**A delete drawn around an insertion the shell had not seen keeps it.**
+The range becomes several spans — the person's own text on either side —
+deleted right to left in one commit, so it is one change, one `Edited`
+and one undo step. A mark is not split that way: a mark is two anchors,
+and text inserted between them is inside the range.
+
+**The document is held to what the operation said it would write.** What
+it reported for the operation is compared with what the rebased offsets
+described, and an operation that wrote something else — a backspace
+taking an automatic edit back, a list command, a repair the editor made
+on its own — has **all** of what it wrote counted as unseen instead of
+being taken for the shell's own. The shell reconciles on exactly those,
+so a view that has moved is what it is already answering; the cost of
+guessing the other way is an offset rebased through a log that is
+missing a change.
+
+**The tie is answered the same way in both directions.** Where the shell
+and the other device put text at one position, the other device's goes
+first — what an operation computed against an older view lands *after* —
+and that holds whether the change is being read against the operation or
+the operation against the change. The two are the halves of one
+transform: answered differently, they do not compose, and an operation
+carried from one unseen change to the next sits an insertion too early.
+
 ### Every pass seals the note an editor holds open
 
 ```yaml

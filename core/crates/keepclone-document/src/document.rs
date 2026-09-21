@@ -75,6 +75,44 @@ pub struct ImportOutcome {
     pub pending: bool,
 }
 
+/// Which of a note's two texts a change moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextField {
+    Body,
+    Title,
+}
+
+/// One step of a text delta, counted in Unicode scalar values: how far
+/// the step passed over, how much it wrote, how much it took out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEdit {
+    Retain(usize),
+    Insert(usize),
+    Delete(usize),
+}
+
+/// What one commit or one import did to one of a note's texts.
+///
+/// **Lengths, not strings.** Moving an offset through a change needs how
+/// far the text shifted and never what it says, and a log of note-sized
+/// strings would be a memory bound bought for nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextChange {
+    pub field: TextField,
+    pub delta: Vec<TextEdit>,
+}
+
+impl TextChange {
+    /// Whether this change moves an offset. A change that only marks
+    /// characters, or gives a line an attribute, leaves every position
+    /// where it was.
+    pub fn moves_an_offset(&self) -> bool {
+        self.delta
+            .iter()
+            .any(|edit| !matches!(edit, TextEdit::Retain(_)))
+    }
+}
+
 /// A note as a CRDT sees it: reads, primitive writes, commit, the sync
 /// surface and local undo. See the module doc for what is deliberately
 /// not here.
@@ -242,6 +280,23 @@ pub trait Document {
     fn can_undo(&self) -> bool;
 
     fn can_redo(&self) -> bool;
+
+    // ---- what the texts did -------------------------------------------
+
+    /// Starts recording what every commit and every import does to the
+    /// note's two texts, for [`Document::take_text_changes`] to hand
+    /// over. Watching twice records nothing twice, and a document that
+    /// is never watched records nothing at all.
+    ///
+    /// A watch belongs to the *live* document a session holds: whatever
+    /// replaces that document in place keeps it, or an open note would
+    /// go on reporting nothing.
+    fn watch_text_changes(&mut self);
+
+    /// Every text change since this was last asked, in the order the
+    /// document applied them, and empties the record. A change that
+    /// moves no offset is not one of them.
+    fn take_text_changes(&mut self) -> Vec<TextChange>;
 
     // ---- the sync surface (ADR-0040 reads these; nothing else) -------
 

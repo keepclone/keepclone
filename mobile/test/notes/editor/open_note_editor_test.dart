@@ -523,6 +523,81 @@ void main() {
     await _leave(editor);
   });
 
+  group('an operation names the view its offsets were counted in', () {
+    test('every send carries the view the field is showing', () async {
+      final core = _Core(body: 'Oat milk')..view = 3;
+      final editor = await _opened(core);
+
+      _types(editor, 'Oat milk!', caret: 9);
+      await _settle();
+
+      check(
+        core.client.commands.whereType<Command_Edit>(),
+      ).every((edit) => edit.has((it) => it.view, 'view').equals(3));
+      check(
+        core.client.commands.whereType<Command_HoldCaret>(),
+      ).every((held) => held.has((it) => it.view, 'view').equals(3));
+      await _leave(editor);
+    });
+
+    test('a note read while another device typed moves the view', () async {
+      final core = _Core(body: 'Oat milk');
+      final editor = await _opened(core);
+      _types(editor, 'Oat milk', caret: 8);
+      await _settle();
+
+      core.body = 'oat Oat milk';
+      core.view = 1;
+      core.resolvesTo = 12;
+      core.raiseRemoteChange();
+      await _settle();
+      _types(editor, 'oat Oat milk!', caret: 13);
+      await _settle();
+
+      check(_editViews(core).last).equals(1);
+      await _leave(editor);
+    });
+
+    test('a refused view is reconciled, and does not loop', () async {
+      final core = _Core(body: 'Oat milk')..view = 2;
+      final editor = await _opened(core);
+      core.refusesTheNextEdit(
+        const Failure.viewOutOfDate(noteId: _noteId, view: 0, held: 2),
+      );
+
+      _types(editor, 'Oat milk!', caret: 9);
+      await _settle();
+
+      // One read of the note answers it: the field is back to what the
+      // core holds, nothing is waiting, and the next keystroke names
+      // the view that read handed over.
+      check(editor.body.text).equals('Oat milk');
+      check(editor.pendingReconcile).isNull();
+      _types(editor, 'Oat milkZ', caret: 9);
+      await _settle();
+      check(_editViews(core).last).equals(2);
+      check(
+        core.client.commands.whereType<Command_Edit>().length,
+      ).isGreaterThan(1);
+      await _leave(editor);
+    });
+
+    test('a repaint alone does not move the view', () async {
+      final core = _Core(body: 'Oat milk');
+      final editor = await _opened(core);
+
+      // `refresh` re-reads the note and writes no text, so it may not
+      // take a view the field is not showing.
+      core.view = 5;
+      await editor.refresh();
+      _types(editor, 'Oat milk!', caret: 9);
+      await _settle();
+
+      check(_editViews(core).last).equals(0);
+      await _leave(editor);
+    });
+  });
+
   test('a read-only note sends no operation at all', () async {
     final core = _Core(body: 'milk');
     final editor = OpenNoteEditor(
@@ -578,6 +653,11 @@ List<Operation> _edits(_Core core) => core.client.commands
     .where((operation) => operation is! Operation_CaretMoved)
     .toList();
 
+List<int> _editViews(_Core core) => core.client.commands
+    .whereType<Command_Edit>()
+    .map((edit) => edit.view)
+    .toList();
+
 int _closes(_Core core) =>
     core.client.commands.whereType<Command_CloseNote>().length;
 
@@ -631,6 +711,10 @@ final class _Core {
 
   String body;
   var title = '';
+
+  /// What the core would answer as the view of [body]: the count of
+  /// changes this shell has not drawn.
+  var view = 0;
   var automaticEdits = false;
   int? resolvesTo;
   var opens = 0;
@@ -654,7 +738,9 @@ final class _Core {
         opens += 1;
         return const Reply.done();
       case Command_Note():
-        return Reply.noteRead(note: noteSaying(body, title: title));
+        return Reply.noteRead(
+          note: noteSaying(body, title: title, view: view),
+        );
       case Command_Edit():
         final refusal = _refusal;
         if (refusal != null) {

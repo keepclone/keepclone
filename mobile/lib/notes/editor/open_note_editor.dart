@@ -89,6 +89,12 @@ class OpenNoteEditor extends ChangeNotifier {
   var _shownTitle = '';
   var _shownSelection = const TextSelection.collapsed(offset: 0);
 
+  /// The view [_shown] is the text of: what the core last handed over,
+  /// counted in the changes this shell has not drawn. Every operation
+  /// names it, so an offset computed here is read against the text this
+  /// field is showing and not against the document as it stands.
+  var _view = 0;
+
   /// Counts every value the shell accepted and every write it made. A
   /// reconcile that reads the note while this moves is holding an
   /// answer older than the field, and discards it.
@@ -316,7 +322,7 @@ class OpenNoteEditor extends ChangeNotifier {
     _inFlight += 1;
     unawaited(
       _core
-          .edit(noteId: noteId, operation: operation)
+          .edit(noteId: noteId, operation: operation, view: _view)
           .then(
             _applied,
             onError: (Object went) {
@@ -351,7 +357,7 @@ class OpenNoteEditor extends ChangeNotifier {
     final at = scalarsBefore(_shown, units);
     final request = ++_anchorRequest;
     unawaited(
-      _core.holdCaret(noteId: noteId, at: at).then((anchorId) {
+      _core.holdCaret(noteId: noteId, at: at, view: _view).then((anchorId) {
         if (request == _anchorRequest) {
           _anchorId = anchorId;
         }
@@ -476,7 +482,11 @@ class OpenNoteEditor extends ChangeNotifier {
       offset = body.selection.baseOffset.clamp(0, text.length);
     }
     final moved = text != _shown || offset != body.selection.baseOffset;
+    // The text and the view it is the view of are taken together: they
+    // are one fact, and a field showing one with the number of the
+    // other is the anomaly this pair exists to remove.
     _shown = text;
+    _view = note.view;
     if (moved) {
       _generation += 1;
       body.writeValue(text, offset);
@@ -533,6 +543,11 @@ class OpenNoteEditor extends ChangeNotifier {
   void _afterRefusal(CoreRefused refused) {
     _wants(switch (refused.failure) {
       Failure_NoteNotOpen() => ReconcileReason.notOpen,
+      // The core will not read an offset against a view it no longer
+      // holds, and there is no retry that could help: reading the note
+      // again is the whole answer, and it cannot loop, because the read
+      // hands over the view the next operation names.
+      Failure_ViewOutOfDate() => ReconcileReason.refused,
       _ => ReconcileReason.refused,
     });
     _notify();
@@ -667,8 +682,15 @@ class OpenNoteEditor extends ChangeNotifier {
       return;
     }
     _inFlight += 1;
+    // Read before the await, as every send does: the view is what the
+    // field is showing now, not what it shows when the reply lands.
+    final view = _view;
     try {
-      final edited = await _core.edit(noteId: noteId, operation: operation);
+      final edited = await _core.edit(
+        noteId: noteId,
+        operation: operation,
+        view: view,
+      );
       _canUndo = edited.canUndo;
       _canRedo = edited.canRedo;
       if (edited.automatic) {

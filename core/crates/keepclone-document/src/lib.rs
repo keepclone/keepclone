@@ -35,7 +35,10 @@ pub use self::loro::{
     peers_in_version,
 };
 pub use account::{Devices, LabelEntry, Labels, Settings};
-pub use document::{Document, DocumentError, ImportOutcome, SyncSurface};
+pub use document::{
+    Document, DocumentError, ImportOutcome, SyncSurface, TextChange, TextEdit,
+    TextField,
+};
 pub use editor::Edit;
 pub use model::{
     Anchor, AttachmentRef, Checklist, ChecklistItem, Heading, Key, Line,

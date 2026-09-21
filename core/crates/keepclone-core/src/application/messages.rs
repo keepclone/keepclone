@@ -115,9 +115,15 @@ pub enum Command {
     Note {
         note_id: String,
     },
+    /// One editor operation, with the view its offsets were counted
+    /// in: the note the shell last drew, plus every operation it has
+    /// sent since. The core reads them through what has landed since
+    /// and answers [`Failure::ViewOutOfDate`] for a view it no longer
+    /// holds.
     Edit {
         note_id: String,
         operation: Operation,
+        view: u32,
     },
     Undo {
         note_id: String,
@@ -131,6 +137,8 @@ pub enum Command {
     HoldCaret {
         note_id: String,
         at: u32,
+        /// The view `at` was counted in, as [`Command::Edit`]'s.
+        view: u32,
     },
     /// Where the held caret is now. The token is spent: holding it again
     /// is another [`Command::HoldCaret`].
@@ -601,6 +609,19 @@ pub enum Failure {
     /// caret where it last drew it.
     NoSuchAnchor {
         anchor_id: u32,
+    },
+    /// The operation names a view the core cannot read it against: one
+    /// the log no longer reaches, one the core never issued, or a line
+    /// or gap index, which cannot be rebased at all.
+    ///
+    /// **There is no retry**: the view it names is gone and no wait
+    /// brings it back. The shell reads the note again and recomputes.
+    /// Nothing was written.
+    ViewOutOfDate {
+        note_id: String,
+        view: u32,
+        /// The view the core holds now.
+        held: u32,
     },
     /// An offset past the body, in Unicode scalar values. A state a
     /// shell whose UTF-16 mapping is off meets and recovers from by
@@ -1173,6 +1194,9 @@ pub enum Heading {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
+    /// What this answer is the view of: the number an [`Command::Edit`]
+    /// and a [`Command::HoldCaret`] computed against it name back.
+    pub view: u32,
     pub title: String,
     /// The body in text order, already split into lines and spans, so no
     /// shell has to parse a body.

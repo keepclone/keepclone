@@ -257,20 +257,61 @@ pub fn delete_text<D: Document>(
     document: &mut D,
     range: Range<usize>,
 ) -> Result<Edit, DocumentError> {
-    let body = Body::read(document);
-    check_range(&range, body.editable_len())?;
-    if range.is_empty() {
-        return Ok(Edit::unchanged());
+    delete_spans(document, std::slice::from_ref(&range))
+}
+
+/// Deletes several body ranges as one change and one undo step.
+///
+/// What a delete drawn around somebody else's insertion becomes once the
+/// offsets are rebased (B041, D2): the person's own text goes on both
+/// sides of it and the text they never saw stays, which is the deletion
+/// a concurrent delete would itself have produced.
+///
+/// **The spans are deleted right to left**, so the offsets still to come
+/// stay valid and each span reads the body as it stands — which is what
+/// lets every one of them keep [`delete_text`]'s rule that a join leaves
+/// the first line's attributes. `spans` are half-open, in ascending
+/// order and disjoint; one commit covers them all, so one undo takes the
+/// whole delete back.
+pub fn delete_spans<D: Document>(
+    document: &mut D,
+    spans: &[Range<usize>],
+) -> Result<Edit, DocumentError> {
+    let length = Body::read(document).editable_len();
+    for span in spans {
+        check_range(span, length)?;
     }
+    let mut wanted: Vec<&Range<usize>> =
+        spans.iter().filter(|span| !span.is_empty()).collect();
+    let Some(caret) = wanted.first().map(|span| span.start) else {
+        return Ok(Edit::unchanged());
+    };
+    wanted.sort_by_key(|span| std::cmp::Reverse(span.start));
+    let mut joined = false;
+    for span in wanted {
+        joined |= delete_one(document, span.clone())?;
+    }
+    if joined {
+        untick_items_holding_unticked_rows(document)?;
+    }
+    Ok(finish(document, true).with_caret(caret))
+}
+
+/// Deletes one range and gives the line left the attributes of the first
+/// line the range touched, writing no commit. Says whether it joined.
+fn delete_one<D: Document>(
+    document: &mut D,
+    range: Range<usize>,
+) -> Result<bool, DocumentError> {
+    let body = Body::read(document);
     let first = body.line_at(range.start);
     let joins = body.line_at(range.end) != first;
     let attributes = body.lines[first].clone();
-    document.delete_text(range.clone())?;
+    document.delete_text(range)?;
     if joins {
         give_attributes(document, first, &attributes)?;
-        untick_items_holding_unticked_rows(document)?;
     }
-    Ok(finish(document, true).with_caret(range.start))
+    Ok(joins)
 }
 
 /// Turns `mark` on over `range` unless every character of it already
@@ -339,11 +380,28 @@ pub fn title_delete<D: Document>(
     document: &mut D,
     range: Range<usize>,
 ) -> Result<Edit, DocumentError> {
-    check_range(&range, document.title().chars().count())?;
-    if range.is_empty() {
+    title_delete_spans(document, std::slice::from_ref(&range))
+}
+
+/// The title's half of [`delete_spans`]: several ranges, right to left,
+/// as one change and one undo step.
+pub fn title_delete_spans<D: Document>(
+    document: &mut D,
+    spans: &[Range<usize>],
+) -> Result<Edit, DocumentError> {
+    let length = document.title().chars().count();
+    for span in spans {
+        check_range(span, length)?;
+    }
+    let mut wanted: Vec<&Range<usize>> =
+        spans.iter().filter(|span| !span.is_empty()).collect();
+    if wanted.is_empty() {
         return Ok(Edit::unchanged());
     }
-    document.delete_title(range)?;
+    wanted.sort_by_key(|span| std::cmp::Reverse(span.start));
+    for span in wanted {
+        document.delete_title(span.clone())?;
+    }
     Ok(finish(document, true))
 }
 

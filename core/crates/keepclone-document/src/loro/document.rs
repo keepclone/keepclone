@@ -1,16 +1,21 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
+use std::sync::{Arc, Mutex};
 
 use loro::cursor::{Cursor, PosType, Side};
+use loro::event::Diff;
 use loro::{
-    CommitOptions, ContainerTrait, ExportMode, LoroDoc, LoroError, LoroMap,
-    LoroText, LoroValue, UndoManager, VersionVector,
+    CommitOptions, ContainerID, ContainerTrait, ExportMode, LoroDoc, LoroError,
+    LoroMap, LoroText, LoroValue, Subscription, TextDelta, UndoManager,
+    VersionVector,
 };
 
 use super::horizon;
 
 use super::{body, sets};
-use crate::document::{Document, DocumentError, ImportOutcome};
+use crate::document::{
+    Document, DocumentError, ImportOutcome, TextChange, TextEdit, TextField,
+};
 use crate::model::{
     Anchor, AttachmentRef, Key, Line, LineAttribute, Mark, MetaKey, MetaValue,
     Timestamp,
@@ -39,6 +44,12 @@ pub struct LoroDocument {
     /// newest timestamp the document holds: Loro is never asked to read a
     /// clock of its own.
     stamp: Option<Timestamp>,
+    /// Where the watch writes what each commit and each import did. Loro
+    /// runs the callback on the thread that committed or imported, so a
+    /// caller reading this straight after either sees what it did.
+    changes: Arc<Mutex<Vec<TextChange>>>,
+    /// Held for as long as the watch is on: dropping it ends it.
+    watch: Option<Subscription>,
 }
 
 impl LoroDocument {
@@ -78,6 +89,8 @@ impl LoroDocument {
             undo,
             token_counter: 0,
             stamp: None,
+            changes: Arc::new(Mutex::new(Vec::new())),
+            watch: None,
         }
     }
 
@@ -117,6 +130,15 @@ impl LoroDocument {
         reopened.token_counter = self.token_counter;
         reopened.stamp = self.stamp;
         reopened.carry_stamp();
+        // The watch is on the Loro document, and this replaces it. A
+        // subscription left behind on the old one would leave an open
+        // note reporting nothing at all, and every offset computed
+        // against an older view would then be applied unrebased — the
+        // defect the watch exists to close, come back silently.
+        reopened.changes = Arc::clone(&self.changes);
+        if self.watch.is_some() {
+            reopened.watch_text_changes();
+        }
         Ok(reopened)
     }
 
@@ -456,6 +478,23 @@ impl Document for LoroDocument {
             .ok_or(DocumentError::MalformedAnchor)
     }
 
+    fn watch_text_changes(&mut self) {
+        if self.watch.is_some() {
+            return;
+        }
+        self.watch = Some(watch(&self.doc, Arc::clone(&self.changes)));
+    }
+
+    fn take_text_changes(&mut self) -> Vec<TextChange> {
+        match self.changes.lock() {
+            Ok(mut changes) => std::mem::take(&mut *changes),
+            // The lock is only ever taken inside Loro's own callback and
+            // here, both on the thread that owns the session, so it is
+            // poisoned only by a panic that already ended the process.
+            Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+        }
+    }
+
     fn commit(&mut self) {
         self.commit_stamped(CommitOptions::new());
     }
@@ -568,6 +607,68 @@ impl Document for LoroDocument {
             applied: !status.success.is_empty(),
             pending: status.pending.is_some(),
         })
+    }
+}
+
+/// Records what each committed transaction and each import did to the
+/// note's two texts, in the order the document applied them.
+///
+/// Loro emits the event inside `commit` and inside `import`, on the
+/// calling thread, so what the sink holds right after either call is
+/// what that call did — and a local commit is reported as an import is,
+/// which is what lets an operation's own effect be read back rather than
+/// re-derived from the operation.
+fn watch(doc: &LoroDoc, sink: Arc<Mutex<Vec<TextChange>>>) -> Subscription {
+    doc.subscribe_root(Arc::new(move |event| {
+        let recorded: Vec<TextChange> = event
+            .events
+            .iter()
+            .filter_map(|container| {
+                let field = text_field(container.target)?;
+                let Diff::Text(delta) = &container.diff else {
+                    return None;
+                };
+                Some(TextChange {
+                    field,
+                    delta: delta.iter().map(text_edit).collect(),
+                })
+            })
+            .filter(TextChange::moves_an_offset)
+            .collect();
+        if recorded.is_empty() {
+            return;
+        }
+        match sink.lock() {
+            Ok(mut sink) => sink.extend(recorded),
+            Err(poisoned) => poisoned.into_inner().extend(recorded),
+        }
+    }))
+}
+
+/// Which of the note's texts a root container is, and `None` for the
+/// maps: the registers, the labels and the attachments carry no offset.
+fn text_field(target: &ContainerID) -> Option<TextField> {
+    let ContainerID::Root { name, .. } = target else {
+        return None;
+    };
+    match name.as_str() {
+        BODY => Some(TextField::Body),
+        TITLE => Some(TextField::Title),
+        _ => None,
+    }
+}
+
+/// One step of Loro's delta as this crate's own, in the unit both count
+/// in: Unicode scalar values, because loro-internal's `wasm` feature —
+/// the one thing that would make them UTF-16 — is off in every build
+/// here, the `wasm32` target included.
+fn text_edit(delta: &TextDelta) -> TextEdit {
+    match delta {
+        TextDelta::Retain { retain, .. } => TextEdit::Retain(*retain),
+        TextDelta::Insert { insert, .. } => {
+            TextEdit::Insert(insert.chars().count())
+        }
+        TextDelta::Delete { delete } => TextEdit::Delete(*delete),
     }
 }
 

@@ -1,0 +1,1039 @@
+//! An operation computed against a view older than the core's document,
+//! through the application API.
+//!
+//! Every test here is one row of B041's transform matrix, driven through
+//! `Session::dispatch` rather than through the transform's own
+//! functions: what the contract promises is where a character lands, not
+//! what an offset maps to.
+
+#![allow(clippy::unwrap_used)]
+
+#[path = "support/two_devices.rs"]
+mod two_devices;
+
+use keepclone_core::NoteOperation;
+use keepclone_core::application::{
+    Command, Failure, Heading, Mark, Note, Operation, Reply,
+};
+use std::ops::Range;
+use two_devices::{
+    DAY, Device, Shell, TwoDevices, create_note, operate, pass, send, sync,
+};
+
+/// A note the shell is writing, another device holding the same note,
+/// and a pass that lands what the other typed while the shell's field
+/// is still showing the older text.
+struct Window {
+    shell: Shell,
+    other: Device,
+    note_id: String,
+}
+
+impl Window {
+    /// The shell holds the note open with `text` in its body, drawn.
+    fn showing(text: &str) -> Self {
+        Self::of(text, "")
+    }
+
+    /// The same, with `title` in the title.
+    fn of(text: &str, title: &str) -> Self {
+        Self::over_titled(&TwoDevices::new(), text, title)
+    }
+
+    /// The same over an account a test keeps, so it can move the clock.
+    fn over(account: &TwoDevices, text: &str) -> Self {
+        Self::over_titled(account, text, "")
+    }
+
+    fn over_titled(account: &TwoDevices, text: &str, title: &str) -> Self {
+        let mut shell = account.shell();
+        let note_id = create_note(&mut shell);
+        let opened = send(
+            &mut shell,
+            Command::OpenNote {
+                note_id: note_id.clone(),
+            },
+        );
+        assert_eq!(opened, Reply::Done);
+        let mut window = Self {
+            shell,
+            other: account.device(),
+            note_id,
+        };
+        if !title.is_empty() {
+            window.typed(Operation::TitleInsert {
+                at: 0,
+                text: title.to_owned(),
+            });
+        }
+        if !text.is_empty() {
+            window.typed(Operation::InsertText {
+                at: 0,
+                text: text.to_owned(),
+            });
+        }
+        sync(&mut window.shell);
+        pass(&mut window.other);
+        window
+    }
+
+    /// One operation naming the view the shell has drawn, as a shell
+    /// with nothing outstanding sends.
+    fn typed(&mut self, operation: Operation) -> Reply {
+        let view = self.view();
+        self.edit(view, operation)
+    }
+
+    fn edit(&mut self, view: u32, operation: Operation) -> Reply {
+        let note_id = self.note_id.clone();
+        send(
+            &mut self.shell,
+            Command::Edit {
+                note_id,
+                operation,
+                view,
+            },
+        )
+    }
+
+    fn hold_caret(&mut self, at: u32, view: u32) -> Reply {
+        let note_id = self.note_id.clone();
+        send(&mut self.shell, Command::HoldCaret { note_id, at, view })
+    }
+
+    /// What another device wrote, landed in the open note by a pass and
+    /// not drawn by the shell.
+    fn lands(&mut self, operations: impl IntoIterator<Item = NoteOperation>) {
+        let note_id = self.note_id.clone();
+        operate(&mut self.other, &note_id, operations);
+        pass(&mut self.other);
+        sync(&mut self.shell);
+    }
+
+    fn note(&mut self) -> Note {
+        let note_id = self.note_id.clone();
+        match send(&mut self.shell, Command::Note { note_id }) {
+            Reply::NoteRead { note } => note,
+            other => panic!("the note was not read: {other:?}"),
+        }
+    }
+
+    /// The view the core holds. Reading it is what a shell's reconcile
+    /// does, so this is also how the field catches up.
+    fn view(&mut self) -> u32 {
+        self.note().view
+    }
+
+    fn body(&mut self) -> String {
+        body_of(&self.note())
+    }
+
+    /// The same, with the other device brought up to date first, so the
+    /// offsets it names are the document's own and a test can say where
+    /// its characters belong.
+    fn lands_in_step(
+        &mut self,
+        operations: impl IntoIterator<Item = NoteOperation>,
+    ) {
+        sync(&mut self.shell);
+        pass(&mut self.other);
+        self.lands(operations);
+    }
+
+    /// The other device writes and pushes with the clock moving on, so
+    /// its history runs past the horizon this device holds.
+    fn lands_far_away(&mut self, account: &TwoDevices, text: &str) {
+        let note_id = self.note_id.clone();
+        operate(&mut self.other, &note_id, [insert(0, &text.repeat(400))]);
+        account.clock.advance(DAY);
+        pass(&mut self.other);
+    }
+}
+
+/// The body as the editor's lines spell it, `\n` between them.
+fn body_of(note: &Note) -> String {
+    let lines: Vec<String> = note
+        .lines
+        .iter()
+        .map(|line| line.spans.iter().map(|span| span.text.as_str()).collect())
+        .collect();
+    lines.join("\n")
+}
+
+fn insert(at: u32, text: &str) -> NoteOperation {
+    NoteOperation::InsertText {
+        at: at as usize,
+        text: text.to_owned(),
+    }
+}
+
+fn remove(at: u32, end: u32) -> NoteOperation {
+    NoteOperation::DeleteText {
+        spans: std::iter::once(at as usize..end as usize).collect(),
+    }
+}
+
+fn typing(at: u32, text: &str) -> Operation {
+    Operation::InsertText {
+        at,
+        text: text.to_owned(),
+    }
+}
+
+fn refusal(reply: &Reply) -> &Failure {
+    match reply {
+        Reply::Refused { failure } => failure,
+        other => panic!("the operation was not refused: {other:?}"),
+    }
+}
+
+// ---- rows 1-5: one position ---------------------------------------------
+
+/// Row 1, and the defect this unit exists for: the character the person
+/// typed lands where they typed it.
+#[test]
+fn text_typed_after_somebody_elses_insertion_keeps_its_place() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(0, "oat ")]);
+    let edited = window.edit(drawn, typing(8, "!"));
+
+    assert!(matches!(edited, Reply::Edited { changed: true, .. }));
+    assert_eq!(window.body(), "oat Oat milk!");
+}
+
+/// Row 2.
+#[test]
+fn an_insertion_further_on_moves_nothing() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(8, "!")]);
+    window.edit(drawn, typing(0, "Z"));
+
+    assert_eq!(window.body(), "ZOat milk!");
+}
+
+/// Row 3: the tie-break (V3). An opening position holds on to the text
+/// that followed it, so the typing lands where the person pointed —
+/// right before "milk", not inside the other device's word.
+#[test]
+fn an_opening_position_holds_on_to_the_text_that_followed_it() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(4, "oat ")]);
+    window.edit(drawn, typing(4, "X"));
+
+    assert_eq!(window.body(), "Oat oat Xmilk");
+}
+
+/// Row 4: a closing position holds on backwards, so text nobody saw is
+/// never deleted.
+#[test]
+fn a_range_end_never_takes_text_nobody_saw() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(3, "XXX")]);
+    window.edit(drawn, Operation::DeleteText { at: 0, end: 3 });
+
+    assert_eq!(window.body(), "XXX milk");
+}
+
+/// Row 5.
+#[test]
+fn a_backspace_takes_back_the_persons_own_character() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(3, "XXX")]);
+    window.edit(drawn, Operation::Backspace { caret: 3 });
+
+    assert_eq!(window.body(), "OaXXX milk");
+}
+
+// ---- row 6: a delete drawn around somebody else's insertion -------------
+
+/// Row 6 (D2b): the remote text survives a delete drawn around it, and
+/// the person's own text on both sides goes.
+#[test]
+fn a_delete_around_a_remote_insertion_keeps_what_it_was_drawn_around() {
+    let mut window = Window::showing("buy oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(6, "XXX")]);
+    window.edit(drawn, Operation::DeleteText { at: 4, end: 7 });
+
+    assert_eq!(window.body(), "buy XXX milk");
+}
+
+/// Row 6a: two spans are one change and one undo step.
+#[test]
+fn a_two_span_delete_is_one_change_and_one_undo_step() {
+    let mut window = Window::showing("buy oat milk");
+    let drawn = window.view();
+    window.lands([insert(6, "XXX")]);
+
+    let edited = window.edit(drawn, Operation::DeleteText { at: 4, end: 7 });
+
+    assert!(matches!(
+        edited,
+        Reply::Edited {
+            changed: true,
+            can_undo: true,
+            ..
+        }
+    ));
+    let note_id = window.note_id.clone();
+    send(&mut window.shell, Command::Undo { note_id });
+    assert_eq!(
+        window.body(),
+        "buy oaXXXt milk",
+        "one undo takes the whole delete back, both spans"
+    );
+}
+
+/// Row 6b: the rule is the number of remote insertions, not one special
+/// case.
+#[test]
+fn a_delete_around_two_remote_insertions_keeps_both() {
+    let mut window = Window::showing("buy oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(5, "X"), insert(8, "Y")]);
+    window.edit(drawn, Operation::DeleteText { at: 4, end: 7 });
+
+    assert_eq!(window.body(), "buy XY milk");
+}
+
+/// Row 6c: the title's delete follows the body's rule.
+#[test]
+fn the_titles_delete_keeps_what_it_was_drawn_around() {
+    let mut window = Window::of("", "Shopping");
+    let drawn = window.view();
+
+    window.lands([NoteOperation::TitleInsert {
+        at: 5,
+        text: "XX".to_owned(),
+    }]);
+    window.edit(drawn, Operation::TitleDelete { at: 4, end: 7 });
+
+    assert_eq!(window.note().title, "ShopXXg");
+}
+
+/// Row 6d: the line-attribute rule of `delete_text` holds per span, so a
+/// delete that joins lines still leaves the first line's attributes.
+#[test]
+fn a_two_span_delete_that_joins_lines_keeps_the_first_lines_attributes() {
+    let mut window = Window::showing("Oat\nmilk");
+    window.typed(Operation::SetHeading {
+        line: 0,
+        heading: Heading::One,
+    });
+    let drawn = window.view();
+
+    window.lands([insert(4, "XX")]);
+    window.edit(drawn, Operation::DeleteText { at: 2, end: 6 });
+
+    let note = window.note();
+    assert_eq!(body_of(&note), "OaXXlk");
+    assert_eq!(note.lines[0].heading, Heading::One);
+}
+
+// ---- rows 7-9: a remote delete under the operation ----------------------
+
+/// Row 7.
+#[test]
+fn a_position_whose_text_is_gone_falls_back_to_where_it_was() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([remove(0, 4)]);
+    window.edit(drawn, typing(2, "X"));
+
+    assert_eq!(window.body(), "Xmilk");
+}
+
+/// Row 8.
+#[test]
+fn a_range_half_deleted_deletes_what_is_left_and_nothing_twice() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([remove(0, 4)]);
+    window.edit(drawn, Operation::DeleteText { at: 2, end: 6 });
+
+    assert_eq!(window.body(), "lk");
+}
+
+/// Row 9: an operation with nothing left to do is not a refusal.
+#[test]
+fn a_range_the_other_device_deleted_whole_changes_nothing() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([remove(2, 6)]);
+    let edited = window.edit(drawn, Operation::DeleteText { at: 3, end: 5 });
+
+    assert!(
+        matches!(edited, Reply::Edited { changed: false, .. }),
+        "{edited:?}"
+    );
+    assert_eq!(window.body(), "Oalk");
+}
+
+// ---- rows 10-14: marks, the title, both ends ----------------------------
+
+/// Rows 10 and 10a: a mark is two anchors, so a concurrent insertion
+/// between them is inside the range and the mark covers it. A mark is
+/// not split the way a delete is — marking text nobody saw costs
+/// nothing back.
+#[test]
+fn a_mark_covers_the_remote_text_its_range_was_drawn_around() {
+    let mut window = Window::showing("buy oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(6, "XXX")]);
+    window.edit(
+        drawn,
+        Operation::ToggleMark {
+            at: 4,
+            end: 7,
+            mark: Mark::Bold,
+        },
+    );
+
+    let note = window.note();
+    let bold: String = note.lines[0]
+        .spans
+        .iter()
+        .filter(|span| span.bold)
+        .map(|span| span.text.as_str())
+        .collect();
+    assert_eq!(bold, "oaXXXt");
+}
+
+/// Row 12: the title has its own log and never borrows the body's.
+#[test]
+fn the_title_is_rebased_through_the_titles_own_changes() {
+    let mut window = Window::of("Oat milk", "Shop");
+    let drawn = window.view();
+
+    window.lands([
+        insert(0, "oat "),
+        NoteOperation::TitleInsert {
+            at: 0,
+            text: "The ".to_owned(),
+        },
+    ]);
+    window.edit(
+        drawn,
+        Operation::TitleInsert {
+            at: 4,
+            text: "!".to_owned(),
+        },
+    );
+
+    assert_eq!(window.note().title, "The Shop!");
+}
+
+/// Row 13.
+#[test]
+fn the_head_of_the_text_is_not_a_special_case() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(0, "oat ")]);
+    window.edit(drawn, typing(0, "Z"));
+
+    assert_eq!(window.body(), "oat ZOat milk");
+}
+
+/// Row 14.
+#[test]
+fn the_tail_of_the_text_is_not_a_special_case() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(0, "oat ")]);
+    window.edit(drawn, typing(8, "Z"));
+
+    assert_eq!(window.body(), "oat Oat milkZ");
+}
+
+// ---- rows 15-17: several changes, several operations --------------------
+
+/// Row 15: several passes in one window compose, in order.
+#[test]
+fn three_unseen_changes_compose() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(0, "a ")]);
+    window.lands([insert(0, "b ")]);
+    window.lands([insert(0, "c ")]);
+    assert_eq!(window.view(), drawn + 3, "one per import that moved text");
+
+    window.edit(drawn, typing(8, "!"));
+
+    assert_eq!(window.body(), "c b a Oat milk!");
+}
+
+/// Row 16, Jupiter's other half: the shell's own in-flight operations
+/// are not counted twice, and the second lands after the first.
+#[test]
+fn two_operations_against_one_view_each_pass_through_the_same_entry() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.lands([insert(0, "oat ")]);
+    window.edit(drawn, typing(8, "!"));
+    window.edit(drawn, typing(9, "?"));
+
+    assert_eq!(window.body(), "oat Oat milk!?");
+}
+
+/// Row 16 again, the other way round: the operations come in the order
+/// the keystrokes made them and an import lands between two of them.
+#[test]
+fn an_import_landing_between_two_operations_moves_only_the_later_one() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+
+    window.edit(drawn, typing(8, "!"));
+    window.lands([insert(0, "oat ")]);
+    window.edit(drawn, typing(9, "?"));
+
+    assert_eq!(window.body(), "oat Oat milk!?");
+}
+
+/// Row 17: the ordinary keystroke takes no transform.
+#[test]
+fn an_operation_naming_the_view_the_core_holds_is_applied_untouched() {
+    let mut window = Window::showing("Oat milk");
+
+    let edited = window.typed(typing(8, "!"));
+
+    assert!(matches!(edited, Reply::Edited { changed: true, .. }));
+    assert_eq!(window.body(), "Oat milk!");
+}
+
+// ---- rows 11, 18, 19, 23: the refusal ----------------------------------
+
+/// Row 11 and D1: a line index the core cannot rebase is a named
+/// refusal, not a wrong line.
+#[test]
+fn a_line_indexed_operation_against_a_moved_view_is_refused_by_name() {
+    let mut window = Window::showing("Oat\nmilk");
+    let drawn = window.view();
+    window.lands([insert(0, "oat\n")]);
+
+    let refused = window.edit(
+        drawn,
+        Operation::SetHeading {
+            line: 1,
+            heading: Heading::One,
+        },
+    );
+
+    let held = window.view();
+    assert_eq!(
+        refusal(&refused),
+        &Failure::ViewOutOfDate {
+            note_id: window.note_id.clone(),
+            view: drawn,
+            held,
+        }
+    );
+    assert_eq!(
+        window.note().lines[1].heading,
+        Heading::None,
+        "nothing was written"
+    );
+}
+
+/// Row 21: an operation that names no position never refuses under a
+/// view the core holds, whatever has landed.
+#[test]
+fn an_operation_that_names_no_position_is_applied_whatever_has_landed() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+    window.lands([insert(0, "oat ")]);
+
+    let moved = window.edit(drawn, Operation::CaretMoved);
+
+    assert!(matches!(moved, Reply::Edited { .. }), "{moved:?}");
+}
+
+/// Row 19: a number the core never issued is refused, not guessed.
+#[test]
+fn a_view_from_the_future_is_refused() {
+    let mut window = Window::showing("Oat milk");
+
+    let refused = window.edit(7, typing(0, "Z"));
+
+    assert!(matches!(
+        refusal(&refused),
+        Failure::ViewOutOfDate {
+            view: 7,
+            held: 0,
+            ..
+        }
+    ));
+    assert_eq!(window.body(), "Oat milk", "nothing was written");
+}
+
+/// Rows 18 and 23: the memory bound is real and says so rather than
+/// rebasing from a log it has dropped.
+#[test]
+fn a_view_the_log_no_longer_reaches_is_refused_with_what_is_held() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+    for _ in 0..65 {
+        window.lands([insert(0, "x")]);
+    }
+    assert_eq!(window.view(), drawn + 65);
+
+    let refused = window.edit(drawn, typing(8, "!"));
+
+    assert!(
+        matches!(refusal(&refused), Failure::ViewOutOfDate { held: 65, .. }),
+        "{refused:?}"
+    );
+    assert!(!window.body().contains('!'), "nothing was written");
+}
+
+// ---- rows 20, 22: the anchor and the automatic edit --------------------
+
+/// Row 20: the anchor is placed where the person's caret was, not where
+/// the older number pointed.
+#[test]
+fn a_caret_held_against_an_older_view_is_anchored_where_it_was() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+    window.lands([insert(0, "oat ")]);
+
+    let held = window.hold_caret(8, drawn);
+    let Reply::CaretHeld { anchor_id } = held else {
+        panic!("the caret was not held: {held:?}")
+    };
+    let note_id = window.note_id.clone();
+    let at = send(
+        &mut window.shell,
+        Command::ResolveCaret { note_id, anchor_id },
+    );
+
+    assert_eq!(at, Reply::CaretAt { at: 12 });
+}
+
+#[test]
+fn a_caret_held_against_a_view_the_core_does_not_hold_is_refused() {
+    let mut window = Window::showing("Oat milk");
+
+    let refused = window.hold_caret(0, 9);
+
+    assert!(matches!(
+        refusal(&refused),
+        Failure::ViewOutOfDate { view: 9, .. }
+    ));
+}
+
+/// Row 22 and D3: the second source of the anomaly — the core's own
+/// automatic edit — is closed by the same mechanism.
+#[test]
+fn a_keystroke_after_an_automatic_list_continuation_lands_past_it() {
+    let mut window = Window::showing("1. milk");
+    let drawn = window.view();
+
+    let edited = window.edit(drawn, Operation::SplitLine { at: 7 });
+    assert!(
+        matches!(
+            edited,
+            Reply::Edited {
+                automatic: true,
+                ..
+            }
+        ),
+        "{edited:?}"
+    );
+    assert_eq!(window.body(), "1. milk\n2. ");
+    // The field has not been written back, so the shell is still
+    // counting in "1. milk\n" and types at its own end.
+    window.edit(drawn, typing(8, "oats"));
+
+    assert_eq!(window.body(), "1. milk\n2. oats");
+}
+
+/// D3 again, from the other side: the marker the core wrote is a change
+/// the shell did not make, so the view moved.
+#[test]
+fn an_automatic_edit_is_written_down_as_a_change_the_shell_did_not_make() {
+    let mut window = Window::showing("1. milk");
+    let drawn = window.view();
+
+    window.edit(drawn, Operation::SplitLine { at: 7 });
+
+    assert_eq!(window.view(), drawn + 1);
+}
+
+/// Undo rewrites the body without the shell asking for that text, so it
+/// is a change the shell did not make.
+#[test]
+fn undo_and_redo_move_the_view() {
+    let mut window = Window::showing("Oat milk");
+    window.typed(typing(8, "!"));
+    let drawn = window.view();
+    let note_id = window.note_id.clone();
+
+    send(
+        &mut window.shell,
+        Command::Undo {
+            note_id: note_id.clone(),
+        },
+    );
+    let after_undo = window.view();
+    send(&mut window.shell, Command::Redo { note_id });
+
+    assert!(after_undo > drawn, "an undo the shell did not draw");
+    assert!(window.view() > after_undo, "and so is the redo");
+}
+
+// ---- the two halves of the transform have to agree ---------------------
+
+/// The operation carried forward from one entry to the next is what the
+/// entry after it is read against, so the tie has to be answered the
+/// same way in both halves. Answered one way in each, the second
+/// operation sits an insertion too early and the entry after it is
+/// transformed against a position that is not where it stands.
+#[test]
+fn a_second_operation_lands_after_the_first_through_two_unseen_changes() {
+    let mut window = Window::showing("ab");
+    let drawn = window.view();
+    window.lands([insert(1, "XX")]);
+    window.lands([remove(2, 4)]);
+    assert_eq!(window.body(), "aX");
+
+    window.edit(drawn, typing(1, "Y"));
+    window.edit(drawn, typing(1, "W"));
+
+    // The field holds "aWYb": W was typed before Y, and the document
+    // has to read the same once the other device's text is struck out.
+    assert_eq!(window.body(), "aXWY");
+}
+
+/// The same shape with a closing position: a delete whose end sits
+/// exactly where the other device inserted keeps that text, and the
+/// operation after it still lands where it was typed.
+#[test]
+fn a_range_end_tied_to_a_remote_insertion_leaves_the_next_operation_alone() {
+    let mut window = Window::showing("abc");
+    let drawn = window.view();
+    window.lands([insert(1, "XX")]);
+    window.lands([insert(0, "Z")]);
+
+    window.edit(drawn, Operation::DeleteText { at: 0, end: 1 });
+    window.edit(drawn, typing(0, "W"));
+
+    assert_eq!(window.body(), "ZXXWbc");
+}
+
+/// A deletion never ties: it takes out neither what the other device
+/// wrote nor what that device had already taken out, whichever half of
+/// the transform is asked first. Here the insertion sits exactly where
+/// the delete begins.
+#[test]
+fn a_delete_beginning_where_the_other_device_inserted_keeps_that_text() {
+    let mut window = Window::showing("abc");
+    let drawn = window.view();
+    window.lands([insert(1, "XX")]);
+
+    window.edit(drawn, Operation::DeleteText { at: 1, end: 2 });
+    window.edit(drawn, typing(1, "W"));
+
+    assert_eq!(window.body(), "aXXWc");
+}
+
+// ---- what the log drops, and why --------------------------------------
+
+/// Step 8: an operation the shell has already moved past cannot be
+/// named again.
+///
+/// The shell reconciles only with nothing in flight, so every operation
+/// still outstanding names one view — and forgetting the entries before
+/// it is what leaves the ones that remain in a single frame for the
+/// transform to work in. A log that kept them would answer an older
+/// view by rebasing through entries that have since been transformed
+/// against an operation from another frame, which is wrong quietly
+/// rather than loudly.
+#[test]
+fn a_view_the_shell_has_already_drawn_past_is_not_answered_again() {
+    let mut window = Window::showing("ab");
+    let older = window.view();
+    window.lands([insert(0, "x")]);
+
+    // The shell reads the note and types against what it now holds,
+    // which is what tells the core the older view is spent.
+    window.typed(typing(0, "Y"));
+    let refused = window.edit(older, typing(0, "Z"));
+
+    assert!(
+        matches!(refusal(&refused), Failure::ViewOutOfDate { .. }),
+        "{refused:?}"
+    );
+    assert!(!window.body().contains('Z'), "nothing was written");
+}
+
+/// A fork that resets an open note opens a session over a document this
+/// device never drew, so every number counted against the one it lost
+/// names nothing and goes with it.
+///
+/// Without that, an operation in flight across the reset would be
+/// applied to text the shell has never seen, at an offset rebased
+/// through a log that describes a document that is gone.
+#[test]
+fn a_note_a_fork_reset_forgets_what_was_counted_against_it() {
+    let account = TwoDevices::new();
+    let mut window = Window::over(&account, "Oat milk");
+    window.lands([insert(0, "oat ")]);
+    let drawn = window.view();
+    assert_eq!(drawn, 1, "the shell has drawn the import");
+
+    for _ in 0..12 {
+        window.lands_far_away(&account, "x");
+    }
+    account.clock.advance(99 * DAY);
+    window.lands_far_away(&account, "y");
+    sync(&mut window.shell);
+
+    let refused = window.edit(drawn, typing(0, "Z"));
+
+    assert!(
+        matches!(refusal(&refused), Failure::ViewOutOfDate { .. }),
+        "the reset left the old view answerable: {refused:?}"
+    );
+    assert_eq!(
+        window.view(),
+        0,
+        "the count starts again with the document it counts against"
+    );
+    assert!(!window.body().contains('Z'), "nothing was written");
+}
+
+// ---- convergence, over random traffic ----------------------------------
+
+/// Random local operations named against one older view, interleaved
+/// with random imports the shell never draws: insertions, insertions
+/// exactly where a local one is about to land, and deletions of text
+/// only the other device has written — including deletions inside what
+/// an earlier import inserted.
+///
+/// **The claim is the whole document**, not just the local half: a
+/// model says where every character belongs — a local insertion goes
+/// immediately before the local character it was typed in front of, so
+/// anything the other device put there stands first; a local deletion
+/// takes the local characters of its range and nothing else — and the
+/// document has to read exactly that. Seeded, so a failure is a case
+/// and not a mood.
+#[test]
+fn every_character_ends_up_where_the_two_devices_put_it() {
+    for seed in [1_u64, 2, 3, 7, 20_260_921] {
+        converges(seed);
+    }
+}
+
+/// One character of the note, and whether the other device wrote it.
+type Written = (char, bool);
+
+fn converges(seed: u64) {
+    let mut random = Random(seed);
+    let mut window = Window::showing("0123456789");
+    let drawn = window.view();
+    let mut model: Vec<Written> = "0123456789\n"
+        .chars()
+        .map(|character| (character, false))
+        .collect();
+    let mut typed = b'A';
+    let mut arrived = b'a';
+    // Where the other device last put something, for the person to type
+    // at as well: one offset, two devices, which is the tie.
+    let mut tie_at = None;
+
+    for round in 0..24 {
+        if random.below(3) == 0 {
+            let landed =
+                remotely(&mut window, &mut model, &mut random, &mut arrived);
+            // The oldest tie is kept, not the newest, so the change the
+            // person is about to type against is not the last one in
+            // the log: it is the entry after it that the operation
+            // carried forward has to be read against.
+            tie_at = tie_at.or(landed);
+            continue;
+        }
+        locally(
+            &mut window,
+            &mut model,
+            &mut random,
+            &mut typed,
+            (drawn, &mut tie_at),
+        );
+        // After every round, so a failure names the operation that
+        // caused it rather than the twenty that followed.
+        let wanted: String =
+            model.iter().map(|(character, _)| character).collect();
+        assert_eq!(
+            window.body(),
+            wanted.trim_end_matches('\n'),
+            "seed {seed}, round {round}"
+        );
+    }
+}
+
+/// What the other device does: a deletion inside its own text where
+/// there is one to make, and an insertion otherwise — often at exactly
+/// the place a local insertion would land, which is where the tie is.
+fn remotely(
+    window: &mut Window,
+    model: &mut Vec<Written>,
+    random: &mut Random,
+    arrived: &mut u8,
+) -> Option<usize> {
+    if random.below(2) == 0
+        && let Some(run) = a_run_of_theirs(model, random)
+    {
+        window.lands_in_step([remove(run.start as u32, run.end as u32)]);
+        model.drain(run);
+        return None;
+    }
+    let (at, offset) = where_a_local_insertion_would_land(model, random);
+    let character = char::from(*arrived);
+    *arrived += 1;
+    window.lands_in_step([insert(at as u32, &character.to_string())]);
+    model.insert(at, (character, true));
+    Some(offset)
+}
+
+/// A stretch of characters only the other device has, at least two long
+/// so a deletion can take part of it and leave the rest.
+fn a_run_of_theirs(
+    model: &[Written],
+    random: &mut Random,
+) -> Option<Range<usize>> {
+    let runs: Vec<Range<usize>> = runs_of_theirs(model)
+        .into_iter()
+        .filter(|run| run.len() >= 2)
+        .collect();
+    let run = runs.get(random.below(runs.len().max(1)))?.clone();
+    let start = run.start + random.below(run.len() - 1);
+    let end = start + 1 + random.below(run.end - start - 1);
+    Some(start..end)
+}
+
+fn runs_of_theirs(model: &[Written]) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (at, (_, theirs)) in model.iter().enumerate() {
+        match runs.last_mut() {
+            Some(run) if *theirs && run.end == at => run.end = at + 1,
+            _ if *theirs => runs.push(at..at + 1),
+            _ => {}
+        }
+    }
+    runs
+}
+
+/// The model position a local insertion at a random offset would take:
+/// immediately before that many local characters. Chosen for the other
+/// device too, so the two land at one place and the tie is exercised.
+fn where_a_local_insertion_would_land(
+    model: &[Written],
+    random: &mut Random,
+) -> (usize, usize) {
+    let ours = ours_in(model);
+    let offset = random.below(ours.len());
+    (ours[offset], offset)
+}
+
+fn ours_in(model: &[Written]) -> Vec<usize> {
+    model
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, theirs))| !theirs)
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// What the person does: types, or deletes a short range of what they
+/// can see — always against the view they last drew.
+fn locally(
+    window: &mut Window,
+    model: &mut Vec<Written>,
+    random: &mut Random,
+    typed: &mut u8,
+    (drawn, tie_at): (u32, &mut Option<usize>),
+) {
+    let ours = ours_in(model);
+    // The last of them is the body's own final \n, which no operation
+    // this test makes ever names.
+    let seen = ours.len() - 1;
+    if random.below(4) == 0 && seen > 2 {
+        let from = random.below(seen - 1);
+        let to = from + 1 + random.below((seen - from - 1).min(3));
+        let reply = window.edit(
+            drawn,
+            Operation::DeleteText {
+                at: from as u32,
+                end: to as u32,
+            },
+        );
+        assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+        for at in ours[from..to].iter().rev() {
+            model.remove(*at);
+        }
+        // The offsets it was counted in have moved.
+        *tie_at = None;
+        return;
+    }
+    let at = match tie_at.take() {
+        Some(at) if at <= seen => at,
+        _ => random.below(seen + 1),
+    };
+    let character = char::from(*typed);
+    *typed += 1;
+    let reply = window.edit(drawn, typing(at as u32, &character.to_string()));
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+    model.insert(ours[at], (character, false));
+}
+
+/// A seeded generator, so a failing run is a case to read and not a mood.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        match bound {
+            0 => 0,
+            bound => usize::try_from(self.0 >> 33).unwrap_or(0) % bound,
+        }
+    }
+}
+
+/// The note answers the view it hands over, so a shell that has just
+/// drawn it names a view that needs no transform.
+#[test]
+fn the_note_answers_the_view_it_hands_over() {
+    let mut window = Window::showing("Oat milk");
+    let drawn = window.view();
+    window.lands([insert(0, "oat ")]);
+
+    let note = window.note();
+
+    assert_eq!(note.view, drawn + 1);
+    assert_eq!(body_of(&note), "oat Oat milk");
+    // Named back, it is the current view and nothing is transformed.
+    window.edit(note.view, typing(12, "!"));
+    assert_eq!(window.body(), "oat Oat milk!");
+}

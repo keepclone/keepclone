@@ -22,7 +22,7 @@
 
 use std::ops::Range;
 
-use crate::document::{Document, DocumentError, ImportOutcome};
+use crate::document::{Document, DocumentError, ImportOutcome, TextChange};
 use crate::editor::{self, Body, Edit};
 use crate::model::{
     Anchor, AttachmentRef, Checklist, Heading, Mark, MetaKey, MetaValue, Note,
@@ -169,8 +169,19 @@ impl<D: Document> Session<D> {
         &mut self,
         range: Range<usize>,
     ) -> Result<Edit, DocumentError> {
+        self.delete_spans(&[range])
+    }
+
+    /// One delete over several ranges ([`editor::delete_spans`]): what a
+    /// range drawn around another device's insertion becomes once its
+    /// offsets are rebased. One change, one undo step.
+    pub fn delete_spans(
+        &mut self,
+        spans: &[Range<usize>],
+    ) -> Result<Edit, DocumentError> {
         self.pending = None;
-        self.type_in(|document| editor::delete_text(document, range))
+        let spans = spans.to_vec();
+        self.type_in(|document| editor::delete_spans(document, &spans))
     }
 
     /// Backspace with a collapsed caret at body position `caret`: takes
@@ -371,7 +382,16 @@ impl<D: Document> Session<D> {
         &mut self,
         range: Range<usize>,
     ) -> Result<Edit, DocumentError> {
-        self.run(|document| editor::title_delete(document, range))
+        self.title_delete_spans(&[range])
+    }
+
+    /// The title's [`Session::delete_spans`].
+    pub fn title_delete_spans(
+        &mut self,
+        spans: &[Range<usize>],
+    ) -> Result<Edit, DocumentError> {
+        let spans = spans.to_vec();
+        self.run(|document| editor::title_delete_spans(document, &spans))
     }
 
     pub fn set_meta(
@@ -433,6 +453,21 @@ impl<D: Document> Session<D> {
 
     pub fn can_redo(&self) -> bool {
         self.document.can_redo()
+    }
+
+    /// Starts recording what this session's own commits and the imports
+    /// into it do to the note's two texts
+    /// ([`Document::watch_text_changes`]). A session holding an open
+    /// note watches from the moment it opens: what the shell has not
+    /// seen is only knowable from the change that made it.
+    pub fn watch_text_changes(&mut self) {
+        self.document.watch_text_changes();
+    }
+
+    /// Every text change since this was last asked, in the order they
+    /// were applied, and empties the record.
+    pub fn take_text_changes(&mut self) -> Vec<TextChange> {
+        self.document.take_text_changes()
     }
 
     /// A caret to hold across an import (D14): hand it back to

@@ -36,11 +36,20 @@ extension CoreEditor on CoreClient {
   /// One editor operation, stored at once and sealed by the next pass.
   /// `can_undo` and `can_redo` ride on the answer, so the two buttons
   /// cost no round trip of their own.
+  ///
+  /// **`view` is what the offsets are counted in**: the note the shell
+  /// last drew, plus every operation it has sent since — `Note.view`,
+  /// carried back. The core reads them through whatever landed after
+  /// that view, so a character typed while another device's edit is in
+  /// the note lands where it was typed. One naming a view the core no
+  /// longer holds is `Failure.viewOutOfDate`, with nothing written and
+  /// no retry: the shell reads the note again.
   Future<Reply_Edited> edit({
     required String noteId,
     required Operation operation,
+    required int view,
   }) => reading(
-    Command.edit(noteId: noteId, operation: operation),
+    Command.edit(noteId: noteId, operation: operation, view: view),
     (reply) => switch (reply) {
       Reply_Edited edited => edited,
       _ => null,
@@ -66,8 +75,14 @@ extension CoreEditor on CoreClient {
   /// Asks the core to hold the caret across what a pass brings in, and
   /// answers a token. The anchor never leaves the core; the token is
   /// spent by resolving it, and there is no release command.
-  Future<int> holdCaret({required String noteId, required int at}) => reading(
-    Command.holdCaret(noteId: noteId, at: at),
+  /// `view` is as [edit]'s: an anchor is taken against the view the
+  /// caret was counted in, not against the document as it stands.
+  Future<int> holdCaret({
+    required String noteId,
+    required int at,
+    required int view,
+  }) => reading(
+    Command.holdCaret(noteId: noteId, at: at, view: view),
     (reply) => switch (reply) {
       Reply_CaretHeld(:final anchorId) => anchorId,
       _ => null,
