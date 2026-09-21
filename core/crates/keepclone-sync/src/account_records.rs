@@ -46,7 +46,7 @@ use keepclone_document::{Devices, Labels, MapRecord, SyncSurface};
 use keepclone_storage::rusqlite::Connection;
 
 use crate::SyncError;
-use crate::engine::{CheckpointPolicy, Edited, SyncEngine, merge_edit};
+use crate::engine::{CheckpointPolicy, Edited, Kept, SyncEngine, merge_edit};
 use crate::fetch::stored_settings;
 use crate::header::RecordType;
 use crate::ports::{Clock, Http};
@@ -150,6 +150,7 @@ fn merge_into(
                 adopted,
                 &Edited::Labels(labels.record()),
                 now,
+                Kept::none(),
             )?
         }
         _ => {
@@ -161,6 +162,7 @@ fn merge_into(
                 adopted,
                 &Edited::Devices(devices.record()),
                 now,
+                Kept::none(),
             )?
         }
     };
@@ -247,7 +249,8 @@ fn keep_labels(
     let repaired = labels.repair_purged(now / 1000)?;
     let collapsed = labels.collapse_duplicate_names(now / 1000)?;
     if repaired || collapsed {
-        merge_edit(db, peer, labels_id, &Edited::Labels(labels.record()), now)?;
+        let edited = Edited::Labels(labels.record());
+        merge_edit(db, peer, labels_id, &edited, now, Kept::none())?;
     }
     if repaired {
         store::mark_cut_due(db, labels_id)?;

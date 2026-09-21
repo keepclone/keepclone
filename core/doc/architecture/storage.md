@@ -31,7 +31,14 @@ VFS. Raw `sqlite-wasm-rs` is `unsafe` FFI, which the workspace forbids;
 going through `rusqlite` is what keeps `#![forbid(unsafe_code)]` true in
 this crate on both targets.
 
-## A freed page is given back zeroed
+## A freed page is given back zeroed, and the log is emptied after it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-storage/src/lib.rs
+    - core/crates/keepclone-sync/src/pass.rs
+```
 
 `Storage::open` sets `PRAGMA secure_delete = ON`, on both targets. A record
 that cuts its history shrinks, and SQLite frees the pages the old bytes sat
@@ -44,6 +51,150 @@ other way loses it. It is proven on the `meta` table, where a value can be
 written, overwritten and looked for in the file's bytes — the record
 documents are Loro's encoding and are shown clean by decoding them, not by
 searching the file.
+
+**The pragma is not enough on its own, because the log keeps the page it
+zeroed.** `secure_delete` zeroes the freed page in the database image;
+the write-ahead log still carries what that page held before, and a
+killed process checkpoints nothing. Probed on the same `meta` row: after
+a large value is overwritten, the old string is **absent from the
+`.sqlite` and present in the `-wal`** — so on its own the promise above
+would be true of one file out of two, which is the one a thief is less
+likely to read.
+
+Emptying the log is what takes the old image with it, and
+[the sync pass](#what-a-keystroke-waits-for) does that at the end of
+every pass. **The window is therefore one pass**: a name deleted for
+good is out of both files at the next pass — five seconds, or the next
+start if the process ends first — rather than the moment the row is
+written. The three paths that delete for good (a history cut, a note
+deleted forever, a label name removed) are not given a checkpoint of
+their own: they are all followed by the pass that sends them, so the
+image is gone by the time the delete has reached the server, and a
+second mechanism would buy one pass interval on a file only that
+device's owner can read.
+`a_value_overwritten_is_in_neither_file_once_the_log_is_checkpointed`
+is what holds this true.
+
+## What a keystroke waits for
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-storage/src/lib.rs
+    - core/crates/keepclone-sync/src/engine.rs
+```
+
+`Storage::open` puts the connection on a write-ahead log at the normal
+sync level — `journal_mode = WAL`, `synchronous = NORMAL`, and on wasm
+`locking_mode = EXCLUSIVE` before them — because **an editor operation
+is one committed transaction**, so what the journal costs is what
+typing costs.
+
+SQLite's compiled-in defaults are `delete` and `synchronous = FULL`, and
+nothing here had chosen them. Under them one commit waits for the disk
+whatever it carries: a 40-byte insert and a whole note cost the same.
+Measured on a laptop SSD, one 40-byte commit:
+
+```yaml
+delete + FULL (the default):  10 119 us
+delete + NORMAL:               6 977 us
+WAL + FULL:                    4 176 us
+WAL + NORMAL (as opened):         77 us
+WAL + OFF:                        76 us
+```
+
+So the pair is worth a hundredfold on the write, and `OFF` buys nothing
+over `NORMAL` — which is also the pairing SQLite documents for a
+write-ahead log. One editor operation end to end, on a file:
+
+| note | as the defaults left it | as the core opens it |
+| --- | --- | --- |
+| 200 B | 14 326 µs | **282 µs** |
+| 5 KB | 15 226 µs | **271 µs** |
+| 100 KB | 18 521 µs | **294 µs** |
+
+and in a browser worker on OPFS, one committed write, median of a
+hundred: Chromium 7.6 ms → **0.075 ms**, Firefox 13.4 ms → **0.18 ms**.
+
+Every figure above is a median, release, on one machine — an i7-9750H
+laptop, ext4 on LVM, Chromium 153 and Firefox 153 headless — and a busy
+machine moves the absolute numbers by a factor of two. What does not
+move is the shape: the wait is per transaction and not per byte.
+`doc/toolbox.md` has the row that re-takes both.
+
+**What that gives up is stated, and is ADR-0016's to state.** Under
+`NORMAL` on a write-ahead log, a commit is **not synced at all** — the
+amalgamation says so where it defines the flags: *"with
+synchronous=NORMAL in WAL mode, transaction commit is not synced"*
+(`sqlite3.c:60219`), and *"all I/O barrier operations (a.k.a fsyncs)
+occur in this routine when SQLite is in WAL-mode in synchronous=NORMAL"*
+— that routine being the checkpoint (`sqlite3.c:69612`). An app that is
+killed, a tab that closes and a process that crashes still lose nothing,
+because the bytes are the operating system's by then. **A machine losing
+power or an OS panic may take everything since the last checkpoint.**
+
+So what bounds that window is how often the log is emptied, and SQLite's
+own answer is far too slow to call it seconds: the automatic checkpoint
+waits for **a thousand pages** (`sqlite3.c:14856`, set per connection at
+`:190852`, and neither `libsqlite3-sys`'s nor `sqlite-wasm-rs`'s build
+script defines the flag), which at one or two pages a keystroke is
+hundreds of keystrokes — minutes of typing. **The core therefore empties
+the log itself, at the end of every sync pass** and on a clean close, so
+the window is *one sync pass, or a thousand pages, whichever comes
+first*. A pass runs five seconds after the last one
+(`application/sync.rs`, `INTERVAL_MILLIS`), and it runs whether or not
+the pass reached the server — the window is the device's own.
+
+That checkpoint is `TRUNCATE`, not the `PASSIVE` one SQLite runs on its
+own: passive rewinds the log and leaves the bytes in the file, and
+emptying the file is what the heading below needs. It costs 7–22 ms on
+this host's file system and 6.5–32 ms on OPFS (Chromium and Firefox
+after a hundred commits, the high end on the first checkpoint of a cold
+file) — **once a pass, never on a keystroke**, and it does not grow with
+the log: the cost is the fsync rather than the copying, and a 4 MB log
+emptied faster than a 200 KB one.
+
+**It is not free, and it is on the same thread as the editor.** A
+keystroke that arrives while a pass is checkpointing waits for it, so
+the tail of a keystroke is a frame or two once every five seconds rather
+than the 14 ms every keystroke used to pay. Two hundred keystrokes over
+the bridge measured a median of 982 µs and a slowest of 1 426 µs, so
+nothing of that size showed there; a second connection for reads
+([`attachments.md`](attachments.md#the-re-seal-holds-the-pull-pages-transaction))
+is what would take it off the editor's path entirely.
+
+**The answer is read back, and a refusal is an error.** `PRAGMA
+journal_mode` returns the mode in force rather than failing, so a
+database that will not take the log reads as a success unless the answer
+is looked at, and the core would be running on a durability and a speed
+nobody chose. A mode other than `wal` — `memory` aside, which is what a
+database held in memory answers and has nothing to lose — is
+`JournalModeRefused`, naming what it got.
+
+**The database is a pair of files, and the second one carries the
+data.** A write-ahead log means a commit goes to `<file>-wal` and
+reaches `<file>` only at a checkpoint, which a clean `close` runs and a
+killed process does not. Measured here: a database copied away from a
+live connection **without** its `-wal` has not even got the `meta`
+table — the migration and every row are in the log. So anything that
+copies, moves, deletes or backs up the database takes `-wal` and `-shm`
+with it, and a test that reuses a path removes all three rather than
+the one; a fresh database beside a foreign log is the shape that loses
+or resurrects rows. Between passes the log is where the account is: at
+the end of each one it is emptied into the database and truncated, so a
+database at rest is one file with an empty one beside it. `a_row_written_before_a_kill_is_read_back_from_the_log`
+pins the recovery, and the phone's session is exactly the case it
+stands for: `actor.rs` holds one connection for the life of the
+process, so the ordinary end of that database is a kill.
+
+**The browser needs the third line, and it works.** The pool VFS
+implements no `xShm*` methods, so there is no shared memory for the
+wal-index; SQLite takes a write-ahead log without one only while the
+pager holds the file exclusively, which is why `locking_mode` is set
+first and only there. The core opens exactly one connection per worker
+(ADR-0038 r5), so the lock costs nothing it was using — and a second
+`Storage::open` on a file held that way fails with `database is locked`
+rather than appearing to work.
 
 ## The schema grows through one list
 

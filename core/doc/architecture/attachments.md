@@ -422,11 +422,14 @@ transaction waits — a keystroke's write included. It happens only on a
 fork, which is a device returning after more than the horizon, so it is
 rare; it is visible when it happens.
 
-What would lift it is a second connection for reads in WAL mode on
-native, inside `keepclone-storage`. That is a storage-crate change no
-shell sees and no other crate's code changes for, and it would let a
-read proceed while the fork's transaction is open — it would not shorten
-the write itself. The Dart side's prepare-then-write split is the other
+What would lift it is a **second connection for reads**, inside
+`keepclone-storage`. The write-ahead log the core opens on
+([`storage.md`](storage.md#what-a-keystroke-waits-for)) is what makes
+that possible — a reader under WAL does not wait on a writer — so what
+is missing is the second connection and nothing else. That is a
+storage-crate change no shell sees and no other crate's code changes
+for, and it would let a read proceed while the fork's transaction is
+open; it would not shorten the write itself. The Dart side's prepare-then-write split is the other
 way out, and it is a change to `fork.rs` alone.
 
 ## The live tests

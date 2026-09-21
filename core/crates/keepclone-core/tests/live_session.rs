@@ -81,14 +81,18 @@ fn server_url() -> String {
 static NEXT_FILE: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
-/// A database file of its own, for one device.
+/// A database file of its own, for one device. The write-ahead log and
+/// its index are files beside it, and a stale one left by an earlier run
+/// would be read as this database's own, so all three go.
 fn location(name: &str) -> String {
     let number = NEXT_FILE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
         "keepclone-live-session-{}-{name}-{number}.sqlite",
         std::process::id()
     ));
-    let _ = std::fs::remove_file(&path);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
     path.to_str().unwrap().to_owned()
 }
 

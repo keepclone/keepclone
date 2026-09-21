@@ -64,14 +64,19 @@ impl Clock for ManualClock {
 
 static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
 
-/// A database file of its own, removed when a test opens it again.
+/// A database file of its own, removed when a test opens it again. The
+/// write-ahead log and its index are files beside it, and a stale one
+/// left by an earlier run would be read as this database's own, so all
+/// three go.
 pub fn temporary_location() -> String {
     let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
     let path: PathBuf = std::env::temp_dir().join(format!(
         "keepclone-sync-{}-{number}.sqlite",
         std::process::id()
     ));
-    let _ = std::fs::remove_file(&path);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
     path.to_str().unwrap_or_default().to_owned()
 }
 

@@ -55,6 +55,16 @@ so text deleted more than ninety days ago is gone from the device as well
 as the server. A note open in the editor keeps its history, and its undo,
 until it is closed.
 
+**"Gone from the device" means gone one pass later, from both of the
+device's files.** SQLite hands a freed page back zeroed, but the
+write-ahead log beside the database goes on carrying what that page held
+until the log is emptied — so the cut takes the old bytes out of the
+database at once and out of the log at the end of the next sync pass,
+five seconds later or at the next start if the process ended first.
+That is a property of how the core opens its database, and
+[`core/doc/architecture/storage.md`](../../core/doc/architecture/storage.md#a-freed-page-is-given-back-zeroed-and-the-log-is-emptied-after-it)
+is where the mechanism and its window are.
+
 An edit is sealed after 5 seconds of quiet — the default cadence, which the
 account's `snapshot_cadence_seconds` overrides — and at once when its
 record is closed. The schedule is written to the device's
@@ -82,6 +92,10 @@ cut does not hold: an offline rename survives its device's rebuild, and a
 value another device wrote and this one only read comes out of the rebuild
 as the cut has it. The keys come from the changes, never from comparing
 the two states.
+
+The name is out of the device's own files on the same schedule: the
+database as the cut is written, the log at the end of the pass that
+sends it (`storage.md`, above).
 
 **A row written before the cut is let go, not held.** Its writer is behind
 the cut and no row the server holds can supply what it depends on, so

@@ -243,7 +243,7 @@ void main() {
       check(await reopened.metaGet(key: 'counter')).equals('41');
       check(await reopened.metaGet(key: 'never set')).isNull();
       await reopened.close();
-      File(location).deleteSync();
+      _remove(location);
     });
 
     test('a call after close is refused as Closed', () async {
@@ -284,10 +284,19 @@ Uint8List _bytes(Object? text) =>
 
 String _encoded(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
 
+/// A database file of its own. The write-ahead log and its index are
+/// files beside it, and one left by a run that ended before its close
+/// would be read as this database's own, so all three go.
 String _temporaryLocation(String name) {
   final path =
       '${Directory.systemTemp.path}/keepclone-flutter-$pid-$name.sqlite';
-  final file = File(path);
-  if (file.existsSync()) file.deleteSync();
+  _remove(path);
   return path;
+}
+
+void _remove(String location) {
+  for (final suffix in ['', '-wal', '-shm']) {
+    final file = File('$location$suffix');
+    if (file.existsSync()) file.deleteSync();
+  }
 }

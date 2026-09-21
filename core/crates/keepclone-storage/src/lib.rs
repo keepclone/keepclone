@@ -47,6 +47,7 @@ impl Storage {
         // freed instead. It is a property of the connection, not of the
         // file, so every `open` sets it rather than a migration once.
         connection.pragma_update(None, "secure_delete", "ON")?;
+        choose_the_journal(&connection)?;
         Ok(Self { connection })
     }
 
@@ -126,11 +127,97 @@ impl Storage {
         Ok(value)
     }
 
-    /// Closes the connection, reporting what SQLite could not flush.
-    pub fn close(self) -> Result<(), StorageError> {
+    /// Copies the write-ahead log into the database and empties the log
+    /// file, which is the only thing that makes two promises true.
+    ///
+    /// **What a power cut may take** is everything written since the
+    /// last checkpoint, not the last few seconds: at `synchronous =
+    /// NORMAL` a commit in a write-ahead log is not synced at all — the
+    /// barrier is in the checkpoint
+    /// (`sqlite3.c:60219`, `:69612`) — and the automatic checkpoint
+    /// SQLite runs on its own waits for a thousand pages
+    /// (`sqlite3.c:14856`), which is minutes of typing.
+    ///
+    /// **What a freed page keeps** is its old image, in the log, where
+    /// `secure_delete` has not been: the pragma zeroes the page in the
+    /// database and the log still carries what the page held before. A
+    /// `TRUNCATE` checkpoint takes those images with it; `PASSIVE`,
+    /// which is what SQLite runs automatically, only rewinds the log and
+    /// leaves the bytes in the file.
+    ///
+    /// The caller is the sync pass and a clean close
+    /// (`core/doc/architecture/storage.md`).
+    pub fn checkpoint(&mut self) -> Result<Checkpoint, StorageError> {
+        // The pragma answers a row — busy, the log's pages, the pages
+        // moved — rather than failing, so a log a reader is still
+        // holding reads as a success unless the answer is looked at.
+        let ask = "PRAGMA wal_checkpoint(TRUNCATE)";
+        let busy: i64 = self.connection.query_row(ask, [], |row| row.get(0))?;
+        Ok(match busy {
+            0 => Checkpoint::Emptied,
+            _ => Checkpoint::Busy,
+        })
+    }
+
+    /// Closes the connection, reporting what SQLite could not flush. The
+    /// log is emptied first, so a database left behind by a clean exit
+    /// carries no page image the log alone would have kept.
+    pub fn close(mut self) -> Result<(), StorageError> {
+        self.checkpoint()?;
         self.connection.close().map_err(|(_, error)| error)?;
         Ok(())
     }
+}
+
+/// What a checkpoint managed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checkpoint {
+    /// The log was copied into the database and emptied.
+    Emptied,
+    /// Something was still reading, so the log stays where it is. The
+    /// next pass asks again; nothing is lost either way.
+    Busy,
+}
+
+/// Puts the connection on a write-ahead log at the normal sync level,
+/// which is what an editor operation's own commit costs.
+///
+/// Every keystroke is one committed transaction (`sync.md`), so the
+/// journal is what typing waits for: on SQLite's compiled-in defaults —
+/// `delete` and `synchronous = FULL`, neither of them chosen here — that
+/// commit waits about 10 ms for the disk whether it carries 40 bytes or
+/// the whole note, and a write-ahead log at `NORMAL` takes the same
+/// commit to tens of microseconds. What the pair gives up is the last
+/// seconds of typing to a machine losing power or an OS panic
+/// ([ADR-0016](../../../../doc/adr/0016-snapshot-cadence-and-retention.md),
+/// revision of 2026-09-21); an app that is killed loses nothing, because
+/// the bytes are already the operating system's.
+///
+/// Like `secure_delete`, all three are properties of the **connection**,
+/// not of the file, so every `open` sets them.
+fn choose_the_journal(connection: &Connection) -> Result<(), StorageError> {
+    // A browser's pool VFS has no shared memory to keep the wal-index
+    // in, and SQLite only takes a write-ahead log without one while the
+    // pager holds the file exclusively. The core opens exactly one
+    // connection per worker (ADR-0038 r5), so the lock costs nothing it
+    // was using — and it has to be taken before the journal mode, which
+    // is when the pager reads it.
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    connection.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+    let ask = "PRAGMA journal_mode = WAL";
+    let granted: String = connection.query_row(ask, [], |row| row.get(0))?;
+    // The pragma answers the mode in force rather than failing, so a
+    // database that would not take the log reads as a success unless the
+    // answer is looked at. A database held in memory has no journal to
+    // choose and says `memory`, which is not a refusal: nothing it holds
+    // outlives the process either way.
+    let taken = granted.eq_ignore_ascii_case("wal")
+        || granted.eq_ignore_ascii_case("memory");
+    if !taken {
+        return Err(StorageError::JournalModeRefused { granted });
+    }
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    Ok(())
 }
 
 /// Every table this database holds, SQLite's own bookkeeping aside.
@@ -149,6 +236,10 @@ fn table_names(connection: &Connection) -> Result<Vec<String>, StorageError> {
 pub enum StorageError {
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
+    /// The database is running on a journal the core did not ask for,
+    /// which is a durability and a speed it did not choose.
+    #[error("the database would not take journal_mode wal; it is on {granted}")]
+    JournalModeRefused { granted: String },
     /// The file was written by a newer core than this one.
     #[error(
         "the database is at schema version {found}, this build knows {known}"
@@ -162,4 +253,60 @@ pub enum StorageError {
     /// happens outside a dedicated worker or without OPFS.
     #[error("the OPFS VFS could not be installed: {0}")]
     Vfs(String),
+}
+
+/// `journal_mode` is readable from any connection to the file, but
+/// `synchronous` is a property of the connection alone, so what `open`
+/// left in force is only visible from inside the crate.
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn a_file() -> String {
+        let path = std::env::temp_dir().join(format!(
+            "keepclone-journal-{}-{:?}.sqlite",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        // The log and its index are files beside the database, and a
+        // stale one would be read as this database's own.
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        path.to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_file_the_core_opened_is_on_a_write_ahead_log_at_normal_sync() {
+        let location = a_file();
+        let storage = Storage::open(&location).unwrap();
+
+        let journal: String = storage
+            .connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        let synchronous: i64 = storage
+            .connection
+            .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .unwrap();
+
+        assert_eq!(journal, "wal");
+        // 1 is NORMAL; the compiled-in default this replaces is 2, FULL.
+        assert_eq!(synchronous, 1);
+        let _ = std::fs::remove_file(&location);
+    }
+
+    #[test]
+    fn a_database_held_in_memory_keeps_its_own_journal_and_is_not_refused() {
+        let storage = Storage::open(":memory:").unwrap();
+
+        let journal: String = storage
+            .connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+
+        assert_eq!(journal, "memory");
+    }
 }

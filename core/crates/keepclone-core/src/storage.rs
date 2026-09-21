@@ -50,6 +50,14 @@ impl Storage {
         Ok(self.0.clear_account_data()?)
     }
 
+    /// Empties the write-ahead log into the database, as the sync pass
+    /// does on every pass; answers whether it was emptied, which a log
+    /// something is still reading is not
+    /// (`core/doc/architecture/storage.md`).
+    pub fn checkpoint(&mut self) -> Result<bool, StorageError> {
+        Ok(self.0.checkpoint()? == keepclone_storage::Checkpoint::Emptied)
+    }
+
     pub fn close(self) -> Result<(), StorageError> {
         Ok(self.0.close()?)
     }
@@ -101,6 +109,12 @@ impl From<keepclone_storage::StorageError> for StorageError {
         use keepclone_storage::StorageError as Inner;
         match error {
             Inner::Sqlite(inner) => Self::Database(inner.to_string()),
+            // A refused journal mode is a database a shell cannot use,
+            // and it reads as one: the message names the mode that is in
+            // force, and no caller can do anything but say so.
+            refused @ Inner::JournalModeRefused { .. } => {
+                Self::Database(refused.to_string())
+            }
             Inner::SchemaAhead { found, known } => {
                 Self::SchemaAhead { found, known }
             }

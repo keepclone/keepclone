@@ -84,10 +84,11 @@ what arrived, so the output names the step that died.
 `index.html` spawns a module worker in `full` mode, terminates it, spawns
 a fresh one in `storage` mode and combines the two reports. `worker.js`
 is the reference for driving a vector file through a binding: init,
-`openStorage` on OPFS, migrate, bump a counter row, then each vector
-file through the wasm module — the aad-mismatch entry expected to refuse,
-the wrong secret expected to be `WrongSecret` and nothing more — and
-`performance.now()` around the settled-cost unlock.
+`openStorage` on OPFS, migrate, bump a counter row, time a hundred
+committed writes, then each vector file through the wasm module — the
+aad-mismatch entry expected to refuse, the wrong secret expected to be
+`WrongSecret` and nothing more — and `performance.now()` around the
+settled-cost unlock.
 
 ```yaml
 verdict:                    # what exit 0 means
@@ -95,13 +96,21 @@ verdict:                    # what exit 0 means
   workerIsolated: true        and inside the worker
   bothWorkersFinished: true
   onOpfsVfs: true             vfs: "opfs-sahpool"
-  migratedToLatest: true     migratedTo: 2, the storage crate's
+  migratedToLatest: true     migratedTo: 5, the storage crate's
                               LATEST_VERSION, pinned in check.mjs
   rowSurvivedWorkerReload: true   counterBefore: 1, counterAfter: 2
                                   in the second worker
   everyVectorFilePassed: true
   unlockTimed: true           unlockMs at m=65536 t=2 p=1
+  writeTimed: true            write.medianMs over 100 metaSet calls
 ```
+
+**Two of those are timings the verdict only checks were taken**, since a
+bound in milliseconds on somebody else's machine is a check that fails
+for the wrong reason. The write is one row in one committed
+transaction, which is what an editor operation writes, so it is the
+browser's half of what a keystroke waits for
+([`storage.md`](storage.md#what-a-keystroke-waits-for)).
 
 Playwright is not the driver — stock Firefox cannot be driven by it, and
 `firefox --headless <url>` plus `chrome --headless=new <url>` need none.

@@ -181,6 +181,15 @@ impl Storage {
         Ok(self.0.meta_set(key, value)?)
     }
 
+    /// Empties the write-ahead log into the database, which is what a
+    /// sync pass does on this file (`doc/architecture/storage.md`).
+    /// Answers whether the log was emptied or something was still
+    /// reading it. Exposed so the browser check can time it here, where
+    /// the file system is the one that differs.
+    pub fn checkpoint(&mut self) -> Result<bool, JsError> {
+        Ok(self.0.checkpoint()?)
+    }
+
     /// Closes the file and frees the handle; the JavaScript object is
     /// unusable afterwards.
     pub fn close(self) -> Result<(), JsError> {

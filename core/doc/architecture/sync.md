@@ -341,6 +341,78 @@ checkpointed. So local bytes are `export_local`, Loro's full snapshot
 not export. Compaction moves that root forward only when nothing exports
 from behind it.
 
+## A pass ends by emptying the write-ahead log
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/pass.rs
+    - core/crates/keepclone-storage/src/lib.rs
+```
+
+Whatever the pass did — completed, refused, ended offline or returned an
+error — it finishes by copying the write-ahead log into the database and
+truncating it. It is the device's own business rather than the
+account's: it bounds what a power cut may take to one pass instead of
+SQLite's thousand-page threshold, and it takes with it the freed page
+images `secure_delete` zeroed in the database and the log went on
+holding. Both reasons hold for a device that never reached the server,
+which is why it is outside every early return.
+
+**A log that will not empty is not a pass that failed.** Something still
+reading leaves it where it is and the next pass asks again; a database
+that refuses outright refuses the next write too, which is where a
+caller finds out. A pass that pulled, pushed and sealed does not call
+itself failed because the log could not be tidied.
+[`storage.md`](storage.md#what-a-keystroke-waits-for) has the numbers
+and the citations.
+
+## An open record's document is kept decoded between keystrokes
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-sync/src/apply.rs
+    - core/crates/keepclone-sync/src/fork.rs
+    - core/crates/keepclone-sync/src/seal.rs
+    - core/crates/keepclone-sync/src/compact.rs
+    - core/crates/keepclone-sync/src/rebuild.rs
+    - core/crates/keepclone-sync/src/fetch.rs
+    - core/crates/keepclone-sync/src/account_records.rs
+```
+
+`merge_edit` merges the caller's edit into the **stored** document
+rather than replacing it, so rows a pass imported while the caller held
+its copy survive. Rebuilding that document from `sync_records.document`
+costs 152 µs on a short note and 961 µs on a 100 KB one, and an editor
+operation pays it on every character — it is the one term of a keystroke
+that grows with the note. So the engine keeps the decoded document of a
+record in `open_records`, and a keystroke merges into the copy.
+
+**The copy is keyed by the row it was decoded from, not by a promise to
+invalidate it.** Seven other places write a record row — a pull
+(`apply.rs`), a fork reset, a seal, a compaction, a rebuild, a fetch and
+an account record's own repair — and none of them is handed the copy or
+has to remember to drop it: a copy is used only where
+`sync_records.document` is still byte for byte what it was decoded from,
+and every one of those writes different bytes there. A missed
+invalidation is therefore impossible by construction; what a changed row
+costs is one decode. `SyncEngine::documents_decoded` counts them, which
+is what the tests assert on rather than a time.
+
+**It is a cache of the stored bytes and never a second live document.**
+`Sealer::seal_as` still builds its own document from the row, so *A seal
+never touches the live session*
+([`application-api.md`](application-api.md)) is unchanged, and so is
+what makes an undo stack survive a pass. Compaction still skips every
+open record, and `close` drops the copy, so a compaction never meets
+one.
+
+**One slot, not a map.** A shell holds one note open at a time; a write
+of another record takes the slot. The cost of that is a decode, which is
+what a write of an unopened record pays anyway.
+
 ## Only the device behind the horizon forks
 
 ```yaml

@@ -130,6 +130,135 @@ impl Edited<'_> {
     }
 }
 
+/// The decoded document of the record an editor is writing, kept so a
+/// keystroke need not rebuild it from the stored bytes: that decode is
+/// the one term of an editor operation that grows with the note — 152 µs
+/// on a short one against 961 µs on a 100 KB one
+/// (`core/doc/architecture/storage.md`).
+///
+/// It is a cache of the **stored** bytes and never a second live
+/// document. A seal builds its own from the row
+/// (`application-api.md`, "A seal never touches the live session"), and
+/// so do a pull, a fork, a compaction, a rebuild and a fetch; none of
+/// them is handed this copy, and none of them has to remember to drop
+/// it, because a copy is only used where the row is still byte for byte
+/// what it was decoded from.
+pub(crate) struct KeptDocument {
+    record_id: String,
+    /// The row's `document` column, exactly as this copy came from it.
+    /// Every other writer of that row writes different bytes there, so
+    /// comparing them is the invalidation — and a missed one costs a
+    /// decode rather than an edit, because the copy is simply not used.
+    stored: Vec<u8>,
+    document: RecordDocument,
+}
+
+/// One slot, because a shell holds one note open at a time. A write of
+/// another record takes the slot rather than growing a second entry, so
+/// what this keeps in memory is one document and not a session's worth.
+#[derive(Default)]
+pub(crate) struct KeptDocuments {
+    slot: Option<KeptDocument>,
+    decoded: u64,
+}
+
+impl KeptDocuments {
+    /// The copy of `record_id` when `stored` is still the row it was
+    /// decoded from. It is taken out, and comes back through
+    /// [`KeptDocuments::keep`] once the caller has written.
+    fn take(
+        &mut self,
+        record_id: &str,
+        stored: &[u8],
+    ) -> Option<RecordDocument> {
+        let kept = self.slot.take()?;
+        let describes_the_row =
+            kept.record_id == record_id && kept.stored == stored;
+        describes_the_row.then_some(kept.document)
+    }
+
+    /// Keeps `document` as the decoding of `stored`, which the caller
+    /// has just written as the record's row.
+    fn keep(
+        &mut self,
+        record_id: &str,
+        stored: Vec<u8>,
+        document: RecordDocument,
+    ) {
+        self.slot = Some(KeptDocument {
+            record_id: record_id.to_owned(),
+            stored,
+            document,
+        });
+    }
+
+    fn forget(&mut self, record_id: &str) {
+        let kept = self.slot.as_ref();
+        if kept.is_some_and(|kept| kept.record_id == record_id) {
+            self.slot = None;
+        }
+    }
+}
+
+/// What one merge may do with the engine's copy of a document, and where
+/// it counts a document it had to rebuild.
+///
+/// A merge that is not a shell's edit at all — an account record's own
+/// repair inside a pass — carries [`Kept::none`] and touches neither.
+pub(crate) struct Kept<'a> {
+    documents: Option<&'a mut KeptDocuments>,
+    /// A shell holds this record open, so the copy may be reused and the
+    /// document written left for the next keystroke.
+    open: bool,
+}
+
+impl<'a> Kept<'a> {
+    /// A shell's edit of `record_id`, `open` saying whether a shell
+    /// holds it open.
+    pub(crate) fn editing(
+        documents: &'a mut KeptDocuments,
+        open: bool,
+    ) -> Self {
+        Self {
+            documents: Some(documents),
+            open,
+        }
+    }
+
+    pub(crate) fn none() -> Self {
+        Self {
+            documents: None,
+            open: false,
+        }
+    }
+
+    fn take(
+        &mut self,
+        record_id: &str,
+        stored: &[u8],
+    ) -> Option<RecordDocument> {
+        if !self.open {
+            return None;
+        }
+        self.documents.as_mut()?.take(record_id, stored)
+    }
+
+    fn count_a_decode(&mut self) {
+        if let Some(documents) = self.documents.as_mut() {
+            documents.decoded += 1;
+        }
+    }
+
+    fn keep(self, record_id: &str, stored: Vec<u8>, document: RecordDocument) {
+        if !self.open {
+            return;
+        }
+        if let Some(documents) = self.documents {
+            documents.keep(record_id, stored, document);
+        }
+    }
+}
+
 /// Every record's rows, sealed, sent and applied, against one server.
 ///
 /// It owns the database while it lives; [`SyncEngine::into_storage`]
@@ -155,6 +284,8 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) last_storage_read: Option<i64>,
     pub(crate) last_completed_pass: Option<i64>,
     pub(crate) open_records: BTreeSet<String>,
+    /// The decoded document of an open record, for the next keystroke.
+    pub(crate) kept: KeptDocuments,
     pub(crate) reset_records: BTreeSet<String>,
     /// A pull has reached the end of the log in this process: what the
     /// full copy waits for (ADR-0014 §8).
@@ -201,6 +332,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             last_storage_read: None,
             last_completed_pass: None,
             open_records: BTreeSet::new(),
+            kept: KeptDocuments::default(),
             reset_records: BTreeSet::new(),
             pulled_to_end: false,
             wanted_blobs: BTreeMap::new(),
@@ -231,6 +363,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             last_storage_read: self.last_storage_read,
             last_completed_pass: self.last_completed_pass,
             open_records: self.open_records,
+            kept: self.kept,
             reset_records: self.reset_records,
             pulled_to_end: self.pulled_to_end,
             wanted_blobs: self.wanted_blobs,
@@ -370,12 +503,17 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let default_cadence = self.config.cadence_millis;
         let settings_id = self.settings_id.clone();
         let peer = self.peer;
+        let open = &self.open_records;
+        let kept = &mut self.kept;
         self.storage.transaction(|db| {
             let cadence =
                 cadence_millis(db, peer, &settings_id, default_cadence)?;
             for (record_id, edited) in edits {
+                let held = open.contains(*record_id);
+                let kept = Kept::editing(&mut *kept, held);
+                let due = now + cadence;
                 let changed =
-                    merge_edit(db, peer, record_id, edited, now + cadence)?;
+                    merge_edit(db, peer, record_id, edited, due, kept)?;
                 if changed && removing_a_name.contains(record_id) {
                     store::mark_cut_due(db, record_id)?;
                 }
@@ -390,10 +528,23 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.open_records.insert(record_id.to_owned());
     }
 
+    /// How many times storing an edit had to rebuild the record's
+    /// document from its stored bytes — the term that grows with the
+    /// note ([`KeptDocument`]).
+    ///
+    /// A record no shell has opened pays it on every write. One a shell
+    /// holds open pays it once, and again only when something else wrote
+    /// the row in between, which is what makes an editor operation cost
+    /// the same on a long note as on a short one.
+    pub fn documents_decoded(&self) -> u64 {
+        self.kept.decoded
+    }
+
     /// The record is closed: an edit it owes is due now rather than after
-    /// the cadence.
+    /// the cadence, and the document kept for its keystrokes is dropped.
     pub fn close(&mut self, record_id: &str) -> Result<(), SyncError> {
         self.open_records.remove(record_id);
+        self.kept.forget(record_id);
         let now = self.clock.now_millis();
         self.storage
             .transaction(|db| bring_due_forward(db, record_id, now))
@@ -454,12 +605,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let default_cadence = self.config.cadence_millis;
         let settings_id = self.settings_id.clone();
         let peer = self.peer;
+        let held = self.open_records.contains(note_id);
+        let kept = Kept::editing(&mut self.kept, held);
         self.storage.transaction(|db| {
             blobs::store_sealed(db, address, bytes, now)?;
             let cadence =
                 cadence_millis(db, peer, &settings_id, default_cadence)?;
             let edited = Edited::Note(edited);
-            merge_edit(db, peer, note_id, &edited, now + cadence)?;
+            merge_edit(db, peer, note_id, &edited, now + cadence, kept)?;
             Ok(())
         })
     }
@@ -482,11 +635,13 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         let default_cadence = self.config.cadence_millis;
         let settings_id = self.settings_id.clone();
         let peer = self.peer;
+        let held = self.open_records.contains(note_id);
+        let kept = Kept::editing(&mut self.kept, held);
         self.storage.transaction(|db| {
             let cadence =
                 cadence_millis(db, peer, &settings_id, default_cadence)?;
             let edited = Edited::Note(edited);
-            merge_edit(db, peer, note_id, &edited, now + cadence)?;
+            merge_edit(db, peer, note_id, &edited, now + cadence, kept)?;
             if is_address(address)
                 && !blobs::addresses_notes_name(db, peer)?.contains(address)
             {
@@ -749,12 +904,19 @@ fn bring_due_forward(
 /// Merges one edit into the stored record and schedules it `due_at`;
 /// answers whether the merge changed anything. A record this device had
 /// no row of is one it created.
+///
+/// `kept` is the engine's copy of the document: the merge takes it when
+/// the record is open and the copy still describes the stored row, and
+/// leaves the document it wrote there for the next keystroke. Every
+/// writer of a record row anywhere else leaves a copy that no longer
+/// matches the row, which the next merge throws away.
 pub(crate) fn merge_edit(
     db: &Connection,
     peer: u64,
     record_id: &str,
     edited: &Edited<'_>,
     due_at: i64,
+    mut kept: Kept<'_>,
 ) -> Result<bool, SyncError> {
     let record_type = edited.record_type();
     let mut record = match store::record(db, record_id)? {
@@ -770,19 +932,40 @@ pub(crate) fn merge_edit(
     if record.record_type != record_type.wire_name() {
         return Err(SyncError::TypeMismatch);
     }
-    let mut document = if record.document.is_empty() {
-        RecordDocument::blank(peer, record_type)
-    } else {
-        RecordDocument::from_local(peer, record_type, &record.document)?
+    let mut document = match kept.take(record_id, &record.document) {
+        Some(document) => document,
+        None => {
+            kept.count_a_decode();
+            decoded(peer, record_type, &record.document)?
+        }
     };
     let edit = edited.export_delta(&document.version())?;
     if !document.import(&edit)?.applied {
+        // A delta that did not apply may have been kept as pending
+        // inside the document, which the row does not hold, so the copy
+        // is dropped rather than kept against a row it would no longer
+        // describe. A local edit always applies; this is the write of a
+        // document that changed nothing.
         return Ok(false);
     }
     record.document = document.to_local()?;
     record.due_at = Some(due_at);
     store::save_record(db, &record)?;
+    kept.keep(record_id, record.document, document);
     Ok(true)
+}
+
+/// The stored bytes as a document, or a blank one for a record this
+/// device holds no document of yet.
+fn decoded(
+    peer: u64,
+    record_type: RecordType,
+    stored: &[u8],
+) -> Result<RecordDocument, SyncError> {
+    if stored.is_empty() {
+        return Ok(RecordDocument::blank(peer, record_type));
+    }
+    Ok(RecordDocument::from_local(peer, record_type, stored)?)
 }
 
 /// How long an edit waits: the account's chosen cadence when the settings
@@ -831,4 +1014,62 @@ fn quarantine_details(
             app_version: row.app_version,
         })
         .collect())
+}
+
+/// The kept copy's own rule, where a test can hand it two rows that
+/// differ in a way a note cannot be made to differ on demand.
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    const A_PEER: u64 = 7;
+
+    fn a_document() -> RecordDocument {
+        RecordDocument::blank(A_PEER, RecordType::Note)
+    }
+
+    /// **The row is compared byte for byte, not by its length.** A
+    /// length is the cheap half of the check and the one a stale copy
+    /// would pass: a remote edit that replaces a character writes a row
+    /// of its own size, and using the copy against it would drop that
+    /// edit on the next keystroke.
+    #[test]
+    fn a_row_of_the_same_length_with_other_bytes_is_not_the_row_kept() {
+        let mut kept = KeptDocuments::default();
+        kept.keep("a-note", vec![1, 2, 3], a_document());
+
+        let taken = kept.take("a-note", &[1, 2, 4]);
+
+        assert!(taken.is_none());
+    }
+
+    #[test]
+    fn the_row_the_copy_was_decoded_from_is_the_row_kept() {
+        let mut kept = KeptDocuments::default();
+        kept.keep("a-note", vec![1, 2, 3], a_document());
+
+        assert!(kept.take("a-note", &[1, 2, 3]).is_some());
+    }
+
+    #[test]
+    fn another_records_row_is_never_the_row_kept() {
+        let mut kept = KeptDocuments::default();
+        kept.keep("a-note", vec![1, 2, 3], a_document());
+
+        assert!(kept.take("another-note", &[1, 2, 3]).is_none());
+    }
+
+    /// Taking the copy empties the slot, so a merge that fails part way
+    /// through leaves nothing behind to be used against a row it never
+    /// wrote.
+    #[test]
+    fn a_copy_that_was_taken_is_not_there_to_take_again() {
+        let mut kept = KeptDocuments::default();
+        kept.keep("a-note", vec![1, 2, 3], a_document());
+
+        assert!(kept.take("a-note", &[1, 2, 3]).is_some());
+        assert!(kept.take("a-note", &[1, 2, 3]).is_none());
+    }
 }

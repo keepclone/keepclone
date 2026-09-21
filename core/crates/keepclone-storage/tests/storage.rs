@@ -5,18 +5,30 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use keepclone_storage::{LATEST_VERSION, Storage, StorageError};
+use keepclone_storage::{Checkpoint, LATEST_VERSION, Storage, StorageError};
 
 static NEXT_FILE: AtomicU32 = AtomicU32::new(0);
 
+/// A database file of its own. The write-ahead log and its index are
+/// files beside it, and a stale one left by an earlier run would be read
+/// as this database's own, so all three go.
 fn temporary_location() -> String {
     let number = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
     let path: PathBuf = std::env::temp_dir().join(format!(
         "keepclone-storage-{}-{number}.sqlite",
         std::process::id()
     ));
-    let _ = std::fs::remove_file(&path);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
     path.to_str().unwrap().to_owned()
+}
+
+/// The database and the two files beside it.
+fn remove(location: &str) {
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{location}{suffix}"));
+    }
 }
 
 fn holds(bytes: &[u8], needle: &str) -> bool {
@@ -39,6 +51,45 @@ fn a_row_written_before_closing_is_read_after_reopening() {
         Some("the laptop")
     );
     let _ = std::fs::remove_file(&location);
+}
+
+/// **A process that is killed checkpoints nothing**, and the phone's
+/// session holds one connection open for the life of the process
+/// (`core/bindings/flutter/src/actor.rs`), so the ordinary way this
+/// database ends is a kill rather than a `close`. The row is then in the
+/// write-ahead log beside the database and not in the database itself,
+/// and the next `open` is what has to find it.
+///
+/// The pair is copied while the connection is open, because that is what
+/// a kill leaves behind: dropping the connection closes it cleanly, which
+/// checkpoints the log into the database and removes it.
+#[test]
+fn a_row_written_before_a_kill_is_read_back_from_the_log() {
+    let location = temporary_location();
+    let mut storage = Storage::open(&location).unwrap();
+    storage.migrate().unwrap();
+    storage.set("device_name", "the laptop").unwrap();
+
+    let killed = temporary_location();
+    std::fs::copy(&location, &killed).unwrap();
+    std::fs::copy(format!("{location}-wal"), format!("{killed}-wal")).unwrap();
+    // The log is where the row is: it carries frames, and the copy of
+    // the database alone would not answer.
+    assert!(std::fs::metadata(format!("{killed}-wal")).unwrap().len() > 0);
+    drop(storage);
+
+    let reopened = Storage::open(&killed).unwrap();
+
+    assert_eq!(
+        reopened.get("device_name").unwrap().as_deref(),
+        Some("the laptop")
+    );
+    assert_eq!(reopened.schema_version().unwrap(), LATEST_VERSION);
+    for path in [location, killed] {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{path}{suffix}"));
+        }
+    }
 }
 
 /// The value is big enough to spill out of its page and is overwritten by
@@ -67,6 +118,71 @@ fn a_value_overwritten_is_not_left_in_the_database_file() {
     // looking for something the file could never carry in the clear.
     assert!(holds(&file, "Groceries"));
     let _ = std::fs::remove_file(&location);
+}
+
+/// **`secure_delete` is not enough on its own.** It zeroes the freed
+/// page in the database, and the write-ahead log still carries what that
+/// page held before it was freed — so the name a user deleted for good
+/// is out of the `.sqlite` and in the `-wal`, which is where a phone's
+/// database ordinarily ends, since a killed process checkpoints nothing.
+/// Emptying the log is what takes the old image with it, and a sync pass
+/// is what does that (`core/doc/architecture/storage.md`).
+#[test]
+fn a_value_overwritten_is_in_neither_file_once_the_log_is_checkpointed() {
+    let location = temporary_location();
+    let mut storage = Storage::open(&location).unwrap();
+    storage.migrate().unwrap();
+    let removed = "Taxes-and-what-they-cost-";
+    storage.set("labels", &removed.repeat(500)).unwrap();
+    storage.set("labels", "Groceries").unwrap();
+
+    assert_eq!(storage.checkpoint().unwrap(), Checkpoint::Emptied);
+
+    let database = std::fs::read(&location).unwrap();
+    let log = std::fs::read(format!("{location}-wal")).unwrap();
+    assert!(
+        !holds(&database, removed),
+        "the database keeps the old page"
+    );
+    assert!(!holds(&log, removed), "the log keeps the old page");
+    // The same search finds what the row holds now, so it cannot pass by
+    // looking for something neither file could carry in the clear.
+    assert!(holds(&database, "Groceries"));
+    remove(&location);
+}
+
+/// A checkpoint is not something a caller has to succeed at. Whatever is
+/// still reading keeps the log where it is, and the pass that asked has
+/// lost nothing by it: the next one asks again.
+#[test]
+fn a_log_something_is_still_reading_is_busy_rather_than_an_error() {
+    let location = temporary_location();
+    let mut storage = Storage::open(&location).unwrap();
+    storage.migrate().unwrap();
+    storage.set("labels", "Groceries").unwrap();
+    let reader = rusqlite::Connection::open(&location).unwrap();
+    let mut statement = reader.prepare("SELECT value FROM meta").unwrap();
+    let mut rows = statement.query([]).unwrap();
+    rows.next().unwrap();
+
+    let held = storage.checkpoint().unwrap();
+
+    assert_eq!(held, Checkpoint::Busy);
+    drop(rows);
+    drop(statement);
+    drop(reader);
+    assert_eq!(storage.checkpoint().unwrap(), Checkpoint::Emptied);
+    remove(&location);
+}
+
+/// A database held in memory has no log to empty and says so rather than
+/// refusing, which is what lets a pass ask without asking first.
+#[test]
+fn a_database_held_in_memory_takes_a_checkpoint_without_complaining() {
+    let mut storage = Storage::open(":memory:").unwrap();
+    storage.migrate().unwrap();
+
+    assert_eq!(storage.checkpoint().unwrap(), Checkpoint::Emptied);
 }
 
 #[test]
@@ -109,6 +225,54 @@ fn a_file_from_a_newer_core_is_refused_rather_than_rewritten() {
             known: LATEST_VERSION
         })
     ));
+    let _ = std::fs::remove_file(&location);
+}
+
+/// An unnamed location is SQLite's temporary database, which cannot
+/// carry a write-ahead log: it answers `delete` and goes on working. It
+/// is the one database this build can reach that refuses, and it stands
+/// here for the case that matters — a file system whose VFS will not
+/// carry the log, where the core would otherwise be running on a
+/// durability and a speed nobody chose.
+#[test]
+fn a_database_that_will_not_take_the_write_ahead_log_is_refused_by_name() {
+    let refused = Storage::open("");
+
+    match refused {
+        Err(StorageError::JournalModeRefused { granted }) => {
+            assert_eq!(granted, "delete");
+        }
+        other => panic!("expected a named refusal, got {:?}", other.err()),
+    }
+}
+
+/// What a browser worker does to its own database: the pool VFS has no
+/// shared memory, so the connection holds the file exclusively. A second
+/// one must say so rather than look as though it opened.
+#[test]
+fn a_second_connection_to_a_file_held_exclusively_fails_loudly() {
+    let location = temporary_location();
+    let holder = rusqlite::Connection::open(&location).unwrap();
+    holder
+        .pragma_update(None, "locking_mode", "EXCLUSIVE")
+        .unwrap();
+    let _: String = holder
+        .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+        .unwrap();
+    holder.execute("CREATE TABLE held (a)", []).unwrap();
+
+    let second = Storage::open(&location);
+
+    let message = match second {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("a second connection opened the held file"),
+    };
+    assert!(message.contains("locked"), "{message}");
+
+    drop(holder);
+    // The same file opens once the holder has let go, so the refusal is
+    // the lock and not the file.
+    assert!(Storage::open(&location).is_ok());
     let _ = std::fs::remove_file(&location);
 }
 

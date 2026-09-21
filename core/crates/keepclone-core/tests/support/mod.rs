@@ -54,7 +54,12 @@ pub fn temporary_location() -> String {
         "keepclone-core-{}-{number}.sqlite",
         std::process::id()
     ));
-    let _ = std::fs::remove_file(&path);
+    // The write-ahead log and its index are files beside the database,
+    // and a stale one left by an earlier run would be read as this
+    // database's own, so all three go.
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
     path.to_str().unwrap_or_default().to_owned()
 }
 

@@ -4,7 +4,10 @@
 // parsed from frontend/nginx.conf, never copied, so the check and the
 // deployment cannot drift apart — launches the browser on a throwaway
 // profile, waits for the page to post its result, prints it as YAML and
-// exits 0 only when every field passed.
+// exits 0 only when every field passed. Two of its numbers are timings
+// the verdict only checks it took at all: what the settled-cost unlock
+// costs in the worker, and what one committed write on OPFS costs, which
+// is what a keystroke waits for (core/doc/architecture/storage.md).
 //
 //   node core/bindings/wasm/check/check.mjs --browser firefox
 //   node core/bindings/wasm/check/check.mjs --browser chromium [--executable p]
@@ -25,7 +28,7 @@ const VECTORS = path.join(REPO, 'core', 'crates', 'keepclone-crypto', 'vectors')
 const NGINX_CONF = path.join(REPO, 'frontend', 'nginx.conf');
 const TIMEOUT_MS = 240_000;
 // keepclone-storage's LATEST_VERSION: a migration step moves both.
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 5;
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -161,6 +164,8 @@ function judge(result) {
     rowSurvivedWorkerReload: second.counterBefore !== null && second.counterBefore === first.counterAfter,
     everyVectorFilePassed: vectorFiles.length === 6 && vectorFiles.every((v) => v === 'passed'),
     unlockTimed: Number.isFinite(first.unlockMs),
+    writeTimed: Number.isFinite(first.write?.medianMs),
+    logEmptied: first.checkpoint?.emptied === true,
   };
 }
 

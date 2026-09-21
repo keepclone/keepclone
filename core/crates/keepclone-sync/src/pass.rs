@@ -20,6 +20,8 @@
 //!                            interleaved
 //! 12 compact                 notes whose checkpoint is stored, and which
 //!                            nothing owes or holds open
+//! 13 empty the log           the write-ahead log into the database,
+//!                            however the pass ended
 //! ```
 //!
 //! **The blob deletes go first**, before the pull and the push: on a
@@ -37,6 +39,12 @@
 //! shell's live session, so an undo stack and its anchors survive it;
 //! step 12 is the one that reopens a document, and it still skips
 //! everything open.
+//!
+//! **Step 13 is the device's own, not the account's.** It bounds what a
+//! power cut may take to one pass, and it takes the freed page images
+//! the log keeps with it — both of which are true whether or not the
+//! pass reached the server, so it runs on every ending
+//! (`core/doc/architecture/storage.md`).
 //!
 //! **Pull before a checkpoint.** A checkpoint names the position its
 //! writer had pulled through, and the server deletes the record's deltas
@@ -74,8 +82,21 @@ pub(crate) type Step = ControlFlow<PassOutcome>;
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// One pass: everything owed that is due goes out, everything the
-    /// account has that this device lacks comes in.
+    /// account has that this device lacks comes in, and the write-ahead
+    /// log is emptied into the database.
+    ///
+    /// **The log is emptied however the pass ended**, a refusal and an
+    /// error included: a device that could not reach the server still
+    /// typed, and both things the checkpoint is for are the device's own
+    /// — the window a power cut may take, and the freed page images the
+    /// log keeps (`core/doc/architecture/storage.md`).
     pub async fn sync_pass(&mut self) -> Result<PassOutcome, SyncError> {
+        let outcome = self.pass().await;
+        self.empty_the_log();
+        outcome
+    }
+
+    async fn pass(&mut self) -> Result<PassOutcome, SyncError> {
         self.pass_moved = PassMoved::default();
         if let Some(stopped) = self.stopped()? {
             return Ok(stopped);
@@ -118,6 +139,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// queued for the next start. No checkpoint is written without a
     /// pull in the same flush.
     pub async fn flush_on_exit(&mut self) -> Result<PassOutcome, SyncError> {
+        let outcome = self.exit_flush().await;
+        self.empty_the_log();
+        outcome
+    }
+
+    async fn exit_flush(&mut self) -> Result<PassOutcome, SyncError> {
         self.pass_moved = PassMoved::default();
         if let Some(stopped) = self.stopped()? {
             return Ok(stopped);
@@ -134,6 +161,19 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             return self.seal_gate_and_push(Checkpoints::Allowed).await;
         }
         self.seal_gate_and_push(Checkpoints::Forbidden).await
+    }
+
+    /// Copies the write-ahead log into the database and empties it.
+    ///
+    /// **Neither outcome is the pass's to report.** Something still
+    /// reading leaves the log where it is, and the next pass asks again;
+    /// a database that refuses outright will refuse the next write too,
+    /// which is where a caller finds out. What must not happen is a pass
+    /// that pulled, pushed and sealed calling itself failed because the
+    /// log could not be tidied — the edits are stored and sent either
+    /// way.
+    fn empty_the_log(&mut self) {
+        let _ = self.storage.checkpoint();
     }
 
     async fn seal_gate_and_push(

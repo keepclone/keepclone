@@ -10,7 +10,7 @@ built_note: >-
   compaction behind a checkpoint's pulled position (F101), and the
   horizon in the core (F098); the history view is not (F089)
 decided: 2026-08-01
-revised: [2026-09-10, 2026-09-12, 2026-09-16, 2026-09-17]
+revised: [2026-09-10, 2026-09-12, 2026-09-16, 2026-09-17, 2026-09-21]
 rationale:
   - id: r1
     kind: preference
@@ -63,6 +63,8 @@ alternatives:
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0016
 binds:
+  - core/crates/keepclone-storage/src/lib.rs
+  - core/doc/architecture/storage.md
   - frontend/lib/sync/data/snapshot_queue.dart
   - frontend/lib/sync/data/scheduled_snapshots_table.dart
   - doc/architecture/history.md
@@ -145,6 +147,68 @@ compaction behind a checkpoint is what bounds a record's rows. The
 endpoint stays on the server.
 
 ## Revisions
+
+- **2026-09-21** — *No edit stays only in memory* stands; what "written
+  down" promises against is now stated, and is smaller (task `T024`).
+
+  Every trigger above exists so that an edit reaches the disk rather than
+  waiting in a buffer, and that is unchanged: an editor operation is
+  still written and committed before the editor answers, with no
+  debounce, no write-behind and no flush to miss. What changed is the
+  promise the *commit* makes.
+
+  SQLite was running on its compiled-in defaults — `journal_mode =
+  delete`, `synchronous = FULL` — which nothing in this project had
+  chosen. Under them one commit waits for the disk whatever it carries,
+  and that wait is a whole frame: 14.3 ms per character natively and
+  7.6–13.4 ms in a browser worker on OPFS. It is per transaction, not
+  per byte, so nothing that makes the write smaller moves it.
+  `Storage::open` now asks for a write-ahead log at `synchronous =
+  NORMAL`, which takes the same commit to 77 µs natively and 0.08–0.18 ms
+  in a browser.
+
+  **What that gives up:** under `NORMAL` a commit in a write-ahead log
+  is not synced at all — SQLite's own words, where it defines the flags:
+  *"with synchronous=NORMAL in WAL mode, transaction commit is not
+  synced"* (`sqlite3.c:60219`), the fsync happening in the checkpoint
+  instead (`:69612`). An app that is killed, a tab that closes and a
+  process that crashes lose nothing — the bytes are the operating
+  system's by then, which is exactly what the 2026-08-07 entry needed —
+  but a machine losing power or an OS panic may take **everything since
+  the last checkpoint**.
+
+  **So the window is bounded by the core and not by SQLite.** Left
+  alone, SQLite checkpoints after a thousand pages (`sqlite3.c:14856`;
+  neither build script overrides it), which at one or two pages a
+  keystroke is minutes of typing and is not what was decided here. The
+  core therefore empties the log itself **at the end of every sync pass**
+  and on a clean close, so the window is *one sync pass, or a thousand
+  pages, whichever comes first* — a pass being five seconds after the
+  last (`application/sync.rs`). That is the "seconds" this decision was
+  taken on, and it is now a mechanism rather than a hope.
+
+  That window was weighed against the product this app is measured
+  against: Keep's editor promises *eventually saved in Drive*, never
+  *this character is on the disk before the cursor moves*, so the weaker
+  promise is not weaker than Keep's.
+
+  **The same checkpoint is what keeps a deleted name deleted.**
+  `secure_delete` zeroes a freed page in the database and the log goes
+  on carrying what that page held, so the cut
+  [ADR-0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md) r13
+  makes — a name the user deleted for good may not stay readable in the
+  record's history — reached one of the two files until the log was
+  emptied. It now holds of both, one pass after the write.
+
+  The alternative that would have kept the old promise is a debounce or
+  a write-behind buffer, and it was refused here for the reason this
+  record already gives: it loses the window's worth of characters to
+  exactly the kill that fires no trigger. Weaker durability against a
+  power cut is a smaller loss than losing an edit to a kill.
+
+  The cadence, the triggers and the dirty set are untouched. What a
+  keystroke costs, and what the two pragmas are, is
+  [`core/doc/architecture/storage.md`](../../core/doc/architecture/storage.md).
 
 - **2026-09-17** — Retention is built on the server (`F101`): a checkpoint
   push deletes its record's deltas at or below the position it carries and

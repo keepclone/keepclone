@@ -55,6 +55,31 @@ async function listOpfsRoot() {
   return names.sort();
 }
 
+// What one committed transaction costs on OPFS. `metaSet` is one row in
+// one transaction, which is what an editor operation writes, so this is
+// the browser half of the keystroke cost the core is measured on
+// natively (core/doc/architecture/storage.md).
+function timedWrites(storage, writes) {
+  const samples = [];
+  for (let index = 0; index < writes; index += 1) {
+    const started = performance.now();
+    storage.metaSet('write-cost', String(index));
+    samples.push(performance.now() - started);
+  }
+  samples.sort((a, b) => a - b);
+  const at = (share) => Number(samples[Math.floor(samples.length * share)].toFixed(3));
+  return { writes, medianMs: at(0.5), slowestMs: Number(samples[writes - 1].toFixed(3)) };
+}
+
+// What emptying the write-ahead log costs on OPFS, which a sync pass
+// pays once a pass and a keystroke never does. Taken after the writes
+// above, so the log carries what a burst of them leaves in it.
+function timedCheckpoint(storage) {
+  const started = performance.now();
+  const emptied = storage.checkpoint();
+  return { emptied, ms: Number((performance.now() - started).toFixed(3)) };
+}
+
 async function runStorage() {
   step('open');
   const storage = await core.openStorage(DATABASE);
@@ -66,6 +91,10 @@ async function runStorage() {
   report.counterBefore = before === undefined ? null : Number(before);
   report.counterAfter = (report.counterBefore ?? 0) + 1;
   storage.metaSet('counter', String(report.counterAfter));
+  step('write cost');
+  report.write = timedWrites(storage, 100);
+  step('checkpoint cost');
+  report.checkpoint = timedCheckpoint(storage);
   storage.close();
   report.opfsEntries = await listOpfsRoot();
 }

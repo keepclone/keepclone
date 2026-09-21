@@ -272,6 +272,34 @@ cd core && cargo test --release -p keepclone-sync --test attachments \
     -- --ignored --nocapture
 ```
 
+### `cd core && cargo test --release -p keepclone-sync --test editor_write_cost -- --ignored --nocapture --test-threads=1`
+
+**Who** both · **Reference**
+[`core/doc/architecture/storage.md`](../core/doc/architecture/storage.md#what-a-keystroke-waits-for)
+
+What one editor operation costs: the whole operation on a 200-byte, a
+5 KB and a 100 KB note, on a file, on tmpfs and in memory; the same
+40-byte commit under each journal and synchronous pair, which is what
+says the wait is per transaction rather than per byte; what emptying the
+write-ahead log costs, which a pass pays and a keystroke does not; and
+what a typed character adds to the stored snapshot, typed in sequence at
+one caret and scattered across the note. It prints and asserts nothing,
+so it is `#[ignore]`d and `--nocapture` is what makes the numbers
+visible.
+
+**`--test-threads=1` is not optional.** Run in parallel the cases stall
+each other and every number moves by up to a factor of two — which is
+how the preparation that produced these first nearly mis-attributed the
+whole finding. Release, because a debug Loro is a different document
+library. Run it when the storage layer, the merge on an edit or the
+document encoding changes, and write the new numbers onto the page
+above.
+
+```sh
+cd core && cargo test --release -p keepclone-sync \
+    --test editor_write_cost -- --ignored --nocapture --test-threads=1
+```
+
 ### `cd frontend && CRYPTO_VECTORS_WRITE=1 fvm flutter test test/core/crypto_vectors_test.dart`
 
 **Who** both · **Reference**
