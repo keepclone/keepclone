@@ -739,8 +739,8 @@ fn a_note_created_through_the_api_is_left_closed() {
     let Reply::NoteCreated { note_id } = created else {
         panic!("the note was not created: {created:?}");
     };
-    // A note a session holds open is pushed by no pass, so a note this
-    // command left open would never reach another device.
+    // An anchor is a session's, so only a note no session holds refuses
+    // one. This is what says the command left the note closed.
     let account = shell.into_account();
     assert!(account.note_anchor(&note_id, 0).is_err());
 }
@@ -1067,8 +1067,10 @@ fn a_note_created_through_the_api_reaches_the_other_device() {
             outcome: PassOutcome::Completed,
         }
     );
-    // A note a session holds open is pushed by no pass, so this is what
-    // says the command left it closed.
+    // That the note was left closed is
+    // `a_note_created_through_the_api_is_left_closed`'s claim, which the
+    // anchor refusal is what still distinguishes: every pass seals an
+    // open note too, so arriving here says nothing about it.
     assert!(phone.note(&note_id).is_ok());
 }
 

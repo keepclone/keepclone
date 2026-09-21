@@ -25,10 +25,12 @@ pub(super) const SECONDS_A_DAY: i64 = 24 * 60 * 60;
 impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// Creates a note and closes it.
     ///
-    /// **Closed, although Keep opens the editor on a new note**: a note a
-    /// session holds open is pushed by no pass, so one left open here
-    /// would never reach the account's other devices. Opening the editor
-    /// is a command of its own, and the shell sends it next.
+    /// **Closed, although Keep opens the editor on a new note**: whether
+    /// an editor exists is the shell's to decide, and a session the core
+    /// opened on its own would hold an undo stack and anchors no screen
+    /// asked for and none would ever close. Opening the editor is
+    /// [`crate::application::Command::OpenNote`], and the shell sends it
+    /// next.
     pub(super) fn create_note(&mut self) -> Reply {
         let note_id = match self.account.create_note() {
             Ok(note_id) => note_id,

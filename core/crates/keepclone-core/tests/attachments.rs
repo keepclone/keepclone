@@ -12,61 +12,23 @@ mod support;
 
 use fake_server::FakeServer;
 use keepclone_core::{
-    Account, AccountError, Enrolment, Image, ImageUnreadable, KEYRING_ENTRY,
-    MAX_PIXELS, MAX_PLAINTEXT_BYTES, PictureSize, ServerConfig, Storage,
-    SystemClock,
+    Account, AccountError, AttachmentRef, Enrolment, KEYRING_ENTRY, MAX_PIXELS,
+    MAX_PLAINTEXT_BYTES, ServerConfig, Storage, SystemClock,
 };
 use keepclone_crypto::keyring::Keyring;
 use support::{FakeSecureStore, block_on, temporary_location};
 
-/// The platform's measurement, in memory: it answers one size for every
-/// picture, or refuses.
-///
-/// Hand-written rather than generated, and it records what it was asked,
-/// so a test can say that a refusal never reached the decoder.
-struct FakeImage {
-    size: PictureSize,
-    refusal: Option<String>,
-    measured: std::cell::RefCell<Vec<usize>>,
-}
-
-impl FakeImage {
-    fn sized(width: u32, height: u32) -> Self {
-        Self {
-            size: PictureSize { width, height },
-            refusal: None,
-            measured: std::cell::RefCell::new(Vec::new()),
-        }
-    }
-
-    fn refusing(reason: &str) -> Self {
-        Self {
-            size: PictureSize {
-                width: 1,
-                height: 1,
-            },
-            refusal: Some(reason.to_owned()),
-            measured: std::cell::RefCell::new(Vec::new()),
-        }
-    }
-
-    /// The byte lengths it was asked to measure, in order.
-    fn measured(&self) -> Vec<usize> {
-        self.measured.borrow().clone()
-    }
-}
-
-impl Image for FakeImage {
-    async fn measure(
-        &self,
-        bytes: &[u8],
-    ) -> Result<PictureSize, ImageUnreadable> {
-        self.measured.borrow_mut().push(bytes.len());
-        match &self.refusal {
-            Some(reason) => Err(ImageUnreadable::new(reason.clone())),
-            None => Ok(self.size),
-        }
-    }
+/// What a shell's picker hands over: the bytes, and the size its
+/// platform decoder measured. The declared type is what a picker would
+/// say about a PNG.
+fn attach(
+    account: &mut Account<FakeServer, SystemClock>,
+    note_id: &str,
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<AttachmentRef, AccountError> {
+    account.attach_picture(note_id, bytes, width, height, "image/png")
 }
 
 fn server_config() -> ServerConfig {
@@ -111,10 +73,8 @@ fn a_picture_attached_comes_back_byte_for_byte() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
     let bytes = png(b"the first picture");
-    let image = FakeImage::sized(640, 480);
 
-    let entry =
-        block_on(account.attach_picture(&note_id, &bytes, &image)).unwrap();
+    let entry = attach(&mut account, &note_id, &bytes, 640, 480).unwrap();
 
     assert_eq!(entry.mime, "image/png");
     assert_eq!(entry.width, Some(640));
@@ -127,10 +87,8 @@ fn a_picture_attached_comes_back_byte_for_byte() {
 fn the_entry_the_picture_left_is_on_the_note() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
-    let image = FakeImage::sized(12, 34);
 
-    let entry =
-        block_on(account.attach_picture(&note_id, &png(b"x"), &image)).unwrap();
+    let entry = attach(&mut account, &note_id, &png(b"x"), 12, 34).unwrap();
 
     let note = account.note(&note_id).unwrap();
     assert_eq!(note.attachments, vec![entry]);
@@ -141,12 +99,9 @@ fn the_same_bytes_attached_twice_are_two_addresses() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
     let bytes = png(b"one picture, twice");
-    let image = FakeImage::sized(8, 8);
 
-    let first =
-        block_on(account.attach_picture(&note_id, &bytes, &image)).unwrap();
-    let second =
-        block_on(account.attach_picture(&note_id, &bytes, &image)).unwrap();
+    let first = attach(&mut account, &note_id, &bytes, 8, 8).unwrap();
+    let second = attach(&mut account, &note_id, &bytes, 8, 8).unwrap();
 
     assert_ne!(first.hash, second.hash);
     assert_eq!(account.note(&note_id).unwrap().attachments.len(), 2);
@@ -162,32 +117,24 @@ fn a_note_carrying_only_a_picture_is_not_empty() {
     let note_id = account.create_note().unwrap();
     assert!(account.note(&note_id).unwrap().is_empty());
 
-    block_on(account.attach_picture(
-        &note_id,
-        &png(b"p"),
-        &FakeImage::sized(4, 4),
-    ))
-    .unwrap();
+    attach(&mut account, &note_id, &png(b"p"), 4, 4).unwrap();
 
     assert!(!account.note(&note_id).unwrap().is_empty());
 }
 
 #[test]
-fn a_picture_over_the_byte_cap_is_refused_before_it_is_measured() {
+fn a_picture_over_the_byte_cap_is_refused_and_nothing_is_written() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
-    let image = FakeImage::sized(2, 2);
     let bytes = png(&vec![0; MAX_PLAINTEXT_BYTES]);
 
-    let refused =
-        block_on(account.attach_picture(&note_id, &bytes, &image)).unwrap_err();
+    let refused = attach(&mut account, &note_id, &bytes, 2, 2).unwrap_err();
 
     assert!(matches!(
         refused,
         AccountError::AttachmentTooLarge { limit_bytes, .. }
             if limit_bytes == MAX_PLAINTEXT_BYTES
     ));
-    assert_eq!(image.measured(), Vec::<usize>::new());
     assert!(account.note(&note_id).unwrap().attachments.is_empty());
 }
 
@@ -195,11 +142,9 @@ fn a_picture_over_the_byte_cap_is_refused_before_it_is_measured() {
 fn a_picture_over_the_pixel_cap_is_refused_and_nothing_is_written() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
-    let image = FakeImage::sized(40_000, 40_000);
 
     let refused =
-        block_on(account.attach_picture(&note_id, &png(b"p"), &image))
-            .unwrap_err();
+        attach(&mut account, &note_id, &png(b"p"), 40_000, 40_000).unwrap_err();
 
     assert!(matches!(
         refused,
@@ -211,35 +156,36 @@ fn a_picture_over_the_pixel_cap_is_refused_and_nothing_is_written() {
 }
 
 #[test]
-fn bytes_that_are_not_a_picture_never_reach_the_measurement() {
+fn bytes_that_are_not_a_picture_are_refused_and_the_reason_says_so() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
-    let image = FakeImage::sized(4, 4);
 
     let refused =
-        block_on(account.attach_picture(&note_id, b"not a picture", &image))
-            .unwrap_err();
+        attach(&mut account, &note_id, b"not a picture", 4, 4).unwrap_err();
 
-    assert!(matches!(refused, AccountError::PictureUnreadable { .. }));
-    assert_eq!(image.measured(), Vec::<usize>::new());
-}
-
-#[test]
-fn a_picture_no_shell_can_measure_is_refused_and_nothing_is_sealed() {
-    let mut account = account();
-    let note_id = account.create_note().unwrap();
-    let image = FakeImage::refusing("no decoder");
-
-    let refused =
-        block_on(account.attach_picture(&note_id, &png(b"p"), &image))
-            .unwrap_err();
-
+    // The declared type is not trusted, but it is quoted back: a bug
+    // report needs to say what the shell believed it handed over.
     assert!(matches!(
         refused,
-        AccountError::PictureUnreadable { ref reason } if reason == "no decoder"
+        AccountError::PictureUnreadable { ref reason }
+            if reason.contains("image/png")
     ));
-    assert_eq!(image.measured(), vec![9]);
     assert!(account.note(&note_id).unwrap().attachments.is_empty());
+}
+
+/// Veto #10: the declared type is not believed and not written, and
+/// disagreeing with it is not a refusal — a shell's cosmetic
+/// `image/jpg` must not block a picture every device can draw.
+#[test]
+fn the_entry_carries_the_sniffed_type_and_not_the_declared_one() {
+    let mut account = account();
+    let note_id = account.create_note().unwrap();
+
+    let entry = account
+        .attach_picture(&note_id, &png(b"p"), 4, 4, "image/jpg")
+        .unwrap();
+
+    assert_eq!(entry.mime, "image/png");
 }
 
 #[test]
@@ -247,12 +193,8 @@ fn a_picture_with_no_area_to_lay_out_is_refused() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
 
-    let refused = block_on(account.attach_picture(
-        &note_id,
-        &png(b"p"),
-        &FakeImage::sized(0, 800),
-    ))
-    .unwrap_err();
+    let refused =
+        attach(&mut account, &note_id, &png(b"p"), 0, 800).unwrap_err();
 
     assert!(matches!(refused, AccountError::PictureUnreadable { .. }));
 }
@@ -263,12 +205,7 @@ fn attaching_to_a_note_no_session_holds_open_is_refused() {
     let note_id = account.create_note().unwrap();
     account.close_note(&note_id).unwrap();
 
-    let refused = block_on(account.attach_picture(
-        &note_id,
-        &png(b"p"),
-        &FakeImage::sized(4, 4),
-    ))
-    .unwrap_err();
+    let refused = attach(&mut account, &note_id, &png(b"p"), 4, 4).unwrap_err();
 
     assert!(matches!(refused, AccountError::NoteNotOpen));
 }
@@ -277,12 +214,7 @@ fn attaching_to_a_note_no_session_holds_open_is_refused() {
 fn removing_the_entry_takes_the_picture_off_the_note() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
-    let entry = block_on(account.attach_picture(
-        &note_id,
-        &png(b"p"),
-        &FakeImage::sized(4, 4),
-    ))
-    .unwrap();
+    let entry = attach(&mut account, &note_id, &png(b"p"), 4, 4).unwrap();
 
     let edit = account.remove_attachment(&note_id, &entry.hash).unwrap();
 
@@ -304,12 +236,7 @@ fn a_picture_a_note_names_and_this_device_holds_is_not_counted_as_missing() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
 
-    block_on(account.attach_picture(
-        &note_id,
-        &png(b"p"),
-        &FakeImage::sized(4, 4),
-    ))
-    .unwrap();
+    attach(&mut account, &note_id, &png(b"p"), 4, 4).unwrap();
 
     assert_eq!(account.attachments_not_on_device().unwrap(), 0);
 }
@@ -318,12 +245,7 @@ fn a_picture_a_note_names_and_this_device_holds_is_not_counted_as_missing() {
 fn deleting_a_note_leaves_no_picture_of_it_named_on_this_device() {
     let mut account = account();
     let note_id = account.create_note().unwrap();
-    let entry = block_on(account.attach_picture(
-        &note_id,
-        &png(b"p"),
-        &FakeImage::sized(4, 4),
-    ))
-    .unwrap();
+    let entry = attach(&mut account, &note_id, &png(b"p"), 4, 4).unwrap();
     account.close_note(&note_id).unwrap();
 
     account.delete_record(&note_id).unwrap();
@@ -363,12 +285,7 @@ fn a_signed_out_device_holds_no_blob_bytes() {
     )
     .unwrap();
     let note_id = account.create_note().unwrap();
-    let entry = block_on(account.attach_picture(
-        &note_id,
-        &png(b"p"),
-        &FakeImage::sized(4, 4),
-    ))
-    .unwrap();
+    let entry = attach(&mut account, &note_id, &png(b"p"), 4, 4).unwrap();
     account.close().close().unwrap();
 
     block_on(enrolment().sign_out()).unwrap();

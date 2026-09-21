@@ -19,27 +19,14 @@
 
 mod live_support;
 
-use keepclone_core::{
-    Account, AccountError, Image, ImageUnreadable, PassOutcome, PictureSize,
-};
+use keepclone_core::{Account, AccountError, PassOutcome};
 use keepclone_sync::NativeHttp;
 use live_support::LiveAccount;
 
-/// The platform's measurement, in memory. A live test is about the wire
-/// and not about any shell's decoder, so it answers one size.
-struct FixedSize;
-
-impl Image for FixedSize {
-    async fn measure(
-        &self,
-        _bytes: &[u8],
-    ) -> Result<PictureSize, ImageUnreadable> {
-        Ok(PictureSize {
-            width: 640,
-            height: 480,
-        })
-    }
-}
+/// The size a shell would have measured. A live test is about the wire
+/// and not about any platform's decoder, so every picture is this one.
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
 
 /// A PNG's leading bytes and a body that makes each call's picture its
 /// own: two tests sharing an address would share the account's row.
@@ -70,8 +57,7 @@ async fn a_picture_attached_on_one_device_opens_on_a_second() {
     first.bootstrap().await.unwrap();
     let note_id = first.create_note().unwrap();
     let entry = first
-        .attach_picture(&note_id, &picture, &FixedSize)
-        .await
+        .attach_picture(&note_id, &picture, WIDTH, HEIGHT, "image/png")
         .unwrap();
     first.close_record(&note_id).unwrap();
     pass(&mut first).await;
@@ -100,8 +86,7 @@ async fn removing_a_picture_deletes_it_on_the_account() {
     first.bootstrap().await.unwrap();
     let note_id = first.create_note().unwrap();
     let entry = first
-        .attach_picture(&note_id, &picture, &FixedSize)
-        .await
+        .attach_picture(&note_id, &picture, WIDTH, HEIGHT, "image/png")
         .unwrap();
     first.close_record(&note_id).unwrap();
     pass(&mut first).await;
@@ -137,8 +122,7 @@ async fn an_upload_to_a_deleted_address_is_answered_deleted() {
     first.bootstrap().await.unwrap();
     let note_id = first.create_note().unwrap();
     let entry = first
-        .attach_picture(&note_id, &picture, &FixedSize)
-        .await
+        .attach_picture(&note_id, &picture, WIDTH, HEIGHT, "image/png")
         .unwrap();
     first.close_record(&note_id).unwrap();
     pass(&mut first).await;

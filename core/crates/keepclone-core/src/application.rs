@@ -11,6 +11,8 @@
 //! preview    what a card draws of the body, under the view's bounds
 //! name_order the fold a reader expects names to be sorted by
 //! notes      the note commands, mapped onto the facade
+//! editor     the editor session: the note a screen edits, every
+//!            operation it runs, undo and the carets it holds
 //! ```
 //!
 //! What this module does **not** own is the thread, the mailbox, the
@@ -25,6 +27,8 @@ pub mod messages;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod cards;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod editor;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod name_order;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod notes;
@@ -35,7 +39,8 @@ mod views;
 
 pub use messages::{
     Card, CardAttachment, CardPreview, Command, CoreEvent, Failure, Heading,
-    Origin, PassOutcome, PreviewLine, PreviewRun, Reply, ViewFilter, ViewSort,
+    Line, Mark, Note, Operation, Origin, PassOutcome, PreviewLine, PreviewRun,
+    Reply, Span, ViewFilter, ViewSort,
 };
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -50,6 +55,8 @@ use keepclone_sync::{Clock, Http};
 use crate::account::{Account, AccountError};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use cards::card_of;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use editor::Editors;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use name_order::compare_names;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -67,6 +74,7 @@ pub struct Application<H: Http, C: Clock + Clone + 'static> {
     account: Account<H, C>,
     views: BTreeMap<String, View>,
     next_view: u64,
+    editors: Editors,
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -76,6 +84,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             account,
             views: BTreeMap::new(),
             next_view: 0,
+            editors: Editors::default(),
         }
     }
 
@@ -96,10 +105,22 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     ) -> (Reply, Vec<CoreEvent>) {
         let reply = match command {
             Command::SyncPass => return self.pass().await,
+            // The one read that may go to the server, so the one that
+            // cannot sit with the others.
+            Command::AttachmentBytes { hash } => {
+                return (self.attachment_bytes(&hash).await, Vec::new());
+            }
             other if moves_the_account(&other) => {
                 return self.write_and_follow(command_id, other);
             }
             Command::Start => self.start(),
+            Command::OpenNote { note_id } => self.open_note(&note_id),
+            Command::CloseNote { note_id } => self.close_note(&note_id),
+            Command::Note { note_id } => self.read_note(&note_id),
+            Command::HoldCaret { note_id, at } => self.hold_caret(&note_id, at),
+            Command::ResolveCaret { note_id, anchor_id } => {
+                self.resolve_caret(&note_id, anchor_id)
+            }
             Command::OpenView { sort, filter } => self.open_view(sort, filter),
             Command::CloseView { view_id } => self.close_view(&view_id),
             Command::ViewCount { view_id } => self.view_count(&view_id),
@@ -128,11 +149,22 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         command_id: u32,
         command: Command,
     ) -> (Reply, Vec<CoreEvent>) {
+        let written = editor::note_id_of(&command).map(str::to_owned);
         let reply = self.write(command);
         if matches!(reply, Reply::Refused { .. }) {
             return (reply, Vec::new());
         }
-        let events = self.reproject(Origin::Local { command_id });
+        let origin = Origin::Local { command_id };
+        let mut events = self.reproject(origin);
+        // **A list command on a note an editor holds open is that
+        // editor's news too**, not only the list's: without this a
+        // second screen open on one note draws a stale colour, which is
+        // the hole `origin` exists to close.
+        if let Some(note_id) = written
+            && self.account.holds_note_open(&note_id)
+        {
+            events.push(CoreEvent::NoteChanged { note_id, origin });
+        }
         (reply, events)
     }
 
@@ -150,13 +182,26 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 return (Reply::Refused { failure }, Vec::new());
             }
         };
-        let events = self.reproject(Origin::Remote);
+        let mut events = self.reproject(Origin::Remote);
+        events.extend(self.changed_notes(Origin::Remote));
         (
             Reply::PassFinished {
                 outcome: outcome_of(outcome),
             },
             events,
         )
+    }
+
+    /// One event per open note the pass moved, after the views'.
+    ///
+    /// A pass that changed no open note raises none of these, so a shell
+    /// is never told to redraw an editor that did not move.
+    fn changed_notes(&mut self, origin: Origin) -> Vec<CoreEvent> {
+        self.account
+            .take_changed_open_notes()
+            .into_iter()
+            .map(|note_id| CoreEvent::NoteChanged { note_id, origin })
+            .collect()
     }
 
     /// Rebuilds every open view and says which range of each one moved.
@@ -240,6 +285,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 previous_note_id.as_deref(),
                 next_note_id.as_deref(),
             ),
+            Command::Edit { note_id, operation } => {
+                self.edit(&note_id, operation)
+            }
+            Command::Undo { note_id } => self.undo(&note_id),
+            Command::Redo { note_id } => self.redo(&note_id),
             other => not_a_write(&other),
         }
     }
@@ -249,13 +299,23 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         self.account
     }
 
-    /// The shell is starting, so every view it held is dropped: it knows
-    /// none of their ids any more, and a projection nobody can name is a
-    /// leak. It refuses nothing, and a second one raises no event because
-    /// there is nothing left to reproject.
+    /// The shell is starting, so every view and every editor session it
+    /// held is dropped: it knows none of their ids any more, and a
+    /// projection or a session nobody can name is a leak.
+    ///
+    /// **Closing an editor seals it**, so nothing a person wrote is
+    /// lost; what goes is the undo stack and the held carets, and a
+    /// command naming a note closed this way answers
+    /// [`Failure::NoteNotOpen`]. A second `Start` raises no event,
+    /// because there is nothing left to reproject.
     fn start(&mut self) -> Reply {
         self.views.clear();
-        Reply::Started
+        match self.close_every_editor() {
+            Ok(()) => Reply::Started,
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
     }
 
     fn open_view(&mut self, sort: ViewSort, filter: ViewFilter) -> Reply {
@@ -437,6 +497,9 @@ fn moves_the_account(command: &Command) -> bool {
             | Command::Restore { .. }
             | Command::DeleteForever { .. }
             | Command::MoveNote { .. }
+            | Command::Edit { .. }
+            | Command::Undo { .. }
+            | Command::Redo { .. }
     )
 }
 

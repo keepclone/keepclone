@@ -11,11 +11,12 @@ built_note: >-
   document and the sync engine behind the facade's account with them; and
   the account's lifecycle — enrol, unlock, passphrase, recovery, devices —
   over the `SecureStore` port a shell fills (F103), beside the `Http` and
-  `Clock` the engine already had. Not built: search, the `Lifecycle` and
-  `Image` ports, the DOM shell, the re-plumbed Flutter shell, and the
-  deletion of the Dart underside.
+  `Clock` the engine already had; and the application API a shell drives
+  it through — the list and the editor session (F107, F108). Not built:
+  search, the `Lifecycle` port, the DOM shell, the re-plumbed Flutter
+  shell, and the deletion of the Dart underside.
 decided: 2026-09-16
-revised: [2026-09-16, 2026-09-17, 2026-09-20]
+revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21]
 rationale:
   - id: r1
     kind: preference
@@ -171,7 +172,7 @@ CD  the shape                                   (dashed: a generated binding)
  │ sync: gateway, engine, outbox, rungs, quarantine, rejoin, blobs   │
  │ crypto: XChaCha20-Poly1305, Argon2id, HKDF, X25519                │
  │ storage: SQLite, rusqlite natively, sqlite-wasm-rs with OPFS      │
- │ ports the shell fills: SecureStore, Clock, Http, Lifecycle, Image │
+ │ ports the shell fills: SecureStore, Clock, Http, Lifecycle        │
  └───────────────────────────────────────────────────────────────────┘
 ```
 
@@ -249,7 +250,9 @@ The Flutter shell keeps its screens' knowledge and loses its underside:
 the Dart domain, data, sync and crypto are deleted when the shell is
 re-plumbed. Widget tests fake a hand-written Dart interface in front of
 the generated bindings, so the fakes stay fakes. iOS is a target for the
-first time; the keychain and the picker are ports the shell fills.
+first time; the keychain is a port the shell fills, and the picker is
+the shell's own — it hands the core the bytes it picked with the size
+its platform decoder measured, so nothing calls back into a shell.
 
 ## Toolchains
 
@@ -298,6 +301,15 @@ keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
 
 ## Revisions
+
+- **2026-09-21** — Four ports, not five: the `Image` port is gone. The
+  shell measures a picked picture with its platform's decoder and hands
+  the numbers in as plain fields on the attach command, so the core
+  calls back into no shell for a picture. The platform's decoder is the
+  one that knows HEIC and the camera's orientation tag, and a
+  message-shaped command has no failing-callback path; `F108` built it,
+  and [`attachments.md`](../../core/doc/architecture/attachments.md)
+  carries the argument.
 
 - **2026-09-20** — r4 says which state stays in a shell: rule state is
   the core's, view state and platform glue are the shell's. Drawing the

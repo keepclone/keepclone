@@ -43,14 +43,19 @@ src/application/preview.rs   what a card draws of the body, under the
                  list's bounds or the trash's tighter ones
 src/application/name_order.rs  the fold a reader expects names sorted by
 src/application/notes.rs     the note commands and the trash window
+src/application/editor.rs    the editor session: the note a screen
+                 edits, every Operation it runs, undo and redo, the
+                 carets the core holds, the two attachment operations,
+                 and the refusals a shell answers
 tests/           the facade against the vectors, a file that survives a
                  close and a reopen, the account offline, device.rs and
                  enrolment.rs and account_keys.rs over the lifecycle,
                  account_sync.rs against the engine's FakeServer,
-                 application.rs over the whole application API, and
-                 live_sync.rs, live_convergence.rs and live_account.rs
-                 against a server over live_support/ (every test
-                 ignored). support/ holds the hand-written
+                 application.rs over the list half of the application
+                 API and application_editor.rs over the editor half,
+                 and live_sync.rs, live_convergence.rs and
+                 live_account.rs against a server over live_support/
+                 (every test ignored). support/ holds the hand-written
                  SecureStore fake every one of them shares, and
                  support/two_devices.rs — two devices of one account
                  over one fake server — beside it
@@ -70,10 +75,15 @@ nothing behind them. The browser's side of the account arrives with the
 task that has a caller for it.
 
 **A note is edited through a session the account holds.** A shell opens
-a note, sends `NoteOperation`s and closes it; every operation's result is
+a note, sends operations and closes it; every operation's result is
 stored at once, and after a pass each open session imports what arrived,
 so a caret anchored before the pass resolves after it and the repair a
-session writes on an import is stored and pushed like any edit.
+session writes on an import is stored and pushed like any edit. **Every
+pass also seals what a session holds open**, which is how a note
+somebody is writing reaches their other devices without being closed;
+the seal reads the stored record and never the session, so the undo
+stack and the carets survive it
+([`architecture/application-api.md`](../../architecture/application-api.md)).
 
 **The ports are generic, the defaults a shell's.** `Account::open` is
 `reqwest` and the system clock; `Account::open_with` takes any `Http` and

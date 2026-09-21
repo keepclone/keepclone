@@ -11,13 +11,14 @@
 //! 6 keep account records     republish a labels or devices record the
 //!                            settings do not point at; collapse labels
 //!                            sharing a name
-//! 7 seal what is due         each owed edit as a checkpoint or a delta
-//! 8 gate                     hold what may not be sent
-//! 9 push                     one batch; on a full account only what can
+//! 7 bring open records due   what an editor holds open owes its edit now
+//! 8 seal what is due         each owed edit as a checkpoint or a delta
+//! 9 gate                     hold what may not be sent
+//! 10 push                    one batch; on a full account only what can
 //!                            free room
-//! 10 echo                    skip this device's own rows when nothing
+//! 11 echo                    skip this device's own rows when nothing
 //!                            interleaved
-//! 11 compact                 notes whose checkpoint is stored, and which
+//! 12 compact                 notes whose checkpoint is stored, and which
 //!                            nothing owes or holds open
 //! ```
 //!
@@ -26,6 +27,16 @@
 //! edit's version asks for it (ADR-0014 §5). Uploads and downloads are
 //! not here at all — they run in `transfer.rs`, outside the record
 //! flush (§7).
+//!
+//! **Step 7 is why a note somebody is writing reaches their other
+//! devices.** The cadence is "sealed once this long has passed without
+//! another edit" (ADR-0016), so a note held open by an editor pushes its
+//! own due date ahead of every pass and used to go out only when the
+//! note closed. A pass now brings every open record due first and seals
+//! it like any other. Sealing reads the stored record and never the
+//! shell's live session, so an undo stack and its anchors survive it;
+//! step 12 is the one that reopens a document, and it still skips
+//! everything open.
 //!
 //! **Pull before a checkpoint.** A checkpoint names the position its
 //! writer had pulled through, and the server deletes the record's deltas
@@ -83,6 +94,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         }
         self.keep_account_records()?;
         let now = self.clock.now_millis();
+        self.seal_open_records()?;
         self.seal_owed(Some(now), Checkpoints::Allowed)?;
         self.gate()?;
         if let ControlFlow::Break(ended) =

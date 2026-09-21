@@ -23,9 +23,8 @@ use keepclone_core::application::{
     Card, Command, CoreEvent, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::{
-    Account, Application, AttachmentRef, Clock, Image, ImageUnreadable,
-    MetaKey, MetaValue, NoteOperation, PassOutcome, PictureSize, ServerConfig,
-    Storage,
+    Account, Application, AttachmentRef, Clock, MetaKey, MetaValue,
+    NoteOperation, PassOutcome, ServerConfig, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 use keepclone_sync::SyncConfig;
@@ -230,36 +229,20 @@ pub fn attach(
     height: u32,
 ) -> AttachmentRef {
     device.open_note(note_id).unwrap();
-    let image = FakeImage {
-        size: PictureSize { width, height },
-    };
-    let attached =
-        block_on(device.attach_picture(note_id, PNG_HEADER, &image)).unwrap();
+    let attached = device
+        .attach_picture(note_id, PNG_HEADER, width, height, "image/png")
+        .unwrap();
     device.close_note(note_id).unwrap();
     attached
 }
 
 /// The eight bytes a PNG opens with. Enough for the sniff the attachment
 /// path does, because nothing in the core decodes a picture.
-const PNG_HEADER: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+pub const PNG_HEADER: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-/// The platform's measurement, in memory: it answers one size for every
-/// picture it is handed.
-struct FakeImage {
-    size: PictureSize,
-}
-
-impl Image for FakeImage {
-    async fn measure(
-        &self,
-        _bytes: &[u8],
-    ) -> Result<PictureSize, ImageUnreadable> {
-        Ok(self.size)
-    }
-}
-
-/// Runs `edits` with the note open, and closes it again: a note left
-/// open is pushed by no pass, which no test here is about.
+/// Runs `edits` with the note open, and closes it again — which is what
+/// a note a list draws is. A test about an open note keeps it open
+/// itself.
 fn on_open(
     device: &mut Device,
     note_id: &str,

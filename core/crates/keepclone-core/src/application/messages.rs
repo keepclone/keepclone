@@ -95,6 +95,166 @@ pub enum Command {
     /// How long the trash keeps a note, in days (ADR-0013). Asked of the
     /// core rather than compiled into a shell.
     TrashWindow,
+    /// Opens the editor's session over the note: the undo stack and the
+    /// anchors live from here until [`Command::CloseNote`]. A note
+    /// already open answers `Done` and keeps the session it has — there
+    /// is no reference count, so one close closes it.
+    OpenNote {
+        note_id: String,
+    },
+    /// Drops the session, its undo stack and every anchor it held. The
+    /// note itself is untouched: every edit was written as it was made.
+    CloseNote {
+        note_id: String,
+    },
+    /// The note as the editor screen draws it. Asked of an open note:
+    /// `can_undo` and `can_redo` are the session's, and a note no
+    /// session holds is [`Failure::NoteNotOpen`].
+    Note {
+        note_id: String,
+    },
+    Edit {
+        note_id: String,
+        operation: Operation,
+    },
+    Undo {
+        note_id: String,
+    },
+    Redo {
+        note_id: String,
+    },
+    /// Asks the core to hold the caret at `at` across what a pass brings
+    /// in, and answers a token to hand back. The position itself is no
+    /// use afterwards: somebody else's insertion moves it.
+    HoldCaret {
+        note_id: String,
+        at: u32,
+    },
+    /// Where the held caret is now. The token is spent: holding it again
+    /// is another [`Command::HoldCaret`].
+    ResolveCaret {
+        note_id: String,
+        anchor_id: u32,
+    },
+    /// The picture's bytes, from this device or by one download
+    /// (ADR-0014 §6). Changes nothing.
+    AttachmentBytes {
+        hash: String,
+    },
+}
+
+/// One thing an editor does to a note, as the note's own editor names
+/// it.
+///
+/// **A variant per operation, never a struct with a `kind` and six
+/// nullable fields**: that shape is a string-keyed map in typed
+/// clothing, and it costs a binding thirty lines of "this one was
+/// required after all" on the way in.
+///
+/// Every `at`, `end`, `line` and `gap` is a count of Unicode scalar
+/// values from the start of the body, `\n`s included — the same unit the
+/// document counts in. Converting from a platform's UTF-16 offsets is
+/// the shell's half, and one that gets it wrong meets
+/// [`Failure::OffsetOutOfRange`] rather than a silent mis-edit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
+pub enum Operation {
+    InsertText {
+        at: u32,
+        text: String,
+    },
+    /// The half-open range `at..end`.
+    DeleteText {
+        at: u32,
+        end: u32,
+    },
+    /// Backspace under a collapsed caret: takes back an automatic edit,
+    /// joins at a line's start, and deletes one character otherwise.
+    Backspace {
+        caret: u32,
+    },
+    DeleteForward {
+        caret: u32,
+    },
+    SplitLine {
+        at: u32,
+    },
+    JoinWithPrevious {
+        line: u32,
+    },
+    /// The caret went somewhere no operation took it, which ends the
+    /// typing undo step. Without it a checklist undoes two items at
+    /// once.
+    CaretMoved,
+    ToggleMark {
+        at: u32,
+        end: u32,
+        mark: Mark,
+    },
+    ClearMarks {
+        at: u32,
+        end: u32,
+    },
+    SetHeading {
+        line: u32,
+        heading: Heading,
+    },
+    ShowCheckboxes,
+    HideCheckboxes {
+        delete_checked: bool,
+    },
+    SetChecked {
+        line: u32,
+        checked: bool,
+    },
+    UncheckAll,
+    DeleteCheckedItems,
+    AppendItem,
+    Indent {
+        line: u32,
+    },
+    Outdent {
+        line: u32,
+    },
+    /// Moves the line into one of the gaps the checklist offers it.
+    Drag {
+        line: u32,
+        gap: u32,
+    },
+    DeleteLine {
+        line: u32,
+    },
+    TitleInsert {
+        at: u32,
+        text: String,
+    },
+    TitleDelete {
+        at: u32,
+        end: u32,
+    },
+    /// The bytes, and what the shell's platform decoder measured. The
+    /// core sniffs the type from the bytes itself and writes that; the
+    /// declared `mime` is quoted back in a refusal and nowhere else.
+    AttachPicture {
+        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+        mime: String,
+    },
+    RemoveAttachment {
+        hash: String,
+    },
+}
+
+/// The three marks the toolbar makes. The document's own enum is not
+/// importable here, for the reason this module's header gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Mark {
+    Bold,
+    Italic,
+    Underline,
 }
 
 /// The one answer a command gets. `Done` answers every command that has
@@ -105,15 +265,56 @@ pub enum Command {
 #[serde(rename_all_fields = "camelCase")]
 pub enum Reply {
     Started,
-    ViewOpened { view_id: String },
+    ViewOpened {
+        view_id: String,
+    },
     ViewClosed,
-    Counted { count: u32, pinned_count: u32 },
-    Window { cards: Vec<Card> },
-    NoteCreated { note_id: String },
+    Counted {
+        count: u32,
+        pinned_count: u32,
+    },
+    Window {
+        cards: Vec<Card>,
+    },
+    NoteCreated {
+        note_id: String,
+    },
     Done,
-    PassFinished { outcome: PassOutcome },
-    TrashWindow { days: u32 },
-    Refused { failure: Failure },
+    PassFinished {
+        outcome: PassOutcome,
+    },
+    TrashWindow {
+        days: u32,
+    },
+    Refused {
+        failure: Failure,
+    },
+    NoteRead {
+        note: Note,
+    },
+    /// What one edit did. `changed` is false for an operation the note
+    /// was already in the state of, and for the caret moving; `caret` is
+    /// where the editor put it, when the operation decides that.
+    ///
+    /// **The two registers ride along** because the undo and redo
+    /// buttons change exactly when an edit answers, and a command of
+    /// their own would be a round trip per keystroke.
+    Edited {
+        changed: bool,
+        automatic: bool,
+        caret: Option<u32>,
+        can_undo: bool,
+        can_redo: bool,
+    },
+    CaretHeld {
+        anchor_id: u32,
+    },
+    CaretAt {
+        at: u32,
+    },
+    Bytes {
+        bytes: Vec<u8>,
+    },
 }
 
 /// Why a command was refused. Each names a state a list can actually
@@ -148,6 +349,64 @@ pub enum Failure {
     /// needs.
     Internal {
         message: String,
+    },
+    /// No session holds the note: it was never opened, it was closed, or
+    /// a [`Command::Start`] dropped it. The shell opens it again.
+    NoteNotOpen {
+        note_id: String,
+    },
+    /// The token was spent, belongs to another note, or names a position
+    /// this note's document will no longer place. The shell puts the
+    /// caret where it last drew it.
+    NoSuchAnchor {
+        anchor_id: u32,
+    },
+    /// An offset past the body, in Unicode scalar values. A state a
+    /// shell whose UTF-16 mapping is off meets and recovers from by
+    /// re-reading the note — nothing was written.
+    OffsetOutOfRange {
+        at: u32,
+        end: u32,
+        length: u32,
+    },
+    NoSuchLine {
+        line: u32,
+        lines: u32,
+    },
+    /// The line cannot land in that gap: a checklist offers a line only
+    /// the gaps its own order has.
+    NoSuchGap {
+        gap: u32,
+        gaps: u32,
+    },
+    /// Over the byte cap, refused before anything is sealed (ADR-0014).
+    PictureTooLarge {
+        size_bytes: u32,
+        limit_bytes: u32,
+    },
+    PictureTooManyPixels {
+        pixels: u32,
+        limit_pixels: u32,
+    },
+    /// Bytes no shell here draws, a dimension of zero, or bytes no key
+    /// opens. The reason is for a log and a bug report, not a screen.
+    PictureUnreadable {
+        reason: String,
+    },
+    /// The account holds no bytes at the address yet: the note arrived
+    /// before its picture. The shell draws the reserved space and asks
+    /// again (ADR-0014 §6).
+    BlobNotYetStored {
+        hash: String,
+    },
+    /// A device removed the picture and the account keeps the marker.
+    /// Asking again will not help.
+    BlobDeleted {
+        hash: String,
+    },
+    BlobAddressMismatch {
+        expected: String,
+        actual: String,
     },
 }
 
@@ -320,4 +579,60 @@ pub enum Heading {
     None,
     One,
     Two,
+}
+
+/// A note as the editor screen draws it: the whole of it, unbounded,
+/// which is what an open note is and a card is not.
+///
+/// It repeats five facts the [`Card`] also carries — the title, the
+/// colour, the pin, the labels and the pictures — because the two are
+/// read by different screens and cut differently: a card's preview is
+/// bounded and an editor's lines are not.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub title: String,
+    /// The body in text order, already split into lines and spans, so no
+    /// shell has to parse a body.
+    pub lines: Vec<Line>,
+    /// The names of the labels the note carries, resolved through the
+    /// alias chain and in the order the strip draws them.
+    pub labels: Vec<String>,
+    /// Empty rather than absent on a note holding no picture.
+    pub attachments: Vec<CardAttachment>,
+    /// Draws the checklist, boxes and all, rather than running text.
+    pub shows_checkboxes: bool,
+    pub pinned: bool,
+    pub archived: bool,
+    /// The editor's surface as the note carries it, verbatim (ADR-0033).
+    pub colour: Option<String>,
+    /// The newest change's Unix seconds, `None` before the first edit.
+    pub updated_at: Option<i64>,
+    /// What the two buttons show the moment the note opens, so a shell
+    /// is never in doubt about a note it has just reopened.
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+/// One line of the body, with the attributes its own `\n` carries.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Line {
+    pub spans: Vec<Span>,
+    pub heading: Heading,
+    /// The checklist's box. False while the boxes are hidden.
+    pub checked: bool,
+    /// Nested under the line above it: Keep's one level, and no depth
+    /// (ADR-0007).
+    pub indented: bool,
+}
+
+/// A run of characters carrying one set of marks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Span {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
 }

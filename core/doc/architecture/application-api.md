@@ -13,10 +13,13 @@ is the file map.
 > **What is built.** The list side: the session, the four filters and
 > four orders, the card a shell sizes from, every note command a list
 > offers, the trash window, the pass, and the events a command or a pass
-> raises. The editor session (`OpenNote`, the per-keystroke write) and
-> the status, notices, settings, labels and devices as commands are the
-> two units after this one. `NoteChanged` and `StatusChanged` are
-> declared here and raised by nothing yet.
+> raises. And the editor session: `OpenNote`/`CloseNote`, the note a
+> screen edits, every operation an editor runs, undo and redo, the
+> carets the core holds, the two attachment operations and the picture's
+> bytes — with `NoteChanged` raised for both origins. The status,
+> notices, settings, labels and devices as commands are the unit after
+> this one, and `StatusChanged` is declared here and raised by nothing
+> yet.
 
 ## The rule the shape is held to
 
@@ -59,7 +62,7 @@ CD  what crosses
 
 ```yaml
 the session:
-  Start                 drops every open view and refuses nothing
+  Start                 drops every open view and every editor session
 views:
   OpenView(sort,filter) -> ViewOpened { view_id }
   CloseView(view_id)    -> ViewClosed, or NoSuchView
@@ -69,6 +72,17 @@ notes:
   CreateNote            -> NoteCreated { note_id }
   SetPinned, SetArchived, SetColour, AddLabel, RemoveLabel,
   Trash, Restore, DeleteForever, MoveNote     -> Done
+the editor:
+  OpenNote(note_id)     -> Done
+  CloseNote(note_id)    -> Done
+  Note(note_id)         -> NoteRead { note }
+  Edit(note_id, op)     -> Edited { changed, automatic, caret,
+                                    can_undo, can_redo }
+  Undo(note_id)         -> Edited { .. }
+  Redo(note_id)         -> Edited { .. }
+  HoldCaret(id, at)     -> CaretHeld { anchor_id }
+  ResolveCaret(id, tok) -> CaretAt { at }
+  AttachmentBytes(hash) -> Bytes { bytes }
 the account:
   SyncPass              -> PassFinished { outcome }
   TrashWindow           -> TrashWindow { days }
@@ -336,10 +350,170 @@ afterwards.
 ## Why `CreateNote` leaves the note closed
 
 Keep opens the editor on a new note, and `Account::create_note` opens a
-session for that reason. **A note a session holds open is pushed by no
-pass**, so a note this command left open would never reach the account's
-other devices. `CreateNote` therefore creates and closes; opening the
-editor is a command of its own and the shell sends it next.
+session for that reason. **Whether an editor exists is the shell's to
+decide**: a session the core opened on its own would hold an undo stack
+and carets no screen asked for, and that no screen would ever close —
+there is no reaper for a session, as there is none for a view.
+`CreateNote` therefore creates and closes; `OpenNote` is a command of
+its own and the shell sends it next.
+
+## The editor session
+
+```text
+SD  a note being written, and what the shell holds
+
+  OpenNote(id) ───▶ Done          a session: undo stack, typing step,
+                                  the carets the core is holding
+  Edit(id, op) ───▶ Edited { changed, automatic, caret,
+                             can_undo, can_redo }
+       │                          stored at once; sealed by the next pass
+  HoldCaret(id, 8) ▶ CaretHeld { anchor_id: 1 }
+       │            (a pass pulls somebody else's insertion)
+       │            NoteChanged { id, Remote }
+  ResolveCaret(id, 1) ▶ CaretAt { at: 12 }
+  CloseNote(id) ──▶ Done          the stack and every caret go
+```
+
+```yaml
+Note answers the whole note, unbounded:
+  a card's preview is cut and an editor's lines are not, which is why
+  the editor's Note is not the Card. It repeats five of the card's facts
+  — title, colour, pin, labels, pictures — because two screens read them
+  and cut them differently
+it is asked of an open note:
+  can_undo and can_redo are a session's, so a note no session holds
+  answers NoteNotOpen rather than a stack that does not exist
+Operation is a sum type, one variant per editor operation:
+  never a struct with a `kind` and six nullable fields. U008 priced that
+  shape — thirty lines of "this one was required after all" on the way
+  in — and U010 found the guard it needs unreachable once it is an enum
+a range is two u32 fields, never a Range:
+  std::ops::Range is neither serde-plain nor a shape frb carries. The
+  facade's own NoteOperation keeps its Range; it is not on the wire
+can_undo/can_redo ride on the reply:
+  the two buttons change exactly when an edit answers, so a command of
+  their own would be a round trip per keystroke
+CaretMoved is an Operation and not a command:
+  it is what the session calls it, and it ends the typing undo step the
+  way every other non-typing operation does. Without it a checklist
+  undoes two items at once (U009)
+attach is an Operation and remove is too:
+  both are edits of the note — they put an entry on the record and take
+  an undo step. Neither is a NoteOperation: an operation a shell could
+  run with an arbitrary string would put an address on a note with no
+  bytes behind it
+AttachmentBytes is a command and not an Operation:
+  it reads, may download, and changes nothing
+Undo and Redo are commands and not Operations:
+  they are session-level, and an Operation is what a keystroke maps to
+```
+
+**An anchor never leaves the core.** `HoldCaret` answers a number, and a
+shell can only hand that number back. The token is spent by resolving:
+there is no release command, because a shell would forget to send it and
+the anchor would then live as long as the session. `CloseNote` drops
+every caret of that note.
+
+**A shell that never sends `CloseNote` keeps that session, its undo
+stack and its carets for the process's life**, and the note is sealed by
+every pass for as long. There is no reaper, exactly as there is none for
+a view.
+
+### What `Start` does to a session
+
+`Start` closes every editor session as it drops every view: the shell
+that restarted knows none of them. **Closing seals**, so nothing a
+person wrote is lost — every operation was already stored — and what
+goes is the undo stack and the held carets. A command naming a note
+closed this way answers `NoteNotOpen`, and the shell opens it again.
+
+**`OpenNote` on a note that is already open answers `Done` and keeps the
+session it has.** There is no reference count under it: one `CloseNote`
+closes the session, and a second screen still holding the note gets
+`NoteNotOpen` and opens it again.
+
+### Offsets are Unicode scalar values, and the shell converts
+
+Every `at`, `end`, `line` and `gap` counts Unicode scalar values from
+the start of the body, `\n`s included — the unit `NoteOperation` and the
+document already count in. **The UTF-16 mapping stays in the shell**,
+which is where the text field is: U009 wrote and unit-tested it on the
+Dart side and the web playground carries the same pair, so the rule is
+written twice on the side that owns the text, and `F113` carries it onto
+a device.
+
+A shell whose mapping is wrong meets `OffsetOutOfRange`, `NoSuchLine` or
+`NoSuchGap` — each carrying what the note actually has — with nothing
+written. Three variants rather than one, and none of them `Internal`: an
+off-by-one is a state `F113` recovers from by re-reading the note, not a
+defect report, and `Internal` carries a string a shell must not branch
+on.
+
+### Every pass seals the note an editor holds open
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-sync/src/pass.rs
+    - core/crates/keepclone-sync/src/engine.rs
+    - core/crates/keepclone-core/src/application/editor.rs
+```
+
+An edit is sealed once the cadence has passed **without another edit**
+(ADR-0016). Read that rule against a person typing and it says: never.
+Each keystroke pushes the record's `due_at` further out, so no pass ever
+found the note due, and only `close()` brought the date back. A note
+somebody was writing reached no other device until they closed it —
+which two spikes hit independently, `U010` natively and `U009` on a
+device, where the scenario had to close and reopen the note around every
+push.
+
+So `sync_pass` now brings every record in `open_records` due before it
+seals, and an open note goes out like any other. A note nobody has
+edited owes nothing — its `due_at` is `NULL` — so a pass over open notes
+queues nothing for them.
+
+**No second timer and no idle flush.** A pass is the one thing that
+decides when an edit goes out; one mechanism is less machinery to carry
+through the shell migration, and a CRDT document makes sending a
+half-written sentence harmless. An idle flush stays possible later if
+the uploads prove too chatty.
+
+**A seal never touches the live session.** `Sealer::seal_as` builds a
+separate document from the stored record, exports a checkpoint or a
+delta from it, and writes the record back only when it owes a cut; the
+shell's `Session` — its undo stack, its typing step, its carets — is
+structurally out of the way. That is what makes this safe against *An
+undo stack may not outlive the history it stands on*
+([`document.md`](document.md)), and it is why compaction, which does
+reopen a document, still skips every record held open.
+
+Do not add a debounce, a second schedule or a "seal only deltas while
+open" rule here. An open note seals as whatever `kind_for` already
+chooses: forcing deltas would mean a note open for hours never got its
+first checkpoint.
+
+## The events
+
+```yaml
+ViewChanged { view_id, from, to, origin }:
+  at most one per open view per command or pass
+NoteChanged { note_id, origin }:
+  one per open note a pass moved, after the ViewChanged events, in id
+  order; and one for a command naming a note an editor holds open
+StatusChanged:
+  declared, and the next unit's
+```
+
+**A pass that changed no open note raises no `NoteChanged`**, so a shell
+is never told to redraw an editor that did not move. A note the pass
+deleted is reported as changed once and then answers `NoSuchNote` to a
+read: one event, one refusal, and no second event type.
+
+**A list command on a note an editor holds open raises `NoteChanged
+{ Local }` as well as `ViewChanged`.** Otherwise a second screen open on
+one note draws a stale colour, which is the exact hole `origin` exists
+to close.
 
 ## What this module does not own
 
@@ -360,9 +534,27 @@ placed beside `support/mod.rs` rather than in it so the five test files
 that say `mod support;` compile exactly what they compiled before.
 
 The claims that need both devices are the ones about the wire: that a
-note created through the API reaches the second device (which is what
-says it was left closed), that a pass's events carry `Remote`, that an
-edit elsewhere which moves no card is still inside the range the event
-names, and that clearing a register converges against a concurrent
-write — a restore against a re-trashing, a cleared colour against one
-set elsewhere.
+note created through the API reaches the second device, that a pass's
+events carry `Remote`, that an edit elsewhere which moves no card is
+still inside the range the event names, and that clearing a register
+converges against a concurrent write — a restore against a re-trashing,
+a cleared colour against one set elsewhere. That a created note was left
+*closed* is a separate claim, and the anchor refusal is what makes it:
+every pass seals an open note too, so arriving at the other device says
+nothing about it either way.
+
+`tests/application_editor.rs` carries the editor session's own claims
+over the same fixture: the seal, every operation reaching the session,
+the refusals, the note a screen draws, the undo step, the carets, the
+pictures, the events and a session's lifetime.
+
+Two of them are `#[ignore]`d in `tests/live_convergence.rs`, because
+they are about the wire and not about a fake: that an edit made with the
+note still open reaches the other device, and that somebody else's edit
+lands in a note this device still holds. Running them is a by-hand check
+belonging to no test task (`doc/toolbox.md`):
+
+```sh
+cd core && KEEPCLONE_SERVER_URL=<url> \
+    cargo test -p keepclone-core --test live_convergence -- --ignored
+```

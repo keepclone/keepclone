@@ -20,6 +20,14 @@ pub struct NoteListing {
     pub note: Note,
 }
 
+/// What an open note's undo and redo buttons show. Read with every edit,
+/// because that is when the two change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoteHistory {
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
 /// One operation of the note editor (`keepclone_document::Session`),
 /// named as the session names it. Positions are body positions in
 /// Unicode scalar values.
@@ -284,6 +292,35 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.engine.close(note_id)?)
     }
 
+    /// Closes every session this device holds open, as a restarting
+    /// shell's does: it knows none of them any more.
+    ///
+    /// Nothing written is lost — every operation was stored as it was
+    /// made — and what goes is the undo stack and the anchors.
+    pub fn close_open_notes(&mut self) -> Result<(), AccountError> {
+        for note_id in self.open_note_ids() {
+            self.close_note(&note_id)?;
+        }
+        Ok(())
+    }
+
+    /// The ids of the notes a session holds open, in id order.
+    pub fn open_note_ids(&self) -> Vec<String> {
+        self.open_notes.keys().cloned().collect()
+    }
+
+    /// What the undo and the redo button show for an open note.
+    pub fn note_history(
+        &self,
+        note_id: &str,
+    ) -> Result<NoteHistory, AccountError> {
+        let session = self.open_session_of(note_id)?;
+        Ok(NoteHistory {
+            can_undo: session.can_undo(),
+            can_redo: session.can_redo(),
+        })
+    }
+
     /// Runs one editor operation on an open note and stores the result.
     pub fn edit_note(
         &mut self,
@@ -324,6 +361,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// write a repair of its own (a ticked item holding an unticked row),
     /// stored like any edit. A note a fork reset is opened afresh, and one
     /// deleted is closed.
+    ///
+    /// **Each note it moved is written down**, for
+    /// [`Account::take_changed_open_notes`] to report: an editor holding
+    /// the note open has to redraw, and it is only here that anybody
+    /// knows which notes those are. A note nothing arrived for is not one
+    /// of them, so a pass that brought nothing tells no editor to redraw.
     pub(super) fn refresh_open_notes(&mut self) -> Result<(), AccountError> {
         let reset = self.engine.take_reset_records();
         let now = self.seconds();
@@ -331,10 +374,12 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         for id in ids {
             let Some(stored) = self.engine.read_note(&id)? else {
                 self.open_notes.remove(&id);
+                self.changed_open_notes.insert(id);
                 continue;
             };
             if reset.contains(&id) {
                 self.open_session(&id, stored);
+                self.changed_open_notes.insert(id);
                 continue;
             }
             let Some(session) = self.open_notes.get_mut(&id) else {
@@ -342,10 +387,30 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             };
             let arrived = stored.export_delta(&session.document().version())?;
             session.stamp_commits_at(now);
-            session.import(&arrived)?;
+            let imported = session.import(&arrived)?;
             self.engine.write_note(&id, session.document())?;
+            if imported.applied {
+                self.changed_open_notes.insert(id);
+            }
         }
         Ok(())
+    }
+
+    /// The open notes a pass has changed since this was last asked, in
+    /// id order, and empties the set.
+    ///
+    /// A note the pass deleted is in here and then answers
+    /// [`AccountError::NoSuchNote`] to a read: one report that it moved,
+    /// one refusal, and no second kind of event.
+    pub fn take_changed_open_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.changed_open_notes)
+            .into_iter()
+            .collect()
+    }
+
+    /// Whether a session holds the note open on this device.
+    pub fn holds_note_open(&self, note_id: &str) -> bool {
+        self.open_notes.contains_key(note_id)
     }
 
     fn open_session(&mut self, note_id: &str, note: LoroDocument) {

@@ -20,7 +20,7 @@ mod keys;
 mod labels;
 mod notes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use keepclone_crypto::keyring::Keyring;
@@ -34,7 +34,7 @@ use keepclone_sync::{
 pub use devices::{ApiKeyListing, DeviceListing, MintedApiKey};
 pub use keys::RecoveryKit;
 pub use labels::ForkNotice;
-pub use notes::{NoteListing, NoteOperation};
+pub use notes::{NoteHistory, NoteListing, NoteOperation};
 
 use crate::storage::{Storage, StorageError};
 
@@ -90,6 +90,12 @@ pub struct Account<
     /// list, the keys — are calls to the same server.
     server: ServerConfig,
     open_notes: BTreeMap<String, Session<LoroDocument>>,
+    /// The open notes a pass changed, waiting to be reported.
+    ///
+    /// Drained by a reader of its own rather than answered by
+    /// [`Account::sync_pass`]: an editor is one caller of a pass among
+    /// several, and the pass's own signature says how the pass ended.
+    changed_open_notes: BTreeSet<String>,
 }
 
 impl Account {
@@ -148,6 +154,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             clock,
             server,
             open_notes: BTreeMap::new(),
+            changed_open_notes: BTreeSet::new(),
         })
     }
 
@@ -343,6 +350,13 @@ pub enum AccountError {
     /// An edit or an anchor asked of a note no session holds open.
     #[error("the note is not open")]
     NoteNotOpen,
+    /// An offset, a line or a gap the note does not have. Kept whole
+    /// rather than flattened into [`AccountError::Record`], because a
+    /// caller answers it — a shell whose offsets are off by one re-reads
+    /// the note — while `Record` is a defect report. Nothing was
+    /// written.
+    #[error("the edit named something the note has not got: {0}")]
+    OutOfBounds(DocumentError),
     /// The server answered with a status or a body this build cannot
     /// read: a server of another version, or not this server at all.
     #[error("the server's answer is not one this build reads: {0}")]
@@ -436,7 +450,12 @@ impl From<SyncError> for AccountError {
 
 impl From<DocumentError> for AccountError {
     fn from(error: DocumentError) -> Self {
-        Self::Record(error.to_string())
+        match error {
+            DocumentError::RangeOutOfBounds { .. }
+            | DocumentError::NoSuchLine { .. }
+            | DocumentError::NoSuchGap { .. } => Self::OutOfBounds(error),
+            other => Self::Record(other.to_string()),
+        }
     }
 }
 

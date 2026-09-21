@@ -2,11 +2,15 @@
 //! and a sealed blob on the device; bytes out, opened here.
 //!
 //! **The order of the checks is the design.** The size first, so forty
-//! megabytes never reach a decoder; then the type, sniffed from the
-//! leading bytes and never believed from a caller, because it travels on
-//! the record and a sibling reads it; then the dimensions, which ADR-0034
-//! requires of every `image/*` entry and which double as proof the bytes
-//! decode; then the pixel count, which only the dimensions can answer.
+//! megabytes are refused before anything else is asked; then the type,
+//! sniffed from the leading bytes and never believed from a caller,
+//! because it travels on the record and a sibling reads it; then the
+//! dimensions the shell measured, which ADR-0034 requires of every
+//! `image/*` entry; then the pixel count, which only the dimensions can
+//! answer.
+//!
+//! The shell measures the picture and hands the numbers in
+//! ([`crate::image`]); nothing here calls back into one.
 //!
 //! Nothing here is a [`super::NoteOperation`]: an operation a shell can
 //! run with an arbitrary string would put an address on a note with no
@@ -18,12 +22,18 @@ use keepclone_document::{AttachmentRef, Edit};
 use keepclone_sync::{BlobState, Clock, Downloaded, Http};
 
 use super::{Account, AccountError, TransferOutcome};
-use crate::image::{Image, MAX_PIXELS, MAX_PLAINTEXT_BYTES, sniff_media_type};
+use crate::image::{MAX_PIXELS, MAX_PLAINTEXT_BYTES, sniff_media_type};
 
 impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
-    /// Attaches `bytes` to an open note: measured, refused or sealed, and
+    /// Attaches `bytes` to an open note: checked, refused or sealed, and
     /// the entry added to the note — the blob and the edit that names it
     /// in one transaction.
+    ///
+    /// `width` and `height` are what the shell's platform decoder
+    /// measured, and `mime` what it called the file. The entry carries
+    /// the sniffed type rather than the declared one; a disagreement is
+    /// not a refusal, because a shell's cosmetic `image/jpg` must not
+    /// block a valid picture.
     ///
     /// The note is the one already open, as every other edit's is, so a
     /// closed note is [`AccountError::NoteNotOpen`]. Returns the entry as
@@ -33,13 +43,15 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// either cap and [`AccountError::PictureUnreadable`] for something
     /// no shell here can draw — before anything is sealed or written, so
     /// a refusal costs the note nothing.
-    pub async fn attach_picture(
+    pub fn attach_picture(
         &mut self,
         note_id: &str,
         bytes: &[u8],
-        image: &impl Image,
+        width: u32,
+        height: u32,
+        mime: &str,
     ) -> Result<AttachmentRef, AccountError> {
-        let size = self.describe_picture(bytes, image).await?;
+        let size = self.describe_picture(bytes, width, height, mime)?;
         let sealed = seal_blob(self.engine.keyring(), bytes)
             .map_err(|error| AccountError::Record(error.to_string()))?;
         let reference = AttachmentRef {
@@ -162,12 +174,18 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         })
     }
 
-    /// The three questions asked of raw bytes, in the order that keeps a
-    /// decoder away from what a cap already refuses.
-    async fn describe_picture(
+    /// The three questions asked of raw bytes, in the order that refuses
+    /// the cheapest way first.
+    ///
+    /// The declared `mime` decides nothing: it is read into the reason a
+    /// refusal carries, so a bug report says what the shell believed it
+    /// was handing over.
+    fn describe_picture(
         &self,
         bytes: &[u8],
-        image: &impl Image,
+        width: u32,
+        height: u32,
+        mime: &str,
     ) -> Result<DescribedPicture, AccountError> {
         if bytes.len() > MAX_PLAINTEXT_BYTES {
             return Err(AccountError::AttachmentTooLarge {
@@ -177,20 +195,18 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
         let media_type = sniff_media_type(bytes).ok_or_else(|| {
             AccountError::PictureUnreadable {
-                reason: "not a picture any shell here draws".to_owned(),
+                reason: format!(
+                    "the shell called it {mime}; the bytes are not a \
+                     picture any shell here draws"
+                ),
             }
         })?;
-        let size = image.measure(bytes).await.map_err(|error| {
-            AccountError::PictureUnreadable {
-                reason: error.reason,
-            }
-        })?;
-        if size.width == 0 || size.height == 0 {
+        if width == 0 || height == 0 {
             return Err(AccountError::PictureUnreadable {
                 reason: "the picture has no area to lay out".to_owned(),
             });
         }
-        let pixels = u64::from(size.width) * u64::from(size.height);
+        let pixels = u64::from(width) * u64::from(height);
         if pixels > MAX_PIXELS {
             return Err(AccountError::PictureTooManyPixels {
                 pixels,
@@ -199,8 +215,8 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
         Ok(DescribedPicture {
             media_type,
-            width: size.width,
-            height: size.height,
+            width,
+            height,
         })
     }
 }

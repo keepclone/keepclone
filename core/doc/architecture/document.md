@@ -1139,6 +1139,17 @@ session, as it does in Keep, where reopening a note offers nothing to
 undo; and `compact_idle_notes` skips every record a shell has opened
 (`SyncEngine::open`), so a note is compacted only between sessions.
 
+**A pass sealing an open note is not a compaction, and does not reach
+this.** Every pass now brings the records a shell holds open due and
+seals them, so a note somebody is writing reaches their other devices
+without being closed (`application-api.md`). A seal builds a *separate*
+document from the stored record and exports a checkpoint or a delta from
+it; it writes the stored record back only when that record owes a cut,
+and it never opens the shell's `Session`. So the undo stack and the
+anchors a session holds are structurally out of a seal's way, where a
+compaction's reopen is exactly what they are not. Keep the two apart:
+`compact_idle_notes` goes on skipping `open_records`.
+
 **What else undo does:**
 
 - **A remote edit in between survives** an undo and the redo after it;

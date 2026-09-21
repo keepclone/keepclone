@@ -1,8 +1,9 @@
 # A note's pictures
 
 How the core carries an attachment: the framing that seals one, the
-three tables that hold it on the device, the pass that moves it, the one
-port a shell fills, and what a horizon copy's pictures are.
+three tables that hold it on the device, the pass that moves it, what
+the shell measures before it calls, and what a horizon copy's pictures
+are.
 
 **The decisions are not here.** What an attachment *is* — a blob at the
 hash of its ciphertext, an entry on the note's own record, and an
@@ -25,7 +26,7 @@ CD  where each piece lives
                     transfer.rs        the free, uploads, downloads
                     pass.rs            the deletes, first in sync_pass
                     fork.rs            a horizon copy's pictures
- keepclone-core     image.rs           the Image port and the caps
+ keepclone-core     image.rs           the caps, and the sniff
                     account/           attach, open, remove, the pass
                       attachments.rs
 ```
@@ -91,7 +92,7 @@ blob_deletes:   the addresses this device owes the account
 
 Rows rather than files beside the database: one code path natively and
 in the worker, one already-proven way to reach it
-(`Storage::transaction`), no sixth port where ADR-0038 names five, and
+(`Storage::transaction`), no fifth port where ADR-0038 names four, and
 no filesystem a browser has not got. It costs a database that grows to
 hundreds of megabytes and a read that allocates a whole blob — which the
 Dart client pays too, both ways — and it buys the property the whole
@@ -110,38 +111,50 @@ pull has reached the end of the log in this session, the addresses a
 drawing is waiting on with when to ask again, and the addresses whose
 bytes arrived and did not hash.
 
-## The `Image` port measures, and does nothing else
+## The shell measures, and the core decides
+
+A picked picture arrives as plain data: the bytes, and the `width`,
+`height` and `mime` the shell's platform decoder read off them. **The
+core calls nothing back.**
 
 ```rust
-pub struct PictureSize { pub width: u32, pub height: u32 }
-
-pub trait Image {
-    fn measure(&self, bytes: &[u8])
-        -> impl Future<Output = Result<PictureSize, ImageUnreadable>>;
-}
+attach_picture(note_id, bytes, width, height, mime) -> AttachmentRef
 ```
 
-Asynchronous because a browser's answer is: it loads the bytes into an
-image element and waits for an event. `impl Future` rather than
-`async fn`, for the reason
-[`sync.md`](sync.md#the-ports-return-impl-future-not-async-fn) gives.
-Passed per call as `&impl Image` rather than stored, because storing it
-would mean `Box<dyn Image>` and boxed futures, or a third generic on
-`Account` reaching every call and every binding, for something exactly
-one command needs.
+Why the numbers come in rather than a port going out: the platform's
+decoder knows every format a device produces — HEIC above all — and
+applies the camera's orientation tag; a message-shaped command has no
+failing-callback-becomes-a-panic path (`U007`); and an attachment that
+needs no `await` is an ordinary `Operation` on the same write half as
+every other edit, instead of a second asynchronous road. Flutter's
+decoder covers Android and iOS and the browser's is about twenty lines,
+so the measurement is written twice in total. Cost accepted: the core
+trusts its own shell's numbers, and a wrong one distorts the layout of
+that person's own note and nothing else. A picture arriving from another
+device already carries its dimensions on the note, so one is measured
+only where it is attached.
 
-Decoding for display, downscaling and re-encoding are not here: this app
-re-encodes no picture, and a bounded copy is what a shell's picker asks
-the platform for. What stays in Rust is the rules — the byte cap, the
-pixel cap, the type sniffed from the leading bytes, the address — because
-a rule a shell could get wrong is a rule written twice.
+Decoding for display, downscaling and re-encoding are nowhere in the
+core: this app re-encodes no picture, and a bounded copy is what a
+shell's picker asks the platform for. What stays in Rust is every rule —
+the byte cap, the pixel cap, the type sniffed from the leading bytes,
+the address — because a rule a shell could get wrong is a rule written
+twice.
 
 **The order of the checks is the design**: the size first, so forty
-megabytes never reach a decoder; then the type, sniffed and never
-believed from a caller, because it travels on the record and a sibling
-reads it; then the dimensions, which ADR-0034 requires of every `image/*`
-entry and which double as proof the bytes decode; then the pixel count,
+megabytes are refused before anything else is asked; then the type,
+sniffed and never believed from a caller, because it travels on the
+record and a sibling reads it; then the dimensions the shell handed in,
+which ADR-0034 requires of every `image/*` entry; then the pixel count,
 which only the dimensions can answer.
+
+**The declared `mime` is not trusted and not written.** The entry
+carries the sniffed type; a disagreement is no refusal, because a
+shell's cosmetic `image/jpg` must not block a picture every device can
+draw. Where the declared value does appear is inside
+`PictureUnreadable`'s reason — "the shell called it X; the bytes are not
+a picture any shell here draws" — so a bug report says what the shell
+believed it was handing over.
 
 ### Bytes are not pixels, so there are two caps
 
@@ -170,9 +183,10 @@ sentence would be a lie about a file that is not too many bytes.
 ## The facade's surface
 
 ```yaml
-attach_picture(note_id, bytes, &impl Image) -> AttachmentRef:
-  measures, refuses, seals, stores pending, and adds the entry to the
-  open note in one act. A closed note is NoteNotOpen, as every edit's is
+attach_picture(note_id, bytes, width, height, mime) -> AttachmentRef:
+  checks, refuses, seals, stores pending, and adds the entry to the
+  open note in one act. A closed note is NoteNotOpen, as every edit's is.
+  Synchronous: with no port to await, there is nothing to wait for
 attachment_bytes(address) -> Vec<u8>:
   this device's bytes opened, or one download for what it does not hold.
   Asking also puts the address on what a pass fetches
@@ -195,7 +209,10 @@ into a kind and a sentence: `AttachmentTooLarge`, `PictureTooManyPixels`,
 **`NoteOperation` gains no attachment variant.** An operation a shell
 could run with an arbitrary string would put an address on a note with no
 bytes behind it, which is the one thing content addressing cannot recover
-from. Both are commands of their own.
+from. The application API's `Operation::AttachPicture` and
+`RemoveAttachment` route to these two methods rather than through
+`edit_note` (`application-api.md`), which is what keeps that property
+while still making an attachment an edit of the note.
 
 ## The transfer runs beside the flush, and the deletes do not
 

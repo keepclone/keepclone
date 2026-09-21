@@ -1,27 +1,24 @@
-//! The `Image` port and the rules around it: what a shell is asked about
-//! a picture, and what stays in Rust.
+//! The rules a picture is held to: what the core decides about one, and
+//! what it is told.
 //!
-//! The port **measures, and nothing else**. Decoding for display,
-//! downscaling and re-encoding are not here: this app re-encodes no
-//! picture, and a bounded copy is what a shell's picker asks the platform
-//! for. The byte cap, the pixel cap, the type sniffed from the leading
-//! bytes and the address are rules, and a rule a shell could get wrong is
-//! a rule written twice.
+//! **The shell measures.** A picked picture arrives with its `width`,
+//! `height` and declared `mime` as plain data, because the platform's
+//! decoder knows every format a device produces — HEIC above all — and
+//! applies the camera's orientation tag. The core calls nothing back:
+//! the command is a message like every other, and a failing callback
+//! cannot become a panic on the way through a binding.
 //!
-//! Asynchronous because a browser's answer is: it loads the bytes into an
-//! image element and waits for an event. `impl Future` rather than
-//! `async fn`, for the reason `keepclone_sync::ports` gives — `async fn`
-//! in a trait trips `async_fn_in_trait`, which `-D warnings` makes an
-//! error.
+//! What the core still owns is every rule: the byte cap, the pixel cap
+//! computed from the numbers it was handed, and the media type sniffed
+//! from the leading bytes — never believed from the caller, because it
+//! travels on the record and a sibling device reads it. A picture that
+//! arrived from another device carries its dimensions on the note, so
+//! one is measured only where it is attached.
+//!
+//! Cost accepted: the core trusts its own shell's numbers, and a wrong
+//! one distorts the layout of that person's own note and nothing else.
 
 use keepclone_crypto::blob_envelope::OVERHEAD_BYTES;
-
-/// A picture's own pixel size, as its header declares it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PictureSize {
-    pub width: u32,
-    pub height: u32,
-}
 
 /// The bytes are not a picture this shell can measure.
 ///
@@ -40,14 +37,6 @@ impl ImageUnreadable {
             reason: reason.into(),
         }
     }
-}
-
-/// Measures a picture. The one port a shell fills for attachments.
-pub trait Image {
-    fn measure(
-        &self,
-        bytes: &[u8],
-    ) -> impl Future<Output = Result<PictureSize, ImageUnreadable>>;
 }
 
 /// The largest blob the account stores, ciphertext and framing included

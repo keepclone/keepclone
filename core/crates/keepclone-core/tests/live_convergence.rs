@@ -651,3 +651,47 @@ async fn a_device_behind_within_the_horizon_merges_with_no_copy() {
         assert!(text.contains(part), "{text}");
     }
 }
+
+/// A note the editor holds open reaches the other device, over the wire
+/// and without being closed — `F108`'s headline claim, against a real
+/// server rather than a fake one. Two spikes hit the defect this proves
+/// gone: `U010` natively and `U009` on a device, where the scenario had
+/// to close and reopen the note around every push.
+#[tokio::test]
+#[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
+async fn an_edit_made_with_the_note_still_open_reaches_the_other_device() {
+    let mut pair = Pair::new().await;
+    let id = pair.laptop.create_note().unwrap();
+    type_text(&mut pair.laptop, &id, 0, "oat milk");
+    // No close: the editor is still holding it, as a person typing does.
+    let anchor = pair.laptop.note_anchor(&id, 8).unwrap();
+
+    pair.converge().await;
+
+    assert_eq!(text_of(&mut pair.phone, &id), "oat milk");
+    // And the session it was sealed under is whole: the caret it was
+    // holding still resolves, and the step is still there to take back.
+    assert_eq!(pair.laptop.note_resolve(&id, &anchor).unwrap(), 8);
+    edit(&mut pair.laptop, &id, NoteOperation::Undo);
+    assert_eq!(text_of(&mut pair.laptop, &id), "");
+}
+
+/// The other direction, which is the half `F100`'s acceptance criterion
+/// names: the phone's edit lands in the laptop's open editor, and the
+/// laptop never closed the note to receive it.
+#[tokio::test]
+#[ignore = "needs a backend: KEEPCLONE_SERVER_URL"]
+async fn an_edit_from_elsewhere_lands_in_a_note_this_device_still_holds() {
+    let mut pair = Pair::new().await;
+    let id = shared_note(&mut pair, &["milk"]).await;
+    pair.laptop.open_note(&id).unwrap();
+    type_text(&mut pair.laptop, &id, 4, " today");
+
+    in_note(&mut pair.phone, &id, |phone| {
+        type_text(phone, &id, 0, "oat ");
+    });
+    pair.converge().await;
+
+    assert_eq!(text_of(&mut pair.laptop, &id), "oat milk today");
+    assert_eq!(text_of(&mut pair.phone, &id), "oat milk today");
+}

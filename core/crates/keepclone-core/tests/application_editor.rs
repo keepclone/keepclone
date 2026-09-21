@@ -1,0 +1,1102 @@
+//! The editor session through the application API, and the seal
+//! underneath it: a note an editor holds open reaches the other devices
+//! without being closed.
+#![allow(clippy::unwrap_used)]
+
+#[path = "support/two_devices.rs"]
+mod two_devices;
+
+use keepclone_core::application::{
+    Command, CoreEvent, Failure, Heading, Mark, Note, Operation, Origin, Reply,
+    Span, ViewFilter, ViewSort,
+};
+use keepclone_core::{Application, NoteOperation};
+use two_devices::{
+    CADENCE, Device, PNG_HEADER, Shell, TwoDevices, block_on, open_view, pass,
+    send, send_as,
+};
+
+/// A note created, titled and left **open** — which is what a note a
+/// person is writing is.
+fn open_note_titled(device: &mut Device, title: &str) -> String {
+    let id = device.create_note().unwrap();
+    let text = title.to_owned();
+    device
+        .edit_note(&id, NoteOperation::TitleInsert { at: 0, text })
+        .unwrap();
+    id
+}
+
+/// The note's body as the other device reads it.
+fn body_on(device: &mut Device, note_id: &str) -> String {
+    device.note(note_id).unwrap().plaintext()
+}
+
+// ---- the seal ------------------------------------------------------------
+
+/// The defect this unit fixes. Before it, the second device answered "no
+/// note with this id" however many passes ran, because the cadence is
+/// "this long without another edit" and only closing the note ever
+/// brought the due date back.
+#[test]
+fn a_second_device_sees_an_edit_the_first_made_with_the_note_still_open() {
+    let account = TwoDevices::new();
+    let mut here = account.device();
+    let mut there = account.device();
+    let note_id = open_note_titled(&mut here, "milk");
+    here.edit_note(
+        &note_id,
+        NoteOperation::InsertText {
+            at: 0,
+            text: "oat".to_owned(),
+        },
+    )
+    .unwrap();
+
+    pass(&mut here);
+    pass(&mut there);
+
+    assert!(here.note_anchor(&note_id, 0).is_ok(), "the note was closed");
+    assert_eq!(there.note(&note_id).unwrap().title, "milk");
+    assert_eq!(body_on(&mut there, &note_id), "oat");
+}
+
+/// A pass does not end the run of writing: the next edit goes out too,
+/// and no second pass of the first device is needed to un-stick it.
+#[test]
+fn an_edit_after_a_pass_reaches_the_other_device_on_the_next_pass() {
+    let account = TwoDevices::new();
+    let mut here = account.device();
+    let mut there = account.device();
+    let note_id = open_note_titled(&mut here, "list");
+    pass(&mut here);
+    pass(&mut there);
+
+    here.edit_note(
+        &note_id,
+        NoteOperation::InsertText {
+            at: 0,
+            text: "bread".to_owned(),
+        },
+    )
+    .unwrap();
+    pass(&mut here);
+    pass(&mut there);
+
+    assert_eq!(body_on(&mut there, &note_id), "bread");
+}
+
+/// R1's claim, and the one that would be permanent if it broke: the seal
+/// reads the stored record and writes the outbox, and never the live
+/// session. See `document.md`, *An undo stack may not outlive the
+/// history it stands on*.
+#[test]
+fn a_pass_over_an_open_note_leaves_the_session_whole() {
+    let account = TwoDevices::new();
+    let mut here = account.device();
+    let note_id = open_note_titled(&mut here, "milk");
+    here.edit_note(
+        &note_id,
+        NoteOperation::InsertText {
+            at: 0,
+            text: "Oat milk".to_owned(),
+        },
+    )
+    .unwrap();
+    // Ends the typing step, so the next edit is an undo step of its own.
+    here.edit_note(&note_id, NoteOperation::CaretMoved).unwrap();
+    here.edit_note(
+        &note_id,
+        NoteOperation::InsertText {
+            at: 8,
+            text: " today".to_owned(),
+        },
+    )
+    .unwrap();
+    // A caret after "milk", held across the pass.
+    let anchor = here.note_anchor(&note_id, 8).unwrap();
+
+    account.clock.advance(CADENCE * 4);
+    pass(&mut here);
+
+    assert_eq!(here.note_resolve(&note_id, &anchor).unwrap(), 8);
+    here.edit_note(&note_id, NoteOperation::Undo).unwrap();
+    assert_eq!(body_on(&mut here, &note_id), "Oat milk");
+    assert!(here.note_anchor(&note_id, 0).is_ok());
+}
+
+/// A note is not re-sent because it is open: what decides is whether it
+/// owes anything, which is `due_at IS NULL` on the record.
+#[test]
+fn a_pass_over_an_open_note_owing_nothing_queues_nothing() {
+    let account = TwoDevices::new();
+    let mut here = account.device();
+    let note_id = open_note_titled(&mut here, "milk");
+    pass(&mut here);
+    let after_first = account.server.rows_of(&note_id).len();
+
+    account.clock.advance(CADENCE * 2);
+    pass(&mut here);
+
+    assert_eq!(account.server.rows_of(&note_id).len(), after_first);
+    assert!(here.note_anchor(&note_id, 0).is_ok(), "the note was closed");
+}
+
+/// The two writes a pass over an open note can make are the record's and
+/// the outbox's; the session's own undo stack is not one of them, so a
+/// sibling's edit arriving mid-pass is still undoable here.
+#[test]
+fn an_edit_pulled_into_an_open_note_does_not_cost_it_its_undo() {
+    let account = TwoDevices::new();
+    let mut here = account.device();
+    let mut there = account.device();
+    let note_id = open_note_titled(&mut here, "milk");
+    pass(&mut here);
+    pass(&mut there);
+    there.open_note(&note_id).unwrap();
+    there
+        .edit_note(
+            &note_id,
+            NoteOperation::TitleInsert {
+                at: 0,
+                text: "oat ".to_owned(),
+            },
+        )
+        .unwrap();
+    there.close_note(&note_id).unwrap();
+    pass(&mut there);
+
+    pass(&mut here);
+
+    assert_eq!(here.note(&note_id).unwrap().title, "oat milk");
+    here.edit_note(&note_id, NoteOperation::Undo).unwrap();
+    // This device's own title edit is what its undo takes back, and the
+    // sibling's is left standing.
+    assert_eq!(here.note(&note_id).unwrap().title, "oat ");
+}
+
+// ---- the vocabulary ------------------------------------------------------
+
+/// A note created through the API and opened for an editor.
+fn opened(shell: &mut Shell) -> String {
+    let note_id = match send(shell, Command::CreateNote) {
+        Reply::NoteCreated { note_id } => note_id,
+        other => panic!("the note was not created: {other:?}"),
+    };
+    let opened = send(
+        shell,
+        Command::OpenNote {
+            note_id: note_id.clone(),
+        },
+    );
+    assert_eq!(opened, Reply::Done);
+    note_id
+}
+
+fn run(shell: &mut Shell, note_id: &str, operation: Operation) -> Reply {
+    send(
+        shell,
+        Command::Edit {
+            note_id: note_id.to_owned(),
+            operation,
+        },
+    )
+}
+
+/// Runs the operation and answers what it did; panics on a refusal,
+/// which is never what a test arranging one is asking about.
+fn edited(shell: &mut Shell, note_id: &str, operation: Operation) -> Reply {
+    match run(shell, note_id, operation.clone()) {
+        refused @ Reply::Refused { .. } => {
+            panic!("{operation:?} was refused: {refused:?}")
+        }
+        answered => answered,
+    }
+}
+
+fn read(shell: &mut Shell, note_id: &str) -> Note {
+    let command = Command::Note {
+        note_id: note_id.to_owned(),
+    };
+    match send(shell, command) {
+        Reply::NoteRead { note } => note,
+        other => panic!("the note was not read: {other:?}"),
+    }
+}
+
+/// The body as the editor's lines spell it, `\n` between them.
+fn drawn(note: &Note) -> String {
+    let lines: Vec<String> = note
+        .lines
+        .iter()
+        .map(|line| line.spans.iter().map(|span| span.text.as_str()).collect())
+        .collect();
+    lines.join("\n")
+}
+
+fn registers(reply: &Reply) -> (bool, bool) {
+    match reply {
+        Reply::Edited {
+            can_undo, can_redo, ..
+        } => (*can_undo, *can_redo),
+        other => panic!("that was not an edit: {other:?}"),
+    }
+}
+
+/// The eight bytes a PNG opens with, and a body that makes this
+/// picture's address its own.
+fn png(body: &str) -> Vec<u8> {
+    let mut bytes = PNG_HEADER.to_vec();
+    bytes.extend_from_slice(body.as_bytes());
+    bytes
+}
+
+fn attach_picture(bytes: Vec<u8>) -> Operation {
+    Operation::AttachPicture {
+        bytes,
+        width: 640,
+        height: 480,
+        mime: "image/png".to_owned(),
+    }
+}
+
+/// P2.4: every operation an editor needs crosses as a variant of
+/// `Operation` and reaches the session. One claim per variant is not the
+/// point — the editing rules are `keepclone-document`'s and tested
+/// there; the point is that none of these is unreachable or mis-mapped.
+#[test]
+fn every_operation_an_editor_needs_reaches_the_session() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+
+    let script = [
+        Operation::TitleInsert {
+            at: 0,
+            text: "Shopping list".to_owned(),
+        },
+        Operation::TitleDelete { at: 8, end: 13 },
+        Operation::InsertText {
+            at: 0,
+            text: "oat milk".to_owned(),
+        },
+        Operation::SplitLine { at: 8 },
+        Operation::InsertText {
+            at: 9,
+            text: "bread!".to_owned(),
+        },
+        Operation::Backspace { caret: 15 },
+        Operation::InsertText {
+            at: 14,
+            text: "X".to_owned(),
+        },
+        Operation::DeleteForward { caret: 14 },
+        Operation::DeleteText { at: 9, end: 10 },
+        Operation::InsertText {
+            at: 9,
+            text: "b".to_owned(),
+        },
+        Operation::ToggleMark {
+            at: 0,
+            end: 3,
+            mark: Mark::Bold,
+        },
+        Operation::ClearMarks { at: 0, end: 3 },
+        Operation::SetHeading {
+            line: 0,
+            heading: Heading::One,
+        },
+        Operation::SetHeading {
+            line: 0,
+            heading: Heading::None,
+        },
+        Operation::CaretMoved,
+        Operation::ShowCheckboxes,
+        Operation::SetChecked {
+            line: 1,
+            checked: true,
+        },
+        Operation::UncheckAll,
+        Operation::Indent { line: 1 },
+        Operation::Outdent { line: 1 },
+        Operation::Drag { line: 1, gap: 0 },
+        Operation::AppendItem,
+        Operation::DeleteLine { line: 2 },
+        Operation::SetChecked {
+            line: 1,
+            checked: true,
+        },
+        Operation::DeleteCheckedItems,
+        Operation::HideCheckboxes {
+            delete_checked: false,
+        },
+        Operation::SplitLine { at: 8 },
+        Operation::JoinWithPrevious { line: 1 },
+    ];
+    for operation in script {
+        edited(&mut shell, &note_id, operation);
+    }
+    let picture = edited(&mut shell, &note_id, attach_picture(png("one")));
+    let hash = read(&mut shell, &note_id).attachments[0].hash.clone();
+    let removed =
+        edited(&mut shell, &note_id, Operation::RemoveAttachment { hash });
+
+    assert!(matches!(picture, Reply::Edited { changed: true, .. }));
+    assert!(matches!(removed, Reply::Edited { changed: true, .. }));
+    let note = read(&mut shell, &note_id);
+    assert_eq!(note.title, "Shopping");
+    assert_eq!(drawn(&note), "oat milk");
+    assert!(note.attachments.is_empty());
+}
+
+/// P2.5, and the amendment's half: a command naming a note no session
+/// holds says so rather than writing anywhere.
+#[test]
+fn an_edit_of_a_note_no_session_holds_is_refused() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    send(
+        &mut shell,
+        Command::CloseNote {
+            note_id: note_id.clone(),
+        },
+    );
+
+    let refused = run(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+
+    assert_eq!(
+        refused,
+        Reply::Refused {
+            failure: Failure::NoteNotOpen {
+                note_id: note_id.clone(),
+            },
+        }
+    );
+    // And the read says the same, rather than answering a stack that
+    // does not exist.
+    assert!(matches!(
+        send(&mut shell, Command::Note { note_id }),
+        Reply::Refused {
+            failure: Failure::NoteNotOpen { .. }
+        }
+    ));
+}
+
+/// P2.5: a shell whose UTF-16 mapping is wrong meets an answer, not a
+/// silent mis-edit.
+#[test]
+fn an_offset_past_the_body_is_refused_and_nothing_is_written() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+
+    let refused = run(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 99,
+            text: "!".to_owned(),
+        },
+    );
+
+    assert_eq!(
+        refused,
+        Reply::Refused {
+            failure: Failure::OffsetOutOfRange {
+                at: 99,
+                end: 99,
+                length: 4,
+            },
+        }
+    );
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "milk");
+}
+
+/// A line the note has not got is its own refusal too, and carries how
+/// many there are, so a shell knows what it may ask for.
+#[test]
+fn a_line_the_note_has_not_got_names_how_many_it_has() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+
+    let refused = run(
+        &mut shell,
+        &note_id,
+        Operation::SetHeading {
+            line: 7,
+            heading: Heading::One,
+        },
+    );
+
+    assert_eq!(
+        refused,
+        Reply::Refused {
+            failure: Failure::NoSuchLine { line: 7, lines: 1 },
+        }
+    );
+}
+
+/// P2.6: the screen draws the note the API answers and reads nothing
+/// else — no body to parse, no label to resolve, no picture to measure.
+#[test]
+fn the_note_answers_a_screen_everything_it_draws() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let work = device.create_label("work").unwrap().unwrap();
+    let mut shell = Application::new(device);
+    let note_id = opened(&mut shell);
+    let script = [
+        Operation::TitleInsert {
+            at: 0,
+            text: "Shopping".to_owned(),
+        },
+        Operation::InsertText {
+            at: 0,
+            text: "oat milk".to_owned(),
+        },
+        Operation::ToggleMark {
+            at: 0,
+            end: 3,
+            mark: Mark::Bold,
+        },
+        Operation::SplitLine { at: 8 },
+        Operation::InsertText {
+            at: 9,
+            text: "bread".to_owned(),
+        },
+        Operation::SetHeading {
+            line: 0,
+            heading: Heading::Two,
+        },
+        Operation::ShowCheckboxes,
+        Operation::Indent { line: 1 },
+        Operation::SetChecked {
+            line: 1,
+            checked: true,
+        },
+        attach_picture(png("two")),
+    ];
+    for operation in script {
+        edited(&mut shell, &note_id, operation);
+    }
+    for command in [
+        Command::SetPinned {
+            note_id: note_id.clone(),
+            pinned: true,
+        },
+        Command::SetColour {
+            note_id: note_id.clone(),
+            colour: Some("#FFD54F".to_owned()),
+        },
+        Command::AddLabel {
+            note_id: note_id.clone(),
+            label_id: work,
+        },
+    ] {
+        assert_eq!(send(&mut shell, command), Reply::Done);
+    }
+
+    let note = read(&mut shell, &note_id);
+
+    assert_eq!(note.title, "Shopping");
+    assert_eq!(note.labels, vec!["work".to_owned()]);
+    assert!(note.shows_checkboxes);
+    assert!(note.pinned);
+    assert!(!note.archived);
+    assert_eq!(note.colour.as_deref(), Some("#FFD54F"));
+    assert!(note.updated_at.is_some());
+    assert!(note.can_undo);
+    assert!(!note.can_redo);
+    assert_eq!(note.attachments.len(), 1);
+    assert!(note.attachments[0].is_image);
+    assert_eq!(note.attachments[0].width, Some(640));
+    assert_eq!(
+        note.lines[0].spans,
+        vec![
+            Span {
+                text: "oat".to_owned(),
+                bold: true,
+                italic: false,
+                underline: false,
+            },
+            Span {
+                text: " milk".to_owned(),
+                ..Span::default()
+            },
+        ]
+    );
+    assert_eq!(note.lines[0].heading, Heading::Two);
+    assert!(!note.lines[0].indented);
+    assert!(!note.lines[0].checked);
+    assert!(note.lines[1].indented);
+    assert!(note.lines[1].checked);
+}
+
+/// P2.7: without it a checklist undoes two items at once (U009).
+#[test]
+fn the_caret_moving_ends_the_typing_undo_step() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+    edited(&mut shell, &note_id, Operation::SplitLine { at: 4 });
+    edited(&mut shell, &note_id, Operation::CaretMoved);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 5,
+            text: "bread".to_owned(),
+        },
+    );
+
+    send(
+        &mut shell,
+        Command::Undo {
+            note_id: note_id.clone(),
+        },
+    );
+
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "milk\n");
+}
+
+/// P2.8: the two buttons are repainted from the reply, so what they say
+/// has to be what the next press will do.
+#[test]
+fn undo_and_redo_answer_what_the_next_one_will_do() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let fresh = read(&mut shell, &note_id);
+    assert!(!fresh.can_undo, "a note just opened has nothing to undo");
+    assert!(!fresh.can_redo);
+
+    let typed = edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+    let undone = send(
+        &mut shell,
+        Command::Undo {
+            note_id: note_id.clone(),
+        },
+    );
+    let redone = send(
+        &mut shell,
+        Command::Redo {
+            note_id: note_id.clone(),
+        },
+    );
+
+    assert_eq!(registers(&typed), (true, false));
+    assert_eq!(registers(&undone), (false, true));
+    assert_eq!(registers(&redone), (true, false));
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "milk");
+}
+
+// ---- anchors -------------------------------------------------------------
+
+fn hold(shell: &mut Shell, note_id: &str, at: u32) -> u32 {
+    let command = Command::HoldCaret {
+        note_id: note_id.to_owned(),
+        at,
+    };
+    match send(shell, command) {
+        Reply::CaretHeld { anchor_id } => anchor_id,
+        other => panic!("the caret was not held: {other:?}"),
+    }
+}
+
+fn resolve(shell: &mut Shell, note_id: &str, anchor_id: u32) -> Reply {
+    send(
+        shell,
+        Command::ResolveCaret {
+            note_id: note_id.to_owned(),
+            anchor_id,
+        },
+    )
+}
+
+/// P2.9, and U009's measurement: caret at 8 in "Oat milk", the other
+/// device inserts "oat " at 0, and the caret is still after "milk".
+#[test]
+fn a_caret_held_across_a_remote_insertion_lands_where_it_should() {
+    let account = TwoDevices::new();
+    let mut there = account.device();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "Oat milk".to_owned(),
+        },
+    );
+    send(&mut shell, Command::SyncPass);
+    pass(&mut there);
+    there.open_note(&note_id).unwrap();
+    there
+        .edit_note(
+            &note_id,
+            NoteOperation::InsertText {
+                at: 0,
+                text: "oat ".to_owned(),
+            },
+        )
+        .unwrap();
+    there.close_note(&note_id).unwrap();
+    pass(&mut there);
+
+    let anchor_id = hold(&mut shell, &note_id, 8);
+    send(&mut shell, Command::SyncPass);
+
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "oat Oat milk");
+    assert_eq!(
+        resolve(&mut shell, &note_id, anchor_id),
+        Reply::CaretAt { at: 12 }
+    );
+}
+
+/// The token is spent by asking, because there is no release command
+/// for a shell to forget to send.
+#[test]
+fn a_caret_resolved_twice_is_no_such_anchor() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let anchor_id = hold(&mut shell, &note_id, 0);
+
+    assert_eq!(
+        resolve(&mut shell, &note_id, anchor_id),
+        Reply::CaretAt { at: 0 }
+    );
+    assert_eq!(
+        resolve(&mut shell, &note_id, anchor_id),
+        Reply::Refused {
+            failure: Failure::NoSuchAnchor { anchor_id },
+        }
+    );
+}
+
+#[test]
+fn closing_the_note_drops_the_carets_it_held() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let anchor_id = hold(&mut shell, &note_id, 0);
+
+    send(
+        &mut shell,
+        Command::CloseNote {
+            note_id: note_id.clone(),
+        },
+    );
+    send(
+        &mut shell,
+        Command::OpenNote {
+            note_id: note_id.clone(),
+        },
+    );
+
+    assert_eq!(
+        resolve(&mut shell, &note_id, anchor_id),
+        Reply::Refused {
+            failure: Failure::NoSuchAnchor { anchor_id },
+        }
+    );
+}
+
+/// An anchor is a note's: handing one back under another note's id is
+/// not a caret this note ever had.
+#[test]
+fn a_caret_of_another_note_is_no_such_anchor() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let first = opened(&mut shell);
+    let second = opened(&mut shell);
+    let anchor_id = hold(&mut shell, &first, 0);
+
+    assert_eq!(
+        resolve(&mut shell, &second, anchor_id),
+        Reply::Refused {
+            failure: Failure::NoSuchAnchor { anchor_id },
+        }
+    );
+}
+
+// ---- pictures through the vocabulary -------------------------------------
+
+/// P2.10: an attachment is an edit of the note, so it takes the same
+/// road out as every other and its entry is on the note the API answers.
+#[test]
+fn a_picture_attached_through_the_vocabulary_reaches_the_other_device() {
+    let account = TwoDevices::new();
+    let mut there = account.device();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let bytes = png("a picture two devices share");
+
+    edited(&mut shell, &note_id, attach_picture(bytes.clone()));
+    send(&mut shell, Command::SyncPass);
+    let mut here = shell.into_account();
+    block_on(here.transfer_pass()).unwrap();
+    pass(&mut there);
+    block_on(there.transfer_pass()).unwrap();
+
+    let entry = here.note(&note_id).unwrap().attachments[0].clone();
+    assert_eq!(entry.mime, "image/png");
+    let arrived = &there.note(&note_id).unwrap().attachments[0];
+    assert_eq!(arrived.hash, entry.hash);
+    assert_eq!(
+        block_on(there.attachment_bytes(&entry.hash)).unwrap(),
+        bytes
+    );
+}
+
+/// P2.11.
+#[test]
+fn the_bytes_of_an_attached_picture_come_back() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let bytes = png("three");
+    edited(&mut shell, &note_id, attach_picture(bytes.clone()));
+    let hash = read(&mut shell, &note_id).attachments[0].hash.clone();
+
+    let answered = send(&mut shell, Command::AttachmentBytes { hash });
+
+    assert_eq!(answered, Reply::Bytes { bytes });
+}
+
+/// A hash nothing on this device holds is its own refusal and not
+/// `Internal`: a shell draws the reserved space and asks again.
+#[test]
+fn a_hash_the_account_does_not_hold_is_its_own_refusal() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let hash = "a1".repeat(32);
+
+    let answered =
+        send(&mut shell, Command::AttachmentBytes { hash: hash.clone() });
+
+    assert_eq!(
+        answered,
+        Reply::Refused {
+            failure: Failure::BlobNotYetStored { hash },
+        }
+    );
+}
+
+/// The caps are the core's whatever measured the picture, and the
+/// declared type is quoted back rather than believed.
+#[test]
+fn a_picture_the_caps_refuse_is_refused_through_the_vocabulary() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+
+    let huge = run(
+        &mut shell,
+        &note_id,
+        Operation::AttachPicture {
+            bytes: png("four"),
+            width: 40_000,
+            height: 40_000,
+            mime: "image/png".to_owned(),
+        },
+    );
+    let unreadable = run(
+        &mut shell,
+        &note_id,
+        Operation::AttachPicture {
+            bytes: b"not a picture".to_vec(),
+            width: 4,
+            height: 4,
+            mime: "image/heic".to_owned(),
+        },
+    );
+
+    assert!(matches!(
+        huge,
+        Reply::Refused {
+            failure: Failure::PictureTooManyPixels { .. }
+        }
+    ));
+    assert!(matches!(
+        unreadable,
+        Reply::Refused {
+            failure: Failure::PictureUnreadable { ref reason }
+        } if reason.contains("image/heic")
+    ));
+    assert!(read(&mut shell, &note_id).attachments.is_empty());
+}
+
+// ---- a session's lifetime ------------------------------------------------
+
+/// The lead's amendment: `Start` drops every editor session as it drops
+/// every view — the shell that restarted knows none of them.
+#[test]
+fn a_second_start_leaves_no_session_open() {
+    let account = TwoDevices::new();
+    let mut there = account.device();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+
+    assert_eq!(send(&mut shell, Command::Start), Reply::Started);
+
+    assert!(matches!(
+        run(&mut shell, &note_id, Operation::CaretMoved),
+        Reply::Refused {
+            failure: Failure::NoteNotOpen { .. }
+        }
+    ));
+    // Closing sealed, so the edit is not lost: the next pass carries it
+    // like any other closed note's.
+    send(&mut shell, Command::SyncPass);
+    pass(&mut there);
+    assert_eq!(there.note(&note_id).unwrap().plaintext(), "milk");
+}
+
+/// The other half: a second `OpenNote` is not a second session, and
+/// there is no reference count under it.
+#[test]
+fn opening_a_note_that_is_already_open_keeps_the_session_it_has() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+
+    let reopened = send(
+        &mut shell,
+        Command::OpenNote {
+            note_id: note_id.clone(),
+        },
+    );
+
+    assert_eq!(reopened, Reply::Done);
+    assert!(read(&mut shell, &note_id).can_undo);
+    // And one close closes it, whatever a second screen believes.
+    send(
+        &mut shell,
+        Command::CloseNote {
+            note_id: note_id.clone(),
+        },
+    );
+    assert!(matches!(
+        send(&mut shell, Command::Note { note_id }),
+        Reply::Refused {
+            failure: Failure::NoteNotOpen { .. }
+        }
+    ));
+}
+
+// ---- the events ----------------------------------------------------------
+
+/// Every `NoteChanged` a command or a pass raised, in order.
+fn note_events(events: &[CoreEvent]) -> Vec<(String, Origin)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::NoteChanged { note_id, origin } => {
+                Some((note_id.clone(), *origin))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// P3.3: a pull that merges into the open editor redraws it without a
+/// reopen, and `Remote` is what tells the editor it was not its own
+/// echo.
+#[test]
+fn an_edit_merged_into_an_open_note_says_it_came_from_elsewhere() {
+    let account = TwoDevices::new();
+    let mut there = account.device();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+    send(&mut shell, Command::SyncPass);
+    pass(&mut there);
+    there.open_note(&note_id).unwrap();
+    there
+        .edit_note(
+            &note_id,
+            NoteOperation::InsertText {
+                at: 0,
+                text: "oat ".to_owned(),
+            },
+        )
+        .unwrap();
+    there.close_note(&note_id).unwrap();
+    pass(&mut there);
+
+    let (_, events) = send_as(&mut shell, 7, Command::SyncPass);
+
+    assert_eq!(
+        note_events(&events),
+        vec![(note_id.clone(), Origin::Remote)]
+    );
+    assert_eq!(drawn(&read(&mut shell, &note_id)), "oat milk");
+}
+
+/// P3.3's other half: a shell's own edit comes back carrying the id of
+/// the command that made it, so it can tell its own echo from somebody
+/// else's keystroke.
+#[test]
+fn a_local_edit_says_which_command_of_this_shell_made_it() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+
+    let (_, events) = send_as(
+        &mut shell,
+        12,
+        Command::Edit {
+            note_id: note_id.clone(),
+            operation: Operation::InsertText {
+                at: 0,
+                text: "milk".to_owned(),
+            },
+        },
+    );
+
+    assert_eq!(
+        note_events(&events),
+        vec![(note_id, Origin::Local { command_id: 12 })]
+    );
+}
+
+/// P3.4: a shell is not told to redraw an editor that did not move.
+#[test]
+fn a_pass_that_changes_no_open_note_raises_no_note_event() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::InsertText {
+            at: 0,
+            text: "milk".to_owned(),
+        },
+    );
+    send(&mut shell, Command::SyncPass);
+
+    let (_, events) = send_as(&mut shell, 3, Command::SyncPass);
+
+    assert_eq!(note_events(&events), Vec::new());
+}
+
+/// P3.5, and veto #12: otherwise a second screen open on one note draws
+/// a stale colour.
+#[test]
+fn a_list_command_on_an_open_note_tells_its_editor_too() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    let (_, events) = send_as(
+        &mut shell,
+        4,
+        Command::SetColour {
+            note_id: note_id.clone(),
+            colour: Some("#FFD54F".to_owned()),
+        },
+    );
+
+    assert_eq!(
+        note_events(&events),
+        vec![(note_id, Origin::Local { command_id: 4 })]
+    );
+    // And the list still hears about it, in the same answer.
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CoreEvent::ViewChanged { view_id: changed, .. } if *changed == view_id
+    )));
+}
+
+/// A note no editor holds is the list's news alone.
+#[test]
+fn a_list_command_on_a_closed_note_tells_no_editor() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    send(
+        &mut shell,
+        Command::CloseNote {
+            note_id: note_id.clone(),
+        },
+    );
+    open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    let (_, events) = send_as(
+        &mut shell,
+        5,
+        Command::SetPinned {
+            note_id,
+            pinned: true,
+        },
+    );
+
+    assert_eq!(note_events(&events), Vec::new());
+}

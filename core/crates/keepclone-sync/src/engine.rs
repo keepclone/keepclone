@@ -391,13 +391,29 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     pub fn close(&mut self, record_id: &str) -> Result<(), SyncError> {
         self.open_records.remove(record_id);
         let now = self.clock.now_millis();
+        self.storage
+            .transaction(|db| bring_due_forward(db, record_id, now))
+    }
+
+    /// Every record a shell holds open owes its edit now.
+    ///
+    /// **A pass is what decides when an edit goes out**, and an open
+    /// record was the one thing no pass could reach: the cadence
+    /// (ADR-0016) is "this long without another edit", so a person typing
+    /// pushes the due date ahead of every pass and only
+    /// [`SyncEngine::close`] ever brought it back. A note nobody has
+    /// edited owes nothing — its `due_at` is `NULL` — so this queues
+    /// nothing for it.
+    ///
+    /// It reads and writes the record row and never the shell's live
+    /// session, which is what keeps an undo stack and its anchors whole
+    /// across a pass.
+    pub(crate) fn seal_open_records(&mut self) -> Result<(), SyncError> {
+        let now = self.clock.now_millis();
+        let open: Vec<String> = self.open_records.iter().cloned().collect();
         self.storage.transaction(|db| {
-            let Some(mut record) = store::record(db, record_id)? else {
-                return Ok(());
-            };
-            if record.due_at.is_some_and(|due| due > now) {
-                record.due_at = Some(now);
-                store::save_record(db, &record)?;
+            for record_id in &open {
+                bring_due_forward(db, record_id, now)?;
             }
             Ok(())
         })
@@ -634,6 +650,24 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             Ok(())
         })
     }
+}
+
+/// Brings a record's due date forward to `now`, so the next seal takes
+/// it. A record owing nothing — `due_at` is `NULL` — is left alone, and
+/// one already due keeps the earlier date.
+fn bring_due_forward(
+    db: &Connection,
+    record_id: &str,
+    now: i64,
+) -> Result<(), SyncError> {
+    let Some(mut record) = store::record(db, record_id)? else {
+        return Ok(());
+    };
+    if record.due_at.is_some_and(|due| due > now) {
+        record.due_at = Some(now);
+        store::save_record(db, &record)?;
+    }
+    Ok(())
 }
 
 /// Merges one edit into the stored record and schedules it `due_at`;
