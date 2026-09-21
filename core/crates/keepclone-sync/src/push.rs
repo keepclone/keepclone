@@ -104,6 +104,12 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         };
         let ack: PushResponse = from_json(&answer)?;
         let refusals = Refusals::of(queued, &ack);
+        // Only what the server answered that it stored is work that
+        // moved: a refusal, a held row and a whole request the server
+        // would not take are all counted nowhere (ADR-0032 §4).
+        let stored = u32::try_from(ack.seq_by_client_change_id.len())
+            .unwrap_or(u32::MAX);
+        self.pass_moved.sent = self.pass_moved.sent.saturating_add(stored);
         self.record_ack(queued, &ack, &refusals)?;
         if refusals.full {
             self.read_storage().await?;

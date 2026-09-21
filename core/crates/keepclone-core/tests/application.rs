@@ -1010,9 +1010,9 @@ fn deleting_a_note_for_good_leaves_nothing_for_a_later_pass_to_pull() {
 fn named_views(events: &[CoreEvent]) -> Vec<&str> {
     events
         .iter()
-        .map(|event| match event {
-            CoreEvent::ViewChanged { view_id, .. } => view_id.as_str(),
-            other => panic!("not a view's event: {other:?}"),
+        .filter_map(|event| match event {
+            CoreEvent::ViewChanged { view_id, .. } => Some(view_id.as_str()),
+            _ => None,
         })
         .collect()
 }
@@ -1021,10 +1021,20 @@ fn named_views(events: &[CoreEvent]) -> Vec<&str> {
 fn named_ranges(events: &[CoreEvent]) -> Vec<(u32, u32)> {
     events
         .iter()
-        .map(|event| match event {
-            CoreEvent::ViewChanged { from, to, .. } => (*from, *to),
-            other => panic!("not a view's event: {other:?}"),
+        .filter_map(|event| match event {
+            CoreEvent::ViewChanged { from, to, .. } => Some((*from, *to)),
+            _ => None,
         })
+        .collect()
+}
+
+/// Only the events about a view. A command that writes also says the
+/// status moved, which none of the claims in this file is about.
+fn view_events(events: &[CoreEvent]) -> Vec<CoreEvent> {
+    events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::ViewChanged { .. }))
+        .cloned()
         .collect()
 }
 
@@ -1096,7 +1106,7 @@ fn a_view_answers_only_the_range_that_moved() {
 
     assert_eq!(reply, Reply::Done);
     assert_eq!(
-        events,
+        view_events(&events),
         vec![CoreEvent::ViewChanged {
             view_id: view_id.clone(),
             from: 1,
@@ -1217,7 +1227,7 @@ fn a_local_commands_event_carries_its_id_and_a_passs_carries_remote() {
     let (_, remote) = send_as(&mut shell, 78, Command::SyncPass);
 
     assert_eq!(
-        local,
+        view_events(&local),
         vec![CoreEvent::ViewChanged {
             view_id: view_id.clone(),
             from: 0,
@@ -1228,7 +1238,7 @@ fn a_local_commands_event_carries_its_id_and_a_passs_carries_remote() {
     // A pass carries no command id, however many commands are in
     // flight: what arrived is nobody's echo.
     assert_eq!(
-        remote,
+        view_events(&remote),
         vec![CoreEvent::ViewChanged {
             view_id: view_id.clone(),
             from: 1,
@@ -1264,11 +1274,11 @@ fn a_view_dropped_by_a_start_is_refused_and_follows_nothing() {
     );
 
     assert_eq!(started, Reply::Started);
-    assert!(on_start.is_empty());
+    assert!(view_events(&on_start).is_empty());
     assert_eq!(written, Reply::Done);
     // Nothing is left to reproject, so a command after a restart tells
     // the shell about no view it cannot name.
-    assert!(after.is_empty());
+    assert!(view_events(&after).is_empty());
     assert_eq!(
         counted,
         Reply::Refused {

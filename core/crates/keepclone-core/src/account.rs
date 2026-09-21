@@ -25,7 +25,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use keepclone_crypto::keyring::Keyring;
 use keepclone_document::{
-    DocumentError, LoroDocument, MapRecord, MapValue, Session, Timestamp,
+    DocumentError, LoroDocument, MapRecord, MapValue, Session, Settings,
+    Timestamp,
 };
 use keepclone_sync::{
     Clock, Http, NativeHttp, RecordType, SyncConfig, SyncEngine, SyncError,
@@ -193,6 +194,47 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(self.engine.write_map(&id, RecordType::Settings, &record)?)
     }
 
+    /// How long the trash keeps a note, in days (ADR-0013). The account's
+    /// own week until some device chose otherwise.
+    pub fn trash_window_days(&mut self) -> Result<i64, AccountError> {
+        Ok(Settings::over(self.settings_record()?).trash_window_days())
+    }
+
+    /// Chooses the trash window. Choosing the value already in force
+    /// writes nothing, so an account that never changed a setting still
+    /// has no settings record (`doc/security.md`).
+    pub fn set_trash_window_days(
+        &mut self,
+        days: i64,
+    ) -> Result<(), AccountError> {
+        let now = self.seconds();
+        let mut settings = Settings::over(self.settings_record()?);
+        if settings.trash_window_days() == days {
+            return Ok(());
+        }
+        settings.set_trash_window_days(days, now)?;
+        self.write_settings(&settings)
+    }
+
+    /// How long a record stays quiet before it is sealed, in seconds
+    /// (ADR-0016).
+    pub fn snapshot_cadence_seconds(&mut self) -> Result<i64, AccountError> {
+        Ok(Settings::over(self.settings_record()?).snapshot_cadence_seconds())
+    }
+
+    pub fn set_snapshot_cadence_seconds(
+        &mut self,
+        seconds: i64,
+    ) -> Result<(), AccountError> {
+        let now = self.seconds();
+        let mut settings = Settings::over(self.settings_record()?);
+        if settings.snapshot_cadence_seconds() == seconds {
+            return Ok(());
+        }
+        settings.set_snapshot_cadence_seconds(seconds, now)?;
+        self.write_settings(&settings)
+    }
+
     /// The record is closed: an edit it owes is due now.
     pub fn close_record(
         &mut self,
@@ -233,8 +275,20 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         Ok(outcome.into())
     }
 
+    /// What this device owes the account and what it could not apply.
+    ///
+    /// **Undelivered work is three questions and not one.** A row in the
+    /// outbox is the obvious one; an edit typed a moment ago is in no
+    /// row yet, because a row is made when the cadence seals it; and a
+    /// picture sealed here may be waiting on a transfer pass. A status
+    /// built from the outbox alone would say the account has everything
+    /// while the newest edit is still on this device.
     pub fn status(&mut self) -> Result<AccountStatus, AccountError> {
-        Ok(self.engine.status()?.into())
+        let reported = self.engine.status()?;
+        let undelivered = reported.queued > 0
+            || self.engine.owes_edits()?
+            || self.engine.owes_uploads()?;
+        Ok(account_status(reported, undelivered))
     }
 
     /// Hands the database back, for a shell to close. An open note's
@@ -246,6 +300,71 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// Now, in the Unix seconds a document stamps its changes with.
     pub(crate) fn seconds(&self) -> Timestamp {
         self.clock.now_millis() / 1000
+    }
+
+    /// What the pass that ran last moved, which is what ADR-0032 §4's
+    /// rule of work is derived from.
+    pub fn last_pass_moved(&self) -> PassMoved {
+        let moved = self.engine.last_pass_moved();
+        PassMoved {
+            received: moved.received,
+            sent: moved.sent,
+        }
+    }
+
+    /// Sends the record's rows held `rejected-permanently` once more;
+    /// answers whether it released any, so a retry naming a record
+    /// holding none can be told rather than answered silently.
+    pub fn retry_rejected_record(
+        &mut self,
+        record_id: &str,
+    ) -> Result<bool, AccountError> {
+        Ok(self.engine.retry_rejected_record(record_id)?)
+    }
+
+    /// A row of this device's own `meta` table: what this device chose
+    /// and the account does not carry, so no other device reads it and
+    /// no pass sends it.
+    pub fn device_meta(
+        &self,
+        key: &str,
+    ) -> Result<Option<String>, AccountError> {
+        Ok(self.engine.meta(key)?)
+    }
+
+    pub fn set_device_meta(
+        &mut self,
+        key: &str,
+        value: &str,
+    ) -> Result<(), AccountError> {
+        Ok(self.engine.set_meta(key, value)?)
+    }
+
+    /// The ids of the notes this device holds, without opening any of
+    /// them — a walk of the rows and not of the documents.
+    pub fn note_ids(&mut self) -> Result<Vec<String>, AccountError> {
+        Ok(self.engine.record_ids(RecordType::Note)?)
+    }
+
+    /// Now, in the millis the schedule and the status are stamped in.
+    /// They are compared against instants the engine already keeps in
+    /// millis, so a second's resolution would lose the activity floor.
+    pub(crate) fn now_millis(&self) -> i64 {
+        self.clock.now_millis()
+    }
+
+    /// Stores the settings record. The edit is sealed once the cadence
+    /// passes without another, like any other record's.
+    fn write_settings(
+        &mut self,
+        settings: &Settings,
+    ) -> Result<(), AccountError> {
+        let settings_id = self.settings_id().to_owned();
+        Ok(self.engine.write_map(
+            &settings_id,
+            RecordType::Settings,
+            settings.record(),
+        )?)
     }
 
     /// The settings record as this device holds it, empty when it holds
@@ -278,6 +397,15 @@ pub enum PassOutcome {
     SignedOut,
 }
 
+/// What the pass that ran last moved. Restated from the engine's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PassMoved {
+    /// Rows the pull applied that this device did not write.
+    pub received: u32,
+    /// Rows of this device's the account answered that it stored.
+    pub sent: u32,
+}
+
 /// What one transfer pass moved, beside the record flush (ADR-0014 §7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferOutcome {
@@ -296,27 +424,52 @@ pub struct TransferOutcome {
 /// it carries a byte of a row, so it can go into a bug report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountStatus {
-    /// `ok`, `full`, `upgrade_required` or `signed_out`.
-    pub account_state: String,
+    pub account_state: AccountState,
     /// Rows of this device's waiting to be sent.
     pub queued: usize,
+    /// The distinct records those rows belong to, id order.
+    pub queued_records: Vec<String>,
     pub held: Vec<HeldRow>,
     pub quarantined: Vec<QuarantinedRow>,
     /// When this process last completed a pass, in Unix millis.
     pub last_completed_pass: Option<i64>,
+    /// When a pull last drained the log, in Unix millis. Durable, so it
+    /// survives the process that read it.
+    pub last_pull_at: Option<i64>,
+    /// Anything on this device the account does not have: a queued row,
+    /// an edit not sealed yet, or a picture no transfer pass has taken.
+    pub has_undelivered_work: bool,
+}
+
+/// The account as this device last found it. Restated from the engine's
+/// own, as [`PassOutcome`] is: what a binding matches on is the facade's
+/// vocabulary and never the engine's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountState {
+    Ok,
+    /// A push was refused for want of room: nothing that adds bytes goes
+    /// out until a storage read shows some (ADR-0035).
+    Full,
+    UpgradeRequired,
+    SignedOut,
 }
 
 /// A row of this device's that is not being sent (ADR-0028).
+///
+/// **Nothing on it can carry a payload**: a record id, a kind, a reason,
+/// an error code and an app version, which is ADR-0024 §9's own list and
+/// what makes "copy the detail" safe to offer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldRow {
     pub record_id: String,
-    pub record_type: Option<String>,
-    /// `checkpoint` or `delta`.
-    pub kind: String,
-    /// `frozen-by-quarantine`, `rejected-permanently` or
-    /// `needs-a-newer-writer`.
-    pub reason: String,
-    /// The server's refusal code, when the server refused it.
+    /// Known once the record opened far enough to say.
+    pub record_kind: Option<RecordKind>,
+    pub row_kind: RowKind,
+    pub reason: HoldReason,
+    /// The server's refusal code, when the server refused it. An open
+    /// set the server also writes, so it stays text: it is shown and put
+    /// in a bug report, and the remedy is derived rather than branched
+    /// on here.
     pub error_type: Option<String>,
 }
 
@@ -325,10 +478,42 @@ pub struct HeldRow {
 pub struct QuarantinedRow {
     pub record_id: String,
     pub seq: i64,
-    pub record_type: Option<String>,
-    pub kind: Option<String>,
+    pub record_kind: Option<RecordKind>,
+    pub row_kind: Option<RowKind>,
     pub error_type: String,
+    /// The app version the row last failed in.
     pub app_version: String,
+}
+
+/// What a record is. Restated from the engine's `RecordType`, as
+/// [`PassOutcome`] is: a caller above the facade matches on this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordKind {
+    Note,
+    Labels,
+    Settings,
+    Devices,
+}
+
+/// Whether a row carries a record's whole state or a change to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Checkpoint,
+    Delta,
+}
+
+/// Why an outbox row is not being sent (ADR-0028, as revised
+/// 2026-09-17). All three are faults; there is no hold here that is
+/// merely a record waiting its turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldReason {
+    /// A row of the record from the server is quarantined, so this
+    /// device's state of it lacks something the account has.
+    FrozenByQuarantine,
+    RejectedPermanently,
+    /// The record's newest applied row asks for a newer writer
+    /// (ADR-0026).
+    NeedsANewerWriter,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -545,18 +730,34 @@ impl From<keepclone_sync::PassOutcome> for PassOutcome {
     }
 }
 
-impl From<keepclone_sync::SyncStatus> for AccountStatus {
-    fn from(status: keepclone_sync::SyncStatus) -> Self {
-        Self {
-            account_state: account_state_name(status.account_state).into(),
-            queued: status.queued,
-            held: status.held.into_iter().map(HeldRow::from).collect(),
-            quarantined: status
-                .quarantined
-                .into_iter()
-                .map(QuarantinedRow::from)
-                .collect(),
-            last_completed_pass: status.last_completed_pass,
+fn account_status(
+    status: keepclone_sync::SyncStatus,
+    has_undelivered_work: bool,
+) -> AccountStatus {
+    AccountStatus {
+        account_state: status.account_state.into(),
+        queued: status.queued,
+        queued_records: status.queued_records,
+        held: status.held.into_iter().map(HeldRow::from).collect(),
+        quarantined: status
+            .quarantined
+            .into_iter()
+            .map(QuarantinedRow::from)
+            .collect(),
+        last_completed_pass: status.last_completed_pass,
+        last_pull_at: status.last_pull_at,
+        has_undelivered_work,
+    }
+}
+
+impl From<keepclone_sync::AccountState> for AccountState {
+    fn from(state: keepclone_sync::AccountState) -> Self {
+        use keepclone_sync::AccountState as Inner;
+        match state {
+            Inner::Ok => Self::Ok,
+            Inner::Full => Self::Full,
+            Inner::UpgradeRequired => Self::UpgradeRequired,
+            Inner::SignedOut => Self::SignedOut,
         }
     }
 }
@@ -565,9 +766,9 @@ impl From<keepclone_sync::HoldDetail> for HeldRow {
     fn from(detail: keepclone_sync::HoldDetail) -> Self {
         Self {
             record_id: detail.record_id,
-            record_type: detail.record_type.map(type_name),
-            kind: detail.kind.wire_name().to_owned(),
-            reason: hold_reason_name(detail.reason).to_owned(),
+            record_kind: detail.record_type.map(RecordKind::from),
+            row_kind: detail.kind.into(),
+            reason: detail.reason.into(),
             error_type: detail.error_type,
         }
     }
@@ -578,33 +779,41 @@ impl From<keepclone_sync::QuarantineDetail> for QuarantinedRow {
         Self {
             record_id: detail.record_id,
             seq: detail.seq,
-            record_type: detail.record_type.map(type_name),
-            kind: detail.kind.map(|kind| kind.wire_name().to_owned()),
+            record_kind: detail.record_type.map(RecordKind::from),
+            row_kind: detail.kind.map(RowKind::from),
             error_type: detail.error_type,
             app_version: detail.app_version,
         }
     }
 }
 
-fn type_name(record_type: RecordType) -> String {
-    record_type.wire_name().to_owned()
-}
-
-fn account_state_name(state: keepclone_sync::AccountState) -> &'static str {
-    use keepclone_sync::AccountState;
-    match state {
-        AccountState::Ok => "ok",
-        AccountState::Full => "full",
-        AccountState::UpgradeRequired => "upgrade_required",
-        AccountState::SignedOut => "signed_out",
+impl From<RecordType> for RecordKind {
+    fn from(record_type: RecordType) -> Self {
+        match record_type {
+            RecordType::Note => Self::Note,
+            RecordType::Labels => Self::Labels,
+            RecordType::Settings => Self::Settings,
+            RecordType::Devices => Self::Devices,
+        }
     }
 }
 
-fn hold_reason_name(reason: keepclone_sync::HoldReason) -> &'static str {
-    use keepclone_sync::HoldReason;
-    match reason {
-        HoldReason::FrozenByQuarantine => "frozen-by-quarantine",
-        HoldReason::RejectedPermanently => "rejected-permanently",
-        HoldReason::NeedsANewerWriter => "needs-a-newer-writer",
+impl From<keepclone_sync::RowKind> for RowKind {
+    fn from(kind: keepclone_sync::RowKind) -> Self {
+        match kind {
+            keepclone_sync::RowKind::Checkpoint => Self::Checkpoint,
+            keepclone_sync::RowKind::Delta => Self::Delta,
+        }
+    }
+}
+
+impl From<keepclone_sync::HoldReason> for HoldReason {
+    fn from(reason: keepclone_sync::HoldReason) -> Self {
+        use keepclone_sync::HoldReason as Inner;
+        match reason {
+            Inner::FrozenByQuarantine => Self::FrozenByQuarantine,
+            Inner::RejectedPermanently => Self::RejectedPermanently,
+            Inner::NeedsANewerWriter => Self::NeedsANewerWriter,
+        }
     }
 }

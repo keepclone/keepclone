@@ -20,7 +20,8 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use keepclone_core::application::{
-    Card, Command, CoreEvent, Reply, ViewFilter, ViewSort,
+    Card, Command, CoreEvent, Device as ListedDevice, Label, LifecycleEvent,
+    Reply, Schedule, Settings, Status, ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Account, Application, AttachmentRef, Clock, MetaKey, MetaValue,
@@ -29,7 +30,7 @@ use keepclone_core::{
 use keepclone_crypto::keyring::Keyring;
 use keepclone_sync::SyncConfig;
 
-pub use fake_server::FakeServer;
+pub use fake_server::{FakeServer, StoredRow};
 
 /// How long an edit waits before the engine seals it.
 pub const CADENCE: i64 = SyncConfig::DEFAULT_CADENCE_MILLIS;
@@ -80,6 +81,33 @@ impl TwoDevices {
     /// Another device, with the application API already over it.
     pub fn shell(&self) -> Shell {
         Application::new(self.device())
+    }
+
+    /// A device of the account whose keyring holds a second, newer
+    /// epoch: what it writes, the devices above cannot open, which is
+    /// how a row that never says which record it belongs to is
+    /// arranged.
+    pub fn device_with_a_newer_epoch(&self) -> Device {
+        let mut rotated = self.keyring.clone();
+        rotated.epochs.push(keepclone_crypto::keyring::Epoch {
+            number: 2,
+            key: [42; 32],
+        });
+        let keyring_json =
+            String::from_utf8(rotated.encode().unwrap()).unwrap();
+        let server = ServerConfig {
+            base_url: "https://sync.test".to_owned(),
+            token: "device-token".to_owned(),
+            app_version: "1.0.0".to_owned(),
+        };
+        Account::open_with(
+            Storage::open(":memory:").unwrap(),
+            &keyring_json,
+            server,
+            self.server.clone(),
+            self.clock.clone(),
+        )
+        .unwrap()
     }
 }
 
@@ -144,6 +172,189 @@ pub fn ids(shell: &mut Shell, view_id: &str) -> Vec<String> {
 
 pub fn pass(device: &mut Device) -> PassOutcome {
     block_on(device.sync_pass()).unwrap()
+}
+
+/// One pass through the API, and how it ended in the API's own
+/// vocabulary — which is a different enum from the facade's.
+pub fn sync(shell: &mut Shell) -> keepclone_core::application::PassOutcome {
+    match send(shell, Command::SyncPass) {
+        Reply::PassFinished { outcome } => outcome,
+        other => panic!("the pass was refused: {other:?}"),
+    }
+}
+
+/// What the app says about sync; panics on a refusal.
+pub fn status(shell: &mut Shell) -> Status {
+    match send(shell, Command::Status) {
+        Reply::Status { status } => status,
+        other => panic!("the status was refused: {other:?}"),
+    }
+}
+
+/// When the core wants to be asked again; panics on a refusal, which no
+/// test arranging a schedule is asking about.
+pub fn schedule(shell: &mut Shell) -> Schedule {
+    match send(shell, Command::Schedule) {
+        Reply::Schedule { schedule } => schedule,
+        other => panic!("the schedule was refused: {other:?}"),
+    }
+}
+
+/// One lifecycle event, and every event it raised.
+pub fn lifecycle(
+    shell: &mut Shell,
+    event: LifecycleEvent,
+) -> (Reply, Vec<CoreEvent>) {
+    send_as(shell, 1, Command::Lifecycle { event })
+}
+
+/// A note created through the API, closed, as a list's own command
+/// leaves it.
+pub fn create_note(shell: &mut Shell) -> String {
+    match send(shell, Command::CreateNote) {
+        Reply::NoteCreated { note_id } => note_id,
+        other => panic!("the note was not created: {other:?}"),
+    }
+}
+
+/// How many of the events are [`CoreEvent::StatusChanged`].
+pub fn status_events(events: &[CoreEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::StatusChanged))
+        .count()
+}
+
+/// Every setting the core owns; panics on a refusal.
+pub fn settings(shell: &mut Shell) -> Settings {
+    match send(shell, Command::Settings) {
+        Reply::Settings { settings } => settings,
+        other => panic!("the settings were refused: {other:?}"),
+    }
+}
+
+/// The labels a screen lists, in the order it draws them.
+pub fn labels(shell: &mut Shell) -> Vec<Label> {
+    match send(shell, Command::Labels) {
+        Reply::Labels { labels } => labels,
+        other => panic!("the labels were refused: {other:?}"),
+    }
+}
+
+/// A label created through the API; panics on a refusal, which no test
+/// arranging one is asking about.
+pub fn create_label(shell: &mut Shell, name: &str) -> String {
+    match send(
+        shell,
+        Command::CreateLabel {
+            name: name.to_owned(),
+        },
+    ) {
+        Reply::LabelCreated { label_id } => label_id,
+        other => panic!("the label was not created: {other:?}"),
+    }
+}
+
+/// The names the labels answer to, in the order a list draws them.
+pub fn label_names(shell: &mut Shell) -> Vec<String> {
+    labels(shell).into_iter().map(|label| label.name).collect()
+}
+
+/// The devices the account lists; panics on a refusal.
+pub fn listed_devices(shell: &mut Shell) -> Vec<ListedDevice> {
+    match send(shell, Command::Devices) {
+        Reply::Devices { devices } => devices,
+        other => panic!("the devices were refused: {other:?}"),
+    }
+}
+
+/// Every row the account holds of the labels record: the log, less the
+/// settings record and the notes named.
+///
+/// The labels record's id is nowhere on the API, and the account's other
+/// records are exactly those two — so an arrangement that also names a
+/// device has to say so, since that record would land here too.
+pub fn labels_rows(
+    devices: &TwoDevices,
+    note_ids: &[String],
+) -> Vec<StoredRow> {
+    let settings_id = devices.device().settings_id().to_owned();
+    devices
+        .server
+        .log()
+        .into_iter()
+        .filter(|row| {
+            row.record_id != settings_id && !note_ids.contains(&row.record_id)
+        })
+        .collect()
+}
+
+/// A note `behind` owes an edit of and the account has checkpointed past
+/// the horizon, which is what makes `behind`'s next pass keep what it had
+/// as a copy (ADR-0040). Answers the note's id.
+///
+/// It is the arrangement `keepclone-sync`'s own fork tests make, with one
+/// difference: those hand the device ahead a policy that checkpoints
+/// every row, and the facade builds its engine with the shipped one — so
+/// the device ahead writes until the account actually holds a checkpoint
+/// of its own.
+pub fn a_note_behind_the_horizon(
+    devices: &TwoDevices,
+    behind: &mut Device,
+    ahead: &mut Device,
+) -> String {
+    let id = titled_note(behind, "list");
+    devices.clock.advance(CADENCE);
+    pass(behind);
+    pass(ahead);
+
+    type_body(behind, &id, 0, "bread ");
+    devices.server.answer_pushes_with(Some(503));
+    devices.clock.advance(CADENCE);
+    pass(behind);
+    devices.server.answer_pushes_with(None);
+    assert_eq!(status_of(behind).queued, 1);
+
+    // Two checkpoints of the device ahead, a horizon apart: the second
+    // cuts the note's history back to a change the first one carries,
+    // and the device behind holds nothing that new.
+    devices.clock.advance(DAY);
+    checkpoint_on(devices, ahead, &id);
+    devices.clock.advance(99 * DAY);
+    checkpoint_on(devices, ahead, &id);
+    id
+}
+
+/// Types into the note until the account holds one checkpoint more of it
+/// than it did.
+fn checkpoint_on(devices: &TwoDevices, device: &mut Device, note_id: &str) {
+    let before = checkpoints_of(devices, note_id);
+    let long = "milk and eggs and bread and cheese ".repeat(8);
+    for _ in 0..40 {
+        type_body(device, note_id, 0, &long);
+        devices.clock.advance(CADENCE);
+        pass(device);
+        if checkpoints_of(devices, note_id) > before {
+            return;
+        }
+    }
+    panic!("the account never took a checkpoint of the note");
+}
+
+/// How many checkpoints the account holds of the record.
+pub fn checkpoints_of(devices: &TwoDevices, record_id: &str) -> usize {
+    devices
+        .server
+        .rows_of(record_id)
+        .iter()
+        .filter(|row| row.kind.as_deref() == Some("checkpoint"))
+        .count()
+}
+
+/// The ledger the facade reports, for a test arranging a device rather
+/// than driving one.
+pub fn status_of(device: &mut Device) -> keepclone_core::AccountStatus {
+    device.status().unwrap()
 }
 
 /// A note titled `title`, created and left closed — which is what a note
@@ -280,6 +491,12 @@ impl ManualClock {
 
     pub fn advance(&self, millis: i64) {
         self.0.set(self.0.get() + millis);
+    }
+
+    /// What the clock reads, for a test asserting on an instant the core
+    /// named.
+    pub fn millis(&self) -> i64 {
+        self.0.get()
     }
 }
 

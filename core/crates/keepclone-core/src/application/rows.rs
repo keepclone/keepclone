@@ -1,0 +1,182 @@
+//! What is not moving, as rows a screen lists: the outbox gate's three
+//! reasons (ADR-0028), the quarantine (ADR-0024), the retry each offers,
+//! and the copies a device behind the horizon kept (ADR-0027).
+//!
+//! The rows are restated here rather than handed over as the facade's,
+//! for the same reason `PassOutcome` is: [`super::messages`] carries no
+//! `cfg` and imports nothing of the engine, so a browser build compiles
+//! it. The conversion is one hand-written function per row.
+
+use keepclone_sync::{Clock, HORIZON_CAUSE, Http};
+
+use super::messages::{
+    CoreEvent, Failure, HeldRow, HoldReason, Notice, NoticeCause,
+    QuarantinedRow, RecordKind, Reply, RowKind,
+};
+use super::{Application, refusal};
+use crate::account;
+
+impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
+    pub(super) fn held_rows(&mut self) -> Reply {
+        match self.account.status() {
+            Ok(reported) => Reply::HeldRows {
+                held: reported.held.iter().map(held_row).collect(),
+                quarantined: reported
+                    .quarantined
+                    .iter()
+                    .map(quarantined_row)
+                    .collect(),
+            },
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
+    /// Sends the record's rejected rows once more.
+    ///
+    /// A record holding none is refused rather than answered `Done`: a
+    /// "try again" that could do nothing must not look as though it did
+    /// something.
+    pub(super) fn retry_held(&mut self, record_id: &str) -> Reply {
+        match self.account.retry_rejected_record(record_id) {
+            Ok(true) => Reply::Done,
+            Ok(false) => Reply::Refused {
+                failure: Failure::NoHeldRow {
+                    record_id: record_id.to_owned(),
+                },
+            },
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
+    pub(super) fn notices(&mut self) -> Reply {
+        match self.account.fork_notices() {
+            Ok(notices) => Reply::Notices {
+                notices: notices.iter().filter_map(notice).collect(),
+            },
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
+    /// Takes the copy off the list. A copy_id the list does not hold is
+    /// refused, so acknowledging the same one twice is told apart from
+    /// acknowledging it once.
+    pub(super) fn acknowledge_notice(&mut self, copy_id: &str) -> Reply {
+        let held = match self.account.fork_notices() {
+            Ok(notices) => notices,
+            Err(error) => {
+                return Reply::Refused {
+                    failure: refusal(error),
+                };
+            }
+        };
+        if !held.iter().any(|notice| notice.copy_id == copy_id) {
+            return Reply::Refused {
+                failure: Failure::NoSuchNotice {
+                    copy_id: copy_id.to_owned(),
+                },
+            };
+        }
+        match self.account.acknowledge_fork_notice(copy_id) {
+            Ok(()) => Reply::Done,
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
+    /// One [`CoreEvent::NoticeRaised`] per copy this device has not told
+    /// the shell about yet.
+    ///
+    /// A pass is the only place a copy is made, but the ledger is what
+    /// is read rather than the pass's own answer: a notice the engine
+    /// wrote and a shell that restarted before reading it still reaches
+    /// the next shell.
+    pub(super) fn raise_notices(&mut self) -> Vec<CoreEvent> {
+        let Ok(held) = self.account.fork_notices() else {
+            return Vec::new();
+        };
+        let mut raised = Vec::new();
+        for entry in &held {
+            if !self.sync.told_of.insert(entry.copy_id.clone()) {
+                continue;
+            }
+            if let Some(notice) = notice(entry) {
+                raised.push(CoreEvent::NoticeRaised { notice });
+            }
+        }
+        raised
+    }
+}
+
+fn held_row(detail: &account::HeldRow) -> HeldRow {
+    HeldRow {
+        record_id: detail.record_id.clone(),
+        record_kind: detail.record_kind.map(record_kind),
+        row_kind: row_kind(detail.row_kind),
+        reason: hold_reason(detail.reason),
+        error_type: detail.error_type.clone(),
+        // Only a row the server refused for good is one a retry can
+        // release; the other two clear when the fact behind them does.
+        can_retry: detail.reason == account::HoldReason::RejectedPermanently,
+    }
+}
+
+fn quarantined_row(detail: &account::QuarantinedRow) -> QuarantinedRow {
+    QuarantinedRow {
+        record_id: detail.record_id.clone(),
+        seq: detail.seq,
+        record_kind: detail.record_kind.map(record_kind),
+        row_kind: detail.row_kind.map(row_kind),
+        error_type: detail.error_type.clone(),
+        app_version: detail.app_version.clone(),
+    }
+}
+
+/// A copy the engine recorded, as the vocabulary carries it. A cause
+/// this build does not know is in no list: a shell cannot say what it
+/// was, and a review screen it could not word is worse than none.
+fn notice(entry: &account::ForkNotice) -> Option<Notice> {
+    let cause = match entry.cause.as_str() {
+        HORIZON_CAUSE => NoticeCause::Horizon,
+        _ => return None,
+    };
+    Some(Notice {
+        note_id: entry.note_id.clone(),
+        copy_id: entry.copy_id.clone(),
+        cause,
+    })
+}
+
+fn record_kind(kind: account::RecordKind) -> RecordKind {
+    match kind {
+        account::RecordKind::Note => RecordKind::Note,
+        account::RecordKind::Labels => RecordKind::Labels,
+        account::RecordKind::Settings => RecordKind::Settings,
+        account::RecordKind::Devices => RecordKind::Devices,
+    }
+}
+
+fn row_kind(kind: account::RowKind) -> RowKind {
+    match kind {
+        account::RowKind::Checkpoint => RowKind::Checkpoint,
+        account::RowKind::Delta => RowKind::Delta,
+    }
+}
+
+fn hold_reason(reason: account::HoldReason) -> HoldReason {
+    match reason {
+        account::HoldReason::FrozenByQuarantine => {
+            HoldReason::FrozenByQuarantine
+        }
+        account::HoldReason::RejectedPermanently => {
+            HoldReason::RejectedPermanently
+        }
+        account::HoldReason::NeedsANewerWriter => HoldReason::NeedsANewerWriter,
+    }
+}

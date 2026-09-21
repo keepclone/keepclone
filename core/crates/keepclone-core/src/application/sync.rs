@@ -1,0 +1,299 @@
+//! When a pass is due, what a lifecycle event does to that, the transfer
+//! pass, and the one event that says the answer moved.
+//!
+//! **The core owns the rule and the shell owns the timer.** Nothing here
+//! holds a thread, a timer or a handle: every answer is arithmetic over
+//! the clock the ports hand in, so a test moves the clock and asks again.
+//! A Web Worker and a phone have different timer facilities, and the rule
+//! is the half that must not be written twice (`P001`).
+
+use std::collections::BTreeSet;
+
+use keepclone_sync::{Clock, Http};
+
+use super::messages::{
+    Activity, CoreEvent, LifecycleEvent, PassOutcome, Reply, Schedule, Status,
+    Transfer,
+};
+use super::status::{activity_of, attempt_failed, went_offline};
+use super::{Application, outcome_of, refusal};
+use crate::account::{AccountError, AccountState, AccountStatus};
+
+/// The loop the schedule runs on: a pass is due this long after the last
+/// one of its kind.
+pub(super) const INTERVAL_MILLIS: i64 = 5_000;
+
+/// What the core keeps between commands about when it wants to be asked
+/// again, and what it last said.
+pub(super) struct SyncState {
+    /// A shell that has said nothing is taken to be in front of the
+    /// user: a first pass must not wait for an event a shell may never
+    /// send.
+    pub(super) lifecycle: LifecycleEvent,
+    /// Stamped when the pass is dispatched, as the Dart tick stamped its
+    /// own start. A pass the user asked for therefore moves the next
+    /// automatic one five seconds out rather than keeping a phase.
+    pub(super) last_pass_at: Option<i64>,
+    pub(super) last_transfer_at: Option<i64>,
+    /// How the last pass of this process ended; `None` before any has
+    /// run. Offline is read off it, because the pass is the only source
+    /// that cannot lie about reachability.
+    pub(super) last_outcome: Option<PassOutcome>,
+    /// The activity standing, and when it was entered.
+    pub(super) latched: Option<Latched>,
+    /// The answer last given, so `StatusChanged` fires when it moves and
+    /// not once per write.
+    pub(super) stated: Option<Stated>,
+    /// The copies this shell has already been told about, so a notice
+    /// the engine keeps until it is acknowledged is raised once.
+    pub(super) told_of: BTreeSet<String>,
+}
+
+impl SyncState {
+    pub(super) fn new() -> Self {
+        Self {
+            lifecycle: LifecycleEvent::Foreground,
+            last_pass_at: None,
+            last_transfer_at: None,
+            last_outcome: None,
+            latched: None,
+            stated: None,
+            told_of: BTreeSet::new(),
+        }
+    }
+
+    /// The shell in front of the core is not the one that was told, so
+    /// nothing counts as told any more: the next restatement raises its
+    /// event, and every notice the ledger still holds is raised again.
+    ///
+    /// What the engine knows is untouched. This is only the record of
+    /// what reached a shell, and an acknowledged notice is off the
+    /// ledger, so a copy already dealt with is not offered twice.
+    pub(super) fn forget_what_was_told(&mut self) {
+        self.stated = None;
+        self.told_of.clear();
+    }
+
+    /// The last pass did not complete. `false` before any has run: a
+    /// device that has not tried has not failed.
+    pub(super) fn last_attempt_failed(&self) -> bool {
+        self.last_outcome.is_some_and(attempt_failed)
+    }
+
+    pub(super) fn is_offline(&self) -> bool {
+        self.last_outcome.is_some_and(went_offline)
+    }
+
+    /// What is showing now. Health is never latched — only this is — so
+    /// a pass that pulled a page and then failed says `Blocked`.
+    pub(super) fn activity(&self, now: i64) -> Activity {
+        self.latched
+            .as_ref()
+            .and_then(|latched| latched.standing(now))
+            .unwrap_or(Activity::Idle)
+    }
+
+    pub(super) fn floor_lapses_at(&self, now: i64) -> Option<i64> {
+        let latched = self.latched.as_ref()?;
+        latched.standing(now).map(|_| latched.lapses_at())
+    }
+
+    /// Enters what a pass moved.
+    ///
+    /// **A report inside a standing floor does not extend it**, and only
+    /// the last report survives it: a run of passes a second apart shows
+    /// the newest of them and still goes quiet a second after the first.
+    pub(super) fn report(&mut self, moved: Option<Activity>, now: i64) {
+        let Some(activity) = moved else { return };
+        let entered_at = match &self.latched {
+            Some(latched) if latched.standing(now).is_some() => {
+                latched.entered_at
+            }
+            _ => now,
+        };
+        self.latched = Some(Latched {
+            activity,
+            entered_at,
+        });
+    }
+}
+
+/// An activity, and when it was entered.
+pub(super) struct Latched {
+    pub(super) activity: Activity,
+    pub(super) entered_at: i64,
+}
+
+/// What a shell was last told, in the two shapes it would ask for.
+#[derive(PartialEq, Eq)]
+pub(super) struct Stated {
+    schedule: Schedule,
+    status: Status,
+}
+
+impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
+    pub(super) fn schedule_reply(&mut self) -> Reply {
+        match self.schedule() {
+            Ok(schedule) => Reply::Schedule { schedule },
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
+    /// When the core wants each of its two passes sent.
+    pub(super) fn schedule(&mut self) -> Result<Schedule, AccountError> {
+        let reported = self.account.status()?;
+        self.schedule_over(&reported)
+    }
+
+    pub(super) fn schedule_over(
+        &mut self,
+        reported: &AccountStatus,
+    ) -> Result<Schedule, AccountError> {
+        let now = self.account.now_millis();
+        let runs = self.passes_run(reported);
+        let due = |last: Option<i64>| {
+            runs.then(|| last.map_or(now, |at| at + INTERVAL_MILLIS))
+        };
+        Ok(Schedule {
+            next_pass_at: due(self.sync.last_pass_at),
+            next_transfer_at: due(self.sync.last_transfer_at),
+            next_status_change_at: self.next_status_change_at(reported)?,
+        })
+    }
+
+    /// Whether any pass would run at all.
+    ///
+    /// The two account states are what `pass.rs` already refuses, so a
+    /// schedule that went on naming a time would have a shell asking
+    /// every five seconds for an answer the engine has already given.
+    /// The background is ADR-0021: the app syncs while it is open.
+    fn passes_run(&self, status: &AccountStatus) -> bool {
+        if self.sync.lifecycle != LifecycleEvent::Foreground {
+            return false;
+        }
+        !matches!(
+            status.account_state,
+            AccountState::UpgradeRequired | AccountState::SignedOut
+        )
+    }
+
+    /// The shell's own life, as the schedule sees it. Named apart from
+    /// the account's lifecycle in `lifecycle.rs`, which is the other
+    /// thing a reader could mean by the word: this one is about the
+    /// process in front of the core, that one about the account behind
+    /// it.
+    ///
+    /// Going away leaves the schedule alone: the process is ending, and
+    /// what the core would want next is nobody's question.
+    pub(super) async fn shell_lifecycle(
+        &mut self,
+        event: LifecycleEvent,
+    ) -> (Reply, Vec<CoreEvent>) {
+        if event == LifecycleEvent::Foreground {
+            self.sync.lifecycle = event;
+            self.sync.last_pass_at = None;
+            self.sync.last_transfer_at = None;
+            return (Reply::Done, self.restate());
+        }
+        // Going away leaves the schedule as it stands: the process is
+        // ending, so what the core would want next is nobody's question,
+        // and a shell that sends it and then stays open is not lied to.
+        if event == LifecycleEvent::Background {
+            self.sync.lifecycle = event;
+        }
+        let reply = self.flush().await;
+        if matches!(reply, Reply::Refused { .. }) {
+            return (reply, Vec::new());
+        }
+        let mut events = self.reproject(super::Origin::Remote);
+        events.extend(self.restate());
+        (reply, events)
+    }
+
+    /// Everything owed, sealed now and sent.
+    async fn flush(&mut self) -> Reply {
+        match self.account.flush_on_exit().await {
+            Ok(outcome) => {
+                let outcome = outcome_of(outcome);
+                self.record_pass(outcome);
+                Reply::PassFinished { outcome }
+            }
+            Err(error) => Reply::Refused {
+                failure: refusal(error),
+            },
+        }
+    }
+
+    /// What a finished pass leaves behind on the status: how it ended,
+    /// and the activity it earned.
+    pub(super) fn record_pass(&mut self, outcome: PassOutcome) {
+        self.sync.last_outcome = Some(outcome);
+        let moved = self.account.last_pass_moved();
+        let now = self.account.now_millis();
+        self.sync
+            .report(activity_of(moved.received, moved.sent), now);
+    }
+
+    /// One transfer pass: the pictures owed in either direction.
+    pub(super) async fn transfer(&mut self) -> (Reply, Vec<CoreEvent>) {
+        self.sync.last_transfer_at = Some(self.account.now_millis());
+        let moved = match self.account.transfer_pass().await {
+            Ok(moved) => moved,
+            Err(error) => {
+                return (
+                    Reply::Refused {
+                        failure: refusal(error),
+                    },
+                    Vec::new(),
+                );
+            }
+        };
+        let transfer = Transfer {
+            uploaded: count(moved.uploaded),
+            downloaded: count(moved.downloaded),
+            freed: count(moved.freed),
+            outcome: outcome_of(moved.ended),
+        };
+        let now = self.account.now_millis();
+        self.sync
+            .report(activity_of(transfer.downloaded, transfer.uploaded), now);
+        let mut events = self.reproject(super::Origin::Remote);
+        events.extend(self.restate());
+        (Reply::TransferFinished { transfer }, events)
+    }
+
+    /// At most one [`CoreEvent::StatusChanged`], and only where the
+    /// answer a shell would read back has actually moved.
+    ///
+    /// It reads the outbox and the cursor once, which is a transaction
+    /// per writing command. A read raises nothing and costs nothing, so
+    /// windowing a view is still free.
+    pub(super) fn restate(&mut self) -> Vec<CoreEvent> {
+        // A ledger that would not read says nothing about the status;
+        // the next command reading the account fails in the caller's
+        // hands, where it can be answered.
+        let Ok(reported) = self.account.status() else {
+            return Vec::new();
+        };
+        let (Ok(schedule), Ok(status)) =
+            (self.schedule_over(&reported), self.status_over(&reported))
+        else {
+            return Vec::new();
+        };
+        let stated = Stated { schedule, status };
+        if self.sync.stated.as_ref() == Some(&stated) {
+            return Vec::new();
+        }
+        self.sync.stated = Some(stated);
+        vec![CoreEvent::StatusChanged]
+    }
+}
+
+/// A figure the engine counts in `usize` as the vocabulary carries it.
+/// Nothing here can plausibly exceed a `u32`, and a saturating answer is
+/// a count that is wrong rather than a panic in a shell.
+fn count(figure: usize) -> u32 {
+    u32::try_from(figure).unwrap_or(u32::MAX)
+}

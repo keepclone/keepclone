@@ -13,6 +13,14 @@
 //! notes      the note commands, mapped onto the facade
 //! editor     the editor session: the note a screen edits, every
 //!            operation it runs, undo and the carets it holds
+//! sync       when a pass is due, the lifecycle a shell feeds it, the
+//!            transfer pass, and the event that says the answer moved
+//! status     the two axes of ADR-0032, its ladder and its remedies
+//! rows       what is held, what is quarantined, and the copies a fork
+//!            kept
+//! settings   the account's settings and this device's, typed
+//! labels     the label commands
+//! devices    the devices on the account, their names and a revocation
 //! ```
 //!
 //! What this module does **not** own is the thread, the mailbox, the
@@ -27,7 +35,11 @@ pub mod messages;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod cards;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod devices;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod editor;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod labels;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod lifecycle;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -37,15 +49,26 @@ mod notes;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod preview;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod rows;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod session;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod settings;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod status;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+mod sync;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod views;
 
 pub use messages::{
-    ApiKey, Card, CardAttachment, CardPreview, Command, CoreEvent, Failure,
-    Heading, Line, Mark, Note, Operation, Origin, PassOutcome, Phase,
-    PreviewLine, PreviewRun, Reply, ServerDescription, Span, ViewFilter,
-    ViewSort,
+    AccountSettings, AccountState, Activity, ApiKey, Card, CardAttachment,
+    CardPreview, Command, CoreEvent, Device, DeviceSettings, Failure, Heading,
+    Health, HeldRow, HoldReason, Label, LifecycleEvent, Line, Loudness, Mark,
+    Note, Notice, NoticeCause, Operation, Origin, PassOutcome, Phase,
+    PreviewLine, PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply,
+    RowKind, Schedule, ServerDescription, Settings, Severity, Span, Status,
+    Transfer, ViewFilter, ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;
@@ -69,6 +92,8 @@ use name_order::compare_names;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use preview::PreviewBounds;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use sync::SyncState;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use views::{Standing, View, admits, carries, moved_range, order_key};
 
 /// The one owner of an account, and the surface a binding drives.
@@ -82,6 +107,7 @@ pub struct Application<H: Http, C: Clock + Clone + 'static> {
     views: BTreeMap<String, View>,
     next_view: u64,
     editors: Editors,
+    sync: SyncState,
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -92,6 +118,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             views: BTreeMap::new(),
             next_view: 0,
             editors: Editors::default(),
+            sync: SyncState::new(),
         }
     }
 
@@ -118,10 +145,20 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 return (self.attachment_bytes(&hash).await, Vec::new());
             }
             other if lifecycle::owns(&other) => self.lifecycle(other).await,
+            Command::TransferPass => return self.transfer().await,
+            Command::Lifecycle { event } => {
+                return self.shell_lifecycle(event).await;
+            }
+            // The devices are the server's list, so both of these go to
+            // it; a revoke reads the list before it sends anything.
+            Command::Devices => return self.devices().await,
+            Command::RevokeDevice { device_row_id } => {
+                return self.revoke_device(&device_row_id).await;
+            }
             other if moves_the_account(&other) => {
                 return self.write_and_follow(command_id, other);
             }
-            Command::Start => self.start(),
+            Command::Start => return self.start_and_announce(),
             Command::OpenNote { note_id } => self.open_note(&note_id),
             Command::CloseNote { note_id } => self.close_note(&note_id),
             Command::Note { note_id } => self.read_note(&note_id),
@@ -129,6 +166,13 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::ResolveCaret { note_id, anchor_id } => {
                 self.resolve_caret(&note_id, anchor_id)
             }
+            Command::Status => self.status_reply(),
+            Command::Schedule => self.schedule_reply(),
+            Command::HeldRows => self.held_rows(),
+            Command::Notices => self.notices(),
+            Command::Settings => self.settings(),
+            Command::TrashDueUnder { days } => self.trash_due_under(days),
+            Command::Labels => self.labels(),
             Command::OpenView { sort, filter } => self.open_view(sort, filter),
             Command::CloseView { view_id } => self.close_view(&view_id),
             Command::ViewCount { view_id } => self.view_count(&view_id),
@@ -173,6 +217,7 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         {
             events.push(CoreEvent::NoteChanged { note_id, origin });
         }
+        events.extend(self.restate());
         (reply, events)
     }
 
@@ -183,6 +228,10 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// not tell the two apart would be back to counting its own commands
     /// in flight.
     async fn pass(&mut self) -> (Reply, Vec<CoreEvent>) {
+        // Stamped as the pass is dispatched rather than when it returns,
+        // so a slow pass does not push the next one out by its own
+        // duration — which is what the Dart tick stamped at its top.
+        self.sync.last_pass_at = Some(self.account.now_millis());
         let outcome = match self.account.sync_pass().await {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -190,8 +239,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 return (Reply::Refused { failure }, Vec::new());
             }
         };
+        self.record_pass(outcome_of(outcome));
         let mut events = self.reproject(Origin::Remote);
         events.extend(self.changed_notes(Origin::Remote));
+        events.extend(self.raise_notices());
+        events.extend(self.restate());
         (
             Reply::PassFinished {
                 outcome: outcome_of(outcome),
@@ -298,6 +350,28 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             }
             Command::Undo { note_id } => self.undo(&note_id),
             Command::Redo { note_id } => self.redo(&note_id),
+            Command::RetryHeld { record_id } => self.retry_held(&record_id),
+            Command::AcknowledgeNotice { copy_id } => {
+                self.acknowledge_notice(&copy_id)
+            }
+            Command::SetTrashWindowDays { days } => {
+                self.set_trash_window_days(days)
+            }
+            Command::SetSnapshotCadenceSeconds { seconds } => {
+                self.set_snapshot_cadence_seconds(seconds)
+            }
+            Command::MarkRecoveryKitSaved => self.mark_recovery_kit_saved(),
+            Command::SetNoteSort { sort } => self.set_note_sort(&sort),
+            Command::CreateLabel { name } => self.create_label(&name),
+            Command::RenameLabel { label_id, name } => {
+                self.rename_label(&label_id, &name)
+            }
+            Command::TrashLabel { label_id } => self.trash_label(&label_id),
+            Command::RestoreLabel { label_id } => self.restore_label(&label_id),
+            Command::PurgeLabel { label_id } => self.purge_label(&label_id),
+            Command::RenameDevice { device_id, name } => {
+                self.rename_device(&device_id, &name)
+            }
             other => not_a_write(&other),
         }
     }
@@ -314,8 +388,8 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     /// **Closing an editor seals it**, so nothing a person wrote is
     /// lost; what goes is the undo stack and the held carets, and a
     /// command naming a note closed this way answers
-    /// [`Failure::NoteNotOpen`]. A second `Start` raises no event,
-    /// because there is nothing left to reproject.
+    /// [`Failure::NoteNotOpen`]. It reprojects nothing, because it has
+    /// just dropped everything there was to reproject.
     fn start(&mut self) -> Reply {
         self.views.clear();
         match self.close_every_editor() {
@@ -324,6 +398,30 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
                 failure: refusal(error),
             },
         }
+    }
+
+    /// [`Application::start`], and what the shell in front of it has to
+    /// hear before it can draw.
+    ///
+    /// **A shell that restarted knows nothing, so it is told everything
+    /// it would otherwise wait for a change to learn**: one
+    /// [`CoreEvent::StatusChanged`], and one [`CoreEvent::NoticeRaised`]
+    /// per copy nobody has acknowledged. Without it a second screen-up
+    /// draws a blank badge until the next pass, and a review a person
+    /// dismissed by closing the app is never offered again.
+    ///
+    /// It does not move the schedule. Being in front of the user is what
+    /// [`Command::Lifecycle`] says, and a `Start` that quietly made a
+    /// pass due would leave two commands claiming the same thing.
+    fn start_and_announce(&mut self) -> (Reply, Vec<CoreEvent>) {
+        let reply = self.start();
+        if matches!(reply, Reply::Refused { .. }) {
+            return (reply, Vec::new());
+        }
+        self.sync.forget_what_was_told();
+        let mut events = self.raise_notices();
+        events.extend(self.restate());
+        (reply, events)
     }
 
     fn open_view(&mut self, sort: ViewSort, filter: ViewFilter) -> Reply {
@@ -508,6 +606,18 @@ fn moves_the_account(command: &Command) -> bool {
             | Command::Edit { .. }
             | Command::Undo { .. }
             | Command::Redo { .. }
+            | Command::RetryHeld { .. }
+            | Command::AcknowledgeNotice { .. }
+            | Command::SetTrashWindowDays { .. }
+            | Command::SetSnapshotCadenceSeconds { .. }
+            | Command::MarkRecoveryKitSaved
+            | Command::SetNoteSort { .. }
+            | Command::CreateLabel { .. }
+            | Command::RenameLabel { .. }
+            | Command::TrashLabel { .. }
+            | Command::RestoreLabel { .. }
+            | Command::PurgeLabel { .. }
+            | Command::RenameDevice { .. }
     )
 }
 

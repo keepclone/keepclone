@@ -1,0 +1,557 @@
+//! The sync surface through the application API: when a pass is due,
+//! what a lifecycle event does to that, and the one event that says the
+//! core's answer moved.
+//!
+//! A file of its own beside `application.rs`, so the list side's tests
+//! compile exactly what they compiled before.
+#![allow(clippy::unwrap_used)]
+
+#[path = "support/two_devices.rs"]
+mod two_devices;
+
+use keepclone_core::application::{
+    AccountState, Activity, Command, CoreEvent, Health, LifecycleEvent,
+    Loudness, PassOutcome, Remedy, Reply, Severity, ViewFilter, ViewSort,
+};
+use keepclone_core::{Application, SettingValue};
+use two_devices::{
+    CADENCE, DAY, TwoDevices, create_note, lifecycle, open_view, pass,
+    schedule, send, send_as, status, status_events, sync, titled_note,
+};
+
+/// The loop the schedule runs on, as `sync_scheduler.dart` ran it.
+const INTERVAL: i64 = 5_000;
+
+#[test]
+fn a_pass_is_due_at_once_before_any_has_run() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    let answer = schedule(&mut shell);
+
+    assert_eq!(answer.next_pass_at, Some(devices.clock.millis()));
+    assert_eq!(answer.next_transfer_at, Some(devices.clock.millis()));
+}
+
+#[test]
+fn a_pass_is_due_five_seconds_after_the_last_one_and_not_sooner() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let ran_at = devices.clock.millis();
+
+    assert_eq!(sync(&mut shell), PassOutcome::Completed);
+
+    let answer = schedule(&mut shell);
+    assert_eq!(answer.next_pass_at, Some(ran_at + INTERVAL));
+    // A second before the interval is up the answer still names the same
+    // instant, which is in the future.
+    devices.clock.advance(INTERVAL - 1);
+    let waiting = schedule(&mut shell);
+    assert_eq!(waiting.next_pass_at, Some(ran_at + INTERVAL));
+    assert!(waiting.next_pass_at > Some(devices.clock.millis()));
+    devices.clock.advance(1);
+    assert!(schedule(&mut shell).next_pass_at <= Some(devices.clock.millis()));
+}
+
+/// The rule is arithmetic over the clock the ports hand in: nothing here
+/// counts, and an hour passing between two questions is answered by the
+/// second question alone.
+#[test]
+fn the_core_holds_no_timer_and_no_thread() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let ran_at = devices.clock.millis();
+    sync(&mut shell);
+
+    devices.clock.advance(60 * 60 * 1_000);
+
+    assert_eq!(schedule(&mut shell).next_pass_at, Some(ran_at + INTERVAL));
+}
+
+#[test]
+fn no_pass_is_due_while_the_device_is_signed_out() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    devices.server.answer_every_request_with(Some(401));
+
+    assert_eq!(sync(&mut shell), PassOutcome::SignedOut);
+    // The state is the cursor's and outlives the refusal that set it.
+    devices.server.answer_every_request_with(None);
+
+    let answer = schedule(&mut shell);
+    assert_eq!(answer.next_pass_at, None);
+    assert_eq!(answer.next_transfer_at, None);
+}
+
+#[test]
+fn no_pass_is_due_below_the_api_floor() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    devices.server.answer_every_request_with(Some(426));
+
+    assert_eq!(sync(&mut shell), PassOutcome::UpgradeRequired);
+
+    assert_eq!(schedule(&mut shell).next_pass_at, None);
+}
+
+/// ADR-0021: there is no background sync; the app syncs while it is
+/// open.
+#[test]
+fn no_pass_is_due_in_the_background() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    lifecycle(&mut shell, LifecycleEvent::Background);
+
+    let answer = schedule(&mut shell);
+    assert_eq!(answer.next_pass_at, None);
+    assert_eq!(answer.next_transfer_at, None);
+}
+
+#[test]
+fn the_foreground_makes_a_pass_due_now() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    devices.clock.advance(1_000);
+    assert!(schedule(&mut shell).next_pass_at > Some(devices.clock.millis()));
+
+    lifecycle(&mut shell, LifecycleEvent::Foreground);
+
+    assert_eq!(
+        schedule(&mut shell).next_pass_at,
+        Some(devices.clock.millis())
+    );
+}
+
+#[test]
+fn going_to_the_background_seals_and_sends_what_is_owed() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = create_note(&mut shell);
+    assert!(devices.server.rows_of(&note_id).is_empty());
+
+    let (reply, _) = lifecycle(&mut shell, LifecycleEvent::Background);
+
+    assert!(matches!(
+        reply,
+        Reply::PassFinished {
+            outcome: PassOutcome::Completed
+        }
+    ));
+    assert!(!devices.server.rows_of(&note_id).is_empty());
+}
+
+#[test]
+fn going_away_seals_and_sends_what_is_owed() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let note_id = create_note(&mut shell);
+
+    let (reply, _) = lifecycle(&mut shell, LifecycleEvent::GoingAway);
+
+    assert!(matches!(
+        reply,
+        Reply::PassFinished {
+            outcome: PassOutcome::Completed
+        }
+    ));
+    assert!(!devices.server.rows_of(&note_id).is_empty());
+}
+
+/// Going away leaves the schedule alone: the process is ending, so what
+/// the core would want next is nobody's question.
+#[test]
+fn going_away_does_not_stop_the_schedule() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    lifecycle(&mut shell, LifecycleEvent::GoingAway);
+
+    assert!(schedule(&mut shell).next_pass_at.is_some());
+}
+
+#[test]
+fn a_command_that_writes_raises_one_status_changed() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    let (_, events) = send_as(&mut shell, 7, Command::CreateNote);
+
+    assert_eq!(status_events(&events), 1);
+}
+
+#[test]
+fn a_command_that_reads_raises_no_status_changed() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    send_as(&mut shell, 1, Command::CreateNote);
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+
+    let read = [
+        Command::ViewCount {
+            view_id: view_id.clone(),
+        },
+        Command::ViewWindow {
+            view_id,
+            offset: 0,
+            count: 10,
+        },
+        Command::Schedule,
+        Command::TrashWindow,
+    ];
+
+    for command in read {
+        let (_, events) = send_as(&mut shell, 2, command);
+        assert_eq!(status_events(&events), 0);
+    }
+}
+
+#[test]
+fn a_transfer_pass_answers_what_it_moved() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    let reply = send(&mut shell, Command::TransferPass);
+
+    let Reply::TransferFinished { transfer } = reply else {
+        panic!("the transfer pass was refused: {reply:?}");
+    };
+    assert_eq!(transfer.uploaded, 0);
+    assert_eq!(transfer.downloaded, 0);
+    assert_eq!(transfer.outcome, PassOutcome::Completed);
+}
+
+/// The two passes keep their own due times: the transfer pass runs beside
+/// the record flush and never inside it (ADR-0014 §7), so a shell may run
+/// one without the other.
+#[test]
+fn the_two_passes_are_due_independently() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let ran_at = devices.clock.millis();
+
+    sync(&mut shell);
+
+    let answer = schedule(&mut shell);
+    assert_eq!(answer.next_pass_at, Some(ran_at + INTERVAL));
+    assert_eq!(answer.next_transfer_at, Some(ran_at));
+}
+
+#[test]
+fn a_status_change_is_raised_once_and_not_per_open_view() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    open_view(&mut shell, ViewSort::Manual, ViewFilter::Archive);
+
+    let (_, events) = send_as(&mut shell, 3, Command::CreateNote);
+
+    assert_eq!(status_events(&events), 1);
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, CoreEvent::ViewChanged { .. }))
+    );
+}
+
+// ---- the status, and its two axes ---------------------------------------
+
+/// Nothing queued, nothing held, a link that works: the quietest state
+/// there is.
+#[test]
+fn a_healthy_idle_account_is_calm_and_asks_for_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+
+    let answer = status(&mut shell);
+
+    assert_eq!(answer.health, Health::Healthy);
+    assert_eq!(answer.loudness, Loudness::Calm);
+    assert_eq!(answer.severity, Severity::Local);
+    assert_eq!(answer.remedy, Remedy::None);
+    assert_eq!(answer.systemic_remedy, Remedy::None);
+    assert!(!answer.has_undelivered_work);
+}
+
+/// Work waiting to go out is not a health question: a device with edits
+/// queued and a working link is healthy.
+#[test]
+fn queued_work_is_not_a_health_question() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    create_note(&mut shell);
+
+    let answer = status(&mut shell);
+
+    assert_eq!(answer.health, Health::Healthy);
+    assert_eq!(answer.loudness, Loudness::Calm);
+}
+
+/// **The permanent failure this phase settles**: a status that says
+/// synced when it is not. An edit typed a moment ago is in no outbox row
+/// yet, and a status built from rows alone would call the account up to
+/// date.
+#[test]
+fn an_account_with_work_owed_never_says_everything_is_synced() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    assert!(!status(&mut shell).has_undelivered_work);
+
+    create_note(&mut shell);
+
+    let owed = status(&mut shell);
+    assert_eq!(owed.queued, 0, "the edit is not sealed into a row yet");
+    assert!(
+        owed.has_undelivered_work,
+        "an unsealed edit is still work the account does not have"
+    );
+    devices.clock.advance(CADENCE);
+    sync(&mut shell);
+    assert!(!status(&mut shell).has_undelivered_work);
+}
+
+/// The same failure from the other side: `last_synced_at` answers the
+/// last pull that drained, so a pass that never reached the server
+/// leaves it where it was.
+#[test]
+fn the_last_sync_moves_only_when_a_pull_drained() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let drained_at = status(&mut shell).last_synced_at;
+    assert_eq!(drained_at, Some(devices.clock.millis()));
+
+    devices.clock.advance(60_000);
+    devices.server.set_unreachable(true);
+    assert_eq!(sync(&mut shell), PassOutcome::Unreachable);
+
+    let after = status(&mut shell);
+    assert_eq!(after.last_synced_at, drained_at);
+    assert!(after.is_offline);
+    assert!(after.last_attempt_failed);
+}
+
+/// And from the third side: health is never latched, so a pass that
+/// pulled a page and then failed says it is blocked rather than going on
+/// showing what it was doing.
+#[test]
+fn a_pass_that_pulled_and_then_failed_is_blocked() {
+    let devices = TwoDevices::new();
+    let mut phone = devices.device();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    titled_note(&mut phone, "from elsewhere");
+    devices.clock.advance(CADENCE);
+    pass(&mut phone);
+    devices.server.answer_pushes_with(Some(500));
+    create_note(&mut shell);
+    devices.clock.advance(CADENCE);
+
+    let outcome = sync(&mut shell);
+
+    assert_eq!(outcome, PassOutcome::ServerUnavailable { status: 500 });
+    let answer = status(&mut shell);
+    assert_eq!(answer.health, Health::Blocked);
+    assert!(answer.last_attempt_failed);
+    assert!(answer.has_undelivered_work);
+}
+
+#[test]
+fn a_failed_attempt_is_calm_until_a_day_then_warns_then_alarms() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    devices.server.set_unreachable(true);
+    sync(&mut shell);
+
+    let fresh = status(&mut shell);
+    assert_eq!(fresh.health, Health::Blocked);
+    assert_eq!(fresh.loudness, Loudness::Calm);
+    assert!(!fresh.is_stale);
+
+    devices.clock.advance(DAY + 1);
+    let stale = status(&mut shell);
+    assert!(stale.is_stale);
+    assert!(!stale.is_stuck);
+    assert_eq!(stale.loudness, Loudness::Warn);
+
+    devices.clock.advance(7 * DAY);
+    let stuck = status(&mut shell);
+    assert!(stuck.is_stuck);
+    assert_eq!(stuck.loudness, Loudness::Alarm);
+}
+
+#[test]
+fn a_held_row_on_a_note_is_broken_and_local_and_only_warns() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let note_id = create_note(&mut shell);
+    devices.server.refuse_record(&note_id, "content_too_large");
+    devices.clock.advance(CADENCE);
+
+    sync(&mut shell);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.held_count, 1);
+    assert_eq!(answer.health, Health::Broken);
+    assert_eq!(answer.severity, Severity::Local);
+    assert_eq!(answer.loudness, Loudness::Warn);
+    assert_eq!(answer.remedy, Remedy::Report);
+    assert_eq!(answer.systemic_remedy, Remedy::None);
+}
+
+#[test]
+fn a_held_row_on_the_settings_record_is_systemic_and_alarms() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    let settings_id = device.settings_id().to_owned();
+    device
+        .settings_set("theme", Some(SettingValue::Text("dark".to_owned())))
+        .unwrap();
+    let mut shell = Application::new(device);
+    devices
+        .server
+        .refuse_record(&settings_id, "content_too_large");
+    devices.clock.advance(CADENCE);
+
+    sync(&mut shell);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.held_count, 1);
+    assert_eq!(answer.health, Health::Broken);
+    assert_eq!(answer.severity, Severity::Systemic);
+    assert_eq!(answer.loudness, Loudness::Alarm);
+    assert_eq!(answer.remedy, Remedy::Report);
+    assert_eq!(answer.systemic_remedy, Remedy::Report);
+}
+
+/// A row that never opened far enough to say which record it belongs to
+/// counts systemic: nobody can claim it was only one note's.
+#[test]
+fn a_quarantined_row_nobody_could_read_is_systemic_and_alarms() {
+    let devices = TwoDevices::new();
+    let mut newer = devices.device_with_a_newer_epoch();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    titled_note(&mut newer, "written with a newer key");
+    devices.clock.advance(CADENCE);
+    pass(&mut newer);
+
+    sync(&mut shell);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.quarantined_count, 1);
+    assert_eq!(answer.health, Health::Broken);
+    assert_eq!(answer.severity, Severity::Systemic);
+    assert_eq!(answer.loudness, Loudness::Alarm);
+}
+
+#[test]
+fn a_full_account_alarms_whatever_the_severity_says() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    create_note(&mut shell);
+    devices.server.set_limit_bytes(Some(0));
+    devices.clock.advance(CADENCE);
+
+    sync(&mut shell);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.account_state, AccountState::Full);
+    assert_eq!(answer.health, Health::Broken);
+    assert_eq!(answer.severity, Severity::Local);
+    assert_eq!(answer.loudness, Loudness::Alarm);
+    assert_eq!(answer.remedy, Remedy::FreeSpace);
+    assert!(!answer.notes_waiting_for_room.is_empty());
+}
+
+/// The ladder answers the first rung that matches: a build too old for
+/// the server is told to update before anything else is mentioned.
+#[test]
+fn the_remedy_ladder_answers_the_first_rung_that_matches() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    devices.server.answer_every_request_with(Some(426));
+
+    assert_eq!(sync(&mut shell), PassOutcome::UpgradeRequired);
+
+    let answer = status(&mut shell);
+    assert_eq!(answer.account_state, AccountState::UpgradeRequired);
+    assert_eq!(answer.health, Health::Broken);
+    assert_eq!(answer.severity, Severity::Systemic);
+    assert_eq!(answer.remedy, Remedy::UpdateTheApp);
+    assert_eq!(answer.systemic_remedy, Remedy::UpdateTheApp);
+}
+
+#[test]
+fn an_activity_stands_for_a_moment_and_then_is_gone() {
+    let devices = TwoDevices::new();
+    let mut phone = devices.device();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    titled_note(&mut phone, "from elsewhere");
+    devices.clock.advance(CADENCE);
+    pass(&mut phone);
+
+    sync(&mut shell);
+
+    assert_eq!(status(&mut shell).activity, Activity::Downloading);
+    let lapses_at = schedule(&mut shell).next_status_change_at;
+    assert_eq!(lapses_at, Some(devices.clock.millis() + 1_000));
+    devices.clock.advance(999);
+    assert_eq!(status(&mut shell).activity, Activity::Downloading);
+    devices.clock.advance(1);
+    assert_eq!(status(&mut shell).activity, Activity::Idle);
+}
+
+#[test]
+fn a_pass_that_pushed_a_row_says_it_was_uploading() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    create_note(&mut shell);
+    devices.clock.advance(CADENCE);
+
+    sync(&mut shell);
+
+    assert_eq!(status(&mut shell).activity, Activity::Uploading);
+}
+
+/// An attempt with no work reports nothing, over as many passes as a
+/// five-second loop makes.
+#[test]
+fn an_idle_pass_shows_no_activity_at_all() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    for _ in 0..3 {
+        sync(&mut shell);
+        assert_eq!(status(&mut shell).activity, Activity::Idle);
+        devices.clock.advance(5_000);
+    }
+}
+
+/// The two boundaries the core can name in advance, so a shell knows
+/// when to ask again although nothing happened.
+#[test]
+fn the_schedule_names_the_next_boundary_the_status_crosses() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let drained_at = devices.clock.millis();
+
+    let answer = schedule(&mut shell);
+
+    assert_eq!(answer.next_status_change_at, Some(drained_at + DAY));
+    devices.clock.advance(DAY + 1);
+    assert_eq!(
+        schedule(&mut shell).next_status_change_at,
+        Some(drained_at + 7 * DAY)
+    );
+}

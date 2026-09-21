@@ -47,6 +47,21 @@ src/application/editor.rs    the editor session: the note a screen
                  edits, every Operation it runs, undo and redo, the
                  carets the core holds, the two attachment operations,
                  and the refusals a shell answers
+src/application/sync.rs      when a pass is due, the lifecycle a shell
+                 feeds it, the transfer pass, and the one event that
+                 says the core's answer moved
+src/application/status.rs    ADR-0032's two axes, the severity, the
+                 loudness ladder and the two remedies, the activity
+                 latch and its floor, stale and stuck
+src/application/rows.rs      the held rows, the quarantine, the retry
+                 each offers, and the copies a fork kept
+src/application/settings.rs  the account's settings and this device's,
+                 typed and bounded, and what a shorter trash window
+                 would take
+src/application/labels.rs    the label commands; the folding is the
+                 document crate's and is never repeated here
+src/application/devices.rs   the devices on the account, their names,
+                 and the revocation this device is refused
 src/application/session.rs   Session<S, H, C> in front of Application:
                  the three phases, what each refuses, the way onto an
                  account and off it, and EnrolmentError as a refusal
@@ -57,16 +72,19 @@ tests/           the facade against the vectors, a file that survives a
                  enrolment.rs and account_keys.rs over the lifecycle,
                  account_sync.rs against the engine's FakeServer,
                  application.rs over the list half of the application
-                 API, application_editor.rs over the editor half and
-                 session.rs over the phases and the secrets claim, and
-                 live_sync.rs, live_convergence.rs, live_account.rs and
+                 API, application_editor.rs over the editor half,
+                 application_sync.rs over the schedule and the status,
+                 application_rows.rs over what is not moving,
+                 application_account.rs over the settings, the labels
+                 and the devices, and session.rs over the phases and
+                 the secrets claim, and live_sync.rs,
+                 live_convergence.rs, live_account.rs and
                  live_session.rs against a server (every test ignored;
                  live_session.rs names no crate but keepclone-core, and
                  the others share live_support/). support/ holds the
-                 hand-written
-                 SecureStore fake every one of them shares, and
-                 support/two_devices.rs — two devices of one account
-                 over one fake server — beside it
+                 hand-written SecureStore fake every one of them
+                 shares, and support/two_devices.rs — two devices of
+                 one account over one fake server — beside it
 ```
 
 ## The rule that makes it a slice
@@ -117,6 +135,14 @@ and windows, so the shell holds indices rather than notes.
 is the specification. The module is a sibling of `account/` rather than a
 crate of its own: both bindings already depend on this crate alone, so a
 crate would buy a slice, an edge and a manifest and nothing else.
+
+**When a pass is due and how a status reads are the core's, not a
+shell's.** `Application` holds no timer and no thread: it answers when
+it wants to be asked again, and the shell schedules that with whatever
+its platform has and feeds lifecycle events back as ordinary commands.
+The two axes of ADR-0032 arrive already classified, with the loudness
+and the remedy derived, so a shell switches and never re-derives — the
+defect two independent classifications would reintroduce.
 
 **The account's lifecycle is the same API, one state in front.**
 `Session<S, H, C>` owns what the device holds — a phase, the

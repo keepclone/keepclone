@@ -18,8 +18,8 @@ use crate::peer;
 use crate::ports::{Clock, Http};
 use crate::records::RecordDocument;
 use crate::status::{
-    AccountState, ForkNotice, HoldDetail, HoldReason, QuarantineDetail,
-    SyncStatus,
+    AccountState, ForkNotice, HoldDetail, HoldReason, PassMoved,
+    QuarantineDetail, SyncStatus,
 };
 use crate::store::{self, RecordRow};
 use crate::transfer::Wait;
@@ -164,6 +164,8 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     /// for this process only, since the next one may reach a server that
     /// has been repaired.
     pub(crate) refused_blobs: BTreeSet<String>,
+    /// What the pass that ran last moved, cleared as each one starts.
+    pub(crate) pass_moved: PassMoved,
 }
 
 impl<H: Http, C: Clock> SyncEngine<H, C> {
@@ -203,6 +205,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             pulled_to_end: false,
             wanted_blobs: BTreeMap::new(),
             refused_blobs: BTreeSet::new(),
+            pass_moved: PassMoved::default(),
         };
         engine.forget_stale_upgrade()?;
         Ok(engine)
@@ -232,6 +235,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             pulled_to_end: self.pulled_to_end,
             wanted_blobs: self.wanted_blobs,
             refused_blobs: self.refused_blobs,
+            pass_moved: self.pass_moved,
         }
     }
 
@@ -561,6 +565,70 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         })
     }
 
+    /// Releases the rows of one record held `rejected-permanently`, for
+    /// the retry a held-rows screen offers per row; answers whether it
+    /// released any, so a retry naming a record holding none is told
+    /// rather than left to look as though it worked.
+    pub fn retry_rejected_record(
+        &mut self,
+        record_id: &str,
+    ) -> Result<bool, SyncError> {
+        let record_id = record_id.to_owned();
+        self.storage.transaction(|db| {
+            let mut released = false;
+            for row in store::outbox(db)? {
+                let rejected =
+                    row.hold == Some(HoldReason::RejectedPermanently);
+                if rejected && row.record_id == record_id {
+                    store::set_hold(db, &row.client_change_id, None, None)?;
+                    released = true;
+                }
+            }
+            Ok(released)
+        })
+    }
+
+    /// A row of this device's own `meta` table, for a caller above the
+    /// engine: the engine takes the storage by value, so nothing else can
+    /// reach it. What belongs here is what this device chose and the
+    /// account did not — a preference no other device reads.
+    pub fn meta(&self, key: &str) -> Result<Option<String>, SyncError> {
+        Ok(self.storage.get(key)?)
+    }
+
+    pub fn set_meta(
+        &mut self,
+        key: &str,
+        value: &str,
+    ) -> Result<(), SyncError> {
+        Ok(self.storage.set(key, value)?)
+    }
+
+    /// Whether this device holds bytes the account does not: a picture
+    /// sealed here and not yet stored there, which the account has not
+    /// refused as too large. One third of "there is work undelivered".
+    pub fn owes_uploads(&mut self) -> Result<bool, SyncError> {
+        self.storage
+            .transaction(|db| Ok(!blobs::pending(db)?.is_empty()))
+    }
+
+    /// Whether a record here owes an edit that is not sealed yet.
+    ///
+    /// **An edit typed a second ago is in no outbox row**, because a row
+    /// is made when the cadence seals it. A caller counting only queued
+    /// rows would therefore answer that everything is synced while the
+    /// newest edit is still on this device alone.
+    pub fn owes_edits(&mut self) -> Result<bool, SyncError> {
+        self.storage
+            .transaction(|db| Ok(!store::records_owing(db, None)?.is_empty()))
+    }
+
+    /// What the pass that ran last moved. Cleared as a pass starts, so a
+    /// pass that ended without reaching the server answers zero.
+    pub fn last_pass_moved(&self) -> PassMoved {
+        self.pass_moved
+    }
+
     /// A keyring change, which may open what was held: retried now,
     /// without the network.
     pub fn set_keyring(&mut self, keyring: Keyring) -> Result<(), SyncError> {
@@ -595,6 +663,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         self.storage.transaction(|db| {
             let outbox = store::outbox(db)?;
             let queued = outbox.iter().filter(|row| row.hold.is_none());
+            let queued_records: BTreeSet<String> = outbox
+                .iter()
+                .filter(|row| row.hold.is_none())
+                .map(|row| row.record_id.clone())
+                .collect();
             let mut held = Vec::new();
             for row in outbox.iter() {
                 let Some(reason) = row.hold else { continue };
@@ -606,12 +679,15 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                     error_type: row.error_type.clone(),
                 });
             }
+            let cursor = store::cursor(db)?;
             Ok(SyncStatus {
-                account_state: store::cursor(db)?.account_state,
+                account_state: cursor.account_state,
                 queued: queued.count(),
+                queued_records: queued_records.into_iter().collect(),
                 held,
                 quarantined: quarantine_details(db)?,
                 last_completed_pass,
+                last_pull_at: cursor.last_pull_at,
             })
         })
     }

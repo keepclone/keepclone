@@ -197,13 +197,25 @@ where
         // so it is the half that can refuse. Its refusal is the answer:
         // the phase is left where it was, because a session that could
         // not be sealed is not a session that has been dropped.
-        if let Held::Open(application) = &mut self.held {
-            let answer = application.dispatch(command_id, Command::Start).await;
-            if matches!(answer.0, Reply::Refused { .. }) {
-                return answer;
+        //
+        // What it announces is carried through: a shell that restarted
+        // learns the status and every unacknowledged notice here, and a
+        // session that swallowed those events would leave it waiting
+        // for a change to hear anything at all.
+        let announced = match &mut self.held {
+            Held::Open(application) => {
+                let (reply, events) =
+                    application.dispatch(command_id, Command::Start).await;
+                if matches!(reply, Reply::Refused { .. }) {
+                    return (reply, events);
+                }
+                events
             }
-        }
-        (Reply::Started, self.moved_to(settled))
+            _ => Vec::new(),
+        };
+        let mut events = self.moved_to(settled);
+        events.extend(announced);
+        (Reply::Started, events)
     }
 
     /// Which phase what this device holds adds up to.
@@ -416,8 +428,13 @@ where
 }
 
 /// Whether the answer says the server has stopped accepting this
-/// device: a refusal on a call that carried the token, or a pass that
-/// ended there.
+/// device: a refusal on a call that carried the token, or either pass
+/// ending there.
+///
+/// **Both passes, because both carry the token.** A transfer pass
+/// answers its own reply rather than `PassFinished`, and a device the
+/// server has stopped accepting would otherwise go on asking for
+/// pictures with a token nothing honours.
 fn says_signed_out(reply: &Reply) -> bool {
     matches!(
         reply,
@@ -425,6 +442,11 @@ fn says_signed_out(reply: &Reply) -> bool {
             failure: Failure::SignedOut
         } | Reply::PassFinished {
             outcome: super::PassOutcome::SignedOut
+        } | Reply::TransferFinished {
+            transfer: super::Transfer {
+                outcome: super::PassOutcome::SignedOut,
+                ..
+            }
         }
     )
 }

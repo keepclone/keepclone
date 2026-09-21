@@ -13,15 +13,16 @@ is the file map.
 > **What is built.** The list side: the session, the four filters and
 > four orders, the card a shell sizes from, every note command a list
 > offers, the trash window, the pass, and the events a command or a pass
-> raises. The editor session: `OpenNote`/`CloseNote`, the note a
-> screen edits, every operation an editor runs, undo and redo, the
-> carets the core holds, the two attachment operations and the picture's
-> bytes — with `NoteChanged` raised for both origins. And, in front of
-> all of it, the account's lifecycle as `Session`: the three phases, the
-> way onto an account and off it, the passphrase, the recovery kit and
-> the API keys — the last section of this page. The status, notices,
-> settings, labels and devices as commands are the unit after this one,
-> and `StatusChanged` is declared here and raised by nothing yet.
+> raises. The editor session: `OpenNote`/`CloseNote`, the note a screen
+> edits, every operation an editor runs, undo and redo, the carets the
+> core holds, the two attachment operations and the picture's bytes —
+> with `NoteChanged` raised for both origins. The sync surface: the
+> schedule and the lifecycle a shell feeds it, the status on ADR-0032's
+> two axes with its ladder and its remedies, the held and quarantined
+> rows, the copies a fork kept, and typed settings, labels and devices.
+> And, in front of all of it, the account's own lifecycle as `Session`:
+> the three phases, the way onto an account and off it, the passphrase,
+> the recovery kit and the API keys — the last section of this page.
 
 ## The rule the shape is held to
 
@@ -88,6 +89,33 @@ the editor:
 the account:
   SyncPass              -> PassFinished { outcome }
   TrashWindow           -> TrashWindow { days }
+sync:
+  Status                -> Status { status }
+  Schedule              -> Schedule { schedule }
+  Lifecycle(event)      -> Done, or PassFinished on the way out
+  TransferPass          -> TransferFinished { transfer }
+what is not moving:
+  HeldRows              -> HeldRows { held, quarantined }
+  RetryHeld(record_id)  -> Done, or NoHeldRow
+  Notices               -> Notices { notices }
+  AcknowledgeNotice(id) -> Done, or NoSuchNotice
+settings:
+  Settings              -> Settings { account, device }
+  SetTrashWindowDays(d) -> Done, or OutOfRange
+  SetSnapshotCadenceSeconds(s)  -> Done, or OutOfRange
+  MarkRecoveryKitSaved  -> Done
+  SetNoteSort(sort)     -> Done
+  TrashDueUnder(days)   -> TrashDueUnder { count }
+labels:
+  Labels                -> Labels { labels }
+  CreateLabel(name)     -> LabelCreated { label_id }
+  RenameLabel(id, name) -> Done, or NoSuchLabel / LabelNameInUse
+  TrashLabel, RestoreLabel, PurgeLabel  -> Done, or NoSuchLabel
+devices:
+  Devices               -> Devices { devices }
+  RenameDevice(dev, n)  -> Done
+  RevokeDevice(row_id)  -> Done, or NoSuchDevice /
+                           ThisDeviceCannotBeRevoked
 anything refused:       -> Refused { failure }
 ```
 
@@ -116,9 +144,9 @@ Failure names the states a list can actually meet and stops:
   NoSuchView, NoSuchNote, Offline, ServerUnavailable, UpgradeRequired,
   SignedOut, AccountFull, and Internal for a record that would not read
   or write. Internal is not a state a shell branches on — it is a defect,
-  and the message is what a bug report needs. The held rows, the
-  quarantine and the notices arrive as further variants, which an
-  internally tagged enum takes additively
+  and the message is what a bug report needs. The editor, the rows, the
+  labels, the devices and the settings each add their own variants,
+  which an internally tagged enum takes additively
 ```
 
 ## What `Start` drops, and why a view has to be closed
@@ -128,7 +156,25 @@ holds none of their ids any more, so a projection it could not name
 would be a leak nothing could reach. A command naming one of them
 afterwards is `NoSuchView`, which is the same answer a view closed by
 hand gives — the shell has one case to handle, not two. `Start` itself
-refuses nothing and raises nothing: there is no view left to reproject.
+refuses nothing and reprojects nothing: there is no view left to
+reproject.
+
+**It does announce, though.** A shell that restarted knows nothing, so
+`Start` forgets what the last one was told and states it again: one
+`StatusChanged`, and one `NoticeRaised` per copy nobody has
+acknowledged. Without that a freshly drawn shell shows a blank badge
+until the next pass moves something, and a copy review a person
+dismissed by closing the app is never offered again. An acknowledged
+notice is off the engine's ledger, so nothing already dealt with comes
+back. The `Session` in front carries those events out behind its own
+`PhaseChanged`, because it is the entry point a shell actually holds.
+
+**It does not move the schedule.** Being in front of the user is what
+`Lifecycle { Foreground }` says, and a `Start` that quietly made a pass
+due would leave two commands claiming the same thing. A shell that has
+said nothing at all is taken to be in the foreground anyway, so the
+first `Start` of a process needs no lifecycle event before its first
+pass.
 
 The other half of a restart is the binding's: re-subscribing its event
 sink around the `Start`. Without it a Dart-only hot restart ends in an
@@ -495,6 +541,251 @@ open" rule here. An open note seals as whatever `kind_for` already
 chooses: forcing deltas would mean a note open for hours never got its
 first checkpoint.
 
+## The schedule: the core owns the rule, the shell owns the timer
+
+The core decides when a pass is due and answers when it wants to be
+asked again; the shell runs a timer on that answer and feeds lifecycle
+events back. A Web Worker and a phone have different timer facilities —
+the browser has no foreground service and Android has rules of its own —
+and the rule is the half that must not be written twice (`P001` r3).
+
+```yaml
+Schedule:
+  next_pass_at:           five seconds after the last pass, or now
+  next_transfer_at:       the same loop, for the pictures
+  next_status_change_at:  when the core's own answer moves with nothing
+                          happening — the activity floor lapsing, the
+                          stale boundary, the stuck one
+```
+
+**Three absolute timestamps and no duration.** ADR-0032 §7 keeps
+anything that moves with the clock off the status, so a republish five
+seconds later is a no-op; a timestamp is stable and the shell subtracts.
+`None` means no pass is due until something changes: the account is
+signed out or needs a newer app — which `pass.rs` already refuses — or
+the shell is in the background, which is ADR-0021's rule that the app
+syncs while it is open.
+
+**Lifecycle is a command, not a port.** The four ports are traits the
+core calls *out* through; this is the shell telling the core, and a
+trait for it would be a callback into a shell — the shape F108 removed
+for `Image`. `Foreground` makes a pass due now; `Background` stops the
+schedule and seals and sends what is owed; `GoingAway` seals and sends
+and leaves the schedule alone, because the process is ending and what
+the core would want next is nobody's question — and a shell that says it
+is going away and then stays open is not left with no schedule.
+
+**Connectivity is fed nowhere.** Offline is derived from the pass, which
+is the only source that cannot lie: a device on wifi with no route to a
+private server is connected and unreachable. A shell that knows the
+network came back asks for a pass, which is what "sync now" already is.
+
+## The status: two axes, already classified
+
+`Status` answers ADR-0032's two axes as typed enums with the severity,
+the loudness ladder and the remedy derived beside them, so a shell
+switches and never classifies. Two surfaces deriving the ladder
+independently is the defect ADR-0032 exists to prevent one layer up.
+
+```yaml
+activity:   Idle | Downloading | Uploading    what a pass moved
+health:     Healthy | Blocked | Broken        ADR-0032's other axis
+loudness:   Calm | Warn | Alarm               how loudly to say it
+severity:   Local | Systemic                  whose problem it is
+remedy:     None | SyncNow | UpdateTheApp | FreeSpace | Report
+counts:     queued, held_count, quarantined_count,
+            attachments_not_on_device, notes_waiting_for_room
+facts:      account_state, has_undelivered_work, last_synced_at,
+            is_stale, is_stuck, last_attempt_failed, is_offline
+```
+
+**"Last synced" is the last pull that drained, not the last whole
+pass.** ADR-0032 §6 asks the inbound question — since when may this
+device not be seeing other devices' changes — and the sync cursor
+already answers it durably, so no column was added for it.
+
+**Undelivered work is three questions, not one.** A row in the outbox is
+the obvious one; an edit typed a moment ago is in no row yet, because a
+row is made when the cadence seals it; and a picture sealed here may be
+waiting on a transfer pass. A status built from the outbox alone would
+say the account has everything while the newest edit was still on this
+device — which is the permanent failure this surface exists to prevent.
+That is also why `SyncEngine::owes_edits()` reads "this record owes an
+edit" and not "it owes one that is due yet": bringing an open record's
+due date forward is what every pass does before it seals, and it must
+not turn a note somebody is writing into a synced one.
+
+### The activity is reported after the pass, not during it
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/sync.rs
+    - core/crates/keepclone-core/src/application/status.rs
+```
+
+A serialized command API cannot say what a pass is doing while it runs:
+the pass *is* the command, and nothing else is dispatched until it
+answers. So what it moved is entered when it returns and held for
+ADR-0032 r5's one-second floor, which is what makes a pulse visible at
+all when a pass takes ten milliseconds.
+
+The cost is real and is the one place this API differs behaviourally
+from the shipped Dart client: on a slow link the pulse arrives after the
+transfer where the Dart client showed it during. Do not fix it with a
+callback or a second channel — that is the port shape F108 removed —
+and do not latch health beside the activity: a pass that pulled a page
+and then failed answers `Blocked`, never `Downloading`.
+
+## What is not moving: held rows, the quarantine, the notices
+
+The outbox gate's three reasons (ADR-0028) and the quarantine
+(ADR-0024) reach a shell as typed rows a screen lists, each with what it
+is waiting for.
+
+```yaml
+HeldRow:        record_id, record_kind, row_kind, reason, error_type,
+                can_retry
+QuarantinedRow: record_id, seq, record_kind, row_kind, error_type,
+                app_version
+```
+
+**Nothing on a row can carry a payload** — id, seq, kind, reason, error
+type, app version, and that is ADR-0024 §9's own list. That is what
+makes a "what is set aside" screen safe to draw at all.
+
+**The reasons are typed and `error_type` is not.** Reason, record kind
+and row kind are closed sets a shell switches on. `error_type` is an
+open set — the engine's constants and whatever a server answers — and no
+shell branches on it, because the core derives the remedy; it is
+displayed, and it goes in a bug report.
+
+**`can_retry` is true only for a row the server refused for good.** The
+other two reasons clear when the fact behind them does, so a "try again"
+on them would be a button that does nothing. A retry naming a record
+holding no rejected row is `NoHeldRow` rather than a silent `Done`.
+
+A device that came back further behind than the account keeps writes a
+copy of its note (ADR-0027, ADR-0040) and the copy is raised as
+`NoticeRaised { note_id, copy_id, cause }`, listed until acknowledged.
+The notices are raised off the engine's ledger rather than off the
+pass's own answer, so a copy written before a restart still reaches the
+next shell; a cause this build does not know is in no list, because a
+review screen that could not word it is worse than none.
+
+## Settings, typed all the way down
+
+```yaml
+Settings:
+  account:  trash_window_days, snapshot_cadence_seconds,
+            recovery_kit_saved
+  device:   note_sort
+```
+
+**Which half a setting is in is the type's answer, not a convention.**
+An account setting rides the settings record and reaches every device; a
+device setting lives in this device's own `meta` rows and no pass
+carries it. The note sort is the core's because it feeds a projection;
+theme mode and column count stay in the shell, because they draw nothing
+the core owns.
+
+**A value is bounded, not drawn from a closed set.** The core refuses
+nothing a person could sensibly mean — a window of 1 to 365 days, a
+cadence of 1 second to an hour — and `OutOfRange { value, least, most }`
+says what should have been sent. Which three windows and which four
+cadences a screen offers stays the shell's menu, so a fourth choice is
+not a change to the core.
+
+**Choosing the value already in force writes nothing**, so an account
+that never changed a setting still has no settings record to point at
+(`doc/security.md`). That rule lives on `keepclone_document::Settings`
+and is not written a second time here.
+
+`TrashDueUnder { days }` counts what a shorter window would stop showing
+that the one in force still shows — the warning a settings screen draws
+before it shortens the window. A window at least as long as the current
+one counts nothing, because a longer window takes nothing away.
+
+### A label name is folded by the document crate, never by `name_order`
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/application/labels.rs
+    - core/crates/keepclone-core/src/application/name_order.rs
+    - core/crates/keepclone-document/src/account/labels.rs
+```
+
+There are two folds in this repository and they are deliberately
+different. The document crate's decides whether two names are *the same
+name*: case folded, `ß` expanded, **accents kept**, so "Zürich" and
+"Zurich" are two labels. `name_order.rs`'s decides what order a reader
+expects to see them in: it strips accents, so those two file together.
+
+So the application never folds a name. It decides only what it can
+decide locally — a name that is blank, a label id nothing resolves — and
+reads the rest off the answers the facade gives: `create_label` answers
+`None` for a name an active label already holds, `rename_label` answers
+`false` for one another label holds. A second fold here would let a name
+be refused as a duplicate by one rule and stored as a new label by the
+other.
+
+## Labels, and the names that must not be lost
+
+```yaml
+CreateLabel:   blank              -> LabelNameEmpty
+               an active name     -> LabelNameInUse
+               a trashed name     -> LabelCreated, under the trashed
+                                     label's own id, with its notes
+RenameLabel:   blank              -> LabelNameEmpty
+               no such label      -> NoSuchLabel
+               another's name     -> LabelNameInUse
+Trash/Restore/Purge:              -> Done, or NoSuchLabel
+Labels:        the active and the trashed, by name_order's fold
+```
+
+**A name in use is refused, never merged into.** A merge nobody asked
+for loses one of the two names and there is no way back to it; the
+merges that do exist are the ones two devices create concurrently, and
+those are the engine's to collapse.
+
+**Trashing keeps the name and purging takes it away.** Trashing is
+reversible, so the label comes back under what it was called. A purge
+takes the label off every note that carried it and cuts the labels
+record's history, so the name is in no row the account keeps (ADR-0018,
+`B037`) — and asking for that name again makes a new label, never the
+purged one resurrected.
+
+Merged and purged ids are in no list: an alias is not a label anybody
+chose, and a purged one has no name left to draw.
+
+## Devices
+
+`Devices` and `RevokeDevice` reach the server, because the list is the
+server's; only the names are the account's, joined on by the id a device
+enrolled under. `RenameDevice` is a record edit and not a call, and it
+cuts the devices record's history so the old name is in no row the
+account keeps.
+
+**A row carries both ids, because a revoke and a name want different
+ones.** `id` is the account's row id, which is what the server's path
+takes; `device_id` is the installation's own, which is what a name is
+stored under and what a device that enrols again comes back as. Handing
+a shell one of them would make it guess.
+
+**Revoking the device that is asking is refused**, with
+`ThisDeviceCannotBeRevoked`. Signing this device out empties this
+database and keeps the notes — a different act, with a different
+warning, and `F111`'s path through `Enrolment::sign_out`. Keep's own
+list words the two differently for the same reason.
+
+**A revoke reads the list before it sends anything**, so a row the
+account does not hold is `NoSuchDevice` and nothing was revoked on the
+way to finding that out — which is what a device revoked from somewhere
+else in the meantime looks like. The timestamps stay as the server sent
+them: nothing in the core parses one, and making them millis would mean
+a date dependency this core does not carry.
+
 ## The events
 
 ```yaml
@@ -503,9 +794,18 @@ ViewChanged { view_id, from, to, origin }:
 NoteChanged { note_id, origin }:
   one per open note a pass moved, after the ViewChanged events, in id
   order; and one for a command naming a note an editor holds open
+NoticeRaised { notice }:
+  one per copy this shell has not been told about, after a pass and on
+  a Start
 StatusChanged:
-  declared, and the next unit's
+  at most one, and only where the status or the schedule a shell would
+  read back has actually moved
 ```
+
+**The order is fixed**: the views, then the open note, then the
+notices, then the status. The status is the summary of where the
+account stands once everything else has moved, so it is stated after
+what moved and never before it.
 
 **A pass that changed no open note raises no `NoteChanged`**, so a shell
 is never told to redraw an editor that did not move. A note the pass
@@ -516,6 +816,14 @@ read: one event, one refusal, and no second event type.
 { Local }` as well as `ViewChanged`.** Otherwise a second screen open on
 one note draws a stale colour, which is the exact hole `origin` exists
 to close.
+
+**`StatusChanged` carries no payload**; the shell asks `Status` and
+`Schedule`, which it would do anyway to redraw. It is raised where the
+status can have moved — a write, a pass, a transfer, a lifecycle event,
+a retry, an acknowledge, a `Start` — and a read raises nothing, so
+windowing a view still costs no status transaction. That is a ledger
+read per writing command, which is accepted: the badge is wrong without
+it.
 
 ## What this module does not own
 
@@ -549,6 +857,28 @@ nothing about it either way.
 over the same fixture: the seal, every operation reaching the session,
 the refusals, the note a screen draws, the undo step, the carets, the
 pictures, the events and a session's lifetime.
+
+Three more files carry the sync surface, over the same fixture:
+
+```text
+tests/application_sync.rs     the schedule, lifecycle and the status —
+                              each claim a cell of ADR-0032 rather than
+                              a method call
+tests/application_rows.rs     the held rows, the quarantine, the retry
+                              and the copies a fork kept
+tests/application_account.rs  the settings, the labels, the devices,
+                              and what a restarted shell is told
+```
+
+The two permanent failures those last files settle are named after what
+goes wrong rather than after a method:
+`a_label_operation_loses_no_name_and_brings_none_back` runs every label
+operation across two devices and asks after each whether a name that
+should be there is gone or a deleted one is back; and
+`a_device_revoked_by_mistake_is_refused_and_nothing_is_revoked` names
+this device, a row the account has not got, and the device id where the
+row id belongs, and checks that the account still has both devices
+afterwards.
 
 Two of them are `#[ignore]`d in `tests/live_convergence.rs`, because
 they are about the wire and not about a fake: that an edit made with the
@@ -605,12 +935,17 @@ SC  the phases, what each takes, and what moves between them
   │   Open | Enrol         -> Failure::AccountAlreadyOpen            │ │
   └───────────────┬──────────────────────────────────────────────────┘ │
                   ├─ SignOut ──────────────────────────────────────────┘
-                  └─ the server said SignedOut  (a refusal, or a pass
-                     that ended there)
+                  └─ the server said SignedOut  (a refusal, or either
+                     pass ending there)
                        the token entry alone is removed; the keyring and
                        every record stay
                        -> NoAccount, announced by PhaseChanged
 ```
+
+**Both passes carry the token, so both reach that edge.** A record pass
+says so as `PassFinished { SignedOut }` and a transfer pass inside its
+own `TransferFinished`; a session watching only the first would leave a
+device asking the server for pictures with a token nothing honours.
 
 **Every transition raises exactly one `CoreEvent::PhaseChanged`, and a
 command that moved nothing raises none.** The event carries its phase,
@@ -659,7 +994,10 @@ Session::new / new_with:  synchronous, Result. The phase starts
 Command::Start:           re-reads KEYRING_ENTRY, DEVICE_TOKEN_ENTRY and
                           account_settings_id, settles the phase, drops
                           every open view when the account is open, and
-                          answers Started. PhaseChanged only if it moved
+                          answers Started. PhaseChanged only if it moved,
+                          and the open account's own announcement — the
+                          status and any unacknowledged notice — carried
+                          through behind it
 Enrol / Open / SignOut / the revocation drop:
                           set the phase from what they did
 Command::Phase:           a read of the settled value, and no store read

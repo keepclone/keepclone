@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use keepclone_core::{
-    Account, AccountError, ServerConfig, SettingValue, Storage,
+    Account, AccountError, AccountState, ServerConfig, SettingValue, Storage,
 };
 use keepclone_crypto::keyring::Keyring;
 
@@ -32,7 +32,7 @@ fn a_setting_is_read_back_on_the_device_before_any_pass() {
     let theme = account.settings_get("theme").unwrap();
     assert_eq!(theme, Some(SettingValue::Text("dark".to_owned())));
     let status = account.status().unwrap();
-    assert_eq!(status.account_state, "ok");
+    assert_eq!(status.account_state, AccountState::Ok);
     assert_eq!(status.last_completed_pass, None);
 }
 

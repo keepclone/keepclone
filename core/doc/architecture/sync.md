@@ -163,21 +163,24 @@ SD  sync_pass
  5 refetch            records:fetch every note a fork reset
  6 account records    adopt and republish; a purged id repaired; one
                       active label per name
- 7 seal what is due   export since exported_version as a delta, or a
+ 7 open records due   every record a shell holds open owes its edit now,
+                      so a note somebody is writing goes out with the
+                      rest; one owing nothing is left alone
+ 8 seal what is due   export since exported_version as a delta, or a
                       checkpoint (pulled_through_seq = cursor) when the log
                       holds none and none is queued, or the policy asks —
                       never while the record has a quarantined row or a
                       pending import; a record owing a cut seals one
                       instead, marked cuts_history, and its queued rows go
- 8 gate               frozen-by-quarantine | needs-a-newer-writer;
+ 9 gate               frozen-by-quarantine | needs-a-newer-writer;
                       rejected-permanently stays until retry_rejected or a
                       later edit supersedes it
- 9 push               one batch in outbox order; stored rows retired,
+10 push               one batch in outbox order; stored rows retired,
                       refused records held; account_full and
                       pulled_through_seq_behind_checkpoint keep rows queued
-10 echo               an ack contiguous with the cursor moves the cursor
+11 echo               an ack contiguous with the cursor moves the cursor
                       past this device's own rows
-11 compact            every note owing it that is not open and has nothing
+12 compact            every note owing it that is not open and has nothing
                       due, queued, held or waiting
 ```
 
@@ -222,6 +225,45 @@ hold the batch `refused-whole-request`; anything else is
 Only 426 and 401 are classified for every caller; the rest belongs to
 the endpoint, because a blob reads four of those statuses differently
 ([`attachments.md`](attachments.md#a-507-is-not-a-5xx)).
+
+## What a pass says it did, beside how it ended
+
+A `PassOutcome` says how the pass ended and nothing about what moved,
+which is not enough for a status that has to answer ADR-0032's activity
+axis or the question "is everything here delivered". So the engine
+observes, without deciding anything:
+
+```yaml
+last_pass_moved() -> PassMoved { received, sent }:
+  cleared at the top of a pass and of the exit flush, so a pass that
+  never reached the server answers zero. `received` counts work this
+  device did not write — a row carrying one of our own change ids is an
+  echo and is not counted
+owes_edits():
+  a record here owes an edit that is not sealed yet. `due_at IS NOT
+  NULL`, with no time bound on purpose: bringing an open record's due
+  date forward is step 7's job, and a status must not read an edit
+  somebody is still typing as delivered
+owes_uploads():
+  a picture sealed here that the account does not hold yet
+queued_records:
+  the distinct record ids of the outbox rows nothing is holding
+last_pull_at:
+  off the cursor row — "since when may this device not be seeing other
+  devices' changes"
+meta / set_meta:
+  a row of this device's own table, for what a device chose and the
+  account does not carry
+retry_rejected_record(id) -> bool:
+  sends the record's rejected-permanently rows once more, and says
+  whether it released any, so a retry that could do nothing can be told
+```
+
+**These observe; they do not decide.** Nothing about when a row is
+sealed, gated, held, pushed or compacted reads any of them, and adding a
+counter must not become a way to change the pass. Who classifies them is
+[`application-api.md`](application-api.md), where the two axes and the
+ladder live.
 
 ## A checkpoint is sealed only in a sync that pulled
 

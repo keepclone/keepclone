@@ -207,6 +207,101 @@ pub enum Command {
     RevokeApiKey {
         key_id: String,
     },
+    /// What the app says about sync (ADR-0032), already classified. A
+    /// shell switches on the answer and never derives it.
+    Status,
+    /// When the core wants to be asked again. The rule of when a pass is
+    /// due is the core's; the timer that acts on the answer is the
+    /// shell's, and a browser's and a phone's are not the same facility.
+    Schedule,
+    /// The shell is in front of the user, behind it, or going away.
+    ///
+    /// A command and not a port: the ports are traits the core calls out
+    /// through, and a trait for this would be a callback into a shell.
+    /// The core decides what each of the three means.
+    Lifecycle {
+        event: LifecycleEvent,
+    },
+    /// The pictures owed in either direction. Beside the record flush and
+    /// never inside it (ADR-0014 §7), so a ten-megabyte upload does not
+    /// hold up the edit typed meanwhile.
+    TransferPass,
+    /// What is not being sent and what could not be applied, as rows a
+    /// screen lists (ADR-0028, ADR-0024).
+    HeldRows,
+    /// Sends the record's rejected rows once more, for the "try again"
+    /// a held row offers. Named by record, not by row: a row id is not
+    /// something a screen should have to carry.
+    RetryHeld {
+        record_id: String,
+    },
+    /// The copies devices behind the horizon made (ADR-0027, ADR-0040),
+    /// oldest first, until they are acknowledged.
+    Notices,
+    AcknowledgeNotice {
+        copy_id: String,
+    },
+    /// Every setting, with the type saying which half is the account's
+    /// and which this device's.
+    Settings,
+    SetTrashWindowDays {
+        days: u32,
+    },
+    SetSnapshotCadenceSeconds {
+        seconds: u32,
+    },
+    /// Records that the recovery kit is out of the app. There is no way
+    /// to unsay it: a kit that was saved once was out of here, and
+    /// nothing in the core can know it was destroyed.
+    MarkRecoveryKitSaved,
+    /// The order this device draws its list in. This device's alone: it
+    /// feeds a projection, and no pass carries it.
+    SetNoteSort {
+        sort: ViewSort,
+    },
+    /// How many notes a trash window of `days` would stop showing that
+    /// the one in force still shows — what a settings screen warns with
+    /// before it shortens the window.
+    TrashDueUnder {
+        days: u32,
+    },
+    /// The labels a screen lists: the active ones and the trashed ones,
+    /// in the order a reader expects. An alias is not a label a screen
+    /// shows, so merged and purged ids are in no list.
+    Labels,
+    CreateLabel {
+        name: String,
+    },
+    RenameLabel {
+        label_id: String,
+        name: String,
+    },
+    TrashLabel {
+        label_id: String,
+    },
+    RestoreLabel {
+        label_id: String,
+    },
+    /// Deletes the label for good: it comes off every note that carried
+    /// it, and its name leaves the account's history (ADR-0018).
+    PurgeLabel {
+        label_id: String,
+    },
+    /// The devices on the account, each with the name the account holds
+    /// for it. Reaches the server.
+    Devices,
+    /// Names a device, by the installation's own id and not by the row
+    /// the listing carries.
+    RenameDevice {
+        device_id: String,
+        name: String,
+    },
+    /// Signs a device out for good, by the row id the listing carries.
+    /// The device that is asking cannot revoke itself: signing this
+    /// device out is a different act, with different consequences.
+    RevokeDevice {
+        device_row_id: String,
+    },
 }
 
 /// One thing an editor does to a note, as the note's own editor names
@@ -420,12 +515,44 @@ pub enum Reply {
         key_id: String,
         api_key: SecretString,
     },
+    Status {
+        status: Status,
+    },
+    Schedule {
+        schedule: Schedule,
+    },
+    TransferFinished {
+        transfer: Transfer,
+    },
+    HeldRows {
+        held: Vec<HeldRow>,
+        quarantined: Vec<QuarantinedRow>,
+    },
+    Notices {
+        notices: Vec<Notice>,
+    },
+    Settings {
+        settings: Settings,
+    },
+    TrashDueUnder {
+        count: u32,
+    },
+    Labels {
+        labels: Vec<Label>,
+    },
+    /// The label the name belongs to, which may be a trashed one brought
+    /// back under the id it always had.
+    LabelCreated {
+        label_id: String,
+    },
+    Devices {
+        devices: Vec<Device>,
+    },
 }
 
-/// Why a command was refused. Each names a state a list can actually
-/// meet; the held rows, the quarantine and the notices are another unit's
-/// and arrive as further variants, which an internally tagged enum takes
-/// additively.
+/// Why a command was refused. Each names a state a caller can actually
+/// meet, and each subject of the API adds its own — which an internally
+/// tagged enum takes additively.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 #[serde(rename_all_fields = "camelCase")]
@@ -449,6 +576,15 @@ pub enum Failure {
     },
     SignedOut,
     AccountFull,
+    /// The record holds no row a retry would release. Answered rather
+    /// than done silently, so a "try again" that could not do anything
+    /// does not look as though it did.
+    NoHeldRow {
+        record_id: String,
+    },
+    NoSuchNotice {
+        copy_id: String,
+    },
     /// A record this device stored would not read or write. Not a state a
     /// shell branches on — a defect, and a message is what a bug report
     /// needs.
@@ -557,6 +693,33 @@ pub enum Failure {
     SecureStoreRefused {
         message: String,
     },
+    NoSuchLabel {
+        label_id: String,
+    },
+    /// A name of nothing but blanks. Keep refuses one too, and a label a
+    /// list cannot draw is worse than none.
+    LabelNameEmpty,
+    /// Another label already answers to the name. Refused rather than
+    /// folded into it: a merge the user did not ask for loses one of the
+    /// two names.
+    LabelNameInUse {
+        name: String,
+    },
+    /// The account lists no device under that row id — it was revoked
+    /// from somewhere else in the meantime. Nothing was revoked.
+    NoSuchDevice {
+        device_row_id: String,
+    },
+    /// The row named is this device's own. Signing this device out is a
+    /// different act, and the one that empties this database.
+    ThisDeviceCannotBeRevoked,
+    /// A number the setting will not take, with the bounds the core
+    /// keeps, so a shell can say what it should have sent.
+    OutOfRange {
+        value: i64,
+        least: i64,
+        most: i64,
+    },
 }
 
 /// What the core tells a shell without being asked. One enum, carried by
@@ -578,6 +741,9 @@ pub enum CoreEvent {
         note_id: String,
         origin: Origin,
     },
+    /// The status or the schedule a shell would read back has moved. It
+    /// carries no payload: the shell asks [`Command::Status`] and
+    /// [`Command::Schedule`], which it would do anyway to redraw.
     StatusChanged,
     /// The device moved between phases. It carries the phase rather than
     /// asking the shell to come back for it, because a phase is what a
@@ -585,6 +751,11 @@ pub enum CoreEvent {
     /// on every route change.
     PhaseChanged {
         phase: Phase,
+    },
+    /// A device behind the horizon kept what it had as a copy. The user
+    /// is told, never asked (ADR-0027).
+    NoticeRaised {
+        notice: Notice,
     },
 }
 
@@ -725,6 +896,261 @@ pub struct CardAttachment {
     pub height: Option<u32>,
 }
 
+/// What the shell tells the core about its own life.
+///
+/// There is no `Resumed` beside `Foreground` and no timer here: the
+/// core answers when it wants to be asked again and the shell asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
+pub enum LifecycleEvent {
+    /// The shell is in front of the user. A pass is due at once.
+    Foreground,
+    /// The shell is behind it. What is owed is sealed and sent, and no
+    /// pass is due afterwards: there is no background sync (ADR-0021).
+    Background,
+    /// The process is ending. What is owed is sealed and sent; how long
+    /// a close button waits for that is the shell's question.
+    GoingAway,
+}
+
+/// When the core wants each of its two passes sent, and when its own
+/// answer changes although nothing happened.
+///
+/// **Three absolute instants and no duration.** Anything that moves with
+/// the clock is kept off the status so a five-second republish is a
+/// no-op (ADR-0032 §7); a timestamp is stable and the shell subtracts.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct Schedule {
+    /// When the core wants [`Command::SyncPass`] sent, in Unix millis.
+    /// `None` means no pass is due until something changes — signed out,
+    /// below the API floor, or in the background.
+    pub next_pass_at: Option<i64>,
+    /// The same, for [`Command::TransferPass`]. It has its own due time
+    /// because it runs beside the record flush and not inside it.
+    pub next_transfer_at: Option<i64>,
+    /// When the core's own answer changes with nothing happening: the
+    /// activity floor lapsing, or the stale or the stuck boundary.
+    pub next_status_change_at: Option<i64>,
+}
+
+/// What the app says about sync (ADR-0032), on two axes with the
+/// severity, the loudness and the remedy already derived.
+///
+/// **It carries the answers and not the inputs.** A shell handed the
+/// inputs would run the ladder itself, and two surfaces deriving it
+/// independently is exactly the defect one layer up that ADR-0032
+/// exists to prevent.
+///
+/// Nothing on it moves with the clock. `is_stale` and `is_stuck` are
+/// booleans rather than durations because they change at two instants
+/// the core can name in advance, which is what `next_status_change_at`
+/// is for; the account's storage figure and the schedule are their own
+/// replies, so a five-second republish is a no-op (ADR-0032 §7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub activity: Activity,
+    pub health: Health,
+    pub loudness: Loudness,
+    pub severity: Severity,
+    pub remedy: Remedy,
+    /// The same ladder over the systemic rows alone; `None` while the
+    /// severity is local.
+    pub systemic_remedy: Remedy,
+    pub account_state: AccountState,
+    /// Rows waiting to be sent — the badge.
+    pub queued: u32,
+    pub held_count: u32,
+    pub quarantined_count: u32,
+    /// The notes a full account is holding back. Empty unless the
+    /// account is full: ids that rode along at every other moment would
+    /// be a list nothing draws (ADR-0032).
+    pub notes_waiting_for_room: Vec<String>,
+    /// Anything on this device the account does not have: a queued row,
+    /// an edit not sealed yet, or a picture no transfer pass has taken.
+    pub has_undelivered_work: bool,
+    /// When a pull last drained the log — the inbound question, "since
+    /// when may this device not be seeing other devices' changes"
+    /// (ADR-0032 §6). Not the last whole pass.
+    pub last_synced_at: Option<i64>,
+    pub is_stale: bool,
+    pub is_stuck: bool,
+    pub last_attempt_failed: bool,
+    /// Derived from the pass, which is the only source that cannot lie:
+    /// a device on wifi with no route to a private server is connected
+    /// and unreachable. Nothing feeds the core connectivity.
+    pub is_offline: bool,
+    pub attachments_not_on_device: u32,
+}
+
+/// What the last pass moved, held for a moment so it can be seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Activity {
+    Idle,
+    Downloading,
+    Uploading,
+}
+
+/// The first axis: whether sync is working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Health {
+    Healthy,
+    /// Nothing is moving, and waiting may be all it takes.
+    Blocked,
+    /// Something is wrong that waiting will not fix.
+    Broken,
+}
+
+/// How loudly a shell says it, which is not the same question as how
+/// bad it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Loudness {
+    Calm,
+    Warn,
+    Alarm,
+}
+
+/// Whether what is wrong is one note's or the account's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Severity {
+    Local,
+    Systemic,
+}
+
+/// What would actually help, derived in the core so two surfaces cannot
+/// disagree about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Remedy {
+    None,
+    SyncNow,
+    UpdateTheApp,
+    FreeSpace,
+    Report,
+}
+
+/// The account as this device last found it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum AccountState {
+    Ok,
+    Full,
+    UpgradeRequired,
+    SignedOut,
+}
+
+/// A row of this device's that is not being sent (ADR-0028).
+///
+/// **No field on it can carry a payload.** A record id, the kinds, the
+/// reason and the server's code: that is ADR-0024 §9's own list, and it
+/// is what makes a "copy the detail" button safe to offer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldRow {
+    pub record_id: String,
+    /// Known once the record opened far enough to say.
+    pub record_kind: Option<RecordKind>,
+    pub row_kind: RowKind,
+    pub reason: HoldReason,
+    /// The server's code, or the engine's: shown, reported and never
+    /// branched on, because the core derives the remedy. An open set
+    /// the server also writes, so it stays text.
+    pub error_type: Option<String>,
+    /// Whether [`Command::RetryHeld`] would do anything for this row. A
+    /// frozen row clears when the fact behind it does, so there is
+    /// nothing to retry.
+    pub can_retry: bool,
+}
+
+/// A row from the account this device could not apply (ADR-0024).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarantinedRow {
+    pub record_id: String,
+    pub seq: i64,
+    pub record_kind: Option<RecordKind>,
+    pub row_kind: Option<RowKind>,
+    pub error_type: String,
+    /// The app version the row last failed in.
+    pub app_version: String,
+}
+
+/// What a record is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum RecordKind {
+    Note,
+    Labels,
+    Settings,
+    Devices,
+}
+
+/// Whether a row carries a record's whole state or a change to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum RowKind {
+    Checkpoint,
+    Delta,
+}
+
+/// Why an outbox row is not being sent. All three are faults: the hold
+/// that was merely a record waiting its turn went with ADR-0028's
+/// 2026-09-17 revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum HoldReason {
+    /// A row of the record from the account is quarantined, so what this
+    /// device holds of it lacks something the account has.
+    FrozenByQuarantine,
+    RejectedPermanently,
+    /// The record's newest applied row asks for a newer writer
+    /// (ADR-0026).
+    NeedsANewerWriter,
+}
+
+/// A copy a device behind the horizon made of a note. Both ids are on
+/// it, so a review screen reaches either side without guessing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    /// The note, as the account holds it.
+    pub note_id: String,
+    /// The copy, holding what this device had.
+    pub copy_id: String,
+    pub cause: NoticeCause,
+}
+
+/// Why a copy was made. One cause today, and a variant rather than a
+/// string so a shell switches on it (ADR-0040).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum NoticeCause {
+    Horizon,
+}
+
+/// What one transfer pass moved (ADR-0014 §7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Transfer {
+    /// Pictures this device sealed that the account now holds.
+    pub uploaded: u32,
+    /// Pictures the notes name that this device now holds.
+    pub downloaded: u32,
+    /// Copies let go of: bytes kept for a picture no note names any
+    /// more. It tells the account nothing, so a wrong answer here costs
+    /// a download and never a picture.
+    pub freed: u32,
+    pub outcome: PassOutcome,
+}
+
 /// A preview line's heading level: Keep's two, or none.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
@@ -843,4 +1269,64 @@ pub struct ApiKey {
     pub created_at: String,
     /// `None` for a key nothing has enrolled with yet.
     pub last_used_at: Option<String>,
+}
+/// Every setting the core owns, in the two halves that answer the
+/// question this vocabulary settles.
+///
+/// **Which half a setting is in is the type's answer, not a convention.**
+/// An account setting rides the settings record and reaches every device;
+/// a device setting lives in this device's own rows and no pass carries
+/// it. A shell handed one flat bag would have to remember which was
+/// which, and would get it wrong on the first setting added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub account: AccountSettings,
+    pub device: DeviceSettings,
+}
+
+/// What every device on the account reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSettings {
+    /// Days the trash keeps a note (ADR-0013).
+    pub trash_window_days: u32,
+    /// Seconds a record stays quiet before it is sealed (ADR-0016).
+    pub snapshot_cadence_seconds: u32,
+    /// Whether some device recorded the recovery kit as saved.
+    pub recovery_kit_saved: bool,
+}
+
+/// What this device alone reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSettings {
+    pub note_sort: ViewSort,
+}
+
+/// One label, as a list draws it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Label {
+    pub id: String,
+    pub name: String,
+    /// In the label trash: hidden from the picker, and reversible.
+    pub trashed: bool,
+}
+
+/// One device on the account, as a list shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    /// The account's row id — what a revoke names.
+    pub id: String,
+    /// The installation's own id — what a name is stored under.
+    pub device_id: String,
+    pub name: Option<String>,
+    /// As the server timestamps it. Nothing in the core parses one, so it
+    /// crosses as the text it arrived as.
+    pub created_at: String,
+    pub last_seen_at: String,
+    /// Whether this is the device asking.
+    pub current: bool,
 }

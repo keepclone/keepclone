@@ -69,14 +69,22 @@ impl Reader<'_> {
     /// ids retires that outbox row (its ack was lost) and is not
     /// imported, and neither is a row whose `seq` this process pushed. A
     /// note a fork resets is added to `resets`.
+    ///
+    /// Answers whether the row was work this device did not write, which
+    /// is what ADR-0032 §4's rule of work counts. An echo of this
+    /// device's own row is not, and neither is a tombstone for a record
+    /// this device had already let go of — that is its own delete coming
+    /// back, and counting it would pulse the icon for work nobody did.
     pub fn apply_pulled(
         &self,
         db: &Connection,
         row: &PulledRow,
         own_sequences: &mut BTreeSet<i64>,
         resets: &mut BTreeSet<String>,
-    ) -> Result<(), SyncError> {
+    ) -> Result<bool, SyncError> {
         if row.deleted {
+            let held_here = store::record(db, &row.record_id)?
+                .is_some_and(|record| !record.tombstoned);
             account_records::merge_deleted_into_adopted(
                 db,
                 self.peer,
@@ -85,13 +93,15 @@ impl Reader<'_> {
                 self.now_millis,
             )?;
             blobs::queue_deletes_of_note(db, self.peer, &row.record_id)?;
-            return store::forget_record(db, &row.record_id);
+            store::forget_record(db, &row.record_id)?;
+            return Ok(held_here);
         }
         if own_sequences.remove(&row.seq) {
-            return Ok(());
+            return Ok(false);
         }
         if let Some(mine) = store::outbox_row(db, &row.client_change_id)? {
-            return retire(db, &mine);
+            retire(db, &mine)?;
+            return Ok(false);
         }
         let mut held = QuarantineRow {
             seq: row.seq,
@@ -104,14 +114,15 @@ impl Reader<'_> {
             app_version: self.app_version.to_owned(),
         };
         if store::is_quarantined(db, &row.record_id)? {
-            return store::hold_row(db, &held);
+            store::hold_row(db, &held)?;
+            return Ok(true);
         }
         if let Some(reason) = self.open_and_import(db, &held, resets)? {
             held.error_type = reason.error_type.to_owned();
             held.record_type = reason.record_type.map(wire_type);
             store::hold_row(db, &held)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Every held row, oldest first; a record's chain stops at its first

@@ -124,10 +124,33 @@ pub struct SyncStatus {
     pub account_state: AccountState,
     /// Outbox rows waiting to be sent.
     pub queued: usize,
+    /// The distinct records those rows belong to, id order. A count says
+    /// how loud the badge is; the ids are what names the notes a full
+    /// account is holding back (ADR-0032).
+    pub queued_records: Vec<String>,
     pub held: Vec<HoldDetail>,
     pub quarantined: Vec<QuarantineDetail>,
     /// When this process last completed a pass, in the clock's millis.
     pub last_completed_pass: Option<i64>,
+    /// When a pull last drained the log, in the clock's millis, kept on
+    /// the cursor row and so surviving the process. It answers the
+    /// inbound question — since when may this device not be seeing other
+    /// devices' changes (ADR-0032 §6).
+    pub last_pull_at: Option<i64>,
+}
+
+/// What the pass that just ran moved, which is the only thing that can
+/// answer ADR-0032 §4's rule of work: an attempt that moved nothing says
+/// nothing, so a five-second loop does not strobe an icon.
+///
+/// **Both counters observe; neither decides.** Nothing about when a row
+/// is sealed, gated, pushed or applied reads them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PassMoved {
+    /// Rows the pull applied that this device did not write.
+    pub received: u32,
+    /// Rows of this device's the account answered that it stored.
+    pub sent: u32,
 }
 
 /// A copy a device behind the horizon made of a note (ADR-0027): the

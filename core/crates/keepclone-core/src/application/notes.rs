@@ -5,20 +5,12 @@
 //! written through its session, which is [`Account::set_note_meta`]'s
 //! rule rather than this file's.
 
-use keepclone_document::{MetaKey, MetaValue};
+use keepclone_document::{MetaKey, MetaValue, Settings};
 use keepclone_sync::{Clock, Http};
 
 use super::messages::{Failure, Reply};
 use super::{Application, refusal};
-use crate::account::{Account, AccountError, SettingValue};
-
-/// The settings record's key for the trash window, as the Dart client
-/// already writes it.
-const TRASH_WINDOW_DAYS: &str = "trash_window_days";
-
-/// How long the trash keeps a note when the account says nothing — Keep's
-/// own week (ADR-0013).
-pub(super) const DEFAULT_TRASH_WINDOW_DAYS: u32 = 7;
+use crate::account::{Account, AccountError};
 
 pub(super) const SECONDS_A_DAY: i64 = 24 * 60 * 60;
 
@@ -98,14 +90,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
 pub(super) fn trash_window_days<H: Http, C: Clock + Clone + 'static>(
     account: &mut Account<H, C>,
 ) -> u32 {
-    let stored = match account.settings_get(TRASH_WINDOW_DAYS) {
-        Ok(Some(SettingValue::Integer(days))) => u32::try_from(days).ok(),
-        _ => None,
+    let days = match account.trash_window_days() {
+        Ok(days) if days > 0 => days,
+        _ => Settings::DEFAULT_TRASH_WINDOW_DAYS,
     };
-    match stored {
-        Some(days) if days > 0 => days,
-        _ => DEFAULT_TRASH_WINDOW_DAYS,
-    }
+    u32::try_from(days).unwrap_or(u32::MAX)
 }
 
 /// The answer to a command that has nothing of its own to say.

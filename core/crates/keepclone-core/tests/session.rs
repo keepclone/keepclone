@@ -17,8 +17,8 @@ mod support;
 
 use fake_server::FakeServer;
 use keepclone_core::application::{
-    Command, CoreEvent, Failure, Operation, PassOutcome, Reply, ViewFilter,
-    ViewSort,
+    Command, CoreEvent, Failure, LifecycleEvent, Operation, PassOutcome, Reply,
+    Transfer, ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, Phase,
@@ -101,6 +101,16 @@ fn send_watched(
     command: Command,
 ) -> (Reply, Vec<CoreEvent>) {
     block_on(shell.dispatch(1, command))
+}
+
+/// Every `PhaseChanged` among the events, for a claim about the phase
+/// alone: an open account's commands also announce where sync stands.
+fn phase_events(events: &[CoreEvent]) -> Vec<CoreEvent> {
+    events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::PhaseChanged { .. }))
+        .cloned()
+        .collect()
 }
 
 fn phase_of(shell: &mut Shell) -> Phase {
@@ -345,6 +355,18 @@ fn account_commands() -> Vec<Command> {
         Command::Passphrase,
         Command::RecoveryKit,
         Command::ApiKeys,
+        // One of each group the sync surface adds, so the routing rule
+        // is asked about them too.
+        Command::Status,
+        Command::Schedule,
+        Command::Lifecycle {
+            event: LifecycleEvent::Foreground,
+        },
+        Command::HeldRows,
+        Command::Notices,
+        Command::Settings,
+        Command::Labels,
+        Command::Devices,
     ]
 }
 
@@ -568,6 +590,92 @@ fn a_server_side_sign_out_drops_the_token_and_keeps_the_keyring() {
     assert!(
         device.still_bound(),
         "the records stay: nothing else can read the unsynced work"
+    );
+}
+
+/// A note carrying a picture this device has sealed and the account
+/// does not hold, which is what a transfer pass has to upload.
+fn a_note_with_a_picture(shell: &mut Shell) {
+    let note_id = match send(shell, Command::CreateNote) {
+        Reply::NoteCreated { note_id } => note_id,
+        other => panic!("{other:?}"),
+    };
+    send(
+        shell,
+        Command::OpenNote {
+            note_id: note_id.clone(),
+        },
+    );
+    let reply = send(
+        shell,
+        Command::Edit {
+            note_id,
+            operation: Operation::AttachPicture {
+                // The eight bytes a PNG opens with: enough for the
+                // sniff, because nothing in the core decodes a picture.
+                bytes: vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+                width: 10,
+                height: 10,
+                mime: "image/png".to_owned(),
+            },
+        },
+    );
+    assert!(matches!(reply, Reply::Edited { .. }), "{reply:?}");
+}
+
+/// A transfer pass carries the token too, so it reaches the same place
+/// a refused record pass does — otherwise a device the server has
+/// stopped accepting goes on asking for pictures.
+#[test]
+fn a_transfer_pass_that_ends_signed_out_reaches_the_same_place() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    a_note_with_a_picture(&mut shell);
+
+    server.answer_every_request_with(Some(401));
+    let (reply, events) = send_watched(&mut shell, Command::TransferPass);
+
+    assert!(
+        matches!(
+            reply,
+            Reply::TransferFinished {
+                transfer: Transfer {
+                    outcome: PassOutcome::SignedOut,
+                    ..
+                }
+            }
+        ),
+        "{reply:?}"
+    );
+    assert!(
+        events.contains(&CoreEvent::PhaseChanged {
+            phase: Phase::NoAccount
+        }),
+        "{events:?}"
+    );
+    assert_eq!(phase_of(&mut shell), Phase::NoAccount);
+}
+
+/// A shell that restarted over an open account has to learn where the
+/// account stands without waiting for something to move.
+#[test]
+fn a_restart_over_an_open_account_carries_the_status_it_announces() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    send(&mut shell, Command::CreateNote);
+
+    let (reply, events) = send_watched(&mut shell, Command::Start);
+
+    assert_eq!(reply, Reply::Started);
+    assert!(
+        events.contains(&CoreEvent::StatusChanged),
+        "the session carries what the application announced: {events:?}"
     );
 }
 
@@ -1262,7 +1370,11 @@ fn a_restart_drops_the_editor_sessions_and_keeps_the_account_open() {
     let (reply, events) = send_watched(&mut shell, Command::Start);
 
     assert_eq!(reply, Reply::Started, "the inner Start sealed what it held");
-    assert_eq!(events, Vec::new(), "the account did not move phase");
+    assert_eq!(
+        phase_events(&events),
+        Vec::new(),
+        "the account did not move phase"
+    );
     assert_eq!(phase_of(&mut shell), Phase::Open);
     let refused = send(&mut shell, Command::Note { note_id });
     assert!(

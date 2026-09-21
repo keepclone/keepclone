@@ -53,7 +53,7 @@ use crate::engine::{CheckpointPolicy, SyncEngine};
 use crate::http::Exchange;
 use crate::ports::{Clock, Http, Method};
 use crate::seal::Checkpoints;
-use crate::status::{AccountState, PassOutcome};
+use crate::status::{AccountState, PassMoved, PassOutcome};
 use crate::store;
 use crate::wire::{Cursor, PULL_PATH, PullRequest, PullResponse, RECORDS_PATH};
 
@@ -76,6 +76,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// One pass: everything owed that is due goes out, everything the
     /// account has that this device lacks comes in.
     pub async fn sync_pass(&mut self) -> Result<PassOutcome, SyncError> {
+        self.pass_moved = PassMoved::default();
         if let Some(stopped) = self.stopped()? {
             return Ok(stopped);
         }
@@ -117,6 +118,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// queued for the next start. No checkpoint is written without a
     /// pull in the same flush.
     pub async fn flush_on_exit(&mut self) -> Result<PassOutcome, SyncError> {
+        self.pass_moved = PassMoved::default();
         if let Some(stopped) = self.stopped()? {
             return Ok(stopped);
         }
@@ -255,14 +257,21 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         };
         let own_sequences = &mut self.own_sequences;
         let resets = &mut self.reset_records;
-        self.storage.transaction(|db| {
+        let received = self.storage.transaction(|db| {
+            let mut received: u32 = 0;
             for row in &page.snapshots {
-                reader.apply_pulled(db, row, own_sequences, resets)?;
+                if reader.apply_pulled(db, row, own_sequences, resets)? {
+                    received = received.saturating_add(1);
+                }
             }
             let mut cursor = store::cursor(db)?;
             cursor.cursor = cursor.cursor.max(next);
-            store::save_cursor(db, &cursor)
-        })
+            store::save_cursor(db, &cursor)?;
+            Ok::<_, SyncError>(received)
+        })?;
+        self.pass_moved.received =
+            self.pass_moved.received.saturating_add(received);
+        Ok(())
     }
 
     fn finish_pull(&mut self) -> Result<(), SyncError> {

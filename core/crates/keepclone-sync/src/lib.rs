@@ -67,7 +67,7 @@ pub use ports::{Clock, Http, Method, Request, Response, Unreachable};
 pub use push::READ_WHILE_FULL_EVERY_MILLIS;
 pub use rejoin::rejoin;
 pub use status::{
-    AccountState, ForkNotice, HoldDetail, HoldReason, PassOutcome,
+    AccountState, ForkNotice, HoldDetail, HoldReason, PassMoved, PassOutcome,
     QuarantineDetail, SyncStatus, error_types,
 };
 pub use transfer::{

@@ -12,12 +12,13 @@ built_note: >-
   the account's lifecycle — enrol, unlock, passphrase, recovery, devices —
   over the `SecureStore` port a shell fills (F103), beside the `Http` and
   `Clock` the engine already had; and the application API a shell drives
-  it through — the list, the editor session, and that lifecycle as a
-  command vocabulary over a session with three explicit phases in front
-  of it, so one `dispatch` carries the whole path from a server address
-  to an open account (F107, F108, T026). Not built: search, the
-  `Lifecycle` port, the DOM shell, the re-plumbed Flutter shell, and the
-  deletion of the Dart underside.
+  it through — the list, the editor session, the sync surface with its
+  schedule, status, settings, labels and devices, and that lifecycle as
+  a command vocabulary over a session with three explicit phases in
+  front of it, so one `dispatch` carries the whole path from a server
+  address to an open account (F107, F108, F109, T026). Not built:
+  search, the DOM shell, the re-plumbed Flutter shell, and the deletion
+  of the Dart underside.
 decided: 2026-09-16
 revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21]
 rationale:
@@ -175,7 +176,7 @@ CD  the shape                                   (dashed: a generated binding)
  │ sync: gateway, engine, outbox, rungs, quarantine, rejoin, blobs   │
  │ crypto: XChaCha20-Poly1305, Argon2id, HKDF, X25519                │
  │ storage: SQLite, rusqlite natively, sqlite-wasm-rs with OPFS      │
- │ ports the shell fills: SecureStore, Clock, Http, Lifecycle        │
+ │ ports the shell fills: SecureStore, Clock, Http                   │
  └───────────────────────────────────────────────────────────────────┘
 ```
 
@@ -304,6 +305,16 @@ keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
 
 ## Revisions
+
+- **2026-09-21** — Three ports, not four: the `Lifecycle` port is gone.
+  A port is a trait the core calls *out* through, and this one is the
+  shell telling the core — so it is a plain-data command,
+  `Lifecycle { Foreground | Background | GoingAway }`, and the core
+  decides what each of the three means, the flush on the way out
+  included. What a browser and a phone do differently is the timer that
+  sends it, which was never the core's; `F109` built it, and
+  [`application-api.md`](../../core/doc/architecture/application-api.md)
+  carries the argument.
 
 - **2026-09-21** — Four ports, not five: the `Image` port is gone. The
   shell measures a picked picture with its platform's decoder and hands

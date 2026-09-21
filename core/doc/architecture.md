@@ -22,7 +22,9 @@ over it, and what is proven on each target.
 > command vocabulary, views a shell opens and windows, cards it sizes
 > without reading a body, one event per open view saying which range
 > moved, and a session a screen edits a note through — every pass seals
-> what one holds open. The account's lifecycle is that same vocabulary
+> what one holds open. When a pass is due and how a sync status reads
+> are the core's too: the shell holds the timer and feeds lifecycle
+> events back. And the account's own lifecycle is that same vocabulary
 > over a session with three explicit phases, so one `dispatch` carries
 > a device from a server address to an open account
 > ([`architecture/application-api.md`](architecture/application-api.md)).
@@ -69,7 +71,7 @@ CD  the workspace                                 (dashed: generated)
 | [A note's pictures](architecture/attachments.md) | How an attachment is carried: the blob envelope's offsets, the three SQLite tables and why the bytes are rows, the `Image` port and the two caps, the facade's commands, the transfer pass against the deletes that are not in it, a horizon copy's re-seal and what it costs, and the live tests |
 | [The sync engine](architecture/sync.md) | `keepclone-sync`: the sealed body and its header, the tables, the pass and the exit flush, the checkpoint rule, the horizon and local compaction, the fork a device behind it makes, bootstrap and the account records' pointers, a full account, how a status is classified, the native adapter and its runtime, and the live tests |
 | [The document playground](architecture/playground.md) | Two sessions of the note document in a page and a headless driver for the maintainer's scenarios: how to build, serve and drive it, what it does not prove, and why it is a workspace member |
-| [The application API](architecture/application-api.md) | What a shell says to the core and what comes back: the one command vocabulary and its refusals, what a `Start` drops, the card a list draws and sizes without a body, the four filters and orders, the trash window, the projection — one event per open view per command or pass, its range computed by diffing cards — the editor session: the note a screen edits, every operation it runs, the carets the core holds, and the pass that seals an open note — and the session in front of it all: three phases a shell routes on, what each refuses, and why a secret is a type here too |
+| [The application API](architecture/application-api.md) | What a shell says to the core and what comes back: the one command vocabulary and its refusals, what a `Start` drops and what it re-announces, the card a list draws and sizes without a body, the four filters and orders, the trash window, the projection — one event per open view per command or pass, its range computed by diffing cards — the editor session with the pass that seals an open note, the sync surface (when a pass is due, the status on its two axes with its ladder and remedies, the rows that are held or quarantined, the copies a fork kept, and typed settings, labels and devices), and the session in front of it all: three phases a shell routes on, what each refuses, and why a secret is a type here too |
 | [The two bindings](architecture/bindings.md) | `wasm-bindgen` and `flutter_rust_bridge` over one facade, what is committed and why, how each is built and checked, the browser check and what it proves, and the version pins that have to agree |
 
 ## The boundary
@@ -138,7 +140,9 @@ inside the pull's transaction on
 the device list's two ids and the wasm build that proves the port on
 [`account.md`](architecture/account.md),
 the card diff that keeps a list fresh, the insertion at the head that
-reports the whole tail and the pass that seals an open note on
+reports the whole tail, the pass that seals an open note, the activity
+reported after the pass rather than during it and the two name folds
+that must not be confused on
 [`application-api.md`](architecture/application-api.md),
 the pin on `p` on [`crypto.md`](architecture/crypto.md), Loro's marks,
 undo, maps, cursors, merge intervals and checkpoints on

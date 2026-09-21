@@ -68,6 +68,7 @@ binds:
   - frontend/lib/sync/domain/unreadable_record.dart
   - frontend/doc/architecture/sync-engine.md
   - core/crates/keepclone-sync/src/apply.rs
+  - core/crates/keepclone-core/src/application/rows.rs
 detail:
   - frontend/doc/architecture.md
   - doc/encryption.md

@@ -120,6 +120,7 @@ binds:
   - frontend/lib/sync/domain/sync_activity_latch.dart
   - frontend/lib/sync/presentation/**
   - frontend/doc/architecture/sync-status.md
+  - core/crates/keepclone-core/src/application/status.rs
 detail:
   - frontend/doc/architecture/sync-status.md
   - frontend/doc/architecture.md

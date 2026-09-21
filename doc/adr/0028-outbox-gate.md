@@ -69,6 +69,7 @@ binds:
   - frontend/doc/architecture/outbox-gate.md
   - core/crates/keepclone-sync/src/seal.rs
   - core/crates/keepclone-sync/src/push.rs
+  - core/crates/keepclone-core/src/application/rows.rs
 detail:
   - doc/architecture.md
 ---

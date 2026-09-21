@@ -1,0 +1,782 @@
+//! The account's own surface through the application API: the settings,
+//! the labels and the devices, and what a shell hears when it restarts.
+//!
+//! The device commands need a device the server has actually enrolled, so
+//! those tests build one through `Enrolment` rather than through the
+//! two-device fixture, whose accounts are opened with a token of their
+//! own.
+#![allow(clippy::unwrap_used)]
+
+mod support;
+#[path = "support/two_devices.rs"]
+mod two_devices;
+
+use keepclone_core::application::{
+    Command, CoreEvent, Failure, Reply, ViewFilter, ViewSort,
+};
+use keepclone_core::{
+    Application, Enrolment, KEYRING_ENTRY, MetaKey, MetaValue, Storage,
+};
+use keepclone_crypto::keyring::Keyring;
+use support::{FakeSecureStore, temporary_location};
+use two_devices::{
+    CADENCE, FakeServer, ManualClock, Shell, TwoDevices, block_on, cards,
+    create_label, create_note, ids, label_names, labels, labels_rows,
+    listed_devices, open_view, send, send_as, settings, status, sync,
+    titled_note,
+};
+
+const SERVER: &str = "https://notes.test";
+const APP_VERSION: &str = "1.0.0";
+
+// ---- settings ------------------------------------------------------------
+
+#[test]
+fn the_settings_say_which_half_is_the_accounts_and_which_this_devices() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    let answered = settings(&mut shell);
+
+    assert_eq!(answered.account.trash_window_days, 7);
+    assert_eq!(answered.account.snapshot_cadence_seconds, 5);
+    assert!(!answered.account.recovery_kit_saved);
+    assert_eq!(
+        answered.device.note_sort,
+        ViewSort::LastEdited {
+            oldest_first: false
+        }
+    );
+}
+
+#[test]
+fn an_account_setting_reaches_the_other_device_and_a_device_setting_does_not() {
+    let devices = TwoDevices::new();
+    let mut here = devices.shell();
+    let mut there = devices.shell();
+
+    assert_eq!(
+        send(&mut here, Command::SetTrashWindowDays { days: 30 }),
+        Reply::Done
+    );
+    assert_eq!(
+        send(
+            &mut here,
+            Command::SetNoteSort {
+                sort: ViewSort::Title { z_to_a: true }
+            }
+        ),
+        Reply::Done
+    );
+    devices.clock.advance(CADENCE);
+    sync(&mut here);
+    sync(&mut there);
+
+    let theirs = settings(&mut there);
+    assert_eq!(theirs.account.trash_window_days, 30);
+    assert_eq!(
+        theirs.device.note_sort,
+        ViewSort::LastEdited {
+            oldest_first: false
+        },
+        "the sort is this device's and rides no record"
+    );
+    assert_eq!(
+        settings(&mut here).device.note_sort,
+        ViewSort::Title { z_to_a: true }
+    );
+}
+
+#[test]
+fn a_setting_outside_the_bounds_is_refused_and_writes_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    assert_eq!(
+        send(&mut shell, Command::SetTrashWindowDays { days: 0 }),
+        Reply::Refused {
+            failure: Failure::OutOfRange {
+                value: 0,
+                least: 1,
+                most: 365,
+            }
+        }
+    );
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::SetSnapshotCadenceSeconds { seconds: 9_999 }
+        ),
+        Reply::Refused {
+            failure: Failure::OutOfRange {
+                value: 9_999,
+                least: 1,
+                most: 3_600,
+            }
+        }
+    );
+
+    assert_eq!(settings(&mut shell).account.trash_window_days, 7);
+    assert_eq!(settings(&mut shell).account.snapshot_cadence_seconds, 5);
+    assert!(
+        !status(&mut shell).has_undelivered_work,
+        "a refusal left nothing for a pass to carry"
+    );
+}
+
+#[test]
+fn choosing_the_value_already_in_force_writes_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    assert_eq!(
+        send(&mut shell, Command::SetTrashWindowDays { days: 7 }),
+        Reply::Done
+    );
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::SetSnapshotCadenceSeconds { seconds: 5 }
+        ),
+        Reply::Done
+    );
+
+    assert!(
+        !status(&mut shell).has_undelivered_work,
+        "an account that never changed a setting has no settings record"
+    );
+}
+
+#[test]
+fn the_recovery_kit_is_marked_saved_and_never_unmarked() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    assert_eq!(send(&mut shell, Command::MarkRecoveryKitSaved), Reply::Done);
+    assert!(settings(&mut shell).account.recovery_kit_saved);
+
+    assert_eq!(send(&mut shell, Command::MarkRecoveryKitSaved), Reply::Done);
+    assert!(settings(&mut shell).account.recovery_kit_saved);
+}
+
+#[test]
+fn a_shorter_trash_window_counts_the_notes_it_would_take() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    let old = titled_note(&mut device, "old");
+    let recent = titled_note(&mut device, "recent");
+    let seconds = devices.clock.millis() / 1000;
+    trash_at(&mut device, &old, seconds - 5 * 24 * 60 * 60);
+    trash_at(&mut device, &recent, seconds - 24 * 60 * 60);
+    devices.clock.advance(CADENCE);
+    two_devices::pass(&mut device);
+    let mut shell = devices.shell();
+    sync(&mut shell);
+
+    assert_eq!(
+        send(&mut shell, Command::TrashDueUnder { days: 3 }),
+        Reply::TrashDueUnder { count: 1 },
+        "a window of three days takes the one trashed five days ago"
+    );
+    assert_eq!(
+        send(&mut shell, Command::TrashDueUnder { days: 7 }),
+        Reply::TrashDueUnder { count: 0 },
+        "the window in force takes nothing"
+    );
+    assert_eq!(
+        send(&mut shell, Command::TrashDueUnder { days: 30 }),
+        Reply::TrashDueUnder { count: 0 },
+        "a longer window takes nothing either"
+    );
+}
+
+#[test]
+fn a_trash_window_the_account_chose_decides_what_the_trash_shows() {
+    let devices = TwoDevices::new();
+    let mut device = devices.device();
+    let old = titled_note(&mut device, "old");
+    let seconds = devices.clock.millis() / 1000;
+    trash_at(&mut device, &old, seconds - 5 * 24 * 60 * 60);
+    devices.clock.advance(CADENCE);
+    two_devices::pass(&mut device);
+    let mut shell = devices.shell();
+    sync(&mut shell);
+    let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+
+    assert_eq!(ids(&mut shell, &view), vec![old]);
+
+    send(&mut shell, Command::SetTrashWindowDays { days: 3 });
+    let shortened = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    assert!(
+        ids(&mut shell, &shortened).is_empty(),
+        "the typed setting is the one the projection reads"
+    );
+}
+
+// ---- labels --------------------------------------------------------------
+
+#[test]
+fn the_label_list_draws_the_active_and_the_trashed_in_a_readers_order() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "zürich");
+    create_label(&mut shell, "Alps");
+    let shopping = create_label(&mut shell, "shopping");
+    send(
+        &mut shell,
+        Command::TrashLabel {
+            label_id: shopping.clone(),
+        },
+    );
+
+    let listed = labels(&mut shell);
+
+    assert_eq!(
+        listed.iter().map(|label| &label.name).collect::<Vec<_>>(),
+        vec!["Alps", "shopping", "zürich"]
+    );
+    assert_eq!(
+        listed
+            .iter()
+            .find(|label| label.id == shopping)
+            .map(|label| label.trashed),
+        Some(true)
+    );
+}
+
+#[test]
+fn a_name_an_active_label_answers_to_is_refused_and_writes_nothing() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "shopping");
+
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::CreateLabel {
+                name: "shopping".to_owned()
+            }
+        ),
+        Reply::Refused {
+            failure: Failure::LabelNameInUse {
+                name: "shopping".to_owned()
+            }
+        }
+    );
+
+    assert_eq!(label_names(&mut shell), vec!["shopping"]);
+}
+
+#[test]
+fn a_name_a_trashed_label_answers_to_brings_it_back_under_its_own_id() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let shopping = create_label(&mut shell, "shopping");
+    let note = create_note(&mut shell);
+    send(
+        &mut shell,
+        Command::AddLabel {
+            note_id: note.clone(),
+            label_id: shopping.clone(),
+        },
+    );
+    send(
+        &mut shell,
+        Command::TrashLabel {
+            label_id: shopping.clone(),
+        },
+    );
+
+    let created = create_label(&mut shell, "shopping");
+
+    assert_eq!(created, shopping, "the label it always was");
+    assert!(!labels(&mut shell)[0].trashed);
+    let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    assert_eq!(
+        cards(&mut shell, &view)[0].labels,
+        vec!["shopping"],
+        "with the notes that carried it"
+    );
+}
+
+#[test]
+fn a_rename_onto_a_name_another_label_holds_is_refused() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    create_label(&mut shell, "shopping");
+    let errands = create_label(&mut shell, "errands");
+
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::RenameLabel {
+                label_id: errands.clone(),
+                name: "shopping".to_owned(),
+            }
+        ),
+        Reply::Refused {
+            failure: Failure::LabelNameInUse {
+                name: "shopping".to_owned()
+            }
+        }
+    );
+
+    assert_eq!(label_names(&mut shell), vec!["errands", "shopping"]);
+}
+
+#[test]
+fn a_name_of_nothing_but_blanks_is_refused_on_both() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let shopping = create_label(&mut shell, "shopping");
+
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::CreateLabel {
+                name: "   ".to_owned()
+            }
+        ),
+        Reply::Refused {
+            failure: Failure::LabelNameEmpty
+        }
+    );
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::RenameLabel {
+                label_id: shopping,
+                name: "\t".to_owned(),
+            }
+        ),
+        Reply::Refused {
+            failure: Failure::LabelNameEmpty
+        }
+    );
+
+    assert_eq!(label_names(&mut shell), vec!["shopping"]);
+}
+
+#[test]
+fn a_label_id_the_account_does_not_hold_names_itself() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+
+    for command in [
+        Command::RenameLabel {
+            label_id: "nothing".to_owned(),
+            name: "shopping".to_owned(),
+        },
+        Command::TrashLabel {
+            label_id: "nothing".to_owned(),
+        },
+        Command::RestoreLabel {
+            label_id: "nothing".to_owned(),
+        },
+        Command::PurgeLabel {
+            label_id: "nothing".to_owned(),
+        },
+    ] {
+        assert_eq!(
+            send(&mut shell, command),
+            Reply::Refused {
+                failure: Failure::NoSuchLabel {
+                    label_id: "nothing".to_owned()
+                }
+            }
+        );
+    }
+}
+
+/// **The permanent failure the labels settle: an operation that loses a
+/// name.**
+///
+/// Every label operation runs across two devices, and after each the
+/// question is the same one — is a name that should still be there gone,
+/// and is a name that was deleted back? A trash keeps its name and a
+/// purge takes it out of the record's history (ADR-0018, B037), so
+/// afterwards the name is in no row the account holds and creating it
+/// again is a new label rather than the old one resurrected.
+#[test]
+fn a_label_operation_loses_no_name_and_brings_none_back() {
+    let devices = TwoDevices::new();
+    let mut here = devices.shell();
+    let mut there = devices.shell();
+    let note = create_note(&mut here);
+    let shopping = create_label(&mut here, "shopping");
+    let errands = create_label(&mut here, "errands");
+    send(
+        &mut here,
+        Command::AddLabel {
+            note_id: note.clone(),
+            label_id: shopping.clone(),
+        },
+    );
+    settle(&devices, &mut here, &mut there);
+
+    assert_eq!(label_names(&mut there), vec!["errands", "shopping"]);
+
+    // A rename keeps one name and takes the other out of the record.
+    send(
+        &mut here,
+        Command::RenameLabel {
+            label_id: errands.clone(),
+            name: "chores".to_owned(),
+        },
+    );
+    settle(&devices, &mut here, &mut there);
+    assert_eq!(label_names(&mut there), vec!["chores", "shopping"]);
+
+    // A trash keeps its name, because it is reversible.
+    send(
+        &mut here,
+        Command::TrashLabel {
+            label_id: errands.clone(),
+        },
+    );
+    settle(&devices, &mut here, &mut there);
+    assert_eq!(label_names(&mut there), vec!["chores", "shopping"]);
+    assert!(labels(&mut there)[0].trashed);
+
+    send(
+        &mut here,
+        Command::RestoreLabel {
+            label_id: errands.clone(),
+        },
+    );
+    settle(&devices, &mut here, &mut there);
+    assert!(
+        !labels(&mut there)[0].trashed,
+        "and the name came back with it"
+    );
+
+    // A purge takes the label off the note and its name out of the
+    // account, on both devices.
+    send(
+        &mut here,
+        Command::PurgeLabel {
+            label_id: shopping.clone(),
+        },
+    );
+    settle(&devices, &mut here, &mut there);
+
+    assert_eq!(label_names(&mut there), vec!["chores"]);
+    let view = open_view(&mut there, ViewSort::Manual, ViewFilter::Notes);
+    assert!(
+        cards(&mut there, &view)[0].labels.is_empty(),
+        "and off the note that carried it"
+    );
+    let rows = labels_rows(&devices, &[note]);
+    assert_eq!(
+        rows.len(),
+        1,
+        "the purge cut the record's history, so the name is in no row \
+         the account keeps"
+    );
+    assert_eq!(rows[0].kind.as_deref(), Some("checkpoint"));
+
+    // And the name is nobody's any more: asking for it again is a new
+    // label, never the purged one.
+    let again = create_label(&mut here, "shopping");
+    assert_ne!(again, shopping);
+    settle(&devices, &mut here, &mut there);
+    assert_eq!(label_names(&mut there), vec!["chores", "shopping"]);
+}
+
+// ---- devices -------------------------------------------------------------
+
+#[test]
+fn the_device_list_carries_both_ids_and_the_name_the_account_holds() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let mut shell = Installation::first(&server).shell(&clock);
+    let listed = listed_devices(&mut shell);
+
+    assert_eq!(listed.len(), 1);
+    assert_ne!(listed[0].id, listed[0].device_id);
+    assert!(listed[0].current);
+    assert_eq!(listed[0].name, None);
+
+    send(
+        &mut shell,
+        Command::RenameDevice {
+            device_id: listed[0].device_id.clone(),
+            name: "the laptop".to_owned(),
+        },
+    );
+
+    assert_eq!(
+        listed_devices(&mut shell)[0].name.as_deref(),
+        Some("the laptop")
+    );
+}
+
+/// **The permanent failure the devices settle: one revoked by mistake.**
+///
+/// The two ways a revoke goes wrong are naming this device and naming a
+/// row the account does not hold. Both are refused by name, and — the
+/// half that matters — neither takes a device off the account on the way
+/// to finding out.
+#[test]
+fn a_device_revoked_by_mistake_is_refused_and_nothing_is_revoked() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let first = Installation::first(&server);
+    let _second = Installation::beside(&first);
+    let mut shell = first.shell(&clock);
+    let listed = listed_devices(&mut shell);
+    let ours = listed.iter().find(|row| row.current).unwrap();
+    let theirs = listed.iter().find(|row| !row.current).unwrap();
+
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::RevokeDevice {
+                device_row_id: ours.id.clone()
+            }
+        ),
+        Reply::Refused {
+            failure: Failure::ThisDeviceCannotBeRevoked
+        }
+    );
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::RevokeDevice {
+                device_row_id: "no-such-row".to_owned()
+            }
+        ),
+        Reply::Refused {
+            failure: Failure::NoSuchDevice {
+                device_row_id: "no-such-row".to_owned()
+            }
+        }
+    );
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::RevokeDevice {
+                device_row_id: theirs.device_id.clone()
+            }
+        ),
+        Reply::Refused {
+            failure: Failure::NoSuchDevice {
+                device_row_id: theirs.device_id.clone()
+            }
+        },
+        "a revoke names the row id the listing carries, never the \
+         device's own"
+    );
+
+    assert_eq!(
+        listed_devices(&mut shell).len(),
+        2,
+        "three refusals, and the account still has both devices"
+    );
+}
+
+#[test]
+fn a_revoked_devices_name_comes_back_with_it() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let first = Installation::first(&server);
+    let second = Installation::beside(&first);
+    let mut shell = first.shell(&clock);
+    let listed = listed_devices(&mut shell);
+    let theirs = listed.iter().find(|row| !row.current).unwrap().clone();
+    send(
+        &mut shell,
+        Command::RenameDevice {
+            device_id: theirs.device_id.clone(),
+            name: "the phone".to_owned(),
+        },
+    );
+
+    assert_eq!(
+        send(
+            &mut shell,
+            Command::RevokeDevice {
+                device_row_id: theirs.id.clone()
+            }
+        ),
+        Reply::Done
+    );
+    assert_eq!(listed_devices(&mut shell).len(), 1);
+
+    // The same installation enrols again: the account never lost what it
+    // was called.
+    second.enrol(&recovery_code(&first.secrets));
+    let back = listed_devices(&mut shell);
+    assert_eq!(back.len(), 2);
+    assert_eq!(
+        back.iter()
+            .find(|row| row.device_id == theirs.device_id)
+            .and_then(|row| row.name.as_deref()),
+        Some("the phone")
+    );
+}
+
+// ---- a shell that restarted ----------------------------------------------
+
+#[test]
+fn a_restarted_shell_is_told_the_status_without_waiting_for_a_change() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    send_as(&mut shell, 1, Command::Start);
+    create_note(&mut shell);
+
+    let (reply, events) = send_as(&mut shell, 2, Command::Start);
+
+    assert_eq!(reply, Reply::Started);
+    assert_eq!(
+        events,
+        vec![CoreEvent::StatusChanged],
+        "the shell drawing from scratch is told where the account stands"
+    );
+}
+
+#[test]
+fn a_restarted_shell_hears_a_notice_it_never_acknowledged() {
+    let devices = TwoDevices::new();
+    let mut behind = devices.device();
+    let mut ahead = devices.device();
+    let note = two_devices::a_note_behind_the_horizon(
+        &devices,
+        &mut behind,
+        &mut ahead,
+    );
+    let mut shell = Application::new(behind);
+    let (_, events) = send_as(&mut shell, 1, Command::SyncPass);
+    let raised: Vec<&CoreEvent> = events
+        .iter()
+        .filter(|event| matches!(event, CoreEvent::NoticeRaised { .. }))
+        .collect();
+    assert_eq!(raised.len(), 1, "the pass made a copy of {note}");
+
+    let (_, restarted) = send_as(&mut shell, 2, Command::Start);
+
+    assert!(
+        restarted
+            .iter()
+            .any(|event| matches!(event, CoreEvent::NoticeRaised { .. })),
+        "a shell that restarted before reading it is told again"
+    );
+}
+
+#[test]
+fn a_restarted_shell_hears_no_notice_it_already_acknowledged() {
+    let devices = TwoDevices::new();
+    let mut behind = devices.device();
+    let mut ahead = devices.device();
+    two_devices::a_note_behind_the_horizon(&devices, &mut behind, &mut ahead);
+    let mut shell = Application::new(behind);
+    sync(&mut shell);
+    let Reply::Notices { notices } = send(&mut shell, Command::Notices) else {
+        panic!("the notices were refused");
+    };
+    send(
+        &mut shell,
+        Command::AcknowledgeNotice {
+            copy_id: notices[0].copy_id.clone(),
+        },
+    );
+
+    let (_, events) = send_as(&mut shell, 2, Command::Start);
+
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, CoreEvent::NoticeRaised { .. })),
+        "an acknowledged copy is off the ledger and is not offered twice"
+    );
+}
+
+// ---- the arrangements ----------------------------------------------------
+
+/// Trashes the note with the stamp a device that trashed it then would
+/// have written — which is what every device's window runs from.
+fn trash_at(device: &mut two_devices::Device, note_id: &str, seconds: i64) {
+    device
+        .set_note_meta(
+            note_id,
+            MetaKey::TrashedAt,
+            Some(MetaValue::Integer(seconds)),
+        )
+        .unwrap();
+}
+
+/// Seals what both shells owe and carries it in either direction, so the
+/// next question is asked of two devices that agree.
+fn settle(devices: &TwoDevices, here: &mut Shell, there: &mut Shell) {
+    devices.clock.advance(CADENCE);
+    sync(here);
+    sync(there);
+    sync(here);
+}
+
+/// One installation: its own database, its own secret store, and the
+/// key it enrolled with — so it can be opened, closed and enrolled
+/// again as the same device.
+struct Installation {
+    server: FakeServer,
+    secrets: FakeSecureStore,
+    location: String,
+}
+
+impl Installation {
+    /// The first device on a fresh account.
+    fn first(server: &FakeServer) -> Self {
+        let installation = Self {
+            server: server.clone(),
+            secrets: FakeSecureStore::new(),
+            location: temporary_location(),
+        };
+        let key = server.mint_api_key();
+        block_on(installation.enrolment().enrol(SERVER, &key, None)).unwrap();
+        installation
+    }
+
+    /// Another device of the same account, which needs the recovery code
+    /// to read the account's key material.
+    fn beside(first: &Installation) -> Self {
+        let installation = Self {
+            server: first.server.clone(),
+            secrets: FakeSecureStore::new(),
+            location: temporary_location(),
+        };
+        installation.enrol(&recovery_code(&first.secrets));
+        installation
+    }
+
+    /// Enrols this database, minting the key it uses. The device id is
+    /// the database's, so a second call is the same installation coming
+    /// back under the id the account already knows it by.
+    fn enrol(&self, code: &str) {
+        let key = self.server.mint_api_key();
+        block_on(self.enrolment().enrol(SERVER, &key, Some(code))).unwrap();
+    }
+
+    fn enrolment(&self) -> Enrolment<FakeServer, FakeSecureStore> {
+        let storage = Storage::open(&self.location).unwrap();
+        Enrolment::new(storage, self.server.clone(), self.secrets.clone())
+            .unwrap()
+    }
+
+    /// The application API over this device's account.
+    fn shell(&self, clock: &ManualClock) -> Shell {
+        let opened =
+            block_on(self.enrolment().open_account(APP_VERSION, clock.clone()))
+                .unwrap();
+        Application::new(opened.account)
+    }
+}
+
+/// The account's recovery code, as the device that made the account
+/// holds it.
+fn recovery_code(secrets: &FakeSecureStore) -> String {
+    let document = secrets.peek(KEYRING_ENTRY).unwrap();
+    Keyring::decode(document.as_bytes())
+        .unwrap()
+        .recovery_code
+        .clone()
+}
