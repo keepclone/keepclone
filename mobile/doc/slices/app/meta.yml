@@ -14,6 +14,17 @@ may_depend_on:
       The port is the screen and nothing under it: the editor's view
       state, its controller and its input layer are reached through it
       and never around it.
+  - slice: auth
+    via:
+      - mobile/lib/auth/connect_screen.dart
+      - mobile/lib/auth/opening_screen.dart
+      - mobile/lib/auth/account_screen.dart
+    why: >
+      Two phases route straight at a screen and the third reaches the
+      account through the probe, which is what a route is. The ports are
+      those three screens and nothing under them: the secret crossing,
+      the field, the refusal sentences and the kit dialog are reached
+      through them and never around them.
   - slice: core
     via:
       - mobile/lib/core/**

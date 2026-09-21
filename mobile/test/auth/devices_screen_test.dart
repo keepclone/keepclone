@@ -1,0 +1,249 @@
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/auth/devices_screen.dart';
+import 'package:keepclone/auth/secret_crossing.dart';
+import 'package:keepclone/core/core_bindings.dart' hide Card;
+
+import '../support/core_harness.dart';
+import '../support/fake_core_client.dart';
+
+const _thisDevice = Device(
+  id: 'row-1',
+  deviceId: 'device-1',
+  createdAt: '2026-09-01',
+  lastSeenAt: '2026-09-21',
+  current: true,
+);
+
+const _otherDevice = Device(
+  id: 'row-2',
+  deviceId: 'device-2',
+  name: 'Pixel 8',
+  createdAt: '2026-09-02',
+  lastSeenAt: '2026-09-20',
+  current: false,
+);
+
+const _key = ApiKey(id: 'key-1', createdAt: '2026-09-02');
+
+void main() {
+  testWidgets('the account lists its devices and its keys', (tester) async {
+    await _pump(tester);
+
+    expect(find.text('This device'), findsOneWidget);
+    expect(find.text('Pixel 8'), findsOneWidget);
+    expect(find.text('Created 2026-09-02'), findsOneWidget);
+    expect(find.text('Not used yet'), findsOneWidget);
+  });
+
+  testWidgets('a device is named by the installation it is', (tester) async {
+    final core = await _pump(tester);
+    await tester.tap(find.text('Pixel 8'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Work phone');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    check(core.commands).contains(
+      const Command.renameDevice(deviceId: 'device-2', name: 'Work phone'),
+    );
+  });
+
+  group('revoking', () {
+    testWidgets('another device is confirmed, then revoked by its row', (
+      tester,
+    ) async {
+      final core = await _pump(tester);
+      await tester.tap(find.bySemanticsLabel('Remove Pixel 8'));
+      await tester.pumpAndSettle();
+
+      check(core.commands.whereType<Command_RevokeDevice>()).isEmpty();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+
+      check(
+        core.commands,
+      ).contains(const Command.revokeDevice(deviceRowId: 'row-2'));
+    });
+
+    testWidgets('a device already gone says so and the list reloads', (
+      tester,
+    ) async {
+      final core = await _pump(
+        tester,
+        revokeDevice: const Failure.noSuchDevice(deviceRowId: 'row-2'),
+      );
+      await tester.tap(find.bySemanticsLabel('Remove Pixel 8'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('That device was already removed.'), findsOneWidget);
+      check(core.commands.whereType<Command_Devices>().length).equals(2);
+    });
+
+    testWidgets('this device is never revoked, it is signed out', (
+      tester,
+    ) async {
+      final core = await _pump(tester);
+      await tester.tap(find.bySemanticsLabel('Sign out This device'));
+      await tester.pumpAndSettle();
+
+      check(core.commands.whereType<Command_RevokeDevice>()).isEmpty();
+    });
+  });
+
+  group('the keys that add a device', () {
+    testWidgets('one is minted with the code the other device needs', (
+      tester,
+    ) async {
+      final core = await _pump(tester);
+      await tester.tap(find.text('Create a key for a new device'));
+      await tester.pumpAndSettle();
+
+      check(core.commands).contains(const Command.recoveryKit());
+      expect(find.text('Key for your new device'), findsOneWidget);
+      expect(find.textContaining('kc_minted'), findsOneWidget);
+    });
+
+    testWidgets('a key for another device does not talk about fresh keys', (
+      tester,
+    ) async {
+      await _pump(tester);
+      await tester.tap(find.text('Create a key for a new device'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('A fresh key was made'), findsNothing);
+      expect(find.textContaining('Enter both lines'), findsOneWidget);
+    });
+
+    testWidgets('a core that is not there says so, and the button works', (
+      tester,
+    ) async {
+      final core = await _pump(tester, unavailable: true);
+      await tester.tap(find.text('Create a key for a new device'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('That did not work, and nothing was changed.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Create a key for a new device'));
+      await tester.pumpAndSettle();
+
+      check(core.commands.whereType<Command_RecoveryKit>().length).equals(2);
+    });
+
+    testWidgets('an account that is full says so and mints nothing', (
+      tester,
+    ) async {
+      await _pump(tester, recoveryKit: const Failure.accountFull());
+      await tester.tap(find.text('Create a key for a new device'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('will take no more devices'), findsOneWidget);
+      expect(find.text('Key for your new device'), findsNothing);
+    });
+
+    testWidgets('a key already revoked says so and the list reloads', (
+      tester,
+    ) async {
+      final core = await _pump(
+        tester,
+        revokeApiKey: const Failure.noSuchApiKey(keyId: 'key-1'),
+      );
+      await tester.tap(
+        find.bySemanticsLabel('Revoke the key created 2026-09-02'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Revoke'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('That key was already revoked.'), findsOneWidget);
+      check(core.commands.whereType<Command_ApiKeys>().length).equals(2);
+    });
+  });
+
+  testWidgets('a list that needs the server says so offline, with a retry', (
+    tester,
+  ) async {
+    final core = await _pump(tester, devices: const Failure.offline());
+
+    expect(find.textContaining('Not available offline'), findsOneWidget);
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+
+    check(core.commands.whereType<Command_Devices>().length).equals(2);
+  });
+}
+
+/// A secret as it crosses, with the plaintext kept so an assertion that
+/// reached it could see it.
+final class _Handle implements SecretString {
+  _Handle(this.plaintext);
+
+  final String plaintext;
+
+  @override
+  void dispose() {}
+
+  @override
+  bool get isDisposed => false;
+}
+
+/// The crossing, answered rather than made: it needs the core library,
+/// and this test runs with none.
+final class _Crossing implements SecretCrossing {
+  @override
+  Future<SecretString> of(String text) async => _Handle(text);
+
+  @override
+  Future<String> revealed(SecretString secret) async =>
+      (secret as _Handle).plaintext;
+}
+
+Future<FakeCoreClient> _pump(
+  WidgetTester tester, {
+  Failure? devices,
+  Failure? revokeDevice,
+  Failure? revokeApiKey,
+  Failure? recoveryKit,
+  bool unavailable = false,
+}) async {
+  final core = FakeCoreClient(
+    answering: (command) => switch (command) {
+      // Not a refusal: the actor is not there, so the typed call throws
+      // instead of answering (`core_bindings.dart`).
+      Command_RecoveryKit() when unavailable => throw const CoreUnavailable(
+        kind: CoreUnavailableKind.stopped,
+        message: 'the thread that owned the session is gone',
+      ),
+      Command_Devices() when devices != null => Reply.refused(failure: devices),
+      Command_Devices() => const Reply.devices(
+        devices: [_thisDevice, _otherDevice],
+      ),
+      Command_ApiKeys() => const Reply.apiKeys(keys: [_key]),
+      Command_RevokeDevice() when revokeDevice != null => Reply.refused(
+        failure: revokeDevice,
+      ),
+      Command_RevokeApiKey() when revokeApiKey != null => Reply.refused(
+        failure: revokeApiKey,
+      ),
+      Command_RecoveryKit() when recoveryKit != null => Reply.refused(
+        failure: recoveryKit,
+      ),
+      Command_RecoveryKit() => Reply.recoveryKit(
+        serverUrl: 'https://notes.example.com',
+        apiKey: _Handle('kc_minted'),
+        recoveryCode: _Handle('XXXX-XXXX'),
+      ),
+      _ => const Reply.done(),
+    },
+  );
+  await CoreHarness(
+    core: core,
+  ).pump(tester, (core) => DevicesScreen(core: core, crossing: _Crossing()));
+  return core;
+}

@@ -9,11 +9,12 @@ is still true.
 | Slice | Owns | What it is |
 |---|---|---|
 | [`app`](app/app.md) | `lib/*.dart`, `test/*.dart` | the composition root, and what it routes on |
+| [`auth`](auth/auth.md) | `lib/auth/`, `test/auth/` | getting onto an account and staying on it: enrolment, opening, the account's own screens |
 | [`core`](core/core.md) | `lib/core/`, `test/core/`, `test/support/`, `tool/measure/` | the seam in front of the Rust core, and the checks over it |
 | [`editor`](editor/editor.md) | `lib/notes/editor/`, `test/notes/editor/` | writing one note: a text field over the core's session, and the mapping under it |
 
-**Two slices, and the boundary between them is the one that earns its
-keep today**: everything that talks to the core goes through
+**One boundary earns its keep above all the others**: everything that
+talks to the core goes through
 `lib/core/`, and the app composes what is above it. The cut this app
 grows into is the client's — feature-first, `notes/`, `auth/`, `sync/`,
 each with `data/ domain/ presentation/` — and a slice per feature lands

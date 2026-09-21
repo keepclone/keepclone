@@ -11,6 +11,7 @@ An index. Each page below is the whole of its scope.
 | Page | What it covers |
 |---|---|
 | [`architecture/android-build.md`](architecture/android-build.md) | how the app is built and run: what packs the core's `.so`, the TLS verifier's two halves, and what the emulator does that looks like a bug |
+| [`architecture/auth.md`](architecture/auth.md) | getting onto an account and staying on it: the phases and their screens, where a typed secret becomes a handle, and why every property of a secret field is pinned by hand |
 | [`architecture/editor.md`](architecture/editor.md) | writing one note: why no keystroke waits for the core, when a field may be written to, and what the platform does around a composing region |
 | [`slices/README.md`](../doc/slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
 
@@ -32,7 +33,7 @@ the client that is being replaced:
 lib/main.dart                  the composition root, and a probe
   ├─ loadCoreLibrary('libkeepclone_flutter.so')
   ├─ BridgeCoreClient.starting(bindings:, databasePath:, store:)
-  └─ KeepcloneApp → PhaseRoute → a probe per phase
+  └─ KeepcloneApp → PhaseRoute → a screen per phase, and one probe
 
 lib/core/                      the seam, and the only way to the core
   core_bindings.dart           the ONE file naming package:keepclone_core
@@ -42,6 +43,9 @@ lib/core/                      the seam, and the only way to the core
   core_editor.dart   core_sync.dart                the typed extensions
   core_secrets.dart            the two named secret crossings
   secure_store_adapter.dart    the keystore behind the core's one port
+
+lib/auth/                      enrolment, opening, and the account's own
+                               screens; the one place a secret crosses
 
 lib/notes/editor/              the note editor: one text field over the
                                core's session, and the mapping under it
@@ -91,7 +95,8 @@ happy path is one line and a screen that cares switches inside a
 `catch`. `CoreUnavailable` is a different thing and means the actor is
 not there; the answer to it is another `start()`.
 
-The probes `PhaseRoute` draws are not screens. The list, the editor, the
-sync surface, the account screens and the picture grid arrive a unit at
-a time; a screen written before its feature is a screen the next task
-deletes.
+`Phase.noAccount` and `Phase.enrolled` draw their screens
+(`architecture/auth.md`); `Phase.open` is still the probe, and the list,
+the sync surface and the picture grid arrive a unit at a time. A probe
+is not a screen, and a screen written before its feature is one the next
+task deletes.

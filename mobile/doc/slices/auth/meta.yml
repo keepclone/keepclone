@@ -1,0 +1,23 @@
+id: auth
+title: Enrolment, opening and the account — the screens over the core's account commands, and the one crossing a typed secret takes
+
+owns:
+  - mobile/lib/auth/**
+  - mobile/test/auth/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - mobile/lib/core/**
+    why: >
+      Every screen here sends an account command over `CoreClient` and
+      draws what came back; the phases, the failures and the two secret
+      crossings are the generated values re-exported from the seam. No
+      key, no HTTP call and no rule about the enrolment ladder lives in
+      this slice.
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/auth/auth.md
+  - mobile/doc/architecture/auth.md

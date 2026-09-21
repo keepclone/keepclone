@@ -1,0 +1,287 @@
+import 'dart:async';
+
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/auth/passphrase_screen.dart';
+import 'package:keepclone/auth/secret_crossing.dart';
+import 'package:keepclone/auth/widgets/busy_button.dart';
+import 'package:keepclone/core/core_bindings.dart' hide Card;
+
+import '../support/core_harness.dart';
+import '../support/fake_core_client.dart';
+
+void main() {
+  group('an account with no passphrase', () {
+    testWidgets('offers to set one, and asks for no current secret', (
+      tester,
+    ) async {
+      await _pump(tester);
+
+      expect(find.text('Set passphrase'), findsOneWidget);
+      expect(find.text('Current passphrase or recovery code'), findsNothing);
+      expect(find.text('Remove passphrase'), findsNothing);
+    });
+
+    testWidgets('sends the new passphrase as a handle, and nothing else', (
+      tester,
+    ) async {
+      final screen = await _pump(tester);
+      await _type(tester, 'New passphrase', 'correct horse');
+      await _type(tester, 'Repeat the new passphrase', 'correct horse');
+      await _tap(tester, 'Set passphrase');
+      await tester.pumpAndSettle();
+
+      final sent = screen.core.commands
+          .whereType<Command_SetPassphrase>()
+          .single;
+      check(sent.current).isNull();
+      check(sent.passphrase).isA<_Handle>();
+      check(screen.crossing.crossed).deepEquals(['correct horse']);
+    });
+
+    testWidgets('a passphrase that is too short is not sent', (tester) async {
+      final screen = await _pump(tester);
+      await _type(tester, 'New passphrase', 'short');
+      await _type(tester, 'Repeat the new passphrase', 'short');
+      await _tap(tester, 'Set passphrase');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Use at least 8 characters.'), findsOneWidget);
+      check(screen.core.commands.whereType<Command_SetPassphrase>()).isEmpty();
+    });
+
+    testWidgets('two that do not match are not sent', (tester) async {
+      final screen = await _pump(tester);
+      await _type(tester, 'New passphrase', 'correct horse');
+      await _type(tester, 'Repeat the new passphrase', 'correct mouse');
+      await _tap(tester, 'Set passphrase');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('The two new passphrases do not match.'),
+        findsOneWidget,
+      );
+      check(screen.core.commands.whereType<Command_SetPassphrase>()).isEmpty();
+    });
+  });
+
+  group('an account that has one', () {
+    testWidgets('asks for the current secret and offers to remove it', (
+      tester,
+    ) async {
+      await _pump(tester, hasOne: true);
+
+      expect(find.text('Current passphrase or recovery code'), findsOneWidget);
+      expect(find.text('Change passphrase'), findsOneWidget);
+      expect(find.text('Remove passphrase'), findsOneWidget);
+    });
+
+    testWidgets('changes it with both secrets as handles', (tester) async {
+      final screen = await _pump(tester, hasOne: true);
+      await _type(tester, 'Current passphrase or recovery code', 'old one');
+      await _type(tester, 'New passphrase', 'a new phrase');
+      await _type(tester, 'Repeat the new passphrase', 'a new phrase');
+      await _tap(tester, 'Change passphrase');
+      await tester.pumpAndSettle();
+
+      final sent = screen.core.commands
+          .whereType<Command_SetPassphrase>()
+          .single;
+      check(sent.current).isA<_Handle>();
+      check(sent.passphrase).isA<_Handle>();
+    });
+
+    testWidgets('removing it is confirmed first', (tester) async {
+      final screen = await _pump(tester, hasOne: true);
+      await _type(tester, 'Current passphrase or recovery code', 'old one');
+      await _tap(tester, 'Remove passphrase');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('becomes the only way to connect a new device'),
+        findsOneWidget,
+      );
+      check(
+        screen.core.commands.whereType<Command_RemovePassphrase>(),
+      ).isEmpty();
+
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+
+      check(
+        screen.core.commands
+            .whereType<Command_RemovePassphrase>()
+            .single
+            .current,
+      ).isA<_Handle>();
+    });
+  });
+
+  testWidgets('a change in flight cannot be sent twice', (tester) async {
+    final screen = await _pump(tester, hasOne: true);
+    await _type(tester, 'Current passphrase or recovery code', 'old one');
+    await _type(tester, 'New passphrase', 'a new phrase');
+    await _type(tester, 'Repeat the new passphrase', 'a new phrase');
+    screen.crossing.holdOpen = Completer<void>();
+
+    await tester.ensureVisible(find.text('Change passphrase'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change passphrase'));
+    // One frame only: a held command spins, and a settle would wait for
+    // an animation that is the point of the test.
+    await tester.pump();
+    // By its type, not its label: a busy button draws a spinner in
+    // place of the words.
+    await tester.tap(find.byType(BusyButton), warnIfMissed: false);
+    await tester.pump();
+
+    check(screen.crossing.crossed).deepEquals(['old one']);
+    screen.crossing.holdOpen!.complete();
+    await tester.pumpAndSettle();
+
+    check(
+      screen.core.commands.whereType<Command_SetPassphrase>().length,
+    ).equals(1);
+  });
+
+  group('what the account refuses', () {
+    testWidgets('a wrong secret says so and changes nothing', (tester) async {
+      await _pump(tester, hasOne: true, refusal: const Failure.wrongSecret());
+      await _type(tester, 'Current passphrase or recovery code', 'guess');
+      await _type(tester, 'New passphrase', 'a new phrase');
+      await _type(tester, 'Repeat the new passphrase', 'a new phrase');
+      await _tap(tester, 'Change passphrase');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Nothing was changed. That passphrase or recovery code did not '
+          'open this account.',
+        ),
+        findsOneWidget,
+      );
+      check(_controller(tester, 'New passphrase').text).equals('a new phrase');
+    });
+
+    testWidgets('a server with no key material sends the person to repair', (
+      tester,
+    ) async {
+      await _pump(tester, reading: const Failure.noKeyMaterial());
+
+      expect(
+        find.textContaining("Your server has lost this account's keys"),
+        findsOneWidget,
+      );
+      expect(find.text('Set passphrase'), findsNothing);
+    });
+
+    testWidgets('being offline replaces the form, and offers a retry', (
+      tester,
+    ) async {
+      final screen = await _pump(tester, reading: const Failure.offline());
+
+      expect(
+        find.textContaining('belongs to the account rather than to this'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      check(
+        screen.core.commands.whereType<Command_Passphrase>().length,
+      ).equals(2);
+    });
+  });
+}
+
+/// A secret as it crosses, with the plaintext kept so an assertion that
+/// reached it could see it.
+final class _Handle implements SecretString {
+  _Handle(this.plaintext);
+
+  final String plaintext;
+
+  @override
+  void dispose() {}
+
+  @override
+  bool get isDisposed => false;
+}
+
+/// The crossing, counted rather than made: it needs the core library,
+/// and this test runs with none.
+final class _Crossing implements SecretCrossing {
+  final List<String> crossed = [];
+
+  /// What holds a command in flight, so a test can pump a frame and
+  /// tap again while it is still on its way.
+  Completer<void>? holdOpen;
+
+  @override
+  Future<SecretString> of(String text) async {
+    crossed.add(text);
+    await holdOpen?.future;
+    return _Handle(text);
+  }
+
+  @override
+  Future<String> revealed(SecretString secret) async =>
+      (secret as _Handle).plaintext;
+}
+
+final class _Screen {
+  _Screen(this.core, this.crossing);
+
+  final FakeCoreClient core;
+  final _Crossing crossing;
+}
+
+Future<_Screen> _pump(
+  WidgetTester tester, {
+  bool hasOne = false,
+  Failure? reading,
+  Failure? refusal,
+}) async {
+  final crossing = _Crossing();
+  final core = FakeCoreClient(
+    answering: (command) => switch (command) {
+      Command_Passphrase() when reading != null => Reply.refused(
+        failure: reading,
+      ),
+      Command_Passphrase() => Reply.passphrase(set_: hasOne),
+      Command_SetPassphrase() when refusal != null => Reply.refused(
+        failure: refusal,
+      ),
+      Command_RemovePassphrase() when refusal != null => Reply.refused(
+        failure: refusal,
+      ),
+      _ => const Reply.done(),
+    },
+  );
+  await CoreHarness(
+    core: core,
+  ).pump(tester, (core) => PassphraseScreen(core: core, crossing: crossing));
+  return _Screen(core, crossing);
+}
+
+/// Taps a control the form may have scrolled past: this screen says
+/// what a passphrase is for above its fields, and the button is below
+/// the fold on a small window.
+Future<void> _tap(WidgetTester tester, String label) async {
+  await tester.ensureVisible(find.text(label));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _type(WidgetTester tester, String label, String text) async {
+  await tester.enterText(_field(label), text);
+  await tester.pump();
+}
+
+Finder _field(String label) =>
+    find.ancestor(of: find.text(label), matching: find.byType(TextField));
+
+TextEditingController _controller(WidgetTester tester, String label) =>
+    tester.widget<TextField>(_field(label)).controller!;

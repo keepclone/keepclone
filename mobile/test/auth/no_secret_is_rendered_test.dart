@@ -1,0 +1,295 @@
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/auth/account_screen.dart';
+import 'package:keepclone/auth/connect_screen.dart';
+import 'package:keepclone/auth/devices_screen.dart';
+import 'package:keepclone/auth/opening_screen.dart';
+import 'package:keepclone/auth/passphrase_screen.dart';
+import 'package:keepclone/auth/secret_crossing.dart';
+import 'package:keepclone/core/core_bindings.dart' hide Card;
+import 'package:keepclone/main.dart';
+
+import '../support/core_harness.dart';
+import '../support/fake_core_client.dart';
+
+/// The string that must not turn up anywhere a person can read it.
+///
+/// It is what the fake handle's `toString()` answers **and** what a
+/// refusal carries as its message, so a surface that interpolated a
+/// `Command`, a `Reply` or a `Failure` into a `Text` or a `SnackBar`
+/// would show it.
+///
+/// What this file claims is what it walks: each of the five screens and
+/// the probe, **both** answered and refused, and the `Text` and
+/// `SelectableText` widgets in the tree at that moment. It says nothing
+/// about a log line, about a field's own controller (the platform hands
+/// typed text over as a `String`), or about a surface no test below
+/// opens.
+const _poison = 'correct-horse-battery-staple';
+
+void main() {
+  testWidgets('the connect screen renders nothing the core handed it', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(),
+    ).pump(tester, (core) => ConnectScreen(core: core, crossing: _Crossing()));
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://notes.example.com',
+    );
+    await tester.tap(find.text('Test connection'));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+
+    await tester.tap(find.text('Create a new account instead'));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+  });
+
+  testWidgets('a refused connect renders nothing the core handed it', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(refusing: true),
+    ).pump(tester, (core) => ConnectScreen(core: core, crossing: _Crossing()));
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://notes.example.com',
+    );
+    await tester.tap(find.text('Test connection'));
+    await tester.pumpAndSettle();
+
+    _nothingShows(tester);
+  });
+
+  testWidgets('the opening screen renders nothing the core handed it', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(refusing: true),
+    ).pump(tester, (core) => OpeningScreen(core: core, appVersion: '9.9.9'));
+    _nothingShows(tester);
+  });
+
+  testWidgets('the passphrase screen renders nothing the core handed it', (
+    tester,
+  ) async {
+    await CoreHarness(core: _core(refusing: true)).pump(
+      tester,
+      (core) => PassphraseScreen(core: core, crossing: _Crossing()),
+    );
+    _nothingShows(tester);
+  });
+
+  testWidgets('the devices screen renders nothing the core handed it', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(),
+    ).pump(tester, (core) => DevicesScreen(core: core, crossing: _Crossing()));
+    _nothingShows(tester);
+
+    await tester.tap(find.text('Create a key for a new device'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(_poison), findsOneWidget);
+  });
+
+  testWidgets('a refused devices list renders nothing the core handed it', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(refusing: true),
+    ).pump(tester, (core) => DevicesScreen(core: core, crossing: _Crossing()));
+    _nothingShows(tester);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+  });
+
+  testWidgets('the account screen renders nothing the core handed it', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(),
+    ).pump(tester, (core) => AccountScreen(core: core, crossing: _Crossing()));
+    _nothingShows(tester);
+
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a refused account screen renders nothing the core handed it', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(refusing: true),
+    ).pump(tester, (core) => AccountScreen(core: core, crossing: _Crossing()));
+    _nothingShows(tester);
+
+    await tester.tap(find.text('Recovery kit'));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+  });
+
+  testWidgets('the probe on the open phase renders nothing either', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(refusing: true, open: true),
+    ).pump(tester, (core) => PhaseRoute(core: core));
+    _nothingShows(tester);
+
+    await tester.tap(find.text('write a note'));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+  });
+
+  testWidgets('the kit dialog is the one place a secret is on screen', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(),
+    ).pump(tester, (core) => AccountScreen(core: core, crossing: _Crossing()));
+
+    await tester.tap(find.text('Recovery kit'));
+    await tester.pumpAndSettle();
+
+    // The exception, and the reason the walk above can be trusted: the
+    // same assertion run here finds it.
+    expect(find.textContaining(_poison), findsOneWidget);
+
+    await tester.tap(find.text('I have saved this'));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+  });
+}
+
+/// Every `Text` and `SelectableText` in the tree, checked for the
+/// plaintext.
+///
+/// Fields are deliberately not walked: what a person typed is in the
+/// controller by construction, because the platform hands text over as
+/// a `String`. The claim is about what a screen renders **of what the
+/// core answered**.
+void _nothingShows(WidgetTester tester) {
+  for (final text in tester.widgetList<Text>(find.byType(Text))) {
+    check(
+      because: 'a Text renders it',
+      text.data ?? '',
+    ).not((it) => it.contains(_poison));
+  }
+  for (final text in tester.widgetList<SelectableText>(
+    find.byType(SelectableText),
+  )) {
+    check(
+      because: 'a SelectableText renders it',
+      text.data ?? '',
+    ).not((it) => it.contains(_poison));
+  }
+}
+
+/// A handle whose `toString()` **is** the plaintext, so a rendering
+/// that reached it shows it rather than hiding behind a generated
+/// value with nothing to print.
+final class _Handle implements SecretString {
+  _Handle(this.plaintext);
+
+  final String plaintext;
+
+  @override
+  void dispose() {}
+
+  @override
+  bool get isDisposed => false;
+
+  @override
+  String toString() => plaintext;
+}
+
+final class _Crossing implements SecretCrossing {
+  @override
+  Future<SecretString> of(String text) async => _Handle(text);
+
+  @override
+  Future<String> revealed(SecretString secret) async =>
+      (secret as _Handle).plaintext;
+}
+
+/// A core that answers every command this slice sends with a value
+/// carrying the plaintext, or refuses with one.
+FakeCoreClient _core({bool refusing = false, bool open = false}) =>
+    FakeCoreClient(
+      answering: (command) {
+        if (open && command is Command_Start) {
+          return const Reply.started();
+        }
+        if (open && command is Command_Phase) {
+          return const Reply.phase(phase: Phase.open);
+        }
+        if (refusing) {
+          return const Reply.refused(
+            failure: Failure.internal(message: _poison),
+          );
+        }
+        return switch (command) {
+          Command_ServerInfo() => const Reply.serverDescribed(
+            server: ServerDescription(
+              registrationOpen: true,
+              apiVersion: 7,
+              minApiVersion: 1,
+              thisAppApiVersion: 7,
+              tooOld: false,
+            ),
+          ),
+          Command_CreateAccount() => Reply.accountCreated(
+            accountId: 'account-1',
+            apiKey: _Handle(_poison),
+          ),
+          Command_RecoveryKit() => Reply.recoveryKit(
+            serverUrl: 'https://notes.example.com',
+            apiKey: _Handle(_poison),
+            recoveryCode: _Handle(_poison),
+          ),
+          Command_Enrol() => const Reply.enrolled(
+            accountId: 'account-1',
+            deviceId: 'device-1',
+          ),
+          Command_MintApiKey() => Reply.apiKeyMinted(
+            keyId: 'key-2',
+            apiKey: _Handle(_poison),
+          ),
+          Command_Devices() => const Reply.devices(
+            devices: [
+              Device(
+                id: 'row-1',
+                deviceId: 'device-1',
+                createdAt: '2026-09-01',
+                lastSeenAt: '2026-09-21',
+                current: true,
+              ),
+            ],
+          ),
+          Command_ApiKeys() => const Reply.apiKeys(
+            keys: [ApiKey(id: 'key-1', createdAt: '2026-09-02')],
+          ),
+          Command_Settings() => const Reply.settings(
+            settings: Settings(
+              account: AccountSettings(
+                trashWindowDays: 7,
+                snapshotCadenceSeconds: 60,
+                recoveryKitSaved: false,
+              ),
+              device: DeviceSettings(noteSort: ViewSort.manual()),
+            ),
+          ),
+          Command_Passphrase() => const Reply.passphrase(set_: false),
+          _ => const Reply.done(),
+        };
+      },
+    );

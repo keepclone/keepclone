@@ -1,0 +1,237 @@
+# Getting onto an account, and staying on it
+
+The screens between a server address and an open account, and the
+account's own settings once it is open. What each of them is allowed to
+decide is the short answer to most questions on this page: almost
+nothing. The ladder, the write order, what a rejoin does to the
+database, whether a build is too old for a server and whether a secret
+opens the keyring are the core's
+(`core/doc/architecture/account.md`, `application-api.md`); a screen
+sends a command and draws the answer.
+
+## The phases, and which screen draws each
+
+```text
+SC  what routes on what
+
+  main.dart · PhaseRoute — routes on Phase, and on nothing else
+        │
+   ┌────┴──────────────────────────────────────────────────────────┐
+ Phase.noAccount               Phase.enrolled              Phase.open
+   │                              │                              │
+ ConnectScreen                 OpeningScreen                 a probe, until
+  the address + the caution     Command.open on arrival       F112's list
+  Test connection (ServerInfo)  offline still opens           │
+  too old -> a dead end         refused -> the reason,        └─ "account"
+  API key + secret                Try again, Sign out            │
+  Connect this device (Enrol)                                    ▼
+  AccountHasRecords ->                                    AccountScreen
+   RestoreKeysAndEnrol                                      Devices ─▶ DevicesScreen
+  Create a new account                                      Keys back (NoKeyMaterial)
+   = CreateAccount then Enrol                               Passphrase ─▶ PassphraseScreen
+                                                            Recovery kit ─▶ the dialog
+                                                            Sign out
+```
+
+`PhaseChanged` moves the route with no round trip. **Nothing in Dart
+decides which phase follows which**: a successful `Enrol` does not
+navigate, it simply returns, and the event the core raised is what
+swaps the screen out.
+
+## Where a typed secret becomes a handle, and where it comes back
+
+```yaml
+while the field holds it:  a Dart String in a TextEditingController.
+                           Unavoidable — the platform hands text over as
+                           a String
+the one crossing in:       SecretCrossing.of(text), at the moment the
+                           command is built and never while typing
+right after:               the controller is cleared on a successful
+                           command and on leaving the screen, and
+                           disposed in State.dispose()
+the one crossing out:      SecretCrossing.revealed, reached by
+                           recovery_kit_dialog.dart alone and only while
+                           the dialog is mounted
+never:                     no Command, Reply, Failure, StoreEntry or
+                           StoreWrite is interpolated into a Text, a
+                           SnackBar, a log line or an exception message.
+                           widgets/refusal_text.dart is where the words
+                           live; the two Failure variants carrying a
+                           message the platform wrote may show that
+                           message and nothing else of themselves
+```
+
+**Dart cannot wipe a `String`.** What the kit dialog revealed is
+dropped when its `State` goes, and the runtime frees it when it frees
+it; nothing here can scrub the bytes, and the page says so rather than
+implying the memory is cleared. What the design buys instead is reach:
+one file can reveal, one widget can hold it, and it is on screen for as
+long as a dialog is.
+
+`SecretCrossing` exists as a class for a second reason. The way in
+reaches a generated function in the core's library, and
+`fvm flutter test` runs with none: a screen calling it directly could
+not be driven by a widget test at all. Its two methods are named `of`
+and `revealed` rather than after the crossings they make, so that
+"exactly one file under `lib/auth/` names either crossing" stays a
+grep — the same shape as the count `mobile/doc/slices/README.md`
+describes for the generated package.
+
+## Every property of a secret field is pinned by hand
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/auth/widgets/secret_field.dart
+```
+
+Flutter's defaults are wrong for a secret, and two of them are wrong
+*again* the moment the reveal toggle is used. Read in the pinned SDK,
+3.41.9 (`mobile/.fvmrc`):
+
+| property | Flutter's default | citation | why it is pinned |
+|---|---|---|---|
+| `obscureText` | `false` | `material/text_field.dart:275` | the field starts obscured |
+| `enableSuggestions` | `true` | `text_field.dart:279` | a suggestion strip built out of a passphrase |
+| `autocorrect` | nullable, inferred | `text_field.dart:276`, `widgets/editable_text.dart:920`, `_inferAutocorrect` at `:2193-2196`, documented `:1061-1064` — *"False on iOS if autofillHints contains password-related hints, otherwise true"* | **on Android it stays `true` whatever the hints**, so it is set `false` by hand |
+| `enableIMEPersonalizedLearning` | `true` | `text_field.dart:324`; `services/text_input.dart:670-675` — *"Whether to enable that the IME update personalized data such as typing history and user dictionary data. This flag only affects Android"* | a typed passphrase entering the keyboard's user dictionary, where every other app is offered it |
+| `smartDashesType` / `smartQuotesType` | derived **at construction** from `obscureText` — disabled while obscured | `editable_text.dart:921-924` | **the reveal toggle re-enables them.** A recovery code's hint is `XXXX-XXXX-…`, and smart dashes over a typed `--` is a silently wrong secret. Both are pinned `disabled` |
+| `autofillHints` | `const <String>[]` | `text_field.dart:314`; empty is `AutofillConfiguration.disabled` (`editable_text.dart:5165-5169`, `:3936`) | left empty on purpose: a password-manager hint would offer to keep the account's passphrase outside the app |
+| `textCapitalization` | `none` | `services/text_input.dart:528` | stated anyway — an all-caps keyboard turns a passphrase into one that opens nothing |
+| `maxLines` | `1`, asserted for an obscured field | `editable_text.dart:934` | a recovery code is one line |
+
+Two more facts that belong to the reader rather than to the code:
+
+- an obscured, writable field's selection toolbar offers `selectAll`
+  and `paste` only — no copy, no cut (`editable_text.dart:940-947`,
+  `:2643-2645`). **Revealing the field gives it a copy action.**
+- `Clipboard.setData` carries no sensitivity flag
+  (`services/clipboard.dart:14-23`, `:34-39`), so anything copied is in
+  Android 13+'s clipboard preview and in every clipboard-history app on
+  the device. The recovery kit has a copy button all the same: the
+  selection toolbar reaches the same action, so removing the button
+  would buy a step rather than a property, and mistyping a 24-character
+  recovery code is a real failure mode.
+
+## The cleartext caution, and where its verdict is decided
+
+A person typing `http://notes.example.com` is told, under the field and
+without being stopped:
+
+> This address is not encrypted. Someone on the same network can see
+> that this device is syncing, and could use what they capture to act as
+> it. They cannot read your notes — those are encrypted before they
+> leave. For a server of your own, https:// with your own certificate
+> authority is the fix.
+
+ADR-0042 settles that the core keeps its own TLS and that there is no
+in-app waiver for a certificate it does not trust; it says nothing that
+forbids plain HTTP, and `F106` measures the cleartext question on its
+own. A warning that explains and does not block is the smallest thing
+that is true here.
+
+**The verdict is `lib/auth/server_address.dart`**, a pure function with
+a table test, and it is a deliberate exception to "no rule in Dart":
+the core has no command that answers it, and adding one is a change to
+`api.rs`. Local means loopback, RFC1918, link-local, IPv6 unique local
+addresses (`fc00::/7`), an mDNS `.local` name (RFC 6762) and
+`localhost` with or without a trailing dot — loopback alone would warn
+on every homelab address, which teaches people to scroll past the
+caution. If it ever needs to grow a case —
+a per-server policy, a remembered choice — it goes to the core rather
+than growing here.
+
+## What each refusal shows
+
+Being offline is an expected state and is never drawn as an error.
+
+```yaml
+ServerInfo unreachable:   the sentence, the form as it was, no dialog
+Enrol / CreateAccount:    the same sentence; nothing was written and
+                          nothing was sent, so every field is kept —
+                          the secret field included
+Open:                     succeeds offline. A bootstrap outcome other
+                          than Completed is not a failure: the account
+                          is open, the phase moves, and what the first
+                          pass did is F115's to show
+the account screen:       an inline line and a Try again, never a red
+                          error
+Sign out:                 succeeds offline. The core removes the
+                          entries and empties the tables; revoking the
+                          token at the server is best-effort (F105), and
+                          the dialog says so
+```
+
+The permanent ones:
+
+| what happened | what the core answers | what is shown |
+|---|---|---|
+| wrong passphrase or recovery code | `WrongSecret`, and nothing more on purpose | one sentence, the fields kept, **no attempt counter** — the core counts nothing, so neither does the shell |
+| nothing typed where the account has keys | `SecretRequired` | which two secrets work, in the field's own sentence |
+| the keystore refuses mid-enrol | `SecureStoreRefused{message}` / `SecureStoreUnavailable{message}` | the platform's message, and: nothing was written. The phase has not moved, so `Connect this device` can simply be pressed again |
+| the build is below the server's floor | `ServerDescription.tooOld` (verdict **and** both numbers), `Failure.upgradeRequired` from a command | the form is replaced by a dead end naming both versions and offering no retry. **No Dart compares the numbers** |
+| `Enrol` refuses after `CreateAccount` succeeded | whatever `Enrol` answers | **not** "nothing was changed": the account is on the server. The screen says so, keeps the key it was handed — a handle, never rendered — and offers `Join the account just created`, which sends `Enrol` alone. `Create a new account instead` goes away until the join lands, so a second tap cannot leave a second empty account |
+| the core is not there at all | nothing: the typed call throws `CoreUnavailable` rather than refusing | one fixed sentence, and the row works again. Every handler catches `Object`, not only `CoreRefused` — a row left busy for ever is the worse failure, and the thrown value is never rendered |
+| `Open` fails part-way | whatever it answers | the reason, `Try again`, `Sign out`. The screen never claims the account is open; the partial-open recovery is `B040` and is not fixed here |
+| the server signed this device out | `Failure.signedOut`, or a pass ending there | the core moves the phase and announces it; the route changes by itself to the connect screen, which is the message |
+| revoking a device already gone | `NoSuchDevice` | "That device was already removed." and the list reloads |
+| revoking this device from the list | `ThisDeviceCannotBeRevoked` | never sent: the current device's tile offers `Sign out`, which goes back to the account screen |
+| the account will take no more devices | `Failure.accountFull` | the sentence, on enrol and on a new key |
+
+## One pop, ever
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/auth/recovery_kit_dialog.dart
+```
+
+A dialog that pops from inside an asynchronous handler can pop twice,
+and the second pop takes the screen underneath with it. Both of this
+dialog's actions write before they leave — the clipboard, then
+`MarkRecoveryKitSaved` — and a second tap, or an Android back gesture,
+lands squarely inside that round trip: the buttons are still enabled
+because no frame has been drawn since the first tap.
+
+So the state carries `_leaving`, set before the first `await`, checked
+at the top of the handler, and disabling both actions as it goes. The
+flag is the part that matters: disabling alone is a frame late. The
+same shape guards the sign-out on the account screen, which would
+otherwise stack two confirmations.
+
+## What a screen must re-check after every `await`
+
+Two things change under an `await` here: the widget can be gone, and
+the **phase** can have moved — the core raises `PhaseChanged` before
+the reply that caused it lands. So every `State` in this slice re-reads
+`mounted` after the await and before it writes a controller, calls
+`setState` or navigates, and a `Navigator` or `ScaffoldMessenger` it
+will need afterwards is captured before the await rather than read out
+of a `BuildContext` that may no longer be in the tree.
+
+## Where the recovery kit is shown, and where it is not
+
+`Command.recoveryKit` mints an API key and answers it beside this
+device's recovery code and the server's address — the kit as one thing,
+which is what a person has to keep (`doc/recovery.md`). It is a
+`Phase.open` command, so the kit cannot be shown by the connect screen
+or while the account is merely enrolled: the account screen's kit row
+is where it is reached, and the row reads "Not saved yet" while
+`settings.account.recoveryKitSaved` is false.
+
+`MarkRecoveryKitSaved` is sent for `I have saved this` and for
+`Copy and close`, and for nothing else — dismissing the dialog says
+nothing, because nothing here can know the kit reached a safe place.
+
+**Showing the kit mints a key**, because the server keeps a hash and
+cannot show an older one again (`ApiKey`). The reminder the account
+screen opens says so in a line of its own — a fresh key was made, and
+the earlier ones go on working until they are revoked under Devices —
+so a growing list is explained where it is caused. The devices
+screen's own dialog does not repeat it: there the minting is the thing
+the person asked for.
+
+A crossing that will not open a handle leaves the kit unopenable, and
+the dialog says that and offers `Close` rather than sitting for ever on
+"Opening the kit…" behind a barrier that cannot be dismissed. Nothing
+of the error is shown.

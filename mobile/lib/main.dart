@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'auth/account_screen.dart';
+import 'auth/connect_screen.dart';
+import 'auth/opening_screen.dart';
 import 'core/bridge_core_client.dart';
 import 'core/core_account.dart';
 import 'core/core_bindings.dart';
@@ -19,14 +22,6 @@ const _packedLibrary = 'libkeepclone_flutter.so';
 /// The account's database, beside the app's own files.
 const _databaseFile = 'keepclone.sqlite';
 
-/// Where the probe below asks for an account.
-///
-/// `10.0.2.2` is the emulator's route to the machine it runs on, and
-/// `:8080` is the stack this repository brings up (`doc/toolbox.md`).
-/// A probe's address and not a screen's: asking the user for a server,
-/// and remembering what they answered, is `F111`'s.
-const _probeServer = 'http://10.0.2.2:8080';
-
 /// The version this shell tells the core it is, on `Command.open`.
 const _appVersion = '0.1.0';
 
@@ -44,8 +39,8 @@ Future<void> main() async {
 
 /// The whole shell: it routes on the phase and nothing else.
 ///
-/// What each route draws is `F111` through `F116`. The probe below is
-/// what proves the bridge answers; a screen is not this unit's.
+/// Two of the three phases draw their screens; `Phase.open` is still a
+/// probe, and the notes list that replaces it is `F112`'s.
 class KeepcloneApp extends StatelessWidget {
   const KeepcloneApp({required this.core, super.key});
 
@@ -112,9 +107,9 @@ class _PhaseRouteState extends State<PhaseRoute> {
 
   /// Runs one probe action and shows what it answered, refusal and all.
   ///
-  /// A screen would route on the refusal rather than print it; that is
-  /// `F111`'s, and what this has to do is make the answer readable on a
-  /// device with no debugger attached.
+  /// A screen routes on the refusal rather than printing it; what this
+  /// has to do is make the answer readable on a device with no debugger
+  /// attached, until the list takes the phase over.
   Future<void> _doing(String about, Future<String> Function() call) async {
     setState(() {
       _busy = true;
@@ -125,9 +120,12 @@ class _PhaseRouteState extends State<PhaseRoute> {
       if (mounted) {
         setState(() => _said = said);
       }
-    } on Object catch (went) {
+    } on Object {
+      // Fixed words, not the thrown value: a `CoreRefused` prints the
+      // `Failure` it carries, and no value the core answered is ever
+      // rendered in this app.
       if (mounted) {
-        setState(() => _said = '$about: $went');
+        setState(() => _said = '$about did not work');
       }
     } finally {
       if (mounted) {
@@ -136,27 +134,12 @@ class _PhaseRouteState extends State<PhaseRoute> {
     }
   }
 
-  Future<String> _askTheServer() async {
-    final server = await widget.core.serverInfo(_probeServer);
-    return 'api ${server.apiVersion}, minimum ${server.minApiVersion}';
-  }
-
-  /// An account made and adopted in one tap, which is what makes the
-  /// keystore testable on a phone: the ladder writes the keyring and the
-  /// device token through `SecureStoreAdapter` on the way.
-  Future<String> _enrol() async {
-    final core = widget.core;
-    final account = await core.createAccount(_probeServer);
-    final enrolled = await core.enrol(
-      baseUrl: _probeServer,
-      apiKey: account.apiKey,
+  /// The account screen, which `F112` re-points at the list's drawer.
+  Future<String> _theAccount() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => AccountScreen(core: widget.core)),
     );
-    return 'enrolled as device ${enrolled.deviceId}';
-  }
-
-  Future<String> _open() async {
-    final bootstrap = await widget.core.openAccount(_appVersion);
-    return 'opened, and the first pass said $bootstrap';
+    return 'back from the account';
   }
 
   /// Makes a note and opens the editor on it, which is what puts the
@@ -186,25 +169,20 @@ class _PhaseRouteState extends State<PhaseRoute> {
     }
     return switch (_phase) {
       null => _Probe(what: 'starting', said: _said),
-      Phase.noAccount => _Probe(
-        what: 'no account on this device',
-        said: _said,
-        doing: _busy
-            ? null
-            : {
-                'ask the server': () => _doing('ask the server', _askTheServer),
-                'enrol here': () => _doing('enrol', _enrol),
-              },
-      ),
-      Phase.enrolled => _Probe(
-        what: 'enrolled, not open',
-        said: _said,
-        doing: _busy ? null : {'open the account': () => _doing('open', _open)},
+      Phase.noAccount => ConnectScreen(core: widget.core),
+      Phase.enrolled => OpeningScreen(
+        core: widget.core,
+        appVersion: _appVersion,
       ),
       Phase.open => _Probe(
         what: 'the account is open',
         said: _said,
-        doing: {'write a note': () => _doing('write a note', _writeANote)},
+        doing: _busy
+            ? null
+            : {
+                'write a note': () => _doing('write a note', _writeANote),
+                'the account': () => _doing('the account', _theAccount),
+              },
       ),
     };
   }

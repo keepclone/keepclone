@@ -13,6 +13,9 @@ void main() {
         answering: (command) => switch (command) {
           Command_Start() => const Reply.started(),
           Command_Phase() => const Reply.phase(phase: Phase.enrolled),
+          Command_Open() => const Reply.opened(
+            bootstrap: PassOutcome.completed(),
+          ),
           _ => const Reply.done(),
         },
       ),
@@ -20,8 +23,25 @@ void main() {
 
     await harness.pump(tester, (core) => PhaseRoute(core: core));
 
-    expect(find.text('enrolled, not open'), findsOneWidget);
+    expect(find.text('Opening your account…'), findsOneWidget);
     check(harness.core.commands.first).equals(const Command.start());
+  });
+
+  testWidgets('a device with no account is asked for a server', (tester) async {
+    final harness = CoreHarness(
+      core: FakeCoreClient(
+        answering: (command) => switch (command) {
+          Command_Start() => const Reply.started(),
+          Command_Phase() => const Reply.phase(phase: Phase.noAccount),
+          _ => const Reply.done(),
+        },
+      ),
+    );
+
+    await harness.pump(tester, (core) => PhaseRoute(core: core));
+
+    expect(find.text('Server address'), findsOneWidget);
+    expect(find.text('Test connection'), findsOneWidget);
   });
 
   testWidgets('a phase the core announces moves the route', (tester) async {
@@ -40,6 +60,35 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('the account is open'), findsOneWidget);
+  });
+
+  testWidgets('the open phase reaches the account screen', (tester) async {
+    final harness = CoreHarness(
+      core: FakeCoreClient(
+        answering: (command) => switch (command) {
+          Command_Start() => const Reply.started(),
+          Command_Phase() => const Reply.phase(phase: Phase.open),
+          Command_Settings() => Reply.settings(
+            settings: const Settings(
+              account: AccountSettings(
+                trashWindowDays: 7,
+                snapshotCadenceSeconds: 60,
+                recoveryKitSaved: true,
+              ),
+              device: DeviceSettings(noteSort: ViewSort.manual()),
+            ),
+          ),
+          Command_Passphrase() => const Reply.passphrase(set_: false),
+          _ => const Reply.done(),
+        },
+      ),
+    );
+    await harness.pump(tester, (core) => PhaseRoute(core: core));
+
+    await tester.tap(find.text('the account'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Devices and keys'), findsOneWidget);
   });
 
   testWidgets('a core that will not start says so', (tester) async {
