@@ -5,7 +5,9 @@ import 'core/bridge_core_client.dart';
 import 'core/core_account.dart';
 import 'core/core_bindings.dart';
 import 'core/core_client.dart';
+import 'core/core_notes.dart';
 import 'core/secure_store_adapter.dart';
+import 'notes/editor/note_editor_screen.dart';
 
 /// The soname Android's linker resolves out of the APK's `lib/<abi>/`,
 /// where Gradle packs what `cargo ndk` wrote into `jniLibs/`. The
@@ -157,6 +159,25 @@ class _PhaseRouteState extends State<PhaseRoute> {
     return 'opened, and the first pass said $bootstrap';
   }
 
+  /// Makes a note and opens the editor on it, which is what puts the
+  /// composing, autocorrect and CJK checks within reach of a handset.
+  Future<String> _writeANote() async {
+    final noteId = await widget.core.createNote();
+    if (!mounted) {
+      return 'made $noteId';
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NoteEditorScreen(
+          core: widget.core,
+          noteId: noteId,
+          justCreated: true,
+        ),
+      ),
+    );
+    return 'wrote $noteId';
+  }
+
   @override
   Widget build(BuildContext context) {
     final refusal = _refusal;
@@ -180,7 +201,11 @@ class _PhaseRouteState extends State<PhaseRoute> {
         said: _said,
         doing: _busy ? null : {'open the account': () => _doing('open', _open)},
       ),
-      Phase.open => _Probe(what: 'the account is open', said: _said),
+      Phase.open => _Probe(
+        what: 'the account is open',
+        said: _said,
+        doing: {'write a note': () => _doing('write a note', _writeANote)},
+      ),
     };
   }
 }

@@ -1,0 +1,72 @@
+import 'package:flutter/material.dart';
+import 'package:keepclone/core/core_bindings.dart' show Label;
+
+/// What a `#` under the caret offers: making the label that was typed,
+/// then the labels that answer to it.
+///
+/// **The create row comes first, always.** With `Workout` on file,
+/// typing `#work` offers `Create "work"` above `Workout`: the person
+/// typed `work`, and the label they meant is more often the one they
+/// are spelling than the one that starts the same way.
+class InlineLabelPicker extends StatelessWidget {
+  const InlineLabelPicker({
+    required this.token,
+    required this.labels,
+    required this.onCreate,
+    required this.onPick,
+    super.key,
+  });
+
+  /// What has been typed after the `#`.
+  final String token;
+
+  /// Every label the account holds, unfiltered.
+  final List<Label> labels;
+
+  final ValueChanged<String> onCreate;
+  final ValueChanged<Label> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = _matches();
+    final named = matches.any(
+      (label) => label.name.toLowerCase() == token.toLowerCase(),
+    );
+    return Card(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 280, maxHeight: 220),
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            if (token.isNotEmpty && !named)
+              ListTile(
+                key: const Key('create-label'),
+                dense: true,
+                leading: const Icon(Icons.add),
+                title: Text('Create "$token"'),
+                onTap: () => onCreate(token),
+              ),
+            for (final label in matches)
+              ListTile(
+                key: Key('pick-${label.id}'),
+                dense: true,
+                leading: const Icon(Icons.label_outline),
+                title: Text(label.name),
+                onTap: () => onPick(label),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// A label in the label trash is hidden from the picker, as the
+  /// core's own record says.
+  List<Label> _matches() {
+    final typed = token.toLowerCase();
+    return labels
+        .where((label) => !label.trashed)
+        .where((label) => label.name.toLowerCase().contains(typed))
+        .toList();
+  }
+}

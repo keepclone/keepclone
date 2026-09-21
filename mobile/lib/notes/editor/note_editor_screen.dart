@@ -1,0 +1,394 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:keepclone/core/core_bindings.dart' show Label;
+import 'package:keepclone/core/core_client.dart';
+
+import 'note_body_field.dart';
+import 'note_title_field.dart';
+import 'open_note_editor.dart';
+import 'widgets/editor_bottom_bar.dart';
+import 'widgets/hashtag_under_caret.dart';
+import 'widgets/inline_label_picker.dart';
+import 'widgets/markup_toolbar.dart';
+import 'widgets/note_label_chips.dart';
+import 'widgets/raise_keyboard_on_tap.dart';
+import 'widgets/say_why_disabled.dart';
+
+/// Writing one note.
+///
+/// Everything of the note is in one scroll view — Keep scrolls the
+/// title away with the body, and the chips belong under it. Only the
+/// app bar and the bottom strip are outside it.
+class NoteEditorScreen extends StatefulWidget {
+  const NoteEditorScreen({
+    required this.core,
+    required this.noteId,
+    this.readOnly = false,
+    this.justCreated = false,
+    super.key,
+  });
+
+  final CoreClient core;
+  final String noteId;
+
+  /// Whether this note refuses edits. The screen that opened the editor
+  /// says so: [Note] carries no `trashed` field, so a trash screen
+  /// passes `true` and nothing here derives it.
+  final bool readOnly;
+
+  /// Whether the screen that pushed this made the note, which is what
+  /// decides whether leaving it empty discards it.
+  final bool justCreated;
+
+  @override
+  State<NoteEditorScreen> createState() => _NoteEditorScreenState();
+}
+
+class _NoteEditorScreenState extends State<NoteEditorScreen> {
+  late final OpenNoteEditor _editor;
+  final _titleFocus = FocusNode();
+  final _bodyFocus = FocusNode();
+  var _formatting = false;
+  List<Label>? _labelsOnFile;
+  var _askingForLabels = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _editor = OpenNoteEditor(
+      core: widget.core,
+      noteId: widget.noteId,
+      readOnly: widget.readOnly,
+      justCreated: widget.justCreated,
+    );
+    _titleFocus.addListener(_titleFocusChanged);
+    _bodyFocus.addListener(_redraw);
+    // The picker and the toolbar's heading both follow the caret, so
+    // the screen redraws with the field rather than only with a reply.
+    _editor.body.addListener(_bodyChanged);
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    await _editor.open();
+    if (mounted && widget.justCreated && !widget.readOnly) {
+      _bodyFocus.requestFocus();
+    }
+  }
+
+  @override
+  void dispose() {
+    // `leave` puts CloseNote on the bridge before its first await, so
+    // the session ends even though nothing here can wait for it.
+    unawaited(_editor.leave());
+    _titleFocus.dispose();
+    _bodyFocus.dispose();
+    _editor.dispose();
+    super.dispose();
+  }
+
+  void _redraw() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  /// The formatting strip acts on the body, so the title taking the
+  /// focus closes it.
+  void _titleFocusChanged() {
+    if (_titleFocus.hasFocus && _formatting) {
+      _formatting = false;
+    }
+    _redraw();
+  }
+
+  /// The title's `next` key: the caret goes to the **end** of the body.
+  void _handOffToTheBody() {
+    _bodyFocus.requestFocus();
+    _editor.body.selection = TextSelection.collapsed(
+      offset: _editor.body.text.length,
+    );
+  }
+
+  Future<void> _leave({bool restoring = false}) async {
+    if (restoring) {
+      await _editor.restore();
+    }
+    final discarded = await _editor.leave();
+    if (!mounted) {
+      return;
+    }
+    if (discarded) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Empty note discarded')));
+    }
+    Navigator.of(context).pop();
+  }
+
+  void _sayItCannotBeEdited() => sayItCannotBeEdited(
+    context,
+    restore: () => unawaited(_leave(restoring: true)),
+  );
+
+  // -----------------------------------------------------------------
+  // The `#` picker
+  // -----------------------------------------------------------------
+
+  HashtagUnderCaret? get _hashtag {
+    if (widget.readOnly || !_bodyFocus.hasFocus) {
+      return null;
+    }
+    final selection = _editor.body.selection;
+    if (!selection.isCollapsed) {
+      return null;
+    }
+    return hashtagUnderCaret(_editor.body.text, selection.baseOffset);
+  }
+
+  /// The labels are read the first time a `#` opens and not before, so
+  /// a note nobody labels costs no round trip.
+  void _bodyChanged() {
+    _redraw();
+    if (_labelsOnFile != null || _askingForLabels || _hashtag == null) {
+      return;
+    }
+    _askingForLabels = true;
+    unawaited(_loadLabels());
+  }
+
+  Future<void> _loadLabels() async {
+    final labels = await _editor.labelsOnFile();
+    _askingForLabels = false;
+    if (mounted) {
+      setState(() => _labelsOnFile = labels);
+    }
+  }
+
+  /// Takes the `#token` off the body and puts the label on the note.
+  ///
+  /// The field is written the way the platform would write it, so the
+  /// delete goes to the core down the same path a backspace does.
+  Future<void> _attach(String labelId, HashtagUnderCaret hashtag) async {
+    final text = _editor.body.text;
+    final caret = _editor.body.selection.baseOffset;
+    _editor.body.value = TextEditingValue(
+      text: text.replaceRange(hashtag.start, caret, ''),
+      selection: TextSelection.collapsed(offset: hashtag.start),
+    );
+    await _editor.addLabel(labelId);
+  }
+
+  Future<void> _create(String name, HashtagUnderCaret hashtag) async {
+    final labelId = await _editor.createLabel(name);
+    _labelsOnFile = null;
+    _askingForLabels = false;
+    await _attach(labelId, hashtag);
+  }
+
+  // -----------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          unawaited(_leave());
+        }
+      },
+      child: ListenableBuilder(
+        listenable: _editor,
+        builder: (context, _) => _scaffold(context),
+      ),
+    );
+  }
+
+  Widget _scaffold(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        scrolledUnderElevation: 0,
+        actionsPadding: const EdgeInsetsDirectional.only(end: 12),
+        actions: [
+          _Pill(
+            icon: _editor.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+            name: _editor.pinned ? 'Unpin' : 'Pin',
+            onPressed: widget.readOnly
+                ? null
+                : () => unawaited(_editor.setPinned(pinned: !_editor.pinned)),
+            onDisabledTap: widget.readOnly ? _sayItCannotBeEdited : null,
+          ),
+          _Pill(
+            icon: _editor.archived ? Icons.unarchive : Icons.archive_outlined,
+            name: _editor.archived ? 'Unarchive' : 'Archive',
+            onPressed: widget.readOnly
+                ? null
+                : () => unawaited(
+                    _editor.setArchived(archived: !_editor.archived),
+                  ),
+            onDisabledTap: widget.readOnly ? _sayItCannotBeEdited : null,
+          ),
+        ],
+      ),
+      body: _note(context),
+      bottomNavigationBar: _AboveTheKeyboard(child: _strip()),
+    );
+  }
+
+  Widget _note(BuildContext context) {
+    final hashtag = _hashtag;
+    final note = SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          NoteTitleField(
+            controller: _editor.title,
+            focusNode: _titleFocus,
+            readOnly: widget.readOnly,
+            onMoveToBody: _handOffToTheBody,
+          ),
+          NoteBodyField(
+            controller: _editor.body,
+            focusNode: _bodyFocus,
+            readOnly: widget.readOnly,
+          ),
+          if (hashtag != null)
+            InlineLabelPicker(
+              token: hashtag.token,
+              labels: _labelsOnFile ?? const [],
+              onCreate: (name) => unawaited(_create(name, hashtag)),
+              onPick: (label) => unawaited(_attach(label.id, hashtag)),
+            ),
+          NoteLabelChips(
+            labels: _editor.labels,
+            readOnly: widget.readOnly,
+            onTap: () => unawaited(sayItIsNotBuiltYet(context, 'Labels')),
+          ),
+        ],
+      ),
+    );
+    if (widget.readOnly) {
+      // A `Listener` and not a gesture: it never enters the arena, so
+      // selecting and scrolling a trashed note still work.
+      return Listener(onPointerUp: (_) => _sayItCannotBeEdited(), child: note);
+    }
+    return RaiseKeyboardOnTap(focusNode: _bodyFocus, child: note);
+  }
+
+  Widget _strip() {
+    if (_formatting && !widget.readOnly) {
+      return MarkupToolbar(
+        heading: _editor.headingUnderCaret,
+        onHeading: (heading) => unawaited(_editor.setHeading(heading)),
+        onMark: (mark) => unawaited(_editor.toggleMark(mark)),
+        onClearMarks: () => unawaited(_editor.clearMarks()),
+        onClose: () => setState(() => _formatting = false),
+      );
+    }
+    return EditorBottomBar(
+      canUndo: _editor.canUndo,
+      canRedo: _editor.canRedo,
+      canFormat: _bodyFocus.hasFocus,
+      readOnly: widget.readOnly,
+      onFormatting: () => setState(() => _formatting = true),
+      onUndo: () => unawaited(_editor.undo()),
+      onRedo: () => unawaited(_editor.redo()),
+      onDelete: () => unawaited(_trash()),
+      onRestore: () => unawaited(_leave(restoring: true)),
+      onDeleteForever: () => unawaited(_confirmDeleteForever()),
+      onDisabledTap: widget.readOnly ? _sayItCannotBeEdited : null,
+    );
+  }
+
+  Future<void> _trash() async {
+    await _editor.trashIt();
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _confirmDeleteForever() async {
+    final going = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Delete forever?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (going ?? false) {
+      await _editor.deleteForever();
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    }
+  }
+}
+
+/// Lifts the strip over the keyboard.
+///
+/// Load-bearing twice: it raises the strip, and it grows the height the
+/// body gives up, so the caret never sits under the strip. No animation
+/// — the platform's inset already streams in.
+class _AboveTheKeyboard extends StatelessWidget {
+  const _AboveTheKeyboard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: child,
+    );
+  }
+}
+
+/// An app bar action, as a rounded pill.
+///
+/// Neither pill takes an `isSelected` fill: the state is already said
+/// twice, by the glyph and by the name, and a fill would put the accent
+/// colour in the app bar.
+class _Pill extends StatelessWidget {
+  const _Pill({
+    required this.icon,
+    required this.name,
+    required this.onPressed,
+    required this.onDisabledTap,
+  });
+
+  final IconData icon;
+  final String name;
+  final VoidCallback? onPressed;
+  final VoidCallback? onDisabledTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colours = Theme.of(context).colorScheme;
+    return SayWhyDisabled(
+      when: onPressed == null && onDisabledTap != null,
+      say: onDisabledTap ?? () {},
+      child: IconButton(
+        onPressed: onPressed,
+        tooltip: name,
+        style: IconButton.styleFrom(
+          backgroundColor: colours.surfaceContainerHighest,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
+        ),
+        icon: Icon(icon, semanticLabel: name),
+      ),
+    );
+  }
+}

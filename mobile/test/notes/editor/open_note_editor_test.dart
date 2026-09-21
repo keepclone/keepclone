@@ -1,0 +1,727 @@
+import 'dart:async';
+
+import 'package:checks/checks.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/notes/editor/open_note_editor.dart';
+
+import '../../support/fake_core_client.dart';
+import 'note_fixture.dart';
+
+const _noteId = 'note-1';
+
+void main() {
+  group('the field and the core reconverge after a refusal', () {
+    test('the field ends up showing what Command.note answers', () async {
+      final core = _Core()
+        ..refusesTheNextEdit(const Failure.noSuchLine(line: 9, lines: 1));
+      final editor = await _opened(core);
+
+      _types(editor, 'x');
+      await _settle();
+
+      check(editor.body.text).equals('');
+      check(editor.shownBody).equals('');
+      await _leave(editor);
+    });
+
+    test('the refused character is taken off the field', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      core.refusesTheNextEdit(
+        const Failure.offsetOutOfRange(at: 9, end: 9, length: 4),
+      );
+      _types(editor, 'milk!', caret: 5);
+      check(editor.body.text).equals('milk!');
+
+      await _settle();
+      check(editor.body.text).equals('milk');
+      await _leave(editor);
+    });
+  });
+
+  test(
+    'a late answer does not rewind the field over newer keystrokes',
+    () async {
+      final core = _Core()..automaticEdits = true;
+      final editor = await _opened(core);
+      final seen = <String>[];
+      editor.body.addListener(() => seen.add(editor.body.text));
+
+      // The first character makes the core say it rewrote the text, so a
+      // reconcile starts reading the note. The read is withheld.
+      core.withholds((command) => command is Command_Note);
+      _types(editor, 'a');
+      await _settle();
+
+      // Two more characters land while that read is in flight, so the
+      // answer on its way names a text older than the field.
+      core.automaticEdits = false;
+      _types(editor, 'ab', caret: 2);
+      _types(editor, 'abc', caret: 3);
+      core.body = 'abc';
+      await _settle();
+
+      core.releaseWhatIsHeld();
+      await _settle();
+
+      check(editor.body.text).equals('abc');
+      check(
+        seen.skipWhile((text) => text != 'abc'),
+      ).every((text) => text.equals('abc'));
+      await _leave(editor);
+    },
+  );
+
+  test('a session that is not open is reopened rather than wedging', () async {
+    final core = _Core(body: 'milk');
+    final editor = await _opened(core);
+    check(core.opens).equals(1);
+
+    // What a hot restart's Command.start leaves behind: the screen is
+    // still holding a note the core no longer has open.
+    core.refusesTheNextEdit(const Failure.noteNotOpen(noteId: _noteId));
+    core.body = 'milk';
+    _types(editor, 'milk!', caret: 5);
+    await _settle();
+
+    check(core.opens).equals(2);
+    check(editor.body.text).equals('milk');
+
+    // And it carries on: the next keystroke is an edit like any other.
+    core.body = 'milky';
+    _types(editor, 'milky', caret: 5);
+    await _settle();
+    check(editor.body.text).equals('milky');
+    await _leave(editor);
+  });
+
+  group('a composition is never written over', () {
+    test('a remote edit changes no value while composing is open', () async {
+      final core = _Core(body: 'ab');
+      final editor = await _opened(core);
+
+      _types(
+        editor,
+        'abc',
+        caret: 3,
+        composing: const TextRange(start: 0, end: 3),
+      );
+      await _settle();
+
+      core.body = 'xyzabc';
+      core.resolvesTo = 6;
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.body.text).equals('abc');
+      check(editor.pendingReconcile).equals(ReconcileReason.remote);
+      await _leave(editor);
+    });
+
+    test('the held reconcile is applied once the region collapses', () async {
+      final core = _Core(body: 'ab');
+      final editor = await _opened(core);
+
+      _types(
+        editor,
+        'abc',
+        caret: 3,
+        composing: const TextRange(start: 0, end: 3),
+      );
+      await _settle();
+      core.body = 'xyzabc';
+      core.resolvesTo = 6;
+      core.raiseRemoteChange();
+      await _settle();
+
+      _types(editor, 'abc', caret: 3);
+      await _settle();
+
+      check(editor.body.text).equals('xyzabc');
+      check(editor.pendingReconcile).isNull();
+      await _leave(editor);
+    });
+  });
+
+  test('the caret lands where ResolveCaret says, not where it was', () async {
+    final core = _Core(body: 'Oat milk');
+    final editor = await _opened(core);
+
+    _types(editor, 'Oat milk', caret: 8);
+    await _settle();
+    check(core.holds).isGreaterThan(0);
+
+    core.body = 'oat Oat milk';
+    core.resolvesTo = 12;
+    core.raiseRemoteChange();
+    await _settle();
+
+    check(editor.body.text).equals('oat Oat milk');
+    check(editor.body.selection.baseOffset).equals(12);
+    await _leave(editor);
+  });
+
+  test('leaving the screen closes the session', () async {
+    final core = _Core(body: 'milk');
+    final editor = await _opened(core);
+
+    await editor.leave();
+
+    check(core.client.commands.whereType<Command_CloseNote>().length).equals(1);
+    editor.dispose();
+  });
+
+  group('no keystroke waits for the core', () {
+    test('every character is on the field with every reply withheld', () async {
+      final core = _Core();
+      final editor = await _opened(core);
+      core.withholds((command) => true);
+
+      _types(editor, 'o');
+      _types(editor, 'oa', caret: 2);
+      _types(editor, 'oat', caret: 3);
+
+      check(editor.body.text).equals('oat');
+      final edits = core.client.commands.whereType<Command_Edit>().toList();
+      check(edits.map((edit) => edit.operation)).deepEquals([
+        const Operation.insertText(at: 0, text: 'o'),
+        const Operation.insertText(at: 1, text: 'a'),
+        const Operation.insertText(at: 2, text: 't'),
+      ]);
+      core.releaseWhatIsHeld();
+      await _settle();
+      await _leave(editor);
+    });
+
+    test('an anchor is held after every one of them', () async {
+      final core = _Core();
+      final editor = await _opened(core);
+      final before = core.holds;
+
+      _types(editor, 'o');
+      _types(editor, 'oa', caret: 2);
+
+      check(core.holds - before).equals(2);
+      await _settle();
+      await _leave(editor);
+    });
+  });
+
+  group('a reconcile that could not run is run when it can', () {
+    test(
+      'a remote edit lands after ONE keystroke, and nothing is owed',
+      () async {
+        final core = _Core(body: 'abc');
+        final editor = await _opened(core);
+
+        // The read is withheld, so the reconcile is still in flight when
+        // the next character lands and the answer it is holding names a
+        // text older than the field.
+        core.withholds((command) => command is Command_Note);
+        core.body = 'xyzabc';
+        core.resolvesTo = 6;
+        core.raiseRemoteChange();
+        await _settle();
+
+        _types(editor, 'abcd', caret: 4);
+        core.body = 'xyzabcd';
+        core.resolvesTo = 7;
+        await _settle();
+
+        core.releaseWhatIsHeld();
+        await _settle();
+
+        check(editor.body.text).equals('xyzabcd');
+        check(editor.pendingReconcile).isNull();
+        await _leave(editor);
+      },
+    );
+
+    test(
+      'a discarded answer is asked for again without another keystroke',
+      () async {
+        final core = _Core()..automaticEdits = true;
+        final editor = await _opened(core);
+
+        core.withholds((command) => command is Command_Note);
+        _types(editor, 'a');
+        await _settle();
+
+        core.automaticEdits = false;
+        _types(editor, 'ab', caret: 2);
+        core.body = 'ab';
+        await _settle();
+
+        core.releaseWhatIsHeld();
+        await _settle();
+
+        check(editor.body.text).equals('ab');
+        check(editor.pendingReconcile).isNull();
+        await _leave(editor);
+      },
+    );
+  });
+
+  group('the session is closed exactly once, whatever ends the screen', () {
+    test(
+      'trashing the note closes it, and the pop does not close it again',
+      () async {
+        final core = _Core(body: 'milk');
+        final editor = await _opened(core);
+
+        await editor.trashIt();
+        await editor.leave();
+        await _settle();
+
+        check(_closes(core)).equals(1);
+        editor.dispose();
+      },
+    );
+
+    test('deleting it forever closes it once', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      await editor.deleteForever();
+      await editor.leave();
+      await _settle();
+
+      check(_closes(core)).equals(1);
+      editor.dispose();
+    });
+
+    test('restoring and leaving closes it once', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      await editor.restore();
+      await editor.leave();
+      await _settle();
+
+      check(_closes(core)).equals(1);
+      editor.dispose();
+    });
+
+    test('leaving twice closes it once and discards once', () async {
+      final core = _Core();
+      final editor = OpenNoteEditor(
+        core: core.client,
+        noteId: _noteId,
+        justCreated: true,
+      );
+      await editor.open();
+
+      check(await editor.leave()).isTrue();
+      check(await editor.leave()).isFalse();
+      await _settle();
+
+      check(_closes(core)).equals(1);
+      check(core.client.commands.whereType<Command_Trash>().length).equals(1);
+      editor.dispose();
+    });
+  });
+
+  test(
+    'a region opening while the note is being read holds the write',
+    () async {
+      final core = _Core(body: 'ab');
+      final editor = await _opened(core);
+
+      core.withholds((command) => command is Command_Note);
+      core.body = 'xyzab';
+      core.resolvesTo = 5;
+      core.raiseRemoteChange();
+      await _settle();
+
+      // The same text with a region over it: no delta, so no generation
+      // moves, and nothing but asking again can see it.
+      _types(
+        editor,
+        'ab',
+        caret: 2,
+        composing: const TextRange(start: 0, end: 2),
+      );
+      await _settle();
+
+      core.releaseWhatIsHeld();
+      await _settle();
+
+      check(editor.body.text).equals('ab');
+      check(
+        editor.body.value.composing,
+      ).equals(const TextRange(start: 0, end: 2));
+      check(editor.pendingReconcile).equals(ReconcileReason.remote);
+
+      _types(editor, 'ab', caret: 2);
+      await _settle();
+
+      check(editor.body.text).equals('xyzab');
+      check(editor.pendingReconcile).isNull();
+      await _leave(editor);
+    },
+  );
+
+  group('what one value becomes reaches the core whole and in order', () {
+    test('a correction is the delete and then the insert', () async {
+      final core = _Core(body: 'teh ');
+      final editor = await _opened(core);
+
+      _types(editor, 'the ', caret: 3);
+      await _settle();
+
+      check(_edits(core)).deepEquals([
+        const Operation.deleteText(at: 1, end: 3),
+        const Operation.insertText(at: 1, text: 'he'),
+      ]);
+      await _leave(editor);
+    });
+
+    test(
+      'a pasted block keeps its pieces in the order they were pasted',
+      () async {
+        final core = _Core();
+        final editor = await _opened(core);
+
+        _types(editor, 'one\ntwo', caret: 7);
+        await _settle();
+
+        check(_edits(core)).deepEquals([
+          const Operation.insertText(at: 0, text: 'one'),
+          const Operation.splitLine(at: 3),
+          const Operation.insertText(at: 4, text: 'two'),
+        ]);
+        await _leave(editor);
+      },
+    );
+  });
+
+  group('which removal it was is read off where the caret was', () {
+    test('a caret left where the deletion began is a forward delete', () async {
+      final core = _Core(body: 'abc');
+      final editor = await _opened(core);
+      _types(editor, 'abc', caret: 1);
+      await _settle();
+
+      _types(editor, 'ac', caret: 1);
+      await _settle();
+
+      check(_edits(core).last).equals(const Operation.deleteForward(caret: 1));
+      await _leave(editor);
+    });
+
+    test('a caret brought back over the character is a backspace', () async {
+      final core = _Core(body: 'abc');
+      final editor = await _opened(core);
+      _types(editor, 'abc', caret: 2);
+      await _settle();
+
+      _types(editor, 'ac', caret: 1);
+      await _settle();
+
+      check(_edits(core).last).equals(const Operation.backspace(caret: 2));
+      await _leave(editor);
+    });
+
+    test('a caret nowhere near the change is a range delete', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      _types(editor, 'mil', caret: 0);
+      await _settle();
+
+      check(
+        _edits(core).last,
+      ).equals(const Operation.deleteText(at: 3, end: 4));
+      await _leave(editor);
+    });
+  });
+
+  test('the caret held is counted in scalars, not in units', () async {
+    final core = _Core(body: '🥛🥛ab');
+    final editor = await _opened(core);
+
+    _types(editor, '🥛🥛ab', caret: 5);
+    await _settle();
+
+    check(
+      core.client.commands.whereType<Command_HoldCaret>().last.at,
+    ).equals(3);
+    await _leave(editor);
+  });
+
+  test(
+    'a remote edit arriving before the anchor does keeps the raw offset',
+    () async {
+      // Every HoldCaret is withheld from the start, so no token has
+      // ever answered and the field has only the offset it is drawing.
+      final core = _Core(body: 'Oat milk')
+        ..withholds((command) => command is Command_HoldCaret);
+      final editor = await _opened(core);
+
+      _types(editor, 'Oat milk', caret: 8);
+      await _settle();
+
+      core.body = 'oat Oat milk';
+      core.resolvesTo = 12;
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.body.text).equals('oat Oat milk');
+      check(editor.body.selection.baseOffset).equals(8);
+      check(core.client.commands.whereType<Command_ResolveCaret>()).isEmpty();
+      core.releaseWhatIsHeld();
+      await _settle();
+      await _leave(editor);
+    },
+  );
+
+  test('a repeated character is inserted where the caret says', () async {
+    final core = _Core(body: 'aaa');
+    final editor = await _opened(core);
+
+    _types(editor, 'aaaa', caret: 2);
+    await _settle();
+
+    check(
+      _edits(core).last,
+    ).equals(const Operation.insertText(at: 1, text: 'a'));
+    await _leave(editor);
+  });
+
+  test('a mark leaves the selection where it was', () async {
+    final core = _Core(body: 'oat milk');
+    final editor = await _opened(core);
+    editor.body.selection = const TextSelection(baseOffset: 4, extentOffset: 8);
+    await _settle();
+
+    await editor.toggleMark(Mark.bold);
+
+    check(editor.body.selection.start).equals(4);
+    check(editor.body.selection.end).equals(8);
+    check(
+      core.client.commands.whereType<Command_Edit>().last.operation,
+    ).equals(const Operation.toggleMark(at: 4, end: 8, mark: Mark.bold));
+    await _leave(editor);
+  });
+
+  test('a title insert holding a line break is reconciled', () async {
+    final core = _Core();
+    final editor = await _opened(core);
+
+    core.title = 'one two';
+    editor.title.value = const TextEditingValue(
+      text: 'one\ntwo',
+      selection: TextSelection.collapsed(offset: 7),
+    );
+    await _settle();
+
+    check(editor.title.text).equals('one two');
+    await _leave(editor);
+  });
+
+  test('a read-only note sends no operation at all', () async {
+    final core = _Core(body: 'milk');
+    final editor = OpenNoteEditor(
+      core: core.client,
+      noteId: _noteId,
+      readOnly: true,
+    );
+    await editor.open();
+
+    _types(editor, 'milk!', caret: 5);
+    await _settle();
+
+    check(core.client.commands.whereType<Command_Edit>()).isEmpty();
+    await _leave(editor);
+  });
+
+  test('an empty note this screen made is discarded on the way out', () async {
+    final core = _Core();
+    final editor = OpenNoteEditor(
+      core: core.client,
+      noteId: _noteId,
+      justCreated: true,
+    );
+    await editor.open();
+
+    check(await editor.leave()).isTrue();
+    check(core.client.commands.whereType<Command_Trash>().length).equals(1);
+    editor.dispose();
+  });
+
+  test('a note that was written to is kept on the way out', () async {
+    final core = _Core(body: 'milk');
+    final editor = OpenNoteEditor(
+      core: core.client,
+      noteId: _noteId,
+      justCreated: true,
+    );
+    await editor.open();
+
+    check(await editor.leave()).isFalse();
+    check(core.client.commands.whereType<Command_Trash>()).isEmpty();
+    editor.dispose();
+  });
+}
+
+// -------------------------------------------------------------------
+// What a test drives the editor with
+// -------------------------------------------------------------------
+
+List<Operation> _edits(_Core core) => core.client.commands
+    .whereType<Command_Edit>()
+    .map((edit) => edit.operation)
+    .where((operation) => operation is! Operation_CaretMoved)
+    .toList();
+
+int _closes(_Core core) =>
+    core.client.commands.whereType<Command_CloseNote>().length;
+
+Future<OpenNoteEditor> _opened(_Core core) async {
+  final editor = OpenNoteEditor(core: core.client, noteId: _noteId);
+  await editor.open();
+  await _settle();
+  return editor;
+}
+
+Future<void> _leave(OpenNoteEditor editor) async {
+  await editor.leave();
+  await _settle();
+  editor.dispose();
+}
+
+/// One value from the platform, as a text field reports it.
+void _types(
+  OpenNoteEditor editor,
+  String text, {
+  int? caret,
+  TextRange composing = TextRange.empty,
+}) {
+  editor.body.value = TextEditingValue(
+    text: text,
+    selection: TextSelection.collapsed(offset: caret ?? text.length),
+    composing: composing,
+  );
+}
+
+/// Lets every microtask and every zero-delay timer the editor started
+/// run. Nothing here awaits the core, so there is no future to await.
+Future<void> _settle() async {
+  for (var turn = 0; turn < 12; turn++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+/// The core a test writes, over the one shared fake.
+///
+/// The shared [FakeCoreClient] answers what this closure says; the
+/// withholding is a decorator over it rather than a mode on it, because
+/// `test/support/` is held by five screen units at once.
+final class _Core {
+  _Core({this.body = ''}) {
+    final answering = FakeCoreClient(answering: _answer);
+    client = _Holding(answering);
+  }
+
+  late final _Holding client;
+
+  String body;
+  var title = '';
+  var automaticEdits = false;
+  int? resolvesTo;
+  var opens = 0;
+  var holds = 0;
+  Failure? _refusal;
+
+  void refusesTheNextEdit(Failure failure) => _refusal = failure;
+
+  void withholds(bool Function(Command command) which) =>
+      client.withholding = which;
+
+  void releaseWhatIsHeld() => client.release();
+
+  void raiseRemoteChange() => client.raise(
+    const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+  );
+
+  Reply _answer(Command command) {
+    switch (command) {
+      case Command_OpenNote():
+        opens += 1;
+        return const Reply.done();
+      case Command_Note():
+        return Reply.noteRead(note: noteSaying(body, title: title));
+      case Command_Edit():
+        final refusal = _refusal;
+        if (refusal != null) {
+          _refusal = null;
+          return Reply.refused(failure: refusal);
+        }
+        return Reply.edited(
+          changed: true,
+          automatic: automaticEdits,
+          canUndo: true,
+          canRedo: false,
+        );
+      case Command_HoldCaret():
+        holds += 1;
+        return Reply.caretHeld(anchorId: holds);
+      case Command_ResolveCaret():
+        final at = resolvesTo;
+        return at == null
+            ? const Reply.refused(failure: Failure.noSuchAnchor(anchorId: 0))
+            : Reply.caretAt(at: at);
+      default:
+        return const Reply.done();
+    }
+  }
+}
+
+/// The shared fake with its replies put on a gate.
+///
+/// A double that withholds a reply is what proves no keystroke waits
+/// for one, and it is a decorator in this file rather than a mode on
+/// the shared fake, which four other branches also hold.
+final class _Holding implements CoreClient {
+  _Holding(this.inner);
+
+  final FakeCoreClient inner;
+  final _gates = <Completer<void>>[];
+
+  /// Which commands have their reply held back. Nothing, by default.
+  bool Function(Command command) withholding = _nothing;
+
+  List<Command> get commands => inner.commands;
+
+  void raise(CoreEvent event) => inner.raise(event);
+
+  void release() {
+    for (final gate in _gates) {
+      if (!gate.isCompleted) {
+        gate.complete();
+      }
+    }
+    _gates.clear();
+    withholding = _nothing;
+  }
+
+  @override
+  Stream<CoreEvent> get events => inner.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = inner.send(command);
+    if (!withholding(command)) {
+      return sent;
+    }
+    final gate = Completer<void>();
+    _gates.add(gate);
+    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
+  }
+
+  static bool _nothing(Command command) => false;
+}

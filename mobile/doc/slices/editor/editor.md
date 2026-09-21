@@ -1,0 +1,57 @@
+# `editor` — writing one note
+
+The screen a person writes a note on, and the layer under it that turns
+what a soft keyboard reports into the core's operations. `ADR-0039`
+settles its shape; [`mobile/doc/architecture/editor.md`](../../architecture/editor.md)
+is how it is built and what the platform does that looks like a bug.
+
+```text
+lib/notes/editor/
+  note_editor_screen.dart    the scaffold, the scroll view, the bars
+  open_note_editor.dart      the view state: the session, the keystroke
+                             path, the reconcile, the anchor
+  note_body_controller.dart  the core's runs painted over the field
+  note_body_field.dart       the one TextField over the whole body
+  note_title_field.dart      the title, its `next` key, its clear
+  input/                     the mapping, and nothing else
+  widgets/                   the bars, the chips, the picker, the
+                             answers a disabled control gives
+```
+
+## What it owns, and what it deliberately does not
+
+It owns **drawing one note and sending what the person did to it**. It
+owns no rule about what typing *means*: what a list marker is, when one
+continues, how numbered lines renumber, how typing groups into undo
+steps, what a checklist is — every one of those is the core's
+(`core/doc/architecture/document.md`), and `ADR-0038` r4 is why. The
+shell sends operations and draws answers.
+
+The list of notes, the trash screen, the palette, the sync strip and
+the picture grid are not here: they are their own slices, and what
+this one takes from them is a parameter. `readOnly` is the clearest
+case — `Note` carries no `trashed` field, so the screen that opened the
+editor says which it is rather than the editor deriving it.
+
+## Why `input/` is a directory and not three functions in the screen
+
+The four files under `input/` have **no Flutter in them, no note id and
+no core client**: they are functions over strings, integers and the
+core's `Operation`. Two things follow.
+
+The first is that the whole of the mapping is testable without a
+keyboard, a widget or a bridge, which is what
+`test/notes/editor/input/` does — and the mapping is where the silent
+bugs are, because a text field counts UTF-16 code units and every
+offset the core takes counts Unicode scalar values.
+
+The second is that `F114`'s per-line checklist fields use the same
+layer unchanged. A checklist sends the same operations with the line's
+start added; putting the mapping in the body's controller would mean
+writing it twice, and two mappings that disagree by one emoji is the
+defect that is hardest to see.
+
+## The one edge it has
+
+`core`, through `mobile/lib/core/**`. Nothing here names
+`package:keepclone_core`, opens a database or reaches a server.

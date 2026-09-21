@@ -1,0 +1,230 @@
+import 'package:flutter/material.dart';
+
+import 'say_why_disabled.dart';
+
+/// The strip under the note: add, colour, formatting, undo, redo, more.
+///
+/// It is not a `BottomAppBar` — that brings 80dp of its own and a
+/// surface this strip does not want. It is a padded row, as tall as its
+/// buttons, and the screen is what lifts it over the keyboard.
+class EditorBottomBar extends StatelessWidget {
+  const EditorBottomBar({
+    required this.canUndo,
+    required this.canRedo,
+    required this.canFormat,
+    required this.readOnly,
+    required this.onFormatting,
+    required this.onUndo,
+    required this.onRedo,
+    required this.onDelete,
+    required this.onRestore,
+    required this.onDeleteForever,
+    required this.onDisabledTap,
+    super.key,
+  });
+
+  final bool canUndo;
+  final bool canRedo;
+
+  /// Whether the caret is in the body. Formatting with the caret in the
+  /// title has nothing to act on.
+  final bool canFormat;
+  final bool readOnly;
+
+  final VoidCallback onFormatting;
+  final VoidCallback onUndo;
+  final VoidCallback onRedo;
+  final VoidCallback onDelete;
+  final VoidCallback onRestore;
+  final VoidCallback onDeleteForever;
+
+  /// What a greyed control answers a tap with. Nothing to say on a note
+  /// that is merely not formattable yet.
+  final VoidCallback? onDisabledTap;
+
+  @override
+  Widget build(BuildContext context) {
+    // The pair appears together or not at all: making each control
+    // appear on its own would shift the whole row on every undo.
+    final rewinding = !readOnly && (canUndo || canRedo);
+    return _Strip(
+      children: [
+        _Circle(
+          icon: Icons.add_box_outlined,
+          name: 'Add',
+          onPressed: readOnly ? null : () => _openAddSheet(context),
+          onDisabledTap: onDisabledTap,
+        ),
+        _Circle(
+          icon: Icons.palette_outlined,
+          name: 'Colour',
+          onPressed: readOnly
+              ? null
+              // The palette sheet is F112's, which brings the note's
+              // colours with it.
+              : () => sayItIsNotBuiltYet(context, 'Colour'),
+          onDisabledTap: onDisabledTap,
+        ),
+        _Circle(
+          icon: Icons.text_format,
+          name: 'Formatting',
+          onPressed: readOnly || !canFormat ? null : onFormatting,
+          onDisabledTap: onDisabledTap,
+        ),
+        if (rewinding) ...[
+          _Circle(
+            icon: Icons.undo,
+            name: 'Undo',
+            onPressed: canUndo ? onUndo : null,
+            onDisabledTap: null,
+          ),
+          _Circle(
+            icon: Icons.redo,
+            name: 'Redo',
+            onPressed: canRedo ? onRedo : null,
+            onDisabledTap: null,
+          ),
+        ],
+        const Spacer(),
+        _Circle(
+          icon: Icons.more_vert,
+          name: 'More',
+          onPressed: () => _openMoreSheet(context),
+          onDisabledTap: null,
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openAddSheet(BuildContext context) {
+    return showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Every row here belongs to a unit that is not this one:
+            // the pictures to F116, the checkboxes to F114, and the
+            // drawing and the recording to nothing yet.
+            for (final what in const [
+              'Take photo',
+              'Add image',
+              'Drawing',
+              'Recording',
+              'Checkboxes',
+            ])
+              ListTile(
+                title: Text(what),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  sayItIsNotBuiltYet(context, what);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMoreSheet(BuildContext context) {
+    return showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: readOnly
+              ? [
+                  ListTile(
+                    title: const Text('Restore'),
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      onRestore();
+                    },
+                  ),
+                  ListTile(
+                    title: const Text('Delete forever'),
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      onDeleteForever();
+                    },
+                  ),
+                ]
+              : [
+                  ListTile(
+                    title: const Text('Delete'),
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      onDelete();
+                    },
+                  ),
+                  for (final what in const [
+                    'Search in note',
+                    'Copy',
+                    'Send',
+                    'Labels',
+                  ])
+                    ListTile(
+                      title: Text(what),
+                      onTap: () {
+                        Navigator.of(sheet).pop();
+                        sayItIsNotBuiltYet(context, what);
+                      },
+                    ),
+                ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The padding both strips share, so the swap keeps one shape.
+class _Strip extends StatelessWidget {
+  const _Strip({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(children: children),
+      ),
+    );
+  }
+}
+
+/// One permanently filled circle, named for the accessibility tree as
+/// well as for the tooltip — a tooltip does not reach it.
+class _Circle extends StatelessWidget {
+  const _Circle({
+    required this.icon,
+    required this.name,
+    required this.onPressed,
+    required this.onDisabledTap,
+  });
+
+  final IconData icon;
+  final String name;
+  final VoidCallback? onPressed;
+  final VoidCallback? onDisabledTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colours = Theme.of(context).colorScheme;
+    return SayWhyDisabled(
+      when: onPressed == null && onDisabledTap != null,
+      say: onDisabledTap ?? () {},
+      child: IconButton(
+        onPressed: onPressed,
+        tooltip: name,
+        style: IconButton.styleFrom(
+          backgroundColor: colours.surfaceContainerHighest,
+          shape: const CircleBorder(),
+        ),
+        icon: Icon(icon, semanticLabel: name),
+      ),
+    );
+  }
+}

@@ -11,6 +11,7 @@ An index. Each page below is the whole of its scope.
 | Page | What it covers |
 |---|---|
 | [`architecture/android-build.md`](architecture/android-build.md) | how the app is built and run: what packs the core's `.so`, the TLS verifier's two halves, and what the emulator does that looks like a bug |
+| [`architecture/editor.md`](architecture/editor.md) | writing one note: why no keystroke waits for the core, when a field may be written to, and what the platform does around a composing region |
 | [`slices/README.md`](../doc/slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
 
 What is *not* here, deliberately:
@@ -41,6 +42,9 @@ lib/core/                      the seam, and the only way to the core
   core_editor.dart   core_sync.dart                the typed extensions
   core_secrets.dart            the two named secret crossings
   secure_store_adapter.dart    the keystore behind the core's one port
+
+lib/notes/editor/              the note editor: one text field over the
+                               core's session, and the mapping under it
 
 test/support/                  the shared fake of that seam, the widget
                                harness over it, and the golden path read

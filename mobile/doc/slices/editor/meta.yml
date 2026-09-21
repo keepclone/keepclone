@@ -1,0 +1,23 @@
+id: editor
+title: The note editor — one text field over the core's session, the mapping between UTF-16 units and Unicode scalars, and the chrome around them
+
+owns:
+  - mobile/lib/notes/editor/**
+  - mobile/test/notes/editor/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - mobile/lib/core/**
+    why: >
+      Every keystroke leaves as a `Command.edit` and every redraw comes
+      from a `Command.note`, both over `CoreClient`; the operations and
+      the note are the generated values re-exported from the seam, so
+      the screen speaks the core's vocabulary with no second set of
+      models between them.
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/editor/editor.md
+  - mobile/doc/architecture/editor.md
