@@ -1,0 +1,98 @@
+import 'package:flutter/foundation.dart';
+
+import '../../core/core_bindings.dart';
+
+/// Which notes a person has selected on the list, by id.
+///
+/// **Ids, never cards.** A note another device edits arrives as a new
+/// `Card` under the same id, and a set of cards would hold the old one.
+///
+/// **Selecting is the set being non-empty**, not a flag beside it, so
+/// the two can never disagree: deselecting the last note is what leaves
+/// the mode, and so is a prune that empties the set.
+class NotesSelection extends ChangeNotifier {
+  Set<String> _ids = const {};
+
+  /// The selected ids, unmodifiable.
+  Set<String> get ids => _ids;
+
+  bool get isSelecting => _ids.isNotEmpty;
+
+  int get count => _ids.length;
+
+  bool contains(String noteId) => _ids.contains(noteId);
+
+  /// Adds [noteId]: the long press that starts a selection or adds to
+  /// one. A long press never deselects — a tap does.
+  void select(String noteId) => _replace({..._ids, noteId});
+
+  /// Adds [noteId], or takes it out if it is already in.
+  void toggle(String noteId) {
+    final next = {..._ids};
+    if (!next.remove(noteId)) next.add(noteId);
+    _replace(next);
+  }
+
+  /// Leaves the mode: the close control and the system back.
+  void clear() => _replace(const {});
+
+  /// Holds exactly [noteIds] — what a run that was partly refused leaves
+  /// behind, so the person can try those again.
+  void holdOnly(Iterable<String> noteIds) => _replace({...noteIds});
+
+  /// Drops every selected id the view no longer holds.
+  ///
+  /// Called on every redraw with the ids the view answered, which is what
+  /// ends the mode after an archive or a trash: the notes leave the view,
+  /// they leave the selection, and an empty selection is not selecting.
+  /// Nothing clears it explicitly.
+  void keepOnly(Iterable<String> visibleNoteIds) {
+    if (_ids.isEmpty) return;
+    final visible = visibleNoteIds.toSet();
+    final kept = _ids.where(visible.contains).toSet();
+    if (kept.length == _ids.length) return;
+    _replace(kept);
+  }
+
+  void _replace(Set<String> next) {
+    if (setEquals(next, _ids)) return;
+    _ids = Set.unmodifiable(next);
+    notifyListeners();
+  }
+}
+
+/// Whether the pin control unpins: true only when every selected card is
+/// already pinned.
+///
+/// **The one place a card's own `pinned` is read.** The list's sections
+/// come from `pinned_count` and never from here; what this answers is
+/// which value a press sets. Pin sets a value over the whole selection
+/// rather than toggling each note, so a mixed selection pins everything
+/// — ten toggles would invert each note instead of doing what was
+/// pressed, which is Keep's behaviour and the frontend's.
+bool everySelectedIsPinned(List<Card> cards, Set<String> selected) {
+  final chosen = cards.where((card) => selected.contains(card.id));
+  return chosen.isNotEmpty && chosen.every((card) => card.pinned);
+}
+
+/// The colour every selected card wears, or null when they disagree or
+/// wear none — which the colour sheet shows as `Default` ticked.
+///
+/// Only the sheet's tick is seeded from this; nothing is written from
+/// it. Compared without regard to case for the reason the palette
+/// matches that way: a note carrying a lower-case hex is wearing that
+/// swatch, and the value is kept verbatim (ADR-0033).
+String? sharedColourOf(List<Card> cards, Set<String> selected) {
+  String? shared;
+  var first = true;
+  for (final card in cards.where((card) => selected.contains(card.id))) {
+    final colour = card.colour?.toUpperCase();
+    if (first) {
+      shared = colour;
+      first = false;
+    } else if (colour != shared) {
+      return null;
+    }
+  }
+  return shared;
+}

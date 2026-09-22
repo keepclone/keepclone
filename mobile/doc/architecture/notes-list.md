@@ -21,7 +21,7 @@ SD  a view, from a screen opening to the screen going
  screen              OpenNotesView                 core
  ────────────────────────────────────────────────────────────────────
   initState ───────▶ settings() ──────────────────▶ Settings
-                     open(device.noteSort) ───────▶ ViewOpened{ id }
+                     open(sort, filter) ──────────▶ ViewOpened{ id }
                      ViewCount ───────────────────▶ Counted{ count,
                                                              pinned }
                      ViewWindow(id, 0, count) ────▶ Window{ cards }
@@ -74,6 +74,10 @@ arrived meanwhile union into one and drain once.
 stops updating.** Both are tests, because `F118` through `F121` each add
 push sites to this screen. One call — `_pushAndDrainOnReturn` — is what
 makes it hard to have one without the other.
+
+**Pauses nest.** A batch pauses too (below), and the colour sheet's taps
+can start a second run before the first has finished; the view drains
+when the last pause is lifted, not the first.
 
 ## How much of the view is asked for
 
@@ -182,10 +186,14 @@ The header exists if and only if `pinnedCount > 0`, and there is no
 claims there is more below it.
 
 `pinned_count` is what sections the list. **`Card.pinned` is never
-read**: no card in Keep or in the client this replaces carries a pin
-marker, and a windowed shell that scanned for the boundary would be
-re-deriving an answer the core already gave. A grep for `.pinned`
-under this slice is what a reviewer asks, and it answers nothing.
+read to section it**: no card in Keep or in the client this replaces
+carries a pin marker, and a windowed shell that scanned for the boundary
+would be re-deriving an answer the core already gave. It is read in
+exactly one function, `everySelectedIsPinned` in `selection.dart`, which
+answers a different question — whether the batch bar's pin sets `true`
+or `false` over the selection — and has no other source: no message
+says which of a set of notes are pinned. A grep for `.pinned` under this
+slice answers that one file.
 
 ## The extent is the packed height, and the scrollbar is honest
 
@@ -241,13 +249,139 @@ dimensions on the core's own `CardAttachment` and never from a byte
 after — which is why the space is computed in this unit and `F116` fills
 it.
 
-Three other positions are slots and nothing more, each named in the code
-that leaves it: the banner above the first sliver and one `AppBar` action
-(`F115`), and the drawer's tiles for the Archive and the label filters
-(`F118`), Labels and Trash (`F120`) and Settings (`F121`). The drawer is
-drawn whole so that each of those units changes one tile rather than
+The drawer's remaining tiles are slots and nothing more: Labels, Create
+new label and Trash (`F120`) and Settings (`F121`). The drawer is drawn
+whole so that each of those units changes one tile rather than
 re-laying the drawer out; a tile that is not built yet answers a tap by
 saying so.
+
+## Selecting notes
+
+A long press selects a card; while anything is selected a tap adds or
+removes rather than opening the editor, the app bar is the batch bar,
+the plus is gone and the drawer's edge swipe is off. The close control
+and the system back both clear the selection — `PopScope` is the only
+pop this screen intercepts.
+
+**The selection holds ids and never cards**, and selecting *is* the set
+being non-empty, so no flag can disagree with it. Every redraw prunes it
+to the ids the view answered, which is what ends the mode after an
+archive or a trash: the notes leave the view, they leave the selection,
+and an empty selection is not selecting. Nothing clears it explicitly.
+
+**Selection is not a layout input.** The border is the side of the
+card's own `Card.shape`, which a `Material` strokes inside the box it
+was given, so a selected card is exactly as tall as an unselected one
+and `NoteCardGeometry` never hears about it. A test measures the
+card's own `Material` before and after — not the `NoteCard`, whose rect
+is the grid's slot and stays the same whatever is drawn inside it.
+
+### A card's long press is one recognizer
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/widgets/note_card.dart
+```
+
+The press hangs off one `GestureDetector.onLongPressStart`, not
+`InkWell.onLongPress`. A detector builds a single long-press recognizer
+for the whole `onLongPress*` family, so dragging a card adds its move
+and end callbacks to the recognizer that selects. A second recognizer
+beside it — `InkWell`'s — enters the same gesture arena and one of the
+two loses: press-to-select and hold-and-move-to-drag stop being one
+gesture.
+
+## A batch is one command per note, drained once
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/act_on_selection.dart
+    - mobile/lib/notes/list/notes_list_screen.dart
+```
+
+The core has no command over a set of notes and no reply that reports a
+partial outcome: `SetPinned`, `SetArchived`, `SetColour` and `Trash`
+each name one note and answer `Done` or `Refused`. A batch is therefore
+`actOnEach` — one command per selected note, **every note attempted
+whatever the one before it answered**, and a `BatchOutcome` composed
+from the replies: what was applied, and what was refused with the
+reason.
+
+Every write reprojects every open view, so *n* commands raise up to *n*
+`ViewChanged`. The screen pauses the view around the whole run and
+resumes it in a `finally`, which turns them into one `ViewCount` and one
+`ViewWindow` — and a run that throws cannot leave the list paused for
+ever. Both are tests. The account route resumes in a `finally` for the
+same reason: pauses are counted, and one a thrown route left standing
+would keep the list quiet for good.
+
+A run, or a sort being stored, can outlive the screen — a sign-out
+mid-batch takes the screen away while replies are still out. What lands
+afterwards touches neither the selection nor the view: both were
+disposed with the screen, and notifying either would throw.
+
+What a run that was partly refused leaves: what applied stays, the
+selection holds exactly the refused notes (so the person can try them
+again), and one sentence says how many could not be done. `SignedOut`
+and `AccountFull` get their own sentence; nothing the core answered is
+rendered.
+
+Pin sets a value and never toggles per note: a mixed selection pins,
+and only an all-pinned one unpins. Archive and trash say what they did
+with an `Undo`, which runs the same batch the other way over the ids
+the first one **applied**, as its `BatchOutcome` answered them — never
+the selection, which has emptied itself by the time anyone presses it.
+The notice goes by itself: a snackbar carrying an action persists
+unless told otherwise, and an `Undo` still up after the editor was
+opened and closed would take back a decision long since made. Trashing
+asks first, naming the account's window as `TrashWindow` answers it,
+and sends nothing but that read until the answer is yes.
+
+The colour sheet is a modal bottom sheet, not a route: the list stays
+visible under it, so it does not go through `_pushAndDrainOnReturn`. It
+applies live and stays open, and each tap is a run of its own.
+
+### The label sheet has nothing to seed it from
+
+The sheet is built (`widgets/label_sheet.dart`, tri-state over the
+untrashed labels, answered by label id) and the batch bar does not offer
+it. To tick, dash or empty a row it has to know which selected notes
+carry each label, **by id**, and nothing the core answers says so: a
+`Card` and a `Note` both carry label *names*, resolved through the alias
+chain, and `Labels` carries ids and names. Matching the two would be
+comparing label names in Dart, which is the core's fold to make
+(`core/doc/architecture/application-api.md`). The missing piece is a
+message, and it is the core's.
+
+## One screen, several destinations
+
+The drawer's Notes, Archive and one row per untrashed label each set a
+`NotesDestination` — a `ViewFilter` and the title the app bar shows —
+on the one `NotesListScreen`. No route is pushed. A view's sort and
+filter are fixed when it is opened, so choosing a destination, or a
+sort from the sort sheet, is `OpenNotesView.showAnother`: the id is
+cleared before anything is sent, the cards go with it, the old view is
+closed and the new one opened. Clearing the id first is what makes a
+window answer still in flight for the old view fail the generation
+check, exactly as a re-open's does — a test holds the old view's count
+answer across a swap and sees it dropped.
+
+A destination chosen while the first open is still in flight is
+recorded and the open in flight asks again when its answer lands, so
+the view that ends up open is the last one asked for and the one it
+replaced is closed.
+
+The labels are drawn in the order `Labels` answered them — the core's
+fold, merged and purged ids already out — and only a label carrying
+`trashed` is dropped. They are read at start and each time the drawer
+opens. A label that stops existing while its view is open is not
+special-cased: the view goes empty and says `Nothing in <name>`.
+
+The sort sheet sends `SetNoteSort`, which writes this device's setting
+and re-sorts no open view; the screen then re-opens its view under the
+sort chosen. The sort already in force writes and re-opens nothing.
 
 ## Where the recovery kit is offered from
 

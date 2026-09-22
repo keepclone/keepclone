@@ -152,11 +152,12 @@ abstract final class NoteCardGeometry {
 /// note's own text as the editor renders it, and up to three of its
 /// labels.
 ///
-/// **That is everything it shows.** It offers no way to pin or archive
-/// the note, and says nothing about either state: both are the editor's,
-/// one tap away. Keep's cards carry neither control either. What says a
-/// note is pinned is the section it sits in, which is the core's
-/// `pinned_count` and never this card's own flag.
+/// **That is everything it shows.** It carries no control to pin or
+/// archive the note, and says nothing about either state: both are the
+/// editor's, one tap away, and the batch bar's over a selection. Keep's
+/// cards carry neither control either. What says a note is pinned is the
+/// section it sits in, which is the core's `pinned_count` and never this
+/// card's own flag.
 ///
 /// Everything it draws comes from the one `Card` the core answered and
 /// the two plans measured for it, and it reads nothing else. That is
@@ -185,6 +186,8 @@ class NoteCard extends StatelessWidget {
     required this.preview,
     required this.attachments,
     required this.onTap,
+    this.selected = false,
+    this.onLongPressStart,
   });
 
   final core.Card card;
@@ -199,44 +202,88 @@ class NoteCard extends StatelessWidget {
 
   final VoidCallback onTap;
 
+  /// Whether the card is in the selection, which is a border and nothing
+  /// else.
+  ///
+  /// **Selection is not a layout input.** The border is the side of the
+  /// card's own shape, which a `Material` strokes inside the box it was
+  /// given, so a selected card is exactly as tall as an unselected one
+  /// and [NoteCardGeometry] never hears about it.
+  final bool selected;
+
+  /// The long press that starts a selection.
+  ///
+  /// Hung off one `GestureDetector` rather than `InkWell.onLongPress`:
+  /// a detector builds a single long-press recognizer for the whole
+  /// `onLongPress*` family, so dragging a card (`F119`) adds its move
+  /// and end to the recognizer that selects rather than a second one
+  /// that loses the gesture arena to it.
+  final GestureLongPressStartCallback? onLongPressStart;
+
+  /// The corner Material 3 gives a card. Stated because a selected card
+  /// has to name its shape to carry a side, and an unselected one wears
+  /// the same shape so that the two differ by the border alone.
+  static const _cornerRadius = 12.0;
+
+  static const _selectedBorderWidth = 2.0;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      margin: NoteCardGeometry.margin,
-      color: NotePalette.surfaceOf(card.colour, theme.colorScheme.brightness),
-      // Cleared so the card paints the swatch rather than something near
-      // it. `Material` blends `surfaceTintColor` in at the card's
-      // elevation, and a colour that is nearly the one asked for is
-      // invisible in light and enough to miss a contrast bar in dark.
-      surfaceTintColor: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: NoteCardGeometry.padding,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (attachments.rows.isNotEmpty) ...[
-                ReservedAttachmentBoxes(plan: attachments),
-                const SizedBox(height: NoteCardGeometry.attachmentGridGap),
-              ],
-              Text(
-                card.title.isEmpty ? NoteCardGeometry.untitled : card.title,
-                style: theme.textTheme.titleMedium,
+    return Semantics(
+      // A border is a state only a sighted person can read.
+      selected: selected,
+      child: GestureDetector(
+        onLongPressStart: onLongPressStart,
+        child: Card(
+          margin: NoteCardGeometry.margin,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(_cornerRadius),
+            side: selected
+                ? BorderSide(
+                    color: theme.colorScheme.primary,
+                    width: _selectedBorderWidth,
+                  )
+                : BorderSide.none,
+          ),
+          color: NotePalette.surfaceOf(
+            card.colour,
+            theme.colorScheme.brightness,
+          ),
+          // Cleared so the card paints the swatch rather than something near
+          // it. `Material` blends `surfaceTintColor` in at the card's
+          // elevation, and a colour that is nearly the one asked for is
+          // invisible in light and enough to miss a contrast bar in dark.
+          surfaceTintColor: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: NoteCardGeometry.padding,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (attachments.rows.isNotEmpty) ...[
+                    ReservedAttachmentBoxes(plan: attachments),
+                    const SizedBox(height: NoteCardGeometry.attachmentGridGap),
+                  ],
+                  Text(
+                    card.title.isEmpty ? NoteCardGeometry.untitled : card.title,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: NoteCardGeometry.titleGap),
+                  CardPreviewView(plan: preview),
+                  if (card.labels.isNotEmpty ||
+                      attachments.holdsSomethingToPlay) ...[
+                    const SizedBox(height: NoteCardGeometry.labelStripGap),
+                    _LabelStrip(
+                      labels: card.labels,
+                      plays: attachments.holdsSomethingToPlay,
+                    ),
+                  ],
+                ],
               ),
-              const SizedBox(height: NoteCardGeometry.titleGap),
-              CardPreviewView(plan: preview),
-              if (card.labels.isNotEmpty ||
-                  attachments.holdsSomethingToPlay) ...[
-                const SizedBox(height: NoteCardGeometry.labelStripGap),
-                _LabelStrip(
-                  labels: card.labels,
-                  plays: attachments.holdsSomethingToPlay,
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),

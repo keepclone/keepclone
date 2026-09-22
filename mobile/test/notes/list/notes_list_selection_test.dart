@@ -1,0 +1,903 @@
+import 'dart:async';
+
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart' hide Card;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/notes/editor/note_editor_screen.dart';
+import 'package:keepclone/notes/list/notes_list_screen.dart';
+import 'package:keepclone/notes/list/widgets/note_card.dart';
+
+import '../../support/core_harness.dart';
+import '../../support/fake_core_client.dart';
+
+/// A phone-sized window, tall enough that the drawer is drawn whole.
+const _screen = Size(400, 900);
+
+/// One note as this test's core keeps it.
+final class _Note {
+  _Note(this.id, {this.pinned = false, this.archived = false, this.labelId});
+
+  final String id;
+  bool pinned;
+  bool archived;
+  bool trashed = false;
+  String? colour;
+  final String? labelId;
+
+  Card get card => Card(
+    id: id,
+    title: id,
+    preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
+    pinned: pinned,
+    colour: colour,
+    labels: const [],
+    showsCheckboxes: false,
+    attachments: const [],
+  );
+}
+
+/// A core small enough to read: notes that a write changes, views that
+/// a filter selects from, and one `ViewChanged` raised per write before
+/// its reply — which is how the real core reprojects every open view.
+///
+/// Which notes a filter admits and the pinned-first order are this
+/// fake's, standing in for the core's; the screen under test decides
+/// neither.
+final class _Keep {
+  _Keep(this.notes);
+
+  final List<_Note> notes;
+
+  /// Notes whose every write is refused.
+  final refusing = <String>{};
+
+  /// What those refusals say; `NoSuchNote` unless a test says otherwise.
+  Failure? refusingWith;
+
+  /// Every command throws, as a core that is gone does.
+  var gone = false;
+
+  var trashWindowDays = 14;
+
+  final labels = const [
+    Label(id: 'l-work', name: 'Work', trashed: false),
+    Label(id: 'l-gone', name: 'Gone', trashed: true),
+  ];
+
+  var _opened = 0;
+  final _filters = <String, ViewFilter>{};
+
+  late final core = FakeCoreClient(answering: _answer);
+
+  String get viewId => 'view-$_opened';
+
+  List<_Note> _in(ViewFilter filter) {
+    final held = notes.where(
+      (note) =>
+          !note.trashed &&
+          switch (filter) {
+            ViewFilter_Notes() => !note.archived,
+            ViewFilter_Archive() => note.archived,
+            ViewFilter_Label(:final labelId) =>
+              !note.archived && note.labelId == labelId,
+            ViewFilter_Trash() => false,
+          },
+    );
+    return [
+      ...held.where((note) => note.pinned),
+      ...held.where((note) => !note.pinned),
+    ];
+  }
+
+  Reply _answer(Command command) {
+    if (gone && _isWrite(command)) throw StateError('the core is gone');
+    return switch (command) {
+      Command_Settings() => const Reply.settings(
+        settings: Settings(
+          account: AccountSettings(
+            trashWindowDays: 7,
+            snapshotCadenceSeconds: 60,
+            recoveryKitSaved: true,
+          ),
+          device: DeviceSettings(noteSort: ViewSort.manual()),
+        ),
+      ),
+      Command_Labels() => Reply.labels(labels: labels),
+      Command_TrashWindow() => Reply.trashWindow(days: trashWindowDays),
+      Command_OpenView(:final filter) => _open(filter),
+      Command_CloseView() => const Reply.viewClosed(),
+      Command_ViewCount(:final viewId) => _count(viewId),
+      Command_ViewWindow(:final viewId, :final offset, :final count) =>
+        Reply.window(
+          cards: [
+            for (final note in _in(_filters[viewId]!).skip(offset).take(count))
+              note.card,
+          ],
+        ),
+      Command_SetPinned(:final noteId, :final pinned) => _write(
+        noteId,
+        (note) => note.pinned = pinned,
+      ),
+      Command_SetArchived(:final noteId, :final archived) => _write(
+        noteId,
+        (note) => note.archived = archived,
+      ),
+      Command_SetColour(:final noteId, :final colour) => _write(
+        noteId,
+        (note) => note.colour = colour,
+      ),
+      Command_Trash(:final noteId) => _write(
+        noteId,
+        (note) => note.trashed = true,
+      ),
+      Command_Restore(:final noteId) => _write(
+        noteId,
+        (note) => note.trashed = false,
+      ),
+      _ => const Reply.done(),
+    };
+  }
+
+  static bool _isWrite(Command command) =>
+      command is Command_SetPinned ||
+      command is Command_SetArchived ||
+      command is Command_SetColour ||
+      command is Command_Trash;
+
+  Reply _open(ViewFilter filter) {
+    _filters['view-${++_opened}'] = filter;
+    return Reply.viewOpened(viewId: viewId);
+  }
+
+  Reply _count(String viewId) {
+    final held = _in(_filters[viewId]!);
+    return Reply.counted(
+      count: held.length,
+      pinnedCount: held.where((note) => note.pinned).length,
+    );
+  }
+
+  Reply _write(String noteId, void Function(_Note note) change) {
+    if (refusing.contains(noteId)) {
+      return Reply.refused(
+        failure: refusingWith ?? Failure.noSuchNote(noteId: noteId),
+      );
+    }
+    change(notes.firstWhere((note) => note.id == noteId));
+    changed();
+    return const Reply.done();
+  }
+
+  /// What the core raises for the open view when anything moved in it.
+  void changed() => core.raisesNext.add(
+    CoreEvent.viewChanged(
+      viewId: viewId,
+      from: 0,
+      to: notes.length,
+      origin: const Origin.local(commandId: 1),
+    ),
+  );
+
+  /// Another device's write: raised now, with no command of this
+  /// screen's under it.
+  void changedElsewhere() => core.raise(
+    CoreEvent.viewChanged(
+      viewId: viewId,
+      from: 0,
+      to: notes.length,
+      origin: const Origin.remote(),
+    ),
+  );
+
+  /// Commands sent since [from], by type.
+  List<T> sentSince<T extends Command>(int from) =>
+      core.commands.skip(from).whereType<T>().toList();
+}
+
+Future<void> _pump(WidgetTester tester, _Keep keep) async {
+  tester.view.physicalSize = _screen;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await CoreHarness(
+    core: keep.core,
+  ).pump(tester, (core) => NotesListScreen(core: core, onAccount: () async {}));
+}
+
+/// A core whose replies to the commands [withholds] picks are held until
+/// [release]: what a reply that lands after the screen went looks like.
+final class _Withholding implements CoreClient {
+  _Withholding(this._core, this.withholds);
+
+  final FakeCoreClient _core;
+  final bool Function(Command command) withholds;
+  final _gate = Completer<void>();
+
+  @override
+  Stream<CoreEvent> get events => _core.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = _core.send(command);
+    if (!withholds(command)) return sent;
+    return Sent(sent.commandId, _gate.future.then((_) => sent.reply));
+  }
+
+  void release() => _gate.complete();
+}
+
+/// The screen over any core, and an account route that may throw.
+Future<void> _pumpOver(
+  WidgetTester tester,
+  CoreClient core, {
+  Future<void> Function()? onAccount,
+}) async {
+  tester.view.physicalSize = _screen;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: NotesListScreen(core: core, onAccount: onAccount ?? () async {}),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _select(WidgetTester tester, List<String> ids) async {
+  await tester.longPress(find.text(ids.first));
+  await tester.pumpAndSettle();
+  for (final id in ids.skip(1)) {
+    await tester.tap(find.text(id));
+    await tester.pumpAndSettle();
+  }
+}
+
+Future<void> _overflow(WidgetTester tester, String entry) async {
+  await tester.tap(find.byTooltip('More options'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(entry));
+  await tester.pumpAndSettle();
+}
+
+bool _isSelected(WidgetTester tester, String id) => tester
+    .widget<NoteCard>(
+      find.ancestor(of: find.text(id), matching: find.byType(NoteCard)),
+    )
+    .selected;
+
+Future<void> _openTheDrawerAndTap(WidgetTester tester, String entry) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(entry));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('selection', () {
+    testWidgets('a long press selects that card and the bar counts it', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b')]);
+      await _pump(tester, keep);
+
+      await tester.longPress(find.text('a'));
+      await tester.pumpAndSettle();
+
+      check(_isSelected(tester, 'a')).isTrue();
+      check(_isSelected(tester, 'b')).isFalse();
+      expect(find.byTooltip('Cancel selection'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+    });
+
+    testWidgets('a tap while selecting adds and removes, and opens nothing', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+      expect(find.text('2'), findsOneWidget);
+
+      await tester.tap(find.text('b'));
+      await tester.pumpAndSettle();
+
+      check(_isSelected(tester, 'b')).isFalse();
+      expect(find.text('1'), findsOneWidget);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+      check(keep.core.commands.whereType<Command_OpenNote>()).isEmpty();
+    });
+
+    testWidgets('deselecting the last note leaves the mode', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a']);
+
+      await tester.tap(find.text('a'));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+      expect(find.text('Notes'), findsOneWidget);
+    });
+
+    testWidgets('the close control leaves the mode', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a']);
+
+      await tester.tap(find.byTooltip('Cancel selection'));
+      await tester.pumpAndSettle();
+
+      check(_isSelected(tester, 'a')).isFalse();
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+    });
+
+    testWidgets('the system back leaves the mode, not the screen', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a']);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+      expect(find.byType(NotesListScreen), findsOneWidget);
+    });
+
+    testWidgets('the plus and the drawer swipe are off while selecting', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      check(
+        tester
+            .widget<Scaffold>(find.byType(Scaffold))
+            .drawerEnableOpenDragGesture,
+      ).isTrue();
+
+      await _select(tester, ['a']);
+
+      expect(find.byType(FloatingActionButton), findsNothing);
+      check(
+        tester
+            .widget<Scaffold>(find.byType(Scaffold))
+            .drawerEnableOpenDragGesture,
+      ).isFalse();
+    });
+
+    testWidgets('a note trashed on another device leaves the selection', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+
+      keep.notes.first.trashed = true;
+      keep.changedElsewhere();
+      await tester.pumpAndSettle();
+
+      expect(find.text('1'), findsOneWidget);
+      check(_isSelected(tester, 'b')).isTrue();
+    });
+
+    testWidgets('a selected card is exactly as tall as an unselected one', (
+      tester,
+    ) async {
+      // The card's own Material, not the NoteCard: the grid fixes the
+      // slot, so a card drawn shorter inside it would leave the slot's
+      // rect unchanged.
+      final drawn = find
+          .descendant(
+            of: find.byType(NoteCard),
+            matching: find.byType(Material),
+          )
+          .first;
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      final before = tester.getRect(drawn);
+
+      await _select(tester, ['a']);
+
+      check(tester.getRect(drawn)).equals(before);
+    });
+  });
+
+  group('a batch', () {
+    testWidgets('sends one command per note and redraws the view once', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b', 'c']);
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep.sentSince<Command_SetPinned>(from).map((c) => c.noteId),
+      ).unorderedEquals(['a', 'b', 'c']);
+      check(
+        keep.sentSince<Command_SetPinned>(from).every((c) => c.pinned),
+      ).isTrue();
+      check(keep.sentSince<Command_ViewCount>(from)).length.equals(1);
+      check(keep.sentSince<Command_ViewWindow>(from)).length.equals(1);
+      // And after the last of them: drained once the run ended, not
+      // somewhere inside it.
+      check(
+        keep.core.commands.lastIndexWhere((c) => c is Command_SetPinned),
+      ).isLessThan(
+        keep.core.commands.lastIndexWhere((c) => c is Command_ViewCount),
+      );
+      expect(find.text('Pinned'), findsOneWidget);
+    });
+
+    testWidgets('a mixed selection pins rather than inverting', (tester) async {
+      final keep = _Keep([_Note('a', pinned: true), _Note('b')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep.sentSince<Command_SetPinned>(from).map((c) => c.pinned),
+      ).deepEquals([true, true]);
+    });
+
+    testWidgets('an all-pinned selection offers and performs unpin', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a', pinned: true), _Note('b', pinned: true)]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.byTooltip('Unpin'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep.sentSince<Command_SetPinned>(from).map((c) => c.pinned),
+      ).deepEquals([false, false]);
+      expect(find.text('Pinned'), findsNothing);
+    });
+
+    testWidgets('a refused note is said and left selected, the rest '
+        'applied', (tester) async {
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')])
+        ..refusing.add('b');
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b', 'c']);
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      check(keep.sentSince<Command_SetPinned>(from)).length.equals(3);
+      check(
+        keep.notes.where((note) => note.pinned).map((note) => note.id),
+      ).unorderedEquals(['a', 'c']);
+      expect(
+        find.text('1 note could not be pinned. Try again.'),
+        findsOneWidget,
+      );
+      expect(find.text('1'), findsOneWidget);
+      check(_isSelected(tester, 'b')).isTrue();
+      check(_isSelected(tester, 'a')).isFalse();
+      check(_isSelected(tester, 'c')).isFalse();
+    });
+
+    testWidgets('a run refused as signed out says so, not a count', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b')])
+        ..refusing.add('b')
+        ..refusingWith = const Failure.signedOut();
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('This device is no longer signed in to the account.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a run refused as account full says so, not a count', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b')])
+        ..refusing.add('b')
+        ..refusingWith = const Failure.accountFull();
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'This account is full. Empty the trash, or remove some pictures.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the Undo notice goes by itself', (tester) async {
+      // Archive two notes, go and do something else: an Undo still on
+      // screen minutes later would take back a decision long since made.
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+      await _overflow(tester, 'Archive');
+      expect(find.text('Undo'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Undo'), findsNothing);
+      expect(find.text('2 notes archived'), findsNothing);
+    });
+
+    testWidgets('a run whose screen went meanwhile touches nothing', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b')])..refusing.add('b');
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetPinned,
+      );
+      await _pumpOver(tester, withheld);
+      await _select(tester, ['a', 'b']);
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      check(tester.takeException()).isNull();
+    });
+
+    testWidgets('a run that throws leaves the view live', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a']);
+      keep.gone = true;
+
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('The app could not reach its own core. Try again.'),
+        findsOneWidget,
+      );
+      keep.notes.add(_Note('b'));
+      keep.changedElsewhere();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteCard), findsNWidgets(2));
+    });
+
+    testWidgets('archiving says so, and Undo un-archives exactly those', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+
+      await _overflow(tester, 'Archive');
+
+      expect(find.text('2 notes archived'), findsOneWidget);
+      expect(find.byTooltip('Cancel selection'), findsNothing);
+      expect(find.byType(NoteCard), findsOneWidget);
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      final undone = keep.sentSince<Command_SetArchived>(from);
+      check(undone.map((c) => c.noteId)).unorderedEquals(['a', 'b']);
+      check(undone.every((c) => !c.archived)).isTrue();
+      expect(find.byType(NoteCard), findsNWidgets(3));
+    });
+
+    testWidgets('trashing asks first, naming the account\'s window', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+      final from = keep.core.commands.length;
+
+      await _overflow(tester, 'Delete');
+
+      expect(find.text('Delete 2 notes?'), findsOneWidget);
+      expect(find.textContaining('after 14 days'), findsOneWidget);
+      // Asking reads the window and writes nothing: a trash sent before
+      // the answer would already have moved the notes.
+      check(
+        keep.core.commands.skip(from),
+      ).deepEquals([const Command.trashWindow()]);
+    });
+
+    testWidgets('cancelling the question sends nothing', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a']);
+      final from = keep.core.commands.length;
+      await _overflow(tester, 'Delete');
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep.core.commands.skip(from),
+      ).deepEquals([const Command.trashWindow()]);
+      check(_isSelected(tester, 'a')).isTrue();
+    });
+
+    testWidgets('trashing moves them, and Undo restores exactly those', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'c']);
+      await _overflow(tester, 'Delete');
+
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 notes moved to trash'), findsOneWidget);
+      check(
+        keep.core.commands.whereType<Command_Trash>().map((c) => c.noteId),
+      ).unorderedEquals(['a', 'c']);
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep.sentSince<Command_Restore>(from).map((c) => c.noteId),
+      ).unorderedEquals(['a', 'c']);
+      expect(find.byType(NoteCard), findsNWidgets(3));
+    });
+  });
+
+  group('the colour sheet', () {
+    testWidgets('each tap writes to every selected note and it stays open', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('b'), _Note('c')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a', 'b']);
+      await tester.tap(find.byTooltip('Colour'));
+      await tester.pumpAndSettle();
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.byTooltip('Mint'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Sage'));
+      await tester.pumpAndSettle();
+
+      final written = keep.sentSince<Command_SetColour>(from);
+      check(written).length.equals(4);
+      check(written.take(2).map((c) => c.noteId)).unorderedEquals(['a', 'b']);
+      check(
+        written.map((c) => c.colour).toSet(),
+      ).deepEquals({'#E2F6D3', '#B4DDD3'});
+      expect(find.text('Colour'), findsOneWidget);
+    });
+
+    testWidgets('it seeds its tick from the colour the selection wears', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a')..colour = '#E2F6D3', _Note('b')]);
+      await _pump(tester, keep);
+      await _select(tester, ['a']);
+
+      await tester.tap(find.byTooltip('Colour'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byTooltip('Mint'),
+          matching: find.byIcon(Icons.check),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('the sort', () {
+    testWidgets('is stored and the view re-opened under it', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.byTooltip('Sort order'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Title'));
+      await tester.pumpAndSettle();
+
+      check(
+        keep.sentSince<Command_SetNoteSort>(from).single.sort,
+      ).equals(const ViewSort.title(zToA: false));
+      check(
+        keep.sentSince<Command_CloseView>(from).single.viewId,
+      ).equals('view-1');
+      final reopened = keep.sentSince<Command_OpenView>(from).single;
+      check(reopened.sort).equals(const ViewSort.title(zToA: false));
+      check(reopened.filter).equals(const ViewFilter.notes());
+      expect(find.byType(NoteCard), findsOneWidget);
+    });
+
+    testWidgets('a sort stored after the screen went re-opens nothing', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a')]);
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetNoteSort,
+      );
+      await _pumpOver(tester, withheld);
+      await tester.tap(find.byTooltip('Sort order'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Title'));
+      await tester.pump();
+      final opened = keep.core.commands.whereType<Command_OpenView>().length;
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      check(tester.takeException()).isNull();
+      check(
+        keep.core.commands.whereType<Command_OpenView>().length,
+      ).equals(opened);
+    });
+
+    testWidgets('the sort already in force writes and re-opens nothing', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+      final from = keep.core.commands.length;
+
+      await tester.tap(find.byTooltip('Sort order'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Manual'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      check(keep.sentSince<Command_SetNoteSort>(from)).isEmpty();
+      check(keep.sentSince<Command_OpenView>(from)).isEmpty();
+    });
+  });
+
+  group('the destinations', () {
+    testWidgets('Archive closes the notes and opens the archive, titled', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a'), _Note('z', archived: true)]);
+      await _pump(tester, keep);
+      final from = keep.core.commands.length;
+
+      await _openTheDrawerAndTap(tester, 'Archive');
+
+      check(
+        keep.sentSince<Command_CloseView>(from).single.viewId,
+      ).equals('view-1');
+      check(
+        keep.sentSince<Command_OpenView>(from).single.filter,
+      ).equals(const ViewFilter.archive());
+      expect(find.widgetWithText(AppBar, 'Archive'), findsOneWidget);
+      expect(find.text('z'), findsOneWidget);
+      expect(find.text('a'), findsNothing);
+    });
+
+    testWidgets('a label shows its notes under its name', (tester) async {
+      final keep = _Keep([_Note('a'), _Note('w', labelId: 'l-work')]);
+      await _pump(tester, keep);
+
+      await _openTheDrawerAndTap(tester, 'Work');
+
+      check(
+        keep.core.commands.whereType<Command_OpenView>().last.filter,
+      ).equals(const ViewFilter.label(labelId: 'l-work'));
+      expect(find.widgetWithText(AppBar, 'Work'), findsOneWidget);
+      expect(find.text('w'), findsOneWidget);
+      expect(find.text('a'), findsNothing);
+    });
+
+    testWidgets('a trashed label is not in the drawer', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Work'), findsOneWidget);
+      expect(find.text('Gone'), findsNothing);
+    });
+
+    testWidgets('an empty archive and an empty label say so', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      await _pump(tester, keep);
+
+      await _openTheDrawerAndTap(tester, 'Archive');
+      expect(find.text('Nothing in Archive'), findsOneWidget);
+
+      await _openTheDrawerAndTap(tester, 'Work');
+      expect(find.text('Nothing in Work'), findsOneWidget);
+    });
+
+    testWidgets('and back on the notes, an empty account still says '
+        'No notes yet', (tester) async {
+      final keep = _Keep([_Note('z', archived: true)]);
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Archive');
+
+      await _openTheDrawerAndTap(tester, 'Notes');
+
+      expect(find.text('No notes yet'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Notes'), findsOneWidget);
+    });
+
+    testWidgets('an account route that throws leaves the view live', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a')]);
+      await _pumpOver(
+        tester,
+        keep.core,
+        onAccount: () async => throw StateError('the route would not open'),
+      );
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Account'),
+        100,
+        scrollable: find.descendant(
+          of: find.byType(Drawer),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(find.text('Account'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Your account could not be opened. Try again.'),
+        findsOneWidget,
+      );
+
+      keep.notes.add(_Note('b'));
+      keep.changedElsewhere();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NoteCard), findsNWidgets(2));
+    });
+
+    testWidgets('the archive\'s bar unarchives and says so', (tester) async {
+      final keep = _Keep([
+        _Note('y', archived: true),
+        _Note('z', archived: true),
+      ]);
+      await _pump(tester, keep);
+      await _openTheDrawerAndTap(tester, 'Archive');
+      await _select(tester, ['y', 'z']);
+      final from = keep.core.commands.length;
+
+      await _overflow(tester, 'Unarchive');
+
+      expect(find.text('2 notes unarchived'), findsOneWidget);
+      check(
+        keep.sentSince<Command_SetArchived>(from).every((c) => !c.archived),
+      ).isTrue();
+      expect(find.text('Nothing in Archive'), findsOneWidget);
+    });
+  });
+}

@@ -148,6 +148,27 @@ void main() {
     ).pump(tester, (core) => PhaseRoute(core: core));
     _nothingShows(tester);
 
+    await _walkTheBatchBar(tester);
+    await _walkTheDrawer(tester);
+  });
+
+  testWidgets('and a list whose writes were refused renders nothing either', (
+    tester,
+  ) async {
+    // The view answers, so there is a card to select; every write and
+    // every read the bar and the sheets make is refused, so each
+    // sentence they write from a `Failure` is on screen in turn.
+    await CoreHarness(
+      core: _core(open: true, kitSaved: true, refusingWrites: true),
+    ).pump(tester, (core) => PhaseRoute(core: core));
+
+    await _walkTheBatchBar(tester);
+    // The walk's last step is the sort, and its refusal is on screen:
+    // the sentences the walk checked were written, not skipped.
+    expect(
+      find.text('The sort could not be changed. Try again.'),
+      findsOneWidget,
+    );
     await _walkTheDrawer(tester);
   });
 
@@ -209,6 +230,55 @@ void main() {
   });
 }
 
+/// Selects the card and walks everything that acts on a selection — the
+/// bar, the colour sheet, the overflow and the trash question — then
+/// the sort sheet and a sort chosen, which is every place the list
+/// writes a sentence about a batch or a sort.
+Future<void> _walkTheBatchBar(WidgetTester tester) async {
+  await tester.longPress(find.text('Shopping'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.tap(find.byTooltip('Unpin'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.tap(find.byTooltip('Colour'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byTooltip('Coral'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+  await tester.tapAt(const Offset(10, 10));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byTooltip('More options'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Delete'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+  if (find.text('Cancel').evaluate().isNotEmpty) {
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  }
+
+  await tester.tap(find.byTooltip('More options'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Archive'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  if (find.byTooltip('Cancel selection').evaluate().isNotEmpty) {
+    await tester.tap(find.byTooltip('Cancel selection'));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(find.byTooltip('Sort order'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+  await tester.tap(find.text('Title'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+}
+
 /// Opens the drawer, answers a destination a later unit owns, and goes
 /// on to the account — which is every place the list can put words on
 /// screen without the editor.
@@ -225,6 +295,15 @@ Future<void> _walkTheDrawer(WidgetTester tester) async {
 
   await tester.tap(find.byTooltip('Open navigation menu'));
   await tester.pumpAndSettle();
+  await tester.scrollUntilVisible(
+    find.text('Account'),
+    100,
+    scrollable: find.descendant(
+      of: find.byType(Drawer),
+      matching: find.byType(Scrollable),
+    ),
+  );
+  _nothingShows(tester);
   await tester.tap(find.text('Account'));
   await tester.pumpAndSettle();
   _nothingShows(tester);
@@ -288,6 +367,7 @@ FakeCoreClient _core({
   bool open = false,
   bool kitSaved = false,
   bool refusingViews = false,
+  bool refusingWrites = false,
 }) => FakeCoreClient(
   answering: (command) {
     if (open && command is Command_Start) {
@@ -295,6 +375,15 @@ FakeCoreClient _core({
     }
     if (open && command is Command_Phase) {
       return const Reply.phase(phase: Phase.open);
+    }
+    if (refusingWrites &&
+        (command is Command_SetPinned ||
+            command is Command_SetColour ||
+            command is Command_SetArchived ||
+            command is Command_TrashWindow ||
+            command is Command_SetNoteSort ||
+            command is Command_Labels)) {
+      return const Reply.refused(failure: Failure.internal(message: _poison));
     }
     if (refusingViews &&
         (command is Command_ViewCount || command is Command_ViewWindow)) {
@@ -372,6 +461,7 @@ FakeCoreClient _core({
         ],
       ),
       Command_Passphrase() => const Reply.passphrase(set_: false),
+      Command_TrashWindow() => const Reply.trashWindow(days: 7),
       _ => const Reply.done(),
     };
   },

@@ -89,7 +89,7 @@ class OpenNotesView extends ChangeNotifier {
 
   var _draining = false;
 
-  var _paused = false;
+  var _pauses = 0;
 
   var _opening = false;
 
@@ -109,7 +109,7 @@ class OpenNotesView extends ChangeNotifier {
   /// from "this account has no notes".
   bool get isOpen => _viewId != null;
 
-  bool get isPaused => _paused;
+  bool get isPaused => _pauses > 0;
 
   /// What went wrong, or null while nothing has.
   NotesViewTrouble? get trouble => _trouble;
@@ -119,28 +119,24 @@ class OpenNotesView extends ChangeNotifier {
   /// [NotesViewTrouble.refused].
   Failure? get refusal => _refusal;
 
-  /// Opens a view under [sort] and draws it.
+  /// Opens a view under [sort] and [filter] and draws it.
   ///
-  /// The filter is the live notes and is not a parameter: the archive
-  /// and the label views are sibling units', and each opens a view of
-  /// its own.
-  Future<void> open(ViewSort sort) async {
-    if (_opening || _viewId != null) return;
-    _opening = true;
+  /// Both are recorded, so a view the core dropped is re-opened as the
+  /// same view and a retry asks for the same one again. Which notes the
+  /// filter admits and in what order the sort puts them are the core's.
+  ///
+  /// Called while an open is already in flight, it records the newer
+  /// pair and leaves the send to the open in flight, which checks the
+  /// record when its answer lands and asks again if it moved.
+  Future<void> open(ViewSort sort, ViewFilter filter) async {
+    if (_viewId != null) return;
     _sortOfRecord = sort;
-    final String id;
-    try {
-      id = await _core.openView(sort: sort, filter: const ViewFilter.notes());
-    } on CoreRefused catch (refused) {
-      _opening = false;
-      _stopWith(NotesViewTrouble.refused, refused.failure);
-      return;
-    } on Object {
-      _opening = false;
-      _stopWith(NotesViewTrouble.coreIsGone, null);
-      return;
-    }
+    _filterOfRecord = filter;
+    if (_opening) return;
+    _opening = true;
+    final String? id = await _openAsRecorded();
     _opening = false;
+    if (id == null) return;
     if (_disposed) {
       // The screen went while the open was in flight. Nobody else holds
       // this id, and there is no reaper: closing it here is the only
@@ -155,6 +151,58 @@ class OpenNotesView extends ChangeNotifier {
     await _redraw(ChangedRange(0, _beyondAnyLength), mayReopen: true);
   }
 
+  /// Sends `OpenView` for the recorded pair until the answer that lands
+  /// is for the pair still recorded, and answers its id — or null when
+  /// the core refused or is gone, which [trouble] then says.
+  ///
+  /// A view opened for a pair that has since been replaced is closed at
+  /// once: nothing will ever draw it, and nothing else knows its id.
+  Future<String?> _openAsRecorded() async {
+    while (true) {
+      final sort = _sortOfRecord;
+      final filter = _filterOfRecord;
+      final String id;
+      try {
+        id = await _core.openView(sort: sort, filter: filter);
+      } on CoreRefused catch (refused) {
+        _stopWith(NotesViewTrouble.refused, refused.failure);
+        return null;
+      } on Object {
+        _stopWith(NotesViewTrouble.coreIsGone, null);
+        return null;
+      }
+      if (_disposed || (sort == _sortOfRecord && filter == _filterOfRecord)) {
+        return id;
+      }
+      unawaited(_close(id));
+    }
+  }
+
+  /// Closes the open view and opens another under [sort] and [filter]:
+  /// a sort chosen, or a destination in the drawer.
+  ///
+  /// A view's sort and filter are fixed when it is opened, so there is
+  /// no changing either in place. The id is cleared before anything is
+  /// sent, which is what makes every answer still in flight for the old
+  /// view fail its generation check — a window for the view just closed
+  /// is dropped exactly as a re-open's is. The cards go with it, so
+  /// nothing of the old view is drawn under the new one's title.
+  Future<void> showAnother({
+    required ViewSort sort,
+    required ViewFilter filter,
+  }) async {
+    final closing = _viewId;
+    _viewId = null;
+    _cards = const [];
+    _pinnedCount = 0;
+    _pending = null;
+    _trouble = null;
+    _refusal = null;
+    notifyListeners();
+    if (closing != null) unawaited(_close(closing));
+    await open(sort, filter);
+  }
+
   /// Stops asking while another route is on top of the screen.
   ///
   /// Every keystroke in the editor reprojects this view and raises a
@@ -162,17 +210,23 @@ class OpenNotesView extends ChangeNotifier {
   /// pending range while paused and drained once on [resume], so the
   /// list is fresh the instant it is visible and asks nothing while it
   /// is not.
-  void pause() => _paused = true;
+  ///
+  /// Pauses nest: a batch run while a colour sheet's earlier run is
+  /// still going is two pauses, and the list stays quiet until both have
+  /// resumed. A flag would let the first run to finish drain in the
+  /// middle of the second.
+  void pause() => _pauses++;
 
-  /// Draws whatever arrived while another route was on top.
+  /// Draws whatever arrived while paused, once the last pause is lifted.
   Future<void> resume() async {
-    if (!_paused) return;
-    _paused = false;
+    if (_pauses == 0) return;
+    _pauses--;
+    if (_pauses > 0) return;
     await _drain();
   }
 
   /// Tries again after [trouble] — the whole of what a screen offers.
-  Future<void> retry(ViewSort sort) async {
+  Future<void> retry() async {
     if (_viewId != null) {
       _trouble = null;
       _refusal = null;
@@ -180,7 +234,7 @@ class OpenNotesView extends ChangeNotifier {
       await _drain();
       return;
     }
-    await open(sort);
+    await open(_sortOfRecord, _filterOfRecord);
   }
 
   @override
@@ -215,7 +269,10 @@ class OpenNotesView extends ChangeNotifier {
     if (_draining) return;
     _draining = true;
     try {
-      while (!_paused && !_disposed && _pending != null && _viewId != null) {
+      while (_pauses == 0 &&
+          !_disposed &&
+          _pending != null &&
+          _viewId != null) {
         final range = _pending!;
         _pending = null;
         await _redraw(range, mayReopen: true);
@@ -334,7 +391,7 @@ class OpenNotesView extends ChangeNotifier {
     try {
       reopened = await _core.openView(
         sort: _sortOfRecord,
-        filter: const ViewFilter.notes(),
+        filter: _filterOfRecord,
       );
     } on CoreRefused catch (refused) {
       _stopWith(NotesViewTrouble.refused, refused.failure);
@@ -353,9 +410,11 @@ class OpenNotesView extends ChangeNotifier {
     await _redraw(const ChangedRange(0, _beyondAnyLength), mayReopen: false);
   }
 
-  /// The sort the view was opened under, kept so a re-open is the same
-  /// view and not a differently ordered one.
-  ViewSort _sortOfRecord = const ViewSort.manual();
+  /// The sort and the filter the view was opened under, kept so a
+  /// re-open is the same view and not a differently ordered or filtered
+  /// one. Set by [open] and never chosen here.
+  late ViewSort _sortOfRecord;
+  late ViewFilter _filterOfRecord;
 
   /// Whether the id captured before an `await` is still the one held.
   ///

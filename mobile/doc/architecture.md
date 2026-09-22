@@ -13,7 +13,7 @@ An index. Each page below is the whole of its scope.
 | [`architecture/android-build.md`](architecture/android-build.md) | how the app is built and run: what packs the core's `.so`, the TLS verifier's two halves, and what the emulator does that looks like a bug |
 | [`architecture/auth.md`](architecture/auth.md) | getting onto an account and staying on it: the phases and their screens, where a typed secret becomes a handle, and why every property of a secret field is pinned by hand |
 | [`architecture/editor.md`](architecture/editor.md) | writing one note: why no keystroke waits for the core, when a field may be written to, what the platform does around a composing region, and the view an offset is counted in |
-| [`architecture/notes-list.md`](architecture/notes-list.md) | the notes list: how a view is opened, counted, windowed and closed, how a card's height is known before it exists, and the two traps under the packing |
+| [`architecture/notes-list.md`](architecture/notes-list.md) | the notes list: how a view is opened, counted, windowed and closed, how a card's height is known before it exists, the two traps under the packing, selecting notes and what a batch of them is, and the drawer's destinations |
 | [`architecture/sync.md`](architecture/sync.md) | whether the notes are getting through: the timer over the core's schedule, what the core answers about sync and what it does not, the lifecycle mapping, the copy a horizon kept, and the four traps under them |
 | [`slices/README.md`](../doc/slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
 

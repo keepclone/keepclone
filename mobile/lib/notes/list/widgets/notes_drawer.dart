@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/core_bindings.dart';
 import '../../editor/widgets/say_why_disabled.dart';
+import '../notes_destination.dart';
 
 /// The left navigation pane, laid out the way Keep's is: destinations,
 /// then the account's labels, then the things you rarely touch.
@@ -10,12 +12,36 @@ import '../../editor/widgets/say_why_disabled.dart';
 /// **Drawn whole, with the entries that are not built yet saying so.**
 /// The shape of the app is legible on a handset before every part of it
 /// exists, and the sibling units that fill these in change one tile
-/// each rather than re-laying the drawer out: `F118` the Archive and
-/// the label filters, `F120` Labels and Trash, `F121` Settings.
+/// each rather than re-laying the drawer out: `F120` Labels, Create new
+/// label and Trash, `F121` Settings.
+///
+/// **The labels are drawn in the order `Labels` answered them**, which
+/// is the core's own fold with merged and purged ids already out. The
+/// only one dropped is a label carrying `trashed`. Nothing here orders
+/// or compares a name.
 class NotesDrawer extends StatelessWidget {
-  const NotesDrawer({super.key, required this.onAccount});
+  const NotesDrawer({
+    super.key,
+    required this.showing,
+    required this.labels,
+    required this.labelsUnread,
+    required this.onDestination,
+    required this.onAccount,
+  });
 
-  /// The one live destination besides the notes themselves.
+  /// The destination the list is showing, which its tile marks.
+  final NotesDestination showing;
+
+  /// The account's labels as `Labels` last answered them.
+  final List<Label> labels;
+
+  /// The last `Labels` read was refused or not answered, which the
+  /// drawer says rather than drawing an account with no labels.
+  final bool labelsUnread;
+
+  /// Shows another destination. The drawer has closed by then.
+  final ValueChanged<NotesDestination> onDestination;
+
   final VoidCallback onAccount;
 
   @override
@@ -32,17 +58,36 @@ class NotesDrawer extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
-            _DrawerTile(
+            _DestinationTile(
+              showing: showing,
+              onDestination: onDestination,
               icon: Icons.lightbulb_outline,
-              label: 'Notes',
-              selected: true,
-              onTap: () => Navigator.of(context).pop(),
+              destination: NotesDestination.notes,
             ),
             const Divider(),
+            for (final label in labels)
+              if (!label.trashed)
+                _DestinationTile(
+                  showing: showing,
+                  onDestination: onDestination,
+                  icon: Icons.label_outline,
+                  destination: NotesDestination.label(label),
+                ),
+            if (labelsUnread)
+              const ListTile(
+                enabled: false,
+                leading: Icon(Icons.label_off_outlined),
+                title: Text('Your labels could not be read'),
+              ),
             const _NotBuiltYet(icon: Icons.label_outline, label: 'Labels'),
             const _NotBuiltYet(icon: Icons.add, label: 'Create new label'),
             const Divider(),
-            const _NotBuiltYet(icon: Icons.archive_outlined, label: 'Archive'),
+            _DestinationTile(
+              showing: showing,
+              onDestination: onDestination,
+              icon: Icons.archive_outlined,
+              destination: NotesDestination.archive,
+            ),
             const _NotBuiltYet(icon: Icons.delete_outline, label: 'Trash'),
             const _NotBuiltYet(
               icon: Icons.settings_outlined,
@@ -66,6 +111,35 @@ class NotesDrawer extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// A view the list can show: its tile marked while it is showing, and a
+/// tap that closes the drawer and shows it.
+class _DestinationTile extends StatelessWidget {
+  const _DestinationTile({
+    required this.showing,
+    required this.onDestination,
+    required this.icon,
+    required this.destination,
+  });
+
+  final NotesDestination showing;
+  final ValueChanged<NotesDestination> onDestination;
+  final IconData icon;
+  final NotesDestination destination;
+
+  @override
+  Widget build(BuildContext context) {
+    return _DrawerTile(
+      icon: icon,
+      label: destination.title,
+      selected: destination == showing,
+      onTap: () {
+        Navigator.of(context).pop();
+        onDestination(destination);
+      },
     );
   }
 }

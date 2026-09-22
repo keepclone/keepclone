@@ -1,0 +1,104 @@
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/notes/list/notes_destination.dart';
+import 'package:keepclone/notes/list/widgets/notes_drawer.dart';
+
+const _work = Label(id: 'l-work', name: 'Work', trashed: false);
+const _old = Label(id: 'l-old', name: 'Old', trashed: true);
+const _home = Label(id: 'l-home', name: 'Home', trashed: false);
+
+/// Pumps a scaffold with the drawer open, and answers every destination
+/// it was asked to show.
+Future<List<NotesDestination>> _open(
+  WidgetTester tester, {
+  NotesDestination showing = NotesDestination.notes,
+  List<Label> labels = const [_work, _old, _home],
+  bool labelsUnread = false,
+}) async {
+  tester.view.physicalSize = const Size(400, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final shown = <NotesDestination>[];
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        drawer: NotesDrawer(
+          showing: showing,
+          labels: labels,
+          labelsUnread: labelsUnread,
+          onDestination: shown.add,
+          onAccount: () {},
+        ),
+        body: const SizedBox.shrink(),
+      ),
+    ),
+  );
+  tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
+  await tester.pumpAndSettle();
+  return shown;
+}
+
+bool _marked(WidgetTester tester, String title) => tester
+    .widget<ListTile>(
+      find.ancestor(of: find.text(title), matching: find.byType(ListTile)),
+    )
+    .selected;
+
+void main() {
+  testWidgets('the labels are listed in the order Labels answered', (
+    tester,
+  ) async {
+    await _open(tester);
+
+    final work = tester.getTopLeft(find.text('Work')).dy;
+    final home = tester.getTopLeft(find.text('Home')).dy;
+    check(work).isLessThan(home);
+    check(home).isLessThan(tester.getTopLeft(find.text('Create new label')).dy);
+  });
+
+  testWidgets('a trashed label is in no list', (tester) async {
+    await _open(tester);
+
+    expect(find.text('Old'), findsNothing);
+  });
+
+  testWidgets('a label row shows that label, by id', (tester) async {
+    final shown = await _open(tester);
+
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+
+    check(
+      shown.single.filter,
+    ).equals(const ViewFilter.label(labelId: 'l-home'));
+    check(shown.single.title).equals('Home');
+    expect(find.byType(Drawer), findsNothing);
+  });
+
+  testWidgets('Archive shows the archive', (tester) async {
+    final shown = await _open(tester);
+
+    await tester.tap(find.text('Archive'));
+    await tester.pumpAndSettle();
+
+    check(shown.single).equals(NotesDestination.archive);
+  });
+
+  testWidgets('the destination showing is the one marked', (tester) async {
+    await _open(tester, showing: NotesDestination.label(_work));
+
+    check(_marked(tester, 'Work')).isTrue();
+    check(_marked(tester, 'Notes')).isFalse();
+    check(_marked(tester, 'Archive')).isFalse();
+  });
+
+  testWidgets('labels that could not be read are said, not hidden', (
+    tester,
+  ) async {
+    await _open(tester, labels: const [], labelsUnread: true);
+
+    expect(find.text('Your labels could not be read'), findsOneWidget);
+  });
+}

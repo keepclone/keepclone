@@ -8,17 +8,27 @@ traps that bind the layout.
 
 ```text
 lib/notes/list/
-  notes_list_screen.dart     the scaffold, the app bar, the sections,
-                             the drawer hook, the plus, the pause
-  open_notes_view.dart       the view state: the id, the cards that
+  notes_list_screen.dart     the scaffold, the two app bars, the
+                             sections, the drawer hook, the plus, the
+                             pause, the batch runs and their sentences
+  open_notes_view.dart       the view state: the id, the sort and the
+                             filter it was opened under, the cards that
                              arrived, the pinned count, the pending
-                             range, whether another route is on top
+                             range, how many pauses are standing
+  selection.dart             the selected ids, and the one read of a
+                             card's own pin
+  act_on_selection.dart      a batch: one command per note, and what
+                             each answered
+  notes_destination.dart     a view the drawer shows: a filter and the
+                             title beside it
   layout/                    the packing, the sliver adapter, the
                              height prediction, the reserved picture
                              boxes
   preview/                   the rows a card draws of a note's text,
                              planned once and drawn from that plan
-  widgets/                   one card, and the drawer
+  widgets/                   one card, the drawer, the batch bar, the
+                             colour, label and sort sheets, and the
+                             question before a trash
   theme/                     the eleven colours, and the card's own
                              text numbers
 ```
@@ -37,16 +47,23 @@ Three things follow that are easy to get wrong and are checked:
 - **`pinned_count` sections the list, never a card's own `pinned`.** A
   windowed shell cannot find the boundary by scanning, and a card that
   carried a pin marker would be re-deriving an answer the core gave.
+  The one read of `pinned` is `everySelectedIsPinned`, which decides
+  what the batch bar's pin sets and nothing about the sections.
 - **No length is inferred from a changed range.** `ViewCount` is the
   only statement of a view's length.
 - **The list never scans, filters or sorts what it holds.** A changed
   range is answered by asking the core again.
 
-What is not here: selection and the batch bar, the sort sheet, the
-colour and label sheets, dragging a card, the trash and labels screens,
-the settings screen, search, the sync indicator and the copy notice,
-and the bytes behind a picture. Each is a sibling unit's; the space each
-needs is left and named.
+- **A batch is one command per note.** The core has no command over a
+  set of notes, so what a batch did is composed from one reply each,
+  with the view paused for the run and drained once.
+
+What is not here: dragging a card, the trash and labels screens,
+creating a label, the settings screen, search, and the bytes behind a
+picture. Each is a sibling unit's; the space each needs is left and
+named. The label sheet is built and not offered: nothing the core
+answers says which selected notes carry a label by id
+(`../../architecture/notes-list.md`).
 
 ## The one edge it has
 

@@ -134,7 +134,7 @@ final class _Holding implements CoreClient {
 /// Opens a view over [account] and settles the first draw.
 Future<OpenNotesView> _opened(_Account account) async {
   final view = OpenNotesView(core: account.core);
-  await view.open(const ViewSort.manual());
+  await view.open(const ViewSort.manual(), const ViewFilter.notes());
   return view;
 }
 
@@ -171,7 +171,7 @@ void main() {
     final account = _Account(cards: 3);
     final holding = _Holding(account.core);
     final view = OpenNotesView(core: holding);
-    unawaited(view.open(const ViewSort.manual()));
+    unawaited(view.open(const ViewSort.manual(), const ViewFilter.notes()));
     holding.letThrough();
     await Future<void>.delayed(Duration.zero);
     holding.letThrough();
@@ -409,13 +409,160 @@ void main() {
     check(account.core.commands.length).equals(sent + 2);
   });
 
+  test('two pauses stay quiet until both have resumed', () async {
+    // A colour sheet's taps can overlap: the first run to finish must
+    // not drain in the middle of the second.
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    view
+      ..pause()
+      ..pause();
+    account.core.raise(
+      CoreEvent.viewChanged(
+        viewId: account.viewId,
+        from: 0,
+        to: 2,
+        origin: const Origin.local(commandId: 1),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final sent = account.core.commands.length;
+
+    await view.resume();
+    check(account.core.commands.length).equals(sent);
+    check(view.isPaused).isTrue();
+
+    await view.resume();
+    check(account.core.commands.length).equals(sent + 2);
+    check(view.isPaused).isFalse();
+  });
+
+  test('the view is opened under the filter it is given', () async {
+    final account = _Account(cards: 1);
+    final view = OpenNotesView(core: account.core);
+    addTearDown(view.dispose);
+
+    await view.open(const ViewSort.manual(), const ViewFilter.archive());
+
+    check(
+      account.core.commands.whereType<Command_OpenView>().single.filter,
+    ).equals(const ViewFilter.archive());
+  });
+
+  test('and a view the core dropped is re-opened under that filter', () async {
+    final account = _Account(cards: 1);
+    final view = OpenNotesView(core: account.core);
+    addTearDown(view.dispose);
+    await view.open(
+      const ViewSort.title(zToA: false),
+      const ViewFilter.label(labelId: 'label-1'),
+    );
+    account.refusingEverythingBut = 'view-2';
+
+    account.core.raise(
+      const CoreEvent.viewChanged(
+        viewId: 'view-1',
+        from: 0,
+        to: 1,
+        origin: Origin.remote(),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    final reopened = account.core.commands.whereType<Command_OpenView>().last;
+    check(reopened.filter).equals(const ViewFilter.label(labelId: 'label-1'));
+    check(reopened.sort).equals(const ViewSort.title(zToA: false));
+  });
+
+  test('showing another view closes this one and opens that one', () async {
+    final account = _Account(cards: 3);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    account.holds(cards: 1);
+
+    await view.showAnother(
+      sort: const ViewSort.manual(),
+      filter: const ViewFilter.archive(),
+    );
+
+    check(account.closed).deepEquals(['view-1']);
+    check(
+      account.core.commands.whereType<Command_OpenView>().last.filter,
+    ).equals(const ViewFilter.archive());
+    check(view.cards.length).equals(1);
+  });
+
+  test('a window answer for the view just closed is dropped', () async {
+    final account = _Account(cards: 2);
+    final holding = _Holding(account.core)..release();
+    final view = OpenNotesView(core: holding);
+    addTearDown(view.dispose);
+    await view.open(const ViewSort.manual(), const ViewFilter.notes());
+    holding._open = false;
+    account.core.raise(
+      const CoreEvent.viewChanged(
+        viewId: 'view-1',
+        from: 0,
+        to: 2,
+        origin: Origin.remote(),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final swapping = view.showAnother(
+      sort: const ViewSort.manual(),
+      filter: const ViewFilter.archive(),
+    );
+
+    // Only the old view's count answers; the new view's open is held.
+    holding._gates.first.complete();
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    check(view.cards).isEmpty();
+    check(
+      account.core.commands.whereType<Command_ViewWindow>().where(
+        (window) => window.viewId == 'view-1',
+      ),
+    ).length.equals(1);
+    holding.release();
+    await swapping;
+    check(view.isOpen).isTrue();
+    check(view.cards.length).equals(2);
+  });
+
+  test('a destination chosen while the first open is in flight wins', () async {
+    final account = _Account(cards: 1);
+    final holding = _Holding(account.core);
+    final view = OpenNotesView(core: holding);
+    addTearDown(view.dispose);
+    final opening = view.open(
+      const ViewSort.manual(),
+      const ViewFilter.notes(),
+    );
+
+    await view.showAnother(
+      sort: const ViewSort.manual(),
+      filter: const ViewFilter.archive(),
+    );
+    holding.release();
+    await opening;
+
+    check(account.closed).deepEquals(['view-1']);
+    check(
+      account.core.commands.whereType<Command_OpenView>().last.filter,
+    ).equals(const ViewFilter.archive());
+    check(view.isOpen).isTrue();
+  });
+
   test('a refusal that is not a missing view stops and says so', () async {
     final account = _Account(cards: 2);
     final view = OpenNotesView(core: account.core);
     addTearDown(view.dispose);
     account.refusingCountWith = const Failure.signedOut();
 
-    await view.open(const ViewSort.manual());
+    await view.open(const ViewSort.manual(), const ViewFilter.notes());
 
     check(view.trouble).equals(NotesViewTrouble.refused);
     check(view.refusal).isA<Failure_SignedOut>();
@@ -425,7 +572,7 @@ void main() {
     final view = OpenNotesView(core: _Silent());
     addTearDown(view.dispose);
 
-    await view.open(const ViewSort.manual());
+    await view.open(const ViewSort.manual(), const ViewFilter.notes());
 
     check(view.trouble).equals(NotesViewTrouble.coreIsGone);
     check(view.refusal).isNull();
