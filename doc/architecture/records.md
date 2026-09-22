@@ -110,7 +110,7 @@ draw a placeholder for it before the bytes arrive. Like every other field
 on the record it is sealed inside the payload, so the dimensions are as
 private as the title; they sit on the note rather than inside the blob
 because a card's height is predicted before any blob is fetched
-([ADR-0031](../adr/0031-the-notes-list-computes-its-own-layout.md)). The blobs themselves are
+([ADR-0031](../adr/0031-a-card-from-the-core-a-layout-per-shell.md)). The blobs themselves are
 stored and addressed separately
 ([ADR-0014](../adr/0014-attachments-as-content-addressed-blobs.md)); this
 field is only the reference.

@@ -158,7 +158,7 @@ SD  scrolling the notes grid in the browser
 ```
 
 Layout stays per shell: the DOM's masonry over the window, and Flutter's
-predicted-height masonry ([ADR-0031](../adr/0031-the-notes-list-computes-its-own-layout.md))
+predicted-height masonry ([ADR-0031](../adr/0031-a-card-from-the-core-a-layout-per-shell.md))
 fed windows in order, which is all sequential packing needs.
 
 ## Fork 3: the editor

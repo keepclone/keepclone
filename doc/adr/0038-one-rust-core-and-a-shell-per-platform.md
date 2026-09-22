@@ -20,7 +20,7 @@ built_note: >-
   search, the DOM shell, the re-plumbed Flutter shell, and the deletion
   of the Dart underside.
 decided: 2026-09-16
-revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21]
+revised: [2026-09-16, 2026-09-17, 2026-09-20, 2026-09-21, 2026-09-22]
 rationale:
   - id: r1
     kind: preference
@@ -133,7 +133,6 @@ refines:
   - ADR-0021
 supersedes:
   - ADR-0022
-  - ADR-0031
   - ADR-0037
 derives_from:
   - P001
@@ -298,13 +297,19 @@ events it relies on are a port each shell fills.
 
 Supersedes [ADR-0022](0022-features-are-modules.md), whose modules were the
 Flutter tree's wiring; the core has crates and the shells have components.
-Supersedes [ADR-0031](0031-the-notes-list-computes-its-own-layout.md):
-layout is a shell's, and each shell decides how it lays cards out.
 Supersedes [ADR-0037](0037-web-is-a-supported-target.md) as said above,
 keeping what a browser cannot hold and dropping how the Flutter build
 worked around it.
 
 ## Revisions
+
+- **2026-09-22** — This record no longer supersedes
+  [ADR-0031](0031-a-card-from-the-core-a-layout-per-shell.md). "Layout
+  is a shell's" was the right half of it and the reason it was
+  superseded, and it left the other half — what a card shows, which is
+  one answer both shells read from the core's `Card` — with no record
+  at all. ADR-0031 is rewritten around the cut this record draws rather
+  than replaced by it, and rests on it.
 
 - **2026-09-21** — Three ports, not four: the `Lifecycle` port is gone.
   A port is a trait the core calls *out* through, and this one is the

@@ -6,8 +6,12 @@ Google Keep lays them out. It is `mobile/lib/notes/list/`, and
 owns.
 
 Everything about *which* notes and *in what order* is the core's, over
-four commands (`core/doc/architecture/application-api.md`). What is here
-is drawing, measuring, and the view state around them.
+four commands (`core/doc/architecture/application-api.md`), and so is
+what each card shows. What is here is drawing, measuring, and the view
+state around them — the split
+[ADR-0031](../../../doc/adr/0031-a-card-from-the-core-a-layout-per-shell.md)
+decides, and the reason this shell predicts a height rather than
+discovering it.
 
 ## The view's lifecycle
 

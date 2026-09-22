@@ -187,11 +187,14 @@ is closed or a `Start` drops it.
 ## The card
 
 A card is what a list draws *and* what it sizes, before anything is laid
-out. `frontend/lib/notes/presentation/notes_list/layout/note_card_metrics.dart`
-predicts a card's height from the preview's runs and the attachment
-grid's plan, and `masonry_layout.dart` packs on those predictions — so
-the card has to carry enough for that prediction, or the shell starts
-parsing a body again.
+out —
+[ADR-0031](../../../doc/adr/0031-a-card-from-the-core-a-layout-per-shell.md)
+is the split, and this is the core's half of it. The phone's
+`note_card_metrics.dart` predicts a card's height from the preview's runs
+and the collage's plan, and `masonry_layout.dart` packs on those
+predictions — so the card has to carry enough for that prediction,
+or the shell starts parsing a body again. Nothing here is a pixel: what
+each shell does with these fields is its own.
 
 ```yaml
 id:              what a tap opens, and what an event names

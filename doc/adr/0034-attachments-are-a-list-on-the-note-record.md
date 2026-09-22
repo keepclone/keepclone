@@ -126,7 +126,7 @@ record.
 Hashing the dimensions into the blob, so that one address covered
 everything, is the tidier shape and it was rejected on a concrete cost.
 
-[ADR-0031](0031-the-notes-list-computes-its-own-layout.md) makes a card's
+[ADR-0031](0031-a-card-from-the-core-a-layout-per-shell.md) makes a card's
 height a declared function of its content, predicted before the card is
 built, and its test asserts the prediction matches the laid-out height
 *exactly* — a tolerance there was considered and refused. A device lays out

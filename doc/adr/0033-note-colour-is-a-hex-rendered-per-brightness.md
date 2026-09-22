@@ -218,7 +218,7 @@ step off.
 
 On a card the colour is the surface and never a row, so it is not a term in
 the height prediction
-([ADR-0031](0031-the-notes-list-computes-its-own-layout.md)). A coloured card
+([ADR-0031](0031-a-card-from-the-core-a-layout-per-shell.md)). A coloured card
 and an uncoloured one holding the same thing measure the same.
 
 ## Cost accepted

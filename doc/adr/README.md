@@ -79,7 +79,7 @@ record's `## Revisions` section and in git.
 | [0028](0028-outbox-gate.md) | The outbox is gated; a held row carries a typed reason | System | Accepted, built |
 | [0029](0029-api-version-negotiation.md) | The API version rides every request; /server/info names the floor | System | Accepted, built |
 | [0030](0030-versions-arriving-under-a-live-editor.md) | A version arriving under a live editor is held, not applied | System | Superseded by [0040](0040-notes-sync-as-encrypted-deltas-and-checkpoints.md) |
-| [0031](0031-the-notes-list-computes-its-own-layout.md) | The notes list computes its own layout | Client | Superseded by [0038](0038-one-rust-core-and-a-shell-per-platform.md) |
+| [0031](0031-a-card-from-the-core-a-layout-per-shell.md) | A card comes from the core, the layout from each shell | Client | Accepted, partly built; the core's card and the phone's masonry over it are, the DOM shell's CSS layout is not |
 | [0032](0032-what-the-app-says-about-sync.md) | Sync is reported on two axes — what it is doing, and whether it can | Client | Accepted, built |
 | [0033](0033-note-colour-is-a-hex-rendered-per-brightness.md) | A note's colour is a hex on the record, rendered per brightness | System | Accepted, built |
 | [0034](0034-attachments-are-a-list-on-the-note-record.md) | A note's attachments are a list on its record, not nodes in its document | System | Accepted, built |
