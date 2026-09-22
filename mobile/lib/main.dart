@@ -92,6 +92,10 @@ class _PhaseRouteState extends State<PhaseRoute> {
       if (mounted) {
         setState(() => _phase = phase);
       }
+    } on CoreUnavailable catch (refusal) {
+      if (mounted) {
+        setState(() => _refusal = '${refusal.kind.name}: ${refusal.message}');
+      }
     } on Object catch (refusal) {
       if (mounted) {
         setState(() => _refusal = refusal);
