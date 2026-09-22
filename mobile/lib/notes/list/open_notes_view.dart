@@ -225,6 +225,24 @@ class OpenNotesView extends ChangeNotifier {
     await _drain();
   }
 
+  /// Runs [elsewhere] — a route on top of the screen — with the view
+  /// paused, and resumes it however that ends. Answers whether it ended
+  /// without throwing, for the caller to say so.
+  ///
+  /// The resume is in a `finally`: pauses are counted, and one left
+  /// standing by a route that threw would keep the view quiet for good.
+  Future<bool> pausedDuring(Future<void> Function() elsewhere) async {
+    pause();
+    try {
+      await elsewhere();
+      return true;
+    } on Object {
+      return false;
+    } finally {
+      await resume();
+    }
+  }
+
   /// Tries again after [trouble] — the whole of what a screen offers.
   Future<void> retry() async {
     if (_viewId != null) {

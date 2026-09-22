@@ -409,6 +409,37 @@ void main() {
     check(account.core.commands.length).equals(sent + 2);
   });
 
+  test(
+    'a route that throws still resumes the view, and says it threw',
+    () async {
+      final account = _Account(cards: 2);
+      final view = await _opened(account);
+      addTearDown(view.dispose);
+
+      final returned = await view.pausedDuring(
+        () async => throw StateError('the route could not be pushed'),
+      );
+
+      check(returned).isFalse();
+      check(view.isPaused).isFalse();
+    },
+  );
+
+  test('a route that returns resumes the view once', () async {
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    var pausedWhileAway = false;
+
+    final returned = await view.pausedDuring(
+      () async => pausedWhileAway = view.isPaused,
+    );
+
+    check(returned).isTrue();
+    check(pausedWhileAway).isTrue();
+    check(view.isPaused).isFalse();
+  });
+
   test('two pauses stay quiet until both have resumed', () async {
     // A colour sheet's taps can overlap: the first run to finish must
     // not drain in the middle of the second.

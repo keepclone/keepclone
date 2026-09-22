@@ -2,7 +2,9 @@ import 'package:checks/checks.dart';
 import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/notes/labels/labels_screen.dart';
 import 'package:keepclone/notes/list/notes_list_screen.dart';
+import 'package:keepclone/notes/list/trash_screen.dart';
 import 'package:keepclone/notes/list/widgets/note_card.dart';
 
 import '../../support/core_harness.dart';
@@ -50,6 +52,9 @@ final class _Account {
 
   var viewId = 'view-1';
 
+  /// The account's labels, which a rename on the labels screen changes.
+  List<Label> labels = const [];
+
   /// The device's settings will not be read, which is the one failure
   /// that happens before a view is ever asked for.
   var refusingSettings = false;
@@ -78,9 +83,27 @@ final class _Account {
         cards: cards.skip(offset).take(count).toList(growable: false),
       ),
       Command_CreateNote() => const Reply.noteCreated(noteId: 'made-1'),
+      Command_Labels() => Reply.labels(labels: labels),
+      Command_RenameLabel(:final labelId, :final name) => _rename(
+        labelId,
+        name,
+      ),
+      Command_TrashWindow() => const Reply.trashWindow(days: 7),
       _ => const Reply.done(),
     },
   );
+}
+
+extension on _Account {
+  Reply _rename(String labelId, String name) {
+    labels = [
+      for (final label in labels)
+        label.id == labelId
+            ? Label(id: label.id, name: name, trashed: label.trashed)
+            : label,
+    ];
+    return const Reply.done();
+  }
 }
 
 Future<void> _pump(WidgetTester tester, _Account account) async {
@@ -335,5 +358,109 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(NoteCard), findsNWidgets(2));
+  });
+
+  group('the drawer\'s screens', () {
+    Future<void> openTheDrawerAndTap(WidgetTester tester, String tile) async {
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(tile));
+      await tester.pumpAndSettle();
+    }
+
+    bool createRowFocused(WidgetTester tester) => tester
+        .widget<TextField>(find.byKey(const ValueKey('create-label-field')))
+        .focusNode!
+        .hasFocus;
+
+    testWidgets('a label renamed there is the title on return', (tester) async {
+      final account = _Account(cards: [_card('a')])
+        ..labels = const [Label(id: 'l-work', name: 'Work', trashed: false)];
+      await _pump(tester, account);
+      await openTheDrawerAndTap(tester, 'Work');
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('Work')),
+        findsOneWidget,
+      );
+
+      await openTheDrawerAndTap(tester, 'Labels');
+      await tester.tap(find.bySemanticsLabel('Rename Work'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('rename-label-field')),
+        'Job',
+      );
+      await tester.tap(find.byTooltip('Done'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('Job')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Labels lands on an idle labels screen', (tester) async {
+      await _pump(tester, _Account(cards: [_card('a')]));
+
+      await openTheDrawerAndTap(tester, 'Labels');
+
+      expect(find.byType(LabelsScreen), findsOneWidget);
+      check(createRowFocused(tester)).isFalse();
+    });
+
+    testWidgets('Create new label lands on a focused create row', (
+      tester,
+    ) async {
+      await _pump(tester, _Account(cards: [_card('a')]));
+
+      await openTheDrawerAndTap(tester, 'Create new label');
+
+      expect(find.byType(LabelsScreen), findsOneWidget);
+      check(createRowFocused(tester)).isTrue();
+    });
+
+    testWidgets('Trash opens the trash under the device\'s sort, with the '
+        'list paused behind it', (tester) async {
+      final account = _Account(cards: [_card('a')])
+        ..sort = const ViewSort.title(zToA: false);
+      await _pump(tester, account);
+      account.viewId = 'view-trash';
+
+      await openTheDrawerAndTap(tester, 'Trash');
+
+      expect(find.byType(TrashScreen), findsOneWidget);
+      check(account.core.commands.whereType<Command_OpenView>().last).equals(
+        const Command.openView(
+              sort: ViewSort.title(zToA: false),
+              filter: ViewFilter.trash(),
+            )
+            as Command_OpenView,
+      );
+
+      // A change to the notes while the trash is on top is drawn on
+      // return, and not before.
+      account.cards = [_card('a'), _card('b')];
+      account.core.raise(
+        const CoreEvent.viewChanged(
+          viewId: 'view-1',
+          from: 0,
+          to: 2,
+          origin: Origin.remote(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Iterable<Command_ViewCount> countsOfTheList() => account.core.commands
+          .whereType<Command_ViewCount>()
+          .where((count) => count.viewId == 'view-1');
+      check(countsOfTheList()).length.equals(1);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      check(countsOfTheList()).length.equals(2);
+      expect(find.text('b'), findsOneWidget);
+    });
   });
 }

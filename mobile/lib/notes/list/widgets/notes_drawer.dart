@@ -12,8 +12,11 @@ import '../notes_destination.dart';
 /// **Drawn whole, with the entries that are not built yet saying so.**
 /// The shape of the app is legible on a handset before every part of it
 /// exists, and the sibling units that fill these in change one tile
-/// each rather than re-laying the drawer out: `F120` Labels, Create new
-/// label and Trash, `F121` Settings.
+/// each rather than re-laying the drawer out: `F121` Settings.
+///
+/// Labels, Create new label and Trash are screens of their own, pushed
+/// over the list rather than shown in it: none of them is a view of
+/// notes the list's bar and selection act on.
 ///
 /// **The labels are drawn in the order `Labels` answered them**, which
 /// is the core's own fold with merged and purged ids already out. The
@@ -26,6 +29,9 @@ class NotesDrawer extends StatelessWidget {
     required this.labels,
     required this.labelsUnread,
     required this.onDestination,
+    required this.onLabels,
+    required this.onCreateLabel,
+    required this.onTrash,
     required this.onAccount,
   });
 
@@ -42,6 +48,10 @@ class NotesDrawer extends StatelessWidget {
   /// Shows another destination. The drawer has closed by then.
   final ValueChanged<NotesDestination> onDestination;
 
+  /// Each of these pushes a screen. The drawer has closed by then.
+  final VoidCallback onLabels;
+  final VoidCallback onCreateLabel;
+  final VoidCallback onTrash;
   final VoidCallback onAccount;
 
   @override
@@ -79,8 +89,16 @@ class NotesDrawer extends StatelessWidget {
                 leading: Icon(Icons.label_off_outlined),
                 title: Text('Your labels could not be read'),
               ),
-            const _NotBuiltYet(icon: Icons.label_outline, label: 'Labels'),
-            const _NotBuiltYet(icon: Icons.add, label: 'Create new label'),
+            _ScreenTile(
+              icon: Icons.label_outline,
+              label: 'Labels',
+              onTap: onLabels,
+            ),
+            _ScreenTile(
+              icon: Icons.add,
+              label: 'Create new label',
+              onTap: onCreateLabel,
+            ),
             const Divider(),
             _DestinationTile(
               showing: showing,
@@ -88,7 +106,11 @@ class NotesDrawer extends StatelessWidget {
               icon: Icons.archive_outlined,
               destination: NotesDestination.archive,
             ),
-            const _NotBuiltYet(icon: Icons.delete_outline, label: 'Trash'),
+            _ScreenTile(
+              icon: Icons.delete_outline,
+              label: 'Trash',
+              onTap: onTrash,
+            ),
             const _NotBuiltYet(
               icon: Icons.settings_outlined,
               label: 'Settings',
@@ -139,6 +161,32 @@ class _DestinationTile extends StatelessWidget {
       onTap: () {
         Navigator.of(context).pop();
         onDestination(destination);
+      },
+    );
+  }
+}
+
+/// A screen of its own: a tap closes the drawer, then asks for it.
+class _ScreenTile extends StatelessWidget {
+  const _ScreenTile({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _DrawerTile(
+      icon: icon,
+      label: label,
+      selected: false,
+      onTap: () {
+        Navigator.of(context).pop();
+        onTap();
       },
     );
   }

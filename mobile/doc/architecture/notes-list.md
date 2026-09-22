@@ -72,8 +72,10 @@ arrived meanwhile union into one and drain once.
 
 **A push without a pause, or a pause without a resume, is a list that
 stops updating.** Both are tests, because `F118` through `F121` each add
-push sites to this screen. One call — `_pushAndDrainOnReturn` — is what
-makes it hard to have one without the other.
+push sites to this screen. One call — `OpenNotesView.pausedDuring`, which
+every push and the account route go through — is what makes it hard to
+have one without the other: it resumes in a `finally`, so a route that
+throws leaves the list live and the screen says it could not open it.
 
 **Pauses nest.** A batch pauses too (below), and the colour sheet's taps
 can start a second run before the first has finished; the view drains
@@ -249,11 +251,12 @@ dimensions on the core's own `CardAttachment` and never from a byte
 after — which is why the space is computed in this unit and `F116` fills
 it.
 
-The drawer's remaining tiles are slots and nothing more: Labels, Create
-new label and Trash (`F120`) and Settings (`F121`). The drawer is drawn
-whole so that each of those units changes one tile rather than
-re-laying the drawer out; a tile that is not built yet answers a tap by
-saying so.
+The drawer's remaining tiles are slots and nothing more: Settings
+(`F121`) and Help & feedback. The drawer is drawn whole so that each
+unit changes one tile rather than re-laying the drawer out; a tile that
+is not built yet answers a tap by saying so. Labels and Create new
+label push the labels screen (`architecture/labels.md`), and Trash
+pushes the trash, below.
 
 ## Selecting notes
 
@@ -375,13 +378,82 @@ replaced is closed.
 
 The labels are drawn in the order `Labels` answered them — the core's
 fold, merged and purged ids already out — and only a label carrying
-`trashed` is dropped. They are read at start and each time the drawer
-opens. A label that stops existing while its view is open is not
+`trashed` is dropped. They are read at start, each time the drawer
+opens and on return from the labels screen, and each read retitles a
+label destination by its id: the name is only the title, so a label
+renamed while its view shows is renamed in the app bar too. A label that stops existing while its view is open is not
 special-cased: the view goes empty and says `Nothing in <name>`.
 
 The sort sheet sends `SetNoteSort`, which writes this device's setting
 and re-sorts no open view; the screen then re-opens its view under the
 sort chosen. The sort already in force writes and re-opens nothing.
+
+## The trash is the same view under another filter
+
+The drawer's Trash pushes `TrashScreen` under the list's pause — a
+route on top, not a destination, because nothing on it is what the
+list's bar and selection act on. It opens its own `OpenNotesView` under
+`ViewFilter.trash()` and the sort the list is showing, and draws it
+with the list's own `NoteCard`, metrics and masonry. Everything about
+the view's lifecycle — the generation guard, the `NoSuchView` re-open,
+the pause while the read-only editor is on top — is the list's, reused.
+
+What differs is what the trash is:
+
+```yaml
+which notes, and for how long:  the core's — the Trash filter admits a
+                                note only inside the account's window
+the window line:                TrashWindow's days, above the cards,
+                                permanent; no card carries a deadline
+sections:                       one masonry, no Pinned header; the
+                                pinned count is not read
+a tap:                          the editor with readOnly: true — the
+                                note carries no trashed flag, so the
+                                screen that opened it says so
+Empty trash:                    n DeleteForever through actOnEach, over
+                                the ids the view holds once the question
+                                is answered; the view paused for the run
+                                and drained once; a note gone elsewhere
+                                is counted as no longer there, and the
+                                rest go
+one tap, one send:              while a restore, a delete or an Empty
+                                trash is out, every card's buttons and
+                                Empty trash are off
+```
+
+What a delete forever costs the copies forked off a note is not said:
+the core counts no fork descendants, and no Dart may.
+
+**`DeleteForever` does not check that the note is in the trash.** A
+note another device restores while the question is up would be
+destroyed on confirm if the screen sent what it was showing when it
+asked. So both questions are answered against the view as it is after
+the answer: Empty trash reads its ids then, and one card's delete sends
+nothing, and says the note is no longer in the trash, if the view no
+longer holds it. That narrows the window to the time one command takes;
+closing it is the core's — a `DeleteForever` that refuses a note not in
+the trash.
+
+### A trashed card's actions are packed, not predicted
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/trash_screen.dart
+    - mobile/lib/notes/list/widgets/trash_card_actions.dart
+```
+
+Each trashed card carries its own `Restore` and `Delete forever`, drawn
+in a row beneath the card's coloured surface, in the card's own cell.
+The old client drew them inside the colour; beneath it is the
+maintainer's choice for now (2026-09-22), until the Keep UI is adopted. The masonry is given
+`metrics.heightOf(card) + TrashCardActions.height`, and the row is a
+`SizedBox` of that same constant, holding icons that do not scale with
+text — so the cell is exact by construction and the card's metric is
+the list's, untouched. Putting the row inside `NoteCard`, or giving it
+text, makes its height a second prediction the metric does not make,
+and the symptom is trashed cards overlapping. A test measures card and
+row against the slot across column counts, widths and text scales.
 
 ## Where the recovery kit is offered from
 

@@ -10,6 +10,7 @@ import 'package:keepclone/auth/secret_crossing.dart';
 import 'package:keepclone/auth/offer_recovery_kit.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/main.dart';
+import 'package:keepclone/notes/labels/labels_screen.dart';
 
 import '../support/core_harness.dart';
 import '../support/fake_core_client.dart';
@@ -22,7 +23,8 @@ import '../support/fake_core_client.dart';
 /// would show it.
 ///
 /// What this file claims is what it walks: each of the five screens,
-/// the notes list and its drawer, **both** answered and refused, and
+/// the notes list and its drawer, the trash and the labels screen,
+/// **both** answered and refused, and
 /// the `Text` and `SelectableText` widgets in the tree at that moment.
 /// It says nothing about a log line, about a field's own controller
 /// (the platform hands typed text over as a `String`), or about a
@@ -169,7 +171,21 @@ void main() {
       find.text('The sort could not be changed. Try again.'),
       findsOneWidget,
     );
-    await _walkTheDrawer(tester);
+    await _walkTheDrawer(tester, refused: true);
+  });
+
+  testWidgets('a labels screen whose writes were refused renders nothing', (
+    tester,
+  ) async {
+    await CoreHarness(
+      core: _core(refusingWrites: true, answeringLabels: true),
+    ).pump(tester, (core) => LabelsScreen.create(core: core));
+
+    await _walkTheLabels(tester);
+    expect(
+      find.text('Your labels could not be changed. Try again.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('and a list whose view was refused renders nothing either', (
@@ -279,32 +295,125 @@ Future<void> _walkTheBatchBar(WidgetTester tester) async {
   _nothingShows(tester);
 }
 
-/// Opens the drawer, answers a destination a later unit owns, and goes
-/// on to the account — which is every place the list can put words on
-/// screen without the editor.
-Future<void> _walkTheDrawer(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Open navigation menu'));
-  await tester.pumpAndSettle();
+/// Opens the drawer, walks the trash and the labels screen, answers a
+/// destination a later unit owns, and goes on to the account — which is
+/// every place the list can put words on screen without the editor.
+///
+/// [refused] says the writes were refused, so the trash's refusal is on
+/// screen when it is checked: the sentence was written, not skipped.
+Future<void> _walkTheDrawer(WidgetTester tester, {bool refused = false}) async {
+  await _openTheDrawer(tester);
   _nothingShows(tester);
 
   await tester.tap(find.text('Trash'));
   await tester.pumpAndSettle();
   _nothingShows(tester);
+  await _walkTheTrash(tester, refused: refused);
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+
+  for (final entry in ['Labels', 'Create new label']) {
+    await _openTheDrawer(tester);
+    await tester.tap(find.text(entry));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+    await _walkTheLabels(tester);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+  }
+
+  await _openTheDrawer(tester);
+  await _scrollTheDrawerTo(tester, 'Settings');
+  await tester.tap(find.text('Settings'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
   await tester.tap(find.text('OK'));
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byTooltip('Open navigation menu'));
-  await tester.pumpAndSettle();
-  await tester.scrollUntilVisible(
-    find.text('Account'),
-    100,
-    scrollable: find.descendant(
-      of: find.byType(Drawer),
-      matching: find.byType(Scrollable),
-    ),
-  );
+  await _openTheDrawer(tester);
+  await _scrollTheDrawerTo(tester, 'Account');
   _nothingShows(tester);
   await tester.tap(find.text('Account'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+}
+
+Future<void> _openTheDrawer(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _scrollTheDrawerTo(WidgetTester tester, String entry) =>
+    tester.scrollUntilVisible(
+      find.text(entry),
+      100,
+      scrollable: find.descendant(
+        of: find.byType(Drawer),
+        matching: find.byType(Scrollable),
+      ),
+    );
+
+/// Restores the card, deletes it forever and empties the trash, each
+/// question confirmed: every sentence and question the trash writes.
+Future<void> _walkTheTrash(WidgetTester tester, {required bool refused}) async {
+  if (find.byTooltip('Restore').evaluate().isEmpty) return;
+  await tester.tap(find.byTooltip('Restore'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+  if (refused) {
+    expect(
+      find.text('That note could not be restored. Try again.'),
+      findsOneWidget,
+    );
+  }
+
+  await tester.tap(find.byTooltip('Delete forever'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+  await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.tap(find.byTooltip('More options'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Empty trash'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+  await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+}
+
+/// Creates a label, renames one, and restores and purges a trashed one:
+/// every sentence and question the labels screen writes. On a screen
+/// whose `Labels` was refused, only the trouble is there to check.
+Future<void> _walkTheLabels(WidgetTester tester) async {
+  final create = find.byKey(const ValueKey('create-label-field'));
+  if (create.evaluate().isEmpty) return;
+  await tester.enterText(create, 'Errands');
+  await tester.pumpAndSettle();
+  await tester.tap(find.byTooltip('Create'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.tap(find.bySemanticsLabel('Rename Groceries'));
+  await tester.pumpAndSettle();
+  await tester.enterText(
+    find.byKey(const ValueKey('rename-label-field')),
+    'Food',
+  );
+  await tester.tap(find.byTooltip('Done'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.tap(find.bySemanticsLabel('Restore Old'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.tap(find.bySemanticsLabel('Delete Old forever'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+  await tester.tap(find.widgetWithText(TextButton, 'Delete forever'));
   await tester.pumpAndSettle();
   _nothingShows(tester);
 }
@@ -368,6 +477,7 @@ FakeCoreClient _core({
   bool kitSaved = false,
   bool refusingViews = false,
   bool refusingWrites = false,
+  bool answeringLabels = false,
 }) => FakeCoreClient(
   answering: (command) {
     if (open && command is Command_Start) {
@@ -376,8 +486,17 @@ FakeCoreClient _core({
     if (open && command is Command_Phase) {
       return const Reply.phase(phase: Phase.open);
     }
+    if (answeringLabels && command is Command_Labels) {
+      return const Reply.labels(labels: _labels);
+    }
     if (refusingWrites &&
-        (command is Command_SetPinned ||
+        (command is Command_Restore ||
+            command is Command_DeleteForever ||
+            command is Command_CreateLabel ||
+            command is Command_RenameLabel ||
+            command is Command_RestoreLabel ||
+            command is Command_PurgeLabel ||
+            command is Command_SetPinned ||
             command is Command_SetColour ||
             command is Command_SetArchived ||
             command is Command_TrashWindow ||
@@ -462,7 +581,16 @@ FakeCoreClient _core({
       ),
       Command_Passphrase() => const Reply.passphrase(set_: false),
       Command_TrashWindow() => const Reply.trashWindow(days: 7),
+      Command_Labels() => const Reply.labels(labels: _labels),
+      Command_CreateLabel() => const Reply.labelCreated(labelId: 'l-made'),
       _ => const Reply.done(),
     };
   },
 );
+
+/// A label in use and one in the label trash, so the walk reaches every
+/// row the labels screen draws.
+const _labels = [
+  Label(id: 'l-1', name: 'Groceries', trashed: false),
+  Label(id: 'l-2', name: 'Old', trashed: true),
+];

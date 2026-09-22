@@ -11,6 +11,9 @@ const _home = Label(id: 'l-home', name: 'Home', trashed: false);
 
 /// Pumps a scaffold with the drawer open, and answers every destination
 /// it was asked to show.
+/// What the three screen tiles asked for, by name.
+final _pushed = <String>[];
+
 Future<List<NotesDestination>> _open(
   WidgetTester tester, {
   NotesDestination showing = NotesDestination.notes,
@@ -21,6 +24,7 @@ Future<List<NotesDestination>> _open(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final shown = <NotesDestination>[];
+  _pushed.clear();
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
@@ -29,6 +33,9 @@ Future<List<NotesDestination>> _open(
           labels: labels,
           labelsUnread: labelsUnread,
           onDestination: shown.add,
+          onLabels: () => _pushed.add('labels'),
+          onCreateLabel: () => _pushed.add('create'),
+          onTrash: () => _pushed.add('trash'),
           onAccount: () {},
         ),
         body: const SizedBox.shrink(),
@@ -101,4 +108,24 @@ void main() {
 
     expect(find.text('Your labels could not be read'), findsOneWidget);
   });
+
+  for (final (tile, asked) in [
+    ('Labels', 'labels'),
+    ('Create new label', 'create'),
+    ('Trash', 'trash'),
+  ]) {
+    testWidgets('$tile closes the drawer and asks for its screen', (
+      tester,
+    ) async {
+      final shown = await _open(tester);
+
+      await tester.tap(find.text(tile));
+      await tester.pumpAndSettle();
+
+      check(_pushed).deepEquals([asked]);
+      check(shown).isEmpty();
+      expect(find.byType(Drawer), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+  }
 }

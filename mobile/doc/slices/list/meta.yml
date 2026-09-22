@@ -40,6 +40,15 @@ may_depend_on:
       answers with — one sentence said in one place, rather than the
       same words written twice.
 
+  - slice: labels
+    via:
+      - mobile/lib/notes/labels/labels_screen.dart
+    why: >
+      The drawer's `Labels` and `Create new label` push the labels
+      screen, which is what a route is; the port is the screen and
+      nothing under it. The labels screen reaches nothing of the list's
+      back, so the edge runs one way.
+
 approved_exceptions: []
 
 doc:

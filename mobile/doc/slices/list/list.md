@@ -21,14 +21,18 @@ lib/notes/list/
                              each answered
   notes_destination.dart     a view the drawer shows: a filter and the
                              title beside it
+  trash_screen.dart          the trash: the same view under the Trash
+                             filter, the window line, one masonry,
+                             Empty trash, the read-only editor push
   layout/                    the packing, the sliver adapter, the
                              height prediction, the reserved picture
                              boxes
   preview/                   the rows a card draws of a note's text,
                              planned once and drawn from that plan
   widgets/                   one card, the drawer, the batch bar, the
-                             colour, label and sort sheets, and the
-                             question before a trash
+                             colour, label and sort sheets, the
+                             question before a trash, and a trashed
+                             card's action row and its two questions
   theme/                     the eleven colours, and the card's own
                              text numbers
 ```
@@ -58,14 +62,16 @@ Three things follow that are easy to get wrong and are checked:
   set of notes, so what a batch did is composed from one reply each,
   with the view paused for the run and drained once.
 
-What is not here: dragging a card, the trash and labels screens,
-creating a label, the settings screen, search, and the bytes behind a
+What is not here: dragging a card, the labels screen (its own slice,
+`labels`), the settings screen, search, and the bytes behind a
 picture. Each is a sibling unit's; the space each needs is left and
 named. The label sheet is built and not offered: nothing the core
 answers says which selected notes carry a label by id
 (`../../architecture/notes-list.md`).
 
-## The one edge it has
+## Its edges
 
-`core`, through `mobile/lib/core/**`. Nothing here names
-`package:keepclone_core`, opens a database or reaches a server.
+`core`, through `mobile/lib/core/**`; `editor`, `sync` and `labels`
+through one screen or widget each, which is what a route or a hosted
+surface is. Nothing here names `package:keepclone_core`, opens a
+database or reaches a server.

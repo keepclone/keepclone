@@ -9,6 +9,7 @@ import '../../core/core_sync.dart';
 import '../../sync/widgets/sync_banners.dart';
 import '../../sync/widgets/sync_status_action.dart';
 import '../editor/note_editor_screen.dart';
+import '../labels/labels_screen.dart';
 import 'act_on_selection.dart';
 import 'layout/masonry_grid_delegate.dart';
 import 'layout/masonry_layout.dart';
@@ -16,6 +17,7 @@ import 'layout/note_card_metrics.dart';
 import 'notes_destination.dart';
 import 'open_notes_view.dart';
 import 'selection.dart';
+import 'trash_screen.dart';
 import 'widgets/confirm_trash.dart';
 import 'widgets/note_card.dart';
 import 'widgets/note_colour_sheet.dart';
@@ -131,35 +133,63 @@ class _NotesListScreenState extends State<NotesListScreen> {
     await _view.open(_sort, _showing.filter);
   }
 
-  /// Reads the labels the drawer lists. Asked at start and each time the
-  /// drawer opens, so a label made or renamed elsewhere is there the
-  /// next time it is looked for.
+  /// Reads the labels the drawer lists. Asked at start, each time the
+  /// drawer opens and on return from the labels screen, so a label made
+  /// or renamed is there the next time it is looked for.
   Future<void> _readLabels() async {
+    final List<core.Label> labels;
     try {
-      final labels = await widget.core.labels();
-      if (mounted) {
-        setState(() {
-          _labels = labels;
-          _labelsUnread = false;
-        });
-      }
+      labels = await widget.core.labels();
     } on Object {
       if (mounted) setState(() => _labelsUnread = true);
+      return;
     }
+    if (!mounted) return;
+    setState(() {
+      _labels = labels;
+      _labelsUnread = false;
+      _showing = _renamed(_showing, labels);
+    });
+  }
+
+  /// [showing] under the name its label now answers to, found by id.
+  ///
+  /// A destination keeps the name it was chosen under, and the name is
+  /// only its title: a rename leaves the view as it is and the title
+  /// stale. A label no longer answered keeps its old title, and its view
+  /// says what the core answers for it.
+  static NotesDestination _renamed(
+    NotesDestination showing,
+    List<core.Label> labels,
+  ) {
+    final filter = showing.filter;
+    if (filter is! core.ViewFilter_Label) return showing;
+    for (final label in labels) {
+      if (label.id == filter.labelId) return NotesDestination.label(label);
+    }
+    return showing;
   }
 
   /// Pushes [screen] with the list paused underneath it.
   ///
   /// Every keystroke in the editor reprojects this view, and nobody can
   /// see the list while a full-screen route is over it. The pause and
-  /// the resume are one call so that a push cannot have one without the
-  /// other.
+  /// the resume are one call, `OpenNotesView.pausedDuring`, so that a
+  /// push cannot have one without the other even when it throws.
   Future<void> _pushAndDrainOnReturn(Widget screen) async {
-    _view.pause();
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => screen));
-    await _view.resume();
+    final returned = await _view.pausedDuring(
+      () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => screen)),
+    );
+    if (!returned) _say('That screen could not be opened. Try again.');
+  }
+
+  /// The labels screen, and the labels read again on return: a label
+  /// renamed there is the list's title if it is the one showing.
+  Future<void> _theLabels(LabelsScreen screen) async {
+    await _pushAndDrainOnReturn(screen);
+    await _readLabels();
   }
 
   Future<void> _writeANewNote() async {
@@ -389,18 +419,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
 
   /// The account, under the same pause as the editor: a route on top is
   /// a route on top, whichever slice owns it.
-  ///
-  /// The resume is in a `finally`: pauses are counted, so one left
-  /// standing by a route that threw would keep the list quiet for good.
   Future<void> _theAccount() async {
-    _view.pause();
-    try {
-      await widget.onAccount();
-    } on Object {
-      _say('Your account could not be opened. Try again.');
-    } finally {
-      await _view.resume();
-    }
+    final returned = await _view.pausedDuring(widget.onAccount);
+    if (!returned) _say('Your account could not be opened. Try again.');
   }
 
   @override
@@ -421,6 +442,19 @@ class _NotesListScreenState extends State<NotesListScreen> {
           labels: _labels,
           labelsUnread: _labelsUnread,
           onDestination: (destination) => unawaited(_show(destination)),
+          onLabels: () =>
+              unawaited(_theLabels(LabelsScreen.edit(core: widget.core))),
+          onCreateLabel: () =>
+              unawaited(_theLabels(LabelsScreen.create(core: widget.core))),
+          onTrash: () => unawaited(
+            _pushAndDrainOnReturn(
+              TrashScreen(
+                core: widget.core,
+                sort: _sort,
+                columnCount: _columnCount,
+              ),
+            ),
+          ),
           onAccount: _theAccount,
         ),
         onDrawerChanged: (opened) {
