@@ -219,6 +219,11 @@ or while the account is merely enrolled: the account screen's kit row
 is where it is reached, and the row reads "Not saved yet" while
 `settings.account.recoveryKitSaved` is false.
 
+The open phase offers the kit once as well, from `offer_recovery_kit.dart`.
+Because the command mints, that offer asks first and sends nothing until
+the person says yes; `mobile/doc/architecture/notes-list.md` carries the
+reasoning, since the open phase is what hosts it.
+
 `MarkRecoveryKitSaved` is sent for `I have saved this` and for
 `Copy and close`, and for nothing else — dismissing the dialog says
 nothing, because nothing here can know the kit reached a safe place.

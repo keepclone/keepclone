@@ -1,0 +1,381 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../../core/core_bindings.dart' as core;
+import '../layout/attachment_box_plan.dart';
+import '../preview/card_preview_plan.dart';
+import '../preview/card_preview_view.dart';
+import '../theme/note_palette.dart';
+
+/// Every number a card's height is made of, and the two rules that bound
+/// the parts of it that are text.
+///
+/// **The card is described twice** — once by the widgets below, once by
+/// `../layout/note_card_metrics.dart`, which has to know how tall a card
+/// will be before the card exists. The list's layout is wrong the moment
+/// the two descriptions disagree, and the symptom is cards overlapping
+/// on screen. A constant that exists once cannot disagree with itself,
+/// so every number either side needs lives here and neither side writes
+/// its own.
+///
+/// **The preview and the collage are the exceptions, and are described
+/// once.** Each is a plan worked out by the metric and handed to the
+/// card, so the rows the list packed and the rows the card drew are the
+/// same rows.
+abstract final class NoteCardGeometry {
+  /// The [Card]'s own margin, set on the widget rather than left to
+  /// `CardTheme`, so that theming the app cannot move the list
+  /// underneath its own prediction.
+  static const margin = EdgeInsets.all(4);
+
+  static const padding = EdgeInsets.all(12);
+
+  /// Between the title row and the preview.
+  static const titleGap = 4.0;
+
+  /// Between the preview and the label strip. There only when there is a
+  /// strip — which is labels, or something on the note to play.
+  static const labelStripGap = 8.0;
+
+  /// Between the collage and the title row. There only when the card
+  /// draws a collage, because the grid is.
+  static const attachmentGridGap = 8.0;
+
+  /// How many rows of a note's collage this card draws, and therefore
+  /// how many pictures fit on one: three to a row, so six.
+  ///
+  /// What is past it is drawn nowhere and said nothing about — no "+n",
+  /// which is Keep's own answer.
+  static const attachmentGridRows = 2;
+
+  /// The round play icon's box, which is the strip's leading entry on a
+  /// note holding something that is not a picture.
+  ///
+  /// Under a chip's height at every text scale, so it never sets the
+  /// height of a run it shares with one. It does not grow with the
+  /// system font scale: [Icon] leaves `applyTextScaling` off.
+  static const playIconSize = 24.0;
+
+  /// What a card calls a note with no title. The core answers an empty
+  /// title as an empty string and says nothing about a placeholder —
+  /// the wording is the shell's.
+  static const untitled = 'Untitled note';
+
+  /// How much of a note's preview this card has room for: ten wrapped
+  /// lines of a text note, or ten items of a checklist, each wrapping to
+  /// three.
+  ///
+  /// What is decided here is that this card spends the whole of what the
+  /// core sent and draws the two rows past the items.
+  ///
+  /// The title has no such bound. It wraps for as many lines as it takes
+  /// and never fades out, which is what Keep does and what makes a
+  /// long-titled note a tall card.
+  static const previewBounds = CardPreviewBounds(maxLines: 10, maxItemLines: 3);
+
+  /// Three entries, each at worst on a row of its own. This is what
+  /// bounds the strip's height, and with it the card's.
+  static const maxLabelEntries = 3;
+
+  /// One gap between two chips, whether they sit side by side or on rows
+  /// of their own: a [Wrap] leaves `runSpacing` at zero unless it is
+  /// told otherwise, and a wrapped row lands flush against the one above
+  /// it.
+  static const labelGap = 4.0;
+
+  /// A label chip's own box, set here rather than taken from Material's
+  /// defaults for the same reason [margin] is: [labelChipSize] predicts
+  /// this chip, and a default the app does not own would drift under it.
+  static const labelChipPadding = EdgeInsets.all(8);
+  static const labelChipLabelPadding = EdgeInsets.symmetric(horizontal: 8);
+  static const labelChipDensity = VisualDensity.compact;
+
+  /// The chip's outline, which costs a pixel on every side because a
+  /// shape's stroke is drawn *inside* the box it is given: `Ink` pads its
+  /// child by the decoration's `dimensions`, so the border is layout,
+  /// not paint.
+  static const labelChipBorderWidth = 1.0;
+
+  /// Material's floor for a chip's content box, which is `_kChipHeight`
+  /// and private. Mirrored here because [labelChipSize] cannot ask for
+  /// it; the prediction test is what notices if a Flutter release moves
+  /// it.
+  static const _materialChipContentFloor = 32.0;
+
+  /// What a [Chip] measures around a label of [labelSize], under the
+  /// settings above.
+  ///
+  /// Material's own arithmetic: the content box is the larger of its
+  /// floor and the label, the density adjustment is applied at half
+  /// strength, the padding goes on next and the outline last. The width
+  /// carries no density adjustment — `_RenderChip` only ever applies the
+  /// vertical half of it.
+  static Size labelChipSize(Size labelSize) {
+    final content = math.max(
+      _materialChipContentFloor -
+          labelChipPadding.vertical +
+          labelChipLabelPadding.vertical,
+      labelSize.height + labelChipLabelPadding.vertical,
+    );
+    final density = labelChipDensity.baseSizeAdjustment;
+    const outline = labelChipBorderWidth * 2;
+    return Size(
+      labelSize.width +
+          labelChipLabelPadding.horizontal +
+          labelChipPadding.horizontal +
+          outline,
+      content + density.dy / 2 + labelChipPadding.vertical + outline,
+    );
+  }
+
+  /// What the strip renders for [labels], in order: names, and the count
+  /// of the ones there was no room for.
+  ///
+  /// The one description of the strip's contents. The names and their
+  /// order are the core's, resolved through the alias chain before they
+  /// reach here; what is decided here is that past [maxLabelEntries]
+  /// there is no room on a card, so the last entry stops being a label
+  /// and becomes the count of those that are not shown.
+  static List<String> labelStripEntries(List<String> labels) {
+    // A note with no labels is most notes, and this runs per card on
+    // every recompute: the constant costs no allocation at all.
+    if (labels.isEmpty) return const [];
+    if (labels.length <= maxLabelEntries) return labels;
+    final shown = labels.take(maxLabelEntries - 1);
+    final hidden = labels.length - maxLabelEntries + 1;
+    return [...shown, 'and $hidden more'];
+  }
+}
+
+/// A note's card in the list: the space its pictures take, a title, the
+/// note's own text as the editor renders it, and up to three of its
+/// labels.
+///
+/// **That is everything it shows.** It offers no way to pin or archive
+/// the note, and says nothing about either state: both are the editor's,
+/// one tap away. Keep's cards carry neither control either. What says a
+/// note is pinned is the section it sits in, which is the core's
+/// `pinned_count` and never this card's own flag.
+///
+/// Everything it draws comes from the one `Card` the core answered and
+/// the two plans measured for it, and it reads nothing else. That is
+/// what makes a card's height knowable before it is built, which is what
+/// the list's layout needs.
+///
+/// **It is handed its plans rather than working them out.** Measuring in
+/// `build()` would be a second description of the preview and a second
+/// set of `TextPainter`s per card; the metric that said how tall this
+/// card would be already has the answer.
+///
+/// **Its height is a function of what it shows, never of the box it is
+/// given.** The column is a fixed set of rows — the collage, the title,
+/// the preview, the label strip — none of them stretched to fill what is
+/// left. A flexible child anywhere on the vertical axis would make that
+/// untrue silently, and the list's layout wrong with it.
+///
+/// **A colour is this card's surface and never a row of it.** That is
+/// what keeps a coloured card and an uncoloured one with the same
+/// content exactly as tall as each other, so nothing about colour
+/// reaches the prediction.
+class NoteCard extends StatelessWidget {
+  const NoteCard({
+    super.key,
+    required this.card,
+    required this.preview,
+    required this.attachments,
+    required this.onTap,
+  });
+
+  final core.Card card;
+
+  /// What this card draws for the note's text, already measured at this
+  /// card's own width, scale and theme.
+  final CardPreviewPlan preview;
+
+  /// The collage's space, already packed at this card's own width and
+  /// bounded at [NoteCardGeometry.attachmentGridRows].
+  final AttachmentBoxPlan attachments;
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: NoteCardGeometry.margin,
+      color: NotePalette.surfaceOf(card.colour, theme.colorScheme.brightness),
+      // Cleared so the card paints the swatch rather than something near
+      // it. `Material` blends `surfaceTintColor` in at the card's
+      // elevation, and a colour that is nearly the one asked for is
+      // invisible in light and enough to miss a contrast bar in dark.
+      surfaceTintColor: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: NoteCardGeometry.padding,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (attachments.rows.isNotEmpty) ...[
+                ReservedAttachmentBoxes(plan: attachments),
+                const SizedBox(height: NoteCardGeometry.attachmentGridGap),
+              ],
+              Text(
+                card.title.isEmpty ? NoteCardGeometry.untitled : card.title,
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: NoteCardGeometry.titleGap),
+              CardPreviewView(plan: preview),
+              if (card.labels.isNotEmpty ||
+                  attachments.holdsSomethingToPlay) ...[
+                const SizedBox(height: NoteCardGeometry.labelStripGap),
+                _LabelStrip(
+                  labels: card.labels,
+                  plays: attachments.holdsSomethingToPlay,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The space the note's pictures take, drawn flat.
+///
+/// **The slot `F116` fills.** The boxes are exactly the ones
+/// `AttachmentBoxPlan` reserved, so the card is the height the list
+/// packed it at both before the pictures are fetched and after — which
+/// is why the space is computed here and the bytes arrive later. What
+/// goes inside each box is `F116`'s and nothing of it is built.
+class ReservedAttachmentBoxes extends StatelessWidget {
+  const ReservedAttachmentBoxes({super.key, required this.plan});
+
+  final AttachmentBoxPlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = Theme.of(context).colorScheme.surfaceContainerHighest;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var index = 0; index < plan.rows.length; index++) ...[
+          if (index > 0) const SizedBox(height: AttachmentBoxGeometry.gap),
+          Row(
+            children: [
+              for (var box = 0; box < plan.rows[index].boxes.length; box++) ...[
+                if (box > 0) const SizedBox(width: AttachmentBoxGeometry.gap),
+                SizedBox.fromSize(
+                  size: plan.rows[index].boxes[box].size,
+                  child: ColoredBox(color: fill),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The note's labels, at most three entries of them.
+///
+/// Past three there is no room on a card, so the third entry stops being
+/// a label and becomes the count of the ones that are not shown. It is a
+/// chip like the others: nothing on this strip is a control, so a chip
+/// there promises nothing the labels beside it do not, and a bare line
+/// of text among chips reads as a mistake rather than as the summary it
+/// is.
+///
+/// **The strip clears `canvasColor`**, because a `Chip` paints an opaque
+/// one behind itself whatever its own `backgroundColor` says — grey
+/// blobs over a coloured card. Nothing here is a control, so nothing
+/// here has a fill to justify.
+class _LabelStrip extends StatelessWidget {
+  const _LabelStrip({required this.labels, required this.plays});
+
+  final List<String> labels;
+
+  /// Whether the note holds something the collage does not draw, which
+  /// the strip leads with one play icon for.
+  final bool plays;
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: Theme.of(context).copyWith(canvasColor: Colors.transparent),
+      child: Wrap(
+        spacing: NoteCardGeometry.labelGap,
+        runSpacing: NoteCardGeometry.labelGap,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (plays) const _PlayIcon(),
+          for (final entry in NoteCardGeometry.labelStripEntries(labels))
+            _LabelChip(text: entry),
+        ],
+      ),
+    );
+  }
+}
+
+/// Says the note holds something to play, and nothing about how many.
+///
+/// One icon whatever the count, and no tap of its own: this says what is
+/// on the note the way a chip says which labels are, and the note is one
+/// tap away.
+class _PlayIcon extends StatelessWidget {
+  const _PlayIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SizedBox.square(
+      dimension: NoteCardGeometry.playIconSize,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: theme.colorScheme.surfaceContainerHighest,
+        ),
+        child: Icon(
+          Icons.play_arrow,
+          size: NoteCardGeometry.playIconSize / 2,
+          color: theme.colorScheme.onSurfaceVariant,
+          semanticLabel: 'This note holds something to play',
+        ),
+      ),
+    );
+  }
+}
+
+/// One entry of the strip: a label's name, or the count of the ones
+/// there was no room for.
+class _LabelChip extends StatelessWidget {
+  const _LabelChip({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Chip(
+      label: Text(text),
+      // A card's chip names a label; it is not a control, and nothing
+      // taps it. Material's 48-pixel tap target and its full-size label
+      // are for chips that do something, and here they cost ten pixels a
+      // row in a card that has three rows to spend.
+      labelStyle: Theme.of(context).textTheme.labelMedium,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: NoteCardGeometry.labelChipDensity,
+      padding: NoteCardGeometry.labelChipPadding,
+      labelPadding: NoteCardGeometry.labelChipLabelPadding,
+      // The same outline Material would have drawn, named here so that
+      // `NoteCardGeometry.labelChipSize` can count the pixels it costs.
+      side: BorderSide(
+        color: Theme.of(context).colorScheme.outline,
+        width: NoteCardGeometry.labelChipBorderWidth,
+      ),
+    );
+  }
+}

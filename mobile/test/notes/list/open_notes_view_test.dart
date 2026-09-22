@@ -1,0 +1,443 @@
+import 'dart:async';
+
+import 'package:checks/checks.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/notes/list/open_notes_view.dart';
+
+import '../../support/fake_core_client.dart';
+
+/// A core that answers a view of [cards], with [pinned] of them leading.
+///
+/// The view id it answers changes on every `OpenView`, which is what
+/// lets a test tell a re-opened view from the one it replaced.
+final class _Account {
+  _Account({required int cards, int pinned = 0})
+    : _cards = cards,
+      _pinned = pinned;
+
+  int _cards;
+  int _pinned;
+  var _opened = 0;
+
+  /// Views the core has been asked to close, in order.
+  final closed = <String>[];
+
+  /// What `ViewCount` and `ViewWindow` answer for a view of this id, or
+  /// null to answer for whatever is asked. Every other id gets
+  /// `NoSuchView`, which is what a dropped view answers.
+  String? refusingEverythingBut;
+
+  /// A refusal `ViewCount` answers with whatever the id, for the cases
+  /// that are not about a view going away.
+  Failure? refusingCountWith;
+
+  late final core = FakeCoreClient(answering: _answer);
+
+  String get viewId => 'view-$_opened';
+
+  void holds({required int cards, int? pinned}) {
+    _cards = cards;
+    if (pinned != null) _pinned = pinned;
+  }
+
+  /// Every card now reads differently, so a position that was not
+  /// re-windowed still carries what it carried before.
+  void rewriteEveryCard() => _version++;
+
+  var _version = 1;
+
+  Reply _answer(Command command) => switch (command) {
+    Command_OpenView() => Reply.viewOpened(viewId: 'view-${++_opened}'),
+    Command_CloseView(:final viewId) => _closing(viewId),
+    Command_ViewCount(:final viewId) =>
+      _refusingCount() ??
+          _gone(viewId) ??
+          Reply.counted(count: _cards, pinnedCount: _pinned),
+    Command_ViewWindow(:final viewId, :final offset, :final count) =>
+      _gone(viewId) ?? Reply.window(cards: _window(offset, count)),
+    _ => const Reply.done(),
+  };
+
+  Reply _closing(String viewId) {
+    closed.add(viewId);
+    return const Reply.viewClosed();
+  }
+
+  Reply? _refusingCount() {
+    final failure = refusingCountWith;
+    return failure == null ? null : Reply.refused(failure: failure);
+  }
+
+  Reply? _gone(String viewId) {
+    final live = refusingEverythingBut;
+    if (live == null || viewId == live) return null;
+    return Reply.refused(failure: Failure.noSuchView(viewId: viewId));
+  }
+
+  List<Card> _window(int offset, int count) => [
+    for (var index = offset; index < offset + count && index < _cards; index++)
+      _card('note-$index', 'note-$index v$_version'),
+  ];
+}
+
+Card _card(String id, [String? title]) => Card(
+  id: id,
+  title: title ?? id,
+  preview: const CardPreview(lines: [], tickedCount: 0, truncated: false),
+  pinned: false,
+  labels: const [],
+  showsCheckboxes: false,
+  attachments: const [],
+);
+
+/// A core whose every reply is held until the test lets it through.
+///
+/// A decorator in the file that needs it rather than a second member on
+/// the shared fake: what a test wants held differs per test, and the
+/// seam has two members, so wrapping it costs four lines.
+final class _Holding implements CoreClient {
+  _Holding(this._core);
+
+  final CoreClient _core;
+  final _gates = <Completer<void>>[];
+  var _open = false;
+
+  @override
+  Stream<CoreEvent> get events => _core.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = _core.send(command);
+    if (_open) return sent;
+    final gate = Completer<void>();
+    _gates.add(gate);
+    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
+  }
+
+  /// Lets the replies held so far answer.
+  void letThrough() {
+    for (final gate in _gates) {
+      if (!gate.isCompleted) gate.complete();
+    }
+    _gates.clear();
+  }
+
+  /// And lets every later one answer as it is sent.
+  void release() {
+    _open = true;
+    letThrough();
+  }
+}
+
+/// Opens a view over [account] and settles the first draw.
+Future<OpenNotesView> _opened(_Account account) async {
+  final view = OpenNotesView(core: account.core);
+  await view.open(const ViewSort.manual());
+  return view;
+}
+
+void main() {
+  test('a view is opened under the sort the device settings carry', () async {
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+
+    check(account.core.commands.first).equals(
+      const Command.openView(
+        sort: ViewSort.manual(),
+        filter: ViewFilter.notes(),
+      ),
+    );
+    check(view.cards.map((card) => card.id)).deepEquals(['note-0', 'note-1']);
+  });
+
+  test('the screen going closes the view exactly once', () async {
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    final id = account.viewId;
+
+    view.dispose();
+    await Future<void>.delayed(Duration.zero);
+
+    check(account.closed).deepEquals([id]);
+  });
+
+  test('a window answer that lands after the screen went is dropped', () async {
+    // The id captured before the window is no longer the one held, so
+    // the answer is dropped rather than spliced into a notifier that is
+    // gone.
+    final account = _Account(cards: 3);
+    final holding = _Holding(account.core);
+    final view = OpenNotesView(core: holding);
+    unawaited(view.open(const ViewSort.manual()));
+    holding.letThrough();
+    await Future<void>.delayed(Duration.zero);
+    holding.letThrough();
+    await Future<void>.delayed(Duration.zero);
+
+    // The window is in flight.
+    view.dispose();
+    holding.release();
+    for (var turn = 0; turn < 4; turn++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    check(view.cards).isEmpty();
+    check(account.closed).deepEquals(['view-1']);
+  });
+
+  test('a window answer for a replaced view is dropped', () async {
+    // The first count answers NoSuchView, so the view is re-opened and
+    // the id captured before the await is no longer the one held.
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    final first = account.viewId;
+    account.refusingEverythingBut = 'view-2';
+
+    account.core.raise(
+      CoreEvent.viewChanged(
+        viewId: first,
+        from: 0,
+        to: 2,
+        origin: const Origin.local(commandId: 1),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    check(view.cards.length).equals(2);
+    check(view.trouble).isNull();
+  });
+
+  test('a view the core no longer holds is re-opened, quietly', () async {
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    final dropped = account.viewId;
+    account.refusingEverythingBut = 'view-2';
+
+    account.core.raise(
+      CoreEvent.viewChanged(
+        viewId: dropped,
+        from: 0,
+        to: 2,
+        origin: const Origin.remote(),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    check(account.viewId).equals('view-2');
+    check(view.trouble).isNull();
+    check(view.cards.length).equals(2);
+  });
+
+  test('a re-open the core refuses is not asked again', () async {
+    // Every view is gone and none can be opened, so a recovery that
+    // retried itself would never stop.
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    final dropped = account.viewId;
+    account.refusingEverythingBut = 'nothing at all';
+
+    account.core.raise(
+      CoreEvent.viewChanged(
+        viewId: dropped,
+        from: 0,
+        to: 2,
+        origin: const Origin.local(commandId: 1),
+      ),
+    );
+    for (var turn = 0; turn < 8; turn++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    check(view.trouble).equals(NotesViewTrouble.refused);
+    final opens = account.core.commands.whereType<Command_OpenView>();
+    check(opens.length).equals(2);
+  });
+
+  test('a range naming the whole tail redraws from the core', () async {
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    account.holds(cards: 3);
+
+    account.core.raise(
+      CoreEvent.viewChanged(
+        viewId: account.viewId,
+        from: 0,
+        to: 3,
+        origin: const Origin.local(commandId: 1),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    check(view.cards.length).equals(3);
+    check(
+      account.core.commands.last,
+    ).equals(Command.viewWindow(viewId: account.viewId, offset: 0, count: 3));
+  });
+
+  test('a range naming one position costs one card', () async {
+    final account = _Account(cards: 4);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+
+    account.core.raise(
+      CoreEvent.viewChanged(
+        viewId: account.viewId,
+        from: 2,
+        to: 3,
+        origin: const Origin.remote(),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    check(
+      account.core.commands.last,
+    ).equals(Command.viewWindow(viewId: account.viewId, offset: 2, count: 1));
+    check(view.cards.length).equals(4);
+  });
+
+  test('a view that shrank drops the cards it left behind', () async {
+    // The range runs over both lengths, so its `to` lies past the new
+    // end: a shell that took the length from `to` would keep two cards
+    // that are not there.
+    final account = _Account(cards: 5);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    account.holds(cards: 3);
+
+    account.core.raise(
+      CoreEvent.viewChanged(
+        viewId: account.viewId,
+        from: 3,
+        to: 5,
+        origin: const Origin.remote(),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    check(view.cards.length).equals(3);
+  });
+
+  test('the pinned count is the core\'s and not a card\'s flag', () async {
+    final account = _Account(cards: 4, pinned: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+
+    check(view.pinnedCount).equals(2);
+    check(view.cards.every((card) => !card.pinned)).isTrue();
+  });
+
+  test('a pinned count past the end never sections past the end', () async {
+    // The count and the window are two commands, and the view can move
+    // between them.
+    final account = _Account(cards: 0, pinned: 3);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+
+    check(view.pinnedCount).equals(0);
+  });
+
+  test('an empty account sends no window at all', () async {
+    final account = _Account(cards: 0);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+
+    check(account.core.commands.whereType<Command_ViewWindow>()).isEmpty();
+    check(view.cards).isEmpty();
+  });
+
+  test('a paused view asks the core for nothing', () async {
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    final sent = account.core.commands.length;
+    view.pause();
+
+    for (var keystroke = 0; keystroke < 3; keystroke++) {
+      account.core.raise(
+        CoreEvent.viewChanged(
+          viewId: account.viewId,
+          from: 0,
+          to: 2,
+          origin: const Origin.local(commandId: 1),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    check(account.core.commands.length).equals(sent);
+  });
+
+  test('and drains once when the route on top of it is left', () async {
+    // Two ranges at opposite ends: the range that covers both is what
+    // has to be drawn, so a drain that kept only the last one would
+    // leave the first position carrying what it carried before.
+    final account = _Account(cards: 6);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    view.pause();
+    account.rewriteEveryCard();
+
+    for (final range in [(0, 1), (5, 6)]) {
+      account.core.raise(
+        CoreEvent.viewChanged(
+          viewId: account.viewId,
+          from: range.$1,
+          to: range.$2,
+          origin: const Origin.local(commandId: 1),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+    final sent = account.core.commands.length;
+    await view.resume();
+
+    check(view.cards.first.title).equals('note-0 v2');
+    check(view.cards.last.title).equals('note-5 v2');
+    // One count and one window: the two ranges union into one.
+    check(account.core.commands.length).equals(sent + 2);
+  });
+
+  test('a refusal that is not a missing view stops and says so', () async {
+    final account = _Account(cards: 2);
+    final view = OpenNotesView(core: account.core);
+    addTearDown(view.dispose);
+    account.refusingCountWith = const Failure.signedOut();
+
+    await view.open(const ViewSort.manual());
+
+    check(view.trouble).equals(NotesViewTrouble.refused);
+    check(view.refusal).isA<Failure_SignedOut>();
+  });
+
+  test('a core that answers nothing is a different state', () async {
+    final view = OpenNotesView(core: _Silent());
+    addTearDown(view.dispose);
+
+    await view.open(const ViewSort.manual());
+
+    check(view.trouble).equals(NotesViewTrouble.coreIsGone);
+    check(view.refusal).isNull();
+  });
+}
+
+/// The core as a process that is not there: every command throws.
+final class _Silent implements CoreClient {
+  @override
+  Stream<CoreEvent> get events => const Stream.empty();
+
+  @override
+  Sent send(Command command) =>
+      Sent(1, Future.error(StateError('the core is not there')));
+}

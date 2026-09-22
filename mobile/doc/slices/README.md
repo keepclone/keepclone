@@ -12,6 +12,7 @@ is still true.
 | [`auth`](auth/auth.md) | `lib/auth/`, `test/auth/` | getting onto an account and staying on it: enrolment, opening, the account's own screens |
 | [`core`](core/core.md) | `lib/core/`, `test/core/`, `test/support/`, `tool/measure/` | the seam in front of the Rust core, and the checks over it |
 | [`editor`](editor/editor.md) | `lib/notes/editor/`, `test/notes/editor/` | writing one note: a text field over the core's session, and the mapping under it |
+| [`list`](list/list.md) | `lib/notes/list/`, `test/notes/list/` | the notes a person opens the app to: windows of a core view, the masonry over them, and the screen that holds both |
 
 **One boundary earns its keep above all the others**: everything that
 talks to the core goes through

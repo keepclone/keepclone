@@ -1,5 +1,5 @@
 import 'package:checks/checks.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/auth/account_screen.dart';
 import 'package:keepclone/auth/connect_screen.dart';
@@ -7,7 +7,8 @@ import 'package:keepclone/auth/devices_screen.dart';
 import 'package:keepclone/auth/opening_screen.dart';
 import 'package:keepclone/auth/passphrase_screen.dart';
 import 'package:keepclone/auth/secret_crossing.dart';
-import 'package:keepclone/core/core_bindings.dart' hide Card;
+import 'package:keepclone/auth/offer_recovery_kit.dart';
+import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/main.dart';
 
 import '../support/core_harness.dart';
@@ -20,15 +21,17 @@ import '../support/fake_core_client.dart';
 /// `Command`, a `Reply` or a `Failure` into a `Text` or a `SnackBar`
 /// would show it.
 ///
-/// What this file claims is what it walks: each of the five screens and
-/// the probe, **both** answered and refused, and the `Text` and
-/// `SelectableText` widgets in the tree at that moment. It says nothing
-/// about a log line, about a field's own controller (the platform hands
-/// typed text over as a `String`), or about a surface no test below
-/// opens.
+/// What this file claims is what it walks: each of the five screens,
+/// the notes list and its drawer, **both** answered and refused, and
+/// the `Text` and `SelectableText` widgets in the tree at that moment.
+/// It says nothing about a log line, about a field's own controller
+/// (the platform hands typed text over as a `String`), or about a
+/// surface no test below opens.
 const _poison = 'correct-horse-battery-staple';
 
 void main() {
+  setUp(resetRecoveryKitOffer);
+
   testWidgets('the connect screen renders nothing the core handed it', (
     tester,
   ) async {
@@ -137,17 +140,53 @@ void main() {
     _nothingShows(tester);
   });
 
-  testWidgets('the probe on the open phase renders nothing either', (
+  testWidgets('the list on the open phase renders nothing either', (
     tester,
   ) async {
+    await CoreHarness(
+      core: _core(open: true, kitSaved: true),
+    ).pump(tester, (core) => PhaseRoute(core: core));
+    _nothingShows(tester);
+
+    await _walkTheDrawer(tester);
+  });
+
+  testWidgets('and a list whose view was refused renders nothing either', (
+    tester,
+  ) async {
+    // The settings answer here, which is what gets the screen past its
+    // own start: the sentence on screen is then the one written from the
+    // core's `Failure`, and that is the only place the list holds one.
+    await CoreHarness(
+      core: _core(open: true, kitSaved: true, refusingViews: true),
+    ).pump(tester, (core) => PhaseRoute(core: core));
+
+    _nothingShows(tester);
+    expect(
+      find.text('Your notes could not be read. Try again.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+  });
+
+  testWidgets('and a refused list renders nothing either', (tester) async {
     await CoreHarness(
       core: _core(refusing: true, open: true),
     ).pump(tester, (core) => PhaseRoute(core: core));
     _nothingShows(tester);
 
-    await tester.tap(find.text('write a note'));
+    await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
     _nothingShows(tester);
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    _nothingShows(tester);
+
+    await _walkTheDrawer(tester);
   });
 
   testWidgets('the kit dialog is the one place a secret is on screen', (
@@ -168,6 +207,27 @@ void main() {
     await tester.pumpAndSettle();
     _nothingShows(tester);
   });
+}
+
+/// Opens the drawer, answers a destination a later unit owns, and goes
+/// on to the account — which is every place the list can put words on
+/// screen without the editor.
+Future<void> _walkTheDrawer(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.tap(find.text('Trash'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+  await tester.tap(find.text('OK'));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Account'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
 }
 
 /// Every `Text` and `SelectableText` in the tree, checked for the
@@ -223,73 +283,96 @@ final class _Crossing implements SecretCrossing {
 
 /// A core that answers every command this slice sends with a value
 /// carrying the plaintext, or refuses with one.
-FakeCoreClient _core({bool refusing = false, bool open = false}) =>
-    FakeCoreClient(
-      answering: (command) {
-        if (open && command is Command_Start) {
-          return const Reply.started();
-        }
-        if (open && command is Command_Phase) {
-          return const Reply.phase(phase: Phase.open);
-        }
-        if (refusing) {
-          return const Reply.refused(
-            failure: Failure.internal(message: _poison),
-          );
-        }
-        return switch (command) {
-          Command_ServerInfo() => const Reply.serverDescribed(
-            server: ServerDescription(
-              registrationOpen: true,
-              apiVersion: 7,
-              minApiVersion: 1,
-              thisAppApiVersion: 7,
-              tooOld: false,
-            ),
-          ),
-          Command_CreateAccount() => Reply.accountCreated(
-            accountId: 'account-1',
-            apiKey: _Handle(_poison),
-          ),
-          Command_RecoveryKit() => Reply.recoveryKit(
-            serverUrl: 'https://notes.example.com',
-            apiKey: _Handle(_poison),
-            recoveryCode: _Handle(_poison),
-          ),
-          Command_Enrol() => const Reply.enrolled(
-            accountId: 'account-1',
+FakeCoreClient _core({
+  bool refusing = false,
+  bool open = false,
+  bool kitSaved = false,
+  bool refusingViews = false,
+}) => FakeCoreClient(
+  answering: (command) {
+    if (open && command is Command_Start) {
+      return const Reply.started();
+    }
+    if (open && command is Command_Phase) {
+      return const Reply.phase(phase: Phase.open);
+    }
+    if (refusingViews &&
+        (command is Command_ViewCount || command is Command_ViewWindow)) {
+      return const Reply.refused(failure: Failure.internal(message: _poison));
+    }
+    if (refusing) {
+      return const Reply.refused(failure: Failure.internal(message: _poison));
+    }
+    return switch (command) {
+      Command_ServerInfo() => const Reply.serverDescribed(
+        server: ServerDescription(
+          registrationOpen: true,
+          apiVersion: 7,
+          minApiVersion: 1,
+          thisAppApiVersion: 7,
+          tooOld: false,
+        ),
+      ),
+      Command_CreateAccount() => Reply.accountCreated(
+        accountId: 'account-1',
+        apiKey: _Handle(_poison),
+      ),
+      Command_RecoveryKit() => Reply.recoveryKit(
+        serverUrl: 'https://notes.example.com',
+        apiKey: _Handle(_poison),
+        recoveryCode: _Handle(_poison),
+      ),
+      Command_Enrol() => const Reply.enrolled(
+        accountId: 'account-1',
+        deviceId: 'device-1',
+      ),
+      Command_MintApiKey() => Reply.apiKeyMinted(
+        keyId: 'key-2',
+        apiKey: _Handle(_poison),
+      ),
+      Command_Devices() => const Reply.devices(
+        devices: [
+          Device(
+            id: 'row-1',
             deviceId: 'device-1',
+            createdAt: '2026-09-01',
+            lastSeenAt: '2026-09-21',
+            current: true,
           ),
-          Command_MintApiKey() => Reply.apiKeyMinted(
-            keyId: 'key-2',
-            apiKey: _Handle(_poison),
+        ],
+      ),
+      Command_ApiKeys() => const Reply.apiKeys(
+        keys: [ApiKey(id: 'key-1', createdAt: '2026-09-02')],
+      ),
+      Command_Settings() => Reply.settings(
+        settings: Settings(
+          account: AccountSettings(
+            trashWindowDays: 7,
+            snapshotCadenceSeconds: 60,
+            recoveryKitSaved: kitSaved,
           ),
-          Command_Devices() => const Reply.devices(
-            devices: [
-              Device(
-                id: 'row-1',
-                deviceId: 'device-1',
-                createdAt: '2026-09-01',
-                lastSeenAt: '2026-09-21',
-                current: true,
-              ),
-            ],
+          device: const DeviceSettings(noteSort: ViewSort.manual()),
+        ),
+      ),
+      Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
+      Command_ViewCount() => const Reply.counted(count: 1, pinnedCount: 1),
+      // A card carries the note's own words, which is what a list is
+      // for. Nothing on it came from a `Failure` or a secret.
+      Command_ViewWindow() => const Reply.window(
+        cards: [
+          Card(
+            id: 'note-1',
+            title: 'Shopping',
+            preview: CardPreview(lines: [], tickedCount: 0, truncated: false),
+            pinned: true,
+            labels: [],
+            showsCheckboxes: false,
+            attachments: [],
           ),
-          Command_ApiKeys() => const Reply.apiKeys(
-            keys: [ApiKey(id: 'key-1', createdAt: '2026-09-02')],
-          ),
-          Command_Settings() => const Reply.settings(
-            settings: Settings(
-              account: AccountSettings(
-                trashWindowDays: 7,
-                snapshotCadenceSeconds: 60,
-                recoveryKitSaved: false,
-              ),
-              device: DeviceSettings(noteSort: ViewSort.manual()),
-            ),
-          ),
-          Command_Passphrase() => const Reply.passphrase(set_: false),
-          _ => const Reply.done(),
-        };
-      },
-    );
+        ],
+      ),
+      Command_Passphrase() => const Reply.passphrase(set_: false),
+      _ => const Reply.done(),
+    };
+  },
+);

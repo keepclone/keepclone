@@ -1,0 +1,35 @@
+id: list
+title: The notes list — windows of a core view, the masonry over them, and the screen that holds both
+
+owns:
+  - mobile/lib/notes/list/**
+  - mobile/test/notes/list/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - mobile/lib/core/**
+    why: >
+      Which notes the list holds, in what order, where the pinned
+      section ends and what a card shows are all the core's, answered as
+      a view that is opened, counted, windowed and closed over
+      `CoreClient`. The cards are the generated values re-exported from
+      the seam, so the screen speaks the core's vocabulary with no
+      second set of models between them.
+
+  - slice: editor
+    via:
+      - mobile/lib/notes/editor/note_editor_screen.dart
+      - mobile/lib/notes/editor/widgets/say_why_disabled.dart
+    why: >
+      A card and the plus both push the editor, which is what a route
+      is; the port is the screen and nothing under it. The drawer's
+      second port is the sentence a control belonging to a later unit
+      answers with — one sentence said in one place, rather than the
+      same words written twice.
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/list/list.md
+  - mobile/doc/architecture/notes-list.md

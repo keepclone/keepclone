@@ -1,16 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'auth/account_screen.dart';
 import 'auth/connect_screen.dart';
+import 'auth/offer_recovery_kit.dart';
 import 'auth/opening_screen.dart';
 import 'core/bridge_core_client.dart';
 import 'core/core_account.dart';
-import 'core/core_bindings.dart';
+import 'core/core_bindings.dart' hide Card;
 import 'core/core_client.dart';
-import 'core/core_notes.dart';
 import 'core/secure_store_adapter.dart';
-import 'notes/editor/note_editor_screen.dart';
+import 'notes/list/notes_list_screen.dart';
 
 /// The soname Android's linker resolves out of the APK's `lib/<abi>/`,
 /// where Gradle packs what `cargo ndk` wrote into `jniLibs/`. The
@@ -39,8 +41,8 @@ Future<void> main() async {
 
 /// The whole shell: it routes on the phase and nothing else.
 ///
-/// Two of the three phases draw their screens; `Phase.open` is still a
-/// probe, and the notes list that replaces it is `F112`'s.
+/// Every phase draws a screen; the probe is what a route falls back to
+/// while the core is starting or would not start at all.
 class KeepcloneApp extends StatelessWidget {
   const KeepcloneApp({required this.core, super.key});
 
@@ -75,8 +77,6 @@ class PhaseRoute extends StatefulWidget {
 class _PhaseRouteState extends State<PhaseRoute> {
   Phase? _phase;
   Object? _refusal;
-  String _said = '';
-  var _busy = false;
 
   @override
   void initState() {
@@ -109,120 +109,60 @@ class _PhaseRouteState extends State<PhaseRoute> {
     }
   }
 
-  /// Runs one probe action and shows what it answered, refusal and all.
-  ///
-  /// A screen routes on the refusal rather than printing it; what this
-  /// has to do is make the answer readable on a device with no debugger
-  /// attached, until the list takes the phase over.
-  Future<void> _doing(String about, Future<String> Function() call) async {
-    setState(() {
-      _busy = true;
-      _said = '$about…';
+  /// The account, from the list's drawer. The list pauses its view
+  /// around this call and drains when it answers.
+  Future<void> _theAccount() => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => AccountScreen(core: widget.core)),
+  );
+
+  /// The kit offer, made from here because the dialog needs a
+  /// `SecretCrossing` and that belongs to `lib/auth/`. Putting it on the
+  /// list would give the notes slice an edge into auth for one dialog.
+  void _offerTheKit() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(offerRecoveryKitOnce(context: context, core: widget.core));
+      }
     });
-    try {
-      final said = await call();
-      if (mounted) {
-        setState(() => _said = said);
-      }
-    } on Object {
-      // Fixed words, not the thrown value: a `CoreRefused` prints the
-      // `Failure` it carries, and no value the core answered is ever
-      // rendered in this app.
-      if (mounted) {
-        setState(() => _said = '$about did not work');
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-      }
-    }
-  }
-
-  /// The account screen, which `F112` re-points at the list's drawer.
-  Future<String> _theAccount() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => AccountScreen(core: widget.core)),
-    );
-    return 'back from the account';
-  }
-
-  /// Makes a note and opens the editor on it, which is what puts the
-  /// composing, autocorrect and CJK checks within reach of a handset.
-  Future<String> _writeANote() async {
-    final noteId = await widget.core.createNote();
-    if (!mounted) {
-      return 'made $noteId';
-    }
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => NoteEditorScreen(
-          core: widget.core,
-          noteId: noteId,
-          justCreated: true,
-        ),
-      ),
-    );
-    return 'wrote $noteId';
   }
 
   @override
   Widget build(BuildContext context) {
     final refusal = _refusal;
     if (refusal != null) {
-      return _Probe(what: 'the core did not start: $refusal', said: _said);
+      return _Probe(what: 'the core did not start: $refusal');
     }
     return switch (_phase) {
-      null => _Probe(what: 'starting', said: _said),
+      null => const _Probe(what: 'starting'),
       Phase.noAccount => ConnectScreen(core: widget.core),
       Phase.enrolled => OpeningScreen(
         core: widget.core,
         appVersion: _appVersion,
       ),
-      Phase.open => _Probe(
-        what: 'the account is open',
-        said: _said,
-        doing: _busy
-            ? null
-            : {
-                'write a note': () => _doing('write a note', _writeANote),
-                'the account': () => _doing('the account', _theAccount),
-              },
-      ),
+      Phase.open => _open(),
     };
+  }
+
+  Widget _open() {
+    _offerTheKit();
+    return NotesListScreen(core: widget.core, onAccount: _theAccount);
   }
 }
 
-/// What a route draws until the unit that owns it lands.
-///
-/// `doing` is the probe's whole affordance: named actions as buttons,
-/// and one line saying what the last one answered. It is not a screen
-/// and is not a step towards one.
+/// What the route draws when there is no screen to draw: the core
+/// starting, and the core that would not start. It is not a screen and
+/// is not a step towards one.
 class _Probe extends StatelessWidget {
-  const _Probe({required this.what, this.said = '', this.doing});
+  const _Probe({required this.what});
 
   final String what;
-  final String said;
-  final Map<String, VoidCallback>? doing;
 
   @override
   Widget build(BuildContext context) {
-    final actions = doing ?? const <String, VoidCallback>{};
     return Scaffold(
       appBar: AppBar(title: const Text('keepclone')),
       body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(what, style: Theme.of(context).textTheme.headlineSmall),
-            if (said.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(said, textAlign: TextAlign.center),
-              ),
-            for (final action in actions.entries)
-              FilledButton(onPressed: action.value, child: Text(action.key)),
-          ],
-        ),
+        child: Text(what, style: Theme.of(context).textTheme.headlineSmall),
       ),
     );
   }

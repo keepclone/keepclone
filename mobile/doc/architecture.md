@@ -13,6 +13,7 @@ An index. Each page below is the whole of its scope.
 | [`architecture/android-build.md`](architecture/android-build.md) | how the app is built and run: what packs the core's `.so`, the TLS verifier's two halves, and what the emulator does that looks like a bug |
 | [`architecture/auth.md`](architecture/auth.md) | getting onto an account and staying on it: the phases and their screens, where a typed secret becomes a handle, and why every property of a secret field is pinned by hand |
 | [`architecture/editor.md`](architecture/editor.md) | writing one note: why no keystroke waits for the core, when a field may be written to, what the platform does around a composing region, and the view an offset is counted in |
+| [`architecture/notes-list.md`](architecture/notes-list.md) | the notes list: how a view is opened, counted, windowed and closed, how a card's height is known before it exists, and the two traps under the packing |
 | [`slices/README.md`](../doc/slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
 
 What is *not* here, deliberately:
@@ -30,10 +31,10 @@ the client that is being replaced:
 ## The shape today
 
 ```text
-lib/main.dart                  the composition root, and a probe
+lib/main.dart                  the composition root
   ├─ loadCoreLibrary('libkeepclone_flutter.so')
   ├─ BridgeCoreClient.starting(bindings:, databasePath:, store:)
-  └─ KeepcloneApp → PhaseRoute → a screen per phase, and one probe
+  └─ KeepcloneApp → PhaseRoute → a screen per phase
 
 lib/core/                      the seam, and the only way to the core
   core_bindings.dart           the ONE file naming package:keepclone_core
@@ -49,6 +50,10 @@ lib/auth/                      enrolment, opening, and the account's own
 
 lib/notes/editor/              the note editor: one text field over the
                                core's session, and the mapping under it
+
+lib/notes/list/                the notes list: the view's lifecycle, the
+                               masonry over it, and the screen that holds
+                               both
 
 test/support/                  the shared fake of that seam, the widget
                                harness over it, and the golden path read
@@ -96,7 +101,11 @@ happy path is one line and a screen that cares switches inside a
 not there; the answer to it is another `start()`.
 
 `Phase.noAccount` and `Phase.enrolled` draw their screens
-(`architecture/auth.md`); `Phase.open` is still the probe, and the list,
-the sync surface and the picture grid arrive a unit at a time. A probe
-is not a screen, and a screen written before its feature is one the next
-task deletes.
+(`architecture/auth.md`) and `Phase.open` draws the notes list
+(`architecture/notes-list.md`). The sync surface, the picture grid and
+the screens the list's drawer names arrive a unit at a time; what is not
+built answers a tap by saying so, and a screen written before its
+feature is one the next task deletes.
+
+The probe that is left is what a route draws when there is no screen to
+draw: the core starting, and the core that would not start.

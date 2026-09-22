@@ -1,0 +1,286 @@
+# The notes list
+
+The screen `Phase.open` draws: this account's notes, laid out the way
+Google Keep lays them out. It is `mobile/lib/notes/list/`, and
+[`doc/slices/list/list.md`](../slices/list/list.md) says what that slice
+owns.
+
+Everything about *which* notes and *in what order* is the core's, over
+four commands (`core/doc/architecture/application-api.md`). What is here
+is drawing, measuring, and the view state around them.
+
+## The view's lifecycle
+
+```text
+SD  a view, from a screen opening to the screen going
+
+ screen              OpenNotesView                 core
+ ────────────────────────────────────────────────────────────────────
+  initState ───────▶ settings() ──────────────────▶ Settings
+                     open(device.noteSort) ───────▶ ViewOpened{ id }
+                     ViewCount ───────────────────▶ Counted{ count,
+                                                             pinned }
+                     ViewWindow(id, 0, count) ────▶ Window{ cards }
+                     draw
+
+                     ◀───────────── ViewChanged{ id, from, to }
+                     union into pending, drain
+
+  dispose ─────────▶ id := null, CloseView ───────▶ ViewClosed
+```
+
+Four claims hold this together, each with a test in
+`test/notes/list/open_notes_view_test.dart`.
+
+**The view id is the generation.** Every `await` is followed by a check
+that the id captured before it is still the one the notifier holds. A
+re-open mints a new id and `dispose` clears it, so the two defect shapes
+this repository keeps meeting — a window answer landing after the view
+was closed, and a newer range overtaking an older window answer — have
+one guard and no counter.
+
+**`ViewCount` is re-read before every window, and the splice rebuilds
+from it.** A changed range is a scan over *both* lengths, so its `to` may
+lie past the new end; a shell that took the length from `to` keeps cards
+that are not there. The count is the only statement of a view's length.
+
+**`NoSuchView` is not shown to anybody.** It means the core no longer
+holds this view — a second `Command.start`, or a hot restart against a
+live core — and a dropped view and a hand-closed one answer alike, so
+there is one path: open a view again, redraw from scratch. The pass that
+follows a re-open may not re-open again, which is what stops a core that
+keeps answering `NoSuchView` from being asked forever.
+
+**There is no reaper and no timeout.** A screen that never closes its
+view leaks a projection per navigation, so `dispose` closes it exactly
+once, and an open that finished after `dispose` closes the id it was
+just handed.
+
+Being offline is not an error here: none of the four commands reaches a
+server.
+
+## The list pauses while another route is on top
+
+Every keystroke in the editor reprojects this view and raises one
+`ViewChanged` for a list nobody can see. The screen therefore pauses
+before it pushes and resumes after the push returns, and the ranges that
+arrived meanwhile union into one and drain once.
+
+**A push without a pause, or a pause without a resume, is a list that
+stops updating.** Both are tests, because `F118` through `F121` each add
+push sites to this screen. One call — `_pushAndDrainOnReturn` — is what
+makes it hard to have one without the other.
+
+## How much of the view is asked for
+
+The first draw asks for the whole view: `ViewCount`, then
+`ViewWindow(0, count)`. That is a baseline choice, and its limit is
+worth writing down beside `T027`'s note about the projection walk.
+
+A projection already builds a `Card` for every note the filter admits,
+once per command or pass, whether the shell asks for one card or all of
+them — so a window saves the core no work; it saves a bridge crossing,
+measured at about 0.13 ms per command (`F110`). What the whole view buys
+is that every height is known, which is what makes the packing and the
+scroll extent exact rather than extrapolated.
+
+**The window shape is kept in full.** The refresh really does window
+`from..to`, so the day the whole view stops being the right first ask,
+the number in `_beyondAnyLength` becomes a page size and nothing else on
+the screen changes. What would have to be solved then is what a masonry
+cannot do lazily: which index a scroll offset maps to, past the frontier.
+
+## A card's height is known before the card exists
+
+`note_card_metrics.dart` walks the rows the widget draws — the collage,
+the title, the gap, the preview, the label strip — measuring each run
+with a `TextPainter` configured the way the `Text` above it is, and takes
+every fixed number from `NoteCardGeometry`.
+
+The preview and the collage are each planned once and drawn from that
+plan (`CardPreviewPlan`, `AttachmentBoxPlan`), so neither is described
+twice. The rest of the card is described twice — by the widget and by the
+metric — and the matrix in `test/notes/list/note_card_metrics_test.dart`
+is what holds them together: the real card built over every arrangement
+that changes a height, at two column widths and three text scales,
+asserted equal to the prediction **exactly**. A tolerance there would
+hide the next drift as well as this one, and the symptom of a drift is
+cards drawn on top of each other.
+
+## The metrics memo is keyed by instance, not by content
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/layout/note_card_metrics.dart
+```
+
+The core's generated `Card` carries three lists — the labels, the
+attachments, the preview's lines — and its `==` compares each with `==`,
+which for a `List` in Dart is identity. Two structurally identical cards
+out of two windows are therefore **not** equal, and their `hashCode`s
+differ too.
+
+That is the behaviour the memo wants and not a defect to work around: a
+changed range that re-windowed one position hands back one new instance
+and leaves the other few hundred alone, so one card is measured and the
+account is not.
+
+What it costs is that a card which left the view would be remembered
+forever, on a screen that lives as long as the app does. `retain` is what
+bounds it: the section prunes the memo to the cards it was just handed,
+once per recompute.
+
+## A `Chip`'s outline is layout, not paint
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/layout/note_card_metrics.dart
+    - mobile/lib/notes/list/widgets/note_card.dart
+```
+
+Two numbers of Material's own have to be mirrored in
+`NoteCardGeometry.labelChipSize`, because a `Chip` cannot be asked how
+tall it will be:
+
+- `_kChipHeight` is 32 and is private. It is the floor of a chip's
+  content box.
+- A shape's stroke is drawn **inside** the box it is given: `Ink` pads
+  its child by the decoration's `dimensions`, so a one-pixel outline
+  costs two pixels on each axis. Material's own arithmetic does not
+  account for it.
+
+The density adjustment is applied at half strength on the vertical axis
+and not at all on the horizontal one — `_RenderChip` only ever applies
+the vertical half. The prediction matrix is what notices if a Flutter
+release moves any of this.
+
+## Two sections, two index spaces
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/list/notes_list_screen.dart
+    - mobile/lib/notes/list/layout/masonry_layout.dart
+```
+
+`Pinned` and `Others` are `cards[0..pinnedCount]` and
+`cards[pinnedCount..]`, sliced from the one list the core ordered, and
+each gets a masonry of its own. **One layout sliced in half would draw
+the second section at the first's offsets**, and an `itemBuilder`
+reaching the whole card list instead of its own slice compiles, renders,
+and repeats the pinned notes under `Others`. Neither empty case catches
+it; an ordering assertion does.
+
+The header exists if and only if `pinnedCount > 0`, and there is no
+`Others` header when nothing is pinned — a header over the only section
+claims there is more below it.
+
+`pinned_count` is what sections the list. **`Card.pinned` is never
+read**: no card in Keep or in the client this replaces carries a pin
+marker, and a windowed shell that scanned for the boundary would be
+re-deriving an answer the core already gave. A grep for `.pinned`
+under this slice is what a reviewer asks, and it answers nothing.
+
+## The extent is the packed height, and the scrollbar is honest
+
+`MasonryGridDelegate` forwards four methods to `MasonryLayout` and does
+no arithmetic of its own. Flutter ships no delegate that varies a tile's
+main-axis extent and forbids none either:
+`getGeometryForChildIndex` returns a full `SliverGridGeometry`,
+`mainAxisExtent` included. What was missing was never the seam; it was
+the heights.
+
+`SliverGrid` asks its child delegate for a scroll-extent estimate first
+and falls back to `gridDelegate.getLayout(constraints).computeMaxScrollOffset(...)`
+when it declines — which the stock builder delegate always does
+(`widgets/sliver.dart:901-914`, `widgets/scroll_delegate.dart:174-179`
+in the pinned SDK). So the extent is the packed height at every offset
+rather than the average of whatever is on screen.
+
+Two properties of the packing are what make this well-behaved rather than
+merely allowed, and both follow from "a card goes into the column that is
+currently shortest, ties to the leftmost":
+
+- **Scroll offsets never decrease as the index grows.** A card's offset
+  is the minimum of the column offsets before it, and placing a card only
+  raises one of them. `RenderSliverGrid.performLayout` takes its leading
+  scroll offset from the first index it builds and from nothing else,
+  which is correct only under exactly this.
+- **The first visible index is the smallest whose *trailing* edge is past
+  the offset**, found by binary search over a non-decreasing table of
+  deepest-bottom-so-far — not the first index past the offset. Extents
+  vary, so a taller earlier card can still overlap a later short one.
+
+## What happens to the scroll position when the view shrinks
+
+Nothing anchors to a card, and neither does Keep: the offset is a number
+on a `ScrollController` the `State` creates once, and the cards are
+replaced around it. What can move it is the extent shrinking underneath.
+
+`ScrollPosition.applyContentDimensions` calls `correctForNewDimensions`,
+which defers to `ScrollPhysics.adjustPositionForNewDimensions` and calls
+`correctPixels` when that answers something other than the current pixels
+(`widgets/scroll_position.dart:642-682`, `698-710`).
+`RangeMaintainingScrollPhysics` is what Material's default physics
+carries, and it enforces the new boundary unless the position was already
+out of range or an animation is running
+(`widgets/scroll_physics.dart:576-619`). So a view that shrank leaves the
+person at the new end rather than at zero.
+
+## What is reserved, and what is left named
+
+The card reserves the exact box its pictures will fill, from the
+dimensions on the core's own `CardAttachment` and never from a byte
+(ADR-0034). A card is therefore the same height before a download as
+after — which is why the space is computed in this unit and `F116` fills
+it.
+
+Three other positions are slots and nothing more, each named in the code
+that leaves it: the banner above the first sliver and one `AppBar` action
+(`F115`), and the drawer's tiles for the Archive and the label filters
+(`F118`), Labels and Trash (`F120`) and Settings (`F121`). The drawer is
+drawn whole so that each of those units changes one tile rather than
+re-laying the drawer out; a tile that is not built yet answers a tap by
+saying so.
+
+## Where the recovery kit is offered from
+
+The kit dialog needs a `SecretCrossing`, which is `lib/auth/`'s and is
+deliberately the one file in that slice naming either crossing. The
+one-shot offer therefore belongs to `PhaseRoute` in `main.dart` — the
+`app` slice, which already reaches `auth` — and not to the list, which
+would put a `notes → auth` edge in the registry for one dialog.
+
+It is offered **once per process, while the account has not recorded the
+kit as saved**. The core raises `PhaseChanged` before the `Open` reply
+lands, so enrolment's own screen is already being replaced when it could
+ask; whatever draws the open phase is the only host there is. The
+standing row in settings is `F121`'s and is a different affordance.
+
+**The offer asks before it sends `RecoveryKit`.** That command mints a
+fresh API key on the server (`mobile/doc/architecture/auth.md`), and
+nothing takes the key back when a dialog is dismissed — an offer made by
+minting would leave a live key on the account at every cold start of a
+phone whose kit is unsaved. So the offer is a question with `Show the
+kit` and `Not now`, and only `Show the kit` mints and opens the kit
+dialog. The affirmative is named for what it does — nothing is written
+by tapping it, the person still copies the kit and confirms in the
+dialog behind it — and the question's own sentence says that a fresh key
+is made, so the disclosure is before the mint and not after. `Not now`
+is remembered for this process and nowhere else: the shell has nothing
+that survives a launch, and for the one unrecoverable loss in this
+product a second cold start asking again is the right side to err on.
+
+The one shot is spent by an answer, and by nothing else. A settings read
+that did not answer leaves it unspent and the next draw of the open
+phase asks again — losing it there would mean the kit is never
+mentioned. A question dismissed rather than answered leaves it unspent
+too: the dialog is barrier-dismissible and the back gesture closes it,
+and spending the launch's only offer on a stray tap would be the same
+loss (Keep's own backup prompts come back after a dismissal too). The
+second draw is guarded instead, so two offers cannot run at once while
+the first settings read is in flight — two asks would be two keys. A
+mint the core refuses is said in the offer's own sentence, because by
+then the person asked for the kit and is waiting for it.

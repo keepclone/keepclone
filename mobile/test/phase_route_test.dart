@@ -1,5 +1,7 @@
 import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/auth/offer_recovery_kit.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/main.dart';
 
@@ -7,6 +9,8 @@ import 'support/core_harness.dart';
 import 'support/fake_core_client.dart';
 
 void main() {
+  setUp(resetRecoveryKitOffer);
+
   testWidgets('the shell routes on the phase the core settled', (tester) async {
     final harness = CoreHarness(
       core: FakeCoreClient(
@@ -59,10 +63,71 @@ void main() {
     harness.core.raise(const CoreEvent.phaseChanged(phase: Phase.open));
     await tester.pumpAndSettle();
 
-    expect(find.text('the account is open'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Notes'), findsOneWidget);
   });
 
-  testWidgets('the open phase reaches the account screen', (tester) async {
+  testWidgets("the open phase draws the account's notes", (tester) async {
+    final harness = CoreHarness(
+      core: FakeCoreClient(
+        answering: (command) => switch (command) {
+          Command_Start() => const Reply.started(),
+          Command_Phase() => const Reply.phase(phase: Phase.open),
+          Command_Settings() => const Reply.settings(
+            settings: Settings(
+              account: AccountSettings(
+                trashWindowDays: 7,
+                snapshotCadenceSeconds: 60,
+                recoveryKitSaved: true,
+              ),
+              device: DeviceSettings(noteSort: ViewSort.manual()),
+            ),
+          ),
+          Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
+          Command_ViewCount() => const Reply.counted(count: 0, pinnedCount: 0),
+          _ => const Reply.done(),
+        },
+      ),
+    );
+
+    await harness.pump(tester, (core) => PhaseRoute(core: core));
+
+    expect(find.text('No notes yet'), findsOneWidget);
+  });
+
+  testWidgets('the open phase offers a kit the account has not saved', (
+    tester,
+  ) async {
+    final harness = CoreHarness(
+      core: FakeCoreClient(
+        answering: (command) => switch (command) {
+          Command_Start() => const Reply.started(),
+          Command_Phase() => const Reply.phase(phase: Phase.open),
+          Command_Settings() => const Reply.settings(
+            settings: Settings(
+              account: AccountSettings(
+                trashWindowDays: 7,
+                snapshotCadenceSeconds: 60,
+                recoveryKitSaved: false,
+              ),
+              device: DeviceSettings(noteSort: ViewSort.manual()),
+            ),
+          ),
+          Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
+          Command_ViewCount() => const Reply.counted(count: 0, pinnedCount: 0),
+          _ => const Reply.done(),
+        },
+      ),
+    );
+
+    await harness.pump(tester, (core) => PhaseRoute(core: core));
+
+    expect(find.text('Save your recovery kit?'), findsOneWidget);
+    // The question is asked before anything is minted: `RecoveryKit`
+    // leaves a live key on the account, and nobody asked for one.
+    check(harness.core.commands.whereType<Command_RecoveryKit>()).isEmpty();
+  });
+
+  testWidgets("the list's drawer reaches the account screen", (tester) async {
     final harness = CoreHarness(
       core: FakeCoreClient(
         answering: (command) => switch (command) {
@@ -85,7 +150,9 @@ void main() {
     );
     await harness.pump(tester, (core) => PhaseRoute(core: core));
 
-    await tester.tap(find.text('the account'));
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Account'));
     await tester.pumpAndSettle();
 
     expect(find.text('Devices and keys'), findsOneWidget);

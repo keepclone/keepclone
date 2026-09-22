@@ -6,25 +6,26 @@ owns:
   - mobile/test/*.dart
 
 may_depend_on:
-  - slice: editor
+  - slice: list
     via:
-      - mobile/lib/notes/editor/note_editor_screen.dart
+      - mobile/lib/notes/list/notes_list_screen.dart
     why: >
-      The composition root pushes the screen, which is what a route is.
-      The port is the screen and nothing under it: the editor's view
-      state, its controller and its input layer are reached through it
-      and never around it.
+      The open phase is the notes list, which is what a route is. The
+      port is the screen and nothing under it: the view's lifecycle, the
+      packing and the cards are reached through it and never around it.
   - slice: auth
     via:
       - mobile/lib/auth/connect_screen.dart
       - mobile/lib/auth/opening_screen.dart
       - mobile/lib/auth/account_screen.dart
+      - mobile/lib/auth/offer_recovery_kit.dart
     why: >
       Two phases route straight at a screen and the third reaches the
-      account through the probe, which is what a route is. The ports are
-      those three screens and nothing under them: the secret crossing,
-      the field, the refusal sentences and the kit dialog are reached
-      through them and never around them.
+      account from the list's drawer, which is what a route is. The
+      fourth port is the one-shot kit offer: the dialog needs a secret
+      crossing, and that is `auth`'s, so the offer is made from here
+      rather than giving the notes slice an edge into auth for one
+      dialog. The ports are those four and nothing under them.
   - slice: core
     via:
       - mobile/lib/core/**
