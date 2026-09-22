@@ -37,20 +37,49 @@ Note noteOfLines(
   bool canUndo = false,
   bool canRedo = false,
   int view = 0,
+  bool showsCheckboxes = false,
+  List<ChecklistRow> uncheckedRows = const [],
+  List<ChecklistRow> checkedRows = const [],
 }) => Note(
   view: view,
   title: title,
   lines: lines,
   labels: labels,
   attachments: const [],
-  showsCheckboxes: false,
-  uncheckedRows: const [],
-  checkedRows: const [],
+  showsCheckboxes: showsCheckboxes,
+  uncheckedRows: uncheckedRows,
+  checkedRows: checkedRows,
   pinned: pinned,
   archived: archived,
   canUndo: canUndo,
   canRedo: canRedo,
 );
+
+/// A checklist as the core answers it: `lines` in text order, and the
+/// two sections exactly as given — **never worked out from the lines**,
+/// because a test that derived them would be the checklist rule the
+/// shell may not hold, written a second time.
+Note checklistOf(
+  List<Line> lines, {
+  required List<ChecklistRow> unchecked,
+  List<ChecklistRow> checked = const [],
+  String title = '',
+  bool canUndo = false,
+  int view = 0,
+}) => noteOfLines(
+  lines,
+  title: title,
+  canUndo: canUndo,
+  view: view,
+  showsCheckboxes: true,
+  uncheckedRows: unchecked,
+  checkedRows: checked,
+);
+
+/// One row of a section: the line it names, the flat line it renders
+/// under, and whether it is the greyed parent above ticked children.
+ChecklistRow rowOf(int line, {int? parent, bool context = false}) =>
+    ChecklistRow(line: line, parent: parent, context: context);
 
 Line lineSaying(
   String text, {
@@ -58,11 +87,13 @@ Line lineSaying(
   bool bold = false,
   bool italic = false,
   bool underline = false,
+  bool checked = false,
+  bool indented = false,
 }) => Line(
   spans: [spanSaying(text, bold: bold, italic: italic, underline: underline)],
   heading: heading,
-  checked: false,
-  indented: false,
+  checked: checked,
+  indented: indented,
 );
 
 Line lineOfSpans(List<Span> spans, {Heading heading = Heading.none}) =>

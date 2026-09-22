@@ -14,8 +14,11 @@ import 'scalar_offsets.dart';
 ///
 /// Every offset the core takes counts that separator, so the text this
 /// builds and the scalars the core counts are the same sequence.
-String bodyTextOf(Note note) =>
-    note.lines.map((line) => line.spans.map((s) => s.text).join()).join('\n');
+String bodyTextOf(Note note) => note.lines.map(textOfLine).join('\n');
+
+/// One line's text, its spans run together and no `\n`: what a field
+/// holding that line alone shows.
+String textOfLine(Line line) => line.spans.map((span) => span.text).join();
 
 /// One run of the body carrying one set of marks and one heading, in
 /// **scalars**, flattened across the lines.
@@ -44,20 +47,7 @@ List<StyledRun> runsOf(Note note) {
   final runs = <StyledRun>[];
   for (var index = 0; index < note.lines.length; index++) {
     final line = note.lines[index];
-    for (final span in line.spans) {
-      final scalars = scalarLength(span.text);
-      if (scalars > 0) {
-        runs.add(
-          StyledRun(
-            scalars: scalars,
-            bold: span.bold,
-            italic: span.italic,
-            underline: span.underline,
-            heading: line.heading,
-          ),
-        );
-      }
-    }
+    runs.addAll(runsOfLine(line));
     if (index + 1 < note.lines.length) {
       runs.add(
         StyledRun(
@@ -72,6 +62,20 @@ List<StyledRun> runsOf(Note note) {
   }
   return runs;
 }
+
+/// One line's runs and no separator: what paints a field holding that
+/// line alone.
+List<StyledRun> runsOfLine(Line line) => [
+  for (final span in line.spans)
+    if (span.text.isNotEmpty)
+      StyledRun(
+        scalars: scalarLength(span.text),
+        bold: span.bold,
+        italic: span.italic,
+        underline: span.underline,
+        heading: line.heading,
+      ),
+];
 
 /// Which line of the body a unit offset falls in, counted by the `\n`s
 /// before it. What `SetHeading` names, and a count over the text rather

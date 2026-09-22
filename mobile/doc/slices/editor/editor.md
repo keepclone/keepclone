@@ -10,12 +10,18 @@ lib/notes/editor/
   note_editor_screen.dart    the scaffold, the scroll view, the bars
   open_note_editor.dart      the view state: the session, the keystroke
                              path, the reconcile, the anchor
-  note_body_controller.dart  the core's runs painted over the field
+  note_body_controller.dart  the core's runs painted over a field
   note_body_field.dart       the one TextField over the whole body
+  note_checklist_body.dart   the rows, `List item` and the checked
+                             section, while the boxes show
+  checklist_fields.dart      a controller and a focus per row, and
+                             their lifetime
   note_title_field.dart      the title, its `next` key, its clear
   input/                     the mapping, and nothing else
-  widgets/                   the bars, the chips, the picker, the
-                             answers a disabled control gives
+  drag/                      the drag as a value, and the handle
+  widgets/                   the bars, the chips, the picker, a row,
+                             the menu, the answers a disabled control
+                             gives
 ```
 
 ## What it owns, and what it deliberately does not
@@ -46,11 +52,12 @@ bugs are, because a text field counts UTF-16 code units and every
 offset the core takes counts Unicode scalar values, against the view
 the operation names (`../../architecture/editor.md`).
 
-The second is that `F114`'s per-line checklist fields use the same
-layer unchanged. A checklist sends the same operations with the line's
-start added; putting the mapping in the body's controller would mean
-writing it twice, and two mappings that disagree by one emoji is the
-defect that is hardest to see.
+The second is that the checklist's per-row fields use the same layer
+unchanged. A row sends the same operations with its line's start added
+(`input/line_starts.dart`); putting the mapping in the body's
+controller would mean writing it twice, and two mappings that disagree
+by one emoji is the defect that is hardest to see. Nothing under
+`input/` knows what a checklist is.
 
 ## The one edge it has
 

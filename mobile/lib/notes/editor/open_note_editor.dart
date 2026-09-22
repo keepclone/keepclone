@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_editor.dart';
 import 'package:keepclone/core/core_notes.dart';
 
+import 'checklist_fields.dart';
 import 'input/body_operations.dart';
+import 'input/line_starts.dart';
 import 'input/note_text.dart';
 import 'input/scalar_offsets.dart';
 import 'input/text_delta.dart';
@@ -24,7 +27,9 @@ enum ReconcileReason {
   /// The core changed the text beyond the operation asked for — `* `
   /// became `• `, a return continued a marker and renumbered the lines
   /// below — or an operation of the shell's own rewrote it, as undo
-  /// does.
+  /// does, or reshaped the checklist's rows, as a return between rows
+  /// and every checklist operation do: which rows there are and where
+  /// each stands is the core's answer, so it is read, not guessed.
   automatic,
 
   /// The core would not take an operation, so the field is showing a
@@ -79,6 +84,15 @@ class OpenNoteEditor extends ChangeNotifier {
   final body = NoteBodyController();
   final title = TextEditingController();
 
+  /// The rows' fields while the note shows its checkboxes (`ADR-0039`
+  /// r12): one per row, each over one line, each sending the body's
+  /// operations with its line's start added.
+  late final rows = ChecklistFields(
+    onKey: _rowKey,
+    onReported: _rowReported,
+    onFocus: _rowFocused,
+  );
+
   final _MineToo _core;
   late final StreamSubscription<CoreEvent> _listening;
 
@@ -113,6 +127,25 @@ class OpenNoteEditor extends ChangeNotifier {
   int? _anchorId;
   var _anchorRequest = 0;
 
+  /// The row the caret was last told to be in. A row taking the focus
+  /// from another is a caret move no operation made, and this is what
+  /// says it came from another row.
+  RowField? _caretRow;
+
+  /// Where the core put the caret, in the note's scalars, when the
+  /// newest operation decided it — a return, a join, "add item". Spent
+  /// by the next write-back.
+  ///
+  /// **Every answer sets it, null included.** The bridge answers in the
+  /// order it was asked, so the last answer read is the newest
+  /// operation's, and a caret an older one decided is a caret the
+  /// person has typed away from since.
+  int? _answeredCaret;
+
+  /// Whether the newest operation sent was a `CaretMoved`, so a second
+  /// one would end a typing step that is already over.
+  var _lastSentCaretMove = false;
+
   var _writingTitle = false;
   var _closed = false;
   var _left = false;
@@ -132,6 +165,10 @@ class OpenNoteEditor extends ChangeNotifier {
   List<String> get labels => _note?.labels ?? const [];
   bool get pinned => _note?.pinned ?? false;
   bool get archived => _note?.archived ?? false;
+
+  /// Whether the body is drawn as rows, one field each, rather than as
+  /// one field. The core's register, read and never set here.
+  bool get showsCheckboxes => _note?.showsCheckboxes ?? false;
 
   /// Something that is not a state to recover from: the core is not
   /// there, or it answered a reply this command cannot have. Never
@@ -220,6 +257,7 @@ class OpenNoteEditor extends ChangeNotifier {
     unawaited(_listening.cancel());
     body.dispose();
     title.dispose();
+    rows.dispose();
     super.dispose();
   }
 
@@ -254,7 +292,7 @@ class OpenNoteEditor extends ChangeNotifier {
       // controller reports -1 before anything has focus.
       if (next.selection != _shownSelection && next.selection.baseOffset >= 0) {
         _shownSelection = next.selection;
-        _caretMoved(next.selection);
+        _caretMoved(next.selection.baseOffset);
       }
       _reconcileWhenReady();
       return;
@@ -308,9 +346,9 @@ class OpenNoteEditor extends ChangeNotifier {
 
   /// The caret went somewhere no operation took it, which ends the
   /// typing undo step. Without it a checklist undoes two items at once.
-  void _caretMoved(TextSelection selection) {
+  void _caretMoved(int bodyUnits) {
     _sendEdit(const Operation.caretMoved());
-    _holdCaret(selection.baseOffset);
+    _holdCaret(bodyUnits);
   }
 
   /// Sends one operation and never waits for it.
@@ -320,6 +358,7 @@ class OpenNoteEditor extends ChangeNotifier {
   /// the order the keystrokes made them.
   void _sendEdit(Operation operation) {
     _inFlight += 1;
+    _lastSentCaretMove = operation is Operation_CaretMoved;
     unawaited(
       _core
           .edit(noteId: noteId, operation: operation, view: _view)
@@ -335,13 +374,29 @@ class OpenNoteEditor extends ChangeNotifier {
 
   void _applied(Reply_Edited edited) {
     _inFlight -= 1;
+    _answered(edited);
+    _notify();
+    _reconcileWhenReady();
+  }
+
+  /// What every answer to an edit carries back: the two buttons, the
+  /// flag that says the text moved beyond the operation, and — on a
+  /// checklist — where the caret went.
+  ///
+  /// The caret is read only while the rows are drawn. The one field
+  /// already stands where the platform put it, and a return or a
+  /// backspace there is the platform's own; a row cannot follow a
+  /// return into a row that does not exist yet, so there it is the
+  /// core that says which row the caret is in.
+  void _answered(Reply_Edited edited) {
     _canUndo = edited.canUndo;
     _canRedo = edited.canRedo;
     if (edited.automatic) {
       _wants(ReconcileReason.automatic);
     }
-    _notify();
-    _reconcileWhenReady();
+    if (showsCheckboxes) {
+      _answeredCaret = edited.caret;
+    }
   }
 
   /// Asks the core to hold this caret, and keeps the newest token.
@@ -388,11 +443,18 @@ class OpenNoteEditor extends ChangeNotifier {
     if (_closed || _reconciling || _reconcile == null || _inFlight > 0) {
       return;
     }
-    if (body.isComposing || title.value.composing.isValid) {
+    if (_anyComposing) {
       return;
     }
     unawaited(_reconcileNow());
   }
+
+  /// Whether the input method holds a region in any field. The rows are
+  /// held together with the body and the title rather than each on its
+  /// own: a write-back is one note, and a row skipped while the others
+  /// are written would leave `_shown` naming a line no field shows.
+  bool get _anyComposing =>
+      body.isComposing || title.value.composing.isValid || rows.anyComposing;
 
   Future<void> _reconcileNow() async {
     _reconciling = true;
@@ -409,6 +471,7 @@ class OpenNoteEditor extends ChangeNotifier {
         _anchorId = null;
       }
       final note = await _core.note(noteId);
+      final answered = _answeredCaret;
       final caret = await _resolvedCaret();
       if (_closed) {
         return;
@@ -416,7 +479,7 @@ class OpenNoteEditor extends ChangeNotifier {
       // Asked again, because a bridge round trip happened since it was
       // last asked and a region can open over text that did not change
       // — which bumps no generation, so nothing else here can see it.
-      if (body.isComposing || title.value.composing.isValid) {
+      if (_anyComposing) {
         _wants(reason);
         return;
       }
@@ -429,7 +492,10 @@ class OpenNoteEditor extends ChangeNotifier {
         _wants(reason);
         return;
       }
-      _show(note, caret: caret);
+      // The core's own answer to where an operation put the caret wins
+      // over the anchor, which was held where the caret stood before it.
+      _answeredCaret = null;
+      _show(note, caret: answered ?? caret, caretAnswered: answered != null);
     } on CoreRefused catch (refused) {
       _afterRefusal(refused);
     } on Object catch (went) {
@@ -466,10 +532,32 @@ class OpenNoteEditor extends ChangeNotifier {
 
   /// Draws the note: the runs always, the text and the caret only when
   /// they are not already what the fields show.
-  void _show(Note note, {int? caret, bool caretAtEnd = false}) {
+  ///
+  /// [caretAnswered] says the caret is where an operation put it rather
+  /// than an anchor carried across somebody else's edit, which is what
+  /// lets it take the focus into another row.
+  void _show(
+    Note note, {
+    int? caret,
+    bool caretAtEnd = false,
+    bool caretAnswered = false,
+  }) {
     _note = note;
     _canUndo = note.canUndo;
     _canRedo = note.canRedo;
+    if (note.showsCheckboxes) {
+      _showRows(note, caret: caret, caretAnswered: caretAnswered);
+    } else {
+      _showBody(note, caret: caret, caretAtEnd: caretAtEnd);
+    }
+    if (note.title != _shownTitle) {
+      _shownTitle = note.title;
+      _writeTitle(note.title);
+    }
+    _notify();
+  }
+
+  void _showBody(Note note, {int? caret, bool caretAtEnd = false}) {
     final text = bodyTextOf(note);
     body.showRuns(runsOf(note));
 
@@ -481,25 +569,93 @@ class OpenNoteEditor extends ChangeNotifier {
     } else {
       offset = body.selection.baseOffset.clamp(0, text.length);
     }
-    final moved = text != _shown || offset != body.selection.baseOffset;
+    // `body.text` as well as `_shown`: while the rows were drawn the
+    // one field was not, and hiding the boxes can leave the body's text
+    // as it was while the field still holds what it held before.
+    final moved =
+        text != _shown ||
+        text != body.text ||
+        offset != body.selection.baseOffset;
     // The text and the view it is the view of are taken together: they
     // are one fact, and a field showing one with the number of the
     // other is the anomaly this pair exists to remove.
     _shown = text;
     _view = note.view;
+    _caretRow = null;
+    rows.keep(const []);
     if (moved) {
       _generation += 1;
       body.writeValue(text, offset);
       _shownSelection = body.selection;
     }
-
-    if (note.title != _shownTitle) {
-      _shownTitle = note.title;
-      _writeTitle(note.title);
-    }
     _holdCaret(body.selection.baseOffset);
-    _notify();
   }
+
+  /// Draws the rows: a field for every row the answer names, each
+  /// written only where its text is not already what it shows.
+  ///
+  /// Which rows there are is read off the answer and nowhere else. A
+  /// context row is not an item and has no field; its line is drawn
+  /// again, greyed, from `Note.lines`.
+  void _showRows(Note note, {int? caret, bool caretAnswered = false}) {
+    final text = bodyTextOf(note);
+    _shown = text;
+    _view = note.view;
+    // Read before the fields change: the row holding the focus may be
+    // the one this answer no longer draws.
+    final focusing = caretAnswered || rows.focused != null;
+    rows.keep([
+      for (final row in [...note.uncheckedRows, ...note.checkedRows])
+        if (!row.context) row.line,
+    ]);
+    for (final row in rows.all) {
+      _writeRow(row, textOfLine(note.lines[row.line]), note.lines[row.line]);
+    }
+    if (caret != null) {
+      _placeCaret(text, caret, focusing: focusing);
+    }
+    final held = _caretRow;
+    if (held != null && rows[held.line] == held) {
+      _holdCaret(_rowUnits(held, held.controller.selection.baseOffset));
+    }
+  }
+
+  void _writeRow(RowField row, String text, Line line) {
+    row.controller.showRuns(runsOfLine(line));
+    if (row.shown == text && row.controller.text == text) {
+      return;
+    }
+    _generation += 1;
+    final caret = row.controller.selection.baseOffset;
+    row.controller.writeValue(text, caret < 0 ? text.length : caret);
+    row.shown = text;
+    row.shownSelection = row.controller.selection;
+  }
+
+  /// Puts a caret of the body into the row whose line holds it, and —
+  /// when a row had the focus, or an operation just decided where the
+  /// caret goes — gives that row the focus. A remote edit landing while
+  /// the keyboard is down raises no keyboard.
+  void _placeCaret(String text, int caret, {required bool focusing}) {
+    final at = lineAndOffsetAt(text, unitsBefore(text, caret));
+    final row = rows[at.line];
+    if (row == null) {
+      return;
+    }
+    if (row.controller.selection.baseOffset != at.units) {
+      _generation += 1;
+      row.controller.writeValue(row.shown, at.units);
+      row.shownSelection = row.controller.selection;
+    }
+    if (focusing) {
+      _caretRow = row;
+      row.focusNode.requestFocus();
+    }
+  }
+
+  /// A unit offset in `row` as a unit offset of the whole body.
+  int _rowUnits(RowField row, int units) =>
+      lineStartUnits(_shown, row.line) + (units < 0 ? 0 : units);
 
   void _writeTitle(String text) {
     _writingTitle = true;
@@ -562,7 +718,7 @@ class OpenNoteEditor extends ChangeNotifier {
   /// so the field is repainted and no value is written — which is what
   /// keeps the selection where the person left it.
   Future<void> toggleMark(Mark mark) async {
-    final selection = body.selection;
+    final selection = _bodySelection;
     await _operation(
       Operation.toggleMark(
         at: scalarsBefore(_shown, selection.start),
@@ -574,7 +730,7 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   Future<void> clearMarks() async {
-    final selection = body.selection;
+    final selection = _bodySelection;
     await _operation(
       Operation.clearMarks(
         at: scalarsBefore(_shown, selection.start),
@@ -587,7 +743,7 @@ class OpenNoteEditor extends ChangeNotifier {
   Future<void> setHeading(Heading heading) async {
     await _operation(
       Operation.setHeading(
-        line: lineAtUnits(_shown, body.selection.baseOffset),
+        line: lineAtUnits(_shown, _bodySelection.baseOffset),
         heading: heading,
       ),
     );
@@ -601,7 +757,308 @@ class OpenNoteEditor extends ChangeNotifier {
     if (note == null) {
       return Heading.none;
     }
-    return headingAtUnits(note, _shown, body.selection.baseOffset);
+    return headingAtUnits(note, _shown, _bodySelection.baseOffset);
+  }
+
+  /// The selection in body units: the one field's, or the caret's row's
+  /// with its line's start added. The markup strip acts on either the
+  /// same way (V11), because a mark and a heading are per line in both.
+  TextSelection get _bodySelection {
+    if (!showsCheckboxes) {
+      return body.selection;
+    }
+    final row = _rowWithCaret;
+    if (row == null) {
+      return const TextSelection.collapsed(offset: 0);
+    }
+    final start = lineStartUnits(_shown, row.line);
+    final selection = row.controller.selection;
+    if (!selection.isValid) {
+      return TextSelection.collapsed(offset: start);
+    }
+    return TextSelection(
+      baseOffset: start + selection.baseOffset,
+      extentOffset: start + selection.extentOffset,
+    );
+  }
+
+  /// The row holding the focus, or failing that the one the caret was
+  /// last put in — as long as that row is still drawn.
+  RowField? get _rowWithCaret {
+    final focused = rows.focused;
+    if (focused != null) {
+      return focused;
+    }
+    final held = _caretRow;
+    return held != null && rows[held.line] == held ? held : null;
+  }
+
+  // ---------------------------------------------------------------
+  // The checklist
+  //
+  // Every one of these is one core operation, and none of them moves a
+  // row here: the answer is read back and drawn. What a tick carries
+  // with it, where a dropped row lands and at what level, which rows
+  // the checked section holds — all of it is `document.md`'s.
+  // ---------------------------------------------------------------
+
+  Future<void> showCheckboxes() => _checklist(const Operation.showCheckboxes());
+
+  /// `deleteChecked` is the answer to the question the screen asks
+  /// first when something is ticked (V1); asking is the shell's.
+  Future<void> hideCheckboxes({required bool deleteChecked}) =>
+      _checklist(Operation.hideCheckboxes(deleteChecked: deleteChecked));
+
+  /// A tap on a box. It moves no caret: nothing here touches a field.
+  Future<void> setChecked(int line, {required bool checked}) =>
+      _checklist(Operation.setChecked(line: line, checked: checked));
+
+  Future<void> uncheckAll() => _checklist(const Operation.uncheckAll());
+
+  Future<void> deleteCheckedItems() =>
+      _checklist(const Operation.deleteCheckedItems());
+
+  /// The drawn `List item` row. The core places the item and says where
+  /// the caret went, and the row it lands in takes the focus.
+  Future<void> appendItem() => _checklist(const Operation.appendItem());
+
+  /// [view] is what `line` was read against, for a gesture that began
+  /// before the rows were last drawn (see [drag]); otherwise the view
+  /// shown now.
+  Future<void> indent(int line, {int? view}) =>
+      _checklist(Operation.indent(line: line), view: view);
+
+  Future<void> outdent(int line, {int? view}) =>
+      _checklist(Operation.outdent(line: line), view: view);
+
+  /// A drop. `gap` counts the unchecked rows as drawn: 0 above the
+  /// first, n below the last. Sent once, on the drop (V2).
+  ///
+  /// **`view` is the one the drag was lifted in.** The line and the gap
+  /// were read off the rows drawn then, and another device's edit can
+  /// be drawn while the finger is still down; naming the view shown at
+  /// the drop would have the core move whatever row now stands there.
+  /// Named as lifted, a moved view is refused and reconciled (V9).
+  Future<void> drag(int line, {required int gap, int? view}) => _checklist(
+    Operation.drag(line: line, gap: gap),
+    view: view,
+  );
+
+  /// The view the rows on screen were drawn from — what a gesture
+  /// holds on to when it starts, so its drop names it.
+  int get shownView => _view;
+
+  /// The `X` on the caret's row (V7). The core does not say where the
+  /// caret goes after it, so the shell holds one where Keep puts it —
+  /// the end of the row drawn above, or the start of the row that is
+  /// first once this one is gone — and the core carries that anchor
+  /// through the delete like any other edit.
+  Future<void> deleteLine(int line) async {
+    if (readOnly) {
+      return;
+    }
+    final target = _caretAfterDeleting(line);
+    if (target != null) {
+      _holdCaret(target);
+    }
+    await _checklist(Operation.deleteLine(line: line));
+  }
+
+  /// Where V7 puts the caret once `line` is deleted, in body units, or
+  /// null when no row would be left.
+  ///
+  /// It reads the rows in the order the answer drew them; the rows a
+  /// flat row takes with it are the ones the answer names under it.
+  int? _caretAfterDeleting(int line) {
+    final note = _note;
+    if (note == null) {
+      return null;
+    }
+    final drawn = [
+      for (final row in [...note.uncheckedRows, ...note.checkedRows])
+        if (!row.context) row,
+    ];
+    final index = drawn.indexWhere((row) => row.line == line);
+    if (index < 0) {
+      return null;
+    }
+    if (index > 0) {
+      final above = drawn[index - 1].line;
+      return lineStartUnits(_shown, above) + (rows[above]?.shown.length ?? 0);
+    }
+    final flat = drawn.first.parent == null;
+    final first = drawn
+        .skip(1)
+        .where((row) => !flat || row.parent != line)
+        .firstOrNull;
+    return first == null ? null : lineStartUnits(_shown, first.line);
+  }
+
+  Future<void> _checklist(Operation operation, {int? view}) async {
+    if (readOnly) {
+      return;
+    }
+    await _operation(operation, view: view);
+    _wants(ReconcileReason.automatic);
+    _notify();
+    _reconcileWhenReady();
+  }
+
+  // ---------------------------------------------------------------
+  // The rows' keystroke path — as the body's, a row's line start added
+  // ---------------------------------------------------------------
+
+  void _rowReported(RowField row) {
+    if (row.controller.isWritingFromCore ||
+        readOnly ||
+        _closed ||
+        !rows.holds(row)) {
+      return;
+    }
+    final next = row.controller.value;
+    final delta = diffTexts(
+      row.shown,
+      next.text,
+      caret: next.selection.isCollapsed ? next.selection.baseOffset : null,
+    );
+    if (delta.isEmpty) {
+      if (next.selection != row.shownSelection &&
+          next.selection.baseOffset >= 0) {
+        row.shownSelection = next.selection;
+        _rowCaretMoved(row);
+      }
+    } else {
+      _acceptRow(row, delta, next);
+    }
+    _reconcileWhenReady();
+    // The strip's heading control follows the caret's line, as the
+    // screen follows the body's one field.
+    _notify();
+  }
+
+  /// Takes a row's reported value: the operations sent, `_shown` and
+  /// the row's baseline moved together, and every row below moved down
+  /// by the line breaks the value brought — a return a keyboard typed
+  /// as text, or a paste — so no row's index goes stale before the core
+  /// answers with the rows it made.
+  void _acceptRow(RowField row, TextDelta delta, TextEditingValue next) {
+    final wasAt = row.shownSelection.isCollapsed
+        ? row.shownSelection.baseOffset
+        : null;
+    final start = lineStartUnits(_shown, row.line);
+    final operations = bodyOperations(
+      delta,
+      before: row.shown,
+      caretCollapsedAtStart:
+          next.selection.isCollapsed && next.selection.start == delta.start,
+      caretWasAt: wasAt,
+      baseScalars: scalarsBefore(_shown, start),
+    );
+    final breaks = _breaksIn(next.text) - _breaksIn(row.shown);
+    _shown = _shown.replaceRange(start, start + row.shown.length, next.text);
+    row.shown = next.text;
+    row.shownSelection = next.selection;
+    rows.shiftAfter(row.line, breaks);
+    _caretRow = row;
+    _generation += 1;
+    for (final operation in operations) {
+      _sendEdit(operation);
+    }
+    if (breaks != 0) {
+      _wants(ReconcileReason.automatic);
+    }
+    _holdCaret(start + next.selection.baseOffset);
+  }
+
+  static int _breaksIn(String text) => '\n'.allMatches(text).length;
+
+  /// A row taking the focus from another is a caret move, even when the
+  /// tap lands on the offset that row already had and so reports no
+  /// value at all. Without it two items typed in turn undo as one.
+  void _rowFocused(RowField row) {
+    if (!row.focusNode.hasFocus || readOnly || _closed || row == _caretRow) {
+      return;
+    }
+    _caretRow = row;
+    _rowCaretMoved(row);
+  }
+
+  /// A tap on another row reports twice — the focus, then the selection
+  /// — and the second `CaretMoved` would end a step the first already
+  /// ended. So one is sent unless the last operation was one already.
+  void _rowCaretMoved(RowField row) {
+    _caretRow = row;
+    final units = _rowUnits(row, row.controller.selection.baseOffset);
+    if (_lastSentCaretMove) {
+      _holdCaret(units);
+      return;
+    }
+    _caretMoved(units);
+  }
+
+  /// Return and backspace at a row's start, read from the key and not
+  /// from a value: a field with nothing before its caret has nothing to
+  /// delete and reports no value at all (`U009`), and a return in a
+  /// row makes a row the field cannot hold.
+  KeyEventResult _rowKey(RowField row, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final selection = row.controller.selection;
+    if (readOnly ||
+        _closed ||
+        !rows.holds(row) ||
+        row.controller.isComposing ||
+        !selection.isValid ||
+        !selection.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.backspace && selection.baseOffset == 0) {
+      _joinRow(row);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      _splitRow(row, selection.baseOffset);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// A return in a row, drawn as the one field would draw it — a `\n` at
+  /// the caret in `_shown`, the tail gone from this row — because
+  /// `SplitLine`'s offset describes what it writes and the core counts
+  /// it as the shell's own. Which row the tail becomes, and where the
+  /// caret goes, is the answer's.
+  void _splitRow(RowField row, int units) {
+    final start = lineStartUnits(_shown, row.line);
+    final at = scalarsBefore(_shown, start + units);
+    final head = row.shown.substring(0, units);
+    _shown = _shown.replaceRange(start + units, start + units, '\n');
+    rows.shiftAfter(row.line, 1);
+    _generation += 1;
+    row.controller.writeValue(head, units);
+    row.shown = head;
+    row.shownSelection = row.controller.selection;
+    _caretRow = row;
+    _sendEdit(Operation.splitLine(at: at));
+    _wants(ReconcileReason.automatic);
+    _reconcileWhenReady();
+  }
+
+  /// A backspace at a row's start. What it does is the core's — a join
+  /// onto the item above, an outdent, nothing on a ticked row — so it
+  /// is **not** drawn ahead of the answer: the operation names a line,
+  /// the core counts what it wrote as a change this shell has not seen,
+  /// and the offsets sent before the answer is read are rebased through
+  /// it. The caret is held first, so an outdent leaves it where it was.
+  void _joinRow(RowField row) {
+    _caretRow = row;
+    _holdCaret(lineStartUnits(_shown, row.line));
+    _sendEdit(Operation.joinWithPrevious(line: row.line));
+    _wants(ReconcileReason.automatic);
+    _reconcileWhenReady();
   }
 
   Future<void> undo() => _rewind(() => _core.undo(noteId));
@@ -669,6 +1126,11 @@ class OpenNoteEditor extends ChangeNotifier {
       _canUndo = note.canUndo;
       _canRedo = note.canRedo;
       body.showRuns(runsOf(note));
+      for (final row in rows.all) {
+        if (row.line < note.lines.length) {
+          row.controller.showRuns(runsOfLine(note.lines[row.line]));
+        }
+      }
       _notify();
     } on CoreRefused catch (refused) {
       _afterRefusal(refused);
@@ -677,25 +1139,22 @@ class OpenNoteEditor extends ChangeNotifier {
 
   /// One operation this screen asked for by name, awaited because
   /// nothing is being typed while a button is pressed.
-  Future<void> _operation(Operation operation) async {
+  Future<void> _operation(Operation operation, {int? view}) async {
     if (readOnly) {
       return;
     }
     _inFlight += 1;
+    _lastSentCaretMove = false;
     // Read before the await, as every send does: the view is what the
     // field is showing now, not what it shows when the reply lands.
-    final view = _view;
+    final named = view ?? _view;
     try {
       final edited = await _core.edit(
         noteId: noteId,
         operation: operation,
-        view: view,
+        view: named,
       );
-      _canUndo = edited.canUndo;
-      _canRedo = edited.canRedo;
-      if (edited.automatic) {
-        _wants(ReconcileReason.automatic);
-      }
+      _answered(edited);
     } on CoreRefused catch (refused) {
       _afterRefusal(refused);
     } finally {

@@ -1,9 +1,11 @@
 # The note editor
 
-One screen, one `TextField` over the whole body, and no editor package
-(`ADR-0039` r12). Everything that decides what typing *means* is the
-core's; what is here is the mapping between two counting systems, the
-rule for when the field may be written to, and the chrome around it.
+One screen and no editor package (`ADR-0039` r12): one `TextField` over
+the whole body while the checkboxes are hidden, and a field per row
+while they show ([Checklist mode](#checklist-mode)). Everything that
+decides what typing *means* is the core's; what is here is the mapping
+between two counting systems, the rule for when a field may be written
+to, and the chrome around it.
 
 The slice is [`slices/editor/`](../slices/editor/editor.md).
 
@@ -60,7 +62,8 @@ ways, each of which sets a reconcile and nothing else does:
 ```yaml
 automatic:  the answer says the core changed the text beyond the
             operation — "* " became "• ", a return continued a marker
-            and renumbered the lines below
+            and renumbered the lines below — or an operation reshaped
+            the checklist's rows, which only the answer can say
 refused:    the core would not take the operation, so the field is
             showing a character the note does not have
 remote:     NoteChanged { Remote } — another device's edit landed
@@ -318,12 +321,223 @@ and guessing under a caret is worse than one that says nothing, so the
 three marks are buttons and not toggles until the core offers the
 answer.
 
+## Checklist mode
+
+Showing checkboxes is a register on the note, and the body is drawn from
+it: `Note.showsCheckboxes` false is the one field, true is the rows. The
+same `Note` is both, and switching is `ShowCheckboxes` from the add
+sheet's `Checkboxes` row or `HideCheckboxes` from the menu beside the
+title — which asks `Delete checked items?` first while anything is
+ticked, because asking is the shell's (`document.md`, "Checkboxes").
+
+```text
+SC  the body while the boxes show — every row is the answer's
+
+  ⠿ ☐ tent                        unchecked_rows, in the checklist's
+  ⠿ ☐ food                  [x]   order: handle, box, field, and the X
+      ⠿ ☐ salt                    on the row the caret is in
+    + List item                   drawn, never a line
+  ───────────────────────────
+  ⌄ 1 checked item                drawn; tapping folds (view state)
+    ☐ food        (greyed)        a context row: no field, no handle
+      ☑ bread                     checked_rows; no handle
+```
+
+```yaml
+the rows:     Note.uncheckedRows then Note.checkedRows, drawn in the order
+              they come, each naming its line in Note.lines, the flat row
+              it hangs under and whether it is a context row
+              (`core/doc/architecture/application-api.md`, "The checklist
+              is answered, not derived")
+a field:      one per row that is not a context row, keyed by its line,
+              held by OpenNoteEditor.rows and never by the widget
+typing:       the body's input layer unchanged — diffTexts, then
+              bodyOperations with the line's start in scalars as
+              baseScalars (input/line_starts.dart)
+every other   SetChecked, UncheckAll, DeleteCheckedItems, AppendItem,
+  control:    Indent, Outdent, Drag, DeleteLine: one operation each, sent
+              once, then the note is read back and drawn
+the fold:     the checked section's, in the widget's state: not written,
+              not synced, not undoable, open whenever the note opens and
+              whenever the section comes back after emptying
+the drag:     a value (drag/checklist_drag.dart) over the rows measured
+              when it starts; one Drag { line, gap } on the drop, nothing
+              on a drop into the row's own gaps, and past half a step
+              sideways one Indent or Outdent. A screen reader gets Move
+              up, Move down, Indent and Outdent on the handle, each only
+              where it can be taken
+```
+
+### A gesture names the view it began in
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/note_checklist_body.dart
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+A drag reads its line and its gap off the rows drawn when it was
+lifted, and the finger can stay down while another device's edit is
+read in and the rows are drawn again (a pass runs while the app is open).
+Sent with the view shown at the drop, the core would take the old
+numbers as current and move whatever row now stands there. So the drop,
+and a sideways release, name the view the drag was lifted in
+(`OpenNoteEditor.shownView`, read at the lift): a moved view is then
+`ViewOutOfDate`, the note is read again and the drag is lost (V9), which
+is the honest outcome. A handle's semantic actions name the view their
+row was built from, for the same reason.
+
+**The view does not cover this device's own return.** A return typed
+above a row moves every line below it at once, and the core counts that
+split as the shell's own, so the view stays current and a move naming
+the answer's line would be taken — and would move the row now standing
+there. So no drag is lifted and no semantic move is sent while any row
+stands on another line than the answer named it by
+(`ChecklistFields.inStep`); the next answer, one round trip away, puts
+them back in step.
+
+### A return and a backspace at a row's start are read from the key
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/checklist_fields.dart
+```
+
+**A field with nothing before its caret reports no value for a
+backspace** — there is nothing to delete, so the platform says nothing
+at all (`U009`). A row would never join its line into the one above. So
+each row's `FocusNode` carries an `onKeyEvent` that reads a backspace
+with the caret collapsed at 0 and sends `JoinWithPrevious { line }`, and
+a return with the caret collapsed and sends `SplitLine`. Both answer
+`handled`, so neither reaches the field.
+
+A return can still arrive as text — a soft keyboard committing `\n` into
+a multiline field is the ordinary case — and then it goes down the body's
+path: `bodyOperations` makes the `\n` a `SplitLine`. The two paths send
+the same operation, and neither decides what the return *does*: whether
+the new row is ticked, where it is placed and where the caret lands are
+the core's, and the rows are read back after it.
+
+### A row's line moves before the core answers
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/checklist_fields.dart
+```
+
+**`RowField.line` is the row's line in `_shown`, not in the last note.**
+A return typed into a row puts a `\n` into `_shown` at once — as the one
+field would — and every row below it is now one line further down,
+before the answer that redraws them has come back. A row that kept its
+old index would compute its line start one line too early and send its
+next character into somebody else's item. So `ChecklistFields.shiftAfter`
+moves every row below a line break the moment it is accepted, and the
+map is keyed by the new index.
+
+A **join is not drawn ahead**, and the asymmetry is deliberate. What a
+backspace at a row's start does is the core's to say — a join onto the
+item above in the checklist's order, a cut onto an item elsewhere in the
+text, an outdent, nothing on a ticked row — so no index moves until the
+answer. The core counts everything `JoinWithPrevious` wrote as a change
+this shell did not see (its offsets describe nothing), so a character
+typed in between is rebased through it, and any line-indexed operation in
+that window is refused and reconciled.
+
+### The caret after a checklist operation is the core's answer
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+A return makes a row that has no field yet, a join moves the caret into
+the row above, `AppendItem` makes an item somewhere the shell cannot
+compute. **`Reply.edited` carries `caret`** — where the operation put
+it, in scalars of the body as it now stands, when the operation decides
+that. While the rows are drawn every answer sets `_answeredCaret`, null
+included: the bridge answers in order, so the last answer read is the
+newest operation's, and a caret an older one decided is one the person
+has typed away from since. The write-back after it places that caret in
+the row whose line holds it and gives that row the focus; an anchor
+carried across somebody else's edit moves the caret but takes the focus
+only from another row, so a remote edit never raises the keyboard.
+
+The `X` is the one operation that answers no caret. The shell holds an
+anchor where Keep puts it — the end of the row drawn above, or the start
+of the row that is first once this one and the rows drawn under it are
+gone — before sending `DeleteLine`, and the core carries it through the
+delete like any other edit (V7).
+
+### A drag measures the row, not the field
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/note_checklist_body.dart
+    - mobile/lib/notes/editor/drag/checklist_drag.dart
+```
+
+A row stands in at least 48dp and its field is one 20dp line inside it.
+Aimed with the fields, the gaps are half their true pitch apart and the
+drop target runs away from the finger at twice its speed — the
+regression `frontend/` hit (`frontend/doc/architecture/editor-screen.md`).
+So each row's whole subtree carries a `GlobalKey`, the drag measures
+those boxes once when it starts, and the rows are then only painted
+aside (`Transform.translate`): the layout does not move under the drag,
+so what it measured stays true until the drop.
+
+**The handle wins the pointer on touch.** A pan recognizer on the handle
+would lose a vertical drag to the note's scroll view, whose slop is
+smaller; `ImmediateMultiDragGestureRecognizer` claims the gesture the
+moment it lands, which is what `ReorderableDragStartListener` does for
+the same reason. `ReorderableListView` itself cannot hold the checked
+section, the context rows or `List item` (V13).
+
+### A row that goes is disposed a change later
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/checklist_fields.dart
+```
+
+The editor owns every row's controller and focus node, and the answer
+that drops a row arrives before the frame that stops drawing it. Disposed
+there, the `TextField` still holding it throws when it lets go on the
+next build. So a row the answer no longer names is **retired**, and
+disposed on the next change of rows or with the editor, by which time
+nothing draws it.
+
+### Composition holds every row
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+```
+
+F113's rule, taken per row: nothing is written into a field whose
+composing range is valid. The write-back is held while **any** row
+composes, not only the row it would write: it is one note, and a row
+skipped while the others were written would leave `_shown` naming text
+no field shows.
+
 ## Where the rules are not
 
 ```yaml
 not in Dart:   what a list marker is, when one continues, how numbered
                lines renumber, how typing groups into undo steps, what a
-               checklist is, which notes a view holds
+               checklist is, which section a row is in, what order the
+               rows read in, what a tick carries with it, where a dropped
+               row lands and at what level, which notes a view holds
+not sorted:    nothing under lib/notes/editor/ sorts, ranks or compares
+               rows; the core answers the order and the shell draws it
 not batched:   no operation is coalesced or debounced before it is sent.
                The typing undo step ends 1000 ms after its first edit or
                at any non-character operation, and that is the core's

@@ -13,6 +13,8 @@ class EditorBottomBar extends StatelessWidget {
     required this.canRedo,
     required this.canFormat,
     required this.readOnly,
+    required this.showsCheckboxes,
+    required this.onShowCheckboxes,
     required this.onFormatting,
     required this.onUndo,
     required this.onRedo,
@@ -30,6 +32,12 @@ class EditorBottomBar extends StatelessWidget {
   /// title has nothing to act on.
   final bool canFormat;
   final bool readOnly;
+
+  /// Whether the note already shows its checkboxes, which takes the add
+  /// sheet's `Checkboxes` row away: from there on the mode is managed,
+  /// and switched off, from the menu beside the title (V4).
+  final bool showsCheckboxes;
+  final VoidCallback onShowCheckboxes;
 
   final VoidCallback onFormatting;
   final VoidCallback onUndo;
@@ -103,21 +111,27 @@ class EditorBottomBar extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Every row here belongs to a unit that is not this one:
-            // the pictures to F116, the checkboxes to F114, and the
-            // drawing and the recording to nothing yet.
+            // The pictures belong to F116, and the drawing and the
+            // recording to nothing yet.
             for (final what in const [
               'Take photo',
               'Add image',
               'Drawing',
               'Recording',
-              'Checkboxes',
             ])
               ListTile(
                 title: Text(what),
                 onTap: () {
                   Navigator.of(sheet).pop();
                   sayItIsNotBuiltYet(context, what);
+                },
+              ),
+            if (!showsCheckboxes)
+              ListTile(
+                title: const Text('Checkboxes'),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  onShowCheckboxes();
                 },
               ),
           ],

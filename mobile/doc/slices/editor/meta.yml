@@ -1,5 +1,5 @@
 id: editor
-title: The note editor — one text field over the core's session, the mapping between UTF-16 units and Unicode scalars, and the chrome around them
+title: The note editor — one text field, or one per checklist row, over the core's session, the mapping between UTF-16 units and Unicode scalars, and the chrome around them
 
 owns:
   - mobile/lib/notes/editor/**

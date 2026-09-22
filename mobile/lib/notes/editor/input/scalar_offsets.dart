@@ -10,7 +10,7 @@
 /// as many scalars as it has joined parts plus the joiners.
 ///
 /// Nothing here knows about Flutter, a note or the core. That is what
-/// lets `F114`'s per-line fields reuse it unchanged.
+/// lets the checklist's per-row fields reuse it unchanged.
 library;
 
 /// How many scalars lie before `units` code units of `text`.

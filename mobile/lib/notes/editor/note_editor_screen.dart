@@ -5,8 +5,11 @@ import 'package:keepclone/core/core_bindings.dart' show Label;
 import 'package:keepclone/core/core_client.dart';
 
 import 'note_body_field.dart';
+import 'note_checklist_body.dart';
 import 'note_title_field.dart';
 import 'open_note_editor.dart';
+import 'widgets/checklist_menu.dart';
+import 'widgets/delete_checked_items_dialog.dart';
 import 'widgets/editor_bottom_bar.dart';
 import 'widgets/hashtag_under_caret.dart';
 import 'widgets/inline_label_picker.dart';
@@ -49,6 +52,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   late final OpenNoteEditor _editor;
   final _titleFocus = FocusNode();
   final _bodyFocus = FocusNode();
+
+  /// Held by a `Focus` around the checklist's rows, so it has the focus
+  /// exactly when one of them does — the rows' counterpart of
+  /// [_bodyFocus] for everything that asks "is the caret in the body".
+  final _rowsFocus = FocusNode(skipTraversal: true);
   var _formatting = false;
   List<Label>? _labelsOnFile;
   var _askingForLabels = false;
@@ -64,6 +72,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
     _titleFocus.addListener(_titleFocusChanged);
     _bodyFocus.addListener(_redraw);
+    _rowsFocus.addListener(_redraw);
     // The picker and the toolbar's heading both follow the caret, so
     // the screen redraws with the field rather than only with a reply.
     _editor.body.addListener(_bodyChanged);
@@ -84,6 +93,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     unawaited(_editor.leave());
     _titleFocus.dispose();
     _bodyFocus.dispose();
+    _rowsFocus.dispose();
     _editor.dispose();
     super.dispose();
   }
@@ -103,13 +113,28 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _redraw();
   }
 
-  /// The title's `next` key: the caret goes to the **end** of the body.
+  /// The title's `next` key: the caret goes to the **end** of the body —
+  /// on a checklist, to the end of the first row drawn.
   void _handOffToTheBody() {
-    _bodyFocus.requestFocus();
-    _editor.body.selection = TextSelection.collapsed(
-      offset: _editor.body.text.length,
-    );
+    if (!_editor.showsCheckboxes) {
+      _bodyFocus.requestFocus();
+      _editor.body.selection = TextSelection.collapsed(
+        offset: _editor.body.text.length,
+      );
+      return;
+    }
+    final first = _editor.note?.uncheckedRows.firstOrNull;
+    final field = first == null ? null : _editor.rows[first.line];
+    if (field != null) {
+      field.focusNode.requestFocus();
+      field.controller.selection = TextSelection.collapsed(
+        offset: field.controller.text.length,
+      );
+    }
   }
+
+  /// "Is the caret in the body", whichever body is drawn.
+  bool get _caretInBody => _bodyFocus.hasFocus || _rowsFocus.hasFocus;
 
   Future<void> _leave({bool restoring = false}) async {
     if (restoring) {
@@ -243,17 +268,43 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          NoteTitleField(
-            controller: _editor.title,
-            focusNode: _titleFocus,
-            readOnly: widget.readOnly,
-            onMoveToBody: _handOffToTheBody,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: NoteTitleField(
+                  controller: _editor.title,
+                  focusNode: _titleFocus,
+                  readOnly: widget.readOnly,
+                  onMoveToBody: _handOffToTheBody,
+                ),
+              ),
+              if (_editor.showsCheckboxes)
+                Padding(
+                  padding: const EdgeInsets.only(top: 36),
+                  child: ChecklistMenu(
+                    anythingTicked: _anythingTicked,
+                    readOnly: widget.readOnly,
+                    onSelected: (command) => unawaited(_run(command)),
+                  ),
+                ),
+            ],
           ),
-          NoteBodyField(
-            controller: _editor.body,
-            focusNode: _bodyFocus,
-            readOnly: widget.readOnly,
-          ),
+          if (_editor.showsCheckboxes)
+            Focus(
+              focusNode: _rowsFocus,
+              canRequestFocus: false,
+              child: NoteChecklistBody(
+                editor: _editor,
+                readOnly: widget.readOnly,
+              ),
+            )
+          else
+            NoteBodyField(
+              controller: _editor.body,
+              focusNode: _bodyFocus,
+              readOnly: widget.readOnly,
+            ),
           if (hashtag != null)
             InlineLabelPicker(
               token: hashtag.token,
@@ -274,7 +325,43 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       // selecting and scrolling a trashed note still work.
       return Listener(onPointerUp: (_) => _sayItCannotBeEdited(), child: note);
     }
-    return RaiseKeyboardOnTap(focusNode: _bodyFocus, child: note);
+    return RaiseKeyboardOnTap(
+      focusNode: _editor.showsCheckboxes ? _rowsFocus : _bodyFocus,
+      child: note,
+    );
+  }
+
+  // -----------------------------------------------------------------
+  // The checklist's menu
+  // -----------------------------------------------------------------
+
+  bool get _anythingTicked =>
+      _editor.note?.checkedRows.any((row) => !row.context) ?? false;
+
+  /// Hiding asks first while something is ticked (V1); the other two
+  /// entries ask nothing, because each is one undo step and the strip
+  /// below offers the undo.
+  Future<void> _run(ChecklistCommand command) async {
+    switch (command) {
+      case ChecklistCommand.hide:
+        await _hideCheckboxes();
+      case ChecklistCommand.uncheckAll:
+        await _editor.uncheckAll();
+      case ChecklistCommand.deleteChecked:
+        await _editor.deleteCheckedItems();
+    }
+  }
+
+  Future<void> _hideCheckboxes() async {
+    if (!_anythingTicked) {
+      await _editor.hideCheckboxes(deleteChecked: false);
+      return;
+    }
+    final deleting = await askAboutCheckedItems(context);
+    if (deleting == null) {
+      return;
+    }
+    await _editor.hideCheckboxes(deleteChecked: deleting);
   }
 
   Widget _strip() {
@@ -290,8 +377,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     return EditorBottomBar(
       canUndo: _editor.canUndo,
       canRedo: _editor.canRedo,
-      canFormat: _bodyFocus.hasFocus,
+      canFormat: _caretInBody,
       readOnly: widget.readOnly,
+      showsCheckboxes: _editor.showsCheckboxes,
+      onShowCheckboxes: () => unawaited(_editor.showCheckboxes()),
       onFormatting: () => setState(() => _formatting = true),
       onUndo: () => unawaited(_editor.undo()),
       onRedo: () => unawaited(_editor.redo()),
