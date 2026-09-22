@@ -6,6 +6,8 @@ import '../../core/core_bindings.dart' as core;
 import '../../core/core_client.dart';
 import '../../core/core_notes.dart';
 import '../../core/core_sync.dart';
+import '../../sync/widgets/sync_banners.dart';
+import '../../sync/widgets/sync_status_action.dart';
 import '../editor/note_editor_screen.dart';
 import 'layout/masonry_grid_delegate.dart';
 import 'layout/masonry_layout.dart';
@@ -173,9 +175,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
               semanticLabel: _columnCount == 1 ? 'Grid view' : 'List view',
             ),
           ),
-          // The slot `F115` fills: one AppBar action for the sync
-          // indicator. Nothing of the indicator is built here.
-          const SizedBox.shrink(),
+          const SyncStatusAction(),
         ],
       ),
       drawer: NotesDrawer(onAccount: _theAccount),
@@ -291,9 +291,7 @@ class _NotesScrollView extends StatelessWidget {
     return CustomScrollView(
       controller: controller,
       slivers: [
-        // The slot `F115` fills: the copy notice's banner sits above the
-        // first sliver. Nothing of the banner is built here.
-        const SliverToBoxAdapter(child: SizedBox.shrink()),
+        const SyncBanners(),
         if (pinned.isNotEmpty) ...[
           const _SectionHeader('Pinned'),
           _MasonrySection(

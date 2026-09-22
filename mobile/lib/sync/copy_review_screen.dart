@@ -1,0 +1,398 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+// `Card` is Material's here; the core's `Card` is a note's card and
+// no surface in this slice draws one.
+import '../core/core_bindings.dart' hide Card;
+import '../core/core_client.dart';
+import '../core/core_editor.dart';
+import '../core/core_notes.dart';
+import 'copy_words.dart';
+import 'sync_presence.dart';
+import 'sync_words.dart';
+
+/// Past this, the two versions sit side by side; below it they stack.
+///
+/// Material's compact/medium boundary. Two columns narrower than this
+/// leave each version about twenty characters wide, which is not a
+/// comparison — and a phone in landscape and a folded screen are both
+/// this target, so the answer cannot be a device class.
+const double _sideBySideFrom = 600;
+
+const _gap = 16.0;
+const _padding = EdgeInsets.all(16);
+
+/// The copy the core kept, beside what the account has, and the two ways
+/// out of it (ADR-0027, ADR-0032).
+///
+/// **Reading and choosing, never merging.** There is no diff and no
+/// apply-this-change: a merge nobody can use confidently is worse than
+/// two clear buttons, and neither of these versions is wrong.
+///
+/// **Two outcomes and not three.** *Keep both* acknowledges the notice;
+/// *Delete the copy* trashes the copy and then acknowledges it. The
+/// third outcome a fork review would offer — make the copy the note —
+/// is not offered, because no core command writes one record's content
+/// onto another, and trashing the note instead would throw away the
+/// shared history and every other device's edits with it.
+///
+/// **It reads both notes itself.** `Command.Note` is asked of an open
+/// note, so this opens both, reads both, and closes on the way out —
+/// the discipline the editor already keeps. It renders each side as
+/// read-only text joined from the lines the core already split, rather
+/// than reaching into the editor for a field that must not be typed in.
+class CopyReviewScreen extends StatefulWidget {
+  const CopyReviewScreen({
+    required this.presence,
+    required this.notice,
+    super.key,
+  });
+
+  final SyncPresence presence;
+  final Notice notice;
+
+  @override
+  State<CopyReviewScreen> createState() => _CopyReviewScreenState();
+}
+
+class _CopyReviewScreenState extends State<CopyReviewScreen> {
+  CoreClient get _core => widget.presence.core;
+
+  Note? _copy;
+  Note? _account;
+
+  /// The notes this screen opened, so it closes those and no others.
+  final _opened = <String>{};
+
+  var _reading = true;
+  String? _unreadable;
+  var _acting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_read());
+  }
+
+  @override
+  void dispose() {
+    for (final noteId in _opened) {
+      // Not awaited: the screen is going, and a session left open holds
+      // an undo stack and the note's carets for the process's life.
+      unawaited(_close(noteId));
+    }
+    super.dispose();
+  }
+
+  Future<void> _close(String noteId) async {
+    try {
+      await _core.closeNote(noteId);
+    } on Object {
+      // A note the core no longer holds is already closed.
+    }
+  }
+
+  Future<void> _read() async {
+    Note? copy;
+    Note? account;
+    String? unreadable;
+    var copyRead = false;
+    try {
+      copy = await _readNote(widget.notice.copyId);
+      copyRead = true;
+      account = await _readNote(widget.notice.noteId);
+    } on Object {
+      // Not "the note is gone": nobody answered. The two are different
+      // facts and this screen offers a different thing for each — and
+      // the sentence names the read that failed, not the other one.
+      unreadable = copyRead ? couldNotReadTheNote : couldNotReadTheCopy;
+    }
+    if (!mounted) return;
+    setState(() {
+      _copy = copy;
+      _account = account;
+      _unreadable = unreadable;
+      _reading = false;
+    });
+  }
+
+  /// The note, or null where the account does not have it any more.
+  ///
+  /// **Only `NoSuchNote` is gone.** Every other refusal is a failure to
+  /// ask — a core that will not answer, a session it would not open —
+  /// and answering one with "no longer in your notes" would offer an
+  /// acknowledgement that cannot be taken back over a question nobody
+  /// answered.
+  Future<Note?> _readNote(String noteId) async {
+    try {
+      await _core.openNote(noteId);
+      _opened.add(noteId);
+      return await _core.note(noteId);
+    } on CoreRefused catch (refused) {
+      if (refused.failure is Failure_NoSuchNote) return null;
+      rethrow;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text(copyReviewTitle)),
+      body: _body(),
+    );
+  }
+
+  Widget _body() {
+    if (_reading) return const Center(child: CircularProgressIndicator());
+    final unreadable = _unreadable;
+    if (unreadable != null) {
+      return Padding(
+        padding: _padding,
+        child: Center(child: Text(unreadable, textAlign: TextAlign.center)),
+      );
+    }
+    final copy = _copy;
+    // The copy is the whole point of the screen. Without it there is
+    // nothing to compare and nothing to delete — only the notice, which
+    // comes back at every launch until it is acknowledged.
+    if (copy == null) {
+      return _NoticeAlone(onDismissed: _acting ? null : _acknowledge);
+    }
+    final account = _account;
+    return LayoutBuilder(
+      builder: (context, constraints) => ListView(
+        padding: _padding,
+        children: [
+          Text(copyReviewLead, style: Theme.of(context).textTheme.bodyMedium),
+          if (account == null) ...[
+            const SizedBox(height: 8),
+            const Text(copyAloneExplanation),
+          ],
+          const SizedBox(height: _gap),
+          _Versions(
+            copy: copy,
+            account: account,
+            sideBySide: constraints.maxWidth >= _sideBySideFrom,
+          ),
+          const SizedBox(height: _gap),
+          _Outcome(
+            label: keepBothLabel,
+            explanation: keepBothExplanation,
+            filled: true,
+            onChosen: _acting ? null : _acknowledge,
+          ),
+          if (account != null) ...[
+            const SizedBox(height: _gap),
+            _Outcome(
+              label: deleteTheCopyLabel,
+              explanation: deleteTheCopyExplanation,
+              filled: false,
+              onChosen: _acting ? null : _deleteTheCopy,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Both ways out end here: what the screen closes is the notice.
+  Future<void> _acknowledge() => _finish(() async {
+    await widget.presence.acknowledge(widget.notice.copyId);
+  });
+
+  /// The trash first and the acknowledgement second: a copy trashed with
+  /// the notice still standing is a banner the person can act on again,
+  /// where the reverse is a copy nothing explains.
+  Future<void> _deleteTheCopy() => _finish(() async {
+    await _core.trash(widget.notice.copyId);
+    await widget.presence.acknowledge(widget.notice.copyId);
+  });
+
+  Future<void> _finish(Future<void> Function() outcome) async {
+    setState(() => _acting = true);
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await outcome();
+    } on CoreRefused catch (refused) {
+      if (!mounted) return;
+      setState(() => _acting = false);
+      messenger
+        ..removeCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(refusalSentenceFor(refused.failure))),
+        );
+      return;
+    } on Object {
+      if (!mounted) return;
+      setState(() => _acting = false);
+      messenger
+        ..removeCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text(coreIsGone)));
+      return;
+    }
+    if (!mounted) return;
+    navigator.pop();
+  }
+}
+
+/// What is left when the copy itself has gone: the notice, and the one
+/// thing that stops it being raised again.
+class _NoticeAlone extends StatelessWidget {
+  const _NoticeAlone({required this.onDismissed});
+
+  final Future<void> Function()? onDismissed;
+
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: _padding,
+    children: [
+      const Text(copyIsGoneExplanation),
+      const SizedBox(height: _gap),
+      _Outcome(
+        label: dismissTheNoticeLabel,
+        explanation: dismissTheNoticeExplanation,
+        filled: true,
+        onChosen: onDismissed,
+      ),
+    ],
+  );
+}
+
+/// The two versions, side by side where there is room for a comparison
+/// and stacked where there is not.
+class _Versions extends StatelessWidget {
+  const _Versions({
+    required this.copy,
+    required this.account,
+    required this.sideBySide,
+  });
+
+  final Note copy;
+  final Note? account;
+  final bool sideBySide;
+
+  @override
+  Widget build(BuildContext context) {
+    final account = this.account;
+    final copyCard = _VersionCard(
+      note: copy,
+      heading: copyHeading,
+      subheading: copySubheading,
+    );
+    if (account == null) return copyCard;
+    final accountCard = _VersionCard(
+      note: account,
+      heading: accountHeading,
+      subheading: accountSubheading,
+    );
+    if (!sideBySide) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          copyCard,
+          const SizedBox(height: _gap),
+          accountCard,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: copyCard),
+        const SizedBox(width: _gap),
+        Expanded(child: accountCard),
+      ],
+    );
+  }
+}
+
+/// One version, read-only: its title and its body as text.
+class _VersionCard extends StatelessWidget {
+  const _VersionCard({
+    required this.note,
+    required this.heading,
+    required this.subheading,
+  });
+
+  final Note note;
+  final String heading;
+  final String subheading;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final body = plainTextOf(note);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(heading, style: theme.textTheme.titleMedium),
+            Text(subheading, style: theme.textTheme.bodySmall),
+            const Divider(height: 16),
+            if (note.title.isNotEmpty) ...[
+              Text(note.title, style: theme.textTheme.titleSmall),
+              const SizedBox(height: 4),
+            ],
+            Text(
+              body.isEmpty ? nothingWritten : body,
+              style: theme.textTheme.bodyMedium,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The note's body as plain text, from the lines the core already split.
+///
+/// A checklist keeps its boxes as characters rather than as widgets: the
+/// two sides are here to be read and compared, not ticked.
+String plainTextOf(Note note) => [
+  for (final line in note.lines)
+    '${_boxFor(note, line)}${_indentFor(line)}'
+        '${line.spans.map((span) => span.text).join()}',
+].join('\n');
+
+String _boxFor(Note note, Line line) {
+  if (!note.showsCheckboxes) return '';
+  return line.checked ? '☑ ' : '☐ ';
+}
+
+String _indentFor(Line line) => line.indented ? '    ' : '';
+
+/// One way out, with what it will do said before it is pressed.
+class _Outcome extends StatelessWidget {
+  const _Outcome({
+    required this.label,
+    required this.explanation,
+    required this.filled,
+    required this.onChosen,
+  });
+
+  final String label;
+  final String explanation;
+  final bool filled;
+  final Future<void> Function()? onChosen;
+
+  @override
+  Widget build(BuildContext context) {
+    final onPressed = onChosen;
+    final press = onPressed == null ? null : () => unawaited(onPressed());
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (filled)
+          FilledButton(onPressed: press, child: Text(label))
+        else
+          OutlinedButton(onPressed: press, child: Text(label)),
+        const SizedBox(height: 4),
+        Text(explanation, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    );
+  }
+}

@@ -14,6 +14,7 @@ An index. Each page below is the whole of its scope.
 | [`architecture/auth.md`](architecture/auth.md) | getting onto an account and staying on it: the phases and their screens, where a typed secret becomes a handle, and why every property of a secret field is pinned by hand |
 | [`architecture/editor.md`](architecture/editor.md) | writing one note: why no keystroke waits for the core, when a field may be written to, what the platform does around a composing region, and the view an offset is counted in |
 | [`architecture/notes-list.md`](architecture/notes-list.md) | the notes list: how a view is opened, counted, windowed and closed, how a card's height is known before it exists, and the two traps under the packing |
+| [`architecture/sync.md`](architecture/sync.md) | whether the notes are getting through: the timer over the core's schedule, what the core answers about sync and what it does not, the lifecycle mapping, the copy a horizon kept, and the four traps under them |
 | [`slices/README.md`](../doc/slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
 
 What is *not* here, deliberately:
@@ -54,6 +55,11 @@ lib/notes/editor/              the note editor: one text field over the
 lib/notes/list/                the notes list: the view's lifecycle, the
                                masonry over it, and the screen that holds
                                both
+
+lib/sync/                      sync while the account is open: the timer
+                               over the core's schedule, the lifecycle
+                               feed, the indicator and its screen, the
+                               banners, and the copy review
 
 test/support/                  the shared fake of that seam, the widget
                                harness over it, and the golden path read
@@ -102,10 +108,11 @@ not there; the answer to it is another `start()`.
 
 `Phase.noAccount` and `Phase.enrolled` draw their screens
 (`architecture/auth.md`) and `Phase.open` draws the notes list
-(`architecture/notes-list.md`). The sync surface, the picture grid and
-the screens the list's drawer names arrive a unit at a time; what is not
-built answers a tap by saying so, and a screen written before its
-feature is one the next task deletes.
+(`architecture/notes-list.md`) with sync running over the whole of it
+(`architecture/sync.md`). The picture grid and the screens the list's
+drawer names arrive a unit at a time; what is not built answers a tap by
+saying so, and a screen written before its feature is one the next task
+deletes.
 
 The probe that is left is what a route draws when there is no screen to
 draw: the core starting, and the core that would not start.

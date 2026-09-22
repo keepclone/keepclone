@@ -1,0 +1,102 @@
+/// What the app says about a copy it kept without asking (ADR-0027).
+///
+/// Kept apart from `sync_words.dart` for the reason the client this
+/// shell replaces kept them apart: a copy's cause is about note content,
+/// which a set-aside row is constructed so that it can never name. The
+/// two vocabularies answer different questions and share no sentence.
+///
+/// **None of it is Google Keep's wording.** Keep has no equivalent
+/// surface — it resolves concurrent edits without telling anyone — so
+/// there is nothing to match, and all of this is this app's own.
+library;
+
+/// What the banner over the notes list says.
+///
+/// The copy is already a real note, ranked above every other, so the
+/// list is silently showing a duplicate. This is what explains it, where
+/// it appears.
+const String copyNoticeSentence =
+    'This device was away too long to merge an edit, so it was kept as a '
+    'separate copy.';
+
+/// Opens the review. The other action hides the banner for this run and
+/// tells the core nothing: acknowledging would destroy the only record
+/// that the copy is a copy.
+const String reviewLabel = 'Review';
+const String notNowLabel = 'Not now';
+
+/// What the review screen is called: what the user came to do.
+const String copyReviewTitle = 'The kept copy';
+
+/// What the comparison says above the two versions.
+const String copyReviewLead =
+    'This device was away for longer than the account keeps its history, '
+    'so the edit it was carrying could not be merged into the note. It '
+    'was kept as a separate note rather than thrown away.';
+
+/// The whole of the degraded case: the copy alone, because the note it
+/// was made from is not in this account any more.
+///
+/// It is said only where the core answered `NoSuchNote`. A core that
+/// could not answer at all has not said the note is gone, and this
+/// sentence beside an acknowledgement nobody can take back would be a
+/// guess acted on.
+const String copyAloneExplanation =
+    'The note this copy was made from is no longer in your notes, so '
+    'there is nothing left to compare it with.';
+
+/// The copy itself is gone — trashed here or on another device since the
+/// notice was raised. There is nothing to compare and nothing to delete,
+/// and all that is left is the notice, which is raised again at every
+/// launch until it is acknowledged.
+const String copyIsGoneExplanation =
+    'This copy is not in your notes any more, so there is nothing left '
+    'to compare. It may have been deleted on this device or on another '
+    'one.';
+
+/// The notice, put away, where the copy it is about has gone.
+const String dismissTheNoticeLabel = 'Dismiss this notice';
+const String dismissTheNoticeExplanation =
+    'The banner stops coming back. Nothing else is deleted.';
+
+/// The core would not answer at all: not "the note is gone", which is a
+/// different fact and a different button. Nothing is offered beside
+/// either sentence, because acknowledging cannot be taken back and the
+/// question nobody answered is the one it would be taken over.
+///
+/// **Which read failed is which sentence.** A copy read fine and a note
+/// that nobody answered for is not "could not read this copy": the copy
+/// is on screen, and saying otherwise sends the reader looking for a
+/// fault on the side that worked.
+const String couldNotReadTheCopy =
+    'The app could not read this copy just now, so there is nothing to '
+    'show. Try again in a moment.';
+const String couldNotReadTheNote =
+    'The app could not read the note this copy was made from just now, '
+    'so there is nothing to compare it with. Try again in a moment.';
+
+/// The copy: what this device was carrying when it came back.
+const String copyHeading = 'The copy';
+const String copySubheading = 'What this device had when it came back';
+
+/// The note the copy was made against: what the account settled on.
+const String accountHeading = 'The note';
+const String accountSubheading = 'The version the account has';
+
+const String keepBothLabel = 'Keep both';
+const String deleteTheCopyLabel = 'Delete the copy';
+
+/// What each button will do, said before it is pressed.
+///
+/// Deleting is undoable for as long as the trash keeps the note
+/// (ADR-0013), which is why the copy is trashed and not deleted for
+/// good. There is no third outcome: writing the copy's content onto the
+/// note is a thing no core command does, and trashing the note instead
+/// would throw away every other device's edits with it.
+const String keepBothExplanation =
+    'Both stay as separate notes, and neither is marked any more.';
+const String deleteTheCopyExplanation =
+    'The copy goes to the trash, and the note stays as it is.';
+
+/// An empty side, said rather than drawn as a blank panel.
+const String nothingWritten = 'This note has nothing written in it.';

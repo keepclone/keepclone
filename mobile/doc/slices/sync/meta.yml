@@ -1,0 +1,24 @@
+id: sync
+title: Sync — the timer over the core's schedule, the lifecycle feed, and every surface that says what sync is doing
+
+owns:
+  - mobile/lib/sync/**
+  - mobile/test/sync/**
+
+may_depend_on:
+  - slice: core
+    via:
+      - mobile/lib/core/**
+    why: >
+      When a pass is due, what sync is doing and whether it can, which
+      rows are set aside and which copies a horizon kept are all the
+      core's answers, read over `CoreClient`. The two notes the copy
+      review compares are read through the same seam, as editor
+      sessions. Nothing here derives a health, a loudness, a severity or
+      a remedy, and nothing here holds a period of its own.
+
+approved_exceptions: []
+
+doc:
+  - mobile/doc/slices/sync/sync.md
+  - mobile/doc/architecture/sync.md

@@ -1,0 +1,65 @@
+# `sync` — whether the notes are getting through
+
+Everything the app says about sync, and the half of `ADR-0032`'s
+schedule that belongs to a shell: the core answers *when* it wants to be
+asked again, and this asks.
+[`mobile/doc/architecture/sync.md`](../../architecture/sync.md) is how
+it is built — the clock, the lifecycle mapping, what the core answers
+and what it does not, and the four traps under it.
+
+```text
+lib/sync/
+  sync_running.dart          the port `app` reaches: the timer, the
+                             lifecycle observer, and the one presence
+                             published down the tree
+  sync_clock.dart            one timer over Schedule's three instants,
+                             and the AppLifecycleState mapping
+  sync_presence.dart         the Status and the unacknowledged notices,
+                             read on mount and refreshed on the stream
+  sync_words.dart            the status sentences and the set-aside
+                             reasons; pure functions, no widgets
+  copy_words.dart            the notice's and the review's wording
+  sync_screen.dart           the page the indicator opens
+  copy_review_screen.dart    the copy beside the note, the copy alone,
+                             or the notice when the copy has gone
+  widgets/                   the two ports `list` reaches, and the
+                             banners and cards behind them
+```
+
+## What it owns, and what it deliberately does not
+
+It owns **the timer, the lifecycle feed and the drawing**. What sync is
+doing, whether it can, how loud to be, what would help, when the next
+pass is due and which copies were kept are the core's, already derived
+(`core/doc/architecture/application-api.md`, `ADR-0032`). A shell handed
+those inputs would run the ladder itself, and two surfaces deriving it
+independently is the defect `ADR-0032` exists to prevent.
+
+Three rules follow, and each is a gate line on this slice:
+
+- **Nothing repeats on a period.** The schedule is three absolute
+  instants; one timer is armed at the earliest and re-armed after every
+  action, and the sync screen's countdown re-arms a one-shot each
+  second. `Timer.periodic` appears nowhere under `lib/sync/`.
+- **The five axes are switched on inside this slice and nowhere else.**
+  `Health`, `Loudness`, `Severity`, `Remedy` and `Activity` are the
+  core's answers, and a second surface reading them is a second place
+  they can be read differently.
+- **Nothing the core answered is rendered.** A `Failure` becomes a
+  sentence written in `sync_words.dart`.
+
+What is not here: the storage figure `ADR-0035` would draw a bar from —
+no reply carries the account's bytes — and any comparison the core
+computes between a copy and its note. The review screen reads the two
+notes itself, because there is no reply that holds both.
+
+## Its one edge, and the two slices that reach it
+
+`core`, through `mobile/lib/core/**`, and nothing else.
+
+`app` reaches this slice through `sync_running.dart`, which wraps the
+whole open phase; `list` reaches it through the two widgets it hosts,
+`widgets/sync_status_action.dart` in the app bar and
+`widgets/sync_banners.dart` as the first sliver of its scroll view.
+Both are `const` and read the presence from the tree, so the list's own
+constructor carries nothing of sync.

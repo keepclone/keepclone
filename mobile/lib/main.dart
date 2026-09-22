@@ -13,6 +13,7 @@ import 'core/core_bindings.dart' hide Card;
 import 'core/core_client.dart';
 import 'core/secure_store_adapter.dart';
 import 'notes/list/notes_list_screen.dart';
+import 'sync/sync_running.dart';
 
 /// The soname Android's linker resolves out of the APK's `lib/<abi>/`,
 /// where Gradle packs what `cargo ndk` wrote into `jniLibs/`. The
@@ -143,9 +144,18 @@ class _PhaseRouteState extends State<PhaseRoute> {
     };
   }
 
+  /// The open phase, with sync running over the whole of it.
+  ///
+  /// [SyncRunning] is the root of the phase and not a part of the list:
+  /// it has to keep the timer going while the editor or the account is
+  /// pushed over the list, and it has to stop when the phase leaves
+  /// `open`.
   Widget _open() {
     _offerTheKit();
-    return NotesListScreen(core: widget.core, onAccount: _theAccount);
+    return SyncRunning(
+      core: widget.core,
+      child: NotesListScreen(core: widget.core, onAccount: _theAccount),
+    );
   }
 }
 

@@ -94,6 +94,58 @@ void main() {
     expect(find.text('No notes yet'), findsOneWidget);
   });
 
+  testWidgets('the open phase syncs on its own, with nothing tapped', (
+    tester,
+  ) async {
+    // The core says a pass was due a minute ago, so the clock arms at
+    // zero and fires inside the first settle. What this is about is not
+    // when it fires: it is that anything armed it at all, which is only
+    // true while the route wraps the open phase in `SyncRunning`.
+    final due = DateTime.now()
+        .subtract(const Duration(minutes: 1))
+        .millisecondsSinceEpoch;
+    final harness = CoreHarness(
+      core: FakeCoreClient(
+        answering: (command) => switch (command) {
+          Command_Start() => const Reply.started(),
+          Command_Phase() => const Reply.phase(phase: Phase.open),
+          Command_Settings() => const Reply.settings(
+            settings: Settings(
+              account: AccountSettings(
+                trashWindowDays: 7,
+                snapshotCadenceSeconds: 60,
+                recoveryKitSaved: true,
+              ),
+              device: DeviceSettings(noteSort: ViewSort.manual()),
+            ),
+          ),
+          Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
+          Command_ViewCount() => const Reply.counted(count: 0, pinnedCount: 0),
+          Command_Schedule() => Reply.schedule(
+            schedule: Schedule(nextPassAt: due),
+          ),
+          Command_SyncPass() => const Reply.passFinished(
+            outcome: PassOutcome.completed(),
+          ),
+          _ => const Reply.done(),
+        },
+      ),
+    );
+
+    await harness.pump(tester, (core) => PhaseRoute(core: core));
+
+    check(
+      harness.core.commands,
+      because: 'the shell asks the core when it wants to be asked again',
+    ).contains(const Command.schedule());
+    check(
+      harness.core.commands.whereType<Command_SyncPass>(),
+      because:
+          'nothing under the open phase syncs unless sync runs over '
+          'the whole of it',
+    ).length.equals(1);
+  });
+
   testWidgets('the open phase offers a kit the account has not saved', (
     tester,
   ) async {

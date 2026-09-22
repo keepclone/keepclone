@@ -17,6 +17,18 @@ may_depend_on:
       the seam, so the screen speaks the core's vocabulary with no
       second set of models between them.
 
+  - slice: sync
+    via:
+      - mobile/lib/sync/widgets/sync_status_action.dart
+      - mobile/lib/sync/widgets/sync_banners.dart
+    why: >
+      The list hosts two of sync's surfaces — the indicator in its app
+      bar and the banners as the first sliver of its scroll view — and
+      hosts is all it does: both are `const`, both read the presence
+      the open phase published, and nothing about a status, a schedule
+      or a notice is decided here. The ports are those two widgets and
+      nothing under them.
+
   - slice: editor
     via:
       - mobile/lib/notes/editor/note_editor_screen.dart

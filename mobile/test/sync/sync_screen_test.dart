@@ -1,0 +1,319 @@
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/core/core_sync.dart';
+import 'package:keepclone/sync/sync_presence.dart';
+import 'package:keepclone/sync/sync_screen.dart';
+
+import '../support/fake_core_client.dart';
+import 'status_fixture.dart';
+
+/// What a refusal carries, so a screen that rendered one would show it.
+const _poison = 'correct-horse-battery-staple';
+
+void main() {
+  testWidgets('it says the state, and the impact in both directions', (
+    tester,
+  ) async {
+    final world = _World(
+      status: aStatus(
+        health: Health.blocked,
+        isOffline: true,
+        queued: 2,
+        lastSyncedAt: DateTime.now()
+            .subtract(const Duration(hours: 2))
+            .millisecondsSinceEpoch,
+      ),
+    );
+
+    await world.pump(tester);
+
+    expect(
+      find.text('Offline. Your changes are saved on this device.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('2 changes made here have not reached the server yet.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Nothing has come in since'), findsOneWidget);
+  });
+
+  testWidgets('a full account is told what it costs and what is waiting', (
+    tester,
+  ) async {
+    final world = _World(
+      status: aStatus(
+        health: Health.broken,
+        remedy: Remedy.freeSpace,
+        accountState: AccountState.full,
+        notesWaitingForRoom: const ['note-1', 'note-2'],
+      ),
+    );
+
+    await world.pump(tester);
+
+    expect(find.text('Your account is out of storage.'), findsOneWidget);
+    expect(find.textContaining('Free space: delete notes'), findsOneWidget);
+    expect(find.text('2 notes are waiting for room.'), findsOneWidget);
+  });
+
+  testWidgets('no storage figure is drawn, because no reply carries one', (
+    tester,
+  ) async {
+    final world = _World(
+      status: aStatus(
+        health: Health.broken,
+        remedy: Remedy.freeSpace,
+        accountState: AccountState.full,
+      ),
+    );
+
+    await world.pump(tester);
+
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  testWidgets('the countdown to the next pass is on this screen, and '
+      'ticks here', (tester) async {
+    final world = _World(
+      nextPassAt: DateTime.now().add(const Duration(seconds: 30)),
+    );
+
+    await world.pump(tester);
+
+    expect(find.textContaining('Next sync in'), findsOneWidget);
+  });
+
+  testWidgets('nothing counts down when nothing is due', (tester) async {
+    final world = _World();
+
+    await world.pump(tester);
+
+    expect(find.textContaining('Next sync in'), findsNothing);
+  });
+
+  testWidgets('Sync now asks for a pass', (tester) async {
+    final world = _World();
+    await world.pump(tester);
+
+    await tester.tap(find.text('Sync now'));
+    await tester.pump();
+    await tester.pump();
+
+    check(world.core.commands).contains(const Command.syncPass());
+  });
+
+  testWidgets('Sync now asks the pass it was handed, and sends none of '
+      'its own', (tester) async {
+    // The clock holds the one guard against two writers of the same
+    // outbox, and the presence is how a surface reaches it. A button
+    // sending `SyncPass` itself would be the second writer.
+    var asked = 0;
+    final world = _World(passNow: () async => asked++);
+    await world.pump(tester);
+
+    await tester.tap(find.text('Sync now'));
+    await tester.pump();
+    await tester.pump();
+
+    check(asked).equals(1);
+    check(
+      world.core.commands,
+      because: 'the guarded pass is the only pass',
+    ).not((it) => it.contains(const Command.syncPass()));
+  });
+
+  testWidgets('a refused pass is said in this slice, never rendered from '
+      'the core', (tester) async {
+    final world = _World(refusal: const Failure.signedOut());
+    await world.pump(tester);
+
+    await tester.tap(find.text('Sync now'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      find.text('This device is no longer signed in to the account.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('what the core wrote in a refusal reaches no screen', (
+    tester,
+  ) async {
+    // A `Failure` carries a message meant for a bug report, not for a
+    // person reading their notes. Every sentence this slice says is
+    // written in `sync_words.dart`.
+    final world = _World(refusal: const Failure.internal(message: _poison));
+    await world.pump(tester);
+
+    await tester.tap(find.text('Sync now'));
+    await tester.pump();
+    await tester.pump();
+
+    for (final text in tester.widgetList<Text>(find.byType(Text))) {
+      check(text.data ?? '').not((it) => it.contains(_poison));
+    }
+    expect(find.text('That could not be done. Try again.'), findsOneWidget);
+  });
+
+  group('the set-aside section', () {
+    testWidgets('says so in full when nothing is set aside', (tester) async {
+      final world = _World();
+
+      await world.pump(tester);
+
+      expect(
+        find.text(
+          'No record is held, and none arrived that could not be read.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a list the core will not give is said, not left blank', (
+      tester,
+    ) async {
+      // Drawing nothing here reads as "nothing is set aside", which is
+      // the one answer this section must not give when it has not got
+      // one.
+      final world = _World(refusingHeldRows: const Failure.signedOut());
+
+      await world.pump(tester);
+
+      expect(
+        find.text('This device is no longer signed in to the account.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'No record is held, and none arrived that could not be '
+          'read.',
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('names each row and why it is not moving', (tester) async {
+      final world = _World(
+        held: [aHeldRow(recordId: 'abcdef0123', errorType: 'too-big')],
+        quarantined: [
+          aQuarantinedRow(recordId: 'fedcba9876', errorType: 'unknown-type'),
+        ],
+      );
+
+      await world.pump(tester);
+
+      expect(find.text('Note · abcdef01'), findsOneWidget);
+      expect(find.text('Note · fedcba98'), findsOneWidget);
+      expect(
+        find.textContaining('The server would not accept this change'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('kind of record this app version does not know'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a retry is offered only where it would do something', (
+      tester,
+    ) async {
+      final world = _World(
+        held: [
+          aHeldRow(recordId: 'can-retry'),
+          aHeldRow(
+            recordId: 'cannot',
+            reason: HoldReason.needsANewerWriter,
+            canRetry: false,
+          ),
+        ],
+      );
+
+      await world.pump(tester);
+
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('a row that succeeds leaves the list', (tester) async {
+      final world = _World(held: [aHeldRow(recordId: 'abcdef0123')]);
+      await world.pump(tester);
+      expect(find.text('Note · abcdef01'), findsOneWidget);
+
+      world.held = const [];
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+
+      check(
+        world.core.commands,
+      ).contains(const Command.retryHeld(recordId: 'abcdef0123'));
+      expect(find.text('Note · abcdef01'), findsNothing);
+    });
+  });
+}
+
+final class _World {
+  _World({
+    Status? status,
+    this.held = const [],
+    this.quarantined = const [],
+    this.nextPassAt,
+    this.refusal,
+    this.refusingHeldRows,
+    this.passNow,
+  }) : status = status ?? aStatus(lastSyncedAt: 1);
+
+  final Status status;
+  List<HeldRow> held;
+  List<QuarantinedRow> quarantined;
+  final DateTime? nextPassAt;
+  final Failure? refusal;
+  final Failure? refusingHeldRows;
+
+  /// The pass the presence hands the screen. The default is the core's
+  /// own, which no assertion can tell from a pass sent past the guard;
+  /// a test about the guard gives one that can be.
+  final Future<void> Function()? passNow;
+
+  late final FakeCoreClient core = FakeCoreClient(
+    answering: (command) => switch (command) {
+      Command_Status() => Reply.status(status: status),
+      Command_Schedule() => Reply.schedule(
+        schedule: Schedule(nextPassAt: nextPassAt?.millisecondsSinceEpoch),
+      ),
+      Command_HeldRows() when refusingHeldRows != null => Reply.refused(
+        failure: refusingHeldRows!,
+      ),
+      Command_HeldRows() => Reply.heldRows(
+        held: held,
+        quarantined: quarantined,
+      ),
+      Command_SyncPass() when refusal != null => Reply.refused(
+        failure: refusal!,
+      ),
+      Command_SyncPass() => const Reply.passFinished(
+        outcome: PassOutcome.completed(),
+      ),
+      _ => const Reply.done(),
+    },
+  );
+
+  Future<void> pump(WidgetTester tester) async {
+    addTearDown(core.close);
+    final presence = SyncPresence(
+      core: core,
+      passNow: passNow ?? core.syncPass,
+    );
+    addTearDown(presence.dispose);
+    await presence.readStatus();
+    await tester.pumpWidget(MaterialApp(home: SyncScreen(presence: presence)));
+    // A fixed pump and not `pumpAndSettle`: the countdown schedules a
+    // frame every second, which `pumpAndSettle` would wait out until it
+    // timed out.
+    await tester.pump();
+    await tester.pump();
+  }
+}

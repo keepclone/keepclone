@@ -1,0 +1,265 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/core_bindings.dart';
+import '../core/core_client.dart';
+import '../core/core_sync.dart';
+import 'sync_presence.dart';
+import 'sync_words.dart';
+import 'widgets/set_aside_card.dart';
+
+/// What sync is doing, why it cannot if it cannot, and what that costs
+/// (ADR-0032 §6). Where the app bar's indicator leads.
+///
+/// The indicator says the state in a glyph and a sentence; this says the
+/// same sentence with room around it — the impact in both directions,
+/// when the next pass is, and then which records are held or could not
+/// be applied, with the retry where one can work.
+///
+/// **The two impact sentences are independent**, because either can be
+/// the whole story: an empty outbox with no way to pull looks settled
+/// and is not, and a full outbox on a working connection is merely busy.
+///
+/// **It shows records, never note content.** A record is named by its
+/// kind and the head of its id; which note that is, is answered on the
+/// note's own card. Neither row type has a field that could carry a
+/// payload (ADR-0024 §9).
+///
+/// **No storage bar.** No reply carries what the account stores, so what
+/// is drawn is the account's state, what a full one costs and how many
+/// notes are waiting for room — not a figure this shell would have to
+/// invent.
+///
+/// The presence is passed in rather than read from the context: this is
+/// a pushed route, and the root navigator sits above the widget that
+/// publishes it.
+class SyncScreen extends StatefulWidget {
+  const SyncScreen({required this.presence, super.key});
+
+  final SyncPresence presence;
+
+  @override
+  State<SyncScreen> createState() => _SyncScreenState();
+}
+
+class _SyncScreenState extends State<SyncScreen> {
+  @override
+  void initState() {
+    super.initState();
+    widget.presence.addListener(_redraw);
+    unawaited(widget.presence.readStatus());
+  }
+
+  @override
+  void dispose() {
+    widget.presence.removeListener(_redraw);
+    super.dispose();
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = widget.presence.status;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Sync')),
+      body: status == null
+          ? const Center(child: CircularProgressIndicator())
+          : CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: _Summary(status: status, presence: widget.presence),
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                  sliver: SetAsideSection(core: widget.presence.core),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+/// The state, what it costs in both directions, and when the next pass
+/// is — the answer to "why, and what does it mean for me".
+class _Summary extends StatelessWidget {
+  const _Summary({required this.status, required this.presence});
+
+  final Status status;
+  final SyncPresence presence;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final now = DateTime.now();
+    final inbound = inboundImpact(status, now);
+    final waiting = notesWaitingForRoom(status);
+    final pictures = picturesNotOnDevice(status.attachmentsNotOnDevice);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(sentenceFor(status, now), style: theme.textTheme.titleMedium),
+        if (status.accountState == AccountState.full) ...[
+          const SizedBox(height: 4),
+          const Text(accountFullExplanation),
+          if (waiting != null) ...[const SizedBox(height: 4), Text(waiting)],
+        ],
+        const SizedBox(height: 4),
+        Text(lastSyncedFor(status, now), style: theme.textTheme.bodySmall),
+        const SizedBox(height: 16),
+        Text(outboundImpact(status)),
+        if (inbound != null) ...[const SizedBox(height: 8), Text(inbound)],
+        if (pictures != null) ...[const SizedBox(height: 8), Text(pictures)],
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(child: _NextPass(presence: presence)),
+            const SizedBox(width: 8),
+            _SyncNowButton(presence: presence),
+          ],
+        ),
+        const Divider(height: 24),
+        Text('What is set aside', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+}
+
+/// How long until the core wants the next pass, counted down where the
+/// user can see it (ADR-0032 §7).
+///
+/// **It ticks here and nowhere else.** The countdown is not a field on
+/// the status and not on the presence: a value moving with the clock
+/// would rebuild the notes grid behind the app bar once a second.
+///
+/// The instant is read again each second rather than counted down from
+/// a remembered one: the core moves it after every pass, and a countdown
+/// that ran past zero and stayed there would be the confident lie this
+/// screen exists to stop.
+///
+/// The second is a one-shot timer re-armed after each read, not a
+/// repeating one. Nothing in this slice repeats on a period of its own,
+/// and a tick that cannot outlive the read it followed is one that
+/// cannot pile up behind a slow answer.
+class _NextPass extends StatefulWidget {
+  const _NextPass({required this.presence});
+
+  final SyncPresence presence;
+
+  @override
+  State<_NextPass> createState() => _NextPassState();
+}
+
+class _NextPassState extends State<_NextPass> {
+  Timer? _tick;
+  int? _at;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_reread());
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _reread() async {
+    Schedule? schedule;
+    try {
+      schedule = await widget.presence.core.schedule();
+    } on Object {
+      // A schedule that cannot be read leaves the last instant on
+      // screen, counting on towards zero, and the next second asks
+      // again.
+      schedule = null;
+    }
+    if (!mounted) return;
+    final read = schedule;
+    if (read != null) setState(() => _at = read.nextPassAt);
+    _tick?.cancel();
+    _tick = Timer(const Duration(seconds: 1), () => unawaited(_reread()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final at = _at;
+    if (at == null) return const SizedBox.shrink();
+    final seconds = DateTime.fromMillisecondsSinceEpoch(
+      at,
+    ).difference(DateTime.now()).inSeconds;
+    return Text(
+      seconds <= 0 ? 'Syncing now' : 'Next sync in ${seconds}s',
+      style: Theme.of(context).textTheme.bodySmall,
+    );
+  }
+}
+
+/// Asks for a pass now, and says nothing about the outcome.
+///
+/// What the pass did lands on the status this screen is already showing,
+/// so a message would report the same fact twice and be a frame behind
+/// it. A refusal is the exception: nothing else would say it.
+///
+/// The pass is the clock's, through the presence: an armed pass may be
+/// in flight when the button is pressed, and two passes are two writers
+/// of the same outbox.
+///
+/// **It re-reads nothing.** The clock reports the status through the
+/// presence before it hands the pass back, refused or not, so a read
+/// here would ask again for what has already arrived.
+class _SyncNowButton extends StatefulWidget {
+  const _SyncNowButton({required this.presence});
+
+  final SyncPresence presence;
+
+  @override
+  State<_SyncNowButton> createState() => _SyncNowButtonState();
+}
+
+class _SyncNowButtonState extends State<_SyncNowButton> {
+  var _syncing = false;
+
+  Future<void> _syncNow() async {
+    setState(() => _syncing = true);
+    String? refusal;
+    try {
+      await widget.presence.passNow();
+    } on CoreRefused catch (refused) {
+      refusal = refusalSentenceFor(refused.failure);
+    } on Object {
+      refusal = coreIsGone;
+    }
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    if (refusal != null) {
+      ScaffoldMessenger.of(context)
+        ..removeCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(refusal)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_syncing) {
+      return const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+    return TextButton(
+      onPressed: () => unawaited(_syncNow()),
+      child: const Text('Sync now'),
+    );
+  }
+}

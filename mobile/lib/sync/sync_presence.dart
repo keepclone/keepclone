@@ -1,0 +1,118 @@
+import 'package:flutter/foundation.dart';
+
+import '../core/core_bindings.dart';
+import '../core/core_client.dart';
+import '../core/core_sync.dart';
+
+/// What every sync surface reads: the core's own [Status], and the
+/// notices it has raised and nobody has acknowledged.
+///
+/// **It holds no rule.** The health, the loudness, the severity and the
+/// remedy are all on [Status], already derived in the core (ADR-0032);
+/// this keeps the last answer and says when it changed. Nothing here
+/// latches an activity either — the one-second floor is the core's.
+///
+/// **It reads on mount and treats the stream as a refresh signal.**
+/// `Command.Start` re-announces `StatusChanged` and every unacknowledged
+/// `NoticeRaised`, and that replay is over before a `Phase.open` surface
+/// exists (`mobile/doc/architecture/sync.md`).
+///
+/// **It outlives none of its reads.** The open phase can end while one
+/// is in flight — a sign-out closes the account under it — and a
+/// `ChangeNotifier` that notifies after it was disposed throws out of an
+/// unawaited future, where nothing is waiting to catch it.
+class SyncPresence extends ChangeNotifier {
+  SyncPresence({required this.core, required this.passNow});
+
+  /// The seam the surfaces under this reach the core through. The copy
+  /// review screen opens two notes of its own, which is a session and
+  /// not a status.
+  final CoreClient core;
+
+  /// A pass a surface asks for: *Sync now*.
+  ///
+  /// It is the clock's and never `core.syncPass()` directly. The clock
+  /// holds the one guard that keeps two passes from writing the same
+  /// outbox, and a surface sending its own would be the second writer.
+  /// It throws what the core refused, so the surface that asked can say
+  /// it.
+  final Future<void> Function() passNow;
+
+  Status? _status;
+  var _raised = const <Notice>[];
+  final _hidden = <String>{};
+  var _gone = false;
+
+  @override
+  void dispose() {
+    _gone = true;
+    super.dispose();
+  }
+
+  /// Null until the first read answers. A surface draws what it knows,
+  /// and before the first read it knows nothing — which is not a health
+  /// value and must not be drawn as one.
+  Status? get status => _status;
+
+  /// The unacknowledged notices this run has not been told to hide.
+  ///
+  /// Hiding is local and deliberate: *Not now* must acknowledge nothing,
+  /// because acknowledging destroys the only record that the copy is a
+  /// copy (ADR-0027).
+  List<Notice> get notices => [
+    for (final notice in _raised)
+      if (!_hidden.contains(notice.copyId)) notice,
+  ];
+
+  /// Both reads, for a surface mounting.
+  Future<void> read() async {
+    await readStatus();
+    await readNotices();
+  }
+
+  /// Re-reads the status, keeping the last answer if the core will not
+  /// give a new one.
+  ///
+  /// A read that throws is not reported here. Being unable to reach the
+  /// server is what the status itself says, and a core that will not
+  /// answer at all is what the route's own probe says; blanking a report
+  /// because refreshing it failed would claim less than is known.
+  Future<void> readStatus() async {
+    final Status status;
+    try {
+      status = await core.status();
+    } on Object {
+      return;
+    }
+    if (_gone || status == _status) return;
+    _status = status;
+    notifyListeners();
+  }
+
+  /// The same, for the notices.
+  Future<void> readNotices() async {
+    final List<Notice> raised;
+    try {
+      raised = await core.notices();
+    } on Object {
+      return;
+    }
+    if (_gone) return;
+    _raised = List.unmodifiable(raised);
+    notifyListeners();
+  }
+
+  /// Takes the notice off this run's surfaces without telling the core.
+  void hide(String copyId) {
+    if (_gone || !_hidden.add(copyId)) return;
+    notifyListeners();
+  }
+
+  /// Tells the core the copy has been seen, so no later `Start` raises
+  /// it again. It throws what the core refused: the screen that asked
+  /// is the one with somewhere to say it.
+  Future<void> acknowledge(String copyId) async {
+    await core.acknowledgeNotice(copyId);
+    await readNotices();
+  }
+}

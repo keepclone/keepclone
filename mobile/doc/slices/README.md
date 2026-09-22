@@ -13,6 +13,7 @@ is still true.
 | [`core`](core/core.md) | `lib/core/`, `test/core/`, `test/support/`, `tool/measure/` | the seam in front of the Rust core, and the checks over it |
 | [`editor`](editor/editor.md) | `lib/notes/editor/`, `test/notes/editor/` | writing one note: a text field over the core's session, and the mapping under it |
 | [`list`](list/list.md) | `lib/notes/list/`, `test/notes/list/` | the notes a person opens the app to: windows of a core view, the masonry over them, and the screen that holds both |
+| [`sync`](sync/sync.md) | `lib/sync/`, `test/sync/` | whether the notes are getting through: the timer over the core's schedule, the lifecycle feed, the indicator and its screen, the banners, and the copy a horizon kept |
 
 **One boundary earns its keep above all the others**: everything that
 talks to the core goes through

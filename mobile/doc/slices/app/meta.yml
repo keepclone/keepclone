@@ -26,6 +26,17 @@ may_depend_on:
       crossing, and that is `auth`'s, so the offer is made from here
       rather than giving the notes slice an edge into auth for one
       dialog. The ports are those four and nothing under them.
+  - slice: sync
+    via:
+      - mobile/lib/sync/sync_running.dart
+    why: >
+      The open phase runs sync over the whole of it: the timer the
+      core's schedule asks for, the lifecycle events the core is owed,
+      and the one presence every surface under it reads. It is wrapped
+      here and not inside the list because it has to keep running while
+      the editor or the account is pushed over the list, and to stop
+      when the phase leaves `open`. The port is that one widget and
+      nothing under it.
   - slice: core
     via:
       - mobile/lib/core/**

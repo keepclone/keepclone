@@ -1,0 +1,314 @@
+# Sync, as the shell sees it
+
+`mobile/lib/sync/` is everything the app says about sync, and the one
+half of the sync loop that is a shell's at all: the timer.
+[`doc/slices/sync/sync.md`](../slices/sync/sync.md) says what the slice
+owns. The model itself — the pass, the outbox, the quarantine, the
+horizon — spans both sides of the wire and is described once, in
+`doc/architecture.md` at the repository root; `ADR-0032` is what the
+surfaces here are built from.
+
+## The core owns the rule and the shell owns the timer
+
+```text
+SD  a pass, from the app opening to the next one being due
+
+ SyncRunning        SyncClock            SyncPresence        core
+ ──────────────────────────────────────────────────────────────────────
+  initState ───────────────────────────▶ status()  ────────▶ Status
+                                         notices() ────────▶ [Notice]
+            ─────▶ reArm() ─────────────────────────────────▶ Schedule
+                   arm one Timer at the
+                   earliest instant on it
+
+                   ⏰ fires  ──────────────────────────────▶ SyncPass
+                                         status()  ────────▶ Status
+                   reArm() ─────────────────────────────────▶ Schedule
+
+  resumed ───────────────────────────────────────────────▶ Lifecycle
+            ─────▶ passNow() ──────────────────────────────▶ SyncPass
+                                         status()  ────────▶ Status
+                   reArm() ─────────────────────────────────▶ Schedule
+
+  hidden ────────▶ cancel() ─────────────────────────────▶ Lifecycle
+  detached ──────▶ cancel() ─────────────────────────────▶ Lifecycle
+
+            ◀───────────────── StatusChanged ────────────────
+                   reArm();                status()
+```
+
+Coming to the front cancels nothing: a pass may be in flight, and the
+timer that would have been thrown away is the one the clock re-arms
+anyway when the pass it asked for lands. Going behind and going away
+both cancel, because nothing is due until the app is back (`ADR-0021`).
+
+`Schedule` carries three absolute instants and no duration:
+`next_pass_at`, `next_transfer_at` and `next_status_change_at`, each
+Unix millis or absent. One `Timer` is armed at the earliest of them.
+When it fires, the matching command is sent, the status is re-read, and
+the schedule is asked for again — so the interval, the backoff and the
+activity floor all stay in one place, which is the core.
+
+`next_status_change_at` sends nothing. It is the instant the core's own
+answer moves although nothing happened — the one-second activity floor
+lapsing, or the stale or stuck boundary — so what it costs is one
+`Status` read.
+
+## What the core answers, and what it does not
+
+```yaml
+answers:
+  Status:    both of ADR-0032's axes, already classified: activity,
+             health, loudness, severity, remedy, systemic_remedy,
+             account_state, the counts and the facts
+  Schedule:  three absolute instants
+  HeldRows:  the rows this device is not sending and the versions it
+             could not apply, neither carrying a payload
+  Notices:   a copy a horizon kept, by note id and copy id
+does not answer:
+  a storage figure:   ADR-0035's bytes-used is in no Reply, so the sync
+                      screen draws no bar — only the account state, what
+                      a full one costs, and how many notes wait for room
+  both sides at once: there is no copy-comparison reply, so the review
+                      screen opens and reads the two notes itself
+  an adopt command:   nothing writes the copy's content onto the note,
+                      which is why the review offers two outcomes and
+                      not ADR-0027's three
+```
+
+**`ADR-0032`'s 2026-09-14 revision on a full account asks for what the
+account stores — used of its limit over a bar — and it is not drawn.**
+No reply carries the bytes, so what the screen says is the account's
+state, what a full one costs and how many notes are waiting for room.
+The bar arrives with the answer that would fill it, which is `F123`.
+
+**Connectivity is fed nowhere.** `Status.is_offline` is derived from the
+pass, the only source that cannot lie about a private server: a device
+on wifi with no route to its own server is connected and unreachable. A
+shell that notices the network came back asks for a pass, which is what
+*Sync now* already is.
+
+## `Command.Start`'s replay is gone before an open-phase surface exists
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/sync/sync_presence.dart
+    - mobile/lib/sync/sync_running.dart
+```
+
+`Command.Start` re-announces `StatusChanged` and every unacknowledged
+`NoticeRaised`. `main.dart` listens to `core.events` *before* it sends
+`Start`, so nothing is dropped — but `PhaseRoute` only draws a
+`Phase.open` surface once `Start` has answered, and by then that replay
+is over. A surface that subscribed and waited would show a plain cloud
+and no banner for ever, on a device with a horizon copy sitting at the
+top of its list.
+
+So `SyncPresence` **reads** `status()` and `notices()` when it mounts,
+and treats the stream as a refresh signal rather than as the source.
+`StatusChanged` carries no payload anyway: it says "what you would read
+back has moved", and the shell reads it back.
+
+## The schedule is three instants, not a period
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/sync/sync_clock.dart
+```
+
+Nothing in this slice repeats on a period of its own — `Timer.periodic`
+appears nowhere under `lib/sync/`, the sync screen's own countdown
+included — because a period here would be a second copy of a rule the
+core owns, which is exactly what `F109` removed. The clock re-asks for
+the schedule after every action and arms one timer at the earliest
+instant it names; the countdown re-arms a one-shot after each read.
+
+An instant already past is armed at zero and fires at once, which is
+right: the core is saying a pass is overdue. What is not right is doing
+it twice. The clock therefore remembers the instant it last fired **per
+kind**, and skips an instant that is not later than that one — so a core
+that keeps naming the same instant is asked once and the timer goes
+quiet, rather than spinning a pass per microtask.
+
+The memory has a cost worth knowing. A pass that fails without the core
+moving `next_pass_at` leaves the clock with nothing to arm — the one
+instant on the schedule is one it has already fired — so the schedule
+goes quiet until a lifecycle event or a `StatusChanged` asks again. The
+real core stamps `last_pass_at` before it dispatches and derives the
+next instant from that, so reaching this needs the device's clock to
+step backwards. It is a stop and not a spin, and the status goes on
+saying that sync is not happening.
+
+The other half of the same rule is that only one action runs at a time.
+A timer armed during a pass would send the next one before the first
+answered, and two overlapping passes are two writers of the same outbox.
+**Every pass goes through that one guard**, including the two nobody
+scheduled: the app coming back to the front, and *Sync now*. One asked
+for while an action is in flight waits for it and then runs, because
+what was sealed while it waited is what it was asked to send. A pass
+asked for that way throws what the core refused — the surface that asked
+is the one with somewhere to say it — where a due pass has nobody to
+tell and is answered by the status like any other.
+
+## Health is rendered before activity
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/sync/sync_words.dart
+    - mobile/lib/sync/widgets/sync_status_action.dart
+```
+
+The core holds an activity for one second so that a whole pass against a
+nearby server can be seen at all (`ADR-0032` §5). That floor can keep
+`downloading` on the status for a beat *after* the pass it belonged to
+has already failed.
+
+So the glyph and the sentence are chosen by `health` first, and only a
+healthy status is described by its activity. A pass that pulled a page
+and then failed says it cannot reach the server — not that it is
+downloading. The floor may delay good news settling; it may not delay
+bad news arriving, and rendering health first is the whole of what
+enforces that.
+
+The colour is `loudness` and nothing else. Deriving red from `broken`
+would be a second ladder beside the core's, and the two would disagree
+the first time the core's changed.
+
+## The systemic banner reads `systemicRemedy` alone
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/sync/widgets/systemic_hold_banner.dart
+```
+
+`Status` carries two remedies. `remedy` speaks for everything
+outstanding and is ranked — a full account outranks a report, and a
+stale device turns "try again" into "not synced since". `systemicRemedy`
+is the same ladder over the systemic rows alone.
+
+The banner is about one thing: a record the whole account depends on is
+held. Worded from the whole-status remedy it would name something that
+does not release that record, and it would read as the cause of the
+hold — "Something this account itself depends on is held. Your account
+is out of storage." is two true sentences that make one false one. The
+sync screen, one tap away, says both.
+
+## Where each surface is, and who hosts it
+
+```text
+main.dart  Phase.open
+  └─ SyncRunning                          the timer, the observer, the
+       └─ NotesListScreen                 presence
+            ├─ AppBar action  SyncStatusAction   → SyncScreen
+            └─ first sliver   SyncBanners
+                                UpdateRequiredBanner
+                                SystemicHoldBanner
+                                CopyNoticeBanner  → CopyReviewScreen
+```
+
+The two the list hosts are `const` and read the presence out of the
+tree, so the list's own constructor carries nothing of sync and the list
+is still a screen that can be pumped on its own — where they draw
+nothing, because no account is open under it.
+
+That is also why nothing below the wrap can notice it is missing: both
+ports answer an absent presence by drawing nothing, so an app with the
+wrap deleted looks exactly like this one and syncs nothing. What holds
+it in place is one test of the composition root's own,
+`test/phase_route_test.dart`'s *the open phase syncs on its own, with
+nothing tapped*: it walks the real route to `Phase.open` over a fake
+core and fails if no pass is ever sent.
+
+A pushed route is **not** under `SyncRunning`: the navigator that pushes
+it is `MaterialApp`'s, above the phase. So the sync screen and the copy
+review are handed the presence as a constructor argument rather than
+reading it from their context.
+
+## The copy a horizon kept
+
+A device away for longer than the compaction horizon cannot have its
+edit merged, so the core keeps it as an ordinary note ranked above every
+other (`keep_as_copy`, `ADR-0027`). Nothing about that note says it is a
+copy — after the notes list landed, the account simply shows a duplicate
+at the top.
+
+The banner is what explains it, where it appears. *Not now* hides it for
+this run and acknowledges nothing, so the next `Start` raises it again:
+`AcknowledgeNotice` destroys the only record that the note is a copy,
+and a dismissal must not do that.
+
+The review offers **two** outcomes, both of them core commands:
+
+```yaml
+Keep both:       AcknowledgeNotice{copy_id}
+Delete the copy: Trash{copy_id}, then AcknowledgeNotice{copy_id}
+```
+
+`Trash` and not `DeleteForever`, because `ADR-0013`'s window is the undo.
+The trash goes first: a copy trashed with the notice still standing is a
+banner the person can act on again, where the reverse is a copy nothing
+explains. `ADR-0027`'s third outcome — make the copy the note — is not
+offered, because no command writes one record's content onto another,
+and trashing the note instead would throw away the shared history and
+every other device's edits with it.
+
+The screen reads the two notes itself: `Command.Note` is asked of an
+*open* note, so it opens both, reads both and closes both on the way
+out. What it draws is decided by which of three things happened, and the
+three are not the same fact:
+
+```yaml
+both read:              the comparison, Keep both and Delete the copy
+the note answered
+  NoSuchNote:           the copy alone, and Keep both
+the copy answered
+  NoSuchNote:           the copy is gone — nothing to compare and
+                        nothing to delete, so the one thing offered is
+                        acknowledging the notice, which is what stops it
+                        being raised at the next launch
+anything else:          the core did not answer. The sentence names
+                        which of the two reads failed, and offers
+                        nothing: an acknowledgement cannot be taken back,
+                        and nobody has said the note is gone
+```
+
+A dead or unreachable core reading as "no longer in your notes" is the
+whole reason the third row is narrowed to `NoSuchNote` by name.
+
+## A list the core will not give is said, not left blank
+
+The set-aside section draws nothing until its first answer, and an empty
+list is said in full — "no record is held, and none arrived that could
+not be read". So a read that failed and left the section blank would
+have been read as that sentence's quieter twin: nothing is wrong. A
+refusal is worded like any other in this slice and put where the list
+would have been.
+
+## Android may never deliver `detached`
+
+The observer maps `resumed` to `Foreground`, `hidden` to `Background`
+and `detached` to `GoingAway`; `inactive` and `paused` send nothing.
+`inactive` is a notification shade pulled down, which is not leaving,
+and `paused` always follows `hidden`, so acting on both would seal and
+send twice for one departure.
+
+A swipe-kill may deliver no `detached` at all. That is accepted rather
+than worked around: `Background` has already sealed and sent what was
+owed, which is the reason the work is done there.
+
+## Testing it
+
+`fvm flutter test` runs this slice with no core library present, over
+`test/support/fake_core_client.dart`. Two things bite:
+
+- **The clock and "now" are injected.** `SyncRunning` takes `now` and
+  `armTimer`; `test/sync/fake_timers.dart` is the pair a test moves by
+  hand, so proving that a pass runs five seconds later costs no time.
+- **`pumpAndSettle` does not return over an activity or a countdown.**
+  The indicator pulses while a healthy status is downloading or
+  uploading, and the sync screen's countdown re-arms itself every
+  second. A test of either pumps a fixed number of frames instead.

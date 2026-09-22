@@ -1,0 +1,272 @@
+/// What the app says about sync, in one place.
+///
+/// The indicator's tooltip, its semantics value and the sync screen's
+/// headline are the same sentence, so the glanceable version and the
+/// explained version cannot drift apart (ADR-0032 §2).
+///
+/// **Health first, activity second.** The core holds an activity for a
+/// second so it can be seen at all, and that floor may keep "uploading"
+/// on screen for a beat after a pass has already failed — so only a
+/// healthy status is described by what it is doing. Nothing here derives
+/// a health, a loudness, a severity or a remedy: every one of them is
+/// already on [Status].
+library;
+
+import '../core/core_bindings.dart';
+
+/// The one sentence the whole status has.
+String sentenceFor(Status status, DateTime now) => switch (status.health) {
+  Health.broken => _brokenSentence(status, now),
+  Health.blocked => _blockedSentence(status, now),
+  Health.healthy => _healthySentence(status),
+};
+
+/// What a record the whole account depends on needs, and nothing else of
+/// the status.
+///
+/// It reads [Status.systemicRemedy] alone. The whole-status remedy
+/// answers a different question — a full account outranks a report, and
+/// a stale device turns "try again" into "not synced since" — so beside
+/// the banner any of those would read as the cause of the hold, and none
+/// of them releases it.
+String systemicHoldSentenceFor(Status status) =>
+    'Something this account itself depends on is held, not just a note. '
+    '${remedySentenceFor(status.systemicRemedy)}';
+
+/// One sentence per remedy, and nothing else of the status read.
+String remedySentenceFor(Remedy remedy) => switch (remedy) {
+  Remedy.updateTheApp => 'This app is too old to sync some records. Update it.',
+  Remedy.freeSpace => 'Your account is out of storage.',
+  Remedy.report => 'Some records could not be read or were refused.',
+  // `none` is what a healthy status carries and is unreachable from a
+  // broken one; it shares this branch because "try again" is the honest
+  // thing to say about a broken state with nothing more specific.
+  Remedy.syncNow || Remedy.none => _setAsideSentence,
+};
+
+/// What is said about a broken state with nothing more specific to name.
+const String _setAsideSentence =
+    'Some records are set aside and are not syncing.';
+
+/// When a pull last drained the log, for a surface with room to say it.
+String lastSyncedFor(Status status, DateTime now) {
+  final last = status.lastSyncedAt;
+  if (last == null) return 'Never synced on this device';
+  return 'Last synced ${relativeTime(last, now)}';
+}
+
+/// What this device still owes the account, always sayable.
+///
+/// Half of the impact, and correct on its own: "nothing is waiting to go
+/// out" beside "this device may not be showing the latest" is a real
+/// pair of sentences, and one number for both directions would hide
+/// which of them is happening.
+String outboundImpact(Status status) => switch (status.queued) {
+  0 => 'Nothing is waiting to go out.',
+  1 => '1 change made here has not reached the server yet.',
+  final count => '$count changes made here have not reached the server yet.',
+};
+
+/// What this device may not be seeing, or null while it is up to date.
+///
+/// Null too while freeing space is the remedy: a full account still
+/// pulls, so saying nothing has come in would be false.
+String? inboundImpact(Status status, DateTime now) {
+  if (status.health == Health.healthy) return null;
+  if (status.remedy == Remedy.freeSpace) return null;
+  final last = status.lastSyncedAt;
+  if (last == null) {
+    return 'Nothing has come in from the server yet, so notes from your '
+        'other devices may be missing.';
+  }
+  return 'Nothing has come in since ${relativeTime(last, now)}, so this '
+      'device may not be showing the latest.';
+}
+
+/// How many pictures this device does not hold yet, or null for none.
+///
+/// The answer to "can I go offline now", beside the inbound impact and
+/// not inside it: a device up to date on every note can still be
+/// fetching the pictures they name.
+String? picturesNotOnDevice(int count) => switch (count) {
+  <= 0 => null,
+  1 => '1 picture is not on this device yet.',
+  _ => '$count pictures are not on this device yet.',
+};
+
+/// What a full account costs, and how to free space. Every act it names
+/// frees space the server never refuses to give back (ADR-0035 §4).
+const String accountFullExplanation =
+    'Changes wait on this device until there is room. Free space: delete '
+    'notes or pictures you no longer need, and empty the trash.';
+
+/// How many notes a full account is holding back, or null for none.
+String? notesWaitingForRoom(Status status) =>
+    switch (status.notesWaitingForRoom.length) {
+      0 => null,
+      1 => '1 note is waiting for room.',
+      final count => '$count notes are waiting for room.',
+    };
+
+/// What a record is, for a surface that has to name one. The wire's
+/// vocabulary is not the user's.
+String kindLabelFor(RecordKind? kind) => switch (kind) {
+  RecordKind.note => 'Note',
+  RecordKind.labels => 'Labels',
+  RecordKind.settings => 'Settings',
+  RecordKind.devices => 'Devices',
+  null => 'Record of an unknown type',
+};
+
+/// The kind and the head of a record's id — enough to tell two set-aside
+/// records apart, and never a title. Which note it is, is answered on
+/// the note's own card; a record id is not content.
+String recordTitleFor(RecordKind? kind, String recordId) {
+  final head = recordId.length <= 8 ? recordId : recordId.substring(0, 8);
+  return '${kindLabelFor(kind)} · $head';
+}
+
+/// Why an edit of this device's has not gone out.
+String reasonForHeldRow(HeldRow row) => switch (row.reason) {
+  HoldReason.frozenByQuarantine =>
+    'This change is waiting for a version of this record that this app '
+        'could not read.',
+  HoldReason.rejectedPermanently => _refusalFor(row.errorType),
+  HoldReason.needsANewerWriter =>
+    'This record was written by a newer version of the app. Update this '
+        'app to edit it.',
+};
+
+/// The server's own code, shown and never branched on: it is an open set
+/// the server also writes, and the core is what derived the remedy.
+String _refusalFor(String? errorType) {
+  if (errorType == null) return 'The server would not accept this change.';
+  return 'The server would not accept this change. Reason: $errorType.';
+}
+
+/// Why a version from the account has not been applied on this device.
+///
+/// The codes are `keepclone-sync`'s `error_types`, which is a closed set
+/// today and a growing one: a build meeting a code a later release
+/// writes says what it saw rather than inventing a remedy for it.
+String reasonForQuarantinedRow(QuarantinedRow row) => switch (row.errorType) {
+  undecryptableEnvelope =>
+    'This device does not have the key for this version yet. It applies '
+        'once the key arrives.',
+  unsupportedSuite =>
+    'This version uses encryption this app does not know. Update the app '
+        'to read it.',
+  malformedEnvelope =>
+    'This version does not say what format it is in. It looks corrupt — '
+        'please report it.',
+  unknownType =>
+    'This is a kind of record this app version does not know. Update the '
+        'app to see it.',
+  typeMismatch =>
+    'This version is not the kind of record it was expected to be. Please '
+        'report it.',
+  newerPayloadGeneration =>
+    'This record has data from a newer app version. It is preserved and '
+        'needs an update to be shown.',
+  malformedPayload =>
+    'This version could not be read at all. It looks corrupt — please '
+        'report it.',
+  behindCheckpoint =>
+    'This version is older than what this device already holds of the '
+        'record.',
+  behindAHeldVersion => 'Waiting for an earlier version of the same record.',
+  final other => 'This version could not be applied. Reason: $other.',
+};
+
+const String undecryptableEnvelope = 'undecryptable-envelope';
+const String unsupportedSuite = 'unsupported-suite';
+const String malformedEnvelope = 'malformed-envelope';
+const String unknownType = 'unknown-type';
+const String typeMismatch = 'type-mismatch';
+const String newerPayloadGeneration = 'newer-payload-generation';
+const String malformedPayload = 'malformed-payload';
+const String behindCheckpoint = 'behind-checkpoint';
+const String behindAHeldVersion = 'behind-a-held-version';
+
+/// The settled state of the set-aside section, said in full rather than
+/// as an empty list. It answers for the records only — what the outbox
+/// owes and what this device may not have seen are their own sentences.
+const String nothingIsSetAside =
+    'No record is held, and none arrived that could not be read.';
+
+/// What is said when the core refuses something this slice asked for.
+/// Nothing the core answered is rendered.
+String refusalSentenceFor(Failure failure) => switch (failure) {
+  Failure_SignedOut() => 'This device is no longer signed in to the account.',
+  Failure_AccountFull() =>
+    'This account is full. Empty the trash, or remove some pictures.',
+  Failure_NoHeldRow() => 'There is nothing left to retry on this record.',
+  Failure_NoSuchNotice() => 'This copy has already been dealt with.',
+  Failure_NoSuchNote() => 'That note is no longer here.',
+  _ => 'That could not be done. Try again.',
+};
+
+/// What is said when the core itself could not be reached.
+const String coreIsGone = 'The app could not reach its own core. Try again.';
+
+String _healthySentence(Status status) => switch (status.activity) {
+  Activity.downloading => 'Downloading new data from the server',
+  Activity.uploading => 'Uploading your changes to the server',
+  Activity.idle when status.queued == 1 => '1 change waiting to be sent',
+  Activity.idle when status.queued > 1 =>
+    '${status.queued} changes waiting to be sent',
+  Activity.idle =>
+    status.lastSyncedAt == null
+        ? 'Nothing is waiting to sync'
+        : 'Everything is synced',
+};
+
+/// Sync is not happening and a later attempt may well fix it. Being
+/// offline is named as itself rather than as a failure, because that is
+/// what it is.
+String _blockedSentence(Status status, DateTime now) {
+  if (status.isStale) return _staleSentence(status, now);
+  if (status.isOffline) {
+    return 'Offline. Your changes are saved on this device.';
+  }
+  return 'The last sync failed. Trying again shortly.';
+}
+
+/// Sync cannot continue on its own. One remedy, worst first — and where
+/// that remedy is only "try again", how long it has been says more than
+/// the remedy does.
+String _brokenSentence(Status status, DateTime now) {
+  final remedy = status.remedy;
+  final triesAgain = remedy == Remedy.syncNow || remedy == Remedy.none;
+  if (triesAgain && status.isStale) return _staleSentence(status, now);
+  return remedySentenceFor(remedy);
+}
+
+String _staleSentence(Status status, DateTime now) {
+  final last = status.lastSyncedAt;
+  if (last == null) {
+    return 'This device has not synced yet. Check the connection and sync '
+        'again.';
+  }
+  return 'Not synced since ${relativeTime(last, now)}. Check the connection '
+      'and sync again.';
+}
+
+/// How long ago a Unix-millis instant was, in words.
+///
+/// Coarse on purpose: it answers "is this recent, or has it been a
+/// while", which is all the status asks of a timestamp. A time in the
+/// future reads as `just now` — a device whose clock is behind the one
+/// that wrote the instant is the ordinary cause, and "in 3 hours" would
+/// be a confusing way to report a clock skew.
+String relativeTime(int millis, DateTime now) {
+  final when = DateTime.fromMillisecondsSinceEpoch(millis);
+  final elapsed = now.difference(when);
+  if (elapsed.inMinutes < 1) return 'just now';
+  if (elapsed.inHours < 1) return _plural(elapsed.inMinutes, 'minute');
+  if (elapsed.inDays < 1) return _plural(elapsed.inHours, 'hour');
+  return _plural(elapsed.inDays, 'day');
+}
+
+String _plural(int count, String unit) =>
+    '$count $unit${count == 1 ? '' : 's'} ago';

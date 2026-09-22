@@ -1,0 +1,207 @@
+import 'package:checks/checks.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/core_bindings.dart';
+import 'package:keepclone/sync/sync_words.dart';
+
+import 'status_fixture.dart';
+
+final _now = DateTime.fromMillisecondsSinceEpoch(1758500000000);
+
+int _agoMinutes(int minutes) =>
+    _now.subtract(Duration(minutes: minutes)).millisecondsSinceEpoch;
+
+void main() {
+  group("ADR-0032's cells", () {
+    test('a settled device says everything is synced', () {
+      final status = aStatus(lastSyncedAt: _agoMinutes(1));
+
+      check(sentenceFor(status, _now)).equals('Everything is synced');
+    });
+
+    test('a device that never synced says nothing is waiting', () {
+      check(sentenceFor(aStatus(), _now)).equals('Nothing is waiting to sync');
+    });
+
+    test('queued changes are counted, singular and plural', () {
+      check(
+        sentenceFor(aStatus(queued: 1), _now),
+      ).equals('1 change waiting to be sent');
+      check(
+        sentenceFor(aStatus(queued: 4), _now),
+      ).equals('4 changes waiting to be sent');
+    });
+
+    test('downloading and uploading are named', () {
+      check(
+        sentenceFor(aStatus(activity: Activity.downloading), _now),
+      ).equals('Downloading new data from the server');
+      check(
+        sentenceFor(aStatus(activity: Activity.uploading), _now),
+      ).equals('Uploading your changes to the server');
+    });
+
+    test('offline is named as itself and not as a failure', () {
+      final status = aStatus(health: Health.blocked, isOffline: true);
+
+      check(
+        sentenceFor(status, _now),
+      ).equals('Offline. Your changes are saved on this device.');
+    });
+
+    test('a failed attempt says a retry is coming', () {
+      final status = aStatus(health: Health.blocked, lastAttemptFailed: true);
+
+      check(
+        sentenceFor(status, _now),
+      ).equals('The last sync failed. Trying again shortly.');
+    });
+
+    test('a stale device says how long it has been', () {
+      final status = aStatus(
+        health: Health.blocked,
+        isStale: true,
+        isOffline: true,
+        lastSyncedAt: _agoMinutes(60 * 30),
+      );
+
+      check(sentenceFor(status, _now)).equals(
+        'Not synced since 1 day ago. Check the connection and sync again.',
+      );
+    });
+
+    test('each broken remedy has its own sentence', () {
+      for (final (remedy, sentence) in [
+        (
+          Remedy.updateTheApp,
+          'This app is too old to sync some records. '
+              'Update it.',
+        ),
+        (Remedy.freeSpace, 'Your account is out of storage.'),
+        (Remedy.report, 'Some records could not be read or were refused.'),
+        (Remedy.syncNow, 'Some records are set aside and are not syncing.'),
+      ]) {
+        final status = aStatus(health: Health.broken, remedy: remedy);
+        check(sentenceFor(status, _now), because: '$remedy').equals(sentence);
+      }
+    });
+  });
+
+  test('a broken status that is still downloading says it is broken', () {
+    // The core's one-second floor may hold an activity after a pass has
+    // already failed. Health is rendered first so the floor can delay
+    // good news settling and never delay bad news.
+    final status = aStatus(
+      health: Health.broken,
+      activity: Activity.downloading,
+      remedy: Remedy.report,
+    );
+
+    check(
+      sentenceFor(status, _now),
+    ).equals('Some records could not be read or were refused.');
+  });
+
+  test('the systemic sentence reads the systemic remedy, not the other', () {
+    final status = aStatus(
+      health: Health.broken,
+      severity: Severity.systemic,
+      remedy: Remedy.freeSpace,
+      systemicRemedy: Remedy.updateTheApp,
+    );
+
+    check(
+      systemicHoldSentenceFor(status),
+    ).contains('This app is too old to sync some records.');
+    check(
+      systemicHoldSentenceFor(status),
+    ).not((it) => it.contains('out of storage'));
+  });
+
+  group('the impact in both directions', () {
+    test('the outbound count is said whether or not there is one', () {
+      check(outboundImpact(aStatus())).equals('Nothing is waiting to go out.');
+      check(
+        outboundImpact(aStatus(queued: 1)),
+      ).equals('1 change made here has not reached the server yet.');
+      check(
+        outboundImpact(aStatus(queued: 3)),
+      ).equals('3 changes made here have not reached the server yet.');
+    });
+
+    test('a healthy device is told nothing about what it may be missing', () {
+      check(inboundImpact(aStatus(), _now)).isNull();
+    });
+
+    test('a full account is still pulling, so it is told nothing either', () {
+      final status = aStatus(
+        health: Health.broken,
+        remedy: Remedy.freeSpace,
+        accountState: AccountState.full,
+      );
+
+      check(inboundImpact(status, _now)).isNull();
+    });
+
+    test('a blocked device is told since when it may be behind', () {
+      final status = aStatus(
+        health: Health.blocked,
+        isOffline: true,
+        lastSyncedAt: _agoMinutes(120),
+      );
+
+      check(inboundImpact(status, _now)).equals(
+        'Nothing has come in since 2 hours ago, so this device '
+        'may not be showing the latest.',
+      );
+    });
+  });
+
+  group('the set-aside rows', () {
+    test('a permanent refusal names the code the server gave, if any', () {
+      check(reasonForHeldRow(aHeldRow(errorType: 'payload-too-large'))).equals(
+        'The server would not accept this change. Reason: '
+        'payload-too-large.',
+      );
+      check(
+        reasonForHeldRow(aHeldRow()),
+      ).equals('The server would not accept this change.');
+    });
+
+    test('a row frozen behind a quarantined version says what it waits '
+        'for', () {
+      final row = aHeldRow(reason: HoldReason.frozenByQuarantine);
+
+      check(reasonForHeldRow(row)).contains('could not read');
+    });
+
+    test('a version this build cannot read says what would release it', () {
+      check(
+        reasonForQuarantinedRow(aQuarantinedRow(errorType: unknownType)),
+      ).contains('Update the app to see it.');
+      check(
+        reasonForQuarantinedRow(
+          aQuarantinedRow(errorType: undecryptableEnvelope),
+        ),
+      ).contains('does not have the key');
+    });
+
+    test('a code this build does not know says what it saw', () {
+      final row = aQuarantinedRow(errorType: 'a-later-release-wrote-this');
+
+      check(reasonForQuarantinedRow(row)).equals(
+        'This version could not be applied. Reason: '
+        'a-later-release-wrote-this.',
+      );
+    });
+
+    test('a record is named by its kind and the head of its id, never by '
+        'a title', () {
+      check(
+        recordTitleFor(RecordKind.note, '0123456789abcdef'),
+      ).equals('Note · 01234567');
+      check(
+        recordTitleFor(null, 'short'),
+      ).equals('Record of an unknown type · short');
+    });
+  });
+}

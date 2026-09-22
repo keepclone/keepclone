@@ -1,0 +1,104 @@
+import 'package:keepclone/core/core_bindings.dart';
+
+/// A [Status] with one cell of ADR-0032's table moved and the rest
+/// settled, so a test names only what it is about.
+///
+/// The defaults are the healthy, idle, nothing-queued cell: the one a
+/// device with nothing wrong is in.
+Status aStatus({
+  Activity activity = Activity.idle,
+  Health health = Health.healthy,
+  Loudness loudness = Loudness.calm,
+  Severity severity = Severity.local,
+  Remedy remedy = Remedy.none,
+  Remedy systemicRemedy = Remedy.none,
+  AccountState accountState = AccountState.ok,
+  int queued = 0,
+  int heldCount = 0,
+  int quarantinedCount = 0,
+  List<String> notesWaitingForRoom = const [],
+  bool hasUndeliveredWork = false,
+  int? lastSyncedAt,
+  bool isStale = false,
+  bool isStuck = false,
+  bool lastAttemptFailed = false,
+  bool isOffline = false,
+  int attachmentsNotOnDevice = 0,
+}) => Status(
+  activity: activity,
+  health: health,
+  loudness: loudness,
+  severity: severity,
+  remedy: remedy,
+  systemicRemedy: systemicRemedy,
+  accountState: accountState,
+  queued: queued,
+  heldCount: heldCount,
+  quarantinedCount: quarantinedCount,
+  notesWaitingForRoom: notesWaitingForRoom,
+  hasUndeliveredWork: hasUndeliveredWork,
+  lastSyncedAt: lastSyncedAt,
+  isStale: isStale,
+  isStuck: isStuck,
+  lastAttemptFailed: lastAttemptFailed,
+  isOffline: isOffline,
+  attachmentsNotOnDevice: attachmentsNotOnDevice,
+);
+
+/// A held row, with the reason and the retry a test is about.
+HeldRow aHeldRow({
+  String recordId = 'record-1',
+  RecordKind? recordKind = RecordKind.note,
+  RowKind rowKind = RowKind.delta,
+  HoldReason reason = HoldReason.rejectedPermanently,
+  String? errorType,
+  bool canRetry = true,
+}) => HeldRow(
+  recordId: recordId,
+  recordKind: recordKind,
+  rowKind: rowKind,
+  reason: reason,
+  errorType: errorType,
+  canRetry: canRetry,
+);
+
+/// A version from the account this device could not apply.
+QuarantinedRow aQuarantinedRow({
+  String recordId = 'record-2',
+  int seq = 7,
+  RecordKind? recordKind = RecordKind.note,
+  RowKind? rowKind = RowKind.delta,
+  String errorType = 'unknown-type',
+  String appVersion = '0.1.0',
+}) => QuarantinedRow(
+  recordId: recordId,
+  seq: seq,
+  recordKind: recordKind,
+  rowKind: rowKind,
+  errorType: errorType,
+  appVersion: appVersion,
+);
+
+/// A note the copy review screen reads: a title and one line of body.
+Note aNote({String title = 'Shopping', String body = 'milk', int view = 1}) =>
+    Note(
+      view: view,
+      title: title,
+      lines: [
+        Line(
+          spans: [
+            Span(text: body, bold: false, italic: false, underline: false),
+          ],
+          heading: Heading.none,
+          checked: false,
+          indented: false,
+        ),
+      ],
+      labels: const [],
+      attachments: const [],
+      showsCheckboxes: false,
+      pinned: false,
+      archived: false,
+      canUndo: false,
+      canRedo: false,
+    );

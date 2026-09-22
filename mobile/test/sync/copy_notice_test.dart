@@ -1,0 +1,366 @@
+import 'package:checks/checks.dart';
+import 'package:flutter/material.dart' hide Card;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepclone/core/core_bindings.dart' hide Card;
+import 'package:keepclone/core/core_sync.dart';
+import 'package:keepclone/sync/copy_review_screen.dart';
+import 'package:keepclone/sync/copy_words.dart';
+import 'package:keepclone/sync/sync_presence.dart';
+import 'package:keepclone/sync/sync_running.dart';
+import 'package:keepclone/sync/widgets/sync_banners.dart';
+
+import '../support/fake_core_client.dart';
+import 'status_fixture.dart';
+
+/// What a refusal carries, so a screen that rendered one would show it.
+const _poison = 'correct-horse-battery-staple';
+
+const _notice = Notice(
+  noteId: 'note-1',
+  copyId: 'copy-1',
+  cause: NoticeCause.horizon,
+);
+
+void main() {
+  group('the banner over the list', () {
+    testWidgets('a notice already unacknowledged at mount raises it', (
+      tester,
+    ) async {
+      final world = _World(notices: const [_notice]);
+
+      await world.pumpList(tester);
+
+      expect(find.text(copyNoticeSentence), findsOneWidget);
+    });
+
+    testWidgets('a NoticeRaised on the stream raises it without a reload', (
+      tester,
+    ) async {
+      final world = _World();
+      await world.pumpList(tester);
+      expect(find.text(copyNoticeSentence), findsNothing);
+
+      world.notices = const [_notice];
+      await world.presence.readNotices();
+      await tester.pump();
+
+      expect(find.text(copyNoticeSentence), findsOneWidget);
+    });
+
+    testWidgets('Not now hides it for this run and tells the core '
+        'nothing', (tester) async {
+      final world = _World(notices: const [_notice]);
+      await world.pumpList(tester);
+
+      await tester.tap(find.text(notNowLabel));
+      await tester.pump();
+
+      expect(find.text(copyNoticeSentence), findsNothing);
+      check(
+        world.core.commands.whereType<Command_AcknowledgeNotice>(),
+        because: 'acknowledging destroys the only record of the copy',
+      ).isEmpty();
+      check(world.core.commands.whereType<Command_Trash>()).isEmpty();
+    });
+
+    testWidgets('Review opens the copy beside the note', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpList(tester);
+
+      await tester.tap(find.text(reviewLabel));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+      expect(find.text(copyHeading), findsOneWidget);
+      expect(find.text(accountHeading), findsOneWidget);
+    });
+  });
+
+  group('the review', () {
+    testWidgets('it shows both sides, read from the core itself', (
+      tester,
+    ) async {
+      final world = _World(
+        notes: {
+          'copy-1': aNote(title: 'Shopping', body: 'milk and eggs'),
+          'note-1': aNote(title: 'Shopping', body: 'milk'),
+        },
+      );
+
+      await world.pumpReview(tester);
+
+      expect(find.text('milk and eggs'), findsOneWidget);
+      expect(find.text('milk'), findsOneWidget);
+      check(
+        world.core.commands,
+      ).contains(const Command.openNote(noteId: 'copy-1'));
+      check(
+        world.core.commands,
+      ).contains(const Command.openNote(noteId: 'note-1'));
+    });
+
+    testWidgets('Keep both acknowledges the notice and leaves', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+
+      await tester.tap(find.text(keepBothLabel));
+      await tester.pumpAndSettle();
+
+      check(
+        world.core.commands,
+      ).contains(const Command.acknowledgeNotice(copyId: 'copy-1'));
+      check(world.core.commands.whereType<Command_Trash>()).isEmpty();
+      expect(find.byType(CopyReviewScreen), findsNothing);
+    });
+
+    testWidgets('Delete the copy trashes it and then acknowledges, in that '
+        'order', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+
+      await tester.tap(find.text(deleteTheCopyLabel));
+      await tester.pumpAndSettle();
+
+      final trashed = world.core.commands.indexOf(
+        const Command.trash(noteId: 'copy-1'),
+      );
+      final acknowledged = world.core.commands.indexOf(
+        const Command.acknowledgeNotice(copyId: 'copy-1'),
+      );
+      check(trashed).isGreaterOrEqual(0);
+      check(trashed).isLessThan(acknowledged);
+      check(
+        world.core.commands,
+        because: "ADR-0013's window is the undo",
+      ).not((it) => it.contains(const Command.deleteForever(noteId: 'copy-1')));
+    });
+
+    testWidgets('a note that is no longer there leaves the copy and one '
+        'way out', (tester) async {
+      final world = _World(notes: {'copy-1': aNote(body: 'only mine')});
+
+      await world.pumpReview(tester);
+
+      expect(find.text('only mine'), findsOneWidget);
+      expect(find.text(copyAloneExplanation), findsOneWidget);
+      expect(find.text(keepBothLabel), findsOneWidget);
+      expect(find.text(deleteTheCopyLabel), findsNothing);
+    });
+
+    testWidgets('a note the core will not answer for is not read as a note '
+        'that is gone', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(body: 'only mine')},
+        unreadable: const {'note-1'},
+      );
+
+      await world.pumpReview(tester);
+
+      expect(find.text(couldNotReadTheNote), findsOneWidget);
+      expect(
+        find.text(couldNotReadTheCopy),
+        reason: 'the copy is the read that worked',
+        findsNothing,
+      );
+      expect(
+        find.text(copyAloneExplanation),
+        reason: 'nobody said the note is gone',
+        findsNothing,
+      );
+      expect(
+        find.text(keepBothLabel),
+        reason: 'an acknowledgement cannot be taken back',
+        findsNothing,
+      );
+      for (final text in tester.widgetList<Text>(find.byType(Text))) {
+        check(text.data ?? '').not((it) => it.contains(_poison));
+      }
+    });
+
+    testWidgets('a copy the core will not answer for is said of the copy, '
+        'not of the note', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'note-1': aNote()},
+        unreadable: const {'copy-1'},
+      );
+
+      await world.pumpReview(tester);
+
+      expect(find.text(couldNotReadTheCopy), findsOneWidget);
+      expect(
+        find.text(copyIsGoneExplanation),
+        reason: 'nobody said the copy is gone',
+        findsNothing,
+      );
+    });
+
+    testWidgets('a copy that is gone leaves the notice, and the way to stop '
+        'it coming back', (tester) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'note-1': aNote()},
+      );
+
+      await world.pumpReview(tester);
+      expect(find.text(copyIsGoneExplanation), findsOneWidget);
+
+      await tester.tap(find.text(dismissTheNoticeLabel));
+      await tester.pumpAndSettle();
+
+      check(
+        world.core.commands,
+        because: 'a notice nothing acknowledges is raised at every launch',
+      ).contains(const Command.acknowledgeNotice(copyId: 'copy-1'));
+      check(world.core.commands.whereType<Command_Trash>()).isEmpty();
+    });
+
+    testWidgets('both sessions are closed when the screen is popped', (
+      tester,
+    ) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+      );
+      await world.pumpReview(tester);
+
+      await tester.tap(find.text(keepBothLabel));
+      await tester.pumpAndSettle();
+
+      check(
+        world.core.commands,
+      ).contains(const Command.closeNote(noteId: 'copy-1'));
+      check(
+        world.core.commands,
+      ).contains(const Command.closeNote(noteId: 'note-1'));
+    });
+
+    testWidgets('a refused acknowledgement is said, and the screen stays', (
+      tester,
+    ) async {
+      final world = _World(
+        notices: const [_notice],
+        notes: {'copy-1': aNote(), 'note-1': aNote()},
+        refusingAcknowledge: true,
+      );
+      await world.pumpReview(tester);
+
+      await tester.tap(find.text(keepBothLabel));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('This copy has already been dealt with.'),
+        findsOneWidget,
+      );
+      expect(find.byType(CopyReviewScreen), findsOneWidget);
+    });
+  });
+}
+
+final class _World {
+  _World({
+    this.notices = const [],
+    this.notes = const {},
+    this.refusingAcknowledge = false,
+    this.unreadable = const {},
+  });
+
+  List<Notice> notices;
+  final Map<String, Note> notes;
+  final bool refusingAcknowledge;
+
+  /// The notes the core will not answer for at all — not "no such
+  /// note", which is a different fact and a different screen.
+  final Set<String> unreadable;
+  final _open = <String>{};
+
+  late final FakeCoreClient core = FakeCoreClient(
+    answering: (command) => switch (command) {
+      Command_Status() => Reply.status(status: aStatus(lastSyncedAt: 1)),
+      Command_Notices() => Reply.notices(notices: notices),
+      Command_Schedule() => const Reply.schedule(schedule: Schedule()),
+      Command_OpenNote(:final noteId) => _open_(noteId),
+      Command_Note(:final noteId) => _read(noteId),
+      Command_AcknowledgeNotice() when refusingAcknowledge =>
+        const Reply.refused(failure: Failure.noSuchNotice(copyId: 'copy-1')),
+      Command_AcknowledgeNotice(:final copyId) => _acknowledge(copyId),
+      _ => const Reply.done(),
+    },
+  );
+
+  late final SyncPresence presence = SyncPresence(
+    core: core,
+    passNow: core.syncPass,
+  );
+
+  Reply _open_(String noteId) {
+    if (unreadable.contains(noteId)) {
+      return const Reply.refused(failure: Failure.internal(message: _poison));
+    }
+    if (!notes.containsKey(noteId)) {
+      return Reply.refused(failure: Failure.noSuchNote(noteId: noteId));
+    }
+    _open.add(noteId);
+    return const Reply.done();
+  }
+
+  Reply _read(String noteId) {
+    final note = notes[noteId];
+    if (note == null || !_open.contains(noteId)) {
+      return Reply.refused(failure: Failure.noteNotOpen(noteId: noteId));
+    }
+    return Reply.noteRead(note: note);
+  }
+
+  Reply _acknowledge(String copyId) {
+    notices = [
+      for (final notice in notices)
+        if (notice.copyId != copyId) notice,
+    ];
+    return const Reply.done();
+  }
+
+  Future<void> _start(WidgetTester tester) async {
+    addTearDown(core.close);
+    addTearDown(presence.dispose);
+    await presence.readStatus();
+    await presence.readNotices();
+  }
+
+  /// The banner where the list hosts it.
+  Future<void> pumpList(WidgetTester tester) async {
+    await _start(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SyncPresenceScope(
+          notifier: presence,
+          child: const Scaffold(
+            body: CustomScrollView(slivers: [SyncBanners()]),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  /// The review screen on its own, as the banner pushes it.
+  Future<void> pumpReview(WidgetTester tester) async {
+    await _start(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CopyReviewScreen(presence: presence, notice: _notice),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+}
