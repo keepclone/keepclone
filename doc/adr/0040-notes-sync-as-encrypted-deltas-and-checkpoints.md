@@ -10,7 +10,7 @@ built_note: >-
   checkpoint policy, the horizon and its fork, and the cut a write that
   removes a name makes, are, in the core
 decided: 2026-09-16
-revised: [2026-09-17]
+revised: [2026-09-17, 2026-09-21]
 rationale:
   - id: r1
     kind: logical
@@ -359,6 +359,19 @@ may read, and on [ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md),
 without whose document there is nothing to export a delta from.
 
 ## Revisions
+
+- **2026-09-21** — What "may not stay readable" reaches, on the device
+  (task `T024`). The cut takes the name out of the record's history and
+  the server's rows. On the device it takes it out of the database file
+  at once and out of the write-ahead log beside it at the end of the
+  next sync pass: SQLite hands a freed page back zeroed
+  (`secure_delete`), and the log goes on carrying what that page held
+  until it is emptied. So the promise r13 makes holds of both files, one
+  pass later — five seconds, or the next start if the process ended
+  first. The mechanism and its window are in
+  [`core/doc/architecture/storage.md`](../../core/doc/architecture/storage.md),
+  and [ADR-0016](0016-snapshot-cadence-and-retention.md) carries the
+  same checkpoint as what bounds the durability window.
 
 - **2026-09-17** — An account record's history is cut by the write that
   removes a name (`B037`): a checkpoint marked `cuts_history`, the server
