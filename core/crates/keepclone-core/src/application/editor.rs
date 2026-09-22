@@ -466,13 +466,38 @@ impl Editing {
             // A picture put on the note or taken off writes no text.
             _ => Some((TextField::Body, Vec::new())),
         };
-        Written { named }
+        Written {
+            named,
+            also: self.return_past_the_item(),
+        }
+    }
+
+    /// **A return at an item's end is written one past its offset.**
+    /// With checkboxes shown the document puts the new `\n` after the
+    /// item's own, because a line attribute lives on its `\n` and the
+    /// item is not rewritten. It is the same text as a `\n` before it,
+    /// so the shell cannot tell them apart and counts it at `at`; the
+    /// document is held to either spelling, or the shell's own return
+    /// is taken for an unseen change and everything typed after it
+    /// lands one position into the next item. It is offered for every
+    /// return, unconditionally, and that is safe: only the item's-end
+    /// write lands a lone `\n` at `at + 1`, so the second spelling
+    /// admits nothing else.
+    fn return_past_the_item(&self) -> Option<Vec<TextEdit>> {
+        match self {
+            Editing::Document(NoteOperation::SplitLine { at }) => {
+                Some(vec![TextEdit::Retain(at + 1), TextEdit::Insert(1)])
+            }
+            _ => None,
+        }
     }
 }
 
 /// What an operation said it would write, to hold the document to.
 struct Written {
     named: Option<(TextField, Vec<TextEdit>)>,
+    /// Another delta that is the same write in the field `named` names.
+    also: Option<Vec<TextEdit>>,
 }
 
 impl Written {
@@ -485,8 +510,13 @@ impl Written {
         };
         match reported {
             Some(change) => {
+                let reported = normalised(&change.delta);
                 change.field == *field
-                    && normalised(&change.delta) == normalised(delta)
+                    && (reported == normalised(delta)
+                        || self
+                            .also
+                            .as_ref()
+                            .is_some_and(|also| reported == normalised(also)))
             }
             None => normalised(delta).is_empty(),
         }

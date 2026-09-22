@@ -586,6 +586,17 @@ so a view that has moved is what it is already answering; the cost of
 guessing the other way is an offset rebased through a log that is
 missing a change.
 
+**A return at an item's end is held to two positions.** With checkboxes
+shown the document writes the new `\n` after the item's own, one past
+the `at` of `SplitLine` ([`document.md`](document.md), "Where the new
+line is placed while checkboxes show"): the item's attributes live on
+its `\n`, and the item is not rewritten. The text is the same either way, so the shell counts
+the `\n` at `at`, and the record the core rebases the kept entries
+against stays there — that is what keeps text another device put at
+the start of the next item on it. Held to `at` alone, the return would
+count as unseen, and everything typed after it under the same view
+would land one position into the next item.
+
 **The tie is answered the same way in both directions.** Where the shell
 and the other device put text at one position, the other device's goes
 first — what an operation computed against an older view lands *after* —

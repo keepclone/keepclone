@@ -1037,3 +1037,78 @@ fn the_note_answers_the_view_it_hands_over() {
     window.edit(note.view, typing(12, "!"));
     assert_eq!(window.body(), "oat Oat milk!");
 }
+
+// ---- a return at an item's end ----------------------------------------
+
+/// A checklist over `Milk` and `Next`, drawn: the view the shell counts
+/// in from here on.
+fn checklist() -> (Window, u32) {
+    let mut window = Window::showing("Milk\nNext");
+    window.typed(Operation::ShowCheckboxes);
+    let drawn = window.view();
+    (window, drawn)
+}
+
+/// With checkboxes shown, the `\n` of a return at an item's end is
+/// written after the item's own, which the shell cannot tell from
+/// before it: its field reads the same either way. What it can tell is
+/// the view moving under it for a change it made itself.
+#[test]
+fn a_return_at_an_items_end_is_the_shells_own_change() {
+    let (mut window, drawn) = checklist();
+
+    window.edit(drawn, Operation::SplitLine { at: 4 });
+
+    assert_eq!(window.view(), drawn);
+}
+
+#[test]
+fn text_typed_on_the_row_a_return_at_an_items_end_opened_lands_on_it() {
+    let (mut window, drawn) = checklist();
+
+    window.edit(drawn, Operation::SplitLine { at: 4 });
+    window.edit(drawn, typing(5, "y"));
+
+    assert_eq!(window.body(), "Milk\ny\nNext");
+}
+
+/// A paste of `x\ny` as a keyboard commits it: the text, the return,
+/// the text, each counted in the field the one before it left.
+#[test]
+fn a_paste_with_a_line_break_at_an_items_end_makes_three_items() {
+    let (mut window, drawn) = checklist();
+
+    window.edit(drawn, typing(4, "x"));
+    window.edit(drawn, Operation::SplitLine { at: 5 });
+    window.edit(drawn, typing(6, "y"));
+
+    assert_eq!(window.body(), "Milkx\ny\nNext");
+}
+
+/// The tie the return's position decides: text the other device put at
+/// the start of the next item stays on it, and the row the return
+/// opened takes only what the person typed.
+#[test]
+fn a_return_at_an_items_end_leaves_the_next_items_new_text_on_it() {
+    let (mut window, drawn) = checklist();
+    window.lands([insert(5, "Z")]);
+
+    window.edit(drawn, Operation::SplitLine { at: 4 });
+    window.edit(drawn, typing(5, "y"));
+
+    assert_eq!(window.body(), "Milk\ny\nZNext");
+}
+
+/// The other tie: text the other device put, unseen, at the item's end
+/// stays on the item, and the row the return opened takes only what the
+/// person typed.
+#[test]
+fn a_return_at_an_items_end_leaves_the_items_new_text_on_it() {
+    let (mut window, drawn) = checklist();
+    window.lands([insert(4, "Q")]);
+
+    window.edit(drawn, Operation::SplitLine { at: 4 });
+    window.edit(drawn, typing(5, "y"));
+
+    assert_eq!(window.body(), "MilkQ\ny\nNext");
+}
