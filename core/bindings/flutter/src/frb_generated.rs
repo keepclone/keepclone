@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2102784770;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1037706019;
 
 // Section: executor
 
@@ -233,6 +233,21 @@ fn wire__keepclone_core__application__messages__card_preview_default_impl(
             deserializer.end(); move |context|  {
                     transform_result_sse::<_, ()>((move ||  {
                          let output_ok = Ok::<_, ()>(keepclone_core::application::messages::CardPreview::default())?;   std::result::Result::Ok(output_ok)
+                    })())
+                } })
+}
+fn wire__keepclone_core__application__messages__checklist_row_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "checklist_row_default", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end(); move |context|  {
+                    transform_result_sse::<_, ()>((move ||  {
+                         let output_ok = Ok::<_, ()>(keepclone_core::application::messages::ChecklistRow::default())?;   std::result::Result::Ok(output_ok)
                     })())
                 } })
 }
@@ -648,6 +663,14 @@ const _: fn() = || {
         let _: u32 = CardPreview.ticked_count;
         let _: bool = CardPreview.truncated;
     }
+    {
+        let ChecklistRow =
+            None::<keepclone_core::application::messages::ChecklistRow>
+                .unwrap();
+        let _: u32 = ChecklistRow.line;
+        let _: Option<u32> = ChecklistRow.parent;
+        let _: bool = ChecklistRow.context;
+    }
     match None::<keepclone_core::application::messages::Command>.unwrap() { keepclone_core::application::messages::Command::Start => {},keepclone_core::application::messages::Command::OpenView { sort,filter } => { let _: keepclone_core::application::messages::ViewSort = sort;
 let _: keepclone_core::application::messages::ViewFilter = filter;
  },keepclone_core::application::messages::Command::CloseView { view_id } => { let _: String = view_id;
@@ -838,6 +861,10 @@ let _: i64 = most;
         let _: Vec<keepclone_core::application::messages::CardAttachment> =
             Note.attachments;
         let _: bool = Note.shows_checkboxes;
+        let _: Vec<keepclone_core::application::messages::ChecklistRow> =
+            Note.unchecked_rows;
+        let _: Vec<keepclone_core::application::messages::ChecklistRow> =
+            Note.checked_rows;
         let _: bool = Note.pinned;
         let _: bool = Note.archived;
         let _: Option<String> = Note.colour;
@@ -1584,6 +1611,22 @@ impl SseDecode for keepclone_core::application::messages::CardPreview {
             lines: var_lines,
             ticked_count: var_tickedCount,
             truncated: var_truncated,
+        };
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::ChecklistRow {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_line = <u32>::sse_decode(deserializer);
+        let mut var_parent = <Option<u32>>::sse_decode(deserializer);
+        let mut var_context = <bool>::sse_decode(deserializer);
+        return keepclone_core::application::messages::ChecklistRow {
+            line: var_line,
+            parent: var_parent,
+            context: var_context,
         };
     }
 }
@@ -2552,6 +2595,20 @@ impl SseDecode for Vec<keepclone_core::application::messages::CardAttachment> {
     }
 }
 
+impl SseDecode for Vec<keepclone_core::application::messages::ChecklistRow> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<keepclone_core::application::messages::ChecklistRow>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<keepclone_core::application::messages::Device> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -2766,6 +2823,12 @@ impl SseDecode for keepclone_core::application::messages::Note {
             keepclone_core::application::messages::CardAttachment,
         >>::sse_decode(deserializer);
         let mut var_showsCheckboxes = <bool>::sse_decode(deserializer);
+        let mut var_uncheckedRows = <Vec<
+            keepclone_core::application::messages::ChecklistRow,
+        >>::sse_decode(deserializer);
+        let mut var_checkedRows = <Vec<
+            keepclone_core::application::messages::ChecklistRow,
+        >>::sse_decode(deserializer);
         let mut var_pinned = <bool>::sse_decode(deserializer);
         let mut var_archived = <bool>::sse_decode(deserializer);
         let mut var_colour = <Option<String>>::sse_decode(deserializer);
@@ -2779,6 +2842,8 @@ impl SseDecode for keepclone_core::application::messages::Note {
             labels: var_labels,
             attachments: var_attachments,
             shows_checkboxes: var_showsCheckboxes,
+            unchecked_rows: var_uncheckedRows,
+            checked_rows: var_checkedRows,
             pinned: var_pinned,
             archived: var_archived,
             colour: var_colour,
@@ -3802,28 +3867,29 @@ fn pde_ffi_dispatcher_primary_impl(
 7 => wire__crate__api__CoreStorage_vfs_name_impl(port, ptr, rust_vec_len, data_len),
 8 => wire__keepclone_core__application__messages__card_default_impl(port, ptr, rust_vec_len, data_len),
 9 => wire__keepclone_core__application__messages__card_preview_default_impl(port, ptr, rust_vec_len, data_len),
-10 => wire__crate__api__derive_from_high_entropy_impl(port, ptr, rust_vec_len, data_len),
-11 => wire__crate__api__dispatch_impl(port, ptr, rust_vec_len, data_len),
-12 => wire__keepclone_core__application__messages__heading_default_impl(port, ptr, rust_vec_len, data_len),
-13 => wire__crate__api__hkdf_sha256_impl(port, ptr, rust_vec_len, data_len),
-14 => wire__keepclone_core__application__messages__line_default_impl(port, ptr, rust_vec_len, data_len),
-15 => wire__crate__api__new_identity_key_pair_impl(port, ptr, rust_vec_len, data_len),
-16 => wire__keepclone_core__application__messages__note_default_impl(port, ptr, rust_vec_len, data_len),
-17 => wire__crate__api__open_impl(port, ptr, rust_vec_len, data_len),
-18 => wire__keepclone_core__application__messages__preview_line_default_impl(port, ptr, rust_vec_len, data_len),
-19 => wire__keepclone_core__application__messages__preview_run_default_impl(port, ptr, rust_vec_len, data_len),
-20 => wire__crate__api__public_key_of_impl(port, ptr, rust_vec_len, data_len),
-21 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__keepclone_core__application__messages__schedule_default_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__crate__api__seal_impl(port, ptr, rust_vec_len, data_len),
-24 => wire__crate__api__seal_with_nonce_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__secret_from_text_impl(port, ptr, rust_vec_len, data_len),
-26 => wire__crate__api__settings_id_impl(port, ptr, rust_vec_len, data_len),
-27 => wire__keepclone_core__application__messages__span_default_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__crate__api__start_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
+10 => wire__keepclone_core__application__messages__checklist_row_default_impl(port, ptr, rust_vec_len, data_len),
+11 => wire__crate__api__derive_from_high_entropy_impl(port, ptr, rust_vec_len, data_len),
+12 => wire__crate__api__dispatch_impl(port, ptr, rust_vec_len, data_len),
+13 => wire__keepclone_core__application__messages__heading_default_impl(port, ptr, rust_vec_len, data_len),
+14 => wire__crate__api__hkdf_sha256_impl(port, ptr, rust_vec_len, data_len),
+15 => wire__keepclone_core__application__messages__line_default_impl(port, ptr, rust_vec_len, data_len),
+16 => wire__crate__api__new_identity_key_pair_impl(port, ptr, rust_vec_len, data_len),
+17 => wire__keepclone_core__application__messages__note_default_impl(port, ptr, rust_vec_len, data_len),
+18 => wire__crate__api__open_impl(port, ptr, rust_vec_len, data_len),
+19 => wire__keepclone_core__application__messages__preview_line_default_impl(port, ptr, rust_vec_len, data_len),
+20 => wire__keepclone_core__application__messages__preview_run_default_impl(port, ptr, rust_vec_len, data_len),
+21 => wire__crate__api__public_key_of_impl(port, ptr, rust_vec_len, data_len),
+22 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__keepclone_core__application__messages__schedule_default_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__crate__api__seal_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__seal_with_nonce_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__secret_from_text_impl(port, ptr, rust_vec_len, data_len),
+27 => wire__crate__api__settings_id_impl(port, ptr, rust_vec_len, data_len),
+28 => wire__keepclone_core__application__messages__span_default_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__start_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4096,6 +4162,34 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::CardPreview> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::ChecklistRow>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.line.into_into_dart().into_dart(),
+            self.0.parent.into_into_dart().into_dart(),
+            self.0.context.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::ChecklistRow>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::ChecklistRow>,
+    > for keepclone_core::application::messages::ChecklistRow
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::ChecklistRow> {
         self.into()
     }
 }
@@ -4971,6 +5065,8 @@ impl flutter_rust_bridge::IntoDart
             self.0.labels.into_into_dart().into_dart(),
             self.0.attachments.into_into_dart().into_dart(),
             self.0.shows_checkboxes.into_into_dart().into_dart(),
+            self.0.unchecked_rows.into_into_dart().into_dart(),
+            self.0.checked_rows.into_into_dart().into_dart(),
             self.0.pinned.into_into_dart().into_dart(),
             self.0.archived.into_into_dart().into_dart(),
             self.0.colour.into_into_dart().into_dart(),
@@ -6129,6 +6225,18 @@ impl SseEncode for keepclone_core::application::messages::CardPreview {
     }
 }
 
+impl SseEncode for keepclone_core::application::messages::ChecklistRow {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <u32>::sse_encode(self.line, serializer);
+        <Option<u32>>::sse_encode(self.parent, serializer);
+        <bool>::sse_encode(self.context, serializer);
+    }
+}
+
 impl SseEncode for keepclone_core::application::messages::Command {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -6782,6 +6890,21 @@ impl SseEncode for Vec<keepclone_core::application::messages::CardAttachment> {
     }
 }
 
+impl SseEncode for Vec<keepclone_core::application::messages::ChecklistRow> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <keepclone_core::application::messages::ChecklistRow>::sse_encode(
+                item, serializer,
+            );
+        }
+    }
+}
+
 impl SseEncode for Vec<keepclone_core::application::messages::Device> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -6984,6 +7107,14 @@ impl SseEncode for keepclone_core::application::messages::Note {
         <Vec<String>>::sse_encode(self.labels, serializer);
         <Vec<keepclone_core::application::messages::CardAttachment>>::sse_encode(self.attachments, serializer);
         <bool>::sse_encode(self.shows_checkboxes, serializer);
+        <Vec<keepclone_core::application::messages::ChecklistRow>>::sse_encode(
+            self.unchecked_rows,
+            serializer,
+        );
+        <Vec<keepclone_core::application::messages::ChecklistRow>>::sse_encode(
+            self.checked_rows,
+            serializer,
+        );
         <bool>::sse_encode(self.pinned, serializer);
         <bool>::sse_encode(self.archived, serializer);
         <Option<String>>::sse_encode(self.colour, serializer);

@@ -149,6 +149,8 @@
           "labels": [],
           "attachments": [],
           "showsCheckboxes": false,
+          "uncheckedRows": [],
+          "checkedRows": [],
           "pinned": false,
           "archived": false,
           "colour": null,

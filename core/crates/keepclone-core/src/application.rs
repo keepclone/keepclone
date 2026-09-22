@@ -65,10 +65,10 @@ mod views;
 
 pub use messages::{
     AccountSettings, AccountState, Activity, ApiKey, Card, CardAttachment,
-    CardPreview, Command, CoreEvent, Device, DeviceSettings, Failure, Heading,
-    Health, HeldRow, HoldReason, Label, LifecycleEvent, Line, Loudness, Mark,
-    Note, Notice, NoticeCause, Operation, Origin, PassOutcome, Phase,
-    PreviewLine, PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply,
+    CardPreview, ChecklistRow, Command, CoreEvent, Device, DeviceSettings,
+    Failure, Heading, Health, HeldRow, HoldReason, Label, LifecycleEvent, Line,
+    Loudness, Mark, Note, Notice, NoticeCause, Operation, Origin, PassOutcome,
+    Phase, PreviewLine, PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply,
     RowKind, Schedule, ServerDescription, Settings, Severity, Span, Status,
     Transfer, ViewFilter, ViewSort,
 };

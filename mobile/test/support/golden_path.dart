@@ -214,12 +214,26 @@ Note _note(Map<String, Object?> it) => Note(
     'attachments',
   ).map(_attachment).toList(growable: false),
   showsCheckboxes: _bool(it, 'showsCheckboxes'),
+  uncheckedRows: _objects(
+    it,
+    'uncheckedRows',
+  ).map(_checklistRow).toList(growable: false),
+  checkedRows: _objects(
+    it,
+    'checkedRows',
+  ).map(_checklistRow).toList(growable: false),
   pinned: _bool(it, 'pinned'),
   archived: _bool(it, 'archived'),
   colour: _maybeString(it, 'colour'),
   updatedAt: _maybeInt(it, 'updatedAt'),
   canUndo: _bool(it, 'canUndo'),
   canRedo: _bool(it, 'canRedo'),
+);
+
+ChecklistRow _checklistRow(Map<String, Object?> it) => ChecklistRow(
+  line: _int(it, 'line'),
+  parent: _maybeInt(it, 'parent'),
+  context: _bool(it, 'context'),
 );
 
 Line _line(Map<String, Object?> it) => Line(

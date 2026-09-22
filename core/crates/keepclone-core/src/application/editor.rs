@@ -18,15 +18,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use keepclone_document::{
-    Anchor, DocumentError, Edit as DocumentEdit, Heading as LineHeading,
-    Line as StoredLine, Mark as StoredMark, MetaKey, Note as StoredNote, Order,
-    Span as StoredSpan, TextChange, TextEdit, TextField,
+    Anchor, Checklist, ChecklistItem, DocumentError, Edit as DocumentEdit,
+    Heading as LineHeading, Line as StoredLine, Mark as StoredMark, MetaKey,
+    Note as StoredNote, Order, Span as StoredSpan, TextChange, TextEdit,
+    TextField,
 };
 use keepclone_sync::{Clock, Http};
 
 use super::messages::{
-    CardAttachment, Command, Failure, Heading, Line, Mark, Note, Operation,
-    Reply, Span,
+    CardAttachment, ChecklistRow, Command, Failure, Heading, Line, Mark, Note,
+    Operation, Reply, Span,
 };
 use super::view_log::{
     Anchoring, ViewLog, normalised, rebase_operation, written_by,
@@ -589,6 +590,7 @@ fn note_of(
     view: u32,
 ) -> Note {
     let standing = Standing::of(note);
+    let checklist = checklist_of(note);
     Note {
         view,
         title: note.title.clone(),
@@ -596,6 +598,8 @@ fn note_of(
         labels,
         attachments: note.attachments.iter().map(attachment_of).collect(),
         shows_checkboxes: note.shows_checkboxes(),
+        unchecked_rows: rows_of(&checklist.unchecked),
+        checked_rows: rows_of(&checklist.checked),
         pinned: standing.pinned,
         archived: standing.archived,
         colour: text(note, MetaKey::Colour).map(str::to_owned),
@@ -621,6 +625,36 @@ fn lines_of(lines: &[StoredLine]) -> Vec<Line> {
             heading: heading_of(line.heading),
             checked: line.checked,
             indented: order.parent(index).is_some(),
+        })
+        .collect()
+}
+
+/// The checklist the editor answers about this note.
+///
+/// Nothing at all while the boxes are hidden: the view over a body
+/// without them reads every line as an unchecked row, which is a section
+/// no screen draws and every shell would have to learn to ignore.
+fn checklist_of(note: &StoredNote) -> Checklist {
+    if note.shows_checkboxes() {
+        note.checklist()
+    } else {
+        Checklist::default()
+    }
+}
+
+/// One section's rows, in the order [`Checklist::of`] put them in.
+///
+/// **No checklist rule is restated here.** Which section a line falls
+/// in, what order the rows read in, where a context row goes and what
+/// `parent` means are the document crate's answers, and this copies them
+/// across as the three numbers the wire carries.
+fn rows_of(items: &[ChecklistItem]) -> Vec<ChecklistRow> {
+    items
+        .iter()
+        .map(|item| ChecklistRow {
+            line: count(item.line),
+            parent: item.parent.map(count),
+            context: item.context,
         })
         .collect()
 }

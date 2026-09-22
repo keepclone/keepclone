@@ -2,7 +2,7 @@ import 'package:keepclone/core/core_bindings.dart';
 
 /// Notes as a test writes them.
 ///
-/// Not a fake — the core's own value classes, with the eleven required
+/// Not a fake — the core's own value classes, with the twelve required
 /// fields of [Note] defaulted so a test that cares about the body says
 /// only that. It is shared across this slice's tests because a note
 /// built two ways is two tests disagreeing about what the core answers.
@@ -44,6 +44,8 @@ Note noteOfLines(
   labels: labels,
   attachments: const [],
   showsCheckboxes: false,
+  uncheckedRows: const [],
+  checkedRows: const [],
   pinned: pinned,
   archived: archived,
   canUndo: canUndo,

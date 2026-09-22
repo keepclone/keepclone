@@ -470,6 +470,38 @@ stack and its carets for the process's life**, and the note is sealed by
 every pass for as long. There is no reaper, exactly as there is none for
 a view.
 
+### The checklist is answered, not derived
+
+`Note` carries the body twice over. `lines` is the text, in text order,
+and `unchecked_rows` / `checked_rows` are the two sections a checklist
+screen draws, each in the checklist's own order. A row names a line
+rather than repeating it:
+
+```yaml
+line:     its index in Note.lines, so the text is read from there
+parent:   the flat line a nested row hangs under, by the same index;
+          None on a flat row
+context:  an unticked parent standing above its ticked children in the
+          checked section (Keep's greyed parent). It is not an item, and
+          the same line stands in unchecked_rows as well
+```
+
+**A shell may not work the sections out for itself.** A drag writes a
+placement and never a character ([`document.md`](document.md) D11), so
+from the first drag the checklist's order is not the body's and nothing
+in `lines` carries the rank it reads in. Deriving it in a shell would
+also put a checklist rule in every shell, one copy per platform.
+
+Both lists are empty while `shows_checkboxes` is false. The view over a
+body without boxes answers every line as an unchecked row — a section no
+screen draws, and one each shell would have to learn to ignore.
+
+A row is three scalars, so it crosses `flutter_rust_bridge` and
+`postMessage` alike. The conversion is `note_of`'s, from
+`Checklist::of`: which section a line falls in, what order the rows read
+in and where a context row goes stay the document crate's answers, and
+the facade copies them across without restating one.
+
 ### What `Start` does to a session
 
 `Start` closes every editor session as it drops every view: the shell

@@ -7,8 +7,8 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Command, CoreEvent, Failure, Heading, Mark, Note, Operation, Origin, Reply,
-    Span, ViewFilter, ViewSort,
+    ChecklistRow, Command, CoreEvent, Failure, Heading, Mark, Note, Operation,
+    Origin, Reply, Span, ViewFilter, ViewSort,
 };
 use keepclone_core::{Application, NoteOperation};
 use two_devices::{
@@ -570,6 +570,213 @@ fn the_note_answers_a_screen_everything_it_draws() {
     assert!(!note.lines[0].checked);
     assert!(note.lines[1].indented);
     assert!(note.lines[1].checked);
+}
+
+// ---- the checklist the editor answers ------------------------------------
+
+/// A body of one line per text, written the way a shell writes it.
+fn write_lines(shell: &mut Shell, note_id: &str, texts: &[&str]) {
+    let mut at = 0;
+    for (index, text) in texts.iter().enumerate() {
+        if index > 0 {
+            edited(shell, note_id, Operation::SplitLine { at });
+            at += 1;
+        }
+        let insert = Operation::InsertText {
+            at,
+            text: (*text).to_owned(),
+        };
+        edited(shell, note_id, insert);
+        at += u32::try_from(text.chars().count()).unwrap();
+    }
+}
+
+/// The lines a section's rows name, in the order the section reads.
+fn naming(rows: &[ChecklistRow]) -> Vec<u32> {
+    rows.iter().map(|row| row.line).collect()
+}
+
+/// The claim a shell may not derive: a drag writes a placement and never
+/// a character (D11), so from then on the checklist's order is not the
+/// body's — and one answer has to carry both.
+#[test]
+fn after_a_drag_the_rows_read_in_the_new_order_and_the_lines_in_text() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    write_lines(&mut shell, &note_id, &["milk", "eggs", "jam"]);
+    edited(&mut shell, &note_id, Operation::ShowCheckboxes);
+
+    edited(&mut shell, &note_id, Operation::Drag { line: 2, gap: 0 });
+
+    let note = read(&mut shell, &note_id);
+    assert_eq!(drawn(&note), "milk\neggs\njam");
+    assert_eq!(naming(&note.unchecked_rows), [2, 0, 1]);
+    assert!(note.checked_rows.is_empty());
+}
+
+/// Every line stands once, in the section its own box puts it in, and in
+/// neither of them twice.
+#[test]
+fn every_line_stands_once_in_the_section_its_box_puts_it_in() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    write_lines(&mut shell, &note_id, &["milk", "eggs", "jam"]);
+    edited(&mut shell, &note_id, Operation::ShowCheckboxes);
+
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::SetChecked {
+            line: 1,
+            checked: true,
+        },
+    );
+
+    let note = read(&mut shell, &note_id);
+    assert_eq!(naming(&note.unchecked_rows), [0, 2]);
+    assert_eq!(naming(&note.checked_rows), [1]);
+    let mut items: Vec<u32> = note
+        .unchecked_rows
+        .iter()
+        .chain(note.checked_rows.iter())
+        .filter(|row| !row.context)
+        .map(|row| row.line)
+        .collect();
+    items.sort_unstable();
+    assert_eq!(items, [0, 1, 2], "a line stands twice or not at all");
+}
+
+/// `parent` is the line's index in the body, not its place in the view:
+/// the family's head is the second line of the text and the first row of
+/// the section, and the row under it names the text.
+#[test]
+fn a_nested_row_names_its_parents_text_index_and_a_flat_row_names_none() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    write_lines(&mut shell, &note_id, &["map", "food", "bread"]);
+    edited(&mut shell, &note_id, Operation::ShowCheckboxes);
+    edited(&mut shell, &note_id, Operation::Indent { line: 2 });
+
+    edited(&mut shell, &note_id, Operation::Drag { line: 1, gap: 0 });
+
+    let note = read(&mut shell, &note_id);
+    assert_eq!(
+        note.unchecked_rows,
+        [
+            ChecklistRow {
+                line: 1,
+                parent: None,
+                context: false,
+            },
+            ChecklistRow {
+                line: 2,
+                parent: Some(1),
+                context: false,
+            },
+            ChecklistRow {
+                line: 0,
+                parent: None,
+                context: false,
+            },
+        ]
+    );
+}
+
+/// Keep's greyed parent (D18): a run of ticked nested lines under an
+/// unticked parent is headed by a row for that parent, which is not an
+/// item and stands in the unchecked section as well.
+#[test]
+fn a_run_of_ticked_nested_lines_is_headed_by_a_row_for_its_parent() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    write_lines(&mut shell, &note_id, &["food", "bread", "cheese"]);
+    edited(&mut shell, &note_id, Operation::ShowCheckboxes);
+    edited(&mut shell, &note_id, Operation::Indent { line: 1 });
+    edited(&mut shell, &note_id, Operation::Indent { line: 2 });
+
+    for line in [1, 2] {
+        let tick = Operation::SetChecked {
+            line,
+            checked: true,
+        };
+        edited(&mut shell, &note_id, tick);
+    }
+
+    let note = read(&mut shell, &note_id);
+    assert_eq!(naming(&note.unchecked_rows), [0]);
+    assert_eq!(
+        note.checked_rows,
+        [
+            ChecklistRow {
+                line: 0,
+                parent: None,
+                context: true,
+            },
+            ChecklistRow {
+                line: 1,
+                parent: Some(0),
+                context: false,
+            },
+            ChecklistRow {
+                line: 2,
+                parent: Some(0),
+                context: false,
+            },
+        ]
+    );
+}
+
+/// A body without boxes has no checklist to draw, however it reads: the
+/// view over it would answer every line as an unchecked row, which is a
+/// section nobody draws and a shell would have to learn to ignore.
+#[test]
+fn a_note_that_shows_no_checkboxes_answers_no_rows() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+
+    write_lines(&mut shell, &note_id, &["milk", "eggs", "jam"]);
+
+    let note = read(&mut shell, &note_id);
+    assert!(!note.shows_checkboxes);
+    assert!(note.unchecked_rows.is_empty());
+    assert!(note.checked_rows.is_empty());
+}
+
+#[test]
+fn turning_the_boxes_off_empties_both_sections_again() {
+    let account = TwoDevices::new();
+    let mut shell = account.shell();
+    let note_id = opened(&mut shell);
+    write_lines(&mut shell, &note_id, &["milk", "eggs", "jam"]);
+    edited(&mut shell, &note_id, Operation::ShowCheckboxes);
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::SetChecked {
+            line: 1,
+            checked: true,
+        },
+    );
+    let shown = read(&mut shell, &note_id);
+    assert_eq!(shown.unchecked_rows.len(), 2);
+    assert_eq!(shown.checked_rows.len(), 1);
+
+    edited(
+        &mut shell,
+        &note_id,
+        Operation::HideCheckboxes {
+            delete_checked: false,
+        },
+    );
+
+    let hidden = read(&mut shell, &note_id);
+    assert!(hidden.unchecked_rows.is_empty());
+    assert!(hidden.checked_rows.is_empty());
 }
 
 /// P2.7: without it a checklist undoes two items at once (U009).

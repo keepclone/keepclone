@@ -182,6 +182,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardPreview dco_decode_card_preview(dynamic raw);
 
   @protected
+  ChecklistRow dco_decode_checklist_row(dynamic raw);
+
+  @protected
   Command dco_decode_command(dynamic raw);
 
   @protected
@@ -270,6 +273,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CardAttachment> dco_decode_list_card_attachment(dynamic raw);
+
+  @protected
+  List<ChecklistRow> dco_decode_list_checklist_row(dynamic raw);
 
   @protected
   List<Device> dco_decode_list_device(dynamic raw);
@@ -569,6 +575,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardPreview sse_decode_card_preview(SseDeserializer deserializer);
 
   @protected
+  ChecklistRow sse_decode_checklist_row(SseDeserializer deserializer);
+
+  @protected
   Command sse_decode_command(SseDeserializer deserializer);
 
   @protected
@@ -667,6 +676,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CardAttachment> sse_decode_list_card_attachment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ChecklistRow> sse_decode_list_checklist_row(
     SseDeserializer deserializer,
   );
 
@@ -1028,6 +1042,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_card_preview(CardPreview self, SseSerializer serializer);
 
   @protected
+  void sse_encode_checklist_row(ChecklistRow self, SseSerializer serializer);
+
+  @protected
   void sse_encode_command(Command self, SseSerializer serializer);
 
   @protected
@@ -1153,6 +1170,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_card_attachment(
     List<CardAttachment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_checklist_row(
+    List<ChecklistRow> self,
     SseSerializer serializer,
   );
 

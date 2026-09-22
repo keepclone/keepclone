@@ -1208,6 +1208,12 @@ pub struct Note {
     pub attachments: Vec<CardAttachment>,
     /// Draws the checklist, boxes and all, rather than running text.
     pub shows_checkboxes: bool,
+    /// The unchecked section as the checklist reads it, top to bottom.
+    /// Empty while the boxes are hidden.
+    pub unchecked_rows: Vec<ChecklistRow>,
+    /// The checked section, in the same order and holding the context
+    /// rows too. Empty while the boxes are hidden.
+    pub checked_rows: Vec<ChecklistRow>,
     pub pinned: bool,
     pub archived: bool,
     /// The editor's surface as the note carries it, verbatim (ADR-0033).
@@ -1241,6 +1247,28 @@ pub struct Span {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+}
+
+/// One row of the checklist a shell draws, naming a line of
+/// [`Note::lines`] rather than repeating it.
+///
+/// **The two sections and their order are the core's answer, not a
+/// shell's derivation.** A drag writes a placement and never text, so
+/// after one the checklist reads in an order the body does not carry.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct ChecklistRow {
+    /// The line's index in [`Note::lines`], which is text order.
+    pub line: u32,
+    /// The flat line this row is nested under, if it is nested under
+    /// one; `None` on a flat row.
+    pub parent: Option<u32>,
+    /// A row of the checked section showing an unticked parent above
+    /// its ticked lines (Keep's greyed parent). The same line also
+    /// stands in `unchecked_rows`; this row is not an item of its own.
+    pub context: bool,
 }
 
 /// Where this device stands between a server address and an open

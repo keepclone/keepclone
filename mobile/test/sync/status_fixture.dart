@@ -97,6 +97,8 @@ Note aNote({String title = 'Shopping', String body = 'milk', int view = 1}) =>
       labels: const [],
       attachments: const [],
       showsCheckboxes: false,
+      uncheckedRows: const [],
+      checkedRows: const [],
       pinned: false,
       archived: false,
       canUndo: false,
