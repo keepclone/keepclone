@@ -1,8 +1,9 @@
 # `labels` — the account's labels, kept in order
 
-The screen the drawer's `Labels` and `Create new label` push: the
-account's labels made, renamed, moved to the label trash, brought back
-and deleted for good, every one of them through the core.
+The screen the Edit on the drawer's labels heading and `Create new
+label` push: the account's labels made, renamed, moved to the label
+trash, brought back and deleted for good, every one of them through
+the core.
 [`mobile/doc/architecture/labels.md`](../../architecture/labels.md) is
 what the screen may decide and what it may not.
 

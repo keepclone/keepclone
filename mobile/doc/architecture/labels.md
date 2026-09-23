@@ -2,9 +2,9 @@
 
 The account's labels, made, renamed, moved to the label trash, brought
 back and deleted for good — each through one core command, and the
-list read again after it. Reached from the drawer's `Labels` (at rest)
-and `Create new label` (the create row focused), the old client's two
-entry points and Keep's. The slice is
+list read again after it. Reached from the Edit on the drawer's labels
+heading (at rest) and `Create new label` (the create row focused),
+the old client's two entry points and Keep's. The slice is
 [`slices/labels/labels.md`](../slices/labels/labels.md).
 
 ```text

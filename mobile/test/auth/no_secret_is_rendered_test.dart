@@ -323,7 +323,7 @@ Future<void> _walkTheDrawer(WidgetTester tester, {bool refused = false}) async {
   await tester.pageBack();
   await tester.pumpAndSettle();
 
-  for (final entry in ['Labels', 'Create new label']) {
+  for (final entry in ['Edit', 'Create new label']) {
     await _openTheDrawer(tester);
     await tester.tap(find.text(entry));
     await tester.pumpAndSettle();

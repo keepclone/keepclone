@@ -110,8 +110,62 @@ void main() {
     expect(find.text('Your labels could not be read'), findsOneWidget);
   });
 
+  testWidgets('Labels heads the label rows and is no tile', (tester) async {
+    await _open(tester);
+
+    final heading = find.text('Labels');
+    check(
+      tester.getTopLeft(heading).dy,
+    ).isLessThan(tester.getTopLeft(find.text('Work')).dy);
+    expect(
+      find.ancestor(of: heading, matching: find.byType(ListTile)),
+      findsNothing,
+    );
+  });
+
+  testWidgets('tapping the Labels title opens nothing and leaves the '
+      'drawer open', (tester) async {
+    final shown = await _open(tester);
+
+    await tester.tap(find.text('Labels'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+
+    check(_pushed).isEmpty();
+    check(shown).isEmpty();
+    expect(find.byType(Drawer), findsOneWidget);
+  });
+
+  testWidgets('the Labels title is a heading to a screen reader', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await _open(tester);
+
+    expect(
+      tester.getSemantics(find.text('Labels')),
+      isSemantics(label: 'Labels', isHeader: true),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('the heading shows with no labels, and when they could not '
+      'be read', (tester) async {
+    for (final unread in [false, true]) {
+      await _open(tester, labels: const [], labelsUnread: unread);
+
+      expect(find.text('Labels'), findsOneWidget);
+      expect(find.text('Edit'), findsOneWidget);
+    }
+  });
+
+  testWidgets('Edit is named for what it edits', (tester) async {
+    await _open(tester);
+
+    expect(find.bySemanticsLabel('Edit labels'), findsOneWidget);
+  });
+
   for (final (tile, asked) in [
-    ('Labels', 'labels'),
+    ('Edit', 'labels'),
     ('Create new label', 'create'),
     ('Trash', 'trash'),
     ('Settings', 'settings'),

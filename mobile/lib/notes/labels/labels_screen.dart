@@ -26,7 +26,7 @@ import 'widgets/label_rows.dart';
 /// Ticking labels onto notes is not here: that is the list's label
 /// sheet, over a selection.
 class LabelsScreen extends StatefulWidget {
-  /// The drawer's `Labels`: the list, at rest.
+  /// The Edit on the drawer's labels heading: the list, at rest.
   const LabelsScreen.edit({required this.core, super.key})
     : startCreating = false;
 

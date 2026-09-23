@@ -388,7 +388,7 @@ void main() {
         findsOneWidget,
       );
 
-      await openTheDrawerAndTap(tester, 'Labels');
+      await openTheDrawerAndTap(tester, 'Edit');
       await tester.tap(find.bySemanticsLabel('Rename Work'));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -406,10 +406,10 @@ void main() {
       );
     });
 
-    testWidgets('Labels lands on an idle labels screen', (tester) async {
+    testWidgets('Edit lands on an idle labels screen', (tester) async {
       await _pump(tester, _Account(cards: [_card('a')]));
 
-      await openTheDrawerAndTap(tester, 'Labels');
+      await openTheDrawerAndTap(tester, 'Edit');
 
       expect(find.byType(LabelsScreen), findsOneWidget);
       check(createRowFocused(tester)).isFalse();

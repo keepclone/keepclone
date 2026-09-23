@@ -14,9 +14,12 @@ import '../notes_destination.dart';
 /// exists, and the sibling units that fill these in change one tile
 /// each rather than re-laying the drawer out.
 ///
-/// Labels, Create new label and Trash are screens of their own, pushed
-/// over the list rather than shown in it: none of them is a view of
-/// notes the list's bar and selection act on.
+/// The label rows sit under a "Labels" heading whose Edit button, like
+/// Create new label, pushes the labels screen; Trash pushes the trash.
+/// Each is a screen of its own, pushed over the list rather than shown
+/// in it: none of them is a view of notes the list's bar and selection
+/// act on. The heading is drawn with no labels too, as the old client
+/// drew it.
 ///
 /// **The labels are drawn in the order `Labels` answered them**, which
 /// is the core's own fold with merged and purged ids already out. The
@@ -77,6 +80,7 @@ class NotesDrawer extends StatelessWidget {
               destination: NotesDestination.notes,
             ),
             const Divider(),
+            _LabelsHeading(onEdit: onLabels),
             for (final label in labels)
               if (!label.trashed)
                 _DestinationTile(
@@ -91,11 +95,6 @@ class NotesDrawer extends StatelessWidget {
                 leading: Icon(Icons.label_off_outlined),
                 title: Text('Your labels could not be read'),
               ),
-            _ScreenTile(
-              icon: Icons.label_outline,
-              label: 'Labels',
-              onTap: onLabels,
-            ),
             _ScreenTile(
               icon: Icons.add,
               label: 'Create new label',
@@ -165,6 +164,41 @@ class _DestinationTile extends StatelessWidget {
         Navigator.of(context).pop();
         onDestination(destination);
       },
+    );
+  }
+}
+
+/// "Labels" over the label rows, with the Edit button on its line that
+/// closes the drawer, then asks for the labels screen.
+class _LabelsHeading extends StatelessWidget {
+  const _LabelsHeading({required this.onEdit});
+
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 8, 8, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Labels',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              onEdit();
+            },
+            child: const Text('Edit', semanticsLabel: 'Edit labels'),
+          ),
+        ],
+      ),
     );
   }
 }

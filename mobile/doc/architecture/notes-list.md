@@ -256,8 +256,10 @@ it.
 The drawer's remaining tile is a slot and nothing more: Help &
 feedback. The drawer is drawn whole so that each unit changes one tile
 rather than re-laying the drawer out; a tile that is not built yet
-answers a tap by saying so. Labels and Create new label push the labels
-screen (`architecture/labels.md`), and Trash pushes the trash, below.
+answers a tap by saying so. The label rows sit under a `Labels`
+heading, drawn with no labels too; its Edit and Create new label push
+the labels screen (`architecture/labels.md`), and Trash pushes the
+trash, below.
 Settings and Account are callbacks, `onSettings` and `onAccount`, run
 under the same pause as a pushed screen: both are pushed by the
 composition root, which already reaches the slices they belong to
