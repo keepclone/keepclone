@@ -2088,100 +2088,102 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 10:
         return Failure_NoteNotOpen(noteId: dco_decode_String(raw[1]));
       case 11:
-        return Failure_NoSuchAnchor(anchorId: dco_decode_u_32(raw[1]));
+        return Failure_NoteNotInTrash(noteId: dco_decode_String(raw[1]));
       case 12:
+        return Failure_NoSuchAnchor(anchorId: dco_decode_u_32(raw[1]));
+      case 13:
         return Failure_ViewOutOfDate(
           noteId: dco_decode_String(raw[1]),
           view: dco_decode_u_32(raw[2]),
           held: dco_decode_u_32(raw[3]),
         );
-      case 13:
+      case 14:
         return Failure_OffsetOutOfRange(
           at: dco_decode_u_32(raw[1]),
           end: dco_decode_u_32(raw[2]),
           length: dco_decode_u_32(raw[3]),
         );
-      case 14:
+      case 15:
         return Failure_NoSuchLine(
           line: dco_decode_u_32(raw[1]),
           lines: dco_decode_u_32(raw[2]),
         );
-      case 15:
+      case 16:
         return Failure_NoSuchGap(
           gap: dco_decode_u_32(raw[1]),
           gaps: dco_decode_u_32(raw[2]),
         );
-      case 16:
+      case 17:
         return Failure_PictureTooLarge(
           sizeBytes: dco_decode_u_32(raw[1]),
           limitBytes: dco_decode_u_32(raw[2]),
         );
-      case 17:
+      case 18:
         return Failure_PictureTooManyPixels(
           pixels: dco_decode_u_32(raw[1]),
           limitPixels: dco_decode_u_32(raw[2]),
         );
-      case 18:
-        return Failure_PictureUnreadable(reason: dco_decode_String(raw[1]));
       case 19:
-        return Failure_BlobNotYetStored(hash: dco_decode_String(raw[1]));
+        return Failure_PictureUnreadable(reason: dco_decode_String(raw[1]));
       case 20:
-        return Failure_BlobDeleted(hash: dco_decode_String(raw[1]));
+        return Failure_BlobNotYetStored(hash: dco_decode_String(raw[1]));
       case 21:
+        return Failure_BlobDeleted(hash: dco_decode_String(raw[1]));
+      case 22:
         return Failure_BlobAddressMismatch(
           expected: dco_decode_String(raw[1]),
           actual: dco_decode_String(raw[2]),
         );
-      case 22:
-        return Failure_NoAccount();
       case 23:
-        return Failure_AccountNotOpen();
+        return Failure_NoAccount();
       case 24:
-        return Failure_AccountAlreadyOpen();
+        return Failure_AccountNotOpen();
       case 25:
-        return Failure_NotAKeepcloneServer();
+        return Failure_AccountAlreadyOpen();
       case 26:
-        return Failure_RegistrationClosed();
+        return Failure_NotAKeepcloneServer();
       case 27:
-        return Failure_InvalidApiKey();
+        return Failure_RegistrationClosed();
       case 28:
-        return Failure_SecretRequired();
+        return Failure_InvalidApiKey();
       case 29:
-        return Failure_WrongSecret();
+        return Failure_SecretRequired();
       case 30:
-        return Failure_KeysSetByAnotherDevice();
+        return Failure_WrongSecret();
       case 31:
-        return Failure_AccountHasRecords();
+        return Failure_KeysSetByAnotherDevice();
       case 32:
-        return Failure_KeyringNotHeld();
+        return Failure_AccountHasRecords();
       case 33:
-        return Failure_NoKeyMaterial();
+        return Failure_KeyringNotHeld();
       case 34:
-        return Failure_KeysUnusable();
+        return Failure_NoKeyMaterial();
       case 35:
-        return Failure_NoSuchApiKey(keyId: dco_decode_String(raw[1]));
+        return Failure_KeysUnusable();
       case 36:
+        return Failure_NoSuchApiKey(keyId: dco_decode_String(raw[1]));
+      case 37:
         return Failure_ServerRefused(
           status: dco_decode_u_16(raw[1]),
           error: dco_decode_String(raw[2]),
         );
-      case 37:
+      case 38:
         return Failure_SecureStoreUnavailable(
           message: dco_decode_String(raw[1]),
         );
-      case 38:
-        return Failure_SecureStoreRefused(message: dco_decode_String(raw[1]));
       case 39:
-        return Failure_NoSuchLabel(labelId: dco_decode_String(raw[1]));
+        return Failure_SecureStoreRefused(message: dco_decode_String(raw[1]));
       case 40:
-        return Failure_LabelNameEmpty();
+        return Failure_NoSuchLabel(labelId: dco_decode_String(raw[1]));
       case 41:
-        return Failure_LabelNameInUse(name: dco_decode_String(raw[1]));
+        return Failure_LabelNameEmpty();
       case 42:
-        return Failure_NoSuchDevice(deviceRowId: dco_decode_String(raw[1]));
+        return Failure_LabelNameInUse(name: dco_decode_String(raw[1]));
       case 43:
-        return Failure_ThisDeviceCannotBeRevoked();
+        return Failure_NoSuchDevice(deviceRowId: dco_decode_String(raw[1]));
       case 44:
+        return Failure_ThisDeviceCannotBeRevoked();
+      case 45:
         return Failure_OutOfRange(
           value: dco_decode_i_64(raw[1]),
           least: dco_decode_i_64(raw[2]),
@@ -3787,9 +3789,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_noteId = sse_decode_String(deserializer);
         return Failure_NoteNotOpen(noteId: var_noteId);
       case 11:
+        var var_noteId = sse_decode_String(deserializer);
+        return Failure_NoteNotInTrash(noteId: var_noteId);
+      case 12:
         var var_anchorId = sse_decode_u_32(deserializer);
         return Failure_NoSuchAnchor(anchorId: var_anchorId);
-      case 12:
+      case 13:
         var var_noteId = sse_decode_String(deserializer);
         var var_view = sse_decode_u_32(deserializer);
         var var_held = sse_decode_u_32(deserializer);
@@ -3798,7 +3803,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           view: var_view,
           held: var_held,
         );
-      case 13:
+      case 14:
         var var_at = sse_decode_u_32(deserializer);
         var var_end = sse_decode_u_32(deserializer);
         var var_length = sse_decode_u_32(deserializer);
@@ -3807,97 +3812,97 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           end: var_end,
           length: var_length,
         );
-      case 14:
+      case 15:
         var var_line = sse_decode_u_32(deserializer);
         var var_lines = sse_decode_u_32(deserializer);
         return Failure_NoSuchLine(line: var_line, lines: var_lines);
-      case 15:
+      case 16:
         var var_gap = sse_decode_u_32(deserializer);
         var var_gaps = sse_decode_u_32(deserializer);
         return Failure_NoSuchGap(gap: var_gap, gaps: var_gaps);
-      case 16:
+      case 17:
         var var_sizeBytes = sse_decode_u_32(deserializer);
         var var_limitBytes = sse_decode_u_32(deserializer);
         return Failure_PictureTooLarge(
           sizeBytes: var_sizeBytes,
           limitBytes: var_limitBytes,
         );
-      case 17:
+      case 18:
         var var_pixels = sse_decode_u_32(deserializer);
         var var_limitPixels = sse_decode_u_32(deserializer);
         return Failure_PictureTooManyPixels(
           pixels: var_pixels,
           limitPixels: var_limitPixels,
         );
-      case 18:
+      case 19:
         var var_reason = sse_decode_String(deserializer);
         return Failure_PictureUnreadable(reason: var_reason);
-      case 19:
-        var var_hash = sse_decode_String(deserializer);
-        return Failure_BlobNotYetStored(hash: var_hash);
       case 20:
         var var_hash = sse_decode_String(deserializer);
-        return Failure_BlobDeleted(hash: var_hash);
+        return Failure_BlobNotYetStored(hash: var_hash);
       case 21:
+        var var_hash = sse_decode_String(deserializer);
+        return Failure_BlobDeleted(hash: var_hash);
+      case 22:
         var var_expected = sse_decode_String(deserializer);
         var var_actual = sse_decode_String(deserializer);
         return Failure_BlobAddressMismatch(
           expected: var_expected,
           actual: var_actual,
         );
-      case 22:
-        return Failure_NoAccount();
       case 23:
-        return Failure_AccountNotOpen();
+        return Failure_NoAccount();
       case 24:
-        return Failure_AccountAlreadyOpen();
+        return Failure_AccountNotOpen();
       case 25:
-        return Failure_NotAKeepcloneServer();
+        return Failure_AccountAlreadyOpen();
       case 26:
-        return Failure_RegistrationClosed();
+        return Failure_NotAKeepcloneServer();
       case 27:
-        return Failure_InvalidApiKey();
+        return Failure_RegistrationClosed();
       case 28:
-        return Failure_SecretRequired();
+        return Failure_InvalidApiKey();
       case 29:
-        return Failure_WrongSecret();
+        return Failure_SecretRequired();
       case 30:
-        return Failure_KeysSetByAnotherDevice();
+        return Failure_WrongSecret();
       case 31:
-        return Failure_AccountHasRecords();
+        return Failure_KeysSetByAnotherDevice();
       case 32:
-        return Failure_KeyringNotHeld();
+        return Failure_AccountHasRecords();
       case 33:
-        return Failure_NoKeyMaterial();
+        return Failure_KeyringNotHeld();
       case 34:
-        return Failure_KeysUnusable();
+        return Failure_NoKeyMaterial();
       case 35:
+        return Failure_KeysUnusable();
+      case 36:
         var var_keyId = sse_decode_String(deserializer);
         return Failure_NoSuchApiKey(keyId: var_keyId);
-      case 36:
+      case 37:
         var var_status = sse_decode_u_16(deserializer);
         var var_error = sse_decode_String(deserializer);
         return Failure_ServerRefused(status: var_status, error: var_error);
-      case 37:
-        var var_message = sse_decode_String(deserializer);
-        return Failure_SecureStoreUnavailable(message: var_message);
       case 38:
         var var_message = sse_decode_String(deserializer);
-        return Failure_SecureStoreRefused(message: var_message);
+        return Failure_SecureStoreUnavailable(message: var_message);
       case 39:
+        var var_message = sse_decode_String(deserializer);
+        return Failure_SecureStoreRefused(message: var_message);
+      case 40:
         var var_labelId = sse_decode_String(deserializer);
         return Failure_NoSuchLabel(labelId: var_labelId);
-      case 40:
-        return Failure_LabelNameEmpty();
       case 41:
+        return Failure_LabelNameEmpty();
+      case 42:
         var var_name = sse_decode_String(deserializer);
         return Failure_LabelNameInUse(name: var_name);
-      case 42:
+      case 43:
         var var_deviceRowId = sse_decode_String(deserializer);
         return Failure_NoSuchDevice(deviceRowId: var_deviceRowId);
-      case 43:
-        return Failure_ThisDeviceCannotBeRevoked();
       case 44:
+        return Failure_ThisDeviceCannotBeRevoked();
+      case 45:
         var var_value = sse_decode_i_64(deserializer);
         var var_least = sse_decode_i_64(deserializer);
         var var_most = sse_decode_i_64(deserializer);
@@ -5766,15 +5771,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case Failure_NoteNotOpen(noteId: final noteId):
         sse_encode_i_32(10, serializer);
         sse_encode_String(noteId, serializer);
-      case Failure_NoSuchAnchor(anchorId: final anchorId):
+      case Failure_NoteNotInTrash(noteId: final noteId):
         sse_encode_i_32(11, serializer);
+        sse_encode_String(noteId, serializer);
+      case Failure_NoSuchAnchor(anchorId: final anchorId):
+        sse_encode_i_32(12, serializer);
         sse_encode_u_32(anchorId, serializer);
       case Failure_ViewOutOfDate(
         noteId: final noteId,
         view: final view,
         held: final held,
       ):
-        sse_encode_i_32(12, serializer);
+        sse_encode_i_32(13, serializer);
         sse_encode_String(noteId, serializer);
         sse_encode_u_32(view, serializer);
         sse_encode_u_32(held, serializer);
@@ -5783,106 +5791,106 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         end: final end,
         length: final length,
       ):
-        sse_encode_i_32(13, serializer);
+        sse_encode_i_32(14, serializer);
         sse_encode_u_32(at, serializer);
         sse_encode_u_32(end, serializer);
         sse_encode_u_32(length, serializer);
       case Failure_NoSuchLine(line: final line, lines: final lines):
-        sse_encode_i_32(14, serializer);
+        sse_encode_i_32(15, serializer);
         sse_encode_u_32(line, serializer);
         sse_encode_u_32(lines, serializer);
       case Failure_NoSuchGap(gap: final gap, gaps: final gaps):
-        sse_encode_i_32(15, serializer);
+        sse_encode_i_32(16, serializer);
         sse_encode_u_32(gap, serializer);
         sse_encode_u_32(gaps, serializer);
       case Failure_PictureTooLarge(
         sizeBytes: final sizeBytes,
         limitBytes: final limitBytes,
       ):
-        sse_encode_i_32(16, serializer);
+        sse_encode_i_32(17, serializer);
         sse_encode_u_32(sizeBytes, serializer);
         sse_encode_u_32(limitBytes, serializer);
       case Failure_PictureTooManyPixels(
         pixels: final pixels,
         limitPixels: final limitPixels,
       ):
-        sse_encode_i_32(17, serializer);
+        sse_encode_i_32(18, serializer);
         sse_encode_u_32(pixels, serializer);
         sse_encode_u_32(limitPixels, serializer);
       case Failure_PictureUnreadable(reason: final reason):
-        sse_encode_i_32(18, serializer);
+        sse_encode_i_32(19, serializer);
         sse_encode_String(reason, serializer);
       case Failure_BlobNotYetStored(hash: final hash):
-        sse_encode_i_32(19, serializer);
+        sse_encode_i_32(20, serializer);
         sse_encode_String(hash, serializer);
       case Failure_BlobDeleted(hash: final hash):
-        sse_encode_i_32(20, serializer);
+        sse_encode_i_32(21, serializer);
         sse_encode_String(hash, serializer);
       case Failure_BlobAddressMismatch(
         expected: final expected,
         actual: final actual,
       ):
-        sse_encode_i_32(21, serializer);
+        sse_encode_i_32(22, serializer);
         sse_encode_String(expected, serializer);
         sse_encode_String(actual, serializer);
       case Failure_NoAccount():
-        sse_encode_i_32(22, serializer);
-      case Failure_AccountNotOpen():
         sse_encode_i_32(23, serializer);
-      case Failure_AccountAlreadyOpen():
+      case Failure_AccountNotOpen():
         sse_encode_i_32(24, serializer);
-      case Failure_NotAKeepcloneServer():
+      case Failure_AccountAlreadyOpen():
         sse_encode_i_32(25, serializer);
-      case Failure_RegistrationClosed():
+      case Failure_NotAKeepcloneServer():
         sse_encode_i_32(26, serializer);
-      case Failure_InvalidApiKey():
+      case Failure_RegistrationClosed():
         sse_encode_i_32(27, serializer);
-      case Failure_SecretRequired():
+      case Failure_InvalidApiKey():
         sse_encode_i_32(28, serializer);
-      case Failure_WrongSecret():
+      case Failure_SecretRequired():
         sse_encode_i_32(29, serializer);
-      case Failure_KeysSetByAnotherDevice():
+      case Failure_WrongSecret():
         sse_encode_i_32(30, serializer);
-      case Failure_AccountHasRecords():
+      case Failure_KeysSetByAnotherDevice():
         sse_encode_i_32(31, serializer);
-      case Failure_KeyringNotHeld():
+      case Failure_AccountHasRecords():
         sse_encode_i_32(32, serializer);
-      case Failure_NoKeyMaterial():
+      case Failure_KeyringNotHeld():
         sse_encode_i_32(33, serializer);
-      case Failure_KeysUnusable():
+      case Failure_NoKeyMaterial():
         sse_encode_i_32(34, serializer);
-      case Failure_NoSuchApiKey(keyId: final keyId):
+      case Failure_KeysUnusable():
         sse_encode_i_32(35, serializer);
+      case Failure_NoSuchApiKey(keyId: final keyId):
+        sse_encode_i_32(36, serializer);
         sse_encode_String(keyId, serializer);
       case Failure_ServerRefused(status: final status, error: final error):
-        sse_encode_i_32(36, serializer);
+        sse_encode_i_32(37, serializer);
         sse_encode_u_16(status, serializer);
         sse_encode_String(error, serializer);
       case Failure_SecureStoreUnavailable(message: final message):
-        sse_encode_i_32(37, serializer);
-        sse_encode_String(message, serializer);
-      case Failure_SecureStoreRefused(message: final message):
         sse_encode_i_32(38, serializer);
         sse_encode_String(message, serializer);
-      case Failure_NoSuchLabel(labelId: final labelId):
+      case Failure_SecureStoreRefused(message: final message):
         sse_encode_i_32(39, serializer);
+        sse_encode_String(message, serializer);
+      case Failure_NoSuchLabel(labelId: final labelId):
+        sse_encode_i_32(40, serializer);
         sse_encode_String(labelId, serializer);
       case Failure_LabelNameEmpty():
-        sse_encode_i_32(40, serializer);
-      case Failure_LabelNameInUse(name: final name):
         sse_encode_i_32(41, serializer);
+      case Failure_LabelNameInUse(name: final name):
+        sse_encode_i_32(42, serializer);
         sse_encode_String(name, serializer);
       case Failure_NoSuchDevice(deviceRowId: final deviceRowId):
-        sse_encode_i_32(42, serializer);
+        sse_encode_i_32(43, serializer);
         sse_encode_String(deviceRowId, serializer);
       case Failure_ThisDeviceCannotBeRevoked():
-        sse_encode_i_32(43, serializer);
+        sse_encode_i_32(44, serializer);
       case Failure_OutOfRange(
         value: final value,
         least: final least,
         most: final most,
       ):
-        sse_encode_i_32(44, serializer);
+        sse_encode_i_32(45, serializer);
         sse_encode_i_64(value, serializer);
         sse_encode_i_64(least, serializer);
         sse_encode_i_64(most, serializer);

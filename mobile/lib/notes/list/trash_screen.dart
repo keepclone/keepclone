@@ -135,11 +135,10 @@ class _TrashScreenState extends State<TrashScreen> {
 
   /// Asks, then deletes the note — if the trash still holds it.
   ///
-  /// The core's `DeleteForever` does not check that a note is in the
-  /// trash, so a note another device restored while the question was up
-  /// would be destroyed on confirm. Reading the view after the answer
-  /// narrows that window to the time one command takes; closing it is
-  /// the core's (`40-log.md`).
+  /// The core refuses `DeleteForever` of a note that is not in the
+  /// trash, so a note restored while the question was up survives the
+  /// confirm either way. Reading the view after the answer is what spares
+  /// a card that has already left a round trip and a refusal.
   Future<void> _deleteForever(core.Card card) => _once(() async {
     final confirmed = await confirmDeleteForever(context);
     if (!confirmed || !mounted) return;
@@ -163,6 +162,7 @@ class _TrashScreenState extends State<TrashScreen> {
     } on CoreRefused catch (refused) {
       _say(switch (refused.failure) {
         core.Failure_NoSuchNote() => _noLongerHere,
+        core.Failure_NoteNotInTrash() => _restoredElsewhere,
         core.Failure_SignedOut() => _signedOut,
         _ => 'That note could not be $done. Try again.',
       });
@@ -180,9 +180,11 @@ class _TrashScreenState extends State<TrashScreen> {
   /// (`act_on_selection.dart`).
   ///
   /// **The ids are read after the answer, not before the question.** The
-  /// view is live while the question is up, and `DeleteForever` does not
-  /// check that a note is trashed: ids taken before the question would
-  /// destroy a note another device restored meanwhile.
+  /// view is live while the question is up, so the ids are the trash the
+  /// person confirmed. A note restored after that read is the core's to
+  /// refuse, with `NoteNotInTrash`: it stays, the rest go, and nothing is
+  /// said about it — the person asked to empty the trash, and the trash
+  /// is empty.
   Future<void> _emptyTrash() => _once(() async {
     final count = _view.cards.length;
     final confirmed = await confirmEmptyTrash(context, count: count);
@@ -198,15 +200,23 @@ class _TrashScreenState extends State<TrashScreen> {
     } finally {
       await _view.resume();
     }
-    if (!outcome.isClean) _say(_sentenceForRefused(outcome));
+    final refused = _worthSaying(outcome);
+    if (refused.isNotEmpty) _say(_sentenceForRefused(refused));
   });
 
-  String _sentenceForRefused(BatchOutcome outcome) {
-    final failures = outcome.refused.values;
+  /// The refusals a sentence is owed: every one but a note restored
+  /// since the ids were read, which stayed as the person last left it.
+  static Map<String, core.Failure> _worthSaying(BatchOutcome outcome) => {
+    for (final MapEntry(:key, :value) in outcome.refused.entries)
+      if (value is! core.Failure_NoteNotInTrash) key: value,
+  };
+
+  String _sentenceForRefused(Map<String, core.Failure> refused) {
+    final failures = refused.values;
     if (failures.any((failure) => failure is core.Failure_SignedOut)) {
       return _signedOut;
     }
-    final count = outcome.refused.length;
+    final count = refused.length;
     final notes = count == 1 ? '1 note' : '$count notes';
     if (failures.every((failure) => failure is core.Failure_NoSuchNote)) {
       return '$notes ${count == 1 ? 'was' : 'were'} no longer in the trash.';
@@ -291,9 +301,15 @@ const _coreIsGone = 'The app could not reach its own core. Try again.';
 
 const _signedOut = 'This device is no longer signed in to the account.';
 
-/// What a note another device restored or deleted meanwhile answers.
-/// The next redraw is the core's, and it no longer holds the card.
+/// What a note that left the view before its command, or that another
+/// device deleted, answers. The next redraw is the core's, and it no
+/// longer holds the card.
 const _noLongerHere = 'That note is no longer in the trash.';
+
+/// What one card's Delete forever says when the core refused it as no
+/// longer trashed: a restore that reached this device after the view was
+/// read. The note is kept, and the card leaves on the next redraw.
+const _restoredElsewhere = 'Restored on another device — not deleted.';
 
 /// The account's rule, stated once and not per note: a statement, not
 /// a countdown, and not dismissible — Keep's is permanent, and the

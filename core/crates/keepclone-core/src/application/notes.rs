@@ -9,6 +9,7 @@ use keepclone_document::{MetaKey, MetaValue, Settings};
 use keepclone_sync::{Clock, Http};
 
 use super::messages::{Failure, Reply};
+use super::views::Standing;
 use super::{Application, refusal};
 use crate::account::{Account, AccountError};
 
@@ -71,9 +72,28 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
         done(self.account.move_note(note_id, previous, next), note_id)
     }
 
-    /// Takes the note off this device and out of the account; the next
-    /// pass carries the deletion.
+    /// Takes the note off this device and out of the account, if it is
+    /// in the trash when the command runs; the next pass carries the
+    /// deletion. A note outside the trash is refused with
+    /// [`Failure::NoteNotInTrash`] and a note this device does not hold
+    /// with [`Failure::NoSuchNote`]; neither writes anything.
+    ///
+    /// **The read and the tombstone need no shared transaction.** One
+    /// command runs at a time and a pull happens only inside a sync
+    /// pass, and nothing between the two awaits, so no restore can land
+    /// after the stamp is read and before the note is gone. A restore
+    /// this device has not pulled yet is ADR-0013's to answer: an edit
+    /// reaching a purged note comes back as a copy.
     pub(super) fn delete_forever(&mut self, note_id: &str) -> Reply {
+        let note = match self.account.note(note_id) {
+            Ok(note) => note,
+            Err(error) => return refused(error, note_id),
+        };
+        if Standing::of(&note).trashed_at.is_none() {
+            let note_id = note_id.to_owned();
+            let failure = Failure::NoteNotInTrash { note_id };
+            return Reply::Refused { failure };
+        }
         done(self.account.delete_record(note_id), note_id)
     }
 

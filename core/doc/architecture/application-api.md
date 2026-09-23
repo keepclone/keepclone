@@ -74,7 +74,8 @@ views:
 notes:
   CreateNote            -> NoteCreated { note_id }
   SetPinned, SetArchived, SetColour, AddLabel, RemoveLabel,
-  Trash, Restore, DeleteForever, MoveNote     -> Done
+  Trash, Restore, MoveNote                    -> Done
+  DeleteForever         -> Done, or NoteNotInTrash
 the editor:
   OpenNote(note_id)     -> Done
   CloseNote(note_id)    -> Done
@@ -147,6 +148,16 @@ Failure names the states a list can actually meet and stops:
   and the message is what a bug report needs. The editor, the rows, the
   labels, the devices and the settings each add their own variants,
   which an internally tagged enum takes additively
+DeleteForever refuses a note that is not in the trash:
+  NoteNotInTrash, and nothing written. Keep deletes forever only from
+  the trash, so a command that reaches past it is one no screen offers
+  — yet a shell asks from a view, and a note restored meanwhile, here
+  or on a device whose restore was pulled, is still on that view when
+  the command runs. The core reads the stamp in the same command that
+  tombstones, and one command runs at a time with a pull only inside
+  SyncPass, so no restore lands between the two. A note the device does
+  not hold is NoSuchNote, as for Trash and Restore. A shell says so for
+  one card and passes over it in an emptied trash
 ```
 
 ## What `Start` drops, and why a view has to be closed

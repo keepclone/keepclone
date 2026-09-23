@@ -604,6 +604,15 @@ pub enum Failure {
     NoteNotOpen {
         note_id: String,
     },
+    /// A [`Command::DeleteForever`] named a note that is not in the
+    /// trash — never trashed, or restored since the shell asked, on this
+    /// device or on another whose restore has been pulled. Nothing was
+    /// written and the note stands as it was. The shell tells the
+    /// person when they asked for that one note, and passes over it in
+    /// silence when it was one of a whole trash being emptied.
+    NoteNotInTrash {
+        note_id: String,
+    },
     /// The token was spent, belongs to another note, or names a position
     /// this note's document will no longer place. The shell puts the
     /// caret where it last drew it.

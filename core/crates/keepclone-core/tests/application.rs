@@ -979,6 +979,7 @@ fn deleting_a_note_for_good_leaves_nothing_for_a_later_pass_to_pull() {
     let mut laptop = account.device();
     let mut phone = account.device();
     let note_id = titled_note(&mut laptop, "milk");
+    trashed(&mut laptop, &note_id, 1_700_000_000);
     account.clock.advance(CADENCE);
     pass(&mut laptop);
     pass(&mut phone);
@@ -991,7 +992,7 @@ fn deleting_a_note_for_good_leaves_nothing_for_a_later_pass_to_pull() {
             note_id: note_id.clone(),
         },
     );
-    let left = fresh_cards(&mut shell, ViewFilter::Notes);
+    let left = fresh_cards(&mut shell, ViewFilter::Trash);
     let mut laptop = shell.into_account();
     account.clock.advance(CADENCE);
     pass(&mut laptop);
@@ -1002,6 +1003,164 @@ fn deleting_a_note_for_good_leaves_nothing_for_a_later_pass_to_pull() {
     assert!(left.is_empty());
     assert!(phone.note(&note_id).is_err());
     assert!(phone.notes().unwrap().is_empty());
+}
+
+#[test]
+fn a_note_restored_before_delete_forever_is_refused_and_kept() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut shell = keepclone_core::Application::new(device);
+    let trash = Command::Trash {
+        note_id: note_id.clone(),
+    };
+    send(&mut shell, trash);
+    let restore = Command::Restore {
+        note_id: note_id.clone(),
+    };
+    send(&mut shell, restore);
+
+    let answer = send(
+        &mut shell,
+        Command::DeleteForever {
+            note_id: note_id.clone(),
+        },
+    );
+
+    assert_eq!(
+        answer,
+        Reply::Refused {
+            failure: Failure::NoteNotInTrash {
+                note_id: note_id.clone(),
+            },
+        }
+    );
+    let mut account = shell.into_account();
+    assert_eq!(account.note(&note_id).unwrap().title, "milk");
+}
+
+#[test]
+fn a_note_never_trashed_is_refused_and_no_view_is_told() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut shell = keepclone_core::Application::new(device);
+    notes_view(&mut shell);
+
+    let (answer, events) = send_as(
+        &mut shell,
+        4,
+        Command::DeleteForever {
+            note_id: note_id.clone(),
+        },
+    );
+
+    assert_eq!(
+        answer,
+        Reply::Refused {
+            failure: Failure::NoteNotInTrash {
+                note_id: note_id.clone(),
+            },
+        }
+    );
+    assert!(view_events(&events).is_empty());
+    let left = fresh_ids(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    assert_eq!(left, vec![note_id]);
+}
+
+#[test]
+fn a_note_trashed_again_after_a_restore_is_deleted_forever() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut shell = keepclone_core::Application::new(device);
+    for command in [
+        Command::Trash {
+            note_id: note_id.clone(),
+        },
+        Command::Restore {
+            note_id: note_id.clone(),
+        },
+        Command::Trash {
+            note_id: note_id.clone(),
+        },
+    ] {
+        send(&mut shell, command);
+    }
+
+    let answer = send(
+        &mut shell,
+        Command::DeleteForever {
+            note_id: note_id.clone(),
+        },
+    );
+
+    assert_eq!(answer, Reply::Done);
+    let mut account = shell.into_account();
+    assert!(account.note(&note_id).is_err());
+}
+
+#[test]
+fn a_restore_pulled_from_another_device_is_refused_delete_forever() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let note_id = titled_note(&mut device, "milk");
+    let mut laptop = keepclone_core::Application::new(device);
+    let trash = Command::Trash {
+        note_id: note_id.clone(),
+    };
+    send(&mut laptop, trash);
+    account.clock.advance(CADENCE);
+    send(&mut laptop, Command::SyncPass);
+    let mut phone = account.shell();
+    send(&mut phone, Command::SyncPass);
+    let restore = Command::Restore {
+        note_id: note_id.clone(),
+    };
+    send(&mut phone, restore);
+    account.clock.advance(CADENCE);
+    send(&mut phone, Command::SyncPass);
+    send(&mut laptop, Command::SyncPass);
+
+    let answer = send(
+        &mut laptop,
+        Command::DeleteForever {
+            note_id: note_id.clone(),
+        },
+    );
+
+    assert_eq!(
+        answer,
+        Reply::Refused {
+            failure: Failure::NoteNotInTrash {
+                note_id: note_id.clone(),
+            },
+        }
+    );
+    assert_eq!(shown_in(&mut laptop, &note_id), "the list");
+}
+
+#[test]
+fn deleting_forever_a_note_this_device_does_not_hold_is_refused() {
+    let account = TwoDevices::new();
+    let device = account.device();
+    let mut shell = keepclone_core::Application::new(device);
+
+    let answer = send(
+        &mut shell,
+        Command::DeleteForever {
+            note_id: "note-nobody-wrote".to_owned(),
+        },
+    );
+
+    assert_eq!(
+        answer,
+        Reply::Refused {
+            failure: Failure::NoSuchNote {
+                note_id: "note-nobody-wrote".to_owned(),
+            },
+        }
+    );
 }
 
 // ---- the events, and two devices ----------------------------------------

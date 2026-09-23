@@ -414,8 +414,9 @@ Empty trash:                    n DeleteForever through actOnEach, over
                                 the ids the view holds once the question
                                 is answered; the view paused for the run
                                 and drained once; a note gone elsewhere
-                                is counted as no longer there, and the
-                                rest go
+                                is counted as no longer there, a note
+                                the core refuses as restored is passed
+                                over in silence, and the rest go
 one tap, one send:              while a restore, a delete or an Empty
                                 trash is out, every card's buttons and
                                 Empty trash are off
@@ -424,15 +425,18 @@ one tap, one send:              while a restore, a delete or an Empty
 What a delete forever costs the copies forked off a note is not said:
 the core counts no fork descendants, and no Dart may.
 
-**`DeleteForever` does not check that the note is in the trash.** A
-note another device restores while the question is up would be
-destroyed on confirm if the screen sent what it was showing when it
-asked. So both questions are answered against the view as it is after
-the answer: Empty trash reads its ids then, and one card's delete sends
-nothing, and says the note is no longer in the trash, if the view no
-longer holds it. That narrows the window to the time one command takes;
-closing it is the core's — a `DeleteForever` that refuses a note not in
-the trash.
+**The core refuses to delete forever a note that is not in the
+trash.** A note restored while the question is up — here, or on a
+device whose restore this one has pulled — answers `NoteNotInTrash`
+and stays. Both questions are still answered against the view as it is
+after the answer: Empty trash reads its ids then, and one card's delete
+sends nothing, and says the note is no longer in the trash, if the view
+no longer holds it. What lands between that read and the command is the
+core's refusal: one card says "Restored on another device — not
+deleted."; Empty trash deletes the rest and says nothing of it, since
+the person asked for the trash to be empty and it is. A restore not yet
+pulled is ADR-0013's: the edit comes back as a copy, and the person is
+told.
 
 ### A trashed card's actions are packed, not predicted
 
