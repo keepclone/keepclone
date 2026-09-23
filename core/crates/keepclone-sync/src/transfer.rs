@@ -86,61 +86,72 @@ pub enum Downloaded {
     Ended(PassOutcome),
 }
 
-/// The addresses a step's calls moved, the ones the account refused as
-/// too large, and what stopped the step when something did.
-struct Moved {
-    addresses: Vec<String>,
-    refused: Vec<String>,
-    ended: Option<PassOutcome>,
-}
-
-impl Moved {
-    fn none() -> Self {
-        Self {
-            addresses: Vec::new(),
-            refused: Vec::new(),
-            ended: None,
-        }
-    }
+/// What the transfer pass that ran last moved, by address, each entry
+/// written as its row committed.
+///
+/// **Kept on the engine, not only returned**, because a pass that ends
+/// in an error has already committed what it moved: an upload the
+/// account confirmed, a 413 marked, bytes stored. A caller that redraws
+/// only on success would leave those pictures drawn as they were.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TransferMoved {
+    /// The account stored these, in the order they went.
+    pub uploaded: Vec<String>,
+    /// The account refused these as past its per-blob ceiling (a 413).
+    pub refused: Vec<String>,
+    /// The pass landed these on this device, in the order they came.
+    pub downloaded: Vec<String>,
 }
 
 impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// One transfer pass. A caller runs it beside [`SyncEngine::sync_pass`];
     /// when it is due is the shell's to decide.
+    ///
+    /// What it moved is also [`SyncEngine::last_transfer_moved`], on
+    /// either answer: an error ends the pass, and takes back nothing it
+    /// committed before it.
     pub async fn transfer_pass(
         &mut self,
     ) -> Result<TransferOutcome, SyncError> {
-        let mut outcome = TransferOutcome {
-            uploaded: Vec::new(),
-            refused: Vec::new(),
-            downloaded: Vec::new(),
-            freed: 0,
-            ended: PassOutcome::Completed,
-        };
+        self.transfer_moved = TransferMoved::default();
+        let (freed, ended) = self.transfer_steps().await?;
+        let moved = self.transfer_moved.clone();
+        Ok(TransferOutcome {
+            uploaded: moved.uploaded,
+            refused: moved.refused,
+            downloaded: moved.downloaded,
+            freed,
+            ended,
+        })
+    }
+
+    /// What the transfer pass that ran last moved. Cleared as a pass
+    /// starts, so one that ended before asking the server anything
+    /// answers nothing.
+    pub fn last_transfer_moved(&self) -> TransferMoved {
+        self.transfer_moved.clone()
+    }
+
+    /// The free, the uploads and the downloads: how many rows the free
+    /// let go of, and what stopped the pass.
+    async fn transfer_steps(
+        &mut self,
+    ) -> Result<(usize, PassOutcome), SyncError> {
         if let Some(stopped) = self.stopped()? {
-            outcome.ended = stopped;
-            return Ok(outcome);
+            return Ok((0, stopped));
         }
         let peer = self.peer;
-        outcome.freed = self
+        let freed = self
             .storage
             .transaction(|db| blobs::free_unnamed(db, peer))?;
         let named = self
             .storage
             .transaction(|db| blobs::addresses_notes_name(db, peer))?;
-        let uploads = self.upload_owed(&named).await?;
-        outcome.uploaded = uploads.addresses;
-        outcome.refused = uploads.refused;
-        if let Some(ended) = uploads.ended {
-            outcome.ended = ended;
-            return Ok(outcome);
+        if let Some(ended) = self.upload_owed(&named).await? {
+            return Ok((freed, ended));
         }
-        let downloads = self.download_missing().await?;
-        outcome.downloaded = downloads.addresses;
-        if let Some(ended) = downloads.ended {
-            outcome.ended = ended;
-        }
-        Ok(outcome)
+        let ended = self.download_missing().await?;
+        Ok((freed, ended.unwrap_or(PassOutcome::Completed)))
     }
 
     /// The deletes this device owes, first in `sync_pass` (ADR-0014 §5).
@@ -214,10 +225,9 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     async fn upload_owed(
         &mut self,
         named: &BTreeSet<String>,
-    ) -> Result<Moved, SyncError> {
-        let mut moved = Moved::none();
+    ) -> Result<Option<PassOutcome>, SyncError> {
         if self.account_state()? == AccountState::Full {
-            return Ok(moved);
+            return Ok(None);
         }
         for row in self.storage.transaction(blobs::pending)? {
             if !named.contains(&row.address) {
@@ -228,17 +238,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 .storage
                 .transaction(|db| blobs::bytes_of(db, &address))?;
             let Some(bytes) = held else { continue };
-            if let Some(ended) =
-                self.upload(&address, bytes, &mut moved).await?
-            {
-                moved.ended = Some(ended);
-                break;
+            if let Some(ended) = self.upload(&address, bytes).await? {
+                return Ok(Some(ended));
             }
             if self.account_state()? == AccountState::Full {
                 break;
             }
         }
-        Ok(moved)
+        Ok(None)
     }
 
     /// One `PUT`, and what its answer does to the row.
@@ -246,7 +253,6 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         &mut self,
         address: &str,
         bytes: Vec<u8>,
-        moved: &mut Moved,
     ) -> Result<Option<PassOutcome>, SyncError> {
         let now = self.clock.now_millis();
         let path = blob_path(address)?;
@@ -255,7 +261,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             // or not this call is what put them there.
             BlobExchange::Answered(_) => {
                 self.storage.transaction(|db| blobs::confirm(db, address))?;
-                moved.addresses.push(address.to_owned());
+                self.transfer_moved.uploaded.push(address.to_owned());
             }
             BlobExchange::Ended(ended) => return Ok(Some(ended)),
             // The row stays pending and the account becomes full: the
@@ -266,7 +272,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             BlobExchange::TooLarge => {
                 self.storage
                     .transaction(|db| blobs::mark_too_large(db, address))?;
-                moved.refused.push(address.to_owned());
+                self.transfer_moved.refused.push(address.to_owned());
             }
             // The debt goes and the address is remembered deleted. The
             // bytes stay until the edit that removed the picture
@@ -291,10 +297,11 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// (ADR-0014 §8): a note that is about to be deleted, or whose
     /// picture another device has already removed, would otherwise be
     /// downloaded on the way past.
-    async fn download_missing(&mut self) -> Result<Moved, SyncError> {
-        let mut moved = Moved::none();
+    async fn download_missing(
+        &mut self,
+    ) -> Result<Option<PassOutcome>, SyncError> {
         if !self.pulled_to_end {
-            return Ok(moved);
+            return Ok(None);
         }
         let peer = self.peer;
         let ordered = self
@@ -305,15 +312,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
                 continue;
             }
             match self.fetch_blob(&address).await? {
-                Downloaded::Bytes(_) => moved.addresses.push(address),
-                Downloaded::Ended(ended) => {
-                    moved.ended = Some(ended);
-                    break;
+                Downloaded::Bytes(_) => {
+                    self.transfer_moved.downloaded.push(address);
                 }
+                Downloaded::Ended(ended) => return Ok(Some(ended)),
                 _ => {}
             }
         }
-        Ok(moved)
+        Ok(None)
     }
 
     /// What a drawing is waiting on first, and then — on a device that

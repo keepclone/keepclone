@@ -1151,8 +1151,9 @@ NoticeRaised { notice }:
   one per copy this shell has not been told about, after a completed
   pass and on a Start
 AttachmentsArrived { hashes }:
-  one per transfer pass that downloaded something, naming exactly the
-  hashes it landed; none for a pass that downloaded nothing
+  one per transfer pass that downloaded something, refused ones
+  included, naming exactly the hashes it landed; none for a pass that
+  downloaded nothing
 StatusChanged:
   at most one, and only where the status or the schedule a shell would
   read back has actually moved
@@ -1210,6 +1211,26 @@ once per pass by `AttachmentsArrived`, by hash and with no note id — a
 tile is keyed on its hash, and the same picture may be drawn on a card,
 in an editor and in a viewer at once. A `NoteChanged` for it would
 redraw an editor that did not move.
+
+**A transfer pass refused with an error still announces what it
+moved.** Each upload's confirmation, each 413's mark and each
+download's bytes commit as they come, so a pass that ends in an error
+after one of them — a 507 whose storage read the server answers with a
+status no call reads, or a fault on this device — has moved pictures
+all the same, and a card or an editor redrawn only on success would
+draw them `Owed` until a later pass completes. The engine therefore
+keeps what the transfer moved as each row commits, cleared as the next
+one starts, and the account marks the open notes from that record
+whatever the engine answered. The reply is the refusal; the events are
+a transfer's — the views, the open notes naming a stored or refused
+address, the arrivals, the status — so a refused transfer that moved
+nothing redraws nothing, and one after a pass that moved does not
+announce that pass's pictures again. It enters no activity, which only
+a finished pass earns, and is not an attempt `last_attempt_failed`
+reads, which answers the record pass and the flush alone. No wire
+answer is followed by an error once a download has landed, only a
+fault on this device, so the arrivals of a refused transfer hold by
+construction: the outcome and the refusal read the same record.
 
 **A pass that changed no open note raises no `NoteChanged`**, so a shell
 is never told to redraw an editor that did not move. A note the pass

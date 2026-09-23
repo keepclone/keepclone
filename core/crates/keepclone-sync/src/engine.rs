@@ -22,7 +22,7 @@ use crate::status::{
     QuarantineDetail, SyncStatus,
 };
 use crate::store::{self, RecordRow};
-use crate::transfer::Wait;
+use crate::transfer::{TransferMoved, Wait};
 use crate::wire::RowKind;
 
 /// Where the server is, who this device is to it, and how long an edit
@@ -300,6 +300,9 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     pub(crate) refused_blobs: BTreeSet<String>,
     /// What the pass that ran last moved, cleared as each one starts.
     pub(crate) pass_moved: PassMoved,
+    /// What the transfer pass that ran last moved, cleared as each one
+    /// starts.
+    pub(crate) transfer_moved: TransferMoved,
 }
 
 impl<H: Http, C: Clock> SyncEngine<H, C> {
@@ -342,6 +345,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             wanted_blobs: BTreeMap::new(),
             refused_blobs: BTreeSet::new(),
             pass_moved: PassMoved::default(),
+            transfer_moved: TransferMoved::default(),
         };
         engine.forget_stale_upgrade()?;
         Ok(engine)
@@ -374,6 +378,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             wanted_blobs: self.wanted_blobs,
             refused_blobs: self.refused_blobs,
             pass_moved: self.pass_moved,
+            transfer_moved: self.transfer_moved,
         }
     }
 

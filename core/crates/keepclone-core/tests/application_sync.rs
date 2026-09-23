@@ -1311,3 +1311,158 @@ fn a_flush_after_a_refused_pass_does_not_announce_its_change_again() {
 
     assert!(note_events(&events).is_empty(), "{events:?}");
 }
+
+// ---- a refused transfer -------------------------------------------------
+
+/// A picture no ceiling here refuses and no account's room takes twice.
+fn a_large_png() -> Vec<u8> {
+    [PNG_HEADER, &[7; 4096]].concat()
+}
+
+/// A note attached through the vocabulary and left open, holding
+/// `bytes` as its one picture. Answers the note.
+fn an_open_note_holding(shell: &mut Shell, bytes: Vec<u8>) -> String {
+    let note_id = create_note(shell);
+    let open = Command::OpenNote {
+        note_id: note_id.clone(),
+    };
+    send(shell, open);
+    attach_bytes(shell, &note_id, bytes);
+    note_id
+}
+
+/// A transfer whose second upload the account answers 507, and whose
+/// storage read after it comes back with a status no call expects: the
+/// pass ends in an error with what it did before still committed.
+fn a_transfer_refused_at_the_full_account(
+    devices: &TwoDevices,
+    shell: &mut Shell,
+    command_id: u32,
+) -> (Reply, Vec<CoreEvent>) {
+    devices.server.answer_storage_reads_with(Some(418));
+    let answered = send_as(shell, command_id, Command::TransferPass);
+    devices.server.answer_storage_reads_with(None);
+    assert!(matches!(answered.0, Reply::Refused { .. }), "{answered:?}");
+    answered
+}
+
+/// The first note's picture stored, the second's refused at a full
+/// account, and the pass refused after it.
+#[test]
+fn a_refused_transfer_announces_the_open_note_whose_picture_it_stored() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    let view_id = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let (stored, _) = an_open_note_with_a_picture(&mut shell);
+    // Uploads go oldest first, and a tie in address order.
+    devices.clock.advance(1_000);
+    let waiting = an_open_note_holding(&mut shell, a_large_png());
+    let room = devices.server.total_bytes() + 512;
+    devices.server.set_limit_bytes(Some(room));
+
+    let (_, events) =
+        a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+
+    let stored_moved = CoreEvent::NoteChanged {
+        note_id: stored.clone(),
+        origin: Origin::Remote,
+    };
+    assert_eq!(note_events(&events), vec![&stored_moved], "{events:?}");
+    let view = position(&events, |event| {
+        matches!(event, CoreEvent::ViewChanged { view_id: id, .. }
+            if *id == view_id)
+    });
+    let note = position(&events, |event| *event == stored_moved);
+    let summary =
+        position(&events, |event| matches!(event, CoreEvent::StatusChanged));
+    assert!(view < note && note < summary, "{events:?}");
+    assert_eq!(in_note(&mut shell, &stored), Delivery::Delivered);
+    assert_eq!(in_note(&mut shell, &waiting), Delivery::Owed);
+}
+
+/// The same with the first picture refused by a 413: the refusal is
+/// committed, so its note is announced and reads it.
+#[test]
+fn a_refused_transfer_announces_the_open_note_whose_picture_it_refused() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let refused = an_open_note_holding(&mut shell, a_large_png());
+    devices.clock.advance(1_000);
+    an_open_note_with_a_picture(&mut shell);
+    devices.server.set_max_blob_bytes(1024);
+    let no_room = devices.server.total_bytes();
+    devices.server.set_limit_bytes(Some(no_room));
+
+    let (_, events) =
+        a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+
+    let refused_moved = CoreEvent::NoteChanged {
+        note_id: refused.clone(),
+        origin: Origin::Remote,
+    };
+    assert_eq!(note_events(&events), vec![&refused_moved], "{events:?}");
+    assert_eq!(in_note(&mut shell, &refused), Delivery::TooLarge);
+}
+
+/// Nothing committed, so nothing is redrawn: the account's full state
+/// is the only news, and it is the status's.
+#[test]
+fn a_refused_transfer_that_moved_nothing_announces_nothing_it_did_not_move() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    an_open_note_with_a_picture(&mut shell);
+    let no_room = devices.server.total_bytes();
+    devices.server.set_limit_bytes(Some(no_room));
+
+    let (_, events) =
+        a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+
+    let redrawn = |event: &&CoreEvent| {
+        matches!(
+            event,
+            CoreEvent::ViewChanged { .. }
+                | CoreEvent::NoteChanged { .. }
+                | CoreEvent::AttachmentsArrived { .. }
+        )
+    };
+    assert_eq!(events.iter().filter(redrawn).count(), 0, "{events:?}");
+}
+
+/// What the transfer before it moved was announced then: a refused one
+/// that moved nothing does not say it again.
+#[test]
+fn a_refused_transfer_does_not_announce_what_the_one_before_it_moved() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_with_a_picture(&mut shell);
+    send_as(&mut shell, 2, Command::TransferPass);
+    an_open_note_holding(&mut shell, a_large_png());
+    let no_room = devices.server.total_bytes();
+    devices.server.set_limit_bytes(Some(no_room));
+
+    let (_, events) =
+        a_transfer_refused_at_the_full_account(&devices, &mut shell, 3);
+
+    assert!(note_events(&events).is_empty(), "{events:?}");
+}
+
+/// The activity is what a finished pass earned: a refused transfer that
+/// stored a picture still enters none.
+#[test]
+fn a_refused_transfer_answers_the_refusal_and_enters_no_activity() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    an_open_note_with_a_picture(&mut shell);
+    devices.clock.advance(1_000);
+    an_open_note_holding(&mut shell, a_large_png());
+    let room = devices.server.total_bytes() + 512;
+    devices.server.set_limit_bytes(Some(room));
+
+    let (reply, _) =
+        a_transfer_refused_at_the_full_account(&devices, &mut shell, 2);
+
+    assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+    assert_eq!(status(&mut shell).activity, Activity::Idle);
+}

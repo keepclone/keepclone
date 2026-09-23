@@ -362,6 +362,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
     }
 
+    /// What the transfer pass that ran last moved, on either of its
+    /// answers: one that ended in an error has still committed what it
+    /// moved before the error.
+    pub fn last_transfer_moved(&self) -> TransferMoved {
+        self.engine.last_transfer_moved().into()
+    }
+
     /// Sends the record's rows held `rejected-permanently` once more;
     /// answers whether it released any, so a retry naming a record
     /// holding none can be told rather than answered silently.
@@ -472,6 +479,19 @@ pub struct TransferOutcome {
     /// a download and never a picture.
     pub freed: usize,
     pub ended: PassOutcome,
+}
+
+/// What the transfer pass that ran last moved, by address. Restated from
+/// the engine's own, which it writes as each row commits.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TransferMoved {
+    /// Pictures this device sealed that the account now holds.
+    pub uploaded: Vec<String>,
+    /// Pictures this device sealed that the account refused as too
+    /// large.
+    pub refused: Vec<String>,
+    /// Pictures the notes name that this device now holds.
+    pub downloaded: Vec<String>,
 }
 
 /// What the engine reports about the account on this device. Nothing in
@@ -754,6 +774,16 @@ impl From<keepclone_sync::PassOutcome> for AccountError {
                 min_api_version: keepclone_sync::wire::API_VERSION + 1,
             },
             Inner::Unreachable | Inner::Completed => Self::Unreachable,
+        }
+    }
+}
+
+impl From<keepclone_sync::TransferMoved> for TransferMoved {
+    fn from(moved: keepclone_sync::TransferMoved) -> Self {
+        Self {
+            uploaded: moved.uploaded,
+            refused: moved.refused,
+            downloaded: moved.downloaded,
         }
     }
 }

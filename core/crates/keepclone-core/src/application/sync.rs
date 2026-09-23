@@ -297,17 +297,19 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
     }
 
     /// One transfer pass: the pictures owed in either direction.
+    ///
+    /// A refused transfer answers the refusal and raises what it moved
+    /// before it, as a refused pass raises what its pull landed: the
+    /// rows are committed either way. It enters no activity, which only
+    /// a finished pass earns.
     pub(super) async fn transfer(&mut self) -> (Reply, Vec<CoreEvent>) {
         self.sync.last_transfer_at = Some(self.account.now_millis());
         let moved = match self.account.transfer_pass().await {
             Ok(moved) => moved,
             Err(error) => {
-                return (
-                    Reply::Refused {
-                        failure: refusal(error),
-                    },
-                    Vec::new(),
-                );
+                let failure = refusal(error);
+                let arrived = self.account.last_transfer_moved().downloaded;
+                return (Reply::Refused { failure }, self.transferred(arrived));
             }
         };
         let transfer = Transfer {

@@ -189,14 +189,21 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// written down as changed**, for [`Account::take_changed_open_notes`]
     /// to report: its pictures' delivery moved, so the note an editor
     /// draws did too. A download moves no note's answer and marks none.
+    ///
+    /// **The marks come from what the pass committed, however it
+    /// answered.** A pass that ends in an error — a storage read after a
+    /// 507 the server answers unclassified, a local fault — keeps every
+    /// upload and 413 before it, and an editor marked only on success
+    /// would draw those pictures owed until a later pass completes.
+    /// [`Account::last_transfer_moved`] says what that was.
     pub async fn transfer_pass(
         &mut self,
     ) -> Result<TransferOutcome, AccountError> {
-        let outcome: TransferOutcome =
-            self.engine.transfer_pass().await?.into();
-        self.mark_open_notes_naming(&outcome.uploaded);
-        self.mark_open_notes_naming(&outcome.refused);
-        Ok(outcome)
+        let answered = self.engine.transfer_pass().await;
+        let moved = self.engine.last_transfer_moved();
+        self.mark_open_notes_naming(&moved.uploaded);
+        self.mark_open_notes_naming(&moved.refused);
+        Ok(answered?.into())
     }
 
     /// Every open note naming one of `addresses` joins the notes a pass

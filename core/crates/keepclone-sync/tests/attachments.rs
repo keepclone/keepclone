@@ -356,6 +356,78 @@ fn the_outcome_names_the_address_a_413_refused_and_the_one_it_stored() {
     assert!(outcome.downloaded.is_empty());
 }
 
+/// A 507 whose storage read comes back with a status no call expects
+/// ends the pass in an error after the first upload committed: the
+/// engine still says what the pass moved, as the rows do.
+#[test]
+fn a_transfer_refused_after_an_upload_still_names_the_upload() {
+    let account = Account::new();
+    let mut device = account.device();
+    let first = device.create_note("a holiday");
+    let second = device.create_note("a birthday");
+    let stored = attach(&mut device, &first, b"small");
+    // Uploads go oldest first, and a tie in address order.
+    account.clock.advance(1_000);
+    attach(&mut device, &second, &[7; 4096]);
+    device.settle();
+    let room = account.server.total_bytes() + 512;
+    account.server.set_limit_bytes(Some(room));
+    account.server.answer_storage_reads_with(Some(418));
+
+    let answered = block_on(device.engine.transfer_pass());
+
+    assert!(
+        matches!(answered, Err(SyncError::UnexpectedStatus { status: 418 })),
+        "{answered:?}"
+    );
+    let moved = device.engine.last_transfer_moved();
+    assert_eq!(moved.uploaded, vec![stored.clone()]);
+    assert!(moved.refused.is_empty() && moved.downloaded.is_empty());
+    assert_eq!(
+        device.engine.blob_state(&stored).unwrap(),
+        Some(BlobState::Confirmed),
+    );
+}
+
+/// The outcome is read from the record, so the two cannot disagree.
+#[test]
+fn the_record_of_a_transfer_names_what_its_outcome_downloaded() {
+    let account = Account::new();
+    let mut laptop = account.device();
+    let note_id = laptop.create_note("a holiday");
+    attach(&mut laptop, &note_id, b"the picture");
+    laptop.settle();
+    transfer(&mut laptop);
+    let mut phone = account.device();
+    phone.pass();
+
+    let outcome = transfer(&mut phone);
+
+    let moved = phone.engine.last_transfer_moved();
+    assert_eq!(outcome.downloaded.len(), 1);
+    assert_eq!(moved.downloaded, outcome.downloaded);
+    assert_eq!(moved.uploaded, outcome.uploaded);
+}
+
+/// A pass that ends before the server is asked anything moved nothing,
+/// whatever the pass before it moved.
+#[test]
+fn a_transfer_that_asks_nothing_forgets_what_the_one_before_moved() {
+    let account = Account::new();
+    let mut device = account.device();
+    let note_id = device.create_note("a holiday");
+    attach(&mut device, &note_id, b"the picture");
+    device.settle();
+    assert_eq!(transfer(&mut device).uploaded.len(), 1);
+    account.server.answer_every_request_with(Some(401));
+    device.pass();
+
+    let outcome = transfer(&mut device);
+
+    assert_eq!(outcome.ended, PassOutcome::SignedOut);
+    assert!(device.engine.last_transfer_moved().uploaded.is_empty());
+}
+
 #[test]
 fn an_upload_the_account_answers_deleted_settles_the_debt() {
     let account = Account::new();

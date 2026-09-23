@@ -86,6 +86,7 @@ struct State {
     unreachable: bool,
     status: Option<u16>,
     push_status: Option<u16>,
+    storage_read_status: Option<u16>,
     lose_next_push_answer: bool,
     refused_records: HashMap<String, String>,
     requests: Vec<(Method, String)>,
@@ -298,6 +299,12 @@ impl FakeServer {
         self.0.borrow_mut().push_status = status;
     }
 
+    /// Every read of the account's storage, and nothing else, is
+    /// answered with `status` until `None`.
+    pub fn answer_storage_reads_with(&self, status: Option<u16>) {
+        self.0.borrow_mut().storage_read_status = status;
+    }
+
     /// The next push is stored and its answer never arrives.
     pub fn lose_next_push_answer(&self) {
         self.0.borrow_mut().lose_next_push_answer = true;
@@ -398,6 +405,11 @@ impl Http for FakeServer {
         }
         if let Some(status) = state.push_status
             && path == "/sync/push"
+        {
+            return Ok(answer(status, json!({"error": "injected"})));
+        }
+        if let Some(status) = state.storage_read_status
+            && path == "/account/storage"
         {
             return Ok(answer(status, json!({"error": "injected"})));
         }

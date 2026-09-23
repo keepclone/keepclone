@@ -196,7 +196,13 @@ remove_attachment(note_id, address) -> Edit:
 transfer_pass() -> TransferOutcome:
   the pass beside sync_pass. It names the addresses it uploaded, the
   ones a 413 refused and the ones it downloaded, and marks every open
-  note naming an uploaded or refused address as changed
+  note naming an uploaded or refused address as changed — on either
+  answer: a pass that ends in an error has committed what it moved
+  before it, and those notes are marked all the same
+last_transfer_moved() -> TransferMoved:
+  what the transfer pass that ran last moved, by address, on either
+  answer; the engine writes each entry as its row commits and clears
+  the record as a pass starts
 retry_refused_attachments():
   the user asked for a sync: the too-large marks go and every wait ends
 attachments_not_on_device() -> usize:
