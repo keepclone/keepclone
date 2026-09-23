@@ -178,6 +178,11 @@ void main() {
       find.text('The sort could not be changed. Try again.'),
       findsOneWidget,
     );
+    await _toggleTheLayout(tester);
+    expect(
+      find.text('The layout could not be changed. Try again.'),
+      findsOneWidget,
+    );
     await _walkTheDrawer(tester, refused: true);
   });
 
@@ -304,6 +309,13 @@ Future<void> _walkTheBatchBar(WidgetTester tester) async {
   await tester.pumpAndSettle();
   _nothingShows(tester);
   await tester.tap(find.text('Title'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+}
+
+/// Taps the list's column toggle: a write the core may refuse.
+Future<void> _toggleTheLayout(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('List view'));
   await tester.pumpAndSettle();
   _nothingShows(tester);
 }
@@ -542,6 +554,7 @@ FakeCoreClient _core({
             command is Command_SetArchived ||
             command is Command_TrashWindow ||
             command is Command_SetNoteSort ||
+            command is Command_SetNoteLayout ||
             command is Command_Labels)) {
       return const Reply.refused(failure: Failure.internal(message: _poison));
     }

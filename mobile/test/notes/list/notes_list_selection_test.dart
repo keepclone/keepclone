@@ -791,6 +791,51 @@ void main() {
     });
   });
 
+  group('the layout', () {
+    testWidgets('a second tap while the layout is being stored sends '
+        'nothing', (tester) async {
+      final keep = _Keep([_Note('a')]);
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetNoteLayout,
+      );
+      await _pumpOver(tester, withheld);
+
+      await tester.tap(find.byTooltip('List view'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('List view'));
+      await tester.pump();
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      check(
+        keep.core.commands.whereType<Command_SetNoteLayout>().length,
+      ).equals(1);
+    });
+
+    testWidgets('a layout stored after the screen went touches nothing', (
+      tester,
+    ) async {
+      final keep = _Keep([_Note('a')]);
+      final withheld = _Withholding(
+        keep.core,
+        (command) => command is Command_SetNoteLayout,
+      );
+      await _pumpOver(tester, withheld);
+      await tester.tap(find.byTooltip('List view'));
+      await tester.pump();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      check(tester.takeException()).isNull();
+      check(
+        keep.core.commands.whereType<Command_SetNoteLayout>().length,
+      ).equals(1);
+    });
+  });
+
   group('the destinations', () {
     testWidgets('Archive closes the notes and opens the archive, titled', (
       tester,

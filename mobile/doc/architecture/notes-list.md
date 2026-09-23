@@ -566,6 +566,18 @@ The sort sheet sends `SetNoteSort`, which writes this device's setting
 and re-sorts no open view; the screen then re-opens its view under the
 sort chosen. The sort already in force writes and re-opens nothing.
 
+The column toggle sends `SetNoteLayout`, this device's setting beside
+the sort, and the list is drawn in the other layout once the core has
+stored it: one column for `List`, two for `Grid`, in every destination,
+the trash included, as in Keep. The layout is read in the same
+`Settings` answer as the sort, and no card is drawn before that answer
+lands, so the first cards drawn are in the layout this device last
+chose; until then the toggle's icon is the default's. A settings read
+that is retried reads the layout again. A write the core refuses leaves the layout as it was and
+says so; a tap while a write is out is ignored, and a layout stored
+after the screen went touches nothing. No view is re-opened: the
+layout is drawing, and no projection hears of it.
+
 ## The trash is the same view under another filter
 
 The trash is `NotesDestination.trash`: the list's one `OpenNotesView`,

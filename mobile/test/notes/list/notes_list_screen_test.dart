@@ -51,6 +51,13 @@ final class _Account {
   int pinned;
   ViewSort sort = const ViewSort.manual();
 
+  /// This device's layout: what `Settings` answers and `SetNoteLayout`
+  /// stores, so a screen opened again reads what the last one chose.
+  NoteLayout layout = NoteLayout.grid;
+
+  /// A layout will not be stored.
+  var refusingLayout = false;
+
   var viewId = 'view-1';
 
   /// The account's labels, which a rename on the labels screen changes.
@@ -72,9 +79,13 @@ final class _Account {
             snapshotCadenceSeconds: 60,
             recoveryKitSaved: true,
           ),
-          device: DeviceSettings(noteSort: sort, noteLayout: NoteLayout.grid),
+          device: DeviceSettings(noteSort: sort, noteLayout: layout),
         ),
       ),
+      Command_SetNoteLayout() when refusingLayout => const Reply.refused(
+        failure: Failure.internal(message: 'no layout'),
+      ),
+      Command_SetNoteLayout(layout: final chosen) => _storeLayout(chosen),
       Command_OpenView() => Reply.viewOpened(viewId: viewId),
       Command_ViewCount() => Reply.counted(
         count: cards.length,
@@ -98,6 +109,11 @@ final class _Account {
 }
 
 extension on _Account {
+  Reply _storeLayout(NoteLayout chosen) {
+    layout = chosen;
+    return const Reply.done();
+  }
+
   /// What another device trashing [labelId] leaves behind: the entry,
   /// marked, and no event about it.
   void trashElsewhere(String labelId) => _trashLabel(labelId);
@@ -144,6 +160,9 @@ Future<void> _pump(WidgetTester tester, _Account account) async {
     ),
   );
 }
+
+double _cardWidth(WidgetTester tester) =>
+    tester.getSize(find.byType(NoteCard).first).width;
 
 void main() {
   testWidgets('an empty account says so and asks for no window', (
@@ -242,6 +261,22 @@ void main() {
     );
   });
 
+  testWidgets('a retried settings read opens in the layout it answers', (
+    tester,
+  ) async {
+    final account = _Account(cards: [_card('a')])
+      ..refusingSettings = true
+      ..layout = NoteLayout.list;
+    await _pump(tester, account);
+    account.refusingSettings = false;
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+
+    check(_cardWidth(tester)).isGreaterThan(_screen.width / 2);
+    expect(find.byTooltip('Grid view'), findsOneWidget);
+  });
+
   testWidgets('the packed height is what the sliver reports', (tester) async {
     // The builder delegate declines to estimate, so the grid falls back
     // to the layout's own extent. Scrolling past the end therefore
@@ -311,22 +346,91 @@ void main() {
     check(after.maxScrollExtent).isLessThan(wasAtTheEnd);
   });
 
-  testWidgets('the column toggle is the shell\'s and asks the core '
-      'nothing', (tester) async {
+  testWidgets('the list opens in the layout this device carries', (
+    tester,
+  ) async {
+    final account = _Account(
+      cards: [for (var index = 0; index < 6; index++) _card('n$index')],
+    )..layout = NoteLayout.list;
+
+    await _pump(tester, account);
+
+    check(_cardWidth(tester)).isGreaterThan(_screen.width / 2);
+    expect(find.byTooltip('Grid view'), findsOneWidget);
+  });
+
+  testWidgets('the column toggle stores the other layout, once, and '
+      'lays the list out in it', (tester) async {
     final account = _Account(
       cards: [for (var index = 0; index < 6; index++) _card('n$index')],
     );
     await _pump(tester, account);
-    final wide = tester.getSize(find.byType(NoteCard).first).width;
-    final sent = account.core.commands.length;
+    final twoColumns = _cardWidth(tester);
+    final from = account.core.commands.length;
 
     await tester.tap(find.byTooltip('List view'));
     await tester.pumpAndSettle();
 
+    final sent = account.core.commands.skip(from);
     check(
-      tester.getSize(find.byType(NoteCard).first).width,
-    ).isGreaterThan(wide);
-    check(account.core.commands.length).equals(sent);
+      sent.whereType<Command_SetNoteLayout>().single.layout,
+    ).equals(NoteLayout.list);
+    check(_cardWidth(tester)).isGreaterThan(twoColumns);
+    expect(find.byTooltip('Grid view'), findsOneWidget);
+  });
+
+  testWidgets('a layout the core will not store leaves the list as it '
+      'was, and says so', (tester) async {
+    final account = _Account(
+      cards: [for (var index = 0; index < 6; index++) _card('n$index')],
+    )..refusingLayout = true;
+    await _pump(tester, account);
+    final narrow = _cardWidth(tester);
+
+    await tester.tap(find.byTooltip('List view'));
+    await tester.pumpAndSettle();
+
+    check(_cardWidth(tester)).equals(narrow);
+    expect(find.byTooltip('List view'), findsOneWidget);
+    expect(
+      find.text('The layout could not be changed. Try again.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('after a refused layout the toggle stores the next one', (
+    tester,
+  ) async {
+    final account = _Account(
+      cards: [for (var index = 0; index < 6; index++) _card('n$index')],
+    )..refusingLayout = true;
+    await _pump(tester, account);
+    await tester.tap(find.byTooltip('List view'));
+    await tester.pumpAndSettle();
+    account.refusingLayout = false;
+
+    await tester.tap(find.byTooltip('List view'));
+    await tester.pumpAndSettle();
+
+    check(account.layout).equals(NoteLayout.list);
+    check(_cardWidth(tester)).isGreaterThan(_screen.width / 2);
+  });
+
+  testWidgets('the layout chosen is the one the list opens in next', (
+    tester,
+  ) async {
+    final account = _Account(
+      cards: [for (var index = 0; index < 6; index++) _card('n$index')],
+    );
+    await _pump(tester, account);
+    await tester.tap(find.byTooltip('List view'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pump(tester, account);
+
+    check(_cardWidth(tester)).isGreaterThan(_screen.width / 2);
+    expect(find.byTooltip('Grid view'), findsOneWidget);
   });
 
   testWidgets('the plus makes a note and opens the editor on it', (
@@ -605,6 +709,19 @@ void main() {
       check(
         account.core.commands.whereType<Command_CloseView>().single.viewId,
       ).equals('view-1');
+    });
+
+    testWidgets('the trash is drawn in the layout chosen under Notes', (
+      tester,
+    ) async {
+      final account = _Account(cards: [_card('a'), _card('b')]);
+      await _pump(tester, account);
+      await tester.tap(find.byTooltip('List view'));
+      await tester.pumpAndSettle();
+
+      await choose(tester, 'Trash');
+
+      check(_cardWidth(tester)).isGreaterThan(_screen.width / 2);
     });
 
     testWidgets('under Trash there is no plus and a long press selects '

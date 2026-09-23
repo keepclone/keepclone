@@ -29,8 +29,8 @@ import 'widgets/sort_order_sheet.dart';
 /// The screen the app opens on: this account's notes, as Keep lays them
 /// out, and every view the drawer reaches from it.
 ///
-/// It owns one [OpenNotesView], one [ScrollController], the column
-/// count, the destination showing and the selection. Which notes a view
+/// It owns one [OpenNotesView], one [ScrollController], the layout it
+/// draws in, the destination showing and the selection. Which notes a view
 /// holds, in what order and where the pinned section ends are none of
 /// its business — those are the core's, and this draws what a window of
 /// them answered (`mobile/doc/architecture/notes-list.md`).
@@ -71,9 +71,18 @@ class _NotesListScreenState extends State<NotesListScreen> {
   /// under it are replaced around it.
   final _scroll = ScrollController();
 
-  /// The shell's, not the core's, and not persisted (`F109`): the column
-  /// count changes nothing the core knows about.
-  var _columnCount = 2;
+  /// The layout every destination is drawn in: the device's own, read
+  /// at start and replaced only by a layout the core has stored.
+  core.NoteLayout _layout = core.NoteLayout.grid;
+
+  /// A layout is being stored: a tap meanwhile is ignored rather than
+  /// queued, since the write is one row and over in milliseconds.
+  var _storingLayout = false;
+
+  int get _columnCount => switch (_layout) {
+    core.NoteLayout.list => 1,
+    core.NoteLayout.grid => 2,
+  };
 
   /// The sort the view was opened under: the device's own, read at start
   /// and replaced only by a sort the core has stored.
@@ -127,10 +136,12 @@ class _NotesListScreenState extends State<NotesListScreen> {
     if (mounted) setState(() {});
   }
 
-  /// Reads this device's sort and opens the view under it.
+  /// Reads this device's sort and layout, and opens the view under the
+  /// sort.
   ///
   /// The sort is `Settings.device.noteSort` and nothing here decides it:
-  /// it feeds a projection the core owns (`F109`).
+  /// it feeds a projection the core owns (`F109`). The layout comes in
+  /// the same answer, so no card is drawn in a layout it then leaves.
   ///
   /// This is also the retry behind [_Trouble], so the flag it sets is
   /// cleared by the read that succeeds. A retry that left it standing
@@ -139,6 +150,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     try {
       final settings = await widget.core.settings();
       _sort = settings.device.noteSort;
+      _layout = settings.device.noteLayout;
     } on Object {
       if (mounted) setState(() => _couldNotStart = true);
       return;
@@ -529,6 +541,28 @@ class _NotesListScreenState extends State<NotesListScreen> {
     await _view.showAnother(sort: _sort, filter: _showing.filter);
   }
 
+  /// The column toggle: the core stores the other layout, and the list
+  /// is drawn in it once stored, as the sort is.
+  Future<void> _toggleLayout() async {
+    if (_storingLayout) return;
+    final chosen = switch (_layout) {
+      core.NoteLayout.grid => core.NoteLayout.list,
+      core.NoteLayout.list => core.NoteLayout.grid,
+    };
+    _storingLayout = true;
+    try {
+      await widget.core.setNoteLayout(chosen);
+    } on Object {
+      _say('The layout could not be changed. Try again.');
+      return;
+    } finally {
+      _storingLayout = false;
+    }
+    // Stored, but the list it would lay out went with the screen.
+    if (!mounted) return;
+    setState(() => _layout = chosen);
+  }
+
   /// A destination from the drawer: the view is closed and another
   /// opened under its filter. No route is pushed.
   ///
@@ -629,8 +663,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
   PreferredSizeWidget _listBar() => _ListAppBar(
     title: _showing.title,
     columnCount: _columnCount,
-    onToggleColumns: () =>
-        setState(() => _columnCount = _columnCount == 1 ? 2 : 1),
+    onToggleColumns: () => unawaited(_toggleLayout()),
     onSort: () => unawaited(_chooseSort()),
   );
 

@@ -98,6 +98,11 @@ extension CoreSync on CoreClient {
   Future<void> setNoteSort(ViewSort sort) =>
       doing(Command.setNoteSort(sort: sort));
 
+  /// This device's layout of every list view, the trash's included. No
+  /// pass carries it either.
+  Future<void> setNoteLayout(NoteLayout layout) =>
+      doing(Command.setNoteLayout(layout: layout));
+
   /// How many notes a shorter window would stop showing — the warning a
   /// settings screen draws before it shortens one.
   Future<int> trashDueUnder(int days) => reading(
