@@ -1099,6 +1099,8 @@ trap:
     - core/crates/keepclone-document/src/session.rs
     - core/crates/keepclone-document/src/loro/document.rs
     - core/crates/keepclone-core/src/account/labels.rs
+    - core/crates/keepclone-core/src/account/notes.rs
+    - core/crates/keepclone-document/src/account/labels.rs
 ```
 
 Every local commit is an undo step to Loro's `UndoManager`, including
@@ -1127,6 +1129,22 @@ leaves the typing step open. Measured on Loro 1.16: a commit outside
 undo inside an open group folds into no step and does not close the
 group, but the typing before it and after it undo as two steps. A
 strip that takes nothing off writes nothing, so it splits nothing.
+
+The strip keeps undo from bringing a purged id back, but not a step
+the person made before the purge that holds one: taking the label off
+the note, or adding it and undoing that. Loro restores such a step as
+it was, and can neither drop one step nor filter what it restores. So
+after every undo and redo that changed the note, `Account::edit_note`
+asks the labels record which ids the note carries end at a purge —
+own entry or alias chain (`Labels::purged_among`) — and strips those,
+outside undo and in the same write. The record is read before the
+rewind: a read that fails refuses the press with the session unmoved,
+where one failing after it would leave the undo done, the press
+refused, and the restored id written by the next edit. A step that held only such ids is
+spent: the press answers changed, shows nothing, and the next press
+reaches the step below. The strip is keyed on `purged`, not on
+resolving to nothing: an id this device does not know may be a label
+another device made that has not been pulled yet, and it stays.
 
 ### An undo stack may not outlive the history it stands on
 

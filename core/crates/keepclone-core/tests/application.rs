@@ -2441,3 +2441,157 @@ fn a_note_that_lost_a_merged_label_under_both_ids_reads_none() {
 
     assert_eq!(marks, vec![marked(&survivor, "work", LabelCoverage::None)]);
 }
+
+/// The ids the note's stored record holds, read with its editor closed.
+fn stored_ids(shell: Shell, note_id: &str) -> BTreeSet<String> {
+    let mut device = shell.into_account();
+    device.close_note(note_id).unwrap();
+    device.note(note_id).unwrap().labels
+}
+
+fn undo(note_id: &str) -> Command {
+    Command::Undo {
+        note_id: note_id.to_owned(),
+    }
+}
+
+fn redo(note_id: &str) -> Command {
+    Command::Redo {
+        note_id: note_id.to_owned(),
+    }
+}
+
+#[test]
+fn undoing_a_removal_after_a_purge_puts_no_id_of_the_label_back() {
+    let (mut shell, note_id, survivor) = an_open_note_carrying_a_merged_label();
+    assert_eq!(send(&mut shell, remove(&note_id, &survivor)), Reply::Done);
+    purged(&mut shell, &survivor);
+
+    let undone = send(&mut shell, undo(&note_id));
+
+    assert!(
+        matches!(undone, Reply::Edited { changed: true, .. }),
+        "the spent step answered {undone:?}"
+    );
+    let carried = stored_ids(shell, &note_id);
+    assert!(carried.is_empty(), "the undo put back {carried:?}");
+}
+
+#[test]
+fn undoing_a_removal_after_a_purge_pulled_from_elsewhere_puts_no_id_back() {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, alias) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&survivor, &alias]);
+    laptop.open_note(&note_id).unwrap();
+    let mut shell = keepclone_core::Application::new(laptop);
+    assert_eq!(send(&mut shell, remove(&note_id, &survivor)), Reply::Done);
+    account.clock.advance(CADENCE);
+    sync(&mut shell);
+    let mut phone = account.shell();
+    sync(&mut phone);
+    purged(&mut phone, &survivor);
+    account.clock.advance(CADENCE);
+    sync(&mut phone);
+    sync(&mut shell);
+
+    send(&mut shell, undo(&note_id));
+
+    let carried = stored_ids(shell, &note_id);
+    assert!(carried.is_empty(), "the undo put back {carried:?}");
+}
+
+/// A shell over a laptop holding open a note that carries no label, with
+/// nothing to undo yet; the note's id and a live label's.
+fn an_open_note_and_a_label() -> (Shell, String, String) {
+    let account = TwoDevices::new();
+    let (mut laptop, survivor, _) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[]);
+    laptop.open_note(&note_id).unwrap();
+    (keepclone_core::Application::new(laptop), note_id, survivor)
+}
+
+#[test]
+fn redoing_an_add_after_a_purge_puts_no_id_of_the_label_back() {
+    let (mut shell, note_id, label_id) = an_open_note_and_a_label();
+    let add = Command::AddLabel {
+        note_id: note_id.clone(),
+        label_id: label_id.clone(),
+    };
+    assert_eq!(send(&mut shell, add), Reply::Done);
+    send(&mut shell, undo(&note_id));
+    purged(&mut shell, &label_id);
+
+    let redone = send(&mut shell, redo(&note_id));
+
+    assert!(
+        matches!(redone, Reply::Edited { changed: true, .. }),
+        "the spent step answered {redone:?}"
+    );
+    let carried = stored_ids(shell, &note_id);
+    assert!(carried.is_empty(), "the redo put back {carried:?}");
+}
+
+#[test]
+fn the_undo_after_a_spent_one_reaches_the_edit_before_it_and_no_id() {
+    let (mut shell, note_id, survivor) = an_open_note_carrying_a_merged_label();
+    title_typed(&mut shell, &note_id, "oat ");
+    assert_eq!(send(&mut shell, remove(&note_id, &survivor)), Reply::Done);
+    purged(&mut shell, &survivor);
+    send(&mut shell, undo(&note_id));
+
+    let undone = send(&mut shell, undo(&note_id));
+
+    let (_, title, carried) = title_and_ids(shell, &note_id);
+    assert_eq!(title, "milk");
+    assert!(carried.is_empty(), "the undo put back {carried:?}");
+    assert!(
+        matches!(
+            undone,
+            Reply::Edited {
+                can_undo: false,
+                ..
+            }
+        ),
+        "the title edit was not the next step: {undone:?}"
+    );
+}
+
+#[test]
+fn an_id_the_labels_record_does_not_know_comes_back_with_its_undo() {
+    let account = TwoDevices::new();
+    let (mut laptop, _, _) = a_merged_label(&account);
+    let unknown = "a-label-this-device-has-not-pulled";
+    let note_id = a_note_carrying(&mut laptop, &[unknown]);
+    laptop.open_note(&note_id).unwrap();
+    let mut shell = keepclone_core::Application::new(laptop);
+    assert_eq!(send(&mut shell, remove(&note_id, unknown)), Reply::Done);
+
+    send(&mut shell, undo(&note_id));
+
+    let carried = stored_ids(shell, &note_id);
+    assert_eq!(carried, BTreeSet::from([unknown.to_owned()]));
+}
+
+#[test]
+fn a_trashed_label_taken_off_comes_back_with_its_undo_and_its_restore() {
+    let account = TwoDevices::new();
+    let (mut laptop, label_id, _) = a_merged_label(&account);
+    let note_id = a_note_carrying(&mut laptop, &[&label_id]);
+    laptop.open_note(&note_id).unwrap();
+    let mut shell = keepclone_core::Application::new(laptop);
+    assert_eq!(send(&mut shell, remove(&note_id, &label_id)), Reply::Done);
+    let trash = Command::TrashLabel {
+        label_id: label_id.clone(),
+    };
+    assert_eq!(send(&mut shell, trash), Reply::Done);
+
+    send(&mut shell, undo(&note_id));
+    let restore = Command::RestoreLabel {
+        label_id: label_id.clone(),
+    };
+    assert_eq!(send(&mut shell, restore), Reply::Done);
+
+    assert_eq!(chips(&mut shell), vec!["work".to_owned()]);
+    let carried = stored_ids(shell, &note_id);
+    assert_eq!(carried, BTreeSet::from([label_id]));
+}

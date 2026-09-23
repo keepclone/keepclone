@@ -315,6 +315,30 @@ fn an_alias_loop_resolves_to_none() {
 }
 
 #[test]
+fn only_ids_whose_chain_ends_at_a_purge_are_purged_among_those_asked() {
+    let mut labels = Labels::over(MapRecord::new(DEVICE));
+    labels.create("gone", "Gone", AT).unwrap();
+    labels.create("kept", "Kept", AT).unwrap();
+    let mut record = labels.into_record();
+    for (alias, into) in [("to-gone", "gone"), ("to-kept", "kept")] {
+        let value = MapValue::Text(format!("merged:{into}"));
+        record.set(alias, Some(value), AT).unwrap();
+    }
+    let mut labels = Labels::over(record);
+    labels.trash("kept", AT).unwrap();
+    labels.purge("gone", AT).unwrap();
+    let asked = ids(&["gone", "kept", "to-gone", "to-kept", "never-pulled"]);
+
+    let purged = labels.purged_among(&asked);
+
+    assert_eq!(purged, ids(&["gone", "to-gone"]));
+}
+
+fn ids(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+#[test]
 fn a_labels_record_republished_into_the_one_adopted_keeps_every_entry() {
     for peers in PEER_ORDERS {
         let (mut ours, mut adopted) = two_label_sets(peers);

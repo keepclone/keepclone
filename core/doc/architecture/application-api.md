@@ -947,7 +947,11 @@ from the note, and a note's undo is about the person's edits to it
 (ADR-0039 r9), as Keep's is. An undo step there would bring back ids
 that resolve to nothing: a press that shows no change, and writes the
 ids back onto the note on every device. The person's own last edit
-stays the next undo, and its redo brings back no id either.
+stays the next undo, and its redo brings back no id either. A step of
+the person's that holds the purged ids — the label taken off before the
+purge — is undone as Loro restores it, and the account strips the
+purged ids again in the same write: the press answers changed and
+shows nothing (`document.md`, the own-write trap).
 
 Merged and purged ids are in no list: an alias is not a label anybody
 chose, and a purged one has no name left to draw.

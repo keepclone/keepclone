@@ -135,6 +135,15 @@ impl Labels {
     /// with that entry's id. `None` for a purged label, an id this device
     /// does not know, and a chain that leaves what it knows or loops.
     pub fn resolve(&self, id: &str) -> Option<(String, LabelEntry)> {
+        self.chain_end(id)
+            .filter(|(_, entry)| *entry != LabelEntry::Purged)
+    }
+
+    /// Where `id`'s chain of aliases stops: the first entry that is no
+    /// alias, a purge included, with its id. `None` for an id this device
+    /// does not know, and a chain that leaves what it knows or loops.
+    /// Every reading of an alias goes through here.
+    fn chain_end(&self, id: &str) -> Option<(String, LabelEntry)> {
         let mut seen = BTreeSet::new();
         let mut current = id.to_owned();
         loop {
@@ -143,10 +152,25 @@ impl Labels {
             }
             match self.entry(&current)? {
                 LabelEntry::Merged { into } => current = into,
-                LabelEntry::Purged => return None,
                 entry => return Some((current, entry)),
             }
         }
+    }
+
+    /// The ids among `ids` whose entry, or chain of aliases, ends at a
+    /// purge: what a note may no longer carry (ADR-0018). An id this
+    /// device does not know is not among them — it may be a label not
+    /// pulled yet — and neither is a chain that leaves what it knows or
+    /// loops.
+    pub fn purged_among(&self, ids: &BTreeSet<String>) -> BTreeSet<String> {
+        ids.iter()
+            .filter(|id| self.ends_at_purge(id))
+            .cloned()
+            .collect()
+    }
+
+    fn ends_at_purge(&self, id: &str) -> bool {
+        matches!(self.chain_end(id), Some((_, LabelEntry::Purged)))
     }
 
     /// Creates a label under `id` (a random id the caller minted), and
