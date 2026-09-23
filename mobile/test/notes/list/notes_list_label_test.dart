@@ -50,7 +50,10 @@ final class _Keep {
           snapshotCadenceSeconds: 60,
           recoveryKitSaved: true,
         ),
-        device: DeviceSettings(noteSort: ViewSort.manual()),
+        device: DeviceSettings(
+          noteSort: ViewSort.manual(),
+          noteLayout: NoteLayout.grid,
+        ),
       ),
     ),
     // The drawer's answer, which the sheet must not be drawn from.

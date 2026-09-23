@@ -217,7 +217,10 @@ final class _Account {
             snapshotCadenceSeconds: 60,
             recoveryKitSaved: kitSaved,
           ),
-          device: const DeviceSettings(noteSort: ViewSort.manual()),
+          device: const DeviceSettings(
+            noteSort: ViewSort.manual(),
+            noteLayout: NoteLayout.grid,
+          ),
         ),
       ),
       Command_RecoveryKit() when refusingKit => const Reply.refused(

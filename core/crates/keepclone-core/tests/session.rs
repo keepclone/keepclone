@@ -17,8 +17,8 @@ mod support;
 
 use fake_server::FakeServer;
 use keepclone_core::application::{
-    Command, CoreEvent, Failure, LifecycleEvent, Operation, PassOutcome, Reply,
-    Transfer, ViewFilter, ViewSort,
+    Command, CoreEvent, Failure, LifecycleEvent, NoteLayout, Operation,
+    PassOutcome, Reply, Transfer, ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Application, DEVICE_TOKEN_ENTRY, Enrolment, KEYRING_ENTRY, NoAccountCause,
@@ -592,6 +592,35 @@ fn a_restart_after_an_own_sign_out_carries_no_cause() {
 
     assert_eq!(phase_events(&events), Vec::new(), "it starts where it was");
     assert_eq!(phase_of(&mut restarted), NO_ACCOUNT);
+}
+
+/// The layout lives in this device's rows, which a sign-out empties, so
+/// even the same account enrolled again opens on the grid.
+#[test]
+fn a_layout_does_not_outlive_a_sign_out() {
+    let server = FakeServer::new();
+    let device = Device::new(&server);
+    let mut shell = device.session();
+    enrolled(&mut shell);
+    opened(&mut shell);
+    let code = recovery_code(&device);
+    let layout = NoteLayout::List;
+    assert_eq!(
+        send(&mut shell, Command::SetNoteLayout { layout }),
+        Reply::Done
+    );
+    assert_eq!(send(&mut shell, Command::SignOut), Reply::Done);
+
+    let api_key = SecretString::from(server.mint_api_key());
+    let reply = enrol_with(&mut shell, &api_key, Some(&code));
+    assert!(matches!(reply, Reply::Enrolled { .. }), "{reply:?}");
+    opened(&mut shell);
+
+    let Reply::Settings { settings } = send(&mut shell, Command::Settings)
+    else {
+        panic!("the settings were refused");
+    };
+    assert_eq!(settings.device.note_layout, NoteLayout::Grid);
 }
 
 #[test]

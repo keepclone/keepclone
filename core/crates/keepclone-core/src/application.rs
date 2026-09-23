@@ -68,8 +68,8 @@ pub use messages::{
     CardPreview, CarriedLabel, ChecklistRow, Command, CoreEvent, Delivery,
     Device, DeviceSettings, Failure, Heading, Health, HeldRow, HoldReason,
     Label, LabelCoverage, LifecycleEvent, Line, Loudness, Mark, NoAccountCause,
-    Note, Notice, NoticeCause, Operation, Origin, PassOutcome, Phase,
-    PreviewLine, PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply,
+    Note, NoteLayout, Notice, NoticeCause, Operation, Origin, PassOutcome,
+    Phase, PreviewLine, PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply,
     RowKind, Schedule, ServerDescription, Settings, Severity, Span, Status,
     Transfer, ViewFilter, ViewSort,
 };
@@ -176,6 +176,11 @@ impl<H: Http, C: Clock + Clone + 'static> Application<H, C> {
             Command::HeldRows => self.held_rows(),
             Command::Notices => self.notices(),
             Command::Settings => self.settings(),
+            // **A write that moves nothing a shell draws from**, so it
+            // stays off the write half: following it would reproject
+            // every view and restate the status, and whatever time had
+            // moved would be answered under this command's id.
+            Command::SetNoteLayout { layout } => self.set_note_layout(layout),
             Command::TrashDueUnder { days } => self.trash_due_under(days),
             Command::Labels => self.labels(),
             Command::LabelsCarried { note_ids } => {

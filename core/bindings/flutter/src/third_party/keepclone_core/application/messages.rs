@@ -36,6 +36,9 @@ pub enum Origin {}
 pub enum ViewSort {}
 
 #[frb(non_opaque)]
+pub enum NoteLayout {}
+
+#[frb(non_opaque)]
 pub enum ViewFilter {}
 
 #[frb(non_opaque)]

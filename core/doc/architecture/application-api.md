@@ -106,6 +106,7 @@ settings:
   SetSnapshotCadenceSeconds(s)  -> Done, or OutOfRange
   MarkRecoveryKitSaved  -> Done
   SetNoteSort(sort)     -> Done
+  SetNoteLayout(layout) -> Done
   TrashDueUnder(days)   -> TrashDueUnder { count }
 labels:
   Labels                -> Labels { labels }
@@ -862,15 +863,34 @@ review screen that could not word it is worse than none.
 Settings:
   account:  trash_window_days, snapshot_cadence_seconds,
             recovery_kit_saved
-  device:   note_sort
+  device:   note_sort, note_layout
 ```
 
 **Which half a setting is in is the type's answer, not a convention.**
 An account setting rides the settings record and reaches every device; a
 device setting lives in this device's own `meta` rows and no pass
-carries it. The note sort is the core's because it feeds a projection;
-theme mode and column count stay in the shell, because they draw nothing
-the core owns.
+carries it.
+
+**The device half holds how this device arranges the account's list:**
+its order and its layout, grid or list. Both describe the notes of the
+account that is open, so both share that account's lifetime: they are
+read only while it is Open, and a sign-out, which empties the database,
+takes them with it. The sort feeds a projection, so `SetNoteSort` is a
+write every open view follows. The layout feeds none, so `SetNoteLayout`
+is answered beside the reads, off the write half: it moves no view and
+raises no event, even when time has moved something that the next
+command or pass will report. A layout is a choice between two rather than a column
+count, because how many columns a grid gets is the window's width, and
+that is the shell's to measure. A stored value this build cannot read
+falls back — the sort to last edited, the layout to the grid — rather
+than refusing the settings read.
+
+**The theme is not one of them.** Which brightness a screen paints in
+is the device's, not the account's: it holds on the welcome and sign-in
+screens, before any account opens, and after a sign-out. A setting read
+only while an account is Open, from a database a sign-out empties,
+cannot answer any of those, so the theme is platform glue in ADR-0038's
+sense and the shell keeps it (`mobile/doc/architecture/settings.md`).
 
 **A value is bounded, not drawn from a closed set.** The core refuses
 nothing a person could sensibly mean — a window of 1 to 365 days, a

@@ -72,7 +72,7 @@ final class _Account {
             snapshotCadenceSeconds: 60,
             recoveryKitSaved: true,
           ),
-          device: DeviceSettings(noteSort: sort),
+          device: DeviceSettings(noteSort: sort, noteLayout: NoteLayout.grid),
         ),
       ),
       Command_OpenView() => Reply.viewOpened(viewId: viewId),

@@ -341,6 +341,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Note dco_decode_note(dynamic raw);
 
   @protected
+  NoteLayout dco_decode_note_layout(dynamic raw);
+
+  @protected
   Notice dco_decode_notice(dynamic raw);
 
   @protected
@@ -776,6 +779,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Note sse_decode_note(SseDeserializer deserializer);
+
+  @protected
+  NoteLayout sse_decode_note_layout(SseDeserializer deserializer);
 
   @protected
   Notice sse_decode_notice(SseDeserializer deserializer);
@@ -1316,6 +1322,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_note(Note self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_note_layout(NoteLayout self, SseSerializer serializer);
 
   @protected
   void sse_encode_notice(Notice self, SseSerializer serializer);

@@ -12,7 +12,7 @@ mod support;
 mod two_devices;
 
 use keepclone_core::application::{
-    Command, CoreEvent, Failure, Reply, ViewFilter, ViewSort,
+    Command, CoreEvent, Failure, NoteLayout, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::{
     Application, Enrolment, KEYRING_ENTRY, MetaKey, MetaValue, Storage,
@@ -20,7 +20,7 @@ use keepclone_core::{
 use keepclone_crypto::keyring::Keyring;
 use support::{FakeSecureStore, temporary_location};
 use two_devices::{
-    CADENCE, FakeServer, ManualClock, Shell, TwoDevices, block_on, cards,
+    CADENCE, DAY, FakeServer, ManualClock, Shell, TwoDevices, block_on, cards,
     create_label, create_note, ids, label_names, labels, labels_rows,
     listed_devices, open_view, send, send_as, settings, status, sync,
     titled_note,
@@ -47,6 +47,11 @@ fn the_settings_say_which_half_is_the_accounts_and_which_this_devices() {
             oldest_first: false
         }
     );
+    assert_eq!(
+        answered.device.note_layout,
+        NoteLayout::Grid,
+        "a device that never chose a layout draws the grid"
+    );
 }
 
 #[test]
@@ -68,6 +73,15 @@ fn an_account_setting_reaches_the_other_device_and_a_device_setting_does_not() {
         ),
         Reply::Done
     );
+    assert_eq!(
+        send(
+            &mut here,
+            Command::SetNoteLayout {
+                layout: NoteLayout::List
+            }
+        ),
+        Reply::Done
+    );
     devices.clock.advance(CADENCE);
     sync(&mut here);
     sync(&mut there);
@@ -82,8 +96,96 @@ fn an_account_setting_reaches_the_other_device_and_a_device_setting_does_not() {
         "the sort is this device's and rides no record"
     );
     assert_eq!(
-        settings(&mut here).device.note_sort,
-        ViewSort::Title { z_to_a: true }
+        theirs.device.note_layout,
+        NoteLayout::Grid,
+        "the layout is this device's and rides no record"
+    );
+    let ours = settings(&mut here);
+    assert_eq!(ours.device.note_sort, ViewSort::Title { z_to_a: true });
+    assert_eq!(ours.device.note_layout, NoteLayout::List);
+}
+
+#[test]
+fn the_layout_survives_closing_and_reopening_the_account() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let installation = Installation::first(&server);
+    let mut shell = installation.shell(&clock);
+    let layout = NoteLayout::List;
+    assert_eq!(
+        send(&mut shell, Command::SetNoteLayout { layout }),
+        Reply::Done
+    );
+    drop(shell);
+
+    let mut reopened = installation.shell(&clock);
+
+    assert_eq!(settings(&mut reopened).device.note_layout, NoteLayout::List);
+}
+
+/// **A layout this build cannot read draws the grid** rather than
+/// refusing the settings: a list laid out the wrong way is a nuisance, a
+/// settings read that fails takes the whole screen with it.
+#[test]
+fn a_stored_layout_this_build_cannot_read_counts_as_the_grid() {
+    let server = FakeServer::new();
+    let clock = ManualClock::new();
+    let installation = Installation::first(&server);
+    let mut storage = Storage::open(&installation.location).unwrap();
+    storage
+        .meta_set("note_layout", r#"{"type":"masonry"}"#)
+        .unwrap();
+    storage.close().unwrap();
+
+    let mut shell = installation.shell(&clock);
+
+    assert_eq!(settings(&mut shell).device.note_layout, NoteLayout::Grid);
+}
+
+#[test]
+fn setting_the_layout_moves_no_view_and_raises_no_event() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    send_as(&mut shell, 1, Command::Start);
+    create_note(&mut shell);
+    let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
+    let before = cards(&mut shell, &view);
+    let layout = NoteLayout::List;
+
+    let (reply, events) =
+        send_as(&mut shell, 2, Command::SetNoteLayout { layout });
+
+    assert_eq!(reply, Reply::Done);
+    assert_eq!(events, Vec::new(), "a layout moves nothing a shell hears");
+    assert_eq!(cards(&mut shell, &view), before);
+}
+
+/// **A layout answers nothing that time moved.** A trashed note whose
+/// window ran out while the app sat idle is news for the next command
+/// that follows the views, never for a toggle of the layout, which would
+/// report it under its own command id.
+#[test]
+fn a_layout_toggle_leaves_an_expiry_that_time_brought_to_the_next_pass() {
+    let devices = TwoDevices::new();
+    let mut shell = devices.shell();
+    send_as(&mut shell, 1, Command::Start);
+    let note_id = create_note(&mut shell);
+    send(&mut shell, Command::Trash { note_id });
+    let trash = open_view(&mut shell, ViewSort::Manual, ViewFilter::Trash);
+    devices.clock.advance(8 * DAY);
+    let layout = NoteLayout::List;
+
+    let (_, toggled) =
+        send_as(&mut shell, 2, Command::SetNoteLayout { layout });
+    let (_, passed) = send_as(&mut shell, 3, Command::SyncPass);
+
+    assert_eq!(toggled, Vec::new(), "the toggle raised nothing");
+    assert!(
+        passed.iter().any(|event| matches!(
+            event,
+            CoreEvent::ViewChanged { view_id, .. } if *view_id == trash
+        )),
+        "the pass delivered the expiry: {passed:?}"
     );
 }
 

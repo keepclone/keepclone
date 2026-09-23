@@ -283,6 +283,12 @@ pub enum Command {
     SetNoteSort {
         sort: ViewSort,
     },
+    /// How this device lays out its list. This device's alone, as the
+    /// sort is; it feeds no projection, so no view moves and nothing is
+    /// raised.
+    SetNoteLayout {
+        layout: NoteLayout,
+    },
     /// How many notes a trash window of `days` would stop showing that
     /// the one in force still shows — what a settings screen warns with
     /// before it shortens the window.
@@ -857,6 +863,19 @@ pub enum ViewSort {
     LastEdited { oldest_first: bool },
     DateCreated { oldest_first: bool },
     Title { z_to_a: bool },
+}
+
+/// How the list lays its cards out: side by side, or one under another.
+///
+/// **A choice between two, not a column count.** How many columns a grid
+/// has is the width's answer, which the shell measures; what a person
+/// chooses is only whether the list is a grid at all — Keep's own
+/// toggle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum NoteLayout {
+    Grid,
+    List,
 }
 
 /// Which notes a view holds.
@@ -1463,6 +1482,7 @@ pub struct AccountSettings {
 #[serde(rename_all = "camelCase")]
 pub struct DeviceSettings {
     pub note_sort: ViewSort,
+    pub note_layout: NoteLayout,
 }
 
 /// One label, as a list draws it.

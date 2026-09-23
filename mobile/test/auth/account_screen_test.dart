@@ -390,7 +390,10 @@ Future<FakeCoreClient> _pump(
             snapshotCadenceSeconds: 60,
             recoveryKitSaved: kitSaved,
           ),
-          device: const DeviceSettings(noteSort: ViewSort.manual()),
+          device: const DeviceSettings(
+            noteSort: ViewSort.manual(),
+            noteLayout: NoteLayout.grid,
+          ),
         ),
       ),
       Command_RestoreKeys() => Reply.keysRestored(

@@ -92,7 +92,7 @@ final class _Keep {
           snapshotCadenceSeconds: 60,
           recoveryKitSaved: true,
         ),
-        device: DeviceSettings(noteSort: sort),
+        device: DeviceSettings(noteSort: sort, noteLayout: NoteLayout.grid),
       ),
     ),
     Command_Labels() => Reply.labels(labels: labels),

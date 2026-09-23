@@ -216,7 +216,10 @@ final class _Account {
       snapshotCadenceSeconds: 10,
       recoveryKitSaved: kitSaved,
     ),
-    device: const DeviceSettings(noteSort: ViewSort.manual()),
+    device: const DeviceSettings(
+      noteSort: ViewSort.manual(),
+      noteLayout: NoteLayout.grid,
+    ),
   );
 
   Reply _dueUnder(int days) {

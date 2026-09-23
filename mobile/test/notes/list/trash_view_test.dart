@@ -102,7 +102,10 @@ final class _Trash {
           snapshotCadenceSeconds: 60,
           recoveryKitSaved: true,
         ),
-        device: DeviceSettings(noteSort: ViewSort.manual()),
+        device: DeviceSettings(
+          noteSort: ViewSort.manual(),
+          noteLayout: NoteLayout.grid,
+        ),
       ),
     ),
     Command_TrashWindow() when refusingWindow => const Reply.refused(

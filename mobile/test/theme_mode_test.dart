@@ -110,7 +110,10 @@ FakeCoreClient _core({required Phase phase}) => FakeCoreClient(
           snapshotCadenceSeconds: 60,
           recoveryKitSaved: true,
         ),
-        device: DeviceSettings(noteSort: ViewSort.manual()),
+        device: DeviceSettings(
+          noteSort: ViewSort.manual(),
+          noteLayout: NoteLayout.grid,
+        ),
       ),
     ),
     Command_OpenView() => const Reply.viewOpened(viewId: 'view-1'),
