@@ -859,7 +859,7 @@ void main() {
       expect(find.byIcon(Icons.check_box), findsOneWidget);
     });
 
-    testWidgets('a tap opens the note read-only, and leaving it sends no '
+    testWidgets('a tap opens the note locked, and leaving it sends no '
         'operation for it', (tester) async {
       final trash = _Trash([_Note('a')]);
       await _pump(tester, trash.core);
@@ -869,8 +869,8 @@ void main() {
       await tester.pumpAndSettle();
 
       check(
-        tester.widget<NoteEditorScreen>(find.byType(NoteEditorScreen)),
-      ).has((screen) => screen.readOnly, 'readOnly').isTrue();
+        tester.widgetList<TextField>(find.byType(TextField)),
+      ).every((field) => field.has((it) => it.readOnly, 'readOnly').isTrue());
 
       await tester.enterText(find.byType(TextField).last, 'milk and eggs');
       await tester.pumpAndSettle();

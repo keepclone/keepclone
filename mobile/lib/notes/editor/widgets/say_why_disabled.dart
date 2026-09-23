@@ -52,6 +52,22 @@ void sayItCannotBeEdited(
     );
 }
 
+/// What an open note says once, when a trash made elsewhere reaches
+/// it, and the way back out.
+void sayItWasMovedToTrash(
+  BuildContext context, {
+  required VoidCallback restore,
+}) {
+  ScaffoldMessenger.of(context)
+    ..removeCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: const Text('This note was moved to Trash.'),
+        action: SnackBarAction(label: 'Restore', onPressed: restore),
+      ),
+    );
+}
+
 /// What a control that belongs to a later unit answers.
 Future<void> sayItIsNotBuiltYet(BuildContext context, String what) {
   return showDialog<void>(

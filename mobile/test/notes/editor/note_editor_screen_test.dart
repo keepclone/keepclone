@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -137,7 +139,7 @@ void main() {
 
   group('a trashed note refuses edits and says so', () {
     testWidgets('a tap on the note answers with a way out', (tester) async {
-      await _pump(tester, _Note(body: 'milk'), readOnly: true);
+      await _pump(tester, _Note(body: 'milk', trashedAt: 1));
 
       await tester.tap(find.byType(TextField).last);
       await tester.pumpAndSettle();
@@ -147,7 +149,7 @@ void main() {
     });
 
     testWidgets('the writing controls are greyed', (tester) async {
-      await _pump(tester, _Note(body: 'milk', canUndo: true), readOnly: true);
+      await _pump(tester, _Note(body: 'milk', canUndo: true, trashedAt: 1));
 
       check(_button(tester, 'Pin').onPressed).isNull();
       check(_button(tester, 'Archive').onPressed).isNull();
@@ -156,9 +158,227 @@ void main() {
     });
 
     testWidgets('its fields take no keyboard', (tester) async {
-      await _pump(tester, _Note(body: 'milk'), readOnly: true);
+      await _pump(tester, _Note(body: 'milk', trashedAt: 1));
       check(_bodyField(tester).readOnly).isTrue();
       check(_titleField(tester).readOnly).isTrue();
+    });
+
+    testWidgets("the sentence's Restore puts the note back and keeps it "
+        'open', (tester) async {
+      final note = _Note(body: 'milk', trashedAt: 1);
+      await _pump(tester, note);
+      await tester.tap(find.byType(TextField).last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(SnackBarAction, 'Restore'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Restore>()).length.equals(1);
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      check(_bodyField(tester).readOnly).isFalse();
+    });
+
+    testWidgets("the more sheet's Restore puts the note back and leaves", (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk', trashedAt: 1);
+      await _pumpPushed(tester, note);
+
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Restore'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Restore>()).length.equals(1);
+      expect(find.byType(NoteEditorScreen), findsNothing);
+    });
+  });
+
+  group('a note that could not be read', () {
+    testWidgets('says so in place of the note', (tester) async {
+      await _pump(tester, _Note(body: 'milk')..failsReads = 1);
+
+      expect(find.text(_couldNotOpen), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+    });
+
+    testWidgets('is read again by Try again, and then edits', (tester) async {
+      await _pump(tester, _Note(body: 'milk')..failsReads = 1);
+
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(_couldNotOpen), findsNothing);
+      check(_bodyField(tester).controller!.text).equals('milk');
+      check(_bodyField(tester).readOnly).isFalse();
+    });
+  });
+
+  group('a note trashed on another device locks in place', () {
+    testWidgets('the fields refuse input and let go of the focus', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await tester.tap(find.byType(TextField).last);
+      await tester.pump();
+
+      await _trashElsewhere(tester, note);
+
+      check(_bodyField(tester).readOnly).isTrue();
+      check(_titleField(tester).readOnly).isTrue();
+      check(_bodyField(tester).focusNode!.hasFocus).isFalse();
+    });
+
+    testWidgets("the more sheet becomes the trash's", (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+
+      await _trashElsewhere(tester, note);
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ListTile, 'Restore'), findsOneWidget);
+      expect(find.text('Delete forever'), findsOneWidget);
+      expect(find.text('Labels'), findsNothing);
+    });
+
+    testWidgets('the formatting strip closes', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await tester.tap(find.byType(TextField).last);
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('Formatting'));
+      await tester.pumpAndSettle();
+
+      await _trashElsewhere(tester, note);
+
+      expect(find.bySemanticsLabel('Bold'), findsNothing);
+      expect(find.bySemanticsLabel('Add'), findsOneWidget);
+    });
+
+    testWidgets('the formatting strip stays closed once the note is back', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await tester.tap(find.byType(TextField).last);
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('Formatting'));
+      await tester.pumpAndSettle();
+      await _trashElsewhere(tester, note);
+
+      note.trashedAt = null;
+      note.client.raise(_remoteChange);
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsLabel('Bold'), findsNothing);
+    });
+
+    testWidgets('the flip is said once', (tester) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+
+      await _trashElsewhere(tester, note);
+      expect(find.text(_movedToTrash), findsOneWidget);
+      _messenger(tester).removeCurrentSnackBar();
+      await tester.pumpAndSettle();
+      await _trashElsewhere(tester, note);
+
+      expect(find.text(_movedToTrash), findsNothing);
+    });
+
+    testWidgets('a note opened in the trash says nothing about moving', (
+      tester,
+    ) async {
+      await _pump(tester, _Note(body: 'milk', trashedAt: 1));
+      expect(find.text(_movedToTrash), findsNothing);
+    });
+
+    testWidgets('its Restore puts the note back and keeps it open', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _trashElsewhere(tester, note);
+
+      await tester.tap(find.widgetWithText(SnackBarAction, 'Restore'));
+      await tester.pumpAndSettle();
+
+      check(note.client.commands.whereType<Command_Restore>()).length.equals(1);
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      check(_bodyField(tester).readOnly).isFalse();
+    });
+
+    testWidgets('a restore on another device makes it editable again', (
+      tester,
+    ) async {
+      final note = _Note(body: 'milk');
+      await _pump(tester, note);
+      await _trashElsewhere(tester, note);
+
+      note.trashedAt = null;
+      note.client.raise(_remoteChange);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pumpAndSettle();
+
+      check(_bodyField(tester).readOnly).isFalse();
+      expect(find.text('Labels'), findsOneWidget);
+      expect(find.text('Delete forever'), findsNothing);
+    });
+
+    testWidgets('a word the keyboard holds open does not hold the lock '
+        'back: the fields lock, the keyboard goes and the word ends', (
+      tester,
+    ) async {
+      final note = _Note(body: 'Wond');
+      await _pump(tester, note);
+      await _composes(tester, 'Wond', const TextRange(start: 0, end: 4));
+
+      await _trashElsewhere(tester, note);
+
+      check(_bodyField(tester).readOnly).isTrue();
+      check(_bodyField(tester).focusNode!.hasFocus).isFalse();
+      check(_bodyField(tester).controller!.value.text).equals('Wond');
+      check(
+        _bodyField(tester).controller!.value.composing,
+      ).equals(TextRange.empty);
+      expect(find.text(_movedToTrash), findsOneWidget);
+    });
+  });
+
+  group('before the note is read', () {
+    testWidgets('a note opened in the trash is locked from the first frame, '
+        'without a word', (tester) async {
+      final note = _Note(body: 'milk', trashedAt: 1);
+      final gate = _Gate(note.client)..holdsReads = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NoteEditorScreen(core: gate, noteId: _noteId),
+        ),
+      );
+      addTearDown(note.client.close);
+
+      check(_bodyField(tester).readOnly).isTrue();
+      await tester.tap(find.byType(TextField).last);
+      await tester.pump();
+      expect(find.text(_cannotBeEdited), findsNothing);
+
+      gate.release();
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete forever'), findsOneWidget);
+    });
+
+    testWidgets('a note this screen made raises the keyboard once read', (
+      tester,
+    ) async {
+      await _pump(tester, _Note());
+
+      check(_bodyField(tester).focusNode!.hasFocus).isTrue();
+      check(tester.testTextInput.isVisible).isTrue();
     });
   });
 
@@ -283,8 +503,8 @@ void main() {
     testWidgets('a trashed note offers no sheet, from a chip or the menu', (
       tester,
     ) async {
-      final note = _Note(body: 'milk', labels: ['Work']);
-      await _pump(tester, note, readOnly: true);
+      final note = _Note(body: 'milk', labels: ['Work'], trashedAt: 1);
+      await _pump(tester, note);
 
       await tester.tap(
         find.widgetWithText(ActionChip, 'Work'),
@@ -476,19 +696,19 @@ void main() {
 
 // -------------------------------------------------------------------
 
-Future<void> _pump(
-  WidgetTester tester,
-  _Note note, {
-  bool readOnly = false,
-}) async {
+const _movedToTrash = 'This note was moved to Trash.';
+const _cannotBeEdited = 'Notes in Trash cannot be edited.';
+const _couldNotOpen = 'This note could not be opened.';
+
+const _remoteChange = CoreEvent.noteChanged(
+  noteId: _noteId,
+  origin: Origin.remote(),
+);
+
+Future<void> _pump(WidgetTester tester, _Note note) async {
   await CoreHarness(core: note.client).pump(
     tester,
-    (core) => NoteEditorScreen(
-      core: core,
-      noteId: _noteId,
-      readOnly: readOnly,
-      justCreated: true,
-    ),
+    (core) => NoteEditorScreen(core: core, noteId: _noteId, justCreated: true),
   );
 }
 
@@ -551,6 +771,16 @@ Future<void> _raiseRemote(WidgetTester tester, _Note note) async {
     await tester.pump();
   }
 }
+
+/// What a pass that pulled another device's trash raises.
+Future<void> _trashElsewhere(WidgetTester tester, _Note note) async {
+  note.trashedAt = 1;
+  note.client.raise(_remoteChange);
+  await tester.pumpAndSettle();
+}
+
+ScaffoldMessengerState _messenger(WidgetTester tester) =>
+    tester.state(find.byType(ScaffoldMessenger));
 
 /// The editor on a route of its own, so backing out has somewhere to go
 /// and the snackbar has somewhere to land.
@@ -629,6 +859,7 @@ final class _Note {
     this.title = '',
     this.labels = const [],
     this.canUndo = false,
+    this.trashedAt,
   }) {
     client = FakeCoreClient(answering: _answer);
   }
@@ -641,6 +872,14 @@ final class _Note {
 
   /// Where a held caret resolves to, in scalars, or null to refuse it.
   int? resolvesTo;
+
+  /// The trash stamp the next read answers; a restore clears it.
+  int? trashedAt;
+
+  /// How many of the next reads answer with a reply of the wrong kind,
+  /// which is trouble and not a refusal.
+  var failsReads = 0;
+
   final String title;
   final bool canUndo;
 
@@ -656,9 +895,8 @@ final class _Note {
   var refusesAddLabel = false;
 
   Reply _answer(Command command) => switch (command) {
-    Command_Note() => Reply.noteRead(
-      note: noteSaying(body, title: title, labels: labels, canUndo: canUndo),
-    ),
+    Command_Note() => _read(),
+    Command_Restore() => _restored(),
     Command_Edit() => Reply.edited(
       changed: true,
       automatic: false,
@@ -680,6 +918,27 @@ final class _Note {
     Command_RemoveLabel(:final labelId) => _label(labelId, on: false),
     _ => const Reply.done(),
   };
+
+  Reply _read() {
+    if (failsReads > 0) {
+      failsReads -= 1;
+      return const Reply.done();
+    }
+    return Reply.noteRead(
+      note: noteSaying(
+        body,
+        title: title,
+        labels: labels,
+        canUndo: canUndo,
+        trashedAt: trashedAt,
+      ),
+    );
+  }
+
+  Reply _restored() {
+    trashedAt = null;
+    return const Reply.done();
+  }
 
   Reply _made(String name) {
     labelsOnFile = [
@@ -726,5 +985,37 @@ final class _Note {
     return at == null
         ? const Reply.refused(failure: Failure.noSuchAnchor(anchorId: 1))
         : Reply.caretAt(at: at);
+  }
+}
+
+/// The shared fake with its reads of the note held back, so a test can
+/// look at the frames before the first one answers.
+final class _Gate implements CoreClient {
+  _Gate(this.inner);
+
+  final FakeCoreClient inner;
+  var holdsReads = false;
+  final _gates = <Completer<void>>[];
+
+  void release() {
+    holdsReads = false;
+    for (final gate in _gates) {
+      gate.complete();
+    }
+    _gates.clear();
+  }
+
+  @override
+  Stream<CoreEvent> get events => inner.events;
+
+  @override
+  Sent send(Command command) {
+    final sent = inner.send(command);
+    if (command is! Command_Note || !holdsReads) {
+      return sent;
+    }
+    final gate = Completer<void>();
+    _gates.add(gate);
+    return Sent(sent.commandId, gate.future.then((_) => sent.reply));
   }
 }

@@ -248,21 +248,15 @@ class _NotesListScreenState extends State<NotesListScreen> {
 
   /// A card's tap: the editor, or while selecting, in or out of the
   /// selection. The editor answers a note that is no longer there
-  /// itself, so nothing is checked here first.
-  ///
-  /// Under the trash the editor is told the note refuses edits, because
-  /// nothing it reads says the note is trashed.
+  /// itself, and reads whether it is in the trash off the note, so
+  /// nothing is checked or told here first.
   Future<void> _tapped(core.Card card) async {
     if (_selection.isSelecting) {
       _selection.toggle(card.id);
       return;
     }
     await _pushAndDrainOnReturn(
-      NoteEditorScreen(
-        core: widget.core,
-        noteId: card.id,
-        readOnly: _showing.isTrash,
-      ),
+      NoteEditorScreen(core: widget.core, noteId: card.id),
     );
   }
 

@@ -62,7 +62,6 @@ class OpenNoteEditor extends ChangeNotifier {
   OpenNoteEditor({
     required CoreClient core,
     required this.noteId,
-    this.readOnly = false,
     this.justCreated = false,
   }) : _core = _MineToo(core) {
     body.addListener(_bodyReported);
@@ -71,11 +70,6 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   final String noteId;
-
-  /// Whether this note refuses edits. A parameter and not a derivation:
-  /// the screen that opened the editor decides it, and nothing here
-  /// reads [Note.trashedAt].
-  final bool readOnly;
 
   /// Whether the screen that pushed this editor made the note. A note
   /// made here and left holding nothing is discarded, as Keep does; a
@@ -153,6 +147,11 @@ class OpenNoteEditor extends ChangeNotifier {
   var _disposed = false;
 
   Note? _note;
+
+  /// Whether the note as last drawn is in the trash. Set by [_show] and
+  /// by nothing else, so the lock lands where the reconcile lands:
+  /// after every keystroke already sent has been answered.
+  var _trashed = false;
   var _canUndo = false;
   var _canRedo = false;
   Object? _trouble;
@@ -163,6 +162,16 @@ class OpenNoteEditor extends ChangeNotifier {
   bool get canUndo => _canUndo;
   bool get canRedo => _canRedo;
   bool get isOpen => _note != null;
+
+  /// Whether the note as last drawn is in the trash, wherever it was
+  /// put there. A trashed note is read and never written.
+  bool get trashed => _trashed;
+
+  /// Whether a keystroke is taken: the note has been read and is not
+  /// in the trash. False before the first read too, because a note
+  /// opened from the trash must not take a character in the frames
+  /// before the read says where it is.
+  bool get acceptsEdits => isOpen && !_trashed;
   List<String> get labels => _note?.labels ?? const [];
   bool get pinned => _note?.pinned ?? false;
   bool get archived => _note?.archived ?? false;
@@ -172,8 +181,9 @@ class OpenNoteEditor extends ChangeNotifier {
   bool get showsCheckboxes => _note?.showsCheckboxes ?? false;
 
   /// Something that is not a state to recover from: the core is not
-  /// there, or it answered a reply this command cannot have. Never
-  /// swallowed — the screen says so.
+  /// there, or it answered a reply this command cannot have. The screen
+  /// draws it in place of the note when the first read fails; trouble
+  /// after the note is drawn is kept here and drawn nowhere yet.
   Object? get trouble => _trouble;
 
   /// What the field is showing, as the shell last accepted it.
@@ -276,7 +286,11 @@ class OpenNoteEditor extends ChangeNotifier {
   // ---------------------------------------------------------------
 
   void _bodyReported() {
-    if (body.isWritingFromCore || readOnly || _closed) {
+    if (body.isWritingFromCore || _closed) {
+      return;
+    }
+    if (!acceptsEdits) {
+      _putBackBody();
       return;
     }
     final next = body.value;
@@ -316,7 +330,11 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   void _titleReported() {
-    if (_writingTitle || readOnly || _closed) {
+    if (_writingTitle || _closed) {
+      return;
+    }
+    if (!acceptsEdits) {
+      _putBackTitle();
       return;
     }
     final delta = diffTexts(
@@ -342,6 +360,56 @@ class OpenNoteEditor extends ChangeNotifier {
         _wants(ReconcileReason.automatic);
       }
       _sendEdit(operation);
+    }
+  }
+
+  /// Every field as the note holds it, with no composing region: what
+  /// the lock leaves behind. A note that takes no edit has no word for
+  /// the keyboard to finish. The framework clears a region when its
+  /// field loses the focus, but that is the screen's move to make, and
+  /// the lock does not wait on it.
+  void _putBack() {
+    if (showsCheckboxes) {
+      rows.all.forEach(_putBackRow);
+    } else {
+      _putBackBody();
+    }
+    _putBackTitle();
+  }
+
+  /// A value the platform reported while the note takes no edit: it
+  /// is not sent, and the field goes back to what the note holds, its
+  /// region cleared. The fields are read-only by then, so this is the
+  /// value that crossed the lock on its way in.
+  void _putBackBody() {
+    if (body.text == _shown && !body.isComposing) {
+      return;
+    }
+    _generation += 1;
+    body.writeValue(
+      _shown,
+      body.selection.baseOffset,
+      composing: TextRange.empty,
+    );
+    _shownSelection = body.selection;
+  }
+
+  /// The title's counterpart of [_putBackBody].
+  void _putBackTitle() {
+    final was = title.value;
+    if (was.text == _shownTitle && !was.composing.isValid) {
+      return;
+    }
+    _writingTitle = true;
+    try {
+      title.value = TextEditingValue(
+        text: _shownTitle,
+        selection: TextSelection.collapsed(
+          offset: _caretCarried(was, _shownTitle, none: _shownTitle.length),
+        ),
+      );
+    } finally {
+      _writingTitle = false;
     }
   }
 
@@ -407,7 +475,7 @@ class OpenNoteEditor extends ChangeNotifier {
   /// position in the already-moved text — which is the raw offset the
   /// anchor exists to replace.
   void _holdCaret(int units) {
-    if (units < 0 || readOnly) {
+    if (units < 0 || !acceptsEdits) {
       return;
     }
     final at = scalarsBefore(_shown, units);
@@ -529,6 +597,7 @@ class OpenNoteEditor extends ChangeNotifier {
     bool caretAnswered = false,
   }) {
     _note = note;
+    _trashed = note.trashedAt != null;
     _canUndo = note.canUndo;
     _canRedo = note.canRedo;
     if (note.showsCheckboxes) {
@@ -539,6 +608,9 @@ class OpenNoteEditor extends ChangeNotifier {
     if (note.title != _shownTitle) {
       _shownTitle = note.title;
       _writeTitle(note.title);
+    }
+    if (_trashed) {
+      _putBack();
     }
     _notify();
   }
@@ -875,7 +947,7 @@ class OpenNoteEditor extends ChangeNotifier {
   /// first once this one is gone — and the core carries that anchor
   /// through the delete like any other edit.
   Future<void> deleteLine(int line) async {
-    if (readOnly) {
+    if (!acceptsEdits) {
       return;
     }
     final target = _caretAfterDeleting(line);
@@ -916,7 +988,7 @@ class OpenNoteEditor extends ChangeNotifier {
   }
 
   Future<void> _checklist(Operation operation, {int? view}) async {
-    if (readOnly) {
+    if (!acceptsEdits) {
       return;
     }
     await _operation(operation, view: view);
@@ -930,10 +1002,11 @@ class OpenNoteEditor extends ChangeNotifier {
   // ---------------------------------------------------------------
 
   void _rowReported(RowField row) {
-    if (row.controller.isWritingFromCore ||
-        readOnly ||
-        _closed ||
-        !rows.holds(row)) {
+    if (row.controller.isWritingFromCore || _closed || !rows.holds(row)) {
+      return;
+    }
+    if (!acceptsEdits) {
+      _putBackRow(row);
       return;
     }
     final next = row.controller.value;
@@ -991,13 +1064,30 @@ class OpenNoteEditor extends ChangeNotifier {
     _holdCaret(start + next.selection.baseOffset);
   }
 
+  /// A row's counterpart of [_putBackBody].
+  void _putBackRow(RowField row) {
+    if (row.controller.text == row.shown && !row.controller.isComposing) {
+      return;
+    }
+    _generation += 1;
+    row.controller.writeValue(
+      row.shown,
+      row.controller.selection.baseOffset,
+      composing: TextRange.empty,
+    );
+    row.shownSelection = row.controller.selection;
+  }
+
   static int _breaksIn(String text) => '\n'.allMatches(text).length;
 
   /// A row taking the focus from another is a caret move, even when the
   /// tap lands on the offset that row already had and so reports no
   /// value at all. Without it two items typed in turn undo as one.
   void _rowFocused(RowField row) {
-    if (!row.focusNode.hasFocus || readOnly || _closed || row == _caretRow) {
+    if (!row.focusNode.hasFocus ||
+        !acceptsEdits ||
+        _closed ||
+        row == _caretRow) {
       return;
     }
     _caretRow = row;
@@ -1026,7 +1116,7 @@ class OpenNoteEditor extends ChangeNotifier {
       return KeyEventResult.ignored;
     }
     final selection = row.controller.selection;
-    if (readOnly ||
+    if (!acceptsEdits ||
         _closed ||
         !rows.holds(row) ||
         row.controller.isComposing ||
@@ -1104,8 +1194,14 @@ class OpenNoteEditor extends ChangeNotifier {
 
   Future<String> createLabel(String name) => _core.createLabel(name);
 
+  /// Takes the note out of the trash and keeps it open. The lock goes
+  /// the way it came, through the read [_show] draws: [refresh] only
+  /// repaints, and the `NoteChanged` a restore raises is this editor's
+  /// own, which it does not answer.
   Future<void> restore() async {
     await _changed(() => _core.restore(noteId));
+    _wants(ReconcileReason.automatic);
+    _reconcileWhenReady();
   }
 
   /// The labels the account holds, for the `#` picker. Read when the
@@ -1161,7 +1257,7 @@ class OpenNoteEditor extends ChangeNotifier {
   /// One operation this screen asked for by name, awaited because
   /// nothing is being typed while a button is pressed.
   Future<void> _operation(Operation operation, {int? view}) async {
-    if (readOnly) {
+    if (!acceptsEdits) {
       return;
     }
     _inFlight += 1;
@@ -1186,7 +1282,7 @@ class OpenNoteEditor extends ChangeNotifier {
   /// Undo and redo: the core rewrote the body, so the field is written
   /// back from it.
   Future<void> _rewind(Future<Reply_Edited> Function() asked) async {
-    if (readOnly) {
+    if (!acceptsEdits) {
       return;
     }
     _inFlight += 1;

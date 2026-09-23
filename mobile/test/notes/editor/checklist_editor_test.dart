@@ -176,6 +176,31 @@ void main() {
       await _leave(editor);
     });
 
+    test('a trash landing while a row composes locks the rows and ends '
+        'its word', () async {
+      final core = _Core(_three());
+      final editor = await _opened(core);
+      _types(
+        editor.rows[2]!,
+        'eggsh',
+        composing: const TextRange(start: 4, end: 5),
+      );
+      await _settle();
+
+      core.note = checklistOf(
+        [lineSaying('milk'), lineSaying('bread'), lineSaying('eggsh')],
+        unchecked: [rowOf(0), rowOf(1), rowOf(2)],
+        trashedAt: 1,
+      );
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.acceptsEdits).isFalse();
+      check(editor.rows[2]!.controller.value.text).equals('eggsh');
+      check(editor.rows[2]!.controller.value.composing).equals(TextRange.empty);
+      await _leave(editor);
+    });
+
     test(
       'a row written with no anchor keeps its caret on its character',
       () async {

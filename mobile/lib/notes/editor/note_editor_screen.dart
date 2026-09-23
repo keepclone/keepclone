@@ -19,27 +19,25 @@ import 'widgets/note_label_chips.dart';
 import 'widgets/raise_keyboard_on_tap.dart';
 import 'widgets/say_why_disabled.dart';
 
-/// Writing one note.
+/// Writing one note, or reading one that is in the trash.
 ///
 /// Everything of the note is in one scroll view — Keep scrolls the
 /// title away with the body, and the chips belong under it. Only the
 /// app bar and the bottom strip are outside it.
+///
+/// Whether the note takes edits is read off the note, never handed in:
+/// a note trashed anywhere while it is open locks in place, and one
+/// restored anywhere edits again.
 class NoteEditorScreen extends StatefulWidget {
   const NoteEditorScreen({
     required this.core,
     required this.noteId,
-    this.readOnly = false,
     this.justCreated = false,
     super.key,
   });
 
   final CoreClient core;
   final String noteId;
-
-  /// Whether this note refuses edits. The screen that opened the editor
-  /// says so — a trash screen passes `true` — and nothing here derives
-  /// it from [Note.trashedAt].
-  final bool readOnly;
 
   /// Whether the screen that pushed this made the note, which is what
   /// decides whether leaving it empty discards it.
@@ -66,15 +64,20 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// read is out would open a second sheet.
   var _labelling = false;
 
+  /// Whether the note was in the trash when last drawn, or null before
+  /// the first read — which is what keeps a note opened in the trash
+  /// from being said to have moved there.
+  bool? _drawnTrashed;
+
   @override
   void initState() {
     super.initState();
     _editor = OpenNoteEditor(
       core: widget.core,
       noteId: widget.noteId,
-      readOnly: widget.readOnly,
       justCreated: widget.justCreated,
     );
+    _editor.addListener(_followTheTrash);
     _titleFocus.addListener(_titleFocusChanged);
     _bodyFocus.addListener(_redraw);
     _rowsFocus.addListener(_redraw);
@@ -86,7 +89,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 
   Future<void> _open() async {
     await _editor.open();
-    if (mounted && widget.justCreated && !widget.readOnly) {
+    if (mounted && widget.justCreated && _editor.acceptsEdits) {
       _bodyFocus.requestFocus();
     }
   }
@@ -157,17 +160,37 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     Navigator.of(context).pop();
   }
 
-  void _sayItCannotBeEdited() => sayItCannotBeEdited(
-    context,
-    restore: () => unawaited(_leave(restoring: true)),
-  );
+  void _sayItCannotBeEdited() =>
+      sayItCannotBeEdited(context, restore: _restoreHere);
+
+  /// A snackbar's Restore: the note comes back and stays open, as the
+  /// old client's did. The more sheet's Restore leaves instead.
+  void _restoreHere() => unawaited(_editor.restore());
+
+  /// The note went into the trash while it was open — another device
+  /// put it there, since this one pops when it trashes. The fields are
+  /// already read-only; the keyboard goes, the strip and the picker
+  /// close, and the move is said once. Coming back out says nothing.
+  void _followTheTrash() {
+    if (!_editor.isOpen) {
+      return;
+    }
+    final before = _drawnTrashed;
+    _drawnTrashed = _editor.trashed;
+    if (before != false || !_editor.trashed || !mounted) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    _formatting = false;
+    sayItWasMovedToTrash(context, restore: _restoreHere);
+  }
 
   // -----------------------------------------------------------------
   // The `#` picker
   // -----------------------------------------------------------------
 
   HashtagUnderCaret? get _hashtag {
-    if (widget.readOnly || !_bodyFocus.hasFocus) {
+    if (!_editor.acceptsEdits || !_bodyFocus.hasFocus) {
       return null;
     }
     final selection = _editor.body.selection;
@@ -279,7 +302,18 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
   }
 
+  /// Whether the first read failed. The fields refuse input until a
+  /// read answers, so without a word here they would sit empty and
+  /// locked with nothing said.
+  bool get _couldNotOpen => !_editor.isOpen && _editor.trouble != null;
+
+  /// What a greyed control answers a tap with: the trash's sentence on
+  /// a trashed note, nothing on one not read yet.
+  VoidCallback? get _onDisabledTap =>
+      _editor.trashed ? _sayItCannotBeEdited : null;
+
   Widget _scaffold(BuildContext context) {
+    final editing = _editor.acceptsEdits;
     return Scaffold(
       appBar: AppBar(
         scrolledUnderElevation: 0,
@@ -288,30 +322,31 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           _Pill(
             icon: _editor.pinned ? Icons.push_pin : Icons.push_pin_outlined,
             name: _editor.pinned ? 'Unpin' : 'Pin',
-            onPressed: widget.readOnly
-                ? null
-                : () => unawaited(_editor.setPinned(pinned: !_editor.pinned)),
-            onDisabledTap: widget.readOnly ? _sayItCannotBeEdited : null,
+            onPressed: editing
+                ? () => unawaited(_editor.setPinned(pinned: !_editor.pinned))
+                : null,
+            onDisabledTap: _onDisabledTap,
           ),
           _Pill(
             icon: _editor.archived ? Icons.unarchive : Icons.archive_outlined,
             name: _editor.archived ? 'Unarchive' : 'Archive',
-            onPressed: widget.readOnly
-                ? null
-                : () => unawaited(
+            onPressed: editing
+                ? () => unawaited(
                     _editor.setArchived(archived: !_editor.archived),
-                  ),
-            onDisabledTap: widget.readOnly ? _sayItCannotBeEdited : null,
+                  )
+                : null,
+            onDisabledTap: _onDisabledTap,
           ),
         ],
       ),
-      body: _note(context),
+      body: _couldNotOpen ? _CouldNotOpen(onRetry: _open) : _note(context),
       bottomNavigationBar: _AboveTheKeyboard(child: _strip()),
     );
   }
 
   Widget _note(BuildContext context) {
     final hashtag = _hashtag;
+    final readOnly = !_editor.acceptsEdits;
     final note = SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
@@ -324,7 +359,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 child: NoteTitleField(
                   controller: _editor.title,
                   focusNode: _titleFocus,
-                  readOnly: widget.readOnly,
+                  readOnly: readOnly,
                   onMoveToBody: _handOffToTheBody,
                 ),
               ),
@@ -333,7 +368,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                   padding: const EdgeInsets.only(top: 36),
                   child: ChecklistMenu(
                     anythingTicked: _anythingTicked,
-                    readOnly: widget.readOnly,
+                    readOnly: readOnly,
                     onSelected: (command) => unawaited(_run(command)),
                   ),
                 ),
@@ -343,16 +378,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             Focus(
               focusNode: _rowsFocus,
               canRequestFocus: false,
-              child: NoteChecklistBody(
-                editor: _editor,
-                readOnly: widget.readOnly,
-              ),
+              child: NoteChecklistBody(editor: _editor, readOnly: readOnly),
             )
           else
             NoteBodyField(
               controller: _editor.body,
               focusNode: _bodyFocus,
-              readOnly: widget.readOnly,
+              readOnly: readOnly,
             ),
           if (hashtag != null)
             InlineLabelPicker(
@@ -363,13 +395,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             ),
           NoteLabelChips(
             labels: _editor.labels,
-            readOnly: widget.readOnly,
+            readOnly: readOnly,
             onTap: () => unawaited(_openLabels()),
           ),
         ],
       ),
     );
-    if (widget.readOnly) {
+    if (_editor.trashed) {
       // A `Listener` and not a gesture: it never enters the arena, so
       // selecting and scrolling a trashed note still work.
       return Listener(onPointerUp: (_) => _sayItCannotBeEdited(), child: note);
@@ -414,7 +446,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   Widget _strip() {
-    if (_formatting && !widget.readOnly) {
+    if (_formatting && _editor.acceptsEdits) {
       return MarkupToolbar(
         heading: _editor.headingUnderCaret,
         onHeading: (heading) => unawaited(_editor.setHeading(heading)),
@@ -427,7 +459,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       canUndo: _editor.canUndo,
       canRedo: _editor.canRedo,
       canFormat: _caretInBody,
-      readOnly: widget.readOnly,
+      readOnly: !_editor.acceptsEdits,
+      trashed: _editor.trashed,
       showsCheckboxes: _editor.showsCheckboxes,
       onShowCheckboxes: () => unawaited(_editor.showCheckboxes()),
       onFormatting: () => setState(() => _formatting = true),
@@ -437,7 +470,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       onRestore: () => unawaited(_leave(restoring: true)),
       onDeleteForever: () => unawaited(_confirmDeleteForever()),
       onLabels: () => unawaited(_openLabels()),
-      onDisabledTap: widget.readOnly ? _sayItCannotBeEdited : null,
+      onDisabledTap: _onDisabledTap,
     );
   }
 
@@ -471,6 +504,37 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         Navigator.of(context).pop();
       }
     }
+  }
+}
+
+/// A first read that failed, in place of the note, and the one thing to
+/// do about it — the list's own answer to a read that failed.
+class _CouldNotOpen extends StatelessWidget {
+  const _CouldNotOpen({required this.onRetry});
+
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'This note could not be opened.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () => unawaited(onRetry()),
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

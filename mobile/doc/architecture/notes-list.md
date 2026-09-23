@@ -606,9 +606,9 @@ the window line:                TrashWindow's days, above the cards,
                                 permanent; no card carries a deadline
 sections:                       one masonry, no Pinned header; the
                                 pinned count is not read
-a tap:                          the editor with readOnly: true — the
-                                trash screen says so, rather than the
-                                editor reading the note's trashedAt
+a tap:                          the editor, as from the list; it
+                                reads the note's trashedAt and opens
+                                locked
 Empty trash:                    n DeleteForever through actOnEach, over
                                 the ids the view holds once the question
                                 is answered; the view paused for the run

@@ -13,6 +13,7 @@ class EditorBottomBar extends StatelessWidget {
     required this.canRedo,
     required this.canFormat,
     required this.readOnly,
+    required this.trashed,
     required this.showsCheckboxes,
     required this.onShowCheckboxes,
     required this.onFormatting,
@@ -32,7 +33,14 @@ class EditorBottomBar extends StatelessWidget {
   /// Whether the caret is in the body. Formatting with the caret in the
   /// title has nothing to act on.
   final bool canFormat;
+
+  /// Whether the writing controls are greyed: the note is in the trash,
+  /// or has not been read yet.
   final bool readOnly;
+
+  /// Whether the note is in the trash, which makes the more sheet the
+  /// trash's: Restore and Delete forever.
+  final bool trashed;
 
   /// Whether the note already shows its checkboxes, which takes the add
   /// sheet's `Checkboxes` row away: from there on the mode is managed,
@@ -151,7 +159,7 @@ class EditorBottomBar extends StatelessWidget {
       builder: (sheet) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          children: readOnly
+          children: trashed
               ? [
                   ListTile(
                     title: const Text('Restore'),

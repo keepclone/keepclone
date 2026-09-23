@@ -35,9 +35,10 @@ shell sends operations and draws answers.
 
 The list of notes, the trash screen, the label sheet, the palette, the
 sync strip and the picture grid are not here: they are their own
-slices, and what this one takes from them is a parameter. `readOnly`
-is the clearest case — the screen that opened the editor says which it
-is, rather than the editor deriving it from `Note.trashedAt`.
+slices, and what this one takes from them is a parameter. Whether
+the note is in the trash is not one of them: it is the note's own
+`Note.trashedAt`, read on every draw, so a note trashed on another
+device while it is open locks in place.
 
 ## Why `input/` is a directory and not three functions in the screen
 

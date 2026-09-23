@@ -367,6 +367,62 @@ carries on. Nothing else in the failure set is treated as a defect
 either — `OffsetOutOfRange`, `NoSuchLine` and `NoSuchAnchor` are all
 states the shell recovers from by re-reading, with nothing written.
 
+## A note in the trash is locked by the read that says so
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/note_editor_screen.dart
+```
+
+Whether the note takes edits is read off the note — `Note.trashedAt` —
+and nothing opening the editor says it. Two readings of the last note
+drawn carry it: `trashed`, and `acceptsEdits` (read, and not trashed).
+Every send gate reads `acceptsEdits`; the fields' `readOnly` is its
+negation; the trash's bar, the trash's more sheet and the sentence a
+tap answers with read `trashed`.
+
+**The stamp is taken in `_show` and nowhere else.** `_show` is where a
+reconcile lands, and a reconcile runs only once nothing is in flight
+and no keystroke moved the generation during the read — so the lock
+follows the last answered keystroke, and nothing new orders it.
+`refresh` repaints and leaves the stamp alone, which is why a restore
+made here asks for a reconcile rather than counting on it: the
+`NoteChanged` it raises is this editor's own.
+
+```yaml
+before the first read:  locked, silently — a note opened in the trash
+                        must not take a character in the frames before
+                        the read says where it is; the bar is greyed and
+                        a tap says nothing. A first read that fails says
+                        so in place of the note, with Try again, rather
+                        than leave the fields empty and locked
+a value after the lock: not sent; the field is written back to what the
+                        note holds, with no region. The fields are
+                        read-only by then, so this is only a value that
+                        crossed the lock
+a keystroke in flight:  a trash pulled while one is out is drawn once it
+                        is answered. A keystroke the core refuses because
+                        the note is already trashed is a refusal like
+                        any other: the reconcile drops it from the field
+                        and draws the lock with it
+a composition open:     does not hold the lock back, since no write-back
+                        waits for one. At the lock every field is put
+                        back to the note's text with its region cleared:
+                        the keyboard's word ends there. Its letters the
+                        core took stay in the trashed note; one it
+                        refused is dropped like any refused keystroke
+```
+
+The screen follows the flip: live to trashed takes the focus off every
+field (the keyboard goes), closes the formatting strip and the `#`
+picker, and says "This note was moved to Trash." once, with Restore. A
+note opened in the trash says nothing, and coming back out — a restore
+here or anywhere — unlocks silently with the keyboard down until a tap.
+A snackbar's Restore restores in place and keeps the editor open; the
+more sheet's Restore restores and leaves.
+
 ## What the markup strip can show, and what it cannot
 
 The heading controls draw which of the three is on; **the mark controls
@@ -616,7 +672,4 @@ not batched:   no operation is coalesced or debounced before it is sent.
                The typing undo step ends 1000 ms after its first edit or
                at any non-character operation, and that is the core's
                rule — a shell-side batch re-decides it
-not derived:   readOnly is a parameter of the screen: the screen that
-               opened the editor says which it is, and the editor does
-               not read it from the note's trashedAt
 ```

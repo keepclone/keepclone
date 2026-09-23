@@ -656,20 +656,238 @@ void main() {
     });
   });
 
-  test('a read-only note sends no operation at all', () async {
-    final core = _Core(body: 'milk');
-    final editor = OpenNoteEditor(
-      core: core.client,
-      noteId: _noteId,
-      readOnly: true,
+  group('a note in the trash takes no edit', () {
+    test('a keystroke before the first read is neither sent nor kept', () {
+      final core = _Core(body: 'milk');
+      final editor = OpenNoteEditor(core: core.client, noteId: _noteId);
+
+      _types(editor, 'x');
+
+      check(editor.acceptsEdits).isFalse();
+      check(core.client.commands.whereType<Command_Edit>()).isEmpty();
+      check(editor.body.text).equals('');
+      editor.dispose();
+    });
+
+    test('a note read as trashed sends nothing and keeps its text', () async {
+      final core = _Core(body: 'milk')..trashedAt = 1;
+      final editor = await _opened(core);
+
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+
+      check(editor.trashed).isTrue();
+      check(core.client.commands.whereType<Command_Edit>()).isEmpty();
+      check(editor.body.text).equals('milk');
+      await _leave(editor);
+    });
+
+    test('a trash another device made is drawn as the lock', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+
+      core.trashedAt = 1;
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.trashed).isTrue();
+      check(editor.acceptsEdits).isFalse();
+      await _leave(editor);
+    });
+
+    test('a restore another device made takes the lock away', () async {
+      final core = _Core(body: 'milk')..trashedAt = 1;
+      final editor = await _opened(core);
+
+      core.trashedAt = null;
+      core.raiseRemoteChange();
+      await _settle();
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+
+      check(editor.acceptsEdits).isTrue();
+      check(
+        _edits(core),
+      ).deepEquals([const Operation.insertText(at: 4, text: '!')]);
+      await _leave(editor);
+    });
+
+    test(
+      'the lock waits for the keystrokes in flight to be answered',
+      () async {
+        final core = _Core(body: 'milk');
+        final editor = await _opened(core);
+        core.withholds((command) => command is Command_Edit);
+        _types(editor, 'milk!', caret: 5);
+        core.body = 'milk!';
+
+        core.trashedAt = 1;
+        core.raiseRemoteChange();
+        await _settle();
+        check(editor.acceptsEdits).isTrue();
+
+        core.releaseWhatIsHeld();
+        await _settle();
+        check(editor.acceptsEdits).isFalse();
+        check(editor.body.text).equals('milk!');
+        await _leave(editor);
+      },
     );
-    await editor.open();
 
-    _types(editor, 'milk!', caret: 5);
-    await _settle();
+    test('a repaint that reads the trash does not lock ahead of the '
+        'keystrokes in flight', () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.withholds((command) => command is Command_Edit);
+      _types(editor, 'milk!', caret: 5);
+      core
+        ..body = 'milk!'
+        ..trashedAt = 1;
+      core.raiseRemoteChange();
 
-    check(core.client.commands.whereType<Command_Edit>()).isEmpty();
-    await _leave(editor);
+      await editor.setPinned(pinned: true);
+      await _settle();
+      check(editor.acceptsEdits).isTrue();
+
+      core.releaseWhatIsHeld();
+      await _settle();
+      check(editor.acceptsEdits).isFalse();
+      await _leave(editor);
+    });
+
+    test('a keystroke the core refuses because the note is already trashed '
+        "is dropped, and the field returns to the note's text", () async {
+      final core = _Core(body: 'milk');
+      final editor = await _opened(core);
+      core.trashedAt = 1;
+      core.refusesTheNextEdit(const Failure.internal(message: 'in the trash'));
+
+      _types(editor, 'milk!', caret: 5);
+      await _settle();
+
+      check(editor.body.text).equals('milk');
+      check(editor.acceptsEdits).isFalse();
+      await _leave(editor);
+    });
+
+    test('a value reported after the lock is not sent, and the fields show '
+        'the note', () async {
+      final core = _Core(body: 'milk')..title = 'Shop';
+      final editor = await _opened(core);
+      core.trashedAt = 1;
+      core.raiseRemoteChange();
+      await _settle();
+      final sent = core.client.commands.whereType<Command_Edit>().length;
+
+      _types(editor, 'milk!', caret: 5);
+      editor.title.value = const TextEditingValue(text: 'Shops');
+      await _settle();
+
+      check(core.client.commands.whereType<Command_Edit>()).length.equals(sent);
+      check(editor.body.text).equals('milk');
+      check(editor.title.text).equals('Shop');
+      await _leave(editor);
+    });
+
+    test(
+      'restoring here takes the lock away and keeps the note open',
+      () async {
+        final core = _Core(body: 'milk')..trashedAt = 1;
+        final editor = await _opened(core);
+
+        await editor.restore();
+        await _settle();
+
+        check(editor.acceptsEdits).isTrue();
+        check(_closes(core)).equals(0);
+        await _leave(editor);
+      },
+    );
+
+    group('a word the keyboard holds open', () {
+      test('does not hold the lock back, and ends at it', () async {
+        final core = _Core(body: 'milk');
+        final editor = await _opened(core);
+        _types(
+          editor,
+          'milk oat',
+          composing: const TextRange(start: 5, end: 8),
+        );
+        await _settle();
+
+        core
+          ..body = 'milk oat'
+          ..trashedAt = 1;
+        core.raiseRemoteChange();
+        await _settle();
+
+        check(editor.acceptsEdits).isFalse();
+        check(editor.body.value.text).equals('milk oat');
+        check(editor.body.value.composing).equals(TextRange.empty);
+        await _leave(editor);
+      });
+
+      test('in the title ends at the lock too', () async {
+        final core = _Core(body: 'milk');
+        final editor = await _opened(core);
+        _titles(editor, 'Shop', composing: const TextRange(start: 0, end: 4));
+        await _settle();
+
+        core
+          ..title = 'Shop'
+          ..trashedAt = 1;
+        core.raiseRemoteChange();
+        await _settle();
+
+        check(editor.title.value.text).equals('Shop');
+        check(editor.title.value.composing).equals(TextRange.empty);
+        await _leave(editor);
+      });
+
+      test('a letter added to it that the core refuses as trashed is '
+          "dropped, and the field shows the note's text", () async {
+        final core = _Core(body: 'milk');
+        final editor = await _opened(core);
+        _types(
+          editor,
+          'milk oat',
+          composing: const TextRange(start: 5, end: 8),
+        );
+        await _settle();
+        core
+          ..body = 'milk oat'
+          ..trashedAt = 1
+          ..refusesTheNextEdit(const Failure.internal(message: 'in the trash'));
+
+        _types(
+          editor,
+          'milk oats',
+          composing: const TextRange(start: 5, end: 9),
+        );
+        await _settle();
+
+        check(editor.acceptsEdits).isFalse();
+        check(editor.body.value.text).equals('milk oat');
+        check(editor.body.value.composing).equals(TextRange.empty);
+        await _leave(editor);
+      });
+
+      test('reported after the lock is put back without its region', () async {
+        final core = _Core(body: 'milk')..title = 'Shop';
+        final editor = await _opened(core);
+        core.trashedAt = 1;
+        core.raiseRemoteChange();
+        await _settle();
+
+        _types(editor, 'milk', composing: const TextRange(start: 0, end: 4));
+        _titles(editor, 'Shop', composing: const TextRange(start: 0, end: 4));
+        await _settle();
+
+        check(editor.body.value.composing).equals(TextRange.empty);
+        check(editor.title.value.composing).equals(TextRange.empty);
+        await _leave(editor);
+      });
+    });
   });
 
   test('an empty note this screen made is discarded on the way out', () async {
@@ -783,6 +1001,9 @@ final class _Core {
   String body;
   var title = '';
 
+  /// The trash stamp the next read answers; a restore clears it.
+  int? trashedAt;
+
   /// What the core would answer as the view of [body]: the count of
   /// changes this shell has not drawn.
   var view = 0;
@@ -810,8 +1031,16 @@ final class _Core {
         return const Reply.done();
       case Command_Note():
         return Reply.noteRead(
-          note: noteSaying(body, title: title, view: view),
+          note: noteSaying(
+            body,
+            title: title,
+            view: view,
+            trashedAt: trashedAt,
+          ),
         );
+      case Command_Restore():
+        trashedAt = null;
+        return const Reply.done();
       case Command_Edit():
         final refusal = _refusal;
         if (refusal != null) {

@@ -18,9 +18,10 @@ import 'note_fixture.dart';
 const _noteId = 'note-1';
 
 /// `milk` / `bread` / `eggs`, all unticked, in text order.
-Note _three() => checklistOf(
+Note _three({int? trashedAt}) => checklistOf(
   [lineSaying('milk'), lineSaying('bread'), lineSaying('eggs')],
   unchecked: [rowOf(0), rowOf(1), rowOf(2)],
+  trashedAt: trashedAt,
 );
 
 void main() {
@@ -656,12 +657,12 @@ void main() {
     });
   });
 
-  group('a note that refuses edits', () {
+  group('a note in the trash', () {
     testWidgets('draws its boxes and refuses them with the sentence', (
       tester,
     ) async {
-      final core = _Checklist(_ticked());
-      await _pump(tester, core, readOnly: true);
+      final core = _Checklist(_ticked(trashedAt: 1));
+      await _pump(tester, core);
 
       expect(find.byIcon(Icons.check_box), findsOneWidget);
       await tester.tap(find.byIcon(Icons.check_box_outline_blank).first);
@@ -674,7 +675,7 @@ void main() {
     testWidgets('offers no handle, no List item and no working menu', (
       tester,
     ) async {
-      await _pump(tester, _Checklist(_ticked()), readOnly: true);
+      await _pump(tester, _Checklist(_ticked(trashedAt: 1)));
 
       expect(find.byIcon(Icons.drag_indicator), findsNothing);
       expect(find.text('List item'), findsNothing);
@@ -688,7 +689,7 @@ void main() {
     });
 
     testWidgets('its rows take no keyboard', (tester) async {
-      await _pump(tester, _Checklist(_three()), readOnly: true);
+      await _pump(tester, _Checklist(_three(trashedAt: 1)));
       check(_fields(tester).every((field) => field.readOnly)).isTrue();
     });
   });
@@ -968,22 +969,17 @@ void main() {
 // -------------------------------------------------------------------
 
 /// `milk` unticked, `bread` ticked.
-Note _ticked() => checklistOf(
+Note _ticked({int? trashedAt}) => checklistOf(
   [lineSaying('milk'), lineSaying('bread', checked: true)],
   unchecked: [rowOf(0)],
   checked: [rowOf(1)],
+  trashedAt: trashedAt,
 );
 
-Future<void> _pump(
-  WidgetTester tester,
-  _Checklist core, {
-  bool readOnly = false,
-}) async {
-  await CoreHarness(core: core.client).pump(
-    tester,
-    (client) =>
-        NoteEditorScreen(core: client, noteId: _noteId, readOnly: readOnly),
-  );
+Future<void> _pump(WidgetTester tester, _Checklist core) async {
+  await CoreHarness(
+    core: core.client,
+  ).pump(tester, (client) => NoteEditorScreen(core: client, noteId: _noteId));
 }
 
 List<TextField> _fields(WidgetTester tester) =>
