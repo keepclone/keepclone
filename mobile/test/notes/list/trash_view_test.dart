@@ -920,6 +920,36 @@ void main() {
       expect(find.byType(NoteCard), findsNWidgets(2));
     });
 
+    testWidgets('a note opened while the run is out keeps the list quiet '
+        'until the run ends, then redraws once', (tester) async {
+      // The card's tap is not behind the run's busy guard, so the
+      // editor's pause nests inside the run's.
+      final trash = _Trash([_Note('a'), _Note('b')]);
+      final withheld = _Withholding(
+        trash.core,
+        (command) => command is Command_DeleteForever,
+      );
+      await _pump(tester, withheld);
+      final from = trash.core.commands.length;
+      await _emptyTheTrash(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Empty trash'));
+      await tester.pump();
+
+      await tester.tap(find.text('b'));
+      await tester.pumpAndSettle();
+      expect(find.byType(NoteEditorScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      check(trash.sentSince<Command_ViewCount>(from)).isEmpty();
+
+      withheld.release();
+      await tester.pumpAndSettle();
+
+      check(trash.sentSince<Command_ViewCount>(from)).length.equals(1);
+      expect(find.text('Nothing in Trash'), findsOneWidget);
+    });
+
     testWidgets('sends one DeleteForever per note and redraws once', (
       tester,
     ) async {

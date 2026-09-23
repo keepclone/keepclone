@@ -469,6 +469,36 @@ void main() {
     check(view.isPaused).isFalse();
   });
 
+  test('a route left under a standing pause leaves that pause standing, '
+      'and the last resume drains once', () async {
+    // A card tapped in the trash during Empty trash: the editor's
+    // resume must not lift the run's pause.
+    final account = _Account(cards: 2);
+    final view = await _opened(account);
+    addTearDown(view.dispose);
+    view.pause();
+    final sent = account.core.commands.length;
+
+    await view.pausedDuring(() async {
+      account.core.raise(
+        CoreEvent.viewChanged(
+          viewId: account.viewId,
+          from: 0,
+          to: 2,
+          origin: const Origin.local(commandId: 1),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    });
+
+    check(view.isPaused).isTrue();
+    check(account.core.commands.length).equals(sent);
+
+    await view.resume();
+    check(view.isPaused).isFalse();
+    check(account.core.commands.length).equals(sent + 2);
+  });
+
   test('the view is opened under the filter it is given', () async {
     final account = _Account(cards: 1);
     final view = OpenNotesView(core: account.core);
