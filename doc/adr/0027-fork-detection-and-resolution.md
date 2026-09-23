@@ -7,8 +7,8 @@ status: accepted
 built: partial
 built_note: >-
   the Dart client's gate and keep-both are built, and in the core the
-  copy a device behind the horizon makes (F098); no shell shows the core's
-  notice yet (F099, F100)
+  copy a device behind the horizon makes (F098); the web shell's copy
+  notice is not built (F099)
 decided: 2026-08-09
 revised: [2026-09-16, 2026-09-17]
 rationale:
