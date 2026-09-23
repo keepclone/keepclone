@@ -482,6 +482,33 @@ the drag:     a value (drag/checklist_drag.dart) over the rows measured
               sideways one Indent or Outdent. A screen reader gets Move
               up, Move down, Indent and Outdent on the handle, each only
               where it can be taken
+drawn:        the row in the hand in the route's overlay, the screen's
+              full width, on the note's ground with a drop shadow (a
+              faint halo in dark); a family folded into its head once
+              the drag runs vertically; the rows making room sliding for
+              180 ms; the note scrolled under a finger held at an edge;
+              the caret's handles and menu hidden at the lift, since
+              they sit in the overlay above the route, over the row
+the X:        never drawn by the drag — none on any row while it runs
+              vertically; sideways, the row in the hand keeps the X it
+              had when taken, in its own column, and no other row has one
+the drop:     drawn in its gap, at its level, until the note drawn after
+              the send replaces it; nothing lifts meanwhile
+```
+
+```text
+SD  a drop, held until the answer
+
+finger      body                    editor              core
+  │ up        │                        │                   │
+  ├──────────►│ held: row in its gap   │                   │
+  │           ├── drag(line, gap) ────►├── Edit ──────────►│
+  │           │                        │◄─ Edited ─────────┤
+  │           │◄─ send completes ──────┤  note unchanged:  │
+  │           │   wait for the next    ├── Note (reconcile)►│
+  │           │                        │◄─ note ───────────┤
+  │           │◄─ build: a new note ───┤                   │
+  │           │   let go; draw it      │                   │
 ```
 
 ### A gesture names the view it began in
@@ -606,14 +633,91 @@ regression `frontend/` hit (`frontend/doc/architecture/editor-screen.md`).
 So each row's whole subtree carries a `GlobalKey`, the drag measures
 those boxes once when it starts, and the rows are then only painted
 aside (`Transform.translate`): the layout does not move under the drag,
-so what it measured stays true until the drop.
+so what it measured stays true until the drop. The scroll since the
+lift is added back to the aim, so a note scrolled under a held finger
+re-aims as a moving finger does. `ReorderableListView` cannot hold the
+checked section, the context rows or `List item` (V13).
 
-**The handle wins the pointer on touch.** A pan recognizer on the handle
-would lose a vertical drag to the note's scroll view, whose slop is
-smaller; `ImmediateMultiDragGestureRecognizer` claims the gesture the
-moment it lands, which is what `ReorderableDragStartListener` does for
-the same reason. `ReorderableListView` itself cannot hold the checked
-section, the context rows or `List item` (V13).
+### The handle asks for no slop, or a note that scrolls keeps the drag
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/drag/dragging_row.dart
+```
+
+An immediate recognizer still waits for its slop before it claims the
+pointer, and a `RawGestureDetector` hands its recognizers no gesture
+settings, so the handle asks for `kTouchSlop` — 18 pixels. The note's
+scroll view reads the device's settings, 8 pixels on Android, and wins
+the arena ten pixels first: every vertical drag on a note long enough to
+scroll moves the note instead. A note that fits installs no scroll
+recognizer, which is why a short checklist drags and a long one does
+not. `RowHandle` sets `touchSlop: 0` on its recognizer. A test only sees
+this with the view's slop set below 18: at the default both ask for the
+same distance and the handle, first in the arena, wins anyway.
+
+### A family is folded in paint, never in layout
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/drag/checklist_drag.dart
+    - mobile/lib/notes/editor/note_checklist_body.dart
+```
+
+Keep carries a parent alone. Folded in layout, the note would shorten
+by the family's height the moment the drag turned vertical, and a note
+scrolled to its end would slide out from under the finger holding it.
+So the rows under the head keep their slots and draw nothing
+(`Visibility` keeping size, state and focus — one of them may hold the
+caret), and every row below them, `List item` and the checked section
+with them, is drawn up by their height (`foldedHeight`). The aim reads
+the rows where the fold draws them, and the gap is the head's height.
+
+### The row in the hand is the row itself, in the overlay
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/drag/dragging_row.dart
+    - mobile/lib/notes/editor/note_checklist_body.dart
+```
+
+Translated in place inside the column, the lifted row paints before
+every row after it, so dragged down it passes *under* them. It cannot
+be copied into an overlay either: its subtree holds the field, the focus
+node and the recognizer that is moving it, under one `GlobalKey`. An
+`OverlayPortal` keeps the element where it is — the focus tree, the
+theme and `Scrollable.of` still resolve — and paints its render object
+in the route's overlay, above the rows, across the screen's full width.
+The column keeps a box of the row's height in its slot. One portal
+controller is made per drag and shown before the portal is built, so
+nothing is shown or hidden from inside a build: the portal goes when
+the row stops being in the hand.
+
+### A drop is held until the note drawn after the send
+
+```yaml
+trap:
+  binds:
+    - mobile/lib/notes/editor/note_checklist_body.dart
+```
+
+The rows are drawn from the last answer, and a `Drag`, `Indent` or
+`Outdent` completes before the reconcile reads the note it made. Let go
+at the release, the row snaps back to its old place for one round trip
+and then jumps. So the drag's last picture — the row in its gap, one
+step in or out for a sideways drop — is kept, and let go in the build
+that draws the first note after the send completes, whatever that note
+says: the shell shows its request and never predicts the answer. The
+editor reads the note after every such send, so that note comes. A note
+drawn while the send was in flight does not let it go: nothing is read
+while an edit is in flight, so that one was read before the drop reached
+the core — another device's edit, or a return's answer — and still has
+the row at its old place. A send that throws lets it go at once, and a
+note that stops taking edits ends the drag in that build — its handles
+are gone, and the recognizer they held never reports the end.
 
 ### A row that goes is disposed a change later
 

@@ -23,6 +23,12 @@ import 'widgets/checklist_row.dart';
 /// it holds the focus: a lazy list disposes a row that scrolls out of
 /// its cache, and the keyboard goes with it. A note is a handful of
 /// items, and the one field this replaces was never lazy either.
+///
+/// **A drop is drawn where it was let go until the answer is.** The
+/// release sends one `Drag`, `Indent` or `Outdent` and keeps the drag's
+/// last picture — the row in its gap, at its level — until the first
+/// note drawn after the send completes, which replaces it whatever it
+/// says. Nothing is lifted meanwhile.
 class NoteChecklistBody extends StatefulWidget {
   const NoteChecklistBody({
     required this.editor,
@@ -38,11 +44,35 @@ class NoteChecklistBody extends StatefulWidget {
 }
 
 class _NoteChecklistBodyState extends State<NoteChecklistBody> {
+  /// `frontend/`'s figure for a note scrolled under a held drag.
+  static const _autoScrollVelocity = 50.0;
+
   var _folded = false;
   ChecklistDrag? _drag;
 
-  /// The view the rows were drawn from when the drag was lifted.
+  /// The line of the row in the hand, and the view the rows were drawn
+  /// from when it was lifted.
+  int? _liftedLine;
   int? _liftedIn;
+
+  /// Where the lifted row stood when it was taken, and the portal that
+  /// carries it above the others; one per drag.
+  Rect? _slot;
+  OverlayPortalController? _portal;
+
+  /// Whether the lifted row's `X` was drawn when it was taken.
+  var _clearAtLift = false;
+
+  ScrollableState? _scrollable;
+  EdgeDraggingAutoScroller? _autoScroller;
+  var _scrollAtLift = 0.0;
+
+  /// Whether the drag has been dropped and its picture is being held.
+  var _held = false;
+
+  /// The editor's note when the drop's send completed; the next one
+  /// drawn is the answer, and lets the picture go.
+  Note? _noteWhenSent;
 
   /// The row each line stands in, so a row keeps its element — and its
   /// field keeps the focus — when a tick sends it to the other section,
@@ -54,11 +84,24 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
   GlobalKey _keyOf(int line) => _rowKeys.putIfAbsent(line, GlobalKey.new);
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scrollable = Scrollable.maybeOf(context);
+  }
+
+  @override
+  void dispose() {
+    _autoScroller?.stopAutoScroll();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final note = _editor.note;
     if (note == null) {
       return const SizedBox.shrink();
     }
+    _letGoOnceAnswered(note);
     final ticked = note.checkedRows.where((row) => !row.context).length;
     // The fold belongs to a section on screen (V5): once the section is
     // gone, the next one opens unfolded, as it does when the note opens.
@@ -70,19 +113,43 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
       children: [
         for (final (index, row) in note.uncheckedRows.indexed)
           _unchecked(note, index, row),
-        if (!widget.readOnly)
-          AddListItemRow(onTap: () => unawaited(_editor.appendItem())),
-        if (ticked > 0)
-          CheckedSectionHeader(
-            count: ticked,
-            folded: _folded,
-            onToggle: () => setState(() => _folded = !_folded),
+        ShiftedBy(
+          shift: _drag?.tailShift ?? 0,
+          slides: _sliding,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!widget.readOnly)
+                AddListItemRow(onTap: () => unawaited(_editor.appendItem())),
+              if (ticked > 0)
+                CheckedSectionHeader(
+                  count: ticked,
+                  folded: _folded,
+                  onToggle: () => setState(() => _folded = !_folded),
+                ),
+              if (ticked > 0 && !_folded)
+                for (final row in note.checkedRows) _checked(note, row),
+            ],
           ),
-        if (ticked > 0 && !_folded)
-          for (final row in note.checkedRows) _checked(note, row),
+        ),
       ],
     );
   }
+
+  /// Ends the drag in the build that draws what replaces it: the answer
+  /// to the drop, or a note that no longer takes edits — whose handles
+  /// are gone, and with them the gesture that would have ended it.
+  void _letGoOnceAnswered(Note note) {
+    if (_drag == null) {
+      return;
+    }
+    final sent = _noteWhenSent;
+    if (widget.readOnly || (sent != null && !identical(note, sent))) {
+      _letGo();
+    }
+  }
+
+  bool get _sliding => _drag != null && !_held;
 
   Widget _unchecked(Note note, int index, ChecklistRow row) {
     final field = _editor.rows.drawing(row.line);
@@ -90,21 +157,13 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
       return const SizedBox.shrink();
     }
     final drag = _drag;
-    final lifted =
-        drag != null &&
-        index >= drag.lifted &&
-        index <= drag.lifted + drag.carried;
+    final lifted = drag != null && row.line == _liftedLine;
     return DraggingRow(
       key: ValueKey(('unchecked', row.line)),
-      offset: drag == null
-          ? Offset.zero
-          : Offset(
-              index == drag.lifted
-                  ? drag.sidewaysBy(ChecklistColumns.indent)
-                  : 0,
-              drag.shiftOf(index),
-            ),
-      lifted: lifted,
+      shift: _shiftOf(drag, index, lifted: lifted),
+      slides: _sliding,
+      hidden: drag?.hides(index) ?? false,
+      hand: lifted && !_held ? _inHand(drag) : null,
       child: KeyedSubtree(
         key: _keyOf(row.line),
         child: ChecklistRowView(
@@ -113,12 +172,37 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
           nested: row.parent != null,
           readOnly: widget.readOnly,
           handle: widget.readOnly ? null : _handle(note, index, row),
+          sideways: lifted ? _sidewaysOf(drag) : 0,
+          showsClear: _clearShown(drag, lifted: lifted),
           onTick: () =>
               unawaited(_editor.setChecked(field.line, checked: true)),
           onClear: () => unawaited(_editor.deleteLine(field.line)),
         ),
       ),
     );
+  }
+
+  double _shiftOf(ChecklistDrag? drag, int index, {required bool lifted}) {
+    if (drag == null) {
+      return 0;
+    }
+    return lifted ? drag.restingShift : drag.shiftOf(index);
+  }
+
+  double _sidewaysOf(ChecklistDrag drag) => _held
+      ? drag.restingSideways(ChecklistColumns.indent)
+      : drag.sidewaysBy(ChecklistColumns.indent);
+
+  InHand _inHand(ChecklistDrag drag) =>
+      InHand(portal: _portal!, slot: _slot!, top: drag.handTop);
+
+  /// The drag never draws an `X`: none while it runs vertically, and
+  /// otherwise only the one the row in the hand had when it was taken.
+  bool? _clearShown(ChecklistDrag? drag, {required bool lifted}) {
+    if (drag == null) {
+      return null;
+    }
+    return lifted && drag.axis != DragAxis.vertical && _clearAtLift;
   }
 
   Widget _checked(Note note, ChecklistRow row) {
@@ -153,7 +237,7 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
     final below = gapBelow(drawn, index);
     return RowHandle(
       onStart: () => _lift(note, index),
-      onMove: (delta) => setState(() => _drag = _drag?.movedBy(delta)),
+      onMove: _moved,
       onEnd: ({required dropped}) => _dropped(row.line, dropped: dropped),
       onMoveUp: above == null
           ? null
@@ -192,56 +276,186 @@ class _NoteChecklistBodyState extends State<NoteChecklistBody> {
   ];
 
   /// Takes the drag: the unchecked rows measured as they stand, the row
-  /// lifted, the rows the answer drew under it lifted with it, and the
-  /// view those rows were drawn from — which the drop names.
+  /// lifted into the hand, the rows the answer drew under it carried
+  /// with it, and the view those rows were drawn from — which the drop
+  /// names.
   bool _lift(Note note, int index) {
     if (_drag != null || !_editor.rows.inStep) {
       return false;
     }
     final rows = note.uncheckedRows;
-    final boxes = <RowBox>[];
+    final boxes = <Rect>[];
     for (final row in rows) {
-      final box = _keyOf(row.line).currentContext?.findRenderObject();
-      if (box is! RenderBox || !box.hasSize) {
+      final box = _boxOf(row.line);
+      if (box == null) {
         return false;
       }
-      boxes.add((
-        top: box.localToGlobal(Offset.zero).dy,
-        height: box.size.height,
-      ));
+      boxes.add(box);
     }
+    final line = rows[index].line;
     setState(() {
+      _liftedLine = line;
       _liftedIn = _editor.shownView;
+      _slot = boxes[index];
+      _portal = OverlayPortalController()..show();
+      _clearAtLift = _editor.rows.drawing(line)?.focusNode.hasFocus ?? false;
       _drag = ChecklistDrag(
-        boxes: boxes,
+        boxes: [for (final box in boxes) (top: box.top, height: box.height)],
         lifted: index,
         carried: carriedBy(_drawn(note), index),
+        viewport: _viewport(),
       );
     });
+    _followTheScroll();
+    _hideSelectionControls(note);
     return true;
+  }
+
+  /// The caret's handles and its menu are drawn in the overlay above the
+  /// route, so the row in the hand would pass under them. They are
+  /// hidden at the lift; the caret, the focus and the keyboard stay.
+  void _hideSelectionControls(Note note) {
+    for (final row in [...note.uncheckedRows, ...note.checkedRows]) {
+      final focus = _editor.rows.drawing(row.line)?.focusNode;
+      if (focus != null && focus.hasFocus) {
+        focus.context
+            ?.findAncestorStateOfType<EditableTextState>()
+            ?.hideToolbar();
+      }
+    }
+  }
+
+  Rect? _boxOf(int line) {
+    final box = _keyOf(line).currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) {
+      return null;
+    }
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  NoteViewport? _viewport() {
+    final box = _scrollable?.context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) {
+      return null;
+    }
+    final top = box.localToGlobal(Offset.zero).dy;
+    return (top: top, bottom: top + box.size.height);
+  }
+
+  void _followTheScroll() {
+    final scrollable = _scrollable;
+    if (scrollable == null) {
+      return;
+    }
+    _scrollAtLift = scrollable.position.pixels;
+    _autoScroller = EdgeDraggingAutoScroller(
+      scrollable,
+      onScrollViewScrolled: _scrolled,
+      velocityScalar: _autoScrollVelocity,
+    );
+  }
+
+  void _moved(Offset delta) {
+    final drag = _drag;
+    if (drag == null || _held) {
+      return;
+    }
+    setState(() => _drag = drag.movedBy(delta));
+    _scrollAtTheEdge();
+  }
+
+  /// The note moved under a finger held at its edge: the gap is aimed
+  /// again, as a moving finger aims it, and the scroll carries on.
+  void _scrolled() {
+    final drag = _drag;
+    final scrollable = _scrollable;
+    if (!mounted || drag == null || _held || scrollable == null) {
+      return;
+    }
+    final by = scrollable.position.pixels - _scrollAtLift;
+    setState(() => _drag = drag.scrolledBy(by));
+    _scrollAtTheEdge();
+  }
+
+  /// Scrolls the note while the row under the finger — where the finger
+  /// has it, not where the viewport holds it — is past an edge.
+  void _scrollAtTheEdge() {
+    final drag = _drag;
+    final slot = _slot;
+    if (drag == null || slot == null || drag.axis != DragAxis.vertical) {
+      return;
+    }
+    final top = slot.top + drag.moved.dy;
+    _autoScroller?.startAutoScrollIfNecessary(
+      Rect.fromLTWH(slot.left, top, slot.width, slot.height),
+    );
   }
 
   /// The release: one `Drag` for a drop on a gap that is not the row's
   /// own, one `Indent` or `Outdent` for half a step sideways, and
-  /// nothing for anything else.
+  /// nothing for anything else — which lets the drag go at once.
   void _dropped(int line, {required bool dropped}) {
     final drag = _drag;
-    setState(() => _drag = null);
-    if (drag == null || !dropped) {
+    _autoScroller?.stopAutoScroll();
+    if (drag == null || _held) {
       return;
     }
+    final send = dropped ? _sendFor(line, drag) : null;
+    if (send == null) {
+      setState(_letGo);
+      return;
+    }
+    setState(() => _held = true);
+    _holdUntilAnswered(send());
+  }
+
+  Future<void> Function()? _sendFor(int line, ChecklistDrag drag) {
     final view = _liftedIn;
     if (drag.writes) {
-      unawaited(_editor.drag(line, gap: drag.gap, view: view));
-      return;
+      return () => _editor.drag(line, gap: drag.gap, view: view);
     }
-    switch (drag.sideStep(ChecklistColumns.indent)) {
-      case SideStep.indent:
-        unawaited(_editor.indent(line, view: view));
-      case SideStep.outdent:
-        unawaited(_editor.outdent(line, view: view));
-      case SideStep.none:
-        break;
-    }
+    return switch (drag.sideStep(ChecklistColumns.indent)) {
+      SideStep.indent => () => _editor.indent(line, view: view),
+      SideStep.outdent => () => _editor.outdent(line, view: view),
+      SideStep.none => null,
+    };
+  }
+
+  /// Keeps the drop's picture until a note other than the editor's when
+  /// the send completes is drawn, and lets it go in that build. The
+  /// editor reads the note after every such send, so one comes. A note
+  /// taken while the send was in flight is not the answer: nothing is
+  /// read while an edit is in flight, so it was read before the drop
+  /// reached the core, and letting go on it would put the row back at
+  /// its old place for a round trip. A send that failed has no answer
+  /// to wait for, and lets the picture go at once.
+  void _holdUntilAnswered(Future<void> sent) {
+    unawaited(
+      sent.then(
+        (_) {
+          if (mounted && _held) {
+            _noteWhenSent = _editor.note;
+          }
+        },
+        onError: (Object error, StackTrace stack) {
+          if (mounted) {
+            setState(_letGo);
+          }
+          Error.throwWithStackTrace(error, stack);
+        },
+      ),
+    );
+  }
+
+  void _letGo() {
+    _autoScroller?.stopAutoScroll();
+    _autoScroller = null;
+    _drag = null;
+    _liftedLine = null;
+    _liftedIn = null;
+    _slot = null;
+    _portal = null;
+    _held = false;
+    _noteWhenSent = null;
   }
 }

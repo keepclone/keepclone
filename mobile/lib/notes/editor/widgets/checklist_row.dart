@@ -49,6 +49,8 @@ class ChecklistRowView extends StatelessWidget {
     required this.onTick,
     required this.onClear,
     this.handle,
+    this.sideways = 0,
+    this.showsClear,
     super.key,
   });
 
@@ -63,6 +65,14 @@ class ChecklistRowView extends StatelessWidget {
   final VoidCallback onTick;
   final VoidCallback onClear;
 
+  /// How far sideways a drag draws the handle, the box and the words.
+  /// The `X` is not moved: it stands in its own column.
+  final double sideways;
+
+  /// Whether the `X` is drawn, as a drag decides it; null leaves it to
+  /// the caret.
+  final bool? showsClear;
+
   @override
   Widget build(BuildContext context) {
     return ConstrainedBox(
@@ -72,31 +82,78 @@ class ChecklistRowView extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (nested) const SizedBox(width: ChecklistColumns.indent),
-            SizedBox(width: ChecklistColumns.handle, child: handle),
-            const SizedBox(width: ChecklistColumns.handleGap),
             Expanded(
-              child: Opacity(
-                opacity: checked ? ChecklistColumns.tickedOpacity : 1,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _Box(checked: checked, onTap: readOnly ? null : onTick),
-                    Expanded(
-                      child: _RowText(
-                        field: field,
-                        checked: checked,
-                        readOnly: readOnly,
-                      ),
-                    ),
-                  ],
+              child: Transform.translate(
+                offset: Offset(sideways, 0),
+                child: _Item(
+                  field: field,
+                  checked: checked,
+                  nested: nested,
+                  readOnly: readOnly,
+                  handle: handle,
+                  onTick: onTick,
                 ),
               ),
             ),
-            _Clear(field: field, readOnly: readOnly, onTap: onClear),
+            _Clear(
+              field: field,
+              readOnly: readOnly,
+              shown: showsClear,
+              onTap: onClear,
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Everything on a row but its `X`: the indent, the handle, the box and
+/// the words — what a sideways drag moves.
+class _Item extends StatelessWidget {
+  const _Item({
+    required this.field,
+    required this.checked,
+    required this.nested,
+    required this.readOnly,
+    required this.handle,
+    required this.onTick,
+  });
+
+  final RowField field;
+  final bool checked;
+  final bool nested;
+  final bool readOnly;
+  final Widget? handle;
+  final VoidCallback onTick;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (nested) const SizedBox(width: ChecklistColumns.indent),
+        SizedBox(width: ChecklistColumns.handle, child: handle),
+        const SizedBox(width: ChecklistColumns.handleGap),
+        Expanded(
+          child: Opacity(
+            opacity: checked ? ChecklistColumns.tickedOpacity : 1,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _Box(checked: checked, onTap: readOnly ? null : onTick),
+                Expanded(
+                  child: _RowText(
+                    field: field,
+                    checked: checked,
+                    readOnly: readOnly,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -173,28 +230,33 @@ class _RowText extends StatelessWidget {
 /// The `X` that takes the item away (V7), on the row the caret is in and
 /// no other. The column is kept either way: a control appearing with
 /// the caret would re-wrap the line it appeared on, on every tap.
+///
+/// [shown] overrides the caret while a drag runs: the drag never draws
+/// an `X`, and the row in the hand keeps the one it had when lifted.
 class _Clear extends StatelessWidget {
   const _Clear({
     required this.field,
     required this.readOnly,
+    required this.shown,
     required this.onTap,
   });
 
   final RowField field;
   final bool readOnly;
+  final bool? shown;
   final VoidCallback onTap;
 
   static const _width = ChecklistColumns.clear + ChecklistColumns.clearGap;
 
   @override
   Widget build(BuildContext context) {
-    if (readOnly) {
+    if (readOnly || shown == false) {
       return const SizedBox(width: _width);
     }
     return ListenableBuilder(
       listenable: field.focusNode,
       builder: (context, _) {
-        if (!field.focusNode.hasFocus) {
+        if (shown != true && !field.focusNode.hasFocus) {
           return const SizedBox(width: _width);
         }
         return Semantics(

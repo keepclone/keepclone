@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:checks/checks.dart';
 import 'package:flutter/material.dart';
@@ -9,7 +10,10 @@ import 'package:keepclone/core/core_bindings.dart' hide Card;
 import 'package:keepclone/core/core_client.dart';
 import 'package:keepclone/core/core_notes.dart';
 import 'package:keepclone/notes/editor/drag/dragging_row.dart';
+import 'package:keepclone/notes/editor/note_checklist_body.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
+import 'package:keepclone/notes/editor/open_note_editor.dart';
+import 'package:keepclone/notes/editor/widgets/checklist_row.dart';
 
 import '../../support/core_harness.dart';
 import '../../support/fake_core_client.dart';
@@ -964,9 +968,440 @@ void main() {
       await tester.pumpAndSettle();
     });
   });
+
+  _theDragFeelsLikeKeep();
 }
 
 // -------------------------------------------------------------------
+
+/// `tent` with `pegs` and `poles` under it, then `food` and `water`.
+Note _family() => checklistOf(
+  [
+    lineSaying('tent'),
+    lineSaying('pegs', indented: true),
+    lineSaying('poles', indented: true),
+    lineSaying('food'),
+    lineSaying('water'),
+  ],
+  unchecked: [
+    rowOf(0),
+    rowOf(1, parent: 0),
+    rowOf(2, parent: 0),
+    rowOf(3),
+    rowOf(4),
+  ],
+);
+
+/// Items `item 0` to `item 29`, more than the screen holds.
+Note _long() => checklistOf(
+  [for (var line = 0; line < 30; line++) lineSaying('item $line')],
+  unchecked: [for (var line = 0; line < 30; line++) rowOf(line)],
+);
+
+/// `_three` after `milk` is dropped below `eggs`.
+Note _milkLast() => checklistOf(
+  [lineSaying('milk'), lineSaying('bread'), lineSaying('eggs')],
+  unchecked: [rowOf(1), rowOf(2), rowOf(0)],
+  view: 1,
+);
+
+/// `_three` after `bread` is indented under `milk`.
+Note _breadNested() => checklistOf(
+  [lineSaying('milk'), lineSaying('bread', indented: true), lineSaying('eggs')],
+  unchecked: [rowOf(0), rowOf(1, parent: 0), rowOf(2)],
+  view: 1,
+);
+
+Finder _handleOf(String text) => find.descendant(
+  of: find.ancestor(
+    of: find.widgetWithText(TextField, text),
+    matching: find.byType(ChecklistRowView),
+  ),
+  matching: find.byIcon(Icons.drag_indicator),
+);
+
+/// Takes `text`'s handle and moves it by `by` in one step past the
+/// axis's slop: held, so the frames before the release can be read.
+Future<TestGesture> _hold(WidgetTester tester, String text, Offset by) async {
+  final gesture = await tester.startGesture(tester.getCenter(_handleOf(text)));
+  await gesture.moveBy(by);
+  await tester.pump();
+  return gesture;
+}
+
+/// Whether `text`'s field is painted outside the body's own subtree.
+bool _paintedAboveTheBody(WidgetTester tester, String text) {
+  final body = tester.renderObject(find.byType(NoteChecklistBody));
+  RenderObject? at = tester.renderObject(find.widgetWithText(TextField, text));
+  while (at != null) {
+    if (identical(at, body)) {
+      return false;
+    }
+    at = at.parent;
+  }
+  return true;
+}
+
+/// Whether the selection handles of `text`'s field are on screen.
+bool _handlesShownIn(WidgetTester tester, String text) {
+  final editable = tester.state<EditableTextState>(
+    find.descendant(
+      of: find.widgetWithText(TextField, text),
+      matching: find.byType(EditableText),
+    ),
+  );
+  return editable.selectionOverlay?.handlesAreVisible ?? false;
+}
+
+Future<_Gate> _pumpGated(WidgetTester tester, _Checklist core) async {
+  final gate = _Gate(core.client);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: NoteEditorScreen(core: gate, noteId: _noteId),
+    ),
+  );
+  await tester.pumpAndSettle();
+  addTearDown(core.client.close);
+  return gate;
+}
+
+void _theDragFeelsLikeKeep() {
+  group('a drag on a note that scrolls', () {
+    testWidgets('the handle wins the pointer, and the edge scrolls the note '
+        'under it', (tester) async {
+      // Android's slop for the scroll view, below the framework's 18: the
+      // two tie at the default and the handle cannot be seen to lose.
+      tester.view.gestureSettings = ui.GestureSettings(
+        physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+      );
+      addTearDown(tester.view.reset);
+      final core = _Checklist(_long());
+      await _pump(tester, core);
+      await tester.ensureVisible(_handleOf('item 29'));
+      await tester.pumpAndSettle();
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(_handleOf('item 29')),
+      );
+      await gesture.moveBy(const Offset(0, -10));
+      await gesture.moveBy(const Offset(0, -600));
+      for (var frame = 0; frame < 300; frame++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      check(core.edits).deepEquals([const Operation.drag(line: 29, gap: 0)]);
+    });
+  });
+
+  group('a family folds into its head while it is dragged', () {
+    testWidgets('its rows are hidden, the rows below drawn up by them, and '
+        'the note keeps its height', (tester) async {
+      await _pump(tester, _Checklist(_family()));
+      final pegs = _top(tester, 'pegs');
+      final height = tester.getSize(find.byType(NoteChecklistBody)).height;
+
+      final gesture = await _hold(tester, 'tent', const Offset(0, 20));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      for (final carried in ['pegs', 'poles']) {
+        final hidden = tester.widget<Visibility>(
+          find
+              .ancestor(
+                of: find.widgetWithText(TextField, carried),
+                matching: find.byType(Visibility),
+              )
+              .first,
+        );
+        check(hidden.visible).isFalse();
+      }
+      check(_top(tester, 'food')).equals(pegs);
+      check(
+        tester.getSize(find.byType(NoteChecklistBody)).height,
+      ).equals(height);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('the row in the hand', () {
+    testWidgets('paints over the rows it passes, with a shadow, as wide as '
+        'the screen', (tester) async {
+      await _pump(tester, _Checklist(_three()));
+
+      final gesture = await _hold(tester, 'milk', const Offset(0, 30));
+
+      check(_paintedAboveTheBody(tester, 'milk')).isTrue();
+      check(_paintedAboveTheBody(tester, 'bread')).isFalse();
+      final surface = find.ancestor(
+        of: find.byType(RowInHand),
+        matching: find.byType(Positioned),
+      );
+      check(
+        tester.getSize(surface).width,
+      ).equals(tester.getSize(find.byType(Scaffold)).width);
+      final material = tester.widget<Material>(
+        find.descendant(
+          of: find.byType(RowInHand),
+          matching: find.byType(Material),
+        ),
+      );
+      check(material.elevation).isGreaterThan(0);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('follows the finger, and the rows making room slide', (
+      tester,
+    ) async {
+      await _pump(tester, _Checklist(_three()));
+      final milk = _top(tester, 'milk');
+      final bread = _top(tester, 'bread');
+
+      final gesture = await _hold(tester, 'milk', const Offset(0, 60));
+      await tester.pump(const Duration(milliseconds: 60));
+      final sliding = _top(tester, 'bread');
+      await tester.pump(const Duration(milliseconds: 200));
+
+      check(_top(tester, 'milk')).equals(milk + 60);
+      check(sliding).isGreaterThan(milk);
+      check(sliding).isLessThan(bread);
+      check(_top(tester, 'bread')).equals(milk);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('the drag never draws an X', () {
+    testWidgets('none on any row while it runs vertically', (tester) async {
+      await _pump(tester, _Checklist(_three()));
+      await _caretIn(tester, 'milk', 2);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+
+      final gesture = await _hold(tester, 'milk', const Offset(0, 30));
+
+      expect(find.byIcon(Icons.close), findsNothing);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('sideways, the row in the hand keeps its X where it stood', (
+      tester,
+    ) async {
+      await _pump(tester, _Checklist(_three()));
+      await _caretIn(tester, 'bread', 2);
+      final clear = tester.getTopLeft(find.byIcon(Icons.close)).dx;
+      final words = _left(tester, 'bread');
+
+      final gesture = await _hold(tester, 'bread', const Offset(30, 0));
+
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      check(tester.getTopLeft(find.byIcon(Icons.close)).dx).equals(clear);
+      check(_left(tester, 'bread')).equals(words + 30);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      // Carried in the overlay and back, the row is the same element.
+      check(_field(tester, 'bread').focusNode!.hasFocus).isTrue();
+    });
+
+    testWidgets('sideways, a row with no X gets none, nor does any other', (
+      tester,
+    ) async {
+      await _pump(tester, _Checklist(_three()));
+      await _caretIn(tester, 'milk', 2);
+
+      final gesture = await _hold(tester, 'bread', const Offset(30, 0));
+
+      expect(find.byIcon(Icons.close), findsNothing);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('the caret\'s handles', () {
+    testWidgets('are hidden at the lift, so the row in the hand is not '
+        'drawn under them', (tester) async {
+      await _pump(tester, _Checklist(_three()));
+      await tester.tap(find.widgetWithText(TextField, 'bread'));
+      await tester.pump();
+      check(_handlesShownIn(tester, 'bread')).isTrue();
+
+      final gesture = await _hold(tester, 'milk', const Offset(0, 30));
+
+      check(_handlesShownIn(tester, 'bread')).isFalse();
+      check(_field(tester, 'bread').focusNode!.hasFocus).isTrue();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('a note that stops taking edits mid-drag', () {
+    testWidgets('trashed on another device, it lets the row in the hand '
+        'go and sends nothing', (tester) async {
+      final core = _Checklist(_three());
+      await _pump(tester, core);
+
+      final gesture = await _hold(tester, 'milk', const Offset(0, 110));
+      core.note = _three(trashedAt: 1);
+      core.client.raise(
+        const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+      );
+      await tester.pumpAndSettle();
+
+      check(_paintedAboveTheBody(tester, 'milk')).isFalse();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      check(core.edits).isEmpty();
+      check(_top(tester, 'milk')).isLessThan(_top(tester, 'bread'));
+    });
+
+    testWidgets('told so while the body stays built, it lets the row go', (
+      tester,
+    ) async {
+      // The screen remounts the body when a note is trashed; the body
+      // does not count on that, and ends the drag on `readOnly` itself.
+      final core = _Checklist(_three());
+      final readOnly = ValueNotifier(false);
+      final editor = OpenNoteEditor(core: core.client, noteId: _noteId);
+      addTearDown(() async {
+        editor.dispose();
+        readOnly.dispose();
+        await core.client.close();
+      });
+      unawaited(editor.open());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ListenableBuilder(
+                listenable: Listenable.merge([editor, readOnly]),
+                builder: (context, _) =>
+                    NoteChecklistBody(editor: editor, readOnly: readOnly.value),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final gesture = await _hold(tester, 'milk', const Offset(0, 110));
+      readOnly.value = true;
+      await tester.pumpAndSettle();
+
+      check(_paintedAboveTheBody(tester, 'milk')).isFalse();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      check(core.edits).isEmpty();
+    });
+  });
+
+  group('the dropped row stays where it was let go until the answer', () {
+    testWidgets('a reorder is drawn in its gap, never at its old place', (
+      tester,
+    ) async {
+      final core = _Checklist(_three())
+        ..onEdit = (operation) =>
+            operation is Operation_Drag ? _milkLast() : null;
+      final gate = await _pumpGated(tester, core);
+      final eggs = _top(tester, 'eggs');
+
+      final gesture = await _hold(tester, 'milk', const Offset(0, 110));
+      await tester.pump(const Duration(milliseconds: 300));
+      gate.holdsReads = true;
+      await gesture.up();
+      final tops = <double>[];
+      for (var frame = 0; frame < 5; frame++) {
+        await tester.pump();
+        tops.add(_top(tester, 'milk'));
+      }
+      gate.release();
+      await tester.pumpAndSettle();
+
+      check(core.edits).deepEquals([const Operation.drag(line: 0, gap: 3)]);
+      check(tops).every((top) => top.equals(eggs));
+      check(_top(tester, 'milk')).equals(eggs);
+    });
+
+    testWidgets('an answer that comes at once lets it go, and the next '
+        'drag is taken', (tester) async {
+      final core = _Checklist(_three())
+        ..onEdit = (operation) =>
+            operation is Operation_Drag ? _milkLast() : null;
+      await _pump(tester, core);
+
+      await tester.drag(_handleOf('milk'), const Offset(0, 110));
+      await tester.pumpAndSettle();
+      await tester.drag(_handleOf('milk'), const Offset(0, -110));
+      await tester.pumpAndSettle();
+
+      check(core.edits).deepEquals([
+        const Operation.drag(line: 0, gap: 3),
+        const Operation.drag(line: 0, gap: 0),
+      ]);
+    });
+
+    testWidgets('a note read before the drop reached the core does not '
+        'let it go', (tester) async {
+      final core = _Checklist(_three())
+        ..onEdit = (operation) =>
+            operation is Operation_Drag ? _milkLast() : null;
+      final gate = await _pumpGated(tester, core);
+      final eggs = _top(tester, 'eggs');
+      gate.holdsReads = true;
+      core.note = _three();
+      core.client.raise(
+        const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+      );
+      await tester.pump();
+
+      final gesture = await _hold(tester, 'milk', const Offset(0, 110));
+      await tester.pump(const Duration(milliseconds: 300));
+      gate.holdsEdits = true;
+      await gesture.up();
+      await tester.pump();
+      gate.releaseReads();
+      await tester.pump();
+      gate.releaseEdits();
+      final tops = <double>[];
+      for (var frame = 0; frame < 5; frame++) {
+        await tester.pump();
+        tops.add(_top(tester, 'milk'));
+      }
+      gate.release();
+      await tester.pumpAndSettle();
+
+      check(core.edits).deepEquals([const Operation.drag(line: 0, gap: 3)]);
+      check(tops).every((top) => top.equals(eggs));
+      check(_top(tester, 'milk')).equals(eggs);
+    });
+
+    testWidgets('an indent is drawn one level in, never back at its own', (
+      tester,
+    ) async {
+      final core = _Checklist(_three())
+        ..onEdit = (operation) =>
+            operation is Operation_Indent ? _breadNested() : null;
+      final gate = await _pumpGated(tester, core);
+      final flat = _left(tester, 'bread');
+
+      final gesture = await _hold(tester, 'bread', const Offset(30, 0));
+      gate.holdsReads = true;
+      await gesture.up();
+      final lefts = <double>[];
+      for (var frame = 0; frame < 5; frame++) {
+        await tester.pump();
+        lefts.add(_left(tester, 'bread'));
+      }
+      gate.release();
+      await tester.pumpAndSettle();
+
+      check(core.edits).deepEquals([const Operation.indent(line: 1)]);
+      check(lefts).every((left) => left.equals(flat + 36));
+      check(_left(tester, 'bread')).equals(flat + 36);
+    });
+  });
+}
 
 /// `milk` unticked, `bread` ticked.
 Note _ticked({int? trashedAt}) => checklistOf(
@@ -1217,20 +1652,35 @@ List<RowHandle> _handles(WidgetTester tester) =>
     tester.widgetList<RowHandle>(find.byType(RowHandle)).toList();
 
 /// The shared fake with its note reads held back while [holdsReads] says
-/// so, for the frame between a keystroke and the answer to it.
+/// so, for the frame between a keystroke and the answer to it, and its
+/// edits while [holdsEdits] does.
 final class _Gate implements CoreClient {
   _Gate(this.inner);
 
   final FakeCoreClient inner;
   var holdsReads = false;
-  final _gates = <Completer<void>>[];
+  var holdsEdits = false;
+  final _reads = <Completer<void>>[];
+  final _edits = <Completer<void>>[];
 
   void release() {
     holdsReads = false;
-    for (final gate in _gates) {
+    holdsEdits = false;
+    releaseReads();
+    releaseEdits();
+  }
+
+  /// Answers the reads held so far, and keeps holding the next ones.
+  void releaseReads() => _open(_reads);
+
+  /// Answers the edits held so far, and keeps holding the next ones.
+  void releaseEdits() => _open(_edits);
+
+  static void _open(List<Completer<void>> gates) {
+    for (final gate in gates) {
       gate.complete();
     }
-    _gates.clear();
+    gates.clear();
   }
 
   @override
@@ -1239,11 +1689,16 @@ final class _Gate implements CoreClient {
   @override
   Sent send(Command command) {
     final sent = inner.send(command);
-    if (command is! Command_Note || !holdsReads) {
+    final held = switch (command) {
+      Command_Note() when holdsReads => _reads,
+      Command_Edit() when holdsEdits => _edits,
+      _ => null,
+    };
+    if (held == null) {
       return sent;
     }
     final gate = Completer<void>();
-    _gates.add(gate);
+    held.add(gate);
     return Sent(sent.commandId, gate.future.then((_) => sent.reply));
   }
 }

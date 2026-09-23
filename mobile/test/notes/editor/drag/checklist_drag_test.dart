@@ -48,31 +48,103 @@ void main() {
     });
   });
 
-  group('a flat row takes the rows under it along', () {
-    test('the gaps between and below its rows are its own', () {
-      final drag = _lift(0, carried: 1).movedBy(const Offset(0, 60));
+  group('a flat row folds the rows under it into itself', () {
+    test('short of the next row\'s middle, the gap is its own', () {
+      final drag = _lift(0, carried: 1).movedBy(const Offset(0, 20));
       check(drag.gap).equals(0);
       check(drag.writes).isFalse();
     });
 
-    test('past the next row, the gap skips over what it carries', () {
-      final drag = _lift(0, carried: 1).movedBy(const Offset(0, 80));
+    test('the next row is aimed at where the fold draws it', () {
+      // `2` is drawn up to 48 by the fold, its middle at 72: the head's
+      // middle at 24 + 60 is past it, where it would not be at 120.
+      final drag = _lift(0, carried: 1).movedBy(const Offset(0, 60));
       check(drag.gap).equals(3);
       check(drag.writes).isTrue();
     });
 
-    test('the row passed steps up by the whole lifted height', () {
-      final drag = _lift(0, carried: 1).movedBy(const Offset(0, 80));
+    test('the rows below are drawn up by what it carries', () {
+      final drag = _lift(0, carried: 1).movedBy(const Offset(0, 20));
+      check(drag.foldedHeight).equals(48);
+      check(drag.shiftOf(2)).equals(-48);
+      check(drag.shiftOf(3)).equals(-48);
+      check(drag.tailShift).equals(-48);
+    });
+
+    test('the row passed steps up by the head\'s height alone', () {
+      final drag = _lift(0, carried: 1).movedBy(const Offset(0, 60));
       check(drag.shiftOf(2)).equals(-96);
-      check(drag.shiftOf(3)).equals(0);
-      check(drag.shiftOf(1)).equals(80);
+      check(drag.shiftOf(3)).equals(-48);
+    });
+
+    test('its rows are hidden, not drawn aside', () {
+      final drag = _lift(0, carried: 2).movedBy(const Offset(0, 60));
+      check(drag.hides(1)).isTrue();
+      check(drag.hides(2)).isTrue();
+      check(drag.hides(3)).isFalse();
+      check(drag.shiftOf(1)).equals(0);
+    });
+
+    test('nothing folds until the drag runs vertically', () {
+      final sideways = _lift(0, carried: 1).movedBy(const Offset(30, 0));
+      check(sideways.hides(1)).isFalse();
+      check(sideways.shiftOf(2)).equals(0);
+      check(sideways.tailShift).equals(0);
+    });
+  });
+
+  group('the drop is drawn in the gap it was over', () {
+    test('dragged down past two rows, it stands under them', () {
+      final drag = _lift(0).movedBy(const Offset(0, 110));
+      check(drag.restingShift).equals(96);
+    });
+
+    test('dragged up past a row, it stands where that row stood', () {
+      final drag = _lift(2).movedBy(const Offset(0, -60));
+      check(drag.restingShift).equals(-48);
+    });
+
+    test('a family\'s head stands under the rows drawn up by the fold', () {
+      final drag = _lift(0, carried: 1).movedBy(const Offset(0, 60));
+      check(drag.restingShift).equals(48);
+    });
+
+    test('a sideways drop stands one step in or out', () {
+      final indent = _lift(1).movedBy(const Offset(20, 0));
+      final outdent = _lift(1).movedBy(const Offset(-20, 0));
+      check(indent.restingSideways(36)).equals(36);
+      check(outdent.restingSideways(36)).equals(-36);
+    });
+  });
+
+  group('the scroll under a held drag aims it', () {
+    test('the note scrolled down under a still finger passes rows', () {
+      final drag = _lift(0).movedBy(const Offset(0, 20)).scrolledBy(100);
+      check(drag.gap).equals(3);
+    });
+
+    test('scrolled back up to where it was, the gap is its own again', () {
+      final drag = _lift(
+        3,
+      ).movedBy(const Offset(0, -20)).scrolledBy(-150).scrolledBy(0);
+      check(drag.writes).isFalse();
+    });
+
+    test('the row in the hand is held inside the viewport', () {
+      const drag = ChecklistDrag(
+        boxes: [(top: 100, height: 48), (top: 148, height: 48)],
+        lifted: 1,
+        viewport: (top: 80, bottom: 300),
+      );
+      check(drag.movedBy(const Offset(0, -200)).handTop).equals(80);
+      check(drag.movedBy(const Offset(0, 400)).handTop).equals(252);
     });
   });
 
   group('the rows step aside to open the gap', () {
     test('dragged down, the row passed steps up one row', () {
       final drag = _lift(0).movedBy(const Offset(0, 60));
-      check(drag.shiftOf(0)).equals(60);
+      check(drag.handTop).equals(60);
       check(drag.shiftOf(1)).equals(-48);
       check(drag.shiftOf(2)).equals(0);
     });
