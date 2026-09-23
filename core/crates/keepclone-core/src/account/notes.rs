@@ -333,11 +333,18 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// was. A step holding nothing else is spent and still answers
     /// changed. The labels are read before the rewind, so a read that
     /// fails refuses the press before the session has moved.
+    ///
+    /// Adding a label this device knows is purged writes nothing and
+    /// answers unchanged ([`Account::set_note_label`] says why).
     pub fn edit_note(
         &mut self,
         note_id: &str,
         operation: NoteOperation,
     ) -> Result<Edit, AccountError> {
+        if self.adds_a_purged_label(&operation)? {
+            self.open_session_of(note_id)?;
+            return Ok(Edit::unchanged());
+        }
         let labels = match operation {
             NoteOperation::Undo | NoteOperation::Redo => {
                 Some(self.labels_snapshot()?)
@@ -354,6 +361,16 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
         }
         self.engine.write_note(note_id, session.document())?;
         Ok(edit)
+    }
+
+    fn adds_a_purged_label(
+        &mut self,
+        operation: &NoteOperation,
+    ) -> Result<bool, AccountError> {
+        match operation {
+            NoteOperation::AddLabel { id } => self.label_ends_at_purge(id),
+            _ => Ok(false),
+        }
     }
 
     fn run_on_session(
@@ -525,12 +542,20 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// aliases', so a merged label does not come back at the next read —
     /// and `label_id` itself, so an id that resolves to nothing still
     /// comes off.
+    ///
+    /// **Putting on a label this device knows is purged writes nothing**:
+    /// a label sheet drawn before the pull that purged it can still send
+    /// one, and a key written here is on no note a pull here brings, so
+    /// nothing on this device would take it off again (ADR-0018).
     pub fn set_note_label(
         &mut self,
         note_id: &str,
         label_id: &str,
         carried: bool,
     ) -> Result<(), AccountError> {
+        if carried && self.label_ends_at_purge(label_id)? {
+            return Ok(());
+        }
         let write = if carried {
             NoteWrite::AddLabel {
                 id: label_id.to_owned(),

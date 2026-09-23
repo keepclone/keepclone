@@ -974,6 +974,14 @@ purge — is undone as Loro restores it, and the account strips the
 purged ids again in the same write: the press answers changed and
 shows nothing (`document.md`, the own-write trap).
 
+**A purge made elsewhere reaches a key it never saw.** A label put on,
+or brought back by an undo, on a device that had not pulled the purge
+survives the merge; after every pass, bootstrap and flush the account
+takes such ids off on whichever device holds both, an open note through
+its session outside undo like the purge itself, and the note is
+announced with the rest of what the pull moved (`document.md`, *A purge
+strips only the keys its device has seen*).
+
 Merged and purged ids are in no list: an alias is not a label anybody
 chose, and a purged one has no name left to draw.
 
@@ -1006,7 +1014,10 @@ takes it off again — no press in between does nothing visible.
 `AddLabel` stays verbatim. Normalising an add would be the
 cleanup-on-write ADR-0018 rejects, and a shell has no alias to send;
 removal resolves only because taking the label off is the change the
-person asked for.
+person asked for. The one add refused is of an id this device knows
+ends at a purge: it writes nothing and answers `Done` (an editor's
+`AddLabel`, unchanged), because a label sheet drawn before the pull can
+still send it and nothing here would take it off again.
 
 ### Which labels a selection carries is answered, not compared
 
@@ -1119,7 +1130,9 @@ record has moved past — on a note the pull reset, one still answering
 the view numbers drawn before it. So the account refreshes the open
 notes whatever the engine answered: a note the pull reset is re-opened,
 one it purged is closed, one it moved is marked, and a pull that
-applied nothing marks nothing. The reply is the refusal, the engine's
+applied nothing marks nothing. A refresh that succeeds is followed by
+the strip of purged label ids (under "Labels"), which marks an open
+note it takes one off. The reply is the refusal, the engine's
 own error when the refresh fails too. A refresh that fails is not
 retried: the resets it took from the engine go with it, so a reset
 note it did not reach stays on the discarded document, as it would

@@ -287,6 +287,9 @@ pub struct SyncEngine<H, C, P = TailAsLargeAsCheckpoint> {
     /// The decoded document of an open record, for the next keystroke.
     pub(crate) kept: KeptDocuments,
     pub(crate) reset_records: BTreeSet<String>,
+    /// The records a pull applied a row of since the last
+    /// [`SyncEngine::take_received_records`].
+    pub(crate) received_records: BTreeSet<String>,
     /// A pull has reached the end of the log in this process: what the
     /// full copy waits for (ADR-0014 §8).
     pub(crate) pulled_to_end: bool,
@@ -334,6 +337,7 @@ impl<H: Http, C: Clock> SyncEngine<H, C> {
             open_records: BTreeSet::new(),
             kept: KeptDocuments::default(),
             reset_records: BTreeSet::new(),
+            received_records: BTreeSet::new(),
             pulled_to_end: false,
             wanted_blobs: BTreeMap::new(),
             refused_blobs: BTreeSet::new(),
@@ -365,6 +369,7 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
             open_records: self.open_records,
             kept: self.kept,
             reset_records: self.reset_records,
+            received_records: self.received_records,
             pulled_to_end: self.pulled_to_end,
             wanted_blobs: self.wanted_blobs,
             refused_blobs: self.refused_blobs,
@@ -698,6 +703,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
     /// one holds a state the note no longer has, and is opened again.
     pub fn take_reset_records(&mut self) -> BTreeSet<String> {
         std::mem::take(&mut self.reset_records)
+    }
+
+    /// The records a pull applied a row of since the last call, whether
+    /// the pass that pulled it finished or not: what a caller checking
+    /// what arrived reads, without decoding a record that did not move.
+    /// A row the quarantine held and released later is not among them.
+    pub fn take_received_records(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.received_records)
     }
 
     /// The copies forks made, oldest first, until acknowledged.

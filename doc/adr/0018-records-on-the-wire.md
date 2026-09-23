@@ -10,7 +10,7 @@ built_note: >-
   device names as maps, the note as its document (F101, F098); no shell
   syncs through the core yet (F099, F100)
 decided: 2026-08-01
-revised: [2026-09-16, 2026-09-17]
+revised: [2026-09-16, 2026-09-17, 2026-09-23]
 rationale:
   - id: r1
     kind: logical
@@ -280,8 +280,12 @@ Three tiers, mirroring how notes already work:
    no stored row of it holds the name — and the purge is final: a marker
    nothing clears keeps a concurrent rename from bringing the label back.
    The id is stripped from every note
-   carrying it. This is the expensive rewrite, done once, because the user
-   asked for it.
+   carrying it, including a note another device put it on before that
+   device had pulled the purge: whichever device holds both takes it off
+   after its pull, and a device that knows the purge puts it on no note.
+   This is the expensive rewrite, done because the user asked for it: once
+   where the purge is made, and again only where a pull brings a key that
+   strip never saw.
 3. *(vestigial)* dropping the bare marker too, gated on every active device
    having synced past it. At ~16 bytes per dead label this is unlikely ever
    to be worth building.
@@ -320,6 +324,13 @@ Intake stays dumb for the same family of reasons: `applyRemote` stores what
 arrived and normalises nothing, so local state never silently diverges from
 the record it came from.
 
+**Stripping a purged id after a pull is not that hook.** It rides on no
+save of the user's and resolves no alias; it finishes a deletion the user
+asked for, on a note that carries an id ending at a purge and on no other.
+Nor does it make intake clever: it is a write of its own, made after what
+arrived is stored and sent like any edit, so every device converges on the
+same note rather than each holding a private correction.
+
 **The principle, with its counterweight**, since this will come up again for
 attachment GC: *amortise batch mutation into writes that are already
 happening — unless doing so injects invisible changes into retained history.*
@@ -341,6 +352,21 @@ server would learn the shape of the data model permanently. Do not reach for
 it to make ad-hoc SQL nicer; build the decrypting replica instead.
 
 ## Revisions
+
+- **2026-09-23** — The strip reaches a key put on concurrently (`B090`).
+  A note's labels are an add-wins set whose every add is a fresh key
+  ([ADR-0039](0039-a-note-is-a-crdt-document-of-our-own.md)), and a purge
+  strips the keys its device has seen. An add, or an undo restoring one,
+  made on a device that had not pulled the purge carries a key that strip
+  never saw, so it survived the merge and the deletion the user asked for
+  was left unfinished on that note — an id resolving to nothing, on the
+  wire indefinitely. The strip therefore also runs after a pull, on
+  whichever device holds both the purge and the key, keyed on the labels
+  record's purges (an alias whose chain ends at one included), and a
+  device that knows the purge refuses to put the id on. The reasoning for
+  a dumb intake and against a cleanup-on-write hook still holds and is
+  said under that heading: the strip is a write of its own, on no save of
+  the user's.
 
 - **2026-09-17** — Deleting a label for good keeps its promise (`B037`):
   the write that purges it cuts the labels record's history

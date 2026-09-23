@@ -1008,7 +1008,8 @@ remove_labels(ids):       remove_label per id; through a session one
                           undo step for all of them
 strip_labels(ids):        every id the note carries taken off, not
                           committed; through a session one commit
-                          outside undo, for a purge (ADR-0018)
+                          outside undo, for a purge or the strip
+                          after a pull (ADR-0018)
 add_attachment(ref):      an identical reference writes nothing; the
                           same hash with other dimensions is a new add
 remove_attachment(hash):  every add of that hash
@@ -1145,6 +1146,74 @@ spent: the press answers changed, shows nothing, and the next press
 reaches the step below. The strip is keyed on `purged`, not on
 resolving to nothing: an id this device does not know may be a label
 another device made that has not been pulled yet, and it stays.
+
+### A purge strips only the keys its device has seen
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-core/src/account.rs
+    - core/crates/keepclone-core/src/account/labels.rs
+    - core/crates/keepclone-core/src/account/notes.rs
+    - core/crates/keepclone-sync/src/pass.rs
+```
+
+A purge takes a label off a note by deleting the tagged keys the
+purging device holds (the observed-remove set above). A device that has
+not pulled the purge can still write one: `AddLabel` from a label sheet
+drawn before it, or an undo that restores a key. That key carries a tag
+the purge never saw, survives the merge, and nothing in the purge takes
+it off — the note carries an id resolving to nothing, on every device,
+for good. Keep never puts a deleted label back on a note.
+
+So the account strips again after every engine run — pass, bootstrap
+and lifecycle flush, whatever the engine answered — right after
+`refresh_open_notes`, on whichever device holds both the purge and the
+key: every id a note carries whose own entry or alias chain ends at a
+purge (`Labels::purged_among`) comes off, a stored note in one engine
+write, an open one through `Session::strip_labels` outside undo and
+marked for its editor. A note with nothing to strip is not written, so
+two devices that stripped the same key send nothing more once they have
+exchanged the deletes.
+
+**Which notes it reads follows from what the pull did**, so a pass that
+brought nothing purged decodes no note beyond what it received:
+
+```yaml
+a pull that purged an id not purged before:  every note — any may
+                                             carry a key of it
+otherwise:                                   the notes the pull brought
+                                             (the engine's received set)
+no purge in the labels record:               no note
+purged set unreadable before the run:        every note
+known limit:                                 a row the quarantine held
+                                             and `retry_quarantine`
+                                             imports later is in no
+                                             received set, so a key it
+                                             carries is stripped only by
+                                             a later pull of that note
+```
+
+`Account::notes_read_after_pulls` counts what the strip has read, which
+is how the scope is pinned: a pass that brings one note of two reads
+one, and the pass after it, bringing nothing, reads none.
+
+A purge is compared as the set of ids ending at one, read before the
+engine runs and after, so an alias write that lands a chain on an
+existing purge counts as a purge arriving: the laptop aliased X into S,
+the phone purged S before that write reached it, and every note
+carrying X is swept when it does.
+
+A strip that fails, or a kill between the pull and the strip, is not
+redone for a note the next pull does not bring: the purge is then one
+there was. The device the key came from strips it when the purge
+reaches it, and the device holding the purge strips the note whenever
+a pull brings it, so the key stays only where every device holding both
+missed its strip.
+
+The add paths do the rest: `set_note_label` and `AddLabel` through
+`edit_note` write nothing for an id this device knows ends at a purge,
+since a key written here is on no note a pull here brings.
 
 ### An undo stack may not outlive the history it stands on
 

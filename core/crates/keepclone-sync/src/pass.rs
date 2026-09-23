@@ -53,6 +53,7 @@
 //! merges wherever it lands, which is what lets the exit flush send one
 //! without pulling first.
 
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
 use crate::SyncError;
@@ -283,6 +284,14 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         }
     }
 
+    /// Applies one page in one transaction and moves the cursor past it.
+    ///
+    /// Two tallies come out of it: the rows applied, which
+    /// [`PassMoved::received`] counts one per row, and the records those
+    /// rows belong to, once each, for
+    /// [`SyncEngine::take_received_records`]. Only rows applied here are
+    /// recorded: a row held in the quarantine and imported later by
+    /// `retry_quarantine` counts nowhere.
     fn apply_page(
         &mut self,
         page: &PullResponse,
@@ -297,20 +306,23 @@ impl<H: Http, C: Clock, P: CheckpointPolicy> SyncEngine<H, C, P> {
         };
         let own_sequences = &mut self.own_sequences;
         let resets = &mut self.reset_records;
-        let received = self.storage.transaction(|db| {
-            let mut received: u32 = 0;
+        let (rows, records) = self.storage.transaction(|db| {
+            let mut rows: u32 = 0;
+            let mut records = BTreeSet::new();
             for row in &page.snapshots {
                 if reader.apply_pulled(db, row, own_sequences, resets)? {
-                    received = received.saturating_add(1);
+                    rows = rows.saturating_add(1);
+                    records.insert(row.record_id.clone());
                 }
             }
             let mut cursor = store::cursor(db)?;
             cursor.cursor = cursor.cursor.max(next);
             store::save_cursor(db, &cursor)?;
-            Ok::<_, SyncError>(received)
+            Ok::<_, SyncError>((rows, records))
         })?;
         self.pass_moved.received =
-            self.pass_moved.received.saturating_add(received);
+            self.pass_moved.received.saturating_add(rows);
+        self.received_records.extend(records);
         Ok(())
     }
 

@@ -103,6 +103,9 @@ pub struct Account<
     /// The open notes a fork reset, for the editor above to drop what it
     /// counted against the document that is gone.
     reset_open_notes: BTreeSet<String>,
+    /// How many notes the strip after a pull has read since the account
+    /// opened ([`Account::notes_read_after_pulls`]).
+    notes_read_after_pulls: u64,
 }
 
 impl Account {
@@ -163,6 +166,7 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             open_notes: BTreeMap::new(),
             changed_open_notes: BTreeSet::new(),
             reset_open_notes: BTreeSet::new(),
+            notes_read_after_pulls: 0,
         })
     }
 
@@ -262,25 +266,35 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// labels and devices records it points at arrive before the rest,
     /// then a pass. On a device already bound, a pass.
     pub async fn bootstrap(&mut self) -> Result<PassOutcome, AccountError> {
+        let purged = self.purged_label_ids().ok();
         let answered = self.engine.bootstrap().await;
-        self.refresh_after(answered)
+        self.refresh_after(answered, purged)
     }
 
     /// One pass: what is due goes out, what the account has comes in, and
     /// an open note shows what arrived.
     pub async fn sync_pass(&mut self) -> Result<PassOutcome, AccountError> {
+        let purged = self.purged_label_ids().ok();
         let answered = self.engine.sync_pass().await;
-        self.refresh_after(answered)
+        self.refresh_after(answered, purged)
     }
 
     /// The process is ending: every owed edit is sealed now and sent.
     pub async fn flush_on_exit(&mut self) -> Result<PassOutcome, AccountError> {
+        let purged = self.purged_label_ids().ok();
         let answered = self.engine.flush_on_exit().await;
-        self.refresh_after(answered)
+        self.refresh_after(answered, purged)
     }
 
     /// The open notes are brought up to what the engine stored, however
-    /// it answered, and then its answer is returned.
+    /// it answered, a label purged elsewhere is taken off the notes the
+    /// pull left it on, and then the engine's answer is returned.
+    ///
+    /// `purged_before` is what the labels record purged before the
+    /// engine ran, `None` when it could not be read: the strip then reads
+    /// every note, as for a pull that purged something
+    /// ([`Account::strip_purged_after_pull`]). The strip runs after a
+    /// refresh that succeeded, over the sessions it brought up to date.
     ///
     /// **A pass that fails after its pull has still landed the pull**:
     /// an unexpected status at the push, an unreadable answer or a local
@@ -294,11 +308,18 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// the store holds for each open note, but the resets this one took
     /// from the engine are gone with it, so a reset note it did not reach
     /// stays on the discarded document — on either answer of the engine.
+    /// Nor is the strip: a purge the pull brought is one there was by the
+    /// next pass, so a note it missed is read again only when a pull
+    /// brings that note — and the device the note came from strips it
+    /// when that purge reaches it.
     fn refresh_after(
         &mut self,
         answered: Result<keepclone_sync::PassOutcome, SyncError>,
+        purged_before: Option<BTreeSet<String>>,
     ) -> Result<PassOutcome, AccountError> {
-        let refreshed = self.refresh_open_notes();
+        let refreshed = self.refresh_open_notes().and_then(|()| {
+            self.strip_purged_after_pull(purged_before.as_ref())
+        });
         let outcome = answered?;
         refreshed?;
         Ok(outcome.into())

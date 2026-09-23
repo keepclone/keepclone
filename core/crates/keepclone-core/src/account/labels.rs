@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use keepclone_document::{
-    Devices, Document, LabelEntry, Labels, LoroDocument, MapRecord, Settings,
-    editor,
+    Devices, Document, LabelEntry, Labels, LoroDocument, MapRecord, Session,
+    Settings, editor,
 };
 use keepclone_sync::{Clock, Edited, Http, RecordType, new_random_id};
 
@@ -125,38 +125,126 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
             return Ok(());
         };
         let carried = labels.purge(label_id, now)?;
-        let mut stored: Vec<(String, LoroDocument)> = Vec::new();
-        for note_id in self.engine.record_ids(RecordType::Note)? {
-            if self.open_notes.contains_key(&note_id) {
-                continue;
-            }
-            let mut note = self.stored_note(&note_id)?;
-            note.stamp_commits_at(now);
-            if editor::remove_labels(&mut note, &carried)?.changed {
-                stored.push((note_id, note));
-            }
-        }
-        let mut open = BTreeSet::new();
-        for (note_id, session) in &mut self.open_notes {
-            session.stamp_commits_at(now);
-            if session.strip_labels(&carried)? {
-                open.insert(note_id.clone());
-            }
-        }
+        let note_ids = self.engine.record_ids(RecordType::Note)?;
+        let stripped = self.strip_notes(&note_ids, |_| carried.clone())?;
         let mut edits =
             vec![(labels_id.as_str(), Edited::Labels(labels.record()))];
-        for (note_id, note) in &stored {
-            edits.push((note_id, Edited::Note(note)));
-        }
-        for (note_id, session) in &self.open_notes {
-            if open.contains(note_id) {
-                edits.push((note_id, Edited::Note(session.document())));
-            }
-        }
+        edits.extend(note_edits(&stripped, &self.open_notes));
         let cutting = [labels_id.as_str()];
         Ok(self
             .engine
             .write_records_removing_a_name(&edits, &cutting)?)
+    }
+
+    /// Every id the labels record says a note may no longer carry: each
+    /// entry, alias or not, whose chain ends at a purge. Read before a
+    /// pull, for [`Account::strip_purged_after_pull`] to tell whether
+    /// the pull purged anything.
+    pub(super) fn purged_label_ids(
+        &mut self,
+    ) -> Result<BTreeSet<String>, AccountError> {
+        Ok(purged_ids(&self.labels_snapshot()?))
+    }
+
+    /// Whether `label_id`, or the chain of aliases it starts, ends at a
+    /// purge: an id no note may be given.
+    pub(super) fn label_ends_at_purge(
+        &mut self,
+        label_id: &str,
+    ) -> Result<bool, AccountError> {
+        let ids = BTreeSet::from([label_id.to_owned()]);
+        Ok(!self.labels_snapshot()?.purged_among(&ids).is_empty())
+    }
+
+    /// Takes every id that ends at a purge off the notes a pull may have
+    /// put one on, as the purge would have (ADR-0018): a key put on by a
+    /// device that had not pulled the purge is one its strip never saw.
+    ///
+    /// **Which notes it reads follows from what the pull did.** A pull
+    /// that purged an id not purged before (one `purged_before` lacks)
+    /// may have left it on any note, so every note is read; otherwise
+    /// only the notes the pull brought, the only ones that can have
+    /// gained a key. An account with no purge reads no note. `None` for
+    /// `purged_before` is a read that failed, and counts as a purge
+    /// arriving. An open note is stripped through its session outside
+    /// undo, and marked for its editor to redraw.
+    pub(super) fn strip_purged_after_pull(
+        &mut self,
+        purged_before: Option<&BTreeSet<String>>,
+    ) -> Result<(), AccountError> {
+        let received = self.engine.take_received_records();
+        let labels = self.labels_snapshot()?;
+        let note_ids = match sweep(purged_before, &purged_ids(&labels)) {
+            Sweep::Nothing => return Ok(()),
+            Sweep::Received => self.notes_among(&received)?,
+            Sweep::Every => self.engine.record_ids(RecordType::Note)?,
+        };
+        let read = u64::try_from(note_ids.len()).unwrap_or(u64::MAX);
+        self.notes_read_after_pulls =
+            self.notes_read_after_pulls.saturating_add(read);
+        let stripped = self
+            .strip_notes(&note_ids, |carried| labels.purged_among(carried))?;
+        self.changed_open_notes
+            .extend(stripped.open.iter().cloned());
+        let edits = note_edits(&stripped, &self.open_notes);
+        if edits.is_empty() {
+            return Ok(());
+        }
+        Ok(self.engine.write_records(&edits)?)
+    }
+
+    /// How many notes [`Account::strip_purged_after_pull`] has read since
+    /// the account opened, open ones included: what its scope costs, for
+    /// a measurement or a test to compare across a pass, as the engine's
+    /// `documents_decoded` is for a keystroke.
+    pub fn notes_read_after_pulls(&self) -> u64 {
+        self.notes_read_after_pulls
+    }
+
+    /// The notes among `record_ids`, read from the rows and not from the
+    /// documents.
+    fn notes_among(
+        &mut self,
+        record_ids: &BTreeSet<String>,
+    ) -> Result<Vec<String>, AccountError> {
+        if record_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let notes = self.engine.record_ids(RecordType::Note)?;
+        Ok(notes
+            .into_iter()
+            .filter(|note_id| record_ids.contains(note_id))
+            .collect())
+    }
+
+    /// Takes `strip(the ids a note carries)` off each note named, not yet
+    /// stored: a stored note on its own copy, an open one through its
+    /// session outside undo. A note it takes nothing off is not in the
+    /// answer.
+    fn strip_notes(
+        &mut self,
+        note_ids: &[String],
+        strip: impl Fn(&BTreeSet<String>) -> BTreeSet<String>,
+    ) -> Result<Stripped, AccountError> {
+        let now = self.seconds();
+        let mut stripped = Stripped::default();
+        for note_id in note_ids {
+            if let Some(session) = self.open_notes.get_mut(note_id) {
+                session.stamp_commits_at(now);
+                let ids = strip(&session.document().labels());
+                if session.strip_labels(&ids)? {
+                    stripped.open.insert(note_id.clone());
+                }
+                continue;
+            }
+            let mut note = self.stored_note(note_id)?;
+            note.stamp_commits_at(now);
+            let ids = strip(&note.labels());
+            if editor::remove_labels(&mut note, &ids)?.changed {
+                stripped.stored.push((note_id.clone(), note));
+            }
+        }
+        Ok(stripped)
     }
 
     /// Every device's name, by device id.
@@ -275,6 +363,63 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     }
 }
 
+/// The notes a strip changed: stored ones as their new documents, open
+/// ones by id, their documents being their sessions'.
+#[derive(Default)]
+struct Stripped {
+    stored: Vec<(String, LoroDocument)>,
+    open: BTreeSet<String>,
+}
+
+/// The edits storing what a strip changed.
+fn note_edits<'a>(
+    stripped: &'a Stripped,
+    open_notes: &'a BTreeMap<String, Session<LoroDocument>>,
+) -> Vec<(&'a str, Edited<'a>)> {
+    let stored = stripped
+        .stored
+        .iter()
+        .map(|(note_id, note)| (note_id.as_str(), Edited::Note(note)));
+    let open = open_notes
+        .iter()
+        .filter(|(note_id, _)| stripped.open.contains(*note_id))
+        .map(|(note_id, session)| {
+            (note_id.as_str(), Edited::Note(session.document()))
+        });
+    stored.chain(open).collect()
+}
+
+/// Which notes a pull asks [`Account::strip_purged_after_pull`] to read.
+#[derive(Debug, PartialEq, Eq)]
+enum Sweep {
+    /// Nothing is purged, so no note carries an id to take off.
+    Nothing,
+    /// The purges are the ones there were: only a note the pull brought
+    /// can carry a key their strips never saw.
+    Received,
+    /// The pull purged an id: any note may carry it.
+    Every,
+}
+
+fn sweep(
+    purged_before: Option<&BTreeSet<String>>,
+    purged_now: &BTreeSet<String>,
+) -> Sweep {
+    if purged_now.is_empty() {
+        return Sweep::Nothing;
+    }
+    match purged_before {
+        Some(before) if purged_now.is_subset(before) => Sweep::Received,
+        _ => Sweep::Every,
+    }
+}
+
+/// Every id among the record's entries whose chain ends at a purge.
+fn purged_ids(labels: &Labels) -> BTreeSet<String> {
+    let known = labels.entries().into_keys().collect();
+    labels.purged_among(&known)
+}
+
 /// Whether a write takes a name out of the record it writes. One that
 /// does cuts the record's history, so the name is in no row the account
 /// keeps ([`keepclone_sync::SyncEngine::write_records_removing_a_name`]).
@@ -286,4 +431,42 @@ enum Write {
 
 fn random_id() -> Result<String, AccountError> {
     new_random_id().map_err(|_| AccountError::Random)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_pull_that_purged_nothing_new_reads_only_the_notes_it_brought() {
+        let before = ids(&["gone"]);
+
+        let scope = sweep(Some(&before), &ids(&["gone"]));
+
+        assert_eq!(scope, Sweep::Received);
+    }
+
+    #[test]
+    fn a_pull_that_purged_an_id_reads_every_note() {
+        let before = ids(&["gone"]);
+
+        let scope = sweep(Some(&before), &ids(&["gone", "merged-into-it"]));
+
+        assert_eq!(scope, Sweep::Every);
+    }
+
+    #[test]
+    fn an_account_with_no_purge_reads_no_note() {
+        assert_eq!(sweep(Some(&ids(&[])), &ids(&[])), Sweep::Nothing);
+        assert_eq!(sweep(None, &ids(&[])), Sweep::Nothing);
+    }
+
+    #[test]
+    fn a_purged_set_that_could_not_be_read_before_reads_every_note() {
+        assert_eq!(sweep(None, &ids(&["gone"])), Sweep::Every);
+    }
 }
