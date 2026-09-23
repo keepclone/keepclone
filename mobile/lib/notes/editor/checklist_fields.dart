@@ -91,11 +91,6 @@ final class ChecklistFields {
 
   bool get isEmpty => _rows.isEmpty;
 
-  /// Whether the input method holds a region in any row. While one
-  /// does, nothing is written into any of them (V10, F113's rule).
-  bool get anyComposing =>
-      _rows.values.any((row) => row.controller.isComposing);
-
   /// The row holding the focus, or null when none does.
   RowField? get focused {
     for (final row in _rows.values) {

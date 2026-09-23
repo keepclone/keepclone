@@ -99,50 +99,122 @@ void main() {
     await _leave(editor);
   });
 
-  group('a composition is never written over', () {
-    test('a remote edit changes no value while composing is open', () async {
+  group('a write carries the composition where its characters stand', () {
+    test('a remote edit before the composed word shifts it', () async {
       final core = _Core(body: 'ab');
       final editor = await _opened(core);
-
-      _types(
-        editor,
-        'abc',
-        caret: 3,
-        composing: const TextRange(start: 0, end: 3),
-      );
+      _types(editor, 'abc', composing: const TextRange(start: 0, end: 3));
       await _settle();
 
-      core.body = 'xyzabc';
-      core.resolvesTo = 6;
+      core
+        ..body = 'xyz abc'
+        ..resolvesTo = 7;
       core.raiseRemoteChange();
       await _settle();
 
-      check(editor.body.text).equals('abc');
-      check(editor.pendingReconcile).equals(ReconcileReason.remote);
+      check(editor.body.value).equals(
+        const TextEditingValue(
+          text: 'xyz abc',
+          selection: TextSelection.collapsed(offset: 7),
+          composing: TextRange(start: 4, end: 7),
+        ),
+      );
+      check(editor.pendingReconcile).isNull();
       await _leave(editor);
     });
 
-    test('the held reconcile is applied once the region collapses', () async {
+    test('a remote edit after the composed word leaves it', () async {
       final core = _Core(body: 'ab');
       final editor = await _opened(core);
-
-      _types(
-        editor,
-        'abc',
-        caret: 3,
-        composing: const TextRange(start: 0, end: 3),
-      );
+      _types(editor, 'abc', composing: const TextRange(start: 0, end: 3));
       await _settle();
-      core.body = 'xyzabc';
-      core.resolvesTo = 6;
+
+      core
+        ..body = 'abc def'
+        ..resolvesTo = 3;
       core.raiseRemoteChange();
       await _settle();
 
-      _types(editor, 'abc', caret: 3);
+      check(editor.body.text).equals('abc def');
+      check(
+        editor.body.value.composing,
+      ).equals(const TextRange(start: 0, end: 3));
+      await _leave(editor);
+    });
+
+    test('a remote edit to the composed word draws the core\'s text and '
+        'clears the region', () async {
+      final core = _Core(body: 'ab');
+      final editor = await _opened(core);
+      _types(editor, 'abc', composing: const TextRange(start: 0, end: 3));
       await _settle();
 
-      check(editor.body.text).equals('xyzabc');
+      core
+        ..body = 'aXbc'
+        ..resolvesTo = 4;
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.body.text).equals('aXbc');
+      check(editor.body.value.composing).equals(TextRange.empty);
       check(editor.pendingReconcile).isNull();
+      await _leave(editor);
+    });
+  });
+
+  group('the title carries its composition and its caret', () {
+    test('a remote edit before the composed word shifts both', () async {
+      final core = _Core();
+      final editor = await _opened(core);
+      _titles(editor, 'Shop', composing: const TextRange(start: 0, end: 4));
+      await _settle();
+
+      core.title = 'My Shop';
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.title.value).equals(
+        const TextEditingValue(
+          text: 'My Shop',
+          selection: TextSelection.collapsed(offset: 7),
+          composing: TextRange(start: 3, end: 7),
+        ),
+      );
+      await _leave(editor);
+    });
+
+    test('a remote edit after the composed word leaves both', () async {
+      final core = _Core();
+      final editor = await _opened(core);
+      _titles(editor, 'Shop', composing: const TextRange(start: 0, end: 4));
+      await _settle();
+
+      core.title = 'Shop list';
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.title.value).equals(
+        const TextEditingValue(
+          text: 'Shop list',
+          selection: TextSelection.collapsed(offset: 4),
+          composing: TextRange(start: 0, end: 4),
+        ),
+      );
+      await _leave(editor);
+    });
+
+    test('a remote edit inside the composed word clears the region', () async {
+      final core = _Core();
+      final editor = await _opened(core);
+      _titles(editor, 'Shop', composing: const TextRange(start: 0, end: 4));
+      await _settle();
+
+      core.title = 'Shxp';
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.title.text).equals('Shxp');
+      check(editor.title.value.composing).equals(TextRange.empty);
       await _leave(editor);
     });
   });
@@ -325,45 +397,33 @@ void main() {
     });
   });
 
-  test(
-    'a region opening while the note is being read holds the write',
-    () async {
-      final core = _Core(body: 'ab');
-      final editor = await _opened(core);
+  test('a region opening while the note is being read is carried into '
+      'the write', () async {
+    final core = _Core(body: 'ab');
+    final editor = await _opened(core);
 
-      core.withholds((command) => command is Command_Note);
-      core.body = 'xyzab';
-      core.resolvesTo = 5;
-      core.raiseRemoteChange();
-      await _settle();
+    core.withholds((command) => command is Command_Note);
+    core
+      ..body = 'xyz ab'
+      ..resolvesTo = 6;
+    core.raiseRemoteChange();
+    await _settle();
 
-      // The same text with a region over it: no delta, so no generation
-      // moves, and nothing but asking again can see it.
-      _types(
-        editor,
-        'ab',
-        caret: 2,
-        composing: const TextRange(start: 0, end: 2),
-      );
-      await _settle();
+    // The same text with a region over it: no delta, so no generation
+    // moves and the answer on its way is still the newest.
+    _types(editor, 'ab', composing: const TextRange(start: 0, end: 2));
+    await _settle();
 
-      core.releaseWhatIsHeld();
-      await _settle();
+    core.releaseWhatIsHeld();
+    await _settle();
 
-      check(editor.body.text).equals('ab');
-      check(
-        editor.body.value.composing,
-      ).equals(const TextRange(start: 0, end: 2));
-      check(editor.pendingReconcile).equals(ReconcileReason.remote);
-
-      _types(editor, 'ab', caret: 2);
-      await _settle();
-
-      check(editor.body.text).equals('xyzab');
-      check(editor.pendingReconcile).isNull();
-      await _leave(editor);
-    },
-  );
+    check(editor.body.text).equals('xyz ab');
+    check(
+      editor.body.value.composing,
+    ).equals(const TextRange(start: 4, end: 6));
+    check(editor.pendingReconcile).isNull();
+    await _leave(editor);
+  });
 
   group('what one value becomes reaches the core whole and in order', () {
     test('a correction is the delete and then the insert', () async {
@@ -453,31 +513,29 @@ void main() {
     await _leave(editor);
   });
 
-  test(
-    'a remote edit arriving before the anchor does keeps the raw offset',
-    () async {
-      // Every HoldCaret is withheld from the start, so no token has
-      // ever answered and the field has only the offset it is drawing.
-      final core = _Core(body: 'Oat milk')
-        ..withholds((command) => command is Command_HoldCaret);
-      final editor = await _opened(core);
+  test('a remote edit arriving before the anchor does carries the caret '
+      'through the change', () async {
+    // Every HoldCaret is withheld from the start, so no token has
+    // ever answered and the field has only the offset it is drawing.
+    final core = _Core(body: 'Oat milk')
+      ..withholds((command) => command is Command_HoldCaret);
+    final editor = await _opened(core);
 
-      _types(editor, 'Oat milk', caret: 8);
-      await _settle();
+    _types(editor, 'Oat milk', caret: 8);
+    await _settle();
 
-      core.body = 'oat Oat milk';
-      core.resolvesTo = 12;
-      core.raiseRemoteChange();
-      await _settle();
+    core.body = 'oat Oat milk';
+    core.resolvesTo = 12;
+    core.raiseRemoteChange();
+    await _settle();
 
-      check(editor.body.text).equals('oat Oat milk');
-      check(editor.body.selection.baseOffset).equals(8);
-      check(core.client.commands.whereType<Command_ResolveCaret>()).isEmpty();
-      core.releaseWhatIsHeld();
-      await _settle();
-      await _leave(editor);
-    },
-  );
+    check(editor.body.text).equals('oat Oat milk');
+    check(editor.body.selection.baseOffset).equals(12);
+    check(core.client.commands.whereType<Command_ResolveCaret>()).isEmpty();
+    core.releaseWhatIsHeld();
+    await _settle();
+    await _leave(editor);
+  });
 
   test('a repeated character is inserted where the caret says', () async {
     final core = _Core(body: 'aaa');
@@ -684,6 +742,19 @@ void _types(
   editor.body.value = TextEditingValue(
     text: text,
     selection: TextSelection.collapsed(offset: caret ?? text.length),
+    composing: composing,
+  );
+}
+
+/// One value from the platform, as the title field reports it.
+void _titles(
+  OpenNoteEditor editor,
+  String text, {
+  TextRange composing = TextRange.empty,
+}) {
+  editor.title.value = TextEditingValue(
+    text: text,
+    selection: TextSelection.collapsed(offset: text.length),
     composing: composing,
   );
 }

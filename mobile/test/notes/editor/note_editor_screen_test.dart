@@ -372,6 +372,98 @@ void main() {
     });
   });
 
+  group('another device\'s edit is drawn while the keyboard composes', () {
+    testWidgets('an edit before the composed word shifts it, the word still '
+        'composing and the caret on its character', (tester) async {
+      final note = _Note(body: 'Wond');
+      await _pump(tester, note);
+      await _composes(tester, 'Wond', const TextRange(start: 0, end: 4));
+
+      note
+        ..body = 'REMOTE Wond'
+        ..resolvesTo = 11;
+      await _raiseRemote(tester, note);
+
+      check(_bodyField(tester).controller!.value).equals(
+        const TextEditingValue(
+          text: 'REMOTE Wond',
+          selection: TextSelection.collapsed(offset: 11),
+          composing: TextRange(start: 7, end: 11),
+        ),
+      );
+    });
+
+    testWidgets('an edit after the composed word leaves the word and the '
+        'caret where they were', (tester) async {
+      final note = _Note(body: 'Wond');
+      await _pump(tester, note);
+      await _composes(tester, 'Wond', const TextRange(start: 0, end: 4));
+
+      note
+        ..body = 'Wond REMOTE'
+        ..resolvesTo = 4;
+      await _raiseRemote(tester, note);
+
+      check(_bodyField(tester).controller!.value).equals(
+        const TextEditingValue(
+          text: 'Wond REMOTE',
+          selection: TextSelection.collapsed(offset: 4),
+          composing: TextRange(start: 0, end: 4),
+        ),
+      );
+    });
+
+    testWidgets('with no anchor to spend, the caret follows the change and '
+        'stays inside the shifted word', (tester) async {
+      final note = _Note(body: 'Wond');
+      await _pump(tester, note);
+      await _composes(tester, 'Wond', const TextRange(start: 0, end: 4));
+
+      note
+        ..body = 'REMOTE Wond'
+        ..resolvesTo = null;
+      await _raiseRemote(tester, note);
+
+      check(_bodyField(tester).controller!.value).equals(
+        const TextEditingValue(
+          text: 'REMOTE Wond',
+          selection: TextSelection.collapsed(offset: 11),
+          composing: TextRange(start: 7, end: 11),
+        ),
+      );
+    });
+
+    testWidgets('no value written changes the open region\'s length or '
+        'characters, which is what restarts the input method', (tester) async {
+      final note = _Note(body: 'Wond');
+      await _pump(tester, note);
+      await _composes(tester, 'Wond', const TextRange(start: 0, end: 4));
+      tester.testTextInput.log.clear();
+
+      note
+        ..body = 'REMOTE Wond'
+        ..resolvesTo = 11;
+      await _raiseRemote(tester, note);
+      note.body = 'REMOTE Wond, then more';
+      await _raiseRemote(tester, note);
+
+      final written = _written(tester);
+      check(written).length.equals(2);
+      var known = const TextEditingValue(
+        text: 'Wond',
+        selection: TextSelection.collapsed(offset: 4),
+        composing: TextRange(start: 0, end: 4),
+      );
+      for (final value in written) {
+        check(
+          because: '$known, then $value',
+          _restartsInput(known, value),
+        ).isFalse();
+        known = value;
+      }
+    });
+  });
+
   testWidgets('a control that belongs to a later unit says so', (tester) async {
     await _pump(tester, _Note(body: 'milk'));
 
@@ -398,6 +490,66 @@ Future<void> _pump(
       justCreated: true,
     ),
   );
+}
+
+/// The keyboard holding `region` of the body open over `text`, as a
+/// soft keyboard leaves the last word once the person stops typing.
+Future<void> _composes(
+  WidgetTester tester,
+  String text,
+  TextRange region,
+) async {
+  await tester.showKeyboard(find.byType(TextField).last);
+  tester.testTextInput.updateEditingValue(
+    TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: region.end),
+      composing: region,
+    ),
+  );
+  await tester.pump();
+}
+
+/// Every value the framework wrote to the platform, in order.
+List<TextEditingValue> _written(WidgetTester tester) => [
+  for (final call in tester.testTextInput.log)
+    if (call.method == 'TextInput.setEditingState')
+      TextEditingValue.fromJSON(call.arguments as Map<String, dynamic>),
+];
+
+/// The pinned engine's rule for a value the framework writes
+/// (`TextInputPlugin.setTextInputEditingState` and `composingChanged`,
+/// SDK 3.41.9), restated: the input method restarts when the value it
+/// last knew held a region, and the written one's region differs from
+/// it in length or in any character.
+bool _restartsInput(TextEditingValue known, TextEditingValue written) {
+  final open = known.composing;
+  final length = open.end - open.start;
+  if (open.start < 0 || length <= 0) {
+    return false;
+  }
+  final next = written.composing;
+  if (next.end - next.start != length) {
+    return true;
+  }
+  for (var unit = 0; unit < length; unit++) {
+    if (known.text.codeUnitAt(open.start + unit) !=
+        written.text.codeUnitAt(next.start + unit)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Another device's edit landing, and the frames that follow it, with
+/// no keystroke in between.
+Future<void> _raiseRemote(WidgetTester tester, _Note note) async {
+  note.client.raise(
+    const CoreEvent.noteChanged(noteId: _noteId, origin: Origin.remote()),
+  );
+  for (var frame = 0; frame < 5; frame++) {
+    await tester.pump();
+  }
 }
 
 /// The editor on a route of its own, so backing out has somewhere to go
@@ -483,7 +635,12 @@ final class _Note {
 
   late final FakeCoreClient client;
 
-  final String body;
+  /// What the note reads as; a test changes it before another device's
+  /// edit is raised.
+  String body;
+
+  /// Where a held caret resolves to, in scalars, or null to refuse it.
+  int? resolvesTo;
   final String title;
   final bool canUndo;
 
@@ -509,9 +666,7 @@ final class _Note {
       canRedo: false,
     ),
     Command_HoldCaret() => const Reply.caretHeld(anchorId: 1),
-    Command_ResolveCaret() => const Reply.refused(
-      failure: Failure.noSuchAnchor(anchorId: 1),
-    ),
+    Command_ResolveCaret() => _resolved(),
     Command_Labels() => Reply.labels(labels: labelsOnFile),
     Command_CreateLabel(:final name) => _made(name),
     Command_LabelsCarried() =>
@@ -564,5 +719,12 @@ final class _Note {
       ),
     );
     return const Reply.done();
+  }
+
+  Reply _resolved() {
+    final at = resolvesTo;
+    return at == null
+        ? const Reply.refused(failure: Failure.noSuchAnchor(anchorId: 1))
+        : Reply.caretAt(at: at);
   }
 }

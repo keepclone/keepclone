@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:keepclone/core/core_bindings.dart';
 
+import 'input/composing_region.dart';
 import 'input/note_text.dart';
 import 'input/scalar_offsets.dart';
 
@@ -28,12 +29,8 @@ class NoteBodyController extends TextEditingController {
 
   bool get isWritingFromCore => _fromCore;
 
-  /// Whether the input method is holding a region of this field.
-  ///
-  /// While it is, nothing may be written: Android restarts the IME when
-  /// the framework moves an open composing region, and a restarted IME
-  /// throws away what was being composed
-  /// (`mobile/doc/architecture/editor.md`).
+  /// Whether the input method is holding a region of this field — a
+  /// word it has not finished, whose return or backspace is its own.
   bool get isComposing => value.composing.isValid;
 
   /// Repaints with the core's marks, changing no text and no selection.
@@ -51,13 +48,19 @@ class NoteBodyController extends TextEditingController {
     }
   }
 
-  /// Writes the core's text and caret in one value.
+  /// Writes the core's text and caret in one value, and the input
+  /// method's open region with it where its characters still stand.
   ///
   /// **`TextEditingController.text` is never assigned in this slice**:
   /// its setter clears the composing range, which is always a composing
   /// change and therefore always an IME restart. Going through `value`
   /// keeps the range this controller's to decide.
-  void writeValue(String text, int caretUnits) {
+  ///
+  /// The region is carried through this field's own change
+  /// ([carriedRegion]) unless [composing] says where it goes: a
+  /// checklist row's is carried through the whole body, because the
+  /// field is kept by its line.
+  void writeValue(String text, int caretUnits, {TextRange? composing}) {
     _fromCore = true;
     try {
       value = TextEditingValue(
@@ -65,10 +68,9 @@ class NoteBodyController extends TextEditingController {
         selection: TextSelection.collapsed(
           offset: caretUnits.clamp(0, text.length),
         ),
-        // Dropped deliberately: the region named characters in a text
-        // that is no longer there. Nothing is written while a region is
-        // open, so by here there is none to keep.
-        composing: TextRange.empty,
+        composing:
+            composing ??
+            carriedRegion(value.composing, before: value.text, after: text),
       );
     } finally {
       _fromCore = false;

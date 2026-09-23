@@ -4,8 +4,8 @@ One screen and no editor package (`ADR-0039` r12): one `TextField` over
 the whole body while the checkboxes are hidden, and a field per row
 while they show ([Checklist mode](#checklist-mode)). Everything that
 decides what typing *means* is the core's; what is here is the mapping
-between two counting systems, the rule for when a field may be written
-to, and the chrome around it.
+between two counting systems, the rule for what a write does to the
+keyboard's open composition, and the chrome around it.
 
 The slice is [`slices/editor/`](../slices/editor/editor.md).
 
@@ -117,18 +117,22 @@ is what makes it converge rather than fight.
 This is the one defect `U009` left, and it is why an optimistic field
 without the guard is worse than an awaiting one.
 
-## Nothing is written into the field while a composition is open
+## A write keeps the keyboard's composition where its characters stand
 
 ```yaml
 trap:
   binds:
     - mobile/lib/notes/editor/open_note_editor.dart
     - mobile/lib/notes/editor/note_body_controller.dart
+    - mobile/lib/notes/editor/input/composing_region.dart
 ```
 
 Android restarts the input method **if and only if** a composing region
-was open and the framework changed it, and a restarted IME throws away
-the syllables being composed. The chain, in the pinned SDK (3.41.9):
+was open and a value the framework writes changes that region's length
+or any character inside it. A restart loses the keyboard's state for
+the word — its suggestions, a half-built syllable — and not the
+characters: they are the field's value, and the core already holds
+them. The chain, in the pinned SDK (3.41.9):
 
 ```yaml
 packages/flutter/lib/src/widgets/editable_text.dart
@@ -144,27 +148,57 @@ engine/.../io/flutter/plugin/editing/TextInputPlugin.java
              hasComposing() and composingChanged()
   488-501    composingChanged: the region's length moved, or a character
              inside it did
+  655-697    the state it compares against is also taken from every
+             value the IME sends up, so it is the field's own value
+engine/.../io/flutter/plugin/editing/InputConnectionAdaptor.java
+  564-579    the IME hears a write as updateSelection, which Android
+             skips when neither the selection nor the region moved
 ```
 
-Two rules come out of it, and both are checked by the suite:
+So a change after the composed word reaches the keyboard as nothing at
+all, a change before it as the selection and the region shifted
+together, and only a change to the word itself, or a region cleared,
+restarts it. There is no framework-side way to finish a composition:
+the IME ends one, and the shell can only clear it.
+
+**Waiting for the region to close is not an option**, because a soft
+keyboard decides when it closes. SwiftKey keeps the last word composing
+until the caret moves, so a field that wrote nothing while a region was
+open would draw nothing — another device's edit, a row's new level
+after an indent — until the person tapped somewhere.
+
+The rules that come out of it, each checked by the suite:
 
 - **`TextEditingController.text` is never assigned in this slice.** Every
   write goes through `controller.value`, which keeps the composing range
   under the shell's control. `grep -rn "\.text = " mobile/lib/notes`
   answers 0, which is the cheapest way to ask it and is what `F113`'s
   done gate asks.
-- **A reconcile is held while `value.composing` is valid** and runs at
-  the first moment it is collapsed with nothing in flight. The reason it
-  is waiting is remembered, so nothing is lost — the field simply shows
-  text one word older than the core for that window.
-- **The question is asked again after the awaits, not only before
-  them.** A reconcile reads the note and resolves the anchor over the
-  bridge, and a region can open during those two round trips. A region
-  opening over text that does not change is the case nothing else can
-  see: the delta is empty, so no generation moves and the guard below
-  is blind to it. So the write re-reads `value.composing` immediately
-  before it writes, and hands the reconcile back to the moment the
-  region collapses.
+- **Every write carries the open region through the change**
+  (`input/composing_region.dart`, applied in
+  `NoteBodyController.writeValue` and the title's write). The one change
+  `diffTexts` finds between the field's text and the core's decides it:
+  a change that ends at or before the region shifts it by what landed,
+  one that starts at or after its end leaves it, and one that reaches
+  into it clears it. The diff is exact, so a carried region names the
+  same characters by construction, and the engine never restarts over
+  it. A cleared region is the accepted cost of a change to the word
+  itself: the core's text is drawn, and the keyboard starts the word
+  afresh.
+- **A change against either end of the word that leaves a letter
+  touching it is a change to the word.** `Wond` becoming `Wonder` or
+  `xWond` clears the region; `Wond tail` and `REMOTE Wond` keep it —
+  whitespace and punctuation are what part two words. Kept over `Wond`
+  inside `Wonder`, the region would let the keyboard's next suggestion
+  replace `Wond` and leave `er` behind it, doubling the letters.
+- **Two remote changes on both sides of the word clear it.** The diff
+  finds one change, and one spanning both sides reaches into the word;
+  the restart costs the keyboard its suggestion and nothing else.
+
+The reconcile therefore runs whether or not a region is open, and the
+generation guard below is what keeps it from rewinding a word being
+typed: a value reported during the read moves the generation, and the
+answer is discarded.
 
 ### An operation names the view it was computed against
 
@@ -175,9 +209,9 @@ trap:
     - mobile/lib/core/core_editor.dart
 ```
 
-Holding the reconcile means the field is a round trip — or a whole
-composition — older than the core, so **the offsets this shell computes
-are against text the core has already moved on from**: the person types
+A reconcile waits for every operation in flight, so the field is at
+least a round trip older than the core, and **the offsets this shell
+computes are against text the core has already moved on from**: the person types
 at what they see, the shell converts that position against `_shown`, and
 the core would be applying it to a body that already carries what the
 other device inserted.
@@ -264,10 +298,12 @@ matters, dropping superseded anchors is the core's to do.
 
 **A remote edit can still arrive before the first anchor answers** — on
 a note just opened, or with the bridge busy. There is then no token to
-spend, and the field keeps the offset it is drawing, clamped to the new
-text. The caret slides, exactly as it would with no anchor at all;
-what the anchor buys is every case after the first answer, which is all
-of them once somebody has typed.
+spend, and the field carries the offset it is drawing through the one
+change `diffTexts` finds between its text and the core's — the carry
+the composing region takes, so the caret stays inside a shifted word.
+Where that diff reads an ambiguous change on the wrong side of the
+caret, the caret slides by it; what the anchor buys is the core's own
+answer, in every case after the first one.
 
 ## `TitleInsert` folds a line break and does not say so
 
@@ -538,19 +574,33 @@ next build. So a row the answer no longer names is **retired**, and
 disposed on the next change of rows or with the editor, by which time
 nothing draws it.
 
-### Composition holds every row
+### A row's composition is carried through the body, on its line
 
 ```yaml
 trap:
   binds:
     - mobile/lib/notes/editor/open_note_editor.dart
+    - mobile/lib/notes/editor/input/composing_region.dart
 ```
 
-F113's rule, taken per row: nothing is written into a field whose
-composing range is valid. The write-back is held while **any** row
-composes, not only the row it would write: it is one note, and a row
-skipped while the others were written would leave `_shown` naming text
-no field shows.
+The rule above, taken per row: each field keeps its own region, so a row
+written while another composes leaves that one's region as it was. What
+differs is the change it is carried through. A row's field is kept by
+its line (`ChecklistFields`), so its region is carried through **the
+whole body** and kept only where it lands on the same line
+(`carriedRowRegion`). A line added or removed above a composing row
+moves its characters to another line and so to another field: the
+region is cleared, the keyboard restarts, and the anchor keeps the caret
+on its character. Carried through the row's own text instead, a line
+added or removed above would leave the region open in a field that now
+shows another row reading the same. The body's diff is prefix and
+suffix, so it can place a new line identical to the composing row's
+*after* that row instead of above it, and the region is then kept;
+either way the field shows the core's text and nothing is lost.
+
+An indent, an outdent or a sideways drop changes no row's text, so no
+field is written at all: the reconcile takes the note, the rows are
+drawn at their new level, and the composing row is not touched.
 
 ## Where the rules are not
 

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepclone/core/core_bindings.dart' hide Card;
 import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/core/core_notes.dart';
 import 'package:keepclone/notes/editor/drag/dragging_row.dart';
 import 'package:keepclone/notes/editor/note_editor_screen.dart';
 
@@ -845,6 +846,53 @@ void main() {
     });
   });
 
+  group('a gesture on a row still composing draws at once, in a note made '
+      'this session', () {
+    testWidgets('Indent from the handle draws the row one level in', (
+      tester,
+    ) async {
+      final core = _Checklist(noteSaying(''));
+      await _madeWithTwoRows(tester, core);
+
+      _handles(tester)[1].onIndent!();
+      await _frames(tester);
+
+      check(_left(tester, 'oat')).isGreaterThan(_left(tester, 'milk'));
+      check(_composing(tester, 'oat')).equals(_oatComposing);
+    });
+
+    testWidgets('Outdent from the handle draws the row flat again', (
+      tester,
+    ) async {
+      final core = _Checklist(noteSaying(''));
+      await _madeWithTwoRows(tester, core);
+      _handles(tester)[1].onIndent!();
+      await _frames(tester);
+
+      _handles(tester)[1].onOutdent!();
+      await _frames(tester);
+
+      check(_left(tester, 'oat')).equals(_left(tester, 'milk'));
+      check(_composing(tester, 'oat')).equals(_oatComposing);
+    });
+
+    testWidgets('a whole step sideways draws the row one level in', (
+      tester,
+    ) async {
+      final core = _Checklist(noteSaying(''));
+      await _madeWithTwoRows(tester, core);
+
+      await tester.drag(
+        find.byIcon(Icons.drag_indicator).at(1),
+        const Offset(60, 0),
+      );
+      await _frames(tester);
+
+      check(_left(tester, 'oat')).isGreaterThan(_left(tester, 'milk'));
+      check(_composing(tester, 'oat')).equals(_oatComposing);
+    });
+  });
+
   group('drawn as Keep draws it', () {
     testWidgets('a ticked row is dimmed, its box with its words', (
       tester,
@@ -957,6 +1005,140 @@ Future<void> _caretIn(WidgetTester tester, String text, int offset) async {
   await tester.pump();
 }
 
+const _oatComposing = TextRange(start: 0, end: 3);
+
+/// The maintainer's repro, up to the gesture: a note made through
+/// `createNote`, its boxes shown from the add sheet, `milk` typed and a
+/// return, then `oat` typed into the new row and left composing, as a
+/// soft keyboard leaves the last word until the caret moves.
+Future<void> _madeWithTwoRows(WidgetTester tester, _Checklist core) async {
+  final typed = _Typed();
+  core
+    ..onEdit = typed.apply
+    ..caretFor = typed.caretAfter;
+  await tester.pumpWidget(MaterialApp(home: _Maker(core: core.client)));
+  addTearDown(core.client.close);
+  await tester.tap(find.text('make a note'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.bySemanticsLabel('Add'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Checkboxes'));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField).at(1), 'milk');
+  await tester.pump();
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.pumpAndSettle();
+  tester.testTextInput.updateEditingValue(
+    const TextEditingValue(
+      text: 'oat',
+      selection: TextSelection.collapsed(offset: 3),
+      composing: _oatComposing,
+    ),
+  );
+  await tester.pump();
+}
+
+/// The frames after a gesture, with no keystroke and no caret move.
+Future<void> _frames(WidgetTester tester) async {
+  for (var frame = 0; frame < 5; frame++) {
+    await tester.pump();
+  }
+}
+
+double _left(WidgetTester tester, String text) =>
+    tester.getTopLeft(find.widgetWithText(TextField, text)).dx;
+
+TextRange _composing(WidgetTester tester, String text) =>
+    _field(tester, text).controller!.value.composing;
+
+/// The list's part in making a note: `createNote`, then the editor on a
+/// route of its own with `justCreated`.
+class _Maker extends StatelessWidget {
+  const _Maker({required this.core});
+
+  final CoreClient core;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () async {
+              final noteId = await core.createNote();
+              if (!context.mounted) {
+                return;
+              }
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => NoteEditorScreen(
+                    core: core,
+                    noteId: noteId,
+                    justCreated: true,
+                  ),
+                ),
+              );
+            },
+            child: const Text('make a note'),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A checklist as the core holds it while a test types into it: the
+/// lines' texts and which are nested, answered as the note it would be.
+/// Plain ASCII, so a scalar offset is a unit offset.
+final class _Typed {
+  var _body = '';
+  final _nested = <int>{};
+
+  Note? apply(Operation operation) {
+    switch (operation) {
+      case Operation_ShowCheckboxes():
+        break;
+      case Operation_InsertText(:final at, :final text):
+        _body = _body.replaceRange(at, at, text);
+      case Operation_SplitLine(:final at):
+        _body = _body.replaceRange(at, at, '\n');
+      case Operation_Indent(:final line):
+        _nested.add(line);
+      case Operation_Outdent(:final line):
+        _nested.remove(line);
+      default:
+        return null;
+    }
+    return _note();
+  }
+
+  int? caretAfter(Operation operation) =>
+      operation is Operation_SplitLine ? operation.at + 1 : null;
+
+  Note _note() {
+    final texts = _body.split('\n');
+    return checklistOf(
+      [
+        for (var line = 0; line < texts.length; line++)
+          lineSaying(texts[line], indented: _nested.contains(line)),
+      ],
+      unchecked: [
+        for (var line = 0; line < texts.length; line++)
+          rowOf(line, parent: _nested.contains(line) ? _flatAbove(line) : null),
+      ],
+    );
+  }
+
+  int? _flatAbove(int line) {
+    for (var above = line - 1; above >= 0; above--) {
+      if (!_nested.contains(above)) {
+        return above;
+      }
+    }
+    return null;
+  }
+}
+
 Future<void> _choose(WidgetTester tester, String entry) async {
   await tester.tap(find.bySemanticsLabel('Checkbox options'));
   await tester.pumpAndSettle();
@@ -1005,6 +1187,7 @@ final class _Checklist {
       client.commands.whereType<Command_Edit>().map((e) => e.view).toList();
 
   Reply _answer(Command command) => switch (command) {
+    Command_CreateNote() => const Reply.noteCreated(noteId: _noteId),
     Command_Note() => Reply.noteRead(note: note),
     Command_Edit(:final operation) => _edited(operation),
     Command_HoldCaret(:final at) => _held(at),

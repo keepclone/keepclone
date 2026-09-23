@@ -115,7 +115,8 @@ void main() {
       await _leave(editor);
     });
 
-    test('a row whose composition is open is not written over', () async {
+    test('a row lands while another row composes, whose region stays '
+        'as it was', () async {
       final core = _Core(_three());
       final editor = await _opened(core);
       _types(
@@ -132,15 +133,65 @@ void main() {
       core.raiseRemoteChange();
       await _settle();
 
-      check(editor.rows[2]!.controller.value.composing.isValid).isTrue();
-      check(editor.rows[0]!.controller.text).equals('milk');
-      check(editor.pendingReconcile).equals(ReconcileReason.remote);
-
-      _types(editor.rows[2]!, 'eggsh');
-      await _settle();
       check(editor.rows[0]!.controller.text).equals('oat milk');
+      check(editor.rows[2]!.controller.value.text).equals('eggsh');
+      check(
+        editor.rows[2]!.controller.value.composing,
+      ).equals(const TextRange(start: 4, end: 5));
+      check(editor.pendingReconcile).isNull();
       await _leave(editor);
     });
+
+    test('a line added above a composing row clears its region, and no '
+        'field keeps it', () async {
+      final core = _Core(_oats(['milk', 'oat', 'oat']));
+      final editor = await _opened(core);
+      _types(editor.rows[2]!, 'oat', composing: _oat);
+      await _settle();
+
+      core.note = _oats(['tea', 'milk', 'oat', 'oat']);
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(
+        editor.rows.all.map((row) => row.controller.value.composing),
+      ).every((region) => region.equals(TextRange.empty));
+      check(editor.rows[2]!.controller.text).equals('oat');
+      await _leave(editor);
+    });
+
+    test('a row whose text stays but whose line moved is written, its '
+        'region cleared', () async {
+      final core = _Core(_oats(['milk', 'oat', 'oat']));
+      final editor = await _opened(core);
+      _types(editor.rows[1]!, 'oat', composing: _oat);
+      await _settle();
+
+      core.note = _oats(['oat', 'oat']);
+      core.raiseRemoteChange();
+      await _settle();
+
+      check(editor.rows[1]!.controller.text).equals('oat');
+      check(editor.rows[1]!.controller.value.composing).equals(TextRange.empty);
+      await _leave(editor);
+    });
+
+    test(
+      'a row written with no anchor keeps its caret on its character',
+      () async {
+        final core = _Core(_three());
+        final editor = await _opened(core);
+        _types(editor.rows[0]!, 'milks');
+        await _settle();
+
+        core.note = _oats(['oat milks', 'bread', 'eggs']);
+        core.raiseRemoteChange();
+        await _settle();
+
+        check(editor.rows[0]!.controller.selection.baseOffset).equals(9);
+        await _leave(editor);
+      },
+    );
 
     test('a row the answer no longer draws loses its field', () async {
       final core = _Core(_three());
@@ -281,6 +332,14 @@ void main() {
 Note _three() => checklistOf(
   [lineSaying('milk'), lineSaying('bread'), lineSaying('eggs')],
   unchecked: [rowOf(0), rowOf(1), rowOf(2)],
+);
+
+const _oat = TextRange(start: 0, end: 3);
+
+/// Unticked rows reading `texts`, in text order.
+Note _oats(List<String> texts) => checklistOf(
+  [for (final text in texts) lineSaying(text)],
+  unchecked: [for (var line = 0; line < texts.length; line++) rowOf(line)],
 );
 
 Future<OpenNoteEditor> _opened(_Core core) async {

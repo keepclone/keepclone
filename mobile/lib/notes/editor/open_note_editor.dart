@@ -10,6 +10,7 @@ import 'package:keepclone/core/core_notes.dart';
 
 import 'checklist_fields.dart';
 import 'input/body_operations.dart';
+import 'input/composing_region.dart';
 import 'input/line_starts.dart';
 import 'input/note_text.dart';
 import 'input/scalar_offsets.dart';
@@ -54,9 +55,9 @@ enum ReconcileReason {
 ///
 /// The three things it does decide are written up on
 /// `mobile/doc/architecture/editor.md`: no keystroke waits for the
-/// core, nothing is written into a field while a composition is open,
-/// and the caret is held by an anchor before another device's edit can
-/// land.
+/// core, a write carries the keyboard's open composition where its
+/// characters still stand, and the caret is held by an anchor before
+/// another device's edit can land.
 class OpenNoteEditor extends ChangeNotifier {
   OpenNoteEditor({
     required CoreClient core,
@@ -435,26 +436,18 @@ class OpenNoteEditor extends ChangeNotifier {
 
   /// Runs the reconcile at the first moment it is safe to.
   ///
-  /// Safe means three things at once: nothing is in flight, so the note
-  /// read is not a note the operations have not reached; neither field
-  /// holds a composing region, because writing one restarts the input
-  /// method; and no reconcile is already running.
+  /// Safe means two things at once: nothing is in flight, so the note
+  /// read is not a note the operations have not reached, and no
+  /// reconcile is already running. A composition the keyboard holds
+  /// open is not a reason to wait, because a soft keyboard can hold one
+  /// until the caret moves: the write carries the region where its
+  /// characters still stand (`NoteBodyController.writeValue`).
   void _reconcileWhenReady() {
     if (_closed || _reconciling || _reconcile == null || _inFlight > 0) {
       return;
     }
-    if (_anyComposing) {
-      return;
-    }
     unawaited(_reconcileNow());
   }
-
-  /// Whether the input method holds a region in any field. The rows are
-  /// held together with the body and the title rather than each on its
-  /// own: a write-back is one note, and a row skipped while the others
-  /// are written would leave `_shown` naming a line no field shows.
-  bool get _anyComposing =>
-      body.isComposing || title.value.composing.isValid || rows.anyComposing;
 
   Future<void> _reconcileNow() async {
     _reconciling = true;
@@ -474,13 +467,6 @@ class OpenNoteEditor extends ChangeNotifier {
       final answered = _answeredCaret;
       final caret = await _resolvedCaret();
       if (_closed) {
-        return;
-      }
-      // Asked again, because a bridge round trip happened since it was
-      // last asked and a region can open over text that did not change
-      // — which bumps no generation, so nothing else here can see it.
-      if (_anyComposing) {
-        _wants(reason);
         return;
       }
       if (_generation != generation) {
@@ -504,8 +490,8 @@ class OpenNoteEditor extends ChangeNotifier {
     } finally {
       _reconciling = false;
       // In the `finally` and not after the block: every early return
-      // above — the generation moved, a region opened, the screen went
-      // — leaves a reconcile owed, and only the path that owes nothing
+      // above — the generation moved, the screen went — leaves a
+      // reconcile owed, and only the path that owes nothing
       // falls out of the bottom. Below the block this would run for
       // the one case that does not need it, and a remote edit would
       // wait for a keystroke that may never come.
@@ -567,7 +553,7 @@ class OpenNoteEditor extends ChangeNotifier {
     } else if (caretAtEnd) {
       offset = text.length;
     } else {
-      offset = body.selection.baseOffset.clamp(0, text.length);
+      offset = _caretCarried(body.value, text, none: 0);
     }
     // `body.text` as well as `_shown`: while the rows were drawn the
     // one field was not, and hiding the boxes can leave the body's text
@@ -599,6 +585,7 @@ class OpenNoteEditor extends ChangeNotifier {
   /// again, greyed, from `Note.lines`.
   void _showRows(Note note, {int? caret, bool caretAnswered = false}) {
     final text = bodyTextOf(note);
+    final before = _shown;
     _shown = text;
     _view = note.view;
     // Read before the fields change: the row holding the focus may be
@@ -609,7 +596,7 @@ class OpenNoteEditor extends ChangeNotifier {
         if (!row.context) row.line,
     ]);
     for (final row in rows.all) {
-      _writeRow(row, textOfLine(note.lines[row.line]), note.lines[row.line]);
+      _writeRow(row, note.lines[row.line], before: before);
     }
     if (caret != null) {
       _placeCaret(text, caret, focusing: focusing);
@@ -620,16 +607,45 @@ class OpenNoteEditor extends ChangeNotifier {
     }
   }
 
-  void _writeRow(RowField row, String text, Line line) {
+  /// Writes a row's line into its field, unless the field already
+  /// shows it. `before` is the body the field was a line of: a region
+  /// is carried through the body, so it stays on its line or goes.
+  void _writeRow(RowField row, Line line, {required String before}) {
+    final text = textOfLine(line);
+    final was = row.controller.value;
     row.controller.showRuns(runsOfLine(line));
-    if (row.shown == text && row.controller.text == text) {
+    final region = carriedRowRegion(
+      was.composing,
+      before: before,
+      after: _shown,
+      line: row.line,
+    );
+    if (row.shown == text && was.text == text && was.composing == region) {
       return;
     }
     _generation += 1;
-    final caret = row.controller.selection.baseOffset;
-    row.controller.writeValue(text, caret < 0 ? text.length : caret);
+    row.controller.writeValue(
+      text,
+      _caretCarried(was, text, none: text.length),
+      composing: region,
+    );
     row.shown = text;
     row.shownSelection = row.controller.selection;
+  }
+
+  /// A field's caret once its text becomes `text`, following the change
+  /// so it stays on its character and inside a region carried with it;
+  /// `none` where the field had no caret.
+  static int _caretCarried(
+    TextEditingValue was,
+    String text, {
+    required int none,
+  }) {
+    final caret = was.selection.baseOffset;
+    if (caret < 0) {
+      return none;
+    }
+    return carriedOffset(caret, before: was.text, after: text);
   }
 
   /// Puts a caret of the body into the row whose line holds it, and —
@@ -657,13 +673,18 @@ class OpenNoteEditor extends ChangeNotifier {
   int _rowUnits(RowField row, int units) =>
       lineStartUnits(_shown, row.line) + (units < 0 ? 0 : units);
 
+  /// Writes the core's title, the caret and the keyboard's region
+  /// carried through the change as the body's are.
   void _writeTitle(String text) {
+    final was = title.value;
     _writingTitle = true;
     try {
       title.value = TextEditingValue(
         text: text,
-        selection: TextSelection.collapsed(offset: text.length),
-        composing: TextRange.empty,
+        selection: TextSelection.collapsed(
+          offset: _caretCarried(was, text, none: text.length),
+        ),
+        composing: carriedRegion(was.composing, before: was.text, after: text),
       );
     } finally {
       _writingTitle = false;
