@@ -1,5 +1,5 @@
 id: labels
-title: The labels screen — the account's labels made, renamed, trashed, restored and purged through the core
+title: The labels screen and the label sheet — the account's labels made, renamed, trashed, restored and purged, and put on notes, through the core
 
 owns:
   - mobile/lib/notes/labels/**
@@ -11,11 +11,12 @@ may_depend_on:
       - mobile/lib/core/**
     why: >
       What the labels are, what they are called, in what order, whether
-      a name may be used and what a purge does to the notes carrying a
-      label are all the core's, answered over `CoreClient` by `Labels`
-      and the five label commands. The labels are the generated values
-      re-exported from the seam; nothing here keeps a second copy of
-      them.
+      a name may be used, what a purge does to the notes carrying a
+      label and how much of a set of notes carries each are all the
+      core's, answered over `CoreClient` by `Labels`, `LabelsCarried`
+      and the label commands, `AddLabel` and `RemoveLabel` among them.
+      The labels are the generated values re-exported from the seam;
+      nothing here keeps a second copy of them.
 
 approved_exceptions: []
 

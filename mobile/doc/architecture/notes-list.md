@@ -486,23 +486,44 @@ opened and closed would take back a decision long since made. Trashing
 asks first, naming the account's window as `TrashWindow` answers it,
 and sends nothing but that read until the answer is yes.
 
-The colour sheet is a modal bottom sheet, not a route: the list stays
-visible under it, so it does not go through `_pushAndDrainOnReturn`. It
-applies live and stays open, and each tap is a run of its own.
+The colour sheet and the label sheet are modal bottom sheets, not
+routes: the list stays visible under them, so neither goes through
+`_pushAndDrainOnReturn`. Each applies live and stays open, and each tap
+is a run of its own.
 
 ### The label sheet's marks are the core's answer
 
-The sheet is built (`widgets/label_sheet.dart`, tri-state over the
-untrashed labels, answered by label id) and the batch bar does not
-offer it: wiring it is `F129`'s. To tick, dash or empty a row it has
-to know which selected notes carry each label, **by id**, and a `Card`
-or a `Note` carries label *names*, resolved through the alias chain.
-Matching those against `Labels` would be comparing label names in
-Dart, which is the core's fold to make. So the core answers the sheet
-whole: `LabelsCarried { note_ids }` lists every active label with its
-id, its name and a `LabelCoverage` — the generated enum the sheet takes
-— counted over the notes through the same rule the cards' label strip
-uses (`core/doc/architecture/application-api.md`).
+The batch bar's `Label` opens the label sheet over the selected ids.
+The sheet is the `labels` slice's ([`labels.md`](labels.md), "The
+label sheet over a set of notes"); the list reaches it through
+`openLabelSheet`, over its own `widget.core`, and hands it the one
+thing that is the list's: a run.
+
+To tick, dash or empty a row the sheet has to know which selected
+notes carry each label, **by id**, and a `Card` carries label
+*names*, resolved through the alias chain. Matching those against
+`Labels` would be comparing label names in Dart, which is the core's
+fold to make. So the core answers the sheet whole: `LabelsCarried {
+note_ids }` lists every active label with its id, its name and a
+`LabelCoverage`, counted over the notes through the same rule the
+cards' label strip uses (`core/doc/architecture/application-api.md`).
+The drawer's copy of `Labels` is not read for it.
+
+The run is `_run` without its two list-shaped habits. It pauses the
+view and drains it once, as every batch does, but it neither narrows
+the selection to the refused notes nor says anything: the sheet acts
+on the ids it was opened over, tap after tap, and says its own
+refusals inside itself, where a snackbar would be under it. A read
+that fails before the sheet opens opens nothing, and that one sentence
+is the list's. A second press on `Label` while the read is out does
+nothing.
+
+The selection still follows the view, as after any batch: `_redraw`
+keeps only the ids the view holds. In a label's own view, taking that
+label off every note takes them all out of the view, so the selection
+empties and the batch bar goes while the sheet is still open — the
+notes that left the view left the selection. Otherwise closing the
+sheet leaves the selection as it was.
 
 ## One screen, several destinations
 

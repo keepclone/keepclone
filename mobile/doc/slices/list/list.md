@@ -45,7 +45,7 @@ lib/notes/list/
   preview/                   the rows a card draws of a note's text,
                              planned once and drawn from that plan
   widgets/                   one card, the drawer, the batch bar, the
-                             colour, label and sort sheets, the
+                             colour and sort sheets, the
                              question before a trash, and a trashed
                              card's action row and its two questions
   theme/                     the eleven colours, and the card's own
@@ -81,16 +81,15 @@ What follows from that is easy to get wrong, and each is checked:
   set of notes, so what a batch did is composed from one reply each,
   with the view paused for the run and drained once.
 
-What is not here: the labels screen (its own slice, `labels`), the
-settings screen (its own slice, `settings`), search, and the bytes behind a
-picture. Each is a sibling unit's; the space each needs is left and
-named. The label sheet is built and not offered: the core answers
-which selected notes carry each label (`LabelsCarried`), and the batch
-bar's wiring is `F129`'s (`../../architecture/notes-list.md`).
+What is not here: the labels screen and the label sheet (their own
+slice, `labels`), the settings screen (its own slice, `settings`),
+search, and the bytes behind a picture. Each is a sibling unit's; the
+space each needs is left and named.
 
 ## Its edges
 
-`core`, through `mobile/lib/core/**`; `editor`, `sync` and `labels`
-through one screen or widget each, which is what a route or a hosted
-surface is. Nothing here names `package:keepclone_core`, opens a
+`core`, through `mobile/lib/core/**`; `editor` and `sync` through one
+screen or widget each, which is what a route or a hosted surface is,
+and `labels` through its screen and the function that opens its
+sheet. Nothing here names `package:keepclone_core`, opens a
 database or reaches a server.

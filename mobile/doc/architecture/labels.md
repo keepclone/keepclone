@@ -1,4 +1,4 @@
-# The labels screen
+# The labels screen, and the label sheet
 
 The account's labels, made, renamed, moved to the label trash, brought
 back and deleted for good — each through one core command, and the
@@ -6,6 +6,10 @@ list read again after it. Reached from the Edit on the drawer's labels
 heading (at rest) and `Create new label` (the create row focused),
 the old client's two entry points and Keep's. The slice is
 [`slices/labels/labels.md`](../slices/labels/labels.md).
+
+The same slice holds the label sheet: labels put on or taken off a set
+of notes, and one created on them on the spot. It is the last section
+here.
 
 ```text
 SD  a rename, and a rename the core refuses
@@ -122,3 +126,96 @@ read, when the drawer opens (`notes-list.md`, "One screen, several
 destinations"). A label merged into another goes home too, as a known
 limit: `Labels` omits merged ids, so the list cannot tell a merge from
 a purge.
+
+## The label sheet over a set of notes
+
+The batch bar's `Label` opens it over the selected notes, as Keep's
+selection does and the old client's `LabelsScreen.select` did. It is
+a modal bottom sheet over the list, applying live, and it takes only
+ids, so one note's id opens it unchanged.
+
+```text
+SD  a tap on a dashed row, over three notes
+
+ list          openLabelSheet / sheet            core
+  ── ids ─────▶
+               ── LabelsCarried(ids) ───────────▶
+               ◀─ [{id, name, coverage}] ────────   drawn as answered
+                  tap "Home" (Some): rows off
+               ── (list pauses its view)
+               ── AddLabel(a, home) ────────────▶  one per id the
+               ── AddLabel(b, home) ────────────▶  sheet opened over,
+               ── AddLabel(c, home) ────────────▶  each answered
+               ── (list resumes: one redraw)
+               ── LabelsCarried(ids) ───────────▶
+               ◀─ [..., Home: All, ...] ─────────   marks := the answer;
+                                                    rows on
+```
+
+```yaml
+the sheet decides:
+  - which rows the field lets through, and whether a create row shows
+  - that a write is out, so no row and no create takes another
+  - which sentence answers a refusal, said inside the sheet
+the core decides:
+  which labels there are, in what order:  LabelsCarried
+  how much of the notes carries each:     LabelsCarried, counted in
+                                          notes, merged ids folded in
+  whether a name may be used:             CreateLabel
+  which trashed label a create restores:  CreateLabel
+  what a removal takes off:               RemoveLabel, every id
+                                          resolving to the label
+the list supplies:
+  the ids, and a run that pauses its view around the writes
+```
+
+**The marks are read, never predicted.** `openLabelSheet` reads
+`LabelsCarried` before anything is drawn, so a label made on another
+device since is listed and a failed read opens nothing. After every
+tap and every create the sheet reads it again and draws that answer
+alone: a tap refused for every note leaves the mark where the core
+has it, and one refused for some notes shows the core's `Some`. The
+cost is one document read per named note each time, what opening a
+view costs. A re-read that fails keeps the last marks and says so.
+
+**It acts on the ids it was opened over.** A note that refused one tap
+is asked again on the next. The sheet never narrows the list's
+selection to the refused notes, nor clears it on closing. What it does
+not stop is the list's own rule that a note leaving the view leaves the
+selection: taking a label off in that label's view takes the notes out
+of the view, and the selection empties with them while the sheet is
+still open. The sheet keeps its ids and acts on them regardless.
+
+**The field filters what is drawn, and nothing else.** `Enter label
+name`, not focused on opening: a row shows when its name contains what
+was typed, case ignored — the old client's filter, and the editor's
+`#` picker's. It never decides whether two names are one label; the
+fold that does is the core's (`core/doc/architecture/application-api.md`,
+"Labels, and the names that must not be lost"), and an accent or an
+`ß` a simple lower-casing leaves apart is therefore only a row not
+drawn, never a name refused.
+
+**Create is offered for anything typed**, as `Create "<typed>"`,
+whatever rows are listed, and sends the name as typed. The id
+`CreateLabel` answers is put on every note and the marks are read
+again; the field clears. An empty field offers nothing and its submit
+sends nothing.
+
+```yaml
+a tap refused for some or all notes:
+                  '<n> note(s) could not be labelled. Try again.'
+                  ('unlabelled' for a removal)
+SignedOut:        "This device is no longer signed in to the account."
+AccountFull:      "This account is full. Empty the trash, or remove
+                   some pictures."
+LabelNameInUse:   '"<what was typed>" already exists'; the field keeps
+                  it, and nothing else is sent
+LabelNameEmpty:   "A label needs a name."
+another create refusal:  "Your labels could not be changed. Try again."
+a read that fails:       "The labels could not be read. Try again."
+no answer:        "The app could not reach its own core. Try again."
+```
+
+As on the labels screen, nothing a `Failure` carries is rendered;
+`no_secret_is_rendered_test.dart` walks the sheet answered and
+refused.

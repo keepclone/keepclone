@@ -43,11 +43,15 @@ may_depend_on:
   - slice: labels
     via:
       - mobile/lib/notes/labels/labels_screen.dart
+      - mobile/lib/notes/labels/open_label_sheet.dart
     why: >
       The Edit on the drawer's labels heading and `Create new
       label` push the labels screen, which is what a route is; the
-      port is the screen and nothing under it. The labels screen reaches
-      nothing of the list's back, so the edge runs one way.
+      port is the screen and nothing under it. The batch bar's `Label`
+      opens the label sheet over the selection through the one
+      function that reads and then opens it, handing it a run that
+      pauses the view. Neither reaches anything of the list's back, so
+      the edge runs one way.
 
 approved_exceptions: []
 

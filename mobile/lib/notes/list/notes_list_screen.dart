@@ -10,6 +10,7 @@ import '../../sync/widgets/sync_banners.dart';
 import '../../sync/widgets/sync_status_action.dart';
 import '../editor/note_editor_screen.dart';
 import '../labels/labels_screen.dart';
+import '../labels/open_label_sheet.dart';
 import 'act_on_selection.dart';
 import 'drag/card_drag.dart';
 import 'masonry_section.dart';
@@ -89,6 +90,10 @@ class _NotesListScreenState extends State<NotesListScreen> {
   List<core.Label> _labels = const [];
 
   var _labelsUnread = false;
+
+  /// A label sheet is being read or is open: a second press on
+  /// `Label` while the first read is out would open a second sheet.
+  var _labelling = false;
 
   /// The settings could not be read, so no view was ever asked for.
   var _couldNotStart = false;
@@ -404,6 +409,40 @@ class _NotesListScreenState extends State<NotesListScreen> {
     ),
   );
 
+  /// Opens the label sheet over the selection, on this screen's own
+  /// client. A read that fails opens nothing and is said here; what
+  /// the sheet's taps answer it says itself.
+  Future<void> _labelSelection() async {
+    if (_labelling) return;
+    _labelling = true;
+    try {
+      final unread = await openLabelSheet(
+        context,
+        core: widget.core,
+        noteIds: _selection.ids.toList(growable: false),
+        run: _runForTheSheet,
+      );
+      if (unread != null) _say(unread);
+    } finally {
+      _labelling = false;
+    }
+  }
+
+  /// A label sheet's run: paused and drained once as [_run] is, but it
+  /// neither narrows the selection nor says anything. The sheet acts on
+  /// the ids it was opened over, and a snackbar would be under it.
+  Future<Map<String, core.Failure>> _runForTheSheet(
+    List<String> noteIds,
+    Future<void> Function(String noteId) act,
+  ) async {
+    _view.pause();
+    try {
+      return (await actOnEach(noteIds, act)).refused;
+    } finally {
+      await _view.resume();
+    }
+  }
+
   /// Archives the selection, or takes it out of the archive, and says so
   /// with an undo — no question first, because both are reversible from
   /// the other view.
@@ -612,10 +651,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
     onClose: _selection.clear,
     onPin: () => unawaited(_pinSelection()),
     onColour: () => unawaited(_colourSelection()),
-    // The label sheet needs to know which of the selected notes carry
-    // each label, by id, and no message answers that
-    // (`mobile/doc/architecture/notes-list.md`).
-    onLabel: null,
+    onLabel: () => unawaited(_labelSelection()),
     onArchive: () => unawaited(_archiveSelection()),
     onDelete: () => unawaited(_trashSelection()),
   );

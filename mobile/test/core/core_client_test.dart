@@ -6,6 +6,7 @@ import 'package:keepclone/core/bridge_core_client.dart';
 import 'package:keepclone/core/core_account.dart';
 import 'package:keepclone/core/core_bindings.dart';
 import 'package:keepclone/core/core_client.dart';
+import 'package:keepclone/core/core_notes.dart';
 import 'package:keepclone/core/core_views.dart';
 import 'package:keepclone/core/secure_store_adapter.dart';
 
@@ -110,6 +111,22 @@ void main() {
 
     check(await core.phase()).equals(Phase.enrolled);
     check(core.lastCommand).equals(const Command.phase());
+  });
+
+  test('which labels a set of notes carries is asked by their ids', () async {
+    const carried = [
+      CarriedLabel(id: 'l-work', name: 'Work', coverage: LabelCoverage.some),
+    ];
+    final core = FakeCoreClient(
+      answering: (_) => const Reply.labelsCarried(labels: carried),
+    );
+
+    final labels = await core.labelsCarried(['note-1', 'note-2']);
+
+    check(labels).deepEquals(carried);
+    check(
+      core.lastCommand,
+    ).equals(const Command.labelsCarried(noteIds: ['note-1', 'note-2']));
   });
 }
 

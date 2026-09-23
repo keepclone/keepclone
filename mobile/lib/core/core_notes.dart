@@ -71,6 +71,17 @@ extension CoreNotes on CoreClient {
     },
   );
 
+  /// Every active label, in the order [labels] answers them, each with
+  /// how much of [noteIds] carries it — the core's count, merged ids
+  /// folded in. One document read per named note.
+  Future<List<CarriedLabel>> labelsCarried(List<String> noteIds) => reading(
+    Command.labelsCarried(noteIds: noteIds),
+    (reply) => switch (reply) {
+      Reply_LabelsCarried(:final labels) => labels,
+      _ => null,
+    },
+  );
+
   Future<String> createLabel(String name) => reading(
     Command.createLabel(name: name),
     (reply) => switch (reply) {

@@ -26,9 +26,9 @@ import '../support/fake_core_client.dart';
 /// would show it.
 ///
 /// What this file claims is what it walks: each of the five screens,
-/// the notes list and its drawer, the trash and the labels screen,
-/// **both** answered and refused, and
-/// the `Text` and `SelectableText` widgets in the tree at that moment.
+/// the notes list, its drawer and its label sheet, the trash and the
+/// labels screen, **both** answered and refused, and the `Text` and
+/// `SelectableText` widgets in the tree at that moment.
 /// It says nothing about a log line, about a field's own controller
 /// (the platform hands typed text over as a `String`), or about a
 /// surface no test below opens.
@@ -278,6 +278,8 @@ Future<void> _walkTheBatchBar(WidgetTester tester) async {
   await tester.tapAt(const Offset(10, 10));
   await tester.pumpAndSettle();
 
+  await _walkTheLabelSheet(tester);
+
   await tester.tap(find.byTooltip('More options'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Delete'));
@@ -304,6 +306,30 @@ Future<void> _walkTheBatchBar(WidgetTester tester) async {
   await tester.tap(find.text('Title'));
   await tester.pumpAndSettle();
   _nothingShows(tester);
+}
+
+/// Opens the label sheet over the selection, ticks a label and creates
+/// one: every sentence the sheet writes, inside it, and closes it.
+Future<void> _walkTheLabelSheet(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Label'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.tap(find.text('Groceries'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.enterText(
+    find.byKey(const ValueKey('label-sheet-field')),
+    'Errands',
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Create "Errands"'));
+  await tester.pumpAndSettle();
+  _nothingShows(tester);
+
+  await tester.tapAt(const Offset(10, 10));
+  await tester.pumpAndSettle();
 }
 
 /// Opens the drawer, walks the trash and the labels screen, answers a
@@ -507,6 +533,7 @@ FakeCoreClient _core({
         (command is Command_Restore ||
             command is Command_DeleteForever ||
             command is Command_CreateLabel ||
+            command is Command_AddLabel ||
             command is Command_RenameLabel ||
             command is Command_RestoreLabel ||
             command is Command_PurgeLabel ||
@@ -597,6 +624,16 @@ FakeCoreClient _core({
       Command_TrashWindow() => const Reply.trashWindow(days: 7),
       Command_Labels() => const Reply.labels(labels: _labels),
       Command_CreateLabel() => const Reply.labelCreated(labelId: 'l-made'),
+      // A label's name is the person's own words, as a card's are.
+      Command_LabelsCarried() => const Reply.labelsCarried(
+        labels: [
+          CarriedLabel(
+            id: 'l-1',
+            name: 'Groceries',
+            coverage: LabelCoverage.none,
+          ),
+        ],
+      ),
       _ => const Reply.done(),
     };
   },
